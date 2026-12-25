@@ -134,7 +134,8 @@ class TrialOutcomeTest(OutcomeTestCase):
         self.write_tests(text)
         output = self.repo.root / 'tmp/trial.txt'
         output.parent.mkdir(exist_ok=True)
-        return improve.run_tests(self.repo.root, ids, output, required)
+        with improve.child_context(sandbox=False):
+            return improve.run_tests(self.repo.root, ids, output, required)
 
     def test_skip_of_the_test_of_the_finding_does_not_pass(self):
         result = self.trial_of(SKIPS, [FINDING])

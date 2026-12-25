@@ -4,6 +4,7 @@ import copy
 import difflib
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -25,6 +27,12 @@ FIXTURES = ROOT / 'tests' / 'fixtures' / 'improve'
 
 class Interrupt(BaseException):
     """An interruption of the process inside a step: no Exception, so the command records no step."""
+
+
+def add_line(path, record):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a', encoding='utf-8') as stream:
+        stream.write(json.dumps(record) + '\n')
 
 
 def fixture(name):
@@ -542,15 +550,17 @@ class MeasureRepo:
         path.write_text(json.dumps(dict(iterations=[entry])), encoding='utf-8')
         return path
 
-    def run(self, target, inputs=None, config=None, out='tmp/loop', steps=None, options=(), **extra):
-        """Run the steps of steps, default the steps of improve.STEP_FUNCTIONS, with the command options options.
+    def run(self, target, inputs=None, config=None, out='tmp/loop', steps=None, options=(), sandboxed=False,
+            **extra):
+        """Run the steps of steps, default the steps of improve.STEP_FUNCTIONS, with the command options options, and without
+        the test sandbox for sandboxed false: a sandbox cannot start inside the sandbox of a loop trial.
         Result: the exit code, the output and the error output of main (exit code 3: the run stops before a step
         without code or before the end of a step that waits for the files of its agents)."""
         iteration = self.iteration(target, inputs, **extra)
         run_config = self.root / 'tmp' / 'run-config.json'
         run_config.write_text(json.dumps(config or fixture('run-config.json')), encoding='utf-8')
         argv = ['--iteration', str(iteration), '--run-config', str(run_config), '--out', str(self.root / out),
-                *options]
+                *options, *([] if improve.NO_SANDBOX in options or sandboxed else [improve.NO_SANDBOX])]
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = improve.main(argv, root=self.root, steps=dict(improve.STEP_FUNCTIONS) if steps is None else steps,
@@ -688,7 +698,8 @@ class MeasureStepTest(MeasureRepoTestCase):
         measures = self.repo.read('tmp/loop/iteration-1/measure/measures.json')
         self.assertEqual(measures['errors'], {})
         self.assertEqual(measures['competency_queries']['source.cq'],
-                         dict(status='FAIL', level='L1', blocks=2, by_status={'PASS': 1, 'FAIL': 1}, not_passed=1))
+                         dict(status='FAIL', level='L1', blocks=2, by_status={'PASS': 1, 'FAIL': 1}, not_passed=1,
+                              no_level=0))
         self.assertEqual(measures['gate']['checks']['source.closure']['defects']['entity_without_definition'], 1)
         self.assertEqual(measures['gate']['checks']['source.structure']['defects']['class_outside_upper'], 0)
         self.assertEqual(measures['gate']['checks']['source.quote_check']['defects'], 'unavailable')
@@ -847,6 +858,28 @@ class ImportedSubjectsTest(MeasureRepoTestCase):
 
 
 class CleanupTest(unittest.TestCase):
+    @staticmethod
+    def iso(stamp):
+        return datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+
+    def test_first_iteration_deletes_no_entry_of_a_build_before_the_loop(self):
+        for lines in (1, 0):
+            with self.subTest(lines=lines), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                out, work = root / 'tmp' / 'loop', root / '_local' / 'build' / 'work' / 'facts'
+                (out / 'iteration-1' / 'start').mkdir(parents=True)
+                work.mkdir(parents=True)
+                (work / 'old.json').write_text('{}', encoding='utf-8')
+                os.utime(work / 'old.json', (1_000_000, 1_000_000))
+                for number in range(lines):
+                    add_line(out / 'iterations.jsonl', dict(iteration=1, start=self.iso(2_000_000)))
+                result = improve.cleanup_iteration(dict(root=root, out=str(out), iteration=1, round=None, entry=dict(
+                    db='kb/demo/demo.sqlite3', build_out='_local/build')))
+                self.assertTrue((work / 'old.json').is_file())
+                self.assertEqual((result['removed'], result['kept_before_loop']['count']), ([], 1))
+                self.assertIn('older than the start' if lines else 'no line of iterations.jsonl',
+                              result['kept_before_loop']['cause'])
+
     def test_cleanup_keeps_the_last_3_iterations_the_sources_and_the_database(self):
         import os
         with tempfile.TemporaryDirectory() as folder:
@@ -877,9 +910,12 @@ class CleanupTest(unittest.TestCase):
                 (work / f'rerun-{number}').mkdir()
                 (work / f'rerun-{number}' / 'a.json').write_text('{}', encoding='utf-8')
                 stamp = 1_000_000 + number * 1000
+                add_line(out / 'iterations.jsonl', dict(iteration=number, start=self.iso(stamp)))
                 for path in [iteration / 'start', store / f'tests-{number}.json', work / f'rerun-{number}',
                              work / f'rerun-{number}' / 'a.json']:
                     os.utime(path, (stamp, stamp))
+            (work / 'before-loop').mkdir()
+            os.utime(work / 'before-loop', (1_000_500, 1_000_500))
             context = dict(root=root, out=str(out), iteration=5, round=None,
                            entry=dict(db='kb/demo/demo.sqlite3', build_out='_local/build'))
             result = improve.cleanup_iteration(context)
@@ -888,7 +924,10 @@ class CleanupTest(unittest.TestCase):
             self.assertTrue((out / 'iteration-3' / 'measure').is_dir())
             self.assertEqual(sorted(path.name for path in store.iterdir()), ['tests-3.json', 'tests-4.json',
                                                                               'tests-5.json'])
-            self.assertEqual(sorted(path.name for path in work.iterdir()), ['rerun-3', 'rerun-4', 'rerun-5'])
+            self.assertEqual(sorted(path.name for path in work.iterdir()), ['before-loop', 'rerun-3', 'rerun-4',
+                                                                            'rerun-5'])
+            self.assertEqual((result['kept_before_loop']['count'], list(result['kept_before_loop']['folders'].values())),
+                             (1, [['before-loop']]))
             self.assertEqual(sorted(path.name for path in (build_out / 'agent-done').iterdir()),
                              ['facts.before-rerun-3.json', 'facts.before-rerun-4.json', 'facts.before-rerun-5.json',
                               'facts.json'])
@@ -1394,10 +1433,10 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.assertEqual(self.git('rev-parse', 'HEAD'), head)
         self.assertEqual(self.git('status', '--porcelain'), '')
 
-    def apply(self, proposal):
+    def apply(self, proposal, options=(improve.NO_SANDBOX,)):
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = improve.main(['apply', '--proposal', str(proposal)], root=self.repo.root)
+            code = improve.main(['apply', '--proposal', str(proposal), *options], root=self.repo.root)
         return code, stdout.getvalue(), stderr.getvalue()
 
     def test_apply_command_applies_the_proposal_and_commits_it(self):
@@ -1551,6 +1590,18 @@ class BuilderChangeUnitTest(unittest.TestCase):
             'kb/demo/sources.jsonl: the change removes or renames the stored keys path',
             'kb/n.py: the change removes or renames the stored keys old_key, status, kind'])
         self.assertEqual(improve.schema_reasons(improve.parse_patch(KEPT_KEY_PATCH)), [])
+        def reasons(*lines):
+            return improve.schema_reasons(dict(files=['a.py'], removed={}, added={'a.py': list(lines)}))
+        for statement in ('ALTER TABLE t DROP COLUMN c', 'ALTER TABLE t DROP c', 'ALTER TABLE t RENAME COLUMN a TO b',
+                          'ALTER TABLE t RENAME a TO b', 'ALTER TABLE t RENAME TO u', 'alter table main."t x" drop c',
+                          'ALTER TABLE [t] DROP c', 'ALTER TABLE `t` RENAME a TO b', 'ALTER TABLE {name} DROP {column}'):
+            with self.subTest(statement=statement):
+                [reason] = reasons(f"db.execute('{statement}')")
+                self.assertIn(statement, reason)
+        self.assertEqual(reasons('ALTER TABLE "t"', '  RENAME a TO b;'), [
+            'a.py: the change adds the statement \'ALTER TABLE "t" RENAME a TO b\' (removal or rename)'])
+        self.assertEqual(len(reasons('ALTER TABLE t', 'DROP COLUMN c;')), 1)
+        self.assertEqual(reasons('ALTER TABLE t ADD COLUMN c TEXT;', 'ALTER TABLE t', 'ADD c TEXT', 'DROP'), [])
         self.assertEqual(improve.path_errors(['kb/x.py', 'tmp/a.json', '../b', '/c']), [
             'tmp/a.json: a path under tmp/ is no tracked file of a change', '../b: no path relative to the repository '
             'root', '/c: no path relative to the repository root'])
@@ -1912,6 +1963,32 @@ class CloseAndReportTest(MeasureRepoTestCase):
                          [('measure-after', 1, 'done'), ('close', 1, 'done')])
         self.assertEqual({key: report['cost'][key] for key in ('agent_calls', 'task_seconds')},
                          dict(agent_calls=1, task_seconds=42 + sum(task['seconds'] for task in listed[2:])))
+
+
+class GateResultTest(unittest.TestCase):
+    def test_each_unchecked_question_is_a_defect_and_the_result_keeps_its_information(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'defects.json'
+            path.write_text(json.dumps(dict(lists=dict(
+                not_passed=[], no_level=[['CQ-1', 'FAIL']], without_block=[['CQ-2']],
+                accepted_absence=[['CQ-3', 'no source']], skipped_definitions=[['d']]))), encoding='utf-8')
+            check = dict(status='PASS', defects_file=str(path), information='INCOMPLETE', reason='2 questions')
+            gate = improve.gate_measures({'source': {'cq': check, 'oops': dict(
+                status='UNDETERMINED', defects_file=str(path), reason='no check')}})
+            value = gate['checks']['source.cq']
+            self.assertEqual((value['information'], value['reason']), ('INCOMPLETE', '2 questions'))
+            self.assertEqual(gate['checks']['source.oops']['status'], 'UNDETERMINED')
+            found, _ = improve.collect_defects(Path(folder), dict(gate=gate))
+        cq = {(record['check'], record['cause']) for record in found.values()
+              if record['check'].startswith('source.cq')}
+        self.assertEqual(cq, {('source.cq.no_level', 'unclassified'), ('source.cq.without_block', 'unclassified')})
+
+    def test_gate_result_without_the_new_keys_stays_readable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'defects.json'
+            path.write_text(json.dumps(dict(lists=dict(not_passed=[]))), encoding='utf-8')
+            gate = improve.gate_measures({'source': {'cq': dict(status='PASS', defects_file=str(path))}})
+        self.assertNotIn('information', gate['checks']['source.cq'])
 
 
 class MatchingTest(unittest.TestCase):

@@ -370,7 +370,7 @@ class RoundCheckTest(unittest.TestCase):
                          ([dict(kb='kb/demo', check='tests.failure', item='test_1.T.test_a', cause='builder')], ['test_1'], 1,
                           'the cause', 'alpha'))
         def apply():
-            return test_improve.call(self.repo, ['apply', '--proposal', str(path)], None)
+            return test_improve.call(self.repo, ['apply', '--proposal', str(path), improve.NO_SANDBOX], None)
         (self.out / 'findings.jsonl').rename(self.out / 'moved.jsonl')
         code, _, err = apply()
         self.assertEqual(code, 1)

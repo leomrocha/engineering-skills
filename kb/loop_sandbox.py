@@ -98,6 +98,13 @@ class SandboxUnavailable(RuntimeError):
     """No supported test sandbox can run with the requested custody."""
 
 
+class SandboxTimeout(SandboxUnavailable):
+    """The test process reached its time limit. args: the message and the output before the stop."""
+
+    def __str__(self):
+        return self.args[0]
+
+
 def namespace_args():
     if not BWRAP.is_file() or not os.access(BWRAP, os.X_OK):
         raise SandboxUnavailable(f'missing executable {BWRAP}')
@@ -170,13 +177,20 @@ def seatbelt_args(directories=(), writable=(), masks=(), tree=None, mark=None):
     return [str(SEATBELT), *parameters, '-p', '\n'.join(profile)]
 
 
-def invoke(argv):
+def invoke(argv, timeout=...):
+    """Run argv. timeout: seconds, None for no limit, TIMEOUT when the caller gives none. SandboxTimeout at the limit, with
+    the text of the process."""
+    timeout = TIMEOUT if timeout is ... else timeout
     try:
         if argv[0] == str(SEATBELT):
-            return invoke_group(argv)
+            return invoke_group(argv, timeout)
         return subprocess.run(argv, cwd='/', env=CLEAN_ENV, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, errors='replace', timeout=TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as error:
+                              capture_output=True, text=True, errors='replace', timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        texts = [text.decode(errors='replace') if isinstance(text, bytes) else text or ''
+                 for text in (error.stdout, error.stderr)]
+        raise SandboxTimeout(f'the test process timed out at its time limit of {timeout} seconds', ''.join(texts)) from error
+    except OSError as error:
         raise SandboxUnavailable(f'sandbox invocation failed: {error}') from error
 
 
@@ -218,15 +232,18 @@ def stop_sandboxed(scratch):
             os.kill(pid, signal.SIGKILL)
 
 
-def invoke_group(argv):
+def invoke_group(argv, timeout):
     """Run argv in its own session. At the end, stop the process group and each process that left it and keeps the
     profile: macOS has no --die-with-parent. The output goes to files, so a child process cannot hold the caller."""
     scratch = next((Path(a[len('TMPDIR='):]) for a in argv if a.startswith('TMPDIR=')), None)
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         process = subprocess.Popen(argv, cwd='/', env=CLEAN_ENV, stdin=subprocess.DEVNULL,
                                    stdout=out, stderr=err, start_new_session=True)
+        limit = None
         try:
-            process.wait(timeout=TIMEOUT)
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            limit = error
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
@@ -239,6 +256,9 @@ def invoke_group(argv):
         for stream in (out, err):
             stream.seek(0)
             texts.append(stream.read().decode(errors='replace'))
+    if limit is not None:
+        limit.stdout, limit.stderr = texts
+        raise limit
     return subprocess.CompletedProcess(argv, process.returncode, *texts)
 
 
@@ -348,14 +368,14 @@ def current_tree(root):
         yield tree
 
 
-def isolated_test(argv):
+def isolated_test(argv, timeout=...):
     # A host can permit namespaces but deny a particular mount. Check the full
     # mount layout and interpreter before loading any test code.
     split = argv.index('--')
     probe = invoke([*argv[:argv.index('-c', split)+1], 'pass'])
     if probe.returncode:
         raise SandboxUnavailable(f'test runtime unavailable: {probe.stderr.strip()[:500]}')
-    result = invoke(argv)
+    result = invoke(argv, timeout)
     if result.returncode and result.stderr.startswith(Path(argv[0]).name + ':'):
         raise SandboxUnavailable(f'test runtime unavailable: {result.stderr.strip()[:500]}')
     return result
@@ -373,14 +393,14 @@ def private_paths(tree):
     return found
 
 
-def run(tree, ids, *, verbose=False, snapshot=False):
-    """Run the tests ids. Result: the completed process with two more keys: outcomes (read_outcomes, the text then holds
+def run(tree, ids, *, verbose=False, snapshot=False, timeout=...):
+    """Run the tests ids. timeout: see invoke. Result: the completed process with two more keys: outcomes (read_outcomes, the text then holds
     no outcome line) and isolation (the name of the sandbox program)."""
     args = available()
     token = outcome_token()
 
     def finish(argv):
-        result = isolated_test(argv)
+        result = isolated_test(argv, timeout)
         result.stderr, result.outcomes = read_outcomes(result.stderr, token)
         result.isolation = Path(args[0]).name
         return result

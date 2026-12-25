@@ -352,9 +352,38 @@ class TestSandbox(unittest.TestCase):
             self.assertEqual(paths, ['.gitignore', 'tests/test_snapshot.py'])
         self.assertTrue((repo/'kb/demo/ontology.sqlite3').is_file())
 
-    def test_real_case_runs_normally_outside_launcher(self):
+    def test_without_a_sandbox_no_test_runs_outside_the_launcher(self):
+        with mock.patch.object(sandbox, 'BWRAP', self.root / 'absent'), mock.patch.object(
+                sandbox, 'SEATBELT', self.root / 'absent'), mock.patch.dict(
+                os.environ, IMPROVEMENT_LOOP_PRESERVE_HISTORY='0'):
+            result = improve.run_tests(self.tree, [self.test_id], self.output)
+        self.assertEqual((result['sandbox_unavailable'], result['passed'], result['isolation']), (True, False, None))
+        self.assertIn('no test ran: the test sandbox is not available (missing executable', result['reason'])
+        self.assertIn('--no-sandbox', result['reason'])
+        self.assertFalse(self.marker.exists())
+
+    def test_the_option_without_a_sandbox_runs_the_test_and_names_it(self):
+        with mock.patch.dict(os.environ, IMPROVEMENT_LOOP_PRESERVE_HISTORY='0'), improve.child_context(sandbox=False):
+            result = improve.run_tests(self.tree, [self.test_id], self.output)
+        self.assertEqual((result['passed'], result['ran'], result['isolation']), (True, 1, 'none'))
+        self.assertTrue(self.marker.exists())
+
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_outside_the_launcher_a_test_writes_no_file_of_the_user(self):
         with mock.patch.dict(os.environ, IMPROVEMENT_LOOP_PRESERVE_HISTORY='0'):
             result = improve.run_tests(self.tree, [self.test_id], self.output)
-        self.assertTrue(result['passed'])
-        self.assertEqual(result['ran'], 1)
-        self.assertTrue(self.marker.exists())
+        self.assertEqual((result['passed'], result['isolation']), (False, 'sandbox-exec'))
+        self.assertFalse(self.marker.exists())
+
+    @unittest.skipUnless(SEATBELT, 'the macOS sandbox runs on macOS only')
+    def test_time_limit_of_a_trial_keeps_the_output_and_names_the_limit(self):
+        (self.tree / 'tests/test_sample.py').write_text(
+            'import sys, time, unittest\nclass Marker(unittest.TestCase):\n    def test_example(self):\n'
+            '        print("before the stop", file=sys.stderr, flush=True)\n        time.sleep(30)\n')
+        with improve.child_context(folder=self.root / 'loop', limits=dict(trial=3)):
+            result = improve.run_tests(self.tree, [self.test_id], self.output)
+        self.assertFalse(result['passed'])
+        self.assertIn('time limit of 3 seconds', result['reason'])
+        self.assertIn('before the stop', self.output.read_text())
+        self.assertNotIn('sandbox_unavailable', result)
+        self.assertFalse((self.root / 'loop' / improve.RUNNING_FILE).exists())

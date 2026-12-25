@@ -56,7 +56,7 @@ class ScopeTest(test_improve.MeasureRepoTestCase):
     def call(self, *argv):
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            code = improve.main(list(argv), root=self.repo.root)
+            code = improve.main([*argv, *([improve.NO_SANDBOX] if argv[0] == 'apply' else [])], root=self.repo.root)
         return code, stdout.getvalue(), stderr.getvalue()
 
     def finding_line(self):

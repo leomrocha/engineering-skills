@@ -140,9 +140,28 @@ class ReopenedOtherTargetTest(TargetsRepoTestCase):
         self.assertEqual(improve.against_of(dict(outputs=outputs)), dict(content_change=False, commits=['a' * 40]))
         self.assertEqual(improve.against_of(dict(outputs={})), dict(content_change=False, commits=[]))
 
+    def test_suspects_state_the_total_and_the_command_for_the_rest(self):
+        out = self.repo.root / 'tmp' / 'suspects'
+        start = self.git('rev-parse', 'HEAD')
+        test_improve.add_line(out / 'iterations.jsonl', dict(iteration=1, commit=start))
+        for number in range(21):
+            self.git('commit', '-q', '--allow-empty', '-m', f'docs: note {number}')
+        head = self.git('rev-parse', 'HEAD')
+        limited = improve.suspect_commits(self.repo.root, out, 1, head, 20)
+        self.assertEqual((len(limited['suspects']), limited['suspects_total']), (20, 21))
+        self.assertIn(f'{start}..{head}', limited['suspects_rest'])
+        for limit in (None, 21, improve.MAX_SUSPECTS):
+            every = improve.suspect_commits(self.repo.root, out, 1, head, limit)
+            self.assertEqual((len(every['suspects']), every['suspects_total'], every['suspects_rest']), (21, 21, None))
+        config = test_improve.fixture('run-config.json')
+        for value, refused in ((5, False), (None, False), (0, True), ('all', True)):
+            errors = improve.check_run_config(dict(config, max_suspects=value))
+            self.assertEqual(any('max_suspects' in error for error in errors), refused, errors)
+
     def test_suspects_of_an_absent_commit_and_a_line_without_the_new_keys(self):
         self.assertEqual(improve.suspect_commits(self.repo.root, self.repo.root / 'tmp' / 'absent', 1,
-                                                 self.repo.head), [])
+                                                 self.repo.head),
+                         dict(suspects=[], suspects_total=None, suspects_rest=None))
         path = self.repo.root / 'tmp' / 'old' / 'findings.jsonl'
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(dict(check='a.b', item='x', kb='kb/demo', status='open')) + '\n',

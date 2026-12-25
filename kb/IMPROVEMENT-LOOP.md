@@ -50,7 +50,7 @@
 
 9. **Run configuration**
 
-   The JSON file of the user that maps each task difficulty level to an agent configuration (section "Task difficulty and task size"). Only the run configuration names a provider or a model. The run configuration lies outside the tracked files. The optional key `iteration_tests` sets the tests of steps `measure` and `measure-after`: `suite` (the default) runs the full test suite, and `kb` runs the tests of the folder `tests/NAME/` of the knowledge base of the iteration (section "Reuse of measures"). `kb/improve.py` refuses each other value with the exit code 2.
+   The JSON file of the user that maps each task difficulty level to an agent configuration (section "Task difficulty and task size"). Only the run configuration names a provider or a model. The run configuration lies outside the tracked files. The optional key `iteration_tests` sets the tests of steps `measure` and `measure-after`: `suite` (the default) runs the full test suite, and `kb` runs the tests of the folder `tests/NAME/` of the knowledge base of the iteration (section "Reuse of measures"). `kb/improve.py` refuses each other value with the exit code 2. The optional key `max_suspects` sets the highest count of commits of a reopened finding: a positive integer, or `null` for each commit (default 200).
 
 
 10. **Target name**
@@ -173,7 +173,7 @@ Each iteration runs these steps in this order. A failure of one step stops no ot
 
 3. **`findings`**
 
-   Code writes a line of `DIR/findings.jsonl` for each defect of the measures inside the target. Code updates the line of a finding that an earlier iteration recorded and adds the target name of the iteration to its key `targets`. A closed line of the knowledge base that the measures report again gets the status `reopened`, inside and outside the target: the key `reopened_by` names the iteration, the step `findings` and the target name, and `reopen_count` grows by 1. The key `reopened_other_target` of `DIR/iteration-N/findings/findings.json` lists each reopened line outside the target with its targets, the iteration that closed it and its suspects. The suspects are at most 20 commits (hash and subject) of `git log C..S`: C is the commit of the iteration that closed the line (`DIR/iterations.jsonl`), and S is the commit of step `start`. An absent commit gives an empty list.
+   Code writes a line of `DIR/findings.jsonl` for each defect of the measures inside the target. Code updates the line of a finding that an earlier iteration recorded and adds the target name of the iteration to its key `targets`. A closed line of the knowledge base that the measures report again gets the status `reopened`, inside and outside the target: the key `reopened_by` names the iteration, the step `findings` and the target name, and `reopen_count` grows by 1. The key `reopened_other_target` of `DIR/iteration-N/findings/findings.json` lists each reopened line outside the target with its targets, the iteration that closed it and its suspects. The suspects are the newest 200 commits (hash and subject) of `git log C..S`. The key `max_suspects` of the run configuration gives another count, or `null` for each commit. The key `suspects_total` holds the count of the range, and `suspects_rest` holds the command that prints each commit when the list holds fewer. In the range, C is the commit of the iteration that closed the line (`DIR/iterations.jsonl`), and S is the commit of step `start`. An absent commit gives an empty list and `suspects_total` `null`.
 
 
 4. **`select`**
@@ -388,7 +388,9 @@ The user reads a proposal. The command `uv run python -B kb/improve.py apply --p
 
 The command `uv run python -B kb/improve.py evidence --check NAME [--item JSON] --findings FILE...` prints one JSON line with `targets`, `lines` (the count of lines of the evidence) and `generic_allowed` (`true` for at least 2 targets). Without `--item`, code compares the check name. With `--item`, code compares the check name and the item. The driver of the loop calls the command before a generic change that no proposal carries.
 
-A change that only adds a table or a column follows the same rule. A change that renames or removes a table, a column or a stored key stays a proposal also with `apply_changes` `true`.
+A change that only adds a table or a column follows the same rule. A change that renames or removes a table, a column or a stored key stays a proposal also with `apply_changes` `true`. Code finds an added statement `ALTER TABLE NAME DROP` or `ALTER TABLE NAME RENAME` with and without the word `COLUMN`, on one line and over several lines, with a schema prefix and with a quoted name. Code does not find a statement that a program joins from string parts on several lines.
+
+The tests of a patch run in the sandbox of `kb/loop_sandbox.py`, in the loop and in the command `apply`. Without a usable sandbox, no test runs, and the change stays a proposal with the cause. The option `--no-sandbox` of both commands runs the tests with all rights of the user. The key `isolation` of the test result holds the name of the sandbox program, or `none`.
 
 ## Agents and commands
 
@@ -537,12 +539,14 @@ Files that a run on another computer needs, besides the tracked files:
 
 ## Cleanup
 
-Step `report` deletes the temporary files that no later step reads, after `report.md`. Disk space limits the work. `kb/improve.py` keeps the temporary files of the last 3 iterations (`KEEP_ITERATIONS`) and deletes:
+Step `report` deletes the temporary files that no later step reads, before it writes `report.md`. Disk space limits the work. `kb/improve.py` keeps the temporary files of the last 3 iterations (`KEEP_ITERATIONS`) and deletes:
 
 - In each iteration folder `DIR/iteration-K/` older than the last 3 iterations: each file and folder except `report.json`, `report.md`, `tasks.jsonl`, `proposals/` and `to-review.md`.
 - In the store of measures: each stored result that the last 3 iterations did not write and did not reuse.
 - In the build folder: each record of a replaced build step (suffix `before-rerun-N` in `agent-done/`, `agent-checks/` and `work/decision-review/`) older than the last 3 reruns.
 - In the build folder: each entry of `work/STEP/` (not `work/decision-review/`) older than the start of the oldest kept iteration.
+
+The first line of `DIR/iterations.jsonl` gives the start of the loop. An entry of the build folder that is older than this start belongs to a build outside the loop, and it stays. Without this line, each of these entries stays. `cleanup.json` names them under `kept_before_loop` (`count`, `folders`, `cause`), and the report shows the count of removed paths and this key.
 
 No iteration deletes a database, a source file under `_local/sources/` or a source list. `DIR/iteration-N/report/cleanup.json` lists each removed path and its size. A deletion that fails goes into `DIR/iteration-N/to-review.md`, and the iteration continues.
 
