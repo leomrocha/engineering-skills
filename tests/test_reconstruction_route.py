@@ -121,7 +121,8 @@ class ReconstructionRouteTests(unittest.TestCase):
             self.assertEqual(route["mode"], "local-retrieval")
         for prompt in ("Do not audit Rack 4.", '"Audit Rack 4."', "Good morning."):
             self.assertEqual(cli.prompt_hook(self.store, dict(hook_event_name="UserPromptSubmit", prompt=prompt)), {})
-        self.assertEqual(operations.classify_prompt("Continue the approved work.")["mode"], "blocked")
+        self.assertIsNone(operations.classify_prompt("Continue the approved work."))
+        self.assertEqual(operations.classify_prompt("Continue the approved work.", {})["mode"], "blocked")
 
     def test_full_task_can_retrieve_every_reference_after_compact_preparation(self):
         for size in (200, 201, 451):

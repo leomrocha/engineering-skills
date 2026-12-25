@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stderr
 import io
+import json
 from pathlib import Path
 import os
 import sys
@@ -68,6 +69,37 @@ class SuggestionTests(unittest.TestCase):
             with self.subTest(length=length):
                 result = suggest("hello " * (length // 6) + question)
                 self.assertEqual((result["question_type"], "characters_total" in result), ("cause", False))
+
+    def test_the_hook_names_the_part_of_a_long_request_that_it_read(self):
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, XDG_STATE_HOME=str(Path(work).resolve() / "state")):
+            project = Path(work).resolve() / "project"
+            project.mkdir()
+            store = Store(project)
+            text = operations.request_suggestion(store, "word " * 9000 + "Why does the shaft break?")
+            self.assertIn("It reads the first 40000 of 45024 characters.", text)
+            self.assertNotIn("Possible disciplines", text)
+            self.assertNotIn("characters", operations.request_suggestion(store, "word " * 900 + "Why does the shaft break?"))
+
+    def test_a_request_in_another_language_names_the_languages_of_the_stop_patterns(self):
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, XDG_STATE_HOME=str(Path(work).resolve() / "state")):
+            project = Path(work).resolve() / "project"
+            project.mkdir()
+            store = Store(project)
+            for prompt in ("Det\u00e9n todo el trabajo ahora mismo", "Pare tudo", "H\u00f6r auf", "Ferma subito tutto il lavoro"):
+                with self.subTest(prompt=prompt):
+                    self.assertEqual(operations.request_suggestion(store, prompt), operations.LANGUAGE_NOTICE)
+                    self.assertEqual(operations.prompt_route(store, prompt)["hookSpecificOutput"]["additionalContext"],
+                                     operations.LANGUAGE_NOTICE)
+            for prompt in ("Go ahead", "Commit changes", "Bon travail", "Tr\u00e8s bien", "Undo", "harness/cli.py", "Merci beaucoup", "ok", "42"):
+                with self.subTest(prompt=prompt):
+                    self.assertIsNone(operations.request_suggestion(store, prompt))
+            cli.control(store, "/eng_sk_hook off")
+            self.assertIsNone(operations.request_suggestion(store, "Pare tudo"))
+
+    def test_the_notice_stays_away_from_english_and_french_requests(self):
+        rows = [json.loads(line) for line in (ROOT / "kb/request-examples.jsonl").read_text(encoding="utf-8").splitlines() if line]
+        noticed = [row["text"] for row in rows if not operations.language_covered(row["text"]) and not suggest(row["text"])]
+        self.assertLessEqual(len(noticed), len(rows) // 100, noticed)
 
     def test_a_cut_states_the_characters_read_and_the_total(self):
         question = "Why does the pump bearing overheat?"

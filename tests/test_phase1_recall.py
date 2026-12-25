@@ -243,7 +243,8 @@ class RecallTests(RecallProject):
         state["jobs"]["legacy"] = legacy
         self.write(state)
         before = self.journal.read_bytes()
-        self.assertEqual(self.cli("status", "original"), state["jobs"]["original"])
+        self.assertEqual(self.cli("status", "original"),
+                         dict(state["jobs"]["original"], level="through_stage", level_set_by=dict(by="default")))
         self.cli("status", "private", success=False)
         self.cli("status", "private", "--detail", "task", success=False)
         task = self.task()
@@ -1140,6 +1141,9 @@ class SourceRecallTests(RecallProject):
         state = self.store.empty()
         contract = dict(operation="ledger-import", term="invoice ledger", conditions={"object": self.LEDGER}, role="clerk")
         state["stages"]["r1"] = dict(contract=contract)
+        state["stages"]["g1"] = dict(contract=dict(operation="op-7", term="t", role="clerk", conditions={}, definition=dict(
+            goal="Reconcile the freight invoices of a quarter", subject="freight invoices")))
+        state["stages"]["g2"] = dict(contract=dict(operation="op-8", term="t", role="clerk", conditions={}, definition="text"))
         self.write(state)
 
         def rows(text, *names):
@@ -1161,6 +1165,9 @@ class SourceRecallTests(RecallProject):
         page = rows("Repeat the invoice ledger import.", "procedures")
         row = next(row for row in page["references"] if row["reference"]["id"] == "ledger-import")
         self.assertEqual((row["reference"]["revision"], row["active"], row["available"]), ("r1", False, False))
+        found = rows("Reconcile the freight invoices.", "procedures")["references"]
+        self.assertIn("g1", [row["reference"]["revision"] for row in found])
+        self.assertNotIn("g2", [row["reference"]["revision"] for row in found])
         row = rows("Render an engineering report from typed records.", "procedures")["references"][0]
         self.assertIn(row["available"], (True, False))
         self.assertTrue(row["availability_reason"] and row["entry_point"])

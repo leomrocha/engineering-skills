@@ -502,8 +502,10 @@ def prompt_hook(store, event):
         try:
             context = event.get("task_context")
             selected = operations.classify_prompt(prompt, context)
-            if selected is None:
-                return operations.prompt_route(store, prompt, context, _selection=None)
+            similar = catalogue.similar_control(prompt)
+            if selected is None or similar:
+                reply = operations.prompt_route(store, prompt, context, _selection=selected)
+                return operations.add_context(store, reply, similar) if similar else reply
             state = store.snapshot()
             if not components.effective(store, state, "hook", components.HOOK):
                 return {}

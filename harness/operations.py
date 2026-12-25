@@ -25,7 +25,7 @@ from .state import (
     RECALL_CONTEXT_KEYS, RECALL_KEYS, RelatedObjects, Store, digest, encode, object_terms, recall_metadata, recall_namespace,
     publication_matches, publish_candidate, recall_pointer_key, recall_scope, reference_identity,
     FUNCTION_WORDS, GENERIC_WORDS, RESTRICTED, PassageMatch, functional_context, names_object, prose_key,
-    remove_candidate, require, stage_publication, store_reference, text, unique_object,
+    remove_candidate, require, search_key, stage_publication, store_reference, text, unique_object,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -433,7 +433,7 @@ def read_provision(call, hit, spec, source_revision):
         "scope", "edition_id", "datum", "source_revision", "access", "locator",
         "quantity", "unit", "conditions",
     }, "unsupported applicability field")
-    observed = dict(primary, source_revision=source_revision, access=primary.get("access_scope", "local"))
+    observed = dict(primary, source_revision=source_revision, access=primary.get("access_scope"))
     if "datum" not in observed and isinstance(primary.get("conditions"), dict):
         observed["datum"] = primary["conditions"].get("datum")
     if "unit" not in observed:
@@ -441,7 +441,8 @@ def read_provision(call, hit, spec, source_revision):
     for key, value in expected.items():
         require(value is not None, f"expected applicability value unavailable: {key}")
         if observed.get(key) != value:
-            raise ProvisionExcluded(f"incompatible {key}")
+            raise ProvisionExcluded(f"incompatible {key}" if observed.get(key) is not None else
+                                    f"incompatible {key}: the record states no {'access_scope' if key == 'access' else key}")
     applicability = (record, source, source.get("citation", {}))
     if any(row.get("status") in {"withdrawn", "superseded"} for row in applicability):
         raise ProvisionExcluded("source is withdrawn or superseded")
@@ -971,12 +972,12 @@ def recall_required(call, contract, aliases, result):
 
 
 def obligations_needed(contract):
-    """Return whether the evidence of the contract must reach PASS."""
+    """Return True when the evidence of the contract must reach PASS."""
     return "evidence_requirements" in contract or contract.get("operation") in REVIEW_EVIDENCE
 
 
 def evidence_needed(contract):
-    """Return whether the result of the contract depends on a knowledge lookup."""
+    """Return True when the result of the contract depends on a knowledge lookup."""
     return obligations_needed(contract) or any(
         contract.get(key) for key in ("resource", "require_search", "retrieval", "require_method"))
 
@@ -1973,17 +1974,55 @@ RETRIEVAL_CONSTRAINT = re.compile(
     re.I,
 )
 STOP_REQUEST = re.compile(
-    r"^" + STOP_LEAD + STOP_WORDS + r"\s+(?P<target>(?!(?:button|command|condition|criteria|criterion|state)\b).+)$", re.I
+    r"^" + STOP_LEAD + r"(?P<verb>" + STOP_WORDS + r")\s+(?P<target>(?!(?:button|command|condition|criteria|criterion|state)\b).+)$", re.I
 )
+# These verbs also name engineering work: "terminate the cable", "suspend the beam". They stop only a run.
+ENGINEERING_VERB = re.compile(r"(?:terminate|suspend(?:s|ez|re|es)?|interrupt|interromp(?:s|ez|re|es)|discontinue)", re.I)
+RUN_NOUN = re.compile(WORK_NOUN + r"|simulations?|solve(?:rs?)?|programs?|commands?|servers?|programmes?|commandes?|serveurs?|solveurs?", re.I)
+PREPOSITION = frozenset("at by for from in into of on over to under with within a au aux avec dans de des du en entre par pour sur".split())
+QUESTION_TAIL = r"\s*(?:what|which|who|why|when|where|how|is|are|does|do|should|can|quel(?:le)?s?|pourquoi|comment|qui|que|est-ce)\b"
+
+
+def stop_request(clause):
+    """Return the match of a stop order with its target. A sentence about engineering work or a question is no stop order."""
+    match = STOP_REQUEST.fullmatch(clause)
+    if match is None:
+        return None
+    target = match["target"].strip(" .!?")
+    head = []
+    for word in re.findall(r"[^\W_]+", target)[:4]:
+        if search_key(word) in PREPOSITION:
+            break
+        head.append(word)
+    if EVERYTHING.fullmatch(target) or UNNAMED.fullmatch(target) or any(RUN_NOUN.fullmatch(word) for word in head):
+        return match
+    verb = ENGINEERING_VERB.fullmatch(match["verb"])
+    return None if verb or re.search("[:;]" + QUESTION_TAIL, target, re.I) else match
+
+
+def stop_parts(clause):
+    """Split "review A and stop B" and "stop A and stop B" before each further stop order."""
+    parts, start = [], 0
+    for joined in STOP_JOINED.finditer(clause):
+        if stop_request(clause[joined.end():]):
+            parts.append(clause[start:joined.start()].strip())
+            start = joined.end()
+    return [part for part in (*parts, clause[start:].strip()) if part]
 RESUME_REQUEST = re.compile(r"^(?:please\s+)?(?:continue|resume|carry on)\b", re.I)
 ROLE_ORDER = re.compile(
     r"^(?:please\s+)?(?:use|assign|select)\s+(?P<roles>.+?)"
     r"\s+(?:(?:as\s+(?:the\s+)?reviewer\s+)?to\s+|for\s+)(?P<subject>.+)$", re.I
 )
 LOAD_ORDER = re.compile(r"^(?:please\s+)?load\s+(?P<role>.+?)(?:\s*,?\s+and\s+wait)?$", re.I)
-AUDIT_REQUEST = re.compile(r"^(?:please\s+)?(?:audit|check|compare|inspect|open|read|review|verify|import|export|convert|save)\b", re.I)
-SUPPLIED_ONLY = re.compile(r"\b(?:using\s+only|from\s+only|supplied|provided)\b", re.I)
-LOCAL_PROCEDURE = re.compile(r"\b(?:checklist|procedure|standards?|code requirements?)\b", re.I)
+FRENCH_REVIEW = re.compile(
+    r"^(?:(?:please|veuillez|merci\s+de|s['’]il\s+(?:te|vous)\s+pla[îi]t,?)\s+)?(?:v[ée]rifi(?:e[rsz]?)|contr[ôo]le[rsz]?|reli(?:s|sez|re)"
+    r"|compare[rsz]?|inspecte[rsz]?|examine[rsz]?|ouvr(?:e|es|ez|ir)|li(?:s|sez|re)|importe[rsz]?|exporte[rsz]?|converti(?:s|ssez|r)"
+    r"|enregistre[rsz]?)\b", re.I
+)
+AUDIT_REQUEST = re.compile(r"^(?:please\s+)?(?:audit|check|compare|inspect|open|read|review|verify|import|export|convert|save)\b|"
+                           + FRENCH_REVIEW.pattern, re.I)
+SUPPLIED_ONLY = re.compile(r"\b(?:using\s+only|from\s+only|supplied|provided|uniquement|fournie?s?)\b", re.I)
+LOCAL_PROCEDURE = re.compile(r"\b(?:checklist|procedure|standards?|code requirements?|proc[ée]dures?|normes?|liste\s+de\s+contr[ôo]le)\b", re.I)
 TASK_MATCH_FIELDS = ("task_id", "revision", "owner", "scope")
 DRAFTING = ("engineering-writing", "engineering-controlled-language")
 RECONSTRUCTION = "request CAD reconstruction correction execution"
@@ -1995,7 +2034,7 @@ RECONSTRUCTION_SECTIONS = {
 
 def routing_decision(intent, operation, mode, evidence, reason, next_action, *,
                      owner=None, readers=(), skills=(), subject=None,
-                     revision=None, constraints=()):
+                     revision=None, constraints=(), **further):
     return {
         "intent": intent,
         "operation": operation,
@@ -2009,6 +2048,7 @@ def routing_decision(intent, operation, mode, evidence, reason, next_action, *,
         "skills": list(skills),
         "subject": subject,
         "constraints": list(constraints),
+        **further,
     }
 
 
@@ -2053,9 +2093,9 @@ def active_clauses(prompt):
 
 ACTION = (r"(?:audit|carry on|check|compare|continue|correct|examine|execute|explain|find|fix|inspect|investigate|open|plan"
           r"|prepare|propose|read|repair|resume|review|show|summari[sz]e|test|verify|v[ée]rifie\w*|corrige\w*|r[ée]pare\w*)\b")
-STOP_JOINED = re.compile(r"\s+and\s+(?=(?:stop|halt|pause)\s+.+$)", re.I)
+STOP_JOINED = re.compile(r"(?:,\s*(?:(?:and|then|et|puis)\s+)?|\s+(?:and|then|et|puis)\s+)(?=" + STOP_WORDS + r"\s)", re.I)
 STOP_THEN = re.compile(
-    r"\s+and\s+(?=(?:continue|resume|carry on|fix|repair|review|check|audit|explain)\b)", re.I
+    r"\s+(?:and|et)\s+(?=(?:continue[rz]?|resume|carry on|reprends|reprenez|fix|repair|review|check|audit|explain|v[ée]rifie[rz]?)\b)", re.I
 )
 
 
@@ -2082,11 +2122,11 @@ def request_names(prompt):
         if following := RESTRICTION_END.search(masked_text(constraint)):
             clauses, original = [*clauses, constraint[following.end():]], [*original, constraint[following.end():]]
     for clause, raw in zip(clauses, original):
-        if joined := STOP_JOINED.search(clause):
-            clause = raw = clause[:joined.start()]
+        if len(parts := stop_parts(clause)) > 1:
+            clause = raw = parts[0]
         if STOP_ALONE.fullmatch(clause):
             continue
-        if STOP_REQUEST.fullmatch(clause):
+        if stop_request(clause):
             following = STOP_THEN.search(clause)
             if not following:
                 continue
@@ -2336,19 +2376,9 @@ def classify_prompt(prompt, context=None):
 
     stop_clauses = []
     retained_clauses = []
-    for part in clauses:
-        coordinated = STOP_JOINED.search(part)
-        if coordinated:
-            retained_clauses.append(part[:coordinated.start()].strip())
-            target = part[coordinated.end():].strip()
-            directive = STOP_REQUEST.fullmatch(target)
-            if directive and EVERYTHING.fullmatch(directive["target"].strip(" .!?")):
-                return decision("stop", "stop all work", "stop", "none", "explicit-global-stop",
-                                "Stop all work immediately.", subject="all work")
-            stop_clauses.append(target)
-            continue
+    for part in [part for clause in clauses for part in stop_parts(clause)]:
         alone = STOP_ALONE.fullmatch(part)
-        match = None if alone else STOP_REQUEST.fullmatch(part)
+        match = None if alone else stop_request(part)
         if match and UNNAMED.fullmatch(match["target"].strip(" .!?")):
             alone, match = part, None
         if match:
@@ -2377,14 +2407,27 @@ def classify_prompt(prompt, context=None):
             retained_clauses.append(part)
 
     # A stop order with a reason or a comment stays a stop order. Only another request that has a route keeps the rest.
-    if stop_clauses and (not retained_clauses or classify_prompt(". ".join(retained_clauses), context) is None):
-        match = None if STOP_ALONE.fullmatch(stop_clauses[0]) else STOP_REQUEST.fullmatch(stop_clauses[0])
-        if match and UNNAMED.fullmatch(match["target"].strip(" .!?")):
-            match = None
-        target = match["target"].strip(" .!?") if match else ""
-        if target:
-            return decision("stop", "stop affected work", "stop", "none",
-                            "explicit-stop-target", "Stop the named operation only.", subject=target)
+    # A continuation stays beside the stop order as a constraint.
+    continued = [part for part in retained_clauses if RESUME_REQUEST.match(part)]
+    others = [part for part in retained_clauses if part not in continued]
+    rest = classify_prompt(". ".join(retained_clauses), context) if stop_clauses and retained_clauses else None
+    if stop_clauses and (rest is None or not others and rest["mode"] == "blocked"):
+        constraints.extend(continued)
+        targets, unresolved = [], False
+        for clause in stop_clauses:
+            match = None if STOP_ALONE.fullmatch(clause) else STOP_REQUEST.fullmatch(clause)
+            target = match["target"].strip(" .!?") if match else ""
+            if not target or UNNAMED.fullmatch(target):
+                unresolved = True
+            elif target not in targets:
+                targets.append(target)
+        if targets:
+            further = dict(subjects=targets) if len(targets) > 1 else {}
+            if unresolved:
+                further["unresolved"] = "One stop order names no operation."
+            return decision("stop", "stop affected work", "stop", "none", "explicit-stop-target",
+                            "Stop the named operations only." if len(targets) > 1 else "Stop the named operation only.",
+                            subject=targets[0], **further)
         return decision("ambiguous", "clarify stop target", "clarify", "active task context",
                         "stop-target-unresolved", "Which active task or operation should stop?")
 
@@ -2414,6 +2457,9 @@ def classify_prompt(prompt, context=None):
         if match and (excluded := profiles.get(profile_phrase(match["role"]))):
             excluded_owners.add(excluded)
     if RESUME_REQUEST.match(start):
+        if context is None:
+            # The host gives no task to compare. The prompt goes on like each other request without a route.
+            return None
         return continuation_decision(context, profiles, constraints, excluded_owners)
 
     load = LOAD_ORDER.fullmatch(start)
@@ -2448,8 +2494,8 @@ def classify_prompt(prompt, context=None):
 
     archive = ARCHIVE_REQUEST.search(active) and re.search(r"\b(?:find|search|check|look up|query|retrieve)\b", active, re.I)
     step = re.search(STEP_FORMAT, subject, re.I)
-    load_case = re.search(r"\b(?:structural\s+load|load\s+case)\b", subject, re.I)
-    clearance = re.search(r"\bbearing\s+clearance\b", subject, re.I)
+    load_case = re.search(r"\b(?:structural\s+load|load\s+case|cas\s+de\s+charges?)\b", subject, re.I)
+    clearance = re.search(r"\bbearing\s+clearance\b|\bjeu\s+(?:du|des|de)\s+(?:roulements?|paliers?)\b", subject, re.I)
     if SOFTWARE_OBJECT.search(subject):
         inferred = discipline(subject)
     elif load_case:
@@ -2460,6 +2506,11 @@ def classify_prompt(prompt, context=None):
         inferred = discipline(subject)
         if inferred == "independent-technical-reviewer" and not explicit:
             inferred = None
+        if not explicit and FRENCH_REVIEW.match(subject):
+            from .requests import disciplines
+
+            found = [row["id"] for row in disciplines(subject.replace("’", "'")) if row["strong"]]
+            inferred = found[0] if found else inferred
     owner = explicit or inferred
     current = context.get("current_task") if isinstance(context, dict) else None
     context_owner = current.get("owner") if isinstance(current, dict) else None
@@ -2486,7 +2537,7 @@ def classify_prompt(prompt, context=None):
                         owner=owner, subject=subject)
     readers = ("cad-expert",) if load_case and re.search(r"\bIFC\b", subject, re.I) else ()
     required = ()
-    if clearance and re.search(r"\bdrawing\b", subject, re.I):
+    if clearance and re.search(r"\bdrawing\b|\b(?:le|un|ce|du|au)\s+(?:plan|dessin)\b", subject, re.I):
         readers = ("drawing",)
         required = ("feature-tolerances",)
 
@@ -2619,6 +2670,17 @@ def route_section(store, m, skill, section, sha):
 
 def hook_context(text):
     return dict(hookSpecificOutput=dict(hookEventName="UserPromptSubmit", additionalContext=text))
+
+
+def add_context(store, reply, text):
+    """Put one more sentence before the context of a hook reply. An owner who turned the hook off gets none."""
+    state = store.snapshot()
+    if (reply and "hookSpecificOutput" not in reply or not resolve(store, state)["harness"]
+            or not components.effective(store, state, "hook", components.HOOK)):
+        return reply
+    context = (reply or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+    longer = hook_context((text + " " + context).strip())
+    return longer if hook_size(longer) <= MAX_HOOK_BYTES else reply
 
 
 def hook_size(response):
@@ -2769,6 +2831,34 @@ def suggestion_route(store, prompt):
     return fit_recall({}, related, lambda payload: hook_context(lead + "Earlier work: " + encode(payload).decode()))
 
 
+LANGUAGE_NOTICE = ("The stop patterns read English and French. They know no first word and fewer than one of four words of this "
+                   "request, so a stop order in it has no route.")
+# Frequent words of short English and French prompts that name no object. They only show the language of a prompt.
+COMMON_WORDS = frozenset("""
+add ahead answer been better big build change changes clean code commit create data days delete didn doesn don done every example file files first follows
+going good great hi idea into just keep know like ll long ls many maybe merge message nice nothing old per please pull push re really
+recommend rename restart right run s same second set something sorry sure t tests text thing things think time today tomorrow two undo very want wait way week well went
+whole why without word words working write year yesterday
+accord ajoute allons alors apres aussi avant avoir bien bon bonne ca change chaque chose code comme cree deja demain dernier deux dire dis donc
+donne ecris ensuite etre exemple hier jamais jour juste laisse lance maintenant meme merci mets mieux moins mot nouveau oublie parfait parce peu peut
+peux premier puis quoi relance rien sera seulement si supprime sois tel temps toujours travail tres trop trouve va vais vas veux voir voila
+vraiment
+""".split())
+
+
+FILE_NAME = re.compile(r"\S*[/\\]\S*|\S+\.[A-Za-z]\w{0,5}\b")
+
+
+def language_covered(prompt):
+    """Return True when the first word of a prompt, or one word in four, belongs to the languages of the stop patterns."""
+    words = [search_key(word) for word in re.findall(r"[^\W\d_]{2,}", FILE_NAME.sub(" ", masked_text(prompt)))]
+    if not words or REQUEST_START.match(prompt.strip()):
+        return True
+    known = [word in FUNCTION_WORDS or word in GENERIC_WORDS or word in COMMON_WORDS or bool(RUN_NOUN.fullmatch(word))
+             for word in words]
+    return known[0] or 4 * sum(known) >= len(words)
+
+
 def request_suggestion(store, prompt, state=None):
     """Return the text of the suggestion, or None."""
     from .requests import suggest
@@ -2788,14 +2878,19 @@ def request_suggestion(store, prompt, state=None):
     if not suggestion["disciplines"] and model.get("discipline"):
         suggestion["disciplines"] = [dict(id=model["discipline"], terms=[])]
         added.append(f'discipline (probability {model["discipline_probability"]:.2f})')
-    if not suggestion["question_type"] and not suggestion["disciplines"]:
+    cut = suggestion.get("characters_total")
+    found = suggestion["question_type"] or suggestion["disciplines"]
+    notice = None if found or language_covered(prompt) else LANGUAGE_NOTICE
+    if not suggestion["question_type"] and not suggestion["disciplines"] and not cut and not notice:
         return None
     state = store.snapshot() if state is None else state
     if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
         return None
     kind = suggestion["question_type"]
     names = ", ".join(row["id"] for row in suggestion["disciplines"])
-    parts = ["Suggestion from words of the request. It selects no profile and grants no permission. Ignore it when it does not fit."]
+    parts = [notice] if notice else []
+    if kind or names or cut:
+        parts.append("Suggestion from words of the request. It selects no profile and grants no permission. Ignore it when it does not fit.")
     if names:
         parts.append(f"Possible disciplines: {names}.")
     if kind:
@@ -2803,6 +2898,8 @@ def request_suggestion(store, prompt, state=None):
                      "of the skill engineering-discussion: keep every claim, also the claims that disagree. The owner decides.")
     if added:
         parts.append("The local classifier gave: " + ", ".join(added) + ".")
+    if cut:
+        parts.append(f"It reads the first {suggestion['characters_read']} of {cut} characters.")
     return " ".join(parts)
 
 
@@ -2888,11 +2985,9 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
 
 
 def target(store, name):
-    path = store.project / registry.relative(name)
-    require(
-        path.suffix == ".json" and path.resolve() == path and path.parent.is_dir(),
-        "choose a direct project JSON output path",
-    )
+    path = store.project / registry.relative(name, "output_path", (".json",))
+    require(path.parent.is_dir(), f"output_path {name}: its folder does not exist")
+    require(path.resolve() == path, f"output_path {name}: a link leads to another file")
     return path
 
 
@@ -3210,7 +3305,7 @@ def rejected_result(job, state=None):
 
 
 def result_waits(job):
-    """Return whether a request holds a computed result that waits for a decision of the owner.
+    """Return True for a request with a computed result that waits for a decision of the owner.
 
     The status is `CONFLICT` when two receipts disagree and `INTERRUPTED` in the other cases, `technical_status` is
     `VERIFIED`, and `gap` states what is open. An earlier version stored one other status word for the same state.
@@ -3322,7 +3417,8 @@ def compare_reuse_candidates(store, state, job, *, current_candidate=None):
                         outcome=_receipt_outcome(prior), receipt=prior) for prior in eligible),
                   key=lambda row: (row["id"], row["digest"]))
     persisted = state.get("jobs", {}).get(job.get("request_id"))
-    if (current_candidate is None and (job.get("status") in {"VERIFIED", "FAILED"} or result_waits(job))
+    if (current_candidate is None and (job.get("status") == "VERIFIED" or job.get("status") == "FAILED" and job.get("stable_failure")
+                                       or result_waits(job))
             and not job.get("reuse") and persisted is not None
             and digest(persisted) == digest(job)):
         current_candidate = job
@@ -3568,8 +3664,8 @@ def _choice_source_valid(store, state, pin, jobs, refs):
             return False
     if pin["kind"] == "skill":
         for job, ref in zip(jobs, refs):
-            if job and type(job.get("route", {}).get("skill_digests")) is dict:
-                if job["route"]["skill_digests"].get(pin["id"]) == pin["revision"]:
+            if job and type(job_route(state, job).get("skill_digests")) is dict:
+                if job_route(state, job)["skill_digests"].get(pin["id"]) == pin["revision"]:
                     return True
                 continue
             revision = state.get("active", {}).get(ref.get("operation"))
@@ -5957,7 +6053,8 @@ def prepare(store, op, request):
             if "retrieval" in data:
                 contract["retrieval"] = data["retrieval"]
             contract = search_contract(op, data, contract)
-            job["next"] = "resolve catalogue access and retry this request"
+            job["next"] = (f"No registered procedure has the operation {op}. The search for one did not end: "
+                           "resolve catalogue access and retry this request")
         else:
             _, snapshot = registry.snapshot_for(state, op, revision)
             contract = snapshot["contract"]
@@ -6091,6 +6188,10 @@ def prepare(store, op, request):
                     )
                 else:
                     job["next"] = "curate the missing source for " + contract["term"]
+            if job["next"].startswith("curate the missing source for "):
+                job["next"] += ". eng_sk_procedure find GOAL searches the stored procedures by their goal"
+            job["next"] = (f"No registered procedure has the operation {op}. eng_sk stage registers one. Registered operations: "
+                           f"{', '.join(job['available']) or 'none'}. Next step of the search: " + job["next"])
             if job["repetitions"] > 1:
                 job["next"] += (
                     ". Compare candidate scripts and extend a matching contract or stage a new one"
@@ -6130,6 +6231,11 @@ def prepare(store, op, request):
             mode="local",
             current_job=verified_prepare_job(store, state, ident, fingerprint),
         )
+        full_route = job.pop("route", None)
+        if full_route is not None:
+            # The jobs of one role hold the same skill text. The journal keeps it one time.
+            job["route_digest"] = digest(full_route)
+            state.setdefault("route_texts", {})[job["route_digest"]] = full_route
         if job["status"] == "PENDING":
             route(contract["role"], "local-retrieval", store=store, state=state)
             components.require_reader(store, state, op, reviewed=bool(contract.get("cad_reader")))
@@ -6177,9 +6283,17 @@ def prepare(store, op, request):
             state["jobs"][ident] = job
             if job.get("reuse"):
                 choose_receipt(store, state, job, reused, PROJECT_CHOICE if projection else SAME_PINS, projection=projection)
-    reply = dict(job, receipt=reused) if job.get("reuse") else job
-    reply["functional_context"] = functional
+    reply = dict(job, functional_context=functional)
+    if full_route is not None:
+        reply["route"] = full_route
+    if job.get("reuse"):
+        reply["receipt"] = reused
     return prepare_recall_reply(reply, recall)
+
+
+def job_route(state, job):
+    """The route of a job. A new job names it by its digest, and an old job holds its complete text."""
+    return job.get("route") or state.get("route_texts", {}).get(job.get("route_digest")) or {}
 
 
 def check(store, state, job, *, dispatch=True, observations=None):
@@ -6219,7 +6333,8 @@ def check(store, state, job, *, dispatch=True, observations=None):
     require(digest(job["request"]["input"]) == job["input_digest"], "input changed")
     components.require_reader(store, state, job["operation"], reviewed=bool(snapshot["contract"].get("cad_reader")))
     require(
-        job["route"] == route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state),
+        job.get("route_digest", digest(job.get("route")))
+        == digest(route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state)),
         "route changed",
     )
     if job.get("execution_key"):
@@ -9511,7 +9626,9 @@ def find_procedures(store, state, ask):
     for revision, stored in state["stages"].items():
         contract = stored["contract"]
         operation = contract["operation"]
-        match = best(operation, contract.get("term"), recall_metadata(contract.get("conditions"), ("object",)).get("object"))
+        stated = contract.get("definition") if isinstance(contract.get("definition"), dict) else {}
+        match = best(operation, contract.get("term"), stated.get("goal"), stated.get("subject"),
+                     recall_metadata(contract.get("conditions"), ("object",)).get("object"))
         if match:
             active = state["active"].get(operation) == revision
             rows.append((match["rank"], operation, revision, found_row(
@@ -9580,7 +9697,6 @@ def find_knowledge(store, state, clauses, offset, count, size):
     words = " ".join(clauses).split()
     term = " ".join([word for word in words if names_object([word], FUNCTION_WORDS | GENERIC_WORDS)]
                     or [word for word in words if names_object([word])])
-    require(len(term) <= 512, "the knowledge search takes 512 characters. Name the object in a shorter text")
     with coordinator(None, query, project=store.project, session_id=store.session) as (call, _):
         inventory = call(None, "list_kbs", {})
         kept = [row["kb"] for row in inventory if "error" not in row and set(row["tools"]) - {"search_kbs"}]

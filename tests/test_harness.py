@@ -235,6 +235,17 @@ class Work(unittest.TestCase):
         path.write_text(json.dumps(pump()))
         self.assertEqual(self.cli("/eng_sk_plan", path.name), self.cli("plan", path.name))
 
+    def test_a_refused_path_names_its_purpose_its_value_and_the_rule(self):
+        for name, rule in {"config.yaml": "the launcher accepts .json files only", "../a.json": "the path leaves the project with ..",
+                           "/a.json": "the path is absolute, and the launcher reads paths relative to the project",
+                           ".hidden/a.json": "a part of the path is hidden", "./a.json": "the direct form of the path is a.json",
+                           "absent/a.json": "its folder does not exist"}.items():
+            with self.subTest(name=name), self.assertRaises(ValueError) as caught:
+                operations.target(self.store, name)
+            self.assertEqual(str(caught.exception), f"output_path {name}: {rule}")
+        with self.assertRaisesRegex(ValueError, r"^dependency run.sh: the launcher accepts .json and .py files only$"):
+            registry.relative("run.sh")
+
     def test_a_refusal_keeps_its_cause_and_hides_a_private_text(self):
         for text in ("ineligible deployment: additional calls off, location restricted", "read docs/a/b.md, line 3",
                      "valeur refus\u00e9e: 5 % / 3", "see /eng_sk_status"):
@@ -807,7 +818,9 @@ class Work(unittest.TestCase):
             )
         self.assertEqual(job["status"], "BLOCKED")
         self.assertEqual(job["knowledge_gaps"], [])
-        self.assertEqual(job["next"], "curate the missing source for layout")
+        self.assertEqual(job["next"], (
+            "No registered procedure has the operation layout. eng_sk stage registers one. Registered operations: none. Next step "
+            "of the search: curate the missing source for layout. eng_sk_procedure find GOAL searches the stored procedures by their goal"))
 
     def test_archive_hook_supplies_instructions(self):
         with patch.object(operations, "evidence") as evidence:

@@ -61,16 +61,16 @@ def host():
     )
 
 
-def relative(name):
+def relative(name, purpose="dependency", suffixes=(".json", ".py")):
+    """Return a path inside the project. A refusal names the purpose, the value and the rule."""
     path = Path(text(name))
-    require(
-        not path.is_absolute()
-        and ".." not in path.parts
-        and path.as_posix() == name
-        and not any(p.startswith(".") for p in path.parts)
-        and path.suffix in (".json", ".py"),
-        "use a direct relative dependency path",
-    )
+    for broken, rule in (
+            (path.is_absolute(), "the path is absolute, and the launcher reads paths relative to the project"),
+            (".." in path.parts, "the path leaves the project with .."),
+            (any(part.startswith(".") and part != ".." for part in path.parts), "a part of the path is hidden"),
+            (path.as_posix() != name, f"the direct form of the path is {path.as_posix()}"),
+            (path.suffix not in suffixes, f"the launcher accepts {' and '.join(suffixes)} files only")):
+        require(not broken, f"{purpose} {name}: {rule}")
     return path
 
 

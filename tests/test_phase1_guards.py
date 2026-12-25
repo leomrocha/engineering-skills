@@ -134,10 +134,10 @@ class GuardTests(unittest.TestCase):
         ref = self.authorize_measure("alias-write", alias.name)
         self.assertEqual(self.governed("alias-write", ref, alias.name)["status"], "PENDING")
         alias.symlink_to(real.name)
-        with self.assertRaisesRegex(ValueError, "direct project JSON"):
+        with self.assertRaisesRegex(ValueError, "a link leads to another file"):
             self.authorize_measure("indirect", alias.name, digest(real.read_bytes()))
         with patch.object(registry, "invoke") as worker:
-            with self.assertRaisesRegex(ValueError, "direct project JSON"):
+            with self.assertRaisesRegex(ValueError, "a link leads to another file"):
                 self.run_job("alias-write")
             worker.assert_not_called()
         ref = self.authorize_measure("wrong-digest", real.name, digest(real.read_bytes()), "1" * 64)
@@ -489,6 +489,58 @@ class GuardTests(unittest.TestCase):
         self.assertEqual((found["conditions"]["temperature_C"], found["competing"]), (80, {"temperature_C": [
             dict(value=80, source="request.conditions"), dict(value=20, source="evidence.E1")]}))
         self.assertEqual(state_module.functional_context(request)["competing"], {})
+
+    def test_a_failure_of_the_host_is_not_reused_and_the_messages_of_a_procedure_stay_with_the_job(self):
+        entry = self.project / "fixture-conversion.py"
+        entry.write_text('import json, sys\nsys.stderr.write("warning: extrapolated")\nprint(json.dumps({"result": 2}))\n')
+        contract = dict(entry=entry.name, owner="fixture", source="fixture", role="mechanical-engineer",
+                        operation="fixture-conversion", term="fixture check", conditions=self.conditions, checks=["result"],
+                        cases=[dict(input={"value": 2}, expected={"result": 2})])
+        staged = registry.stage(self.store, contract)
+        self.assertEqual(staged["cases"][0]["messages"]["text"], "warning: extrapolated")
+        registry.activate(self.store, "fixture-conversion", staged["revision"], self.store.snapshot()["active"]["fixture-conversion"],
+                          "reviewer")
+        self.conversion("host-1")
+        killed = ["/bin/sh", "-c", f"printf '{registry.STARTED.strip()}\\n' >&2; kill -9 $$"]
+        with patch.object(registry, "command", return_value=killed):
+            failed = self.run_job("host-1")
+        self.assertEqual((failed["status"], failed["stable_failure"], failed["gap"]),
+                         ("FAILED", False, "signal 9 ended the procedure"))
+        self.conversion("host-2")
+        for ident in ("host-2", "host-1"):
+            reply = self.run_job(ident)
+            self.assertEqual((reply["status"], (reply.get("receipt") or reply)["procedure_messages"]["text"]),
+                             ("VERIFIED", "warning: extrapolated"))
+        self.assertEqual(operations.compact_job(self.store.snapshot()["jobs"]["host-2"])["procedure_messages"]["bytes_total"], 21)
+
+    def test_a_result_names_absent_limits_and_keeps_stated_ones(self):
+        self.conversion("no-limits")
+        reply = self.run_job("no-limits")
+        self.assertEqual((reply["limits"], reply["limits_missing"]), (None, "the procedure states no limits of its result"))
+        self.install_helper("limited", self.conditions, {"value": 2}, limits="up to 40 C")
+        self.invoke("prepare", dict(request_id="limited", input={"value": 2}, conditions=self.conditions), operation="limited")
+        reply = self.run_job("limited")
+        self.assertEqual(reply["limits"], "up to 40 C")
+        self.assertNotIn("limits_missing", reply)
+
+    def test_the_journal_keeps_the_text_of_a_route_one_time(self):
+        for ident in ("route-1", "route-2", "route-old"):
+            prepared = self.conversion(ident, input={"value": ident})
+            self.assertEqual(digest(prepared["route"]), prepared["route_digest"])
+        state = self.store.snapshot()
+        jobs = [state["jobs"][ident] for ident in ("route-1", "route-2")]
+        self.assertEqual([list(state["route_texts"])] * 2, [[job["route_digest"]] for job in jobs])
+        self.assertTrue(all("route" not in job and len(encode(job)) < 8000 for job in jobs))
+        self.assertEqual(self.run_job("route-1")["status"], "VERIFIED")
+        # A job of an earlier version holds the text and stays usable.
+        with self.store.transaction() as state:
+            old = state["jobs"]["route-old"]
+            old["route"] = state["route_texts"][old.pop("route_digest")]
+        self.assertEqual(self.run_job("route-old")["status"], "VERIFIED")
+        with patch.dict(self.store.snapshot()["jobs"]["route-2"]), self.store.transaction() as state:
+            state["jobs"]["route-2"]["route_digest"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "route changed"):
+            self.run_job("route-2")
 
     def test_a_calculation_gives_its_result_without_a_knowledge_source(self):
         patch.stopall()

@@ -1542,6 +1542,18 @@ class Phase1Retrieval(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "incompatible unit"):
             operations.read_provision(mismatched_call, hit, specification, "catalog-r1")
+        # A record without an access scope does not count as local.
+        specification["matching"]["access"] = "local"
+        with self.assertRaisesRegex(ValueError, "^incompatible access: the record states no access_scope$"):
+            operations.read_provision(exact_call, hit, specification, "catalog-r1")
+
+        def local_call(context, tool, arguments):
+            reply = exact_call(context, tool, arguments)
+            if tool == "get":
+                reply["result"]["access_scope"] = "local"
+            return reply
+
+        self.assertEqual(operations.read_provision(local_call, hit, specification, "catalog-r1")["claim"], 4.0)
 
     def test_question_maps_through_required_provision_to_answer_or_missing(self):
         self.evidence_fixture()
