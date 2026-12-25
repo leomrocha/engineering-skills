@@ -2617,6 +2617,70 @@ def request_work(prompt, parts=None):
     return work(clauses, [pair(value) for value in limits], stops)
 
 
+INDEFINITE = r"(?:an?|each|every|any|une?|chaque)\b(?!\s+(?:single|seule?)\b)"
+DEFINITE = r"(?:the|this|these|those|my|your|our|all|it|them|le|la|les|ce|cette|ces|mon|ma|mes|notre|nos|tout|toute?s|tous)\b"
+DESCRIBED_WITHOUT = re.compile(r"(?:without|sans)\s+(?:\w+ly\s+)?\w+\s+" + INDEFINITE, re.I)
+# "Stop every agent" and "stop a run now" stay orders: the target holds no more than a noun, or a time for the assistant.
+DESCRIBED_STOP = re.compile(r"(?!(?:each|every|any|chaque)\s+[\w-]+$)(?!.*\b" + STOP_TIME + r"$)(?!.*\b(?:please|merci)$)" + INDEFINITE, re.I)
+# "Without renaming a column and leave the drawing unchanged", "stop a timer and the pump": a second object of its own.
+FURTHER_ORDER = re.compile(r"(?:\b(?:and|or|but|et|ou|mais)|,)\s+(?:(?:then|puis)\s+)?(?:" + DEFINITE
+                           + r"|(?:leave|keep|do\s+not|don['’]?t|never|no|not|without|ne|sans)\b)", re.I)
+FUNCTION_NOUN = re.compile(r"(?:(?:the|an?|la|le|une?)\s+)?(?:helper|function|method|class|script|fonction|m[ée]thode|classe)\b", re.I)
+# The start of an order for the assistant: a courtesy, work on present things, or an object that the project holds.
+ORDER_START = re.compile(
+    r"(?:please|pls|kindly|you|can|could|would|will|let['’]?s|i|we|veuillez|merci|now|then"
+    r"|fix|repair|correct|refactor|review|audit|continue|resume|execute|investigate|inspect|examine|update|improve"
+    r"|corrige\w*|r[ée]pare\w*|v[ée]rifie\w*|reprend\w*|continue\w*|ex[ée]cute\w*)\b|[^\W\d_]+\s+" + DEFINITE, re.I)
+NAMED_THING = re.compile(r"\ufff0|[\w-]/[\w-]|\w_\w|\b[\w-]+\.[a-z]{2,4}\b", re.I)
+
+
+def described_function(text, names):
+    """Read a text for the search of functions: None for another search or for a text without a stop order and a restriction.
+
+    `search` holds the words that `request_names` leaves out. `text` holds the clauses that describe a function, and `order` the
+    rest of the text. `order` is None when no part describes one. "Stop a process group after its launcher ended" and "write an archive without overwriting an
+    existing file" describe one. An order names a definite object, everything or nothing, or it addresses the assistant. A
+    sentence that starts with a negation is always an order.
+    """
+    if text is None or "helpers" not in names or not set(names) <= set(PASSAGE_SOURCES):
+        return None
+    clauses, constraints, original = active_clauses(text)
+    search, kept, described = [], list(constraints), []
+    for clause, raw in zip(clauses, original):
+        orders, found, shown = [], False, raw
+        for part in stop_parts(clause):
+            if STOP_ALONE.fullmatch(part) or not (stop := stop_request(part)):
+                orders += [part] * bool(STOP_ALONE.fullmatch(part))
+                continue
+            target = stop["target"].strip(" .!?")
+            if EVERYTHING.fullmatch(target) or UNNAMED.fullmatch(target):
+                orders.append(part)
+                continue
+            search.append(part)
+            following = STOP_THEN.search(part)
+            if following:
+                target = part[stop.start("target"):following.start()]
+            if stop.start("verb") or not DESCRIBED_STOP.match(target) or FURTHER_ORDER.search(RESTRICTION.sub(" ", target)):
+                orders.append(part)
+                continue
+            found = True
+            if following and ORDER_START.match(part, following.end()):
+                orders.append(part[following.end():])
+        spans = [*RESTRICTION.finditer(clause)]
+        lead = clause[:spans[0].start()].strip(" ,") if spans else ""
+        free = found or bool(FUNCTION_NOUN.match(lead)) or bool(lead) and not ORDER_START.match(lead) and not NAMED_THING.search(lead)
+        for span in spans:
+            if free and DESCRIBED_WITHOUT.match(span[0]) and not FURTHER_ORDER.search(span[0]):
+                found = True
+                search.append(span[0].split(None, 1)[1])
+            else:
+                orders.append(span[0])
+                shown = shown.replace(span[0], "").strip(" ,")
+        described += [shown] * found
+        kept += [*orders, *(part[0] for part in EXCLUSION_PART.finditer(clause))] if found else [raw]
+    return dict(search=search, text=". ".join(described), order=". ".join(kept) if described else None) if search else None
+
+
 def restriction_line(line):
     """True when a line of a document states a restriction by the words that this module lists."""
     line = re.sub(r"^\s*(?:(?:[-*+>#]+|\d+[.)])\s+)+", "", line).replace("**", "").replace("__", "")
@@ -11410,16 +11474,20 @@ def named_subject(goals, asked, recorded):
     gaps += [dict(field="subject", reason="the request does not decide between: " + "; ".join(names)) for names in unclear]
     if absent:
         gaps.append(dict(field="subject", reason="no record holds an object that the request names: " + ", ".join(absent)))
+        # Each match gives a part of a recorded name, and the request names its object with a number that no record holds.
+        if all(match["rank"] >= 3 for match in asked.values()):
+            return "not_recorded", gaps
     return "ambiguous" if unclear else "named", gaps
 
 
 NO_REQUEST = "no request exists: the command gives no text"
 
 
-def project_context(store, state, text, related, rows, sources, *, operation=None, limit=RECALL_PAGE, more=None):
+def project_context(store, state, text, related, rows, sources, *, operation=None, limit=RECALL_PAGE, more=None, described=None):
     """Group the references of one request: subject, goal, kinds of work, permissions, limits, instructions, failures, earlier work and gaps.
 
-    The function reads the journal snapshot and the rows of the searched sources. It fills no gap.
+    The function reads the journal snapshot and the rows of the searched sources. It fills no gap. `described` is the reply of
+    `described_function` for a text that describes a function.
     """
     state = readable_journal(store, state)
     (goals, limits), asked, jobs = related["parts"], related["asked"], state["jobs"]
@@ -11446,7 +11514,13 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
             subject_state = "ambiguous"
             gaps.append(dict(field="subject", reason=f"the request does not decide between the occurrences of {name}: "
                                                      + "; ".join(values)))
-    selected = {} if text is None else classify_prompt(text) or {}
+    # The part of a text that describes a function gives no route, no kind of work and no permission.
+    order, work_parts = text, related["parts"]
+    if described:
+        order = described["order"]
+        work_parts = request_parts(order)
+        goals, limits = [described["text"], *(goal for goal in work_parts[0] if goal not in described["text"])], work_parts[1]
+    selected = classify_prompt(order) or {} if order else {}
     goal = dict(text=". ".join(goals) or None, operation=selected.get("operation") or operation, mode=selected.get("mode"))
     if goal["text"] is None:
         gaps.append(dict(field="goal.text", reason=NO_REQUEST if text is None else "the request holds restrictions and no goal"))
@@ -11524,7 +11598,9 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
 
     from .requests import obligation_rows
 
-    work = request_work(text or "", related["parts"])
+    work = request_work(order or "", work_parts)
+    if described:
+        gaps.append(dict(field="work.permissions", reason="the text describes a function; the description is no order"))
     if not work["kinds"]:
         gaps.append(dict(field="work.kinds", reason=NO_REQUEST if text is None else "the English and French words of the request name no kind of work; read the request"))
     if silent := [name for name, row in work["permissions"].items() if row["state"] == "not_stated"]:
@@ -11850,6 +11926,9 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     required = [row for row in journal if row["reference"]["kind"] in MANDATORY_KINDS]
     clauses, _, subjects = request_names(text or "")
     clauses = clauses if subjects is None else subjects
+    function = described_function(text, names)
+    if function:
+        clauses = [*clauses, *function["search"]]
     ask, matches, absent, states, pins = PassageMatch(clauses), {}, {}, {}, {}
 
     def outcome(name, total, gaps, unavailable=False):
@@ -11988,7 +12067,8 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     result["context"] = project_context(
         store, state, text, related, matches.get("documents", ()), [steady if steady and row["source"] == "knowledge" else row for row in result["sources"]],
         operation=operation, limit=size, more=recall_command(
-            store, repeat, operation=operation, task=task, sources=names, limit="all"))
+            store, repeat, operation=operation, task=task, sources=names, limit="all"),
+        described=function if function and function["order"] is not None else None)
     for row in page:
         row.pop("hit", None)
     if repeat == "-" and not tool:
