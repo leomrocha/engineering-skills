@@ -131,6 +131,32 @@ class Readings(unittest.TestCase):
         self.assertNotIn('spread', check)
 
 
+class Unread(unittest.TestCase):
+    """Each result without a value names its cause."""
+    def test_a_reading_without_a_value_beside_another_is_named(self):
+        found = evaluate(limit(), size=[q(9, 'mm'), q(None, 'mm')])
+        self.assertEqual((found['outcome'], found['information'], found['text']),
+                         ('UNKNOWN', 'INCOMPLETE', 'One reading of size states no value.'))
+        self.assertEqual(evaluate(limit(), size=[q(9, 'mm')])['text'], '')
+
+    def test_a_negative_tolerance_is_named(self):
+        facts = dict(size=q(1, 'mm'), nominal=q(1, 'mm'))
+        found = evaluate(deviation(), **facts, tolerance=q(-1, 'mm'))
+        self.assertEqual((found['outcome'], found['information']), ('UNKNOWN', 'INCOMPLETE'))
+        self.assertEqual(found['text'], 'tolerance = -1 mm is not usable: a tolerance is not below 0.')
+
+    def test_a_calculation_without_a_value_names_the_reason(self):
+        for record, value, reason in ((product(unit='mm', op='reciprocal'), 0, 'the input is not above 0'),
+                                      (product(unit='mm'), 10 ** 400, 'the result is too large for a number of the reply')):
+            with self.subTest(reason=reason):
+                found = evaluate(record, temp=q(value, 'mm'))
+                self.assertEqual((found['outcome'], found['information'], found['calculation']['value']), ('UNKNOWN', 'INCOMPLETE', None))
+                self.assertIn(reason, found['text'])
+
+    def test_a_whole_number_above_each_float_is_compared(self):
+        self.assertEqual(evaluate(limit(), size=q(10 ** 400, 'mm'))['outcome'], 'FAIL')
+
+
 class OpenItems(unittest.TestCase):
     def test_a_supplied_fact_that_no_check_reads_is_named(self):
         for size, outcome in ((10, 'PASS'), (11, 'FAIL')):

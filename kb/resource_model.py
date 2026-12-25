@@ -14,7 +14,7 @@ BRANCHES = dict(zip(OUTCOMES, ('continue', 'correct discrepancy', 'obtain missin
 
 def valid(value, kind):
     if kind == 'number':
-        return type(value) in (float,int) and math.isfinite(value)
+        return type(value) is int or type(value) is float and math.isfinite(value)
     if kind == 'text':
         return isinstance(value,str) and bool(value.strip())
     return kind == 'boolean' and type(value) is bool
@@ -37,15 +37,17 @@ def read(field, kind, unit_needed, observations, reads=None):
 
     values holds each different value one time, a number as its exact fraction in the unit of the check, and
     given holds the same values as the numbers of the reply. missing is true when no reading gives a value. unusable names each supplied reading that the check cannot read, with the reason.
+    A reading without a value beside another reading is unusable.
     reads tells how a temperature in another unit enters: None as a point of the scale, 'difference' as a difference, and
     'open' as neither, because the resource does not state which of the two it means."""
     raw = observations.get(field)
-    values, given, issues, unusable, conversions = [], [], [], [], []
+    values, given, issues, unusable, conversions, empty = [], [], [], [], [], []
     rows = raw if isinstance(raw,list) else ([] if raw is None else [raw])
     for observation in rows:
         value, unit = (observation.get('value'), observation.get('unit')) if isinstance(observation,dict) else (observation, None)
         if value is None:
             issues.append('input missing or wrong type')
+            empty.append(dict(field=field,value=None,supplied=unit,needed=unit_needed,reason='the reading states no value'))
             continue
         reason, issue, exact = None, None, None
         if not valid(value,kind):
@@ -84,6 +86,8 @@ def read(field, kind, unit_needed, observations, reads=None):
         if exact not in values:
             values.append(exact)
             given.append(value)
+    if len(rows)>len(empty):
+        unusable += empty
     state = 'CONFLICT' if len(values)>1 else 'UNKNOWN' if issues or not values else 'PASS'
     return dict(state=state,values=values,given=given,issues=issues or ([] if values else ['missing '+field]),
                 missing=not values and not unusable,unusable=unusable,conversions=conversions)
@@ -124,6 +128,13 @@ def yyyymmdd(value):
         return False
 
 
+NEGATIVE = 'negative tolerance'
+# The condition that the inputs of a calculation do not meet when it gives no value.
+UNDEFINED = dict(reciprocal='the input is not above 0',availability_ratio='an input is below 0, or the sum of the inputs is 0',
+                 cyclomatic_single_graph='the inputs are no edge count and node count of one connected graph')
+PREREQUISITE = 'prerequisite check did not pass'
+
+
 def _outcome(check, values):
     """(outcome, reason) of one combination of readings."""
     op, v = check['op'], values[0]
@@ -131,7 +142,7 @@ def _outcome(check, values):
     if check['type']=='number' and len(values)==1 and target is not None:
         target = units.exact(target)
     if op=='abs_diff_le' and values[2]<0:
-        return 'UNKNOWN','negative tolerance'
+        return 'UNKNOWN',NEGATIVE
     matched={'eq':lambda:v==target,'eq_field':lambda:v==target,'ge':lambda:v>=target,
              'le':lambda:v<=target,'present':lambda:True,'yyyymmdd':lambda:yyyymmdd(v),
              'abs_diff_le':lambda:abs(v-target)<=values[2]}[op]()
@@ -156,7 +167,10 @@ def compare(check, facts, temperatures=None):
     found=[read(n,check['type'],check.get('unit'),facts,reads.get(n)) for n in names]
     reasons=[issue for row in found for issue in row['issues']]
     states=[row['state'] for row in found]
-    extra={}
+    extra,refused={},[]
+    if op=='abs_diff_le':
+        refused=[dict(field=names[2],value=value,supplied=check.get('unit'),needed=check.get('unit'),reason='a tolerance is not below 0')
+                 for exact,value in zip(found[2]['values'],found[2]['given']) if exact<0]
     if all(row['values'] for row in found) and not any(row['issues'] for row in found):
         rows=[]
         for pairs in product(*(zip(row['values'],row['given']) for row in found)):
@@ -177,7 +191,7 @@ def compare(check, facts, temperatures=None):
         result='CONFLICT' if 'CONFLICT' in states else 'UNKNOWN'
     return dict(check=check,observations={n:facts.get(n) for n in names},outcome=result,
                 missing=[n for n,row in zip(names,found) if row['missing']],reasons=reasons,
-                unusable=[item for row in found for item in row['unusable']],
+                unusable=[item for row in found for item in row['unusable']]+refused,
                 conversions=[item for row in found for item in row['conversions']],**extra)
 
 
@@ -186,7 +200,7 @@ def calculate(spec,facts,temperatures=None):
     found=[read(i['field'],'number',i.get('unit'),facts,(temperatures or {}).get(i['field'])) for i in spec['inputs']]
     states=[row['state'] for row in found]
     outcome=next((s for s in ('CONFLICT','UNKNOWN') if s in states),'PASS')
-    value=None
+    value=reason=None
     if outcome=='PASS':
         inputs=[row['values'][0] for row in found]
         factor=units.exact(spec.get('factor'))
@@ -205,6 +219,7 @@ def calculate(spec,facts,temperatures=None):
         elif spec['op']=='product':
             value=math.prod(inputs,start=factor)
         if value is None or not _finite(value):
+            reason=UNDEFINED[spec['op']] if value is None else 'the result is too large for a number of the reply'
             outcome,value='UNKNOWN',None
         else:
             # Whole inputs of a product or of a graph give a whole number, and each other result is a float.
@@ -215,11 +230,25 @@ def calculate(spec,facts,temperatures=None):
                 inputs={i['field']:facts.get(i['field']) for i in spec['inputs']},
                 missing=[i['field'] for i,row in zip(spec['inputs'],found) if row['missing']],
                 unusable=[item for row in found for item in row['unusable']],
-                conversions=[item for row in found for item in row['conversions']])
+                conversions=[item for row in found for item in row['conversions']],**(dict(reason=reason) if reason else {}))
 
 
 def _distinct(rows):
     return [row for index,row in enumerate(rows) if row not in rows[:index]]
+
+
+def _undefined(answer):
+    """(output, inputs as text, reason) of a calculation whose inputs give no value, or None."""
+    found=answer.get('calculation') or {}
+    if found.get('reason') in (None,PREREQUISITE):
+        return None
+    inputs=[(name,item) for name,row in found['inputs'].items() for item in (row if isinstance(row,list) else [row])]
+    return found['output'],', '.join(f"{name} = {_name(*((item.get('value'),item.get('unit')) if isinstance(item,dict) else (item,None)))}"
+                                     for name,item in inputs),found['reason']
+
+
+def _unusable(row):
+    return 'A reading without a value' if row['value'] is None else _name(row['value'],row['supplied'])
 
 
 def open_items(answer):
@@ -227,7 +256,9 @@ def open_items(answer):
     items=[dict(field=name,affects='the checks that read it' if name!='scope' else 'the choice of the checks')
            for name in answer['missing_facts']]
     for row in answer['unusable_facts']:
-        items.append(dict(field=row['field'],affects=f"the checks that read it: {_name(row['value'],row['supplied'])} is not usable, {row['reason']}"))
+        items.append(dict(field=row['field'],affects=f"the checks that read it: {_unusable(row)} is not usable, {row['reason']}"))
+    if undefined:=_undefined(answer):
+        items.append(dict(field=undefined[0],affects=f"the calculated value: {undefined[1]} gives no value, {undefined[2]}"))
     items+=[dict(field='criterion for '+name,affects='the supplied fact '+name+', which no check reads') for name in answer['unmodeled_constraints']]
     items+=[dict(field='result of step '+row['id'],affects='the manual step '+row['id']) for row in answer['open_steps']]
     items+=[dict(field='result of checklist item '+key,affects='the checklist item '+key) for key in answer['open_checklist']]
@@ -237,7 +268,10 @@ def open_items(answer):
 def open_text(answer):
     """The missing items as sentences."""
     lines=[f'{name} is missing.' for name in answer['missing_facts']]
-    lines+=[f"{row['field']} = {_name(row['value'],row['supplied'])} is not usable: {row['reason']}." for row in answer['unusable_facts']]
+    lines+=[f"{row['field']} = {_name(row['value'],row['supplied'])} is not usable: {row['reason']}." if row['value'] is not None else
+            f"One reading of {row['field']} states no value." for row in answer['unusable_facts']]
+    if undefined:=_undefined(answer):
+        lines.append(f'The calculation gives no value of {undefined[0]} from {undefined[1]}: {undefined[2]}.')
     lines+=[f'No check reads the supplied fact {name}.' for name in answer['unmodeled_constraints']]
     lines+=[f"Step {row['id']} is manual and has no recorded result." for row in answer['open_steps']]
     lines+=[f'Checklist item {key} has no recorded result.' for key in answer['open_checklist']]
@@ -266,7 +300,7 @@ def evaluate(resource, case, rule_proof=None):
         if blocking:
             calculation=dict(outcome=blocking,value=None,output=spec['output'],unit=spec['unit'],
                              inputs={i['field']:facts.get(i['field']) for i in spec['inputs']},missing=[],unusable=[],conversions=[],
-                             reason='prerequisite check did not pass')
+                             reason=PREREQUISITE)
         else:
             calculation=calculate(spec,facts,temperatures)
         if calculation['outcome']=='PASS':
