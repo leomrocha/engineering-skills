@@ -155,7 +155,8 @@ def record(value, place, required, optional=()):
     require(type(value) is dict, f"{place}: expected an object")
     fields = dict(required, **dict(optional))
     for name in value:
-        require(name in fields, reported(f"{place}: unknown field {name}", f"{place}: unknown field"))
+        if name not in fields:
+            raise ValueError(reported(f"{place}: unknown field {name}", f"{place}: unknown field"))
     for name in required:
         require(name in value, f"{place}.{name}: missing field")
     for name, item in value.items():
@@ -168,8 +169,9 @@ def records(value, place, required, optional=(), *, key=None):
     for index, item in enumerate(value):
         record(item, f"{place}[{index}]", required, optional)
         if key:
-            require(item[key] not in seen, reported(f"{place}[{index}].{key}: repeated value {item[key]}",
-                                                    f"{place}[{index}].{key}: repeated value"))
+            if item[key] in seen:
+                raise ValueError(reported(f"{place}[{index}].{key}: repeated value {item[key]}",
+                                          f"{place}[{index}].{key}: repeated value"))
             seen.add(item[key])
 
 
@@ -257,7 +259,8 @@ def check_steps(contract):
 
     def known(names, allowed, place, problem):
         for index, name in enumerate(names):
-            require(name in allowed, reported(f"{place}[{index}]: {name} {problem}", f"{place}[{index}]: the value {problem}"))
+            if name not in allowed:
+                raise ValueError(reported(f"{place}[{index}]: {name} {problem}", f"{place}[{index}]: the value {problem}"))
 
     for index, step in enumerate(steps):
         place = f"definition.steps[{index}]"
