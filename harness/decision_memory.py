@@ -12,6 +12,9 @@ import time
 from . import flags
 from .state import STAGE_JOURNAL, digest, recall_scope, require
 
+# The order goes from the most restrictive level to the least restrictive one.
+LEVELS = {"stop": 0, "ask": 1, "draft": 2, "through_stage": 3, "to_goal": 4}
+DEFAULT_LEVEL = "through_stage"
 ACTIONS = ("continue", "stop", "ask", "leave_out", "select")
 CLAIM_FIELDS = ("value", "unit", "uncertainty", "conditions", "scope", "datum")
 SAME_DECISION = ("action", "choice", "alternatives", "reason", "input", "rules", "sources", "level", "level_set_by",
@@ -83,15 +86,30 @@ def record_is_intact(record):
     return record.get("id") == "decision-" + digest({key: value for key, value in record.items() if key != "id"})
 
 
+def level_record(goal, preference=None, exception=None):
+    """The level that applies to a request, the kind of the record that states it, and its reference. `inherit` states none.
+
+    A preference `stop` or `ask` of the owner holds against each exception. In the other cases the record whose scope
+    has more names decides, and the exception decides between two equal scopes. The value of the goal comes last.
+    """
+    preference, exception = _dict(preference), _dict(exception)
+    instruction = goal.get("owner_instruction_ref")
+    names = len([key for key in _dict(preference.get("scope")) if key != "goal_id"])
+    limit = len([key for key in exception if key not in ("preference", "endpoint_stage_id")])
+    rows = [("exception", exception, instruction), ("preference", preference, preference.get("event_id")),
+            ("goal", goal, instruction)]
+    if names > limit or preference.get("preference") in ("stop", "ask"):
+        rows[0], rows[1] = rows[1], rows[0]
+    for kind, row, reference in rows:
+        if row.get("preference") in LEVELS:
+            return row["preference"], kind, reference
+    return DEFAULT_LEVEL, "default", None
+
+
 def applied_level(goal, preference=None, exception=None):
-    """The level of freedom that applies to a request of a goal, and who set it."""
-    if isinstance(preference, dict) and preference.get("preference"):
-        return preference["preference"], dict(by="user", reference=preference.get("event_id"))
-    if exception:
-        return exception.get("preference"), dict(by="user", reference=goal.get("owner_instruction_ref"))
-    if goal.get("preference") is not None:
-        return goal["preference"], dict(by="user", reference=goal.get("owner_instruction_ref"))
-    return "inherit", dict(by="default")
+    """The level that applies to a request of a goal, and who set it."""
+    level, kind, reference = level_record(goal, preference, exception)
+    return level, dict(by="default") if kind == "default" else dict(by="user", reference=reference)
 
 
 def record_selection(store, state, job, selected, reason, *, projection=None, goal=None):

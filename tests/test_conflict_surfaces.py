@@ -93,6 +93,7 @@ class ConflictSurfaceTests(unittest.TestCase):
                         redirect_stdout(stdout), redirect_stderr(stderr):
                     self.assertIn(cli.main(["status", "layout-job"]), (0, 1))
                 self.assertIn("receipt_conflict", stdout.getvalue())
+                self.assertNotIn("PROVISIONAL", stdout.getvalue())
                 self.assertIn(notice, stderr.getvalue())
 
                 requests = [

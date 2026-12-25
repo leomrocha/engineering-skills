@@ -469,6 +469,23 @@ class StageDecisions(unittest.TestCase):
         self.assertEqual((task["engineering_verdict"], task["control"]["action"]),
                          ("FAIL", "read the rejected result and authorize a correction"))
 
+    def test_a_level_of_the_owner_holds_an_effect_of_another_program(self):
+        for number, (level, reason) in enumerate((("ask", "the owner reserved this item for a decision"),
+                                                  ("stop", "the owner stopped this item"),
+                                                  ("draft", "the level draft starts no effect outside the launcher"))):
+            key, effect = f"held-{number}", self.effect(f"h{number}")
+            ref = self.authorize("fixing", "cad-fixing", key, [effect])
+            self.prepared("cad-fixing", key, ref)
+            for preference in (level, "to_goal"):
+                operations.record_conflict_decision(self.store, dict(
+                    event_id=f"{key}-{preference}", action="preference", preference=preference, scope=dict(request_id=key)))
+                reply = operations.stage_check(self.store, self.handoff("cad-fixing", key, ref, effect))
+                if preference == level:
+                    self.assertEqual((reply["status"], reply["level"], reply["blockers"][0]["reason"]), ("BLOCKED", level, reason))
+                    self.assertEqual(self.store.snapshot()["stage_handoffs"].keys() & {effect["effect_id"]}, set())
+                    self.assertEqual(self.store.snapshot()["jobs"][key]["status"], "PENDING")
+            self.assertEqual(reply["status"], "AUTHORIZED")
+
     def test_the_failure_of_one_effect_keeps_the_receipt_of_another_effect(self):
         for number, order in enumerate((("FAILED", "PASS"), ("PASS", "FAILED"))):
             with self.subTest(order=order):

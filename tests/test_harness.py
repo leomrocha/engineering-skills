@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -102,6 +103,56 @@ class ProcedureSandbox(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertNotIn("entry ran", run.stdout)
 
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_the_messages_of_a_procedure_stay_with_their_size(self):
+        snapshot = dict(self.snapshot('import sys; sys.stderr.write("warning: extrapolated"); print("{}")'), record={})
+        self.assertEqual(registry.invoke(snapshot, {}), {})
+        self.assertEqual(snapshot["record"]["procedure_messages"], dict(text="warning: extrapolated", bytes_total=21))
+        snapshot.update(record={}, contract=dict(entry="entry.py", message_limit=12))
+        registry.invoke(snapshot, {})
+        kept = snapshot["record"]["procedure_messages"]
+        self.assertEqual((kept["text"], kept["bytes_shown"], kept["bytes_total"]), ("extrapolated", 12, 21))
+        self.assertIn("the start of the text", kept["left_out"])
+        silent = dict(self.snapshot('print("{}")'), record={})
+        registry.invoke(silent, {})
+        self.assertEqual(silent["record"], {})
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_a_failure_of_the_host_and_a_failure_of_the_procedure_have_different_errors(self):
+        with self.assertRaisesRegex(registry.Refusal, "procedure failed: .*bad input"):
+            registry.invoke(self.snapshot('raise SystemExit("bad input")'), {})
+        with self.assertRaisesRegex(registry.ProcedureNotRun, "signal 11 ended the procedure"):
+            registry.invoke(self.snapshot("import signal; signal.raise_signal(signal.SIGSEGV)"), {})
+        with patch.object(registry, "command", return_value=["/bin/sh", "-c", "echo denied by host >&2; exit 71"]), \
+                self.assertRaisesRegex(registry.ProcedureNotRun, "the sandbox did not start the procedure: denied by host"):
+            registry.invoke(self.snapshot('print("{}")'), {})
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_the_contract_sets_the_time_limit_and_the_error_names_it(self):
+        snapshot = self.snapshot("import time; time.sleep(30)")
+        snapshot["contract"]["timeout_s"] = 1.5
+        with self.assertRaises(TimeoutError) as caught:
+            registry.invoke(snapshot, {})
+        self.assertEqual(operations.safe_failure(caught.exception)["reason"],
+                         "The procedure passed the limit of 1.5 s. The contract field timeout_s holds another limit or null "
+                         "for no limit.")
+        for contract, limit in (({}, 600), ({"timeout_s": None}, None), ({"timeout_s": 7200}, 7200)):
+            snapshot = self.snapshot("")
+            snapshot["contract"].update(contract)
+            done = SimpleNamespace(returncode=0, stdout=b"{}", stderr=worker.STARTED.encode())
+            with patch.object(registry.subprocess, "run", return_value=done) as run:
+                registry.invoke(snapshot, {})
+            self.assertEqual(run.call_args.kwargs["timeout"], limit)
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
+    def test_two_values_for_one_field_give_no_result_and_both_stay_visible(self):
+        source = """print('{"area": {"mm2": 4, "mm2": 9}, "unit": "mm2"}')"""
+        snapshot = dict(self.snapshot(source), record={})
+        with self.assertRaisesRegex(ValueError, "duplicate object field mm2: 4 and 9"):
+            registry.invoke(snapshot, {})
+        self.assertEqual(snapshot["record"]["duplicate_fields"], [dict(field="mm2", values=[4, 9])])
+        self.assertIn('"unit": "mm2"', snapshot["record"]["rejected_output"]["text"])
+
     def test_unsupported_host_runs_no_procedure(self):
         snapshot = self.snapshot("print('{}')")
         with patch.object(sys, "platform", "freebsd14"), patch.object(registry.subprocess, "run") as run:
@@ -157,6 +208,44 @@ class Work(unittest.TestCase):
         context = response["hookSpecificOutput"]["additionalContext"]
         self.assertEqual(context.count("Routing decision: "), 1)
         return json.loads(context.rsplit("Routing decision: ", 1)[1])
+
+    def test_each_status_has_an_exit_code(self):
+        from harness import cli
+
+        for status, code in dict(FAILED=1, BLOCKED=1, UNKNOWN=1, HELD=1, QUARANTINED=1, CONFLICT=1, INTERRUPTED=1, PENDING=0,
+                                 CLAIMED=0, VERIFIED=0, HANDED_OFF=0, PROVISIONAL=0).items():
+            with self.subTest(status=status):
+                self.assertEqual(cli.exit_code("status", dict(status=status)), code)
+        self.assertEqual([cli.exit_code(action, dict(status="CANCELLED")) for action in ("cancel", "status", "resume", "execute")],
+                         [0, 0, 1, 1])
+        self.assertEqual([cli.exit_code(action, dict(status="INTERRUPTED")) for action in ("recover", "status", "resume")], [0, 1, 1])
+        with self.store.transaction() as state:
+            state["jobs"]["two-receipts"] = dict(request_id="two-receipts", operation="fixture", status="CONFLICT", request={},
+                                                 project=self.store.key, actor=self.store.actor, session=None)
+        self.assertEqual(self.cli("status", "two-receipts", expected=1)["status"], "CONFLICT")
+
+    def test_the_terminal_command_of_a_command_skill_runs_without_the_installed_program(self):
+        from test_planning import pump
+
+        direct = self.cli("control", "/eng_sk_status")
+        self.assertEqual(self.cli("/eng_sk_status"), direct)
+        self.assertEqual(self.cli("/eng_sk_hook", "status"), self.cli("control", "/eng_sk_hook status"))
+        self.assertEqual(self.cli("--session", "s1", "/eng_sk_status")["scope"], "session")
+        path = self.project / "case.json"
+        path.write_text(json.dumps(pump()))
+        self.assertEqual(self.cli("/eng_sk_plan", path.name), self.cli("plan", path.name))
+
+    def test_a_refusal_keeps_its_cause_and_hides_a_private_text(self):
+        for text in ("ineligible deployment: additional calls off, location restricted", "read docs/a/b.md, line 3",
+                     "valeur refus\u00e9e: 5 % / 3", "see /eng_sk_status"):
+            self.assertEqual(operations.safe_failure(ValueError(text))["reason"], text)
+        ident = "tension-review-2026-revision-b"
+        self.assertEqual(operations.safe_failure(ValueError(f"task {ident} waits"), request_id=ident)["reason"], f"task {ident} waits")
+        for text in ("cannot read /private/a", "key=/abc", "C:/Users/x", "mail a@b.c", "run https://x.y/z", "a token here",
+                     "AbCdefghijklmnopqrstuvwx1234", "aGVsbG8gd29ybGQgaGVsbG8+/w==", f"task {ident} waits", "two\nlines"):
+            self.assertEqual(operations.safe_failure(ValueError(text))["reason"], "Eligibility or validation check failed.")
+        self.assertEqual(operations.safe_failure(KeyError("deployment"))["reason"],
+                         "A required record field is unavailable: deployment.")
 
     def test_retire_verified_scratch_after_last_use(self):
         from harness import state as journal

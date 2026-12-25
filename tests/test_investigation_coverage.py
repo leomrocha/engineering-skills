@@ -213,7 +213,8 @@ class InvestigationPaging(unittest.TestCase):
         row = operations.recall_required_item(call, "study",
             dict(term="strength", kind="statement", kb="spec", discovery_leads=True, claim_field="value"),
             dict(spec=dict(availability="available", revision="R")))
-        self.assertEqual(calls, list(range(0, last+1, 10)))
+        # The exact phase and the text phase each read all their pages.
+        self.assertEqual(calls, 2 * list(range(0, last+1, 10)))
         return row
 
     def test_inspect_later_pages_before_concluding(self):
@@ -227,8 +228,10 @@ class InvestigationPaging(unittest.TestCase):
         for error in ("interrupted", "stale", "duplicate", "repeated_hits"):
             with self.subTest(error=error):
                 row = self.retrieve(10, error)
-                self.assertEqual(row["status"], "UNKNOWN")
+                # The page with the wrong end also gives a second value for the same claim.
+                self.assertEqual(row["status"], "CONFLICT" if error == "duplicate" else "UNKNOWN")
                 self.assertEqual(row["provisions"][0]["claim"], 0)
+                self.assertEqual([phase["method"] for phase in row["phases_incomplete"]], ["authored-alias", "fts"])
                 self.assertTrue(row["next_lookup"])
 
     def test_later_page_can_disprove_an_earlier_claim(self):

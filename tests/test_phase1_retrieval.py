@@ -827,7 +827,7 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["status"], "PASS")
         self.assertEqual(result["alias_mapping"],
                          {"requested": "requested", "selected": "fixture-local", "explicit": True})
-        self.assertEqual(len(calls), 1)
+        self.assertEqual([args["mode"] for _, args in calls], ["exact", "phrase"])
 
     def test_alias_mapping_to_unlisted_target_stays_unavailable(self):
         calls = []
@@ -840,6 +840,81 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(result["lookup_status"], "alias_unavailable")
         self.assertEqual(result["requested_alias"], "requested")
         self.assertEqual(calls, [])
+
+    def phase_lookup(self, answers, *, spec=None, prior=(), **fields):
+        """Look up one requirement. `answers` gives for each search mode the claims by record ID, or a page or an error."""
+        calls = []
+
+        def call(_context, tool, args):
+            calls.append(args["mode"] if args["term"] != "near term" else "related")
+            answer = answers.get(calls[-1], {})
+            if isinstance(answer, Exception):
+                raise answer
+            page = answer if "matches" in answer else dict(matches=[
+                dict(kb="fixture", kind="statement", id=key, revision=1, source_revision="r1") for key in answer])
+            return {"outcome": "complete", "page": {"offset": 0, "snapshot": "s1", "has_more": False},
+                    "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], **page}
+
+        def read(_call, hit, _spec, _revision):
+            claim = next(rows[hit["id"]] for rows in answers.values() if isinstance(rows, dict) and hit["id"] in rows)
+            if isinstance(claim, Exception):
+                raise claim
+            return dict(pin=dict(kb="fixture", kind="statement", id=hit["id"], revision=1, source_revision="r1",
+                                 edition_id="edition", locator=hit["id"]), content="v", content_sha256="a" * 64, claim=claim)
+
+        with patch.object(operations, "read_provision", side_effect=read):
+            row = operations.recall_required_item(
+                call, "load", self.item(term="load", claim_field="value", **(spec or {})),
+                {"fixture": {"availability": "available", "revision": "r1"}}, prior=prior, **fields)
+        return row, calls
+
+    def test_a_later_phase_shows_a_contradiction_of_an_earlier_phase(self):
+        row, calls = self.phase_lookup({"exact": {"A": 10}, "phrase": {"B": 25}})
+        self.assertEqual((row["status"], calls, [item["claim"] for item in row["provisions"]]), ("CONFLICT", ["exact", "phrase"], [10, 25]))
+        self.assertEqual(row["contradiction_coverage"], "COMPLETE")
+
+    def test_a_phase_that_did_not_run_has_a_name_and_a_reason(self):
+        row, calls = self.phase_lookup({"exact": {"A": 10}}, spec=dict(related_terms=["near term"]))
+        self.assertEqual((row["status"], calls, row["contradiction_coverage"]), ("PASS", ["exact", "phrase"], "OPEN"))
+        self.assertEqual(row["phases_not_run"], [dict(method="related-term", term="near term",
+                                                       reason="a direct term found an eligible provision")])
+
+    def test_an_incomplete_phase_keeps_the_result_open_and_does_not_hide_a_contradiction(self):
+        failed, unread = OSError("disk"), OSError("unreadable record")
+        for name, answers, status, claims, phase, reason in (
+                ("later search fails", {"exact": {"A": 10}, "phrase": failed}, "UNKNOWN", [10], "fts", "catalogue search read failed"),
+                ("first search fails", {"exact": failed, "phrase": {"B": 25}}, "UNKNOWN", [25], "authored-alias",
+                 "catalogue search read failed"),
+                ("unreadable hit", {"exact": {"A": 10, "X": unread}, "phrase": {"B": 25}}, "CONFLICT", [10, 25], "authored-alias",
+                 "applicable source coverage is incomplete"),
+                ("page without an end", {"exact": {"matches": [], "page": {"offset": 0, "snapshot": "s1", "has_more": True,
+                                                                           "next_offset": 10}}, "phrase": {"B": 25}},
+                 "UNKNOWN", [25], "authored-alias", "applicable source coverage is incomplete")):
+            with self.subTest(name):
+                row, calls = self.phase_lookup(answers)
+                self.assertEqual((row["status"], calls), (status, ["exact", "phrase"]))
+                self.assertEqual([item["claim"] for item in row["provisions"]], claims)
+                gap, = row["phases_incomplete"]
+                self.assertEqual((gap["method"], gap["reason"], row["contradiction_coverage"]), (phase, reason, "OPEN"))
+                self.assertTrue(row["next_lookup"])
+
+    def test_a_changed_source_stops_the_lookup_and_names_each_later_phase(self):
+        changed = {"matches": [], "sources": [{"kb": "fixture", "revision": "r2", "outcome": "complete"}]}
+        row, calls = self.phase_lookup({"exact": changed, "phrase": {"B": 25}})
+        self.assertEqual((row["status"], calls, row["next_lookup"]["tool"]), ("UNKNOWN", ["exact"], "list_kbs"))
+        self.assertEqual([item["method"] for item in row["phases_incomplete"] + row["phases_not_run"]], ["authored-alias", "fts"])
+        self.assertEqual({item["reason"] for item in row["phases_incomplete"] + row["phases_not_run"]}, {"source coverage lost: fixture"})
+
+    def test_a_receipt_of_an_earlier_version_gets_the_phases_that_it_did_not_read(self):
+        def earlier(**fields):
+            return dict(id="load", status="PASS", provisions=[dict(content_sha256="a" * 64, pin=dict(
+                kb="fixture", kind="statement", id="A", revision=1, source_revision="r1", edition_id="edition", locator="A"))], **fields)
+
+        for fields, status, expected in (({}, "CONFLICT", ["exact", "phrase"]),
+                                         ({"contradiction_coverage": "COMPLETE"}, "PASS", [])):
+            prior = list(operations.prior_evidence(dict(evidence=dict(required_evidence=[earlier(**fields)]))))
+            row, calls = self.phase_lookup({"exact": {"A": 10}, "phrase": {"B": 25}}, prior=prior)
+            self.assertEqual((row["status"], calls), (status, expected))
 
     def test_related_term_runs_after_exact_miss_and_reads_exact_source(self):
         calls = []
@@ -1068,27 +1143,29 @@ class Phase1Retrieval(unittest.TestCase):
         tests = [
             ("exact", self.item(record_id="exact", term="narrow lexical provision",
                                 synonym={"term": "project synonym", "pin": pin}),
-             ["exact-id"]),
+             ["exact-id", "pinned-synonym", "fts"], 3),
             ("exact", self.item(exact_aliases=["authored exact alias"], term="narrow lexical provision"),
-             ["authored-alias"]),
+             ["authored-alias", "authored-alias", "fts"], 2),
             ("synonym-result", self.item(record_id="missing", term="narrow lexical provision",
                                          synonym={"term": "project synonym", "pin": pin}),
-             ["exact-id", "pinned-synonym"]),
+             ["exact-id", "pinned-synonym", "fts"], 2),
             ("lexical-result", self.item(record_id="missing", term="narrow lexical provision",
                                          synonym={"term": "missing synonym", "pin": pin}),
-             ["exact-id", "pinned-synonym", "fts"]),
+             ["exact-id", "pinned-synonym", "fts"], 1),
         ]
         before = self.state()
-        for identifier, specification, methods in tests:
-            with self.subTest(methods=methods):
+        # Each phase runs, so a provision that only a later phase finds enters the comparison.
+        for identifier, specification, methods, count in tests:
+            with self.subTest(methods=methods, identifier=identifier):
                 result, calls = self.measured_evidence("search", {"source-scope": specification,
                                                                    "optional": {"required": False}})
                 self.assertEqual(result["evidence_status"], "PASS")
                 evidence, = result["required_evidence"]
                 self.assertEqual(evidence["status"], "PASS", evidence)
                 self.assertEqual([attempt["method"] for attempt in evidence["attempts"]], methods)
-                self.assertEqual(sum(row["read_provisions"] for row in evidence["attempts"]), 1)
-                provision, = evidence["provisions"]
+                self.assertEqual(sum(row["read_provisions"] for row in evidence["attempts"]), count)
+                self.assertEqual((len(evidence["provisions"]), evidence["contradiction_coverage"]), (count, "COMPLETE"))
+                provision = evidence["provisions"][0]
                 self.assertEqual((provision["pin"]["id"], provision["pin"]["edition_id"],
                                   provision["pin"]["locator"]), (identifier, "edition", "Section 2"))
                 self.assertTrue(provision["content"])
@@ -1578,6 +1655,8 @@ class Phase1Retrieval(unittest.TestCase):
              "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
              "matches": [{"kb": "fixture", "kind": "statement", "id": "A", "revision": 1,
                           "source_revision": "r1"}]},
+            {"outcome": "complete", "page": {"offset": 0, "snapshot": "snapshot-c", "has_more": False},
+             "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}], "matches": []},
             {"outcome": "complete", "page": {"offset": 10, "snapshot": "snapshot-a", "has_more": False},
              "sources": [{"kb": "fixture", "revision": "r1", "outcome": "complete"}],
              "matches": [{"kb": "fixture", "kind": "statement", "id": "B", "revision": 1,
@@ -1612,7 +1691,8 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual(first["provisions"], [claim_a])
         self.assertEqual(second["status"], "CONFLICT")
         self.assertEqual({row["claim"] for row in second["provisions"]}, {"A", "B"})
-        self.assertEqual([args.get("offset", 0) for tool, args in calls if tool == "search_kbs"], [0, 10])
+        self.assertEqual([(args["mode"], args.get("offset", 0)) for tool, args in calls if tool == "search_kbs"],
+                         [("exact", 0), ("phrase", 0), ("exact", 10), ("phrase", 0)])
 
     def test_completed_conflict_remains_conflict_when_retry_skips_phase(self):
         spec = self.item(term="A", claim_field="claim")
@@ -1654,7 +1734,7 @@ class Phase1Retrieval(unittest.TestCase):
             )
         self.assertEqual(first["status"], "CONFLICT")
         self.assertEqual(second["status"], "CONFLICT")
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)
 
     def test_continuation_rejects_a_different_returned_snapshot(self):
         spec = self.item(record_id="missing")

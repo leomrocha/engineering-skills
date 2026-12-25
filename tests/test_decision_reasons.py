@@ -707,14 +707,17 @@ class GoalRecords(unittest.TestCase):
             except ValueError as error:
                 self.assertNotEqual(action, "continue", str(error))
             row = self.records()[-1]
+            # The goal value `inherit` states no level, so the default applies.
+            stated = (level, dict(by="user", reference=f"operator:G{number}")) if level != "inherit" else (
+                "through_stage", dict(by="default"))
             self.assertEqual((row["request_id"], row["action"], row["level"], row["level_set_by"]),
-                             (ref["request_id"], action, level, dict(by="user", reference=f"operator:G{number}")))
+                             (ref["request_id"], action, *stated))
         ref = self.ref("bare")
         self.goals.goal("bare", [ref])
         with self.store.transaction() as state:
             del state["decision_goals"]["bare"]["preference"]
         operations.continue_goal(self.store, "bare")
-        self.assertEqual((self.records()[-1]["level"], self.records()[-1]["level_set_by"]), ("inherit", dict(by="default")))
+        self.assertEqual((self.records()[-1]["level"], self.records()[-1]["level_set_by"]), ("through_stage", dict(by="default")))
         operations.record_conflict_decision(self.store, dict(
             event_id="slow", action="preference", preference="ask", scope=dict(request_id="late")))
         self.goals.goal("late", [self.ref("late")])

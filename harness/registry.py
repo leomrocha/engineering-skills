@@ -10,7 +10,46 @@ import tempfile
 import unicodedata
 from .policy import resolve
 from .state import digest, encode, require, text
-from .worker import WORKER, command
+from .worker import STARTED, WORKER, command
+
+# Defaults of one run. The contract fields `timeout_s` and `message_limit` give another number, and null gives no limit.
+TIMEOUT_S = 600
+MESSAGE_LIMIT = 640 * 1024
+FAILURE_TEXT = 15_000
+
+
+class ProcedureNotRun(OSError):
+    """The host did not start the procedure, or a signal ended it. The failure says nothing about the procedure."""
+
+
+def kept_text(raw, limit):
+    """The end of a text of the procedure, its size, and what is left out."""
+    shown = raw if limit is None else raw[max(len(raw) - limit, 0):]
+    row = dict(text=shown.decode(errors="replace"), bytes_total=len(raw))
+    if len(shown) < len(raw):
+        row.update(bytes_shown=len(shown), left_out="the start of the text. The contract field message_limit holds the number "
+                                                     "of bytes, and null keeps the complete text.")
+    return row
+
+
+def procedure_output(raw, record, limit):
+    """Read the JSON object of a procedure. Two values for one field refuse the output, and the record keeps both."""
+    duplicates = []
+
+    def collect(pairs):
+        values = {}
+        for key, value in pairs:
+            values.setdefault(key, []).append(value)
+        duplicates.extend(dict(field=key, values=rows) for key, rows in values.items() if len(rows) > 1)
+        return dict(pairs)
+
+    output = json.loads(raw, object_pairs_hook=collect)
+    if duplicates:
+        record.update(duplicate_fields=duplicates, rejected_output=kept_text(raw, limit))
+        row = duplicates[0]
+        raise ValueError(f"duplicate object field {row['field']}: " + " and ".join(map(json.dumps, row["values"])))
+    require(isinstance(output, dict), "expected an object from the procedure")
+    return output
 
 
 def host():
@@ -267,6 +306,10 @@ def check_input(contract, data):
 
 
 def invoke(snapshot, data):
+    """Run one procedure in the sandbox. `snapshot["record"]`, a dictionary of the caller, receives its messages."""
+    record = snapshot.get("record", {})
+    limit = snapshot["contract"].get("timeout_s", TIMEOUT_S)
+    shown = snapshot["contract"].get("message_limit", MESSAGE_LIMIT)
     require(
         snapshot["host"] == host(), "host changed, stage and check this procedure again"
     )
@@ -289,19 +332,35 @@ def invoke(snapshot, data):
                 str(request),
             ]
         )
-        process = subprocess.run(
-            args,
-            cwd=root,
-            env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=60,
-            start_new_session=True,
-        )
+        def messages(raw):
+            started, _, rest = raw.partition(STARTED.encode())
+            if rest or started:
+                record["procedure_messages"] = kept_text(started + rest, shown)
+            return started + rest
+
+        try:
+            process = subprocess.run(
+                args,
+                cwd=root,
+                env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=limit,
+                start_new_session=True,
+            )
+        except subprocess.TimeoutExpired as error:
+            messages(error.stderr or b"")
+            raise TimeoutError(f"The procedure passed the limit of {limit} s. The contract field timeout_s holds another "
+                               "limit or null for no limit.") from error
+        said = messages(process.stderr)
+        if process.returncode < 0:
+            raise ProcedureNotRun(f"signal {-process.returncode} ended the procedure")
+        if STARTED.encode() not in process.stderr:
+            raise ProcedureNotRun("the sandbox did not start the procedure: " + (
+                said[-FAILURE_TEXT:].decode(errors="replace").strip() or f"return code {process.returncode}"))
         if process.returncode:
-            raise Refusal("procedure failed: " + process.stderr[-1500:].decode(errors="replace"))
-        output = json.loads(process.stdout)
-        require(isinstance(output, dict), "expected an object from the procedure")
+            raise Refusal("procedure failed: " + said[-FAILURE_TEXT:].decode(errors="replace"))
+        output = procedure_output(process.stdout, record, shown)
         reader = snapshot["contract"].get("cad_reader")
         if reader:
             require(
@@ -517,6 +576,9 @@ def stage(store, contract, *, bundle=None):
             "calculation reuse requires declared read-only deterministic inputs, assumptions, formula and result reference",
         )
     require(contract["entry"].endswith(".py"), "expected a Python entry point")
+    timeout, shown = contract.get("timeout_s"), contract.get("message_limit")
+    require(timeout is None or type(timeout) in (int, float) and timeout > 0, "timeout_s is a positive number or null")
+    require(shown is None or type(shown) is int and shown >= 0, "message_limit is a number of bytes or null")
     files = {}
     for name in [contract["entry"], *contract.get("dependencies", [])]:
         if bundle is not None:
@@ -536,7 +598,8 @@ def stage(store, contract, *, bundle=None):
     for index, case in enumerate(contract["cases"]):
         require_stage_skills(store.snapshot())
         try:
-            output = invoke(snapshot, case["input"])
+            record = {}
+            output = invoke(dict(snapshot, record=record), case["input"])
             check_output(contract, output)
         except Mismatch as error:
             place = f"cases[{index}]"
@@ -544,7 +607,8 @@ def stage(store, contract, *, bundle=None):
         require(case["expected"], "missing regression criteria")
         compare_expected(output, case["expected"])
         receipts.append(
-            dict(input_digest=digest(case["input"]), output_digest=digest(output))
+            dict(input_digest=digest(case["input"]), output_digest=digest(output),
+                 **({"messages": record["procedure_messages"]} if "procedure_messages" in record else {}))
         )
     refusals = [check_counterexample(snapshot, index, row)
                 for index, row in enumerate(stated.get("counterexamples", []))]

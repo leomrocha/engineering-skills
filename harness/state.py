@@ -79,10 +79,19 @@ def save(path, data):
             tmp.unlink(missing_ok=True)
 
 
-def stage_publication(path, data):
+def candidate_name(claim):
+    """The name of the output candidate of one claim. A recovery finds the file from the claim in the journal."""
+    return f".eng-sk-{claim[:24]}.pending"
+
+
+def stage_publication(path, data, claim=None):
     """Write and sync a private candidate on the target filesystem."""
-    fd, name = tempfile.mkstemp(prefix=".eng-sk-", suffix=".pending", dir=path.parent)
-    candidate = Path(name)
+    if claim is None:
+        fd, name = tempfile.mkstemp(prefix=".eng-sk-", suffix=".pending", dir=path.parent)
+        candidate = Path(name)
+    else:
+        candidate = path.with_name(candidate_name(claim))
+        fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(data)
@@ -94,6 +103,19 @@ def stage_publication(path, data):
     except BaseException:
         candidate.unlink(missing_ok=True)
         raise
+
+
+def remove_candidate(path, claim):
+    """Remove the candidate that an ended run of this claim left beside its target. Return its name, or None."""
+    candidate = path.with_name(candidate_name(claim))
+    try:
+        info = candidate.lstat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        return None
+    candidate.unlink()
+    return candidate.name
 
 
 def publication_matches(path, receipt):
@@ -239,6 +261,45 @@ class Store:
         return state
 
     @contextmanager
+    def hold_claims(self):
+        """Lock one file for each claim of this process. The system frees the lock when the process ends, also after a kill."""
+        held = []
+
+        def take(claim):
+            private(self.base)
+            private(self.base / "claims")
+            path = self.base / "claims" / f"{claim}.lock"
+            stream = open(os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+")
+            held.append((path, stream))
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        try:
+            yield take
+        finally:
+            for path, stream in held:
+                path.unlink(missing_ok=True)
+                stream.close()
+
+    def claim_state(self, job):
+        """Return RUNNING while the process of a claim works and ENDED after its end.
+
+        UNKNOWN names a claim of an earlier version: it stores no process.
+        """
+        if not job.get("runner_process"):
+            return "UNKNOWN"
+        try:
+            fd = os.open(self.base / "claims" / f"{job['claim']}.lock", os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return "ENDED"
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return "ENDED"
+        except BlockingIOError:
+            return "RUNNING"
+        finally:
+            os.close(fd)
+
+    @contextmanager
     def transaction(self):
         private(self.base)
         fd = os.open(
@@ -276,8 +337,12 @@ def recall_scope(data, *, purpose=None, stage=None, revision=None):
     return result
 
 
-def functional_context(request, sources=(), required=()):
-    """Compose explicit functional conditions and source conflicts without inference."""
+def functional_context(request, sources=(), required=(), differing=()):
+    """Compose explicit functional conditions and source conflicts without inference.
+
+    `differing` holds rows with `field`, `value` and `source` of records that serve another condition. The request keeps
+    its value, and `competing` names both values with their sources.
+    """
     identity_keys = {"function", "occurrence", "interface"}
     request_conditions = request.get("conditions", {})
     keys = set(required) | identity_keys
@@ -305,6 +370,9 @@ def functional_context(request, sources=(), required=()):
             references.extend(dict(field=key, source=row["source"]) for row in rows)
         elif len(distinct) > 1:
             competing[key] = rows
+    for row in differing:
+        key = row["field"]
+        competing.setdefault(key, list(candidates.get(key, ()))).append(dict(value=row["value"], source=row["source"]))
     missing = sorted(key for key in required if key not in conditions)
     return dict(conditions=conditions, sources=references, competing=competing, missing=missing)
 

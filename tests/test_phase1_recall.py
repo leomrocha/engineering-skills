@@ -739,6 +739,20 @@ class RelatedWorkTests(RecallProject):
                 self.assertNotIn(self.ANCHOR, json.dumps(page))
                 self.cli("recall", "wall anchor A-12", "--task", "task-0", success=False)
 
+    def test_the_work_of_another_session_gives_a_count_and_no_identity(self):
+        self.open(self.ANCHOR, session="other", status="VERIFIED", completed=77.0)
+        summary = dict(count=1, newest_at=77.0, statuses={"VERIFIED": 1})
+        page = self.cli("recall", "wall anchor A-12")
+        self.assertEqual((page["total"], page["other_sessions"]), (0, summary))
+        self.assertEqual(self.ask("Review the drawing of wall anchor A-12.")["other_sessions"], summary)
+        prepared = operations.prepare(self.store, "audit", dict(request_id="mine", input={}, conditions={"object": self.ANCHOR}))
+        self.assertEqual(prepared["other_sessions"], summary)
+        for reply in (page, prepared):
+            self.assertNotIn("task-0", json.dumps(reply))
+        self.assertNotIn("other_sessions", self.cli("recall", "pump P-7"))
+        self.open(self.ANCHOR, session="other", actor="other")
+        self.assertNotIn("other_sessions", self.cli("recall", "wall anchor A-12"))
+
     def test_controls_stop_recall_and_recovery_restores_it(self):
         self.open(self.TARIFF)
         prompt = "Look at the tariff spreadsheet import again."
