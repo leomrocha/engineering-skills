@@ -54,7 +54,7 @@ RECORD_TABLES = {'source_document', 'document_edition', 'document_section', 'sou
                  'kb_domain', 'kb_entity', 'kb_lexical_form', 'kb_meaning', 'kb_fact', 'kb_inference_rule', 'kb_reasoning_run', 'rule_version',
                  'resource_revision', 'resource_snapshot', 'media_reference'}
 # Columns outside the key of a table that name the other end of a link.
-LINK_COLUMNS = {'kb_fact_premise': {'premise_fact_id'}, 'src_entity_occurrence': {'passage_id', 'meaning_id'},
+LINK_COLUMNS = {'kb_fact_premise': {'premise_fact_id'}, 'kb_fact_trace': {'rule_id', 'version'}, 'src_entity_occurrence': {'passage_id', 'meaning_id'},
                 'src_passage_link': {'passage_id', 'target_passage_id', 'target_entity_id', 'target_document_id', 'target_item_id'}}
 # The system asks an idle line for a sign of life. A lost computer then ends a statement without a time limit too.
 REPEAT_SECONDS = 0.1, 0.3       # the pauses before the second and the third test of an address that gives no answer
@@ -669,8 +669,8 @@ class WorkingCopy(sqlite3.Connection):
         for parent, columns, targets in links:
             held = ' AND '.join(f't.{named(target)}={named(table)}.{named(column)}' for column, target in zip(columns, targets))
             absent = ' AND '.join(f'{named(column)} IS NOT NULL' for column in columns) + f' AND NOT EXISTS (SELECT 1 FROM {named(parent)} t WHERE {held})'
-            if table == 'kb_fact_premise':
-                self.cut_proofs |= {row[0] for row in super().execute(f'SELECT fact_id FROM kb_fact_premise WHERE {absent}')}
+            if table in ('kb_fact_premise', 'kb_fact_trace'):
+                self.cut_proofs |= {row[0] for row in super().execute(f'SELECT fact_id FROM {table} WHERE {absent}')}
             super().execute(f'DELETE FROM {named(table)} WHERE {absent}')
 
     @contextmanager

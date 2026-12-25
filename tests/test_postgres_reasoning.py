@@ -227,6 +227,19 @@ class Restricted(PlaceCase):
         self.assertIn('the identity cannot open each step of this proof', json.dumps(less[0]))
         self.assertEqual(less[1], 'exact fact identity unavailable or ambiguous')
 
+    def test_a_hidden_rule_gives_no_proof_step_no_conclusion_and_no_identity(self):
+        goal = ('answer_goal', dict(kb=SE, triple=['se:Queue', 'se:needs', 'se:Notes']))
+        with closing(sqlite3.connect(self.kept / f'{SE}.sqlite3')) as db:
+            fact, rule = db.execute('SELECT fact_id,rule_id FROM kb_fact_trace ORDER BY 1').fetchone()
+        calls = [('fact_record', dict(kb=SE, id=fact)), search(SE, fact), ('impact', dict(kb=SE, kind='fact', id=fact)), ('find_rules', dict(kb=SE, task='incident')), goal]
+        self.assertIn(rule, json.dumps(self.place.ask(calls)[0][0]))
+        self.restrict(SE, dict(kb_inference_rule=f"rule_id='{rule}'"))
+        less = self.place.ask(calls)[0]
+        for reply in less:
+            self.assertIsInstance(reply, dict)
+            self.assertNotIn(rule, json.dumps(reply))
+        self.assertIn('the identity cannot open each step of this proof', json.dumps(less[0]))
+
     def test_a_row_rule_that_changes_without_a_revision_acts_at_the_next_call(self):
         with self.place.project.session(**DRIVER) as call:
             name, args = search(EL, 'ferrite')
@@ -297,10 +310,7 @@ class Vectors(PlaceCase):
         db.execute('CREATE EXTENSION IF NOT EXISTS vector')
         import vector_index
         self.schema = self.place.schema(EL)
-        db.execute(f'''CREATE TABLE IF NOT EXISTS {self.schema}.kb_text_vector(model text, definition text, size integer, digest bytea, value real[]);
-                       CREATE TABLE IF NOT EXISTS {self.schema}.kb_text_part(kind text, id text, revision text, part integer, digest bytea, facts text);
-                       DELETE FROM {self.schema}.kb_text_vector; DELETE FROM {self.schema}.kb_text_part;
-                       GRANT SELECT ON {self.schema}.kb_text_vector, {self.schema}.kb_text_part TO {self.place.reader}''')
+        db.execute(f'DELETE FROM {self.schema}.kb_text_vector; DELETE FROM {self.schema}.kb_text_part')
         import hashlib
         self.parts = {}
         with closing(sqlite3.connect(self.kept / f'{EL}.sqlite3')) as source:
