@@ -85,11 +85,30 @@ class Resources(unittest.TestCase):
         reply=ask('select',kind='protocol',goal=goal,scope='software',facts={'method':'inspection'})
         candidate=next(hit for hit in reply['result'] if hit['id']=='R-SW-MAINTENANCE-IMPACT')
         self.assertEqual(candidate,dict(id='R-SW-MAINTENANCE-IMPACT',rev=1,title='Analyze the maintenance problem',rank=1,
-            goal='assess a software modification',scope='software change',match='words of goal and scope',outcome='UNKNOWN'))
+            goal='assess a software modification',scope='software change',match='words of goal and scope',outcome='UNDETERMINED'))
         self.assertEqual([step['match'] for step in reply['search']['steps']],['exact','words of goal and scope'])
         exact=ask('select',kind='protocol',goal='assess a software modification',scope='software change')
         self.assertEqual([(hit['id'],hit['match']) for hit in exact['result']],[('R-SW-MAINTENANCE-IMPACT','exact')])
         self.assertIn('comparisons',exact['result'][0])
+
+        # No record has this goal text. The rows hold words of it, and the steps name the filter that gave nothing.
+        reply=ask('discover',term='maintenance',goal=goal,kind='protocol')
+        self.assertEqual([(hit['id'],hit['match']) for hit in reply['result']][:1],[('R-SW-MAINTENANCE-IMPACT','words of goal and scope')])
+        self.assertEqual([(step['match'],step['total']>0) for step in reply['search']['steps']],
+                         [('all words',False),('words of goal and scope',True)])
+        self.assertEqual(ask('discover',goal=goal,kind='tool')['result'],[])
+        self.assertEqual(ask('discover',goal='???')['result'],[])
+        # The command line gives the list on stdout, and the total and the way to the rest as text.
+        done=subprocess.run([sys.executable,'-B',KB/'resources.py','--db',db,'discover'],input='{"term":"gauge zirconium"}',
+                            capture_output=True,text=True,cwd=self.folder)
+        self.assertEqual(len(json.loads(done.stdout)),100)
+        for part in ('Rows 1 to 100 of 101.','any subject word 101','offset 100 gives the next rows'):
+            self.assertIn(part,done.stderr)
+        # The server of one file gives the same facts beside its bare list.
+        from resource_mcp import tool_result
+        answer=tool_result(query(con,'discover',dict(term='gauge zirconium')))
+        self.assertEqual((len(answer['structuredContent']['result']),answer['structuredContent']['search']['next_offset']),(100,100))
+        self.assertEqual(json.loads(answer['content'][1]['text'])['search']['total'],101)
 
         for name,args in (('discover',dict(term='zirconium ladle')),('select',dict(kind='protocol',goal='zirconium',scope='ladle'))):
             reply=ask(name,**args)

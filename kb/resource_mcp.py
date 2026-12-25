@@ -15,13 +15,14 @@ SCHEMAS={
                 'that match a text, an ID, a kind, a subject, a source or an edition. Call it to find candidate methods. '
                 'Call select to compare candidates against a goal, a scope and facts; call get to read one resource. '
                 'The first step takes the resources with all words of term. When none has them, the second step takes any '
-                'subject word, and match names the step of each row. search gives the total of each step and the next call. '
+                'subject word, and match names the step of each row. When no resource has the given goal and scope, the rows '
+                'hold words of both texts. search gives the total of each step and the next call. '
                 'A total of 0 says nothing about the other record kinds: call search_kbs for them.',
                 'term method kind goal scope publisher edition source subject snapshot history as_of limit offset',''),
     'select':('Return each candidate resource for one kind, goal and scope with its evaluation against the supplied '
               'facts. Call it to choose a method for a stated goal. Call discover for candidates with no evaluation; '
               'call evaluate for one known resource ID. When no resource has this goal and scope, the rows have the match '
-              '"words of goal and scope", the outcome UNKNOWN and no evaluation. search gives the total of each step.',
+              '"words of goal and scope", the outcome UNDETERMINED and no evaluation. search gives the total of each step.',
               'kind goal scope facts term method publisher edition source subject snapshot history as_of limit offset','kind goal scope'),
     'get':('Return one encoded resource with its goal, scope, steps, checklist and source pins. Call it with a known '
            'resource ID. Call source for the indexed paraphrase and the locator of its source statement; call evaluate '
@@ -164,8 +165,13 @@ def validate_arguments(name, args, schemas):
 
 
 def tool_result(data):
-    return dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False,allow_nan=False))],
+    result=dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False,allow_nan=False))],
                 structuredContent={'result':data},isError=False)
+    search=getattr(data,'search',None)
+    if search:      # a bare list of rows: its total, its steps and the next offset stand beside it
+        result['content'].append(dict(type='text',text=json.dumps({'search':search},ensure_ascii=False,allow_nan=False)))
+        result['structuredContent']['search']=search
+    return result
 
 
 def result_bytes(data):

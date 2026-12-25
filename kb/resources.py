@@ -12,7 +12,7 @@ import tempfile
 from resource_rules import contract, replay
 from resource_model import evaluate
 from resource_private import run as private_run
-from resource_store import ROOT, Hits, applicability_dates, dbopen, discover, get, import_reviewed, parse_json, public_only, require, subject_words, verify_common, verify_provenance
+from resource_store import ROOT, Hits, applicability_dates, by_goal_words, dbopen, discover, get, import_reviewed, parse_json, public_only, require, verify_common, verify_provenance
 
 
 def checked_args(args,allowed):
@@ -44,6 +44,16 @@ def decision(db,resource,args):
     return answer
 
 
+def search_text(hits):
+    """The total, the steps and the way to the other rows of a search, as one line."""
+    search=hits.search
+    first=search['offset']+1
+    shown=f"Rows {first} to {first+len(hits)-1} of {search['total']}." if hits else f"No row from offset {search['offset']}. Total: {search['total']}."
+    steps=' Steps: '+', '.join(f"{step['match']} {step['total']}" for step in search['steps'])+'.' if search['steps'] else ''
+    rest=f" offset {search['next_offset']} gives the next rows, and limit 0 gives every row." if search['next_offset'] is not None else ''
+    return shown+steps+rest
+
+
 def query(db,op,args):
     public_only(db)
     search='term method kind goal scope publisher edition source subject snapshot history as_of limit offset'
@@ -59,12 +69,10 @@ def query(db,op,args):
         comparisons.search=hits.search
         if not hits.search['total']:
             # No resource has this goal and scope. The rows then hold words of both and are candidates without an evaluation.
-            words=subject_words(' '.join((args['goal'],args['scope'],args.get('term',''))))
-            found=discover(db,{k:v for k,v in filters.items() if k not in ('goal','scope','term','method')}|dict(term=' '.join(words)),all_words=False)
-            step=dict(found.search['steps'][0],match='words of goal and scope')
-            comparisons.search=dict(found.search,steps=[*hits.search['steps'],step])
-            comparisons.extend(dict({k:hit[k] for k in ('id','rev','title','goal','scope')},match=step['match'],rank=place,
-                                    outcome='UNKNOWN') for place,hit in enumerate(found,found.search['offset']+1))
+            found=by_goal_words(db,filters)
+            comparisons.search=dict(found.search,steps=hits.search['steps']+found.search['steps'])
+            comparisons.extend(dict({k:hit[k] for k in ('id','rev','title','goal','scope')},match=hit['match'],rank=place,
+                                    outcome='UNDETERMINED') for place,hit in enumerate(found,found.search['offset']+1))
         for hit in hits:
             candidate=get(db,hit['id'],hit['rev'],args.get('snapshot'))
             result=decision(db,candidate,args)
@@ -244,6 +252,9 @@ def main():
                 result=private_run(db,a.private_file,a.op,{} if a.op=='private-init' else parse_json(sys.stdin.read()))
             else:result=query_command(a,db,sys.stdin.read())
     print(json.dumps(result,ensure_ascii=False,sort_keys=True,allow_nan=False))
+    if isinstance(result,Hits):
+        # The list on stdout keeps its form. This text names the total, the steps and the way to the rest.
+        print(search_text(result),file=sys.stderr)
 
 
 if __name__=='__main__':

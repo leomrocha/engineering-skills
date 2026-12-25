@@ -495,12 +495,17 @@ def discover(db,args,all_words=True,any_word=True):
     if words and (len(words)>1 or not all_words or words!=term.casefold().split()):
         steps.append(('any subject word',*discover_sql(dict(args,term=term),words),count_limit(page.get('limit'),WORD_ROWS)))
     why={k:v for k,v in args.items() if k!='facts'}
-    hits,ran=Hits(),[]
+    hits,ran,total,limit=Hits(),[],0,None
     for name,sql,values,limit in steps:
         total=db.execute('SELECT count(*) FROM ('+sql+')',values).fetchone()[0] if sql else 0
         ran.append(dict(match=name,total=total,**({'words':words} if name=='any subject word' else {})))
         if total:
             break
+    if not total and all_words and any_word and (args.get('goal') or args.get('scope')):
+        # No resource has this goal and scope text. The rows then hold words of both texts.
+        hits=by_goal_words(db,args|page)
+        hits.search['steps']=ran+hits.search['steps']
+        return hits
     for row in db.execute(sql+' ORDER BY '+('score,' if 'AS score' in sql else '')+'r.resource_id,r.revision LIMIT ? OFFSET ?',
                           (*values,-1 if limit is None else limit,offset)) if total else ():
         item=dict(row,match=name,selected_because=why)
@@ -510,6 +515,15 @@ def discover(db,args,all_words=True,any_word=True):
         hits.append(item)
     following=offset+len(hits)
     hits.search=dict(steps=ran,total=total,limit=limit or 0,offset=offset,next_offset=following if hits and following<total else None)
+    return hits
+
+
+def by_goal_words(db,args):
+    """The resources with any word of the goal, the scope and the term of a request. The other filters stay."""
+    words=subject_words(' '.join(args.get(k,'') for k in ('goal','scope','term')))
+    hits=discover(db,{k:v for k,v in args.items() if k not in ('goal','scope','term','method')}|dict(term=' '.join(words)),all_words=False)
+    for row in (*hits.search['steps'],*hits):
+        row['match']='words of goal and scope'
     return hits
 
 
