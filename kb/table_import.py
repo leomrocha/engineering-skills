@@ -83,6 +83,8 @@ absent value sets the column resolution of the row. Values of gap_id:
   entity_without_kind    the entities without a kind: no kb:kind in the map, or no subject_type or object_type that
                          ENTITY_KINDS holds. The column kb_entity.kind takes no empty value: a stored entity keeps
                          its kind, and a new entity gets the column value class.
+  annotation_of_repeated_title  annotation columns whose title the table repeats. No fact takes their values, because
+                         the table states no column that each of them describes.
   annotation_not_public  an annotation key that the public reply does not show.
 
 SSSOM mapping record (mapping_record). Each mapping record of an SSSOM/TSV row or of an SSSOM/RDF mapping node gives
@@ -178,6 +180,7 @@ SAMPLE_ROWS = 5  # rows of each table in the input of the map agent (map_input)
 BATCH_ROWS = 10000  # records of one kb/ontology.py load call of import_source (module text, Memory)
 SECTION_LOCATOR = 'whole document'
 TEMPLATE = re.compile(r'\{([^{}]+)\}')
+REPEATED_TITLE = re.compile(r' \(column \d+\)$')  # end of a repeated column title (kb/extract.py _distinct_names)
 PARENT = 'kb:parent'  # predicate of a parent column without propertyUrl
 PUBLIC_ANNOTATIONS = annotation_schema.PUBLIC_COMMON_ANNOTATION_KEYS | annotation_schema.PUBLIC_LEGACY_ANNOTATION_KEYS
 ROW_EFFECT = ('The row gives a passage with its text, and no entity, label, definition or fact')
@@ -199,10 +202,20 @@ def declared_columns(entry):
     for table in (entry.get('database') or {}).get('tables') or []:
         columns[table['table']] = list(table.get('columns') or [])
     for table in entry.get('table') or []:
+        if table.get('columns') is not None:
+            columns[table['table']] = list(table['columns'])
+            continue
         for line in table.get('header') or []:
             if line.startswith('columns: '):
                 columns[table['table']] = line[len('columns: '):].split(', ')
     return columns
+
+
+def repeated_titles(columns):
+    """The names of columns whose title the source repeats: "unit" and "unit (column 5)" (kb/extract.py
+    _distinct_names)."""
+    pairs = [(REPEATED_TITLE.sub('', name), name) for name in columns if REPEATED_TITLE.search(name)]
+    return {name for pair in pairs if pair[0] in columns for name in pair}
 
 
 def row_tables(out, entry, samples=0):
@@ -386,6 +399,8 @@ NOTES = {
     'columns_without_rule': 'columns without a rule in the map: {names}. These values are in no record',
     'parent_without_relation': 'parent columns without propertyUrl in the map: {names}. The relation is unknown: the '
                                'facts of these columns hold the predicate ' + PARENT + ', and no fact states a subclass',
+    'annotation_of_repeated_title': 'annotation columns whose title the table repeats: {names}. The table states no '
+                                    'column that each of them describes, so no fact holds their values',
     'annotation_not_public': 'annotation keys or values that the public reply does not show: {names}. The column '
                              'kb_fact.annotations holds them'}
 
@@ -589,6 +604,7 @@ class MapRules:
         self.columns = {}
         self.names = {}
         self.code = None
+        self.repeated = set()  # titles of the columns whose title the table repeats (repeated_titles)
         for column in schema['columns']:
             titles = _titles(column)
             for title in titles:
@@ -659,6 +675,8 @@ class MapRules:
                 datatype = _datatype(column)
                 _literal(record, predicate, value, None if datatype else
                          column.get('lang') or rules.literal_language, datatype)
+        elif field == 'annotation' and title in self.repeated:
+            rules.note('annotation_of_repeated_title', self.name, title, locator)
         elif field == 'annotation':
             name = rules.name(column['propertyUrl'])[0] if column.get('propertyUrl') else title
             key = annotation_key(name)
@@ -1029,6 +1047,7 @@ def import_source(db_path, out, entry, source_entry, kb_folder, domain_id, schem
             if rule is None:
                 failed_tables[name] = f'table {name}: the map holds no table {name}'
                 continue
+            rule.repeated = repeated_titles(table['columns'])
             wrong = rule.wrong_columns(table['columns'])
             if wrong:
                 failed_tables[name] = f"table {name}: the table holds no column {', '.join(wrong)} of the map"
@@ -1160,8 +1179,9 @@ def _import(db_path, out, entry, language, domain_id, records, review_sha256, ta
             cause = (f"the map states no kb:kind for {', '.join(tables_without_kind)}" if tables_without_kind else
                      'the source states no subject_type or object_type that gives a kind')
             gap('entity_without_kind', 'kb_entity.kind',
-                f'the kind of {len(unknown)} entities is unknown, for example {unknown[0]}: {cause}. The column '
-                'kb_entity.kind takes no empty value and holds class for them')
+                f'this source gives no kind for {len(unknown)} entities, for example {unknown[0]}: {cause}. The column '
+                'kb_entity.kind takes no empty value and holds class for them. The database does not show if another '
+                'source states class, so the kind is unknown')
         append_errors(out, 'import', source_id, failures)
         # The meaning IDs of the new import, then the records of an earlier import that the new import gives no more.
         ontology.use_as_of(connection, as_of)

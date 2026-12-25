@@ -44,7 +44,7 @@ Write one entry in `columns` for each column of the table: `titles` (the column 
 - `example`: an example text of the term.
 - `parent`: the code of the parent term. Add `propertyUrl` with the relation that the source states, for example `rdfs:subClassOf` or `skos:broader`. Without `propertyUrl`, the fact holds the predicate `kb:parent`, no subclass follows from it, and the error document names the column.
 - `fact`: a value of the term that is no name. Add `propertyUrl` (the predicate, required). Add `valueUrl` when the value is a code of another term, for example `"icd:{other}"`. Add `datatype` for a number or a date, for example `integer` or `date`.
-- `annotation`: data of the facts of the row that the triple does not hold, for example a unit, a status or a date of the mapping. Give a unit the `propertyUrl` `kb:unit`: the public reply then shows it. The error document names each key that the public reply does not show.
+- `annotation`: data of the facts of the row that the triple does not hold, for example a unit, a status or a date of the mapping. Give a unit the `propertyUrl` `kb:unit`: the public reply then shows it. The error document names each key that the public reply does not show. When a table repeats the title of an annotation column (`unit` and `unit (column 5)`), no fact takes these values, and the error document names the columns.
 - `ignore`: a column without content for the knowledge base. The error document names each column with a value and without an entry in the map.
 
 Use a template name `{NAME}` only for the `name` of a column of the same table. Give each column a `name` without spaces when a template uses it.

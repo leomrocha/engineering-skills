@@ -441,7 +441,7 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertIn(('x:9', 'Pumpe', 'und', 'canonical'), forms)
         error, kind = table_import.read_errors(self.tmp / 'out')
         self.assertEqual(error['reason'], f'no value of the column object_id. {table_import.ROW_EFFECT}')
-        self.assertIn('the kind of 2 entities is unknown, for example q:A: the source states no subject_type',
+        self.assertIn('this source gives no kind for 2 entities, for example q:A: the source states no subject_type',
                       kind['reason'])
 
     def test_sssom_label_of_an_entity_with_a_stored_definition_goes_to_the_stored_meaning(self):
@@ -609,6 +609,35 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertEqual(json.loads(stored), {'kb:colour': 'red'})
         self.assertTrue(any('does not show: kb:colour (1 values' in reason for reason in self.reasons()), self.reasons())
 
+    def test_a_record_of_an_earlier_import_shows_its_unit(self):
+        import annotation_schema
+        shown = annotation_schema.public_annotations
+        self.assertEqual(shown('{"kb:unit": "mm"}'), {'unit': 'mm', 'schema_version': 1})
+        self.assertEqual(shown({'unit': 'mm', 'kb:unit': 'in'})['unit'], 'mm')
+        self.assertIsNone(shown({'kb:colour': 'red'}))
+        self.assertEqual(annotation_schema.validate_annotation_fields({'kb:unit': 5}), ['unit'])
+
+    def test_a_repeated_unit_title_gives_no_fact_the_unit_of_another_column(self):
+        columns = {'code': 'code', 'min': {'kb:field': 'fact', 'propertyUrl': 'kb:min'},
+                   'unit': {'kb:field': 'annotation', 'propertyUrl': 'kb:unit'},
+                   'max': {'kb:field': 'fact', 'propertyUrl': 'kb:max'}}
+        self.import_map('code,min,unit,max,unit\nA,1,mm,2,in\n', columns)
+        self.assertEqual(self.rows('SELECT predicate,object,annotations FROM kb_fact ORDER BY 1'),
+                         [('kb:max', '2', None), ('kb:min', '1', None)])
+        text = '\n'.join(self.reasons())
+        self.assertIn('annotation columns whose title the table repeats: unit (1 values', text)
+        self.assertIn('unit (column 5)', text)
+        # One unit column: each fact of the row keeps the unit.
+        self.import_map('code,min,unit,max\nA,1,mm,2\n', columns)
+        self.assertEqual({row[0] for row in self.rows('SELECT annotations FROM kb_fact')}, {'{"unit":"mm"}'})
+
+    def test_a_title_with_a_comma_keeps_its_rows(self):
+        columns = {'code': 'code', 'Length, mm': {'kb:field': 'fact', 'propertyUrl': 'kb:length'}}
+        result = self.import_map('code,"Length, mm"\nA,2\nB,\n', columns)
+        self.assertEqual(result['failed'], 0)
+        self.assertEqual(self.rows('SELECT subject,object FROM kb_fact'), [('t:A', '2')])
+        self.assertEqual(self.reasons(), [])
+
     def test_two_annotation_columns_with_one_public_key_keep_both_values(self):
         columns = {'code': 'code', 'max': {'kb:field': 'fact', 'propertyUrl': 'kb:max'}, 'unit': 'annotation',
                    'other': {'kb:field': 'annotation', 'propertyUrl': 'kb:unit'}}
@@ -631,7 +660,9 @@ class FixedSchemaTest(unittest.TestCase):
         self.import_map('code,label\nA,pump\nB,valve\n', columns, **{'kb:kind': None})
         self.assertEqual(dict(self.rows('SELECT entity_id,kind FROM kb_entity')), {'t:A': 'individual', 't:B': 'class'})
         [reason] = self.reasons()
-        self.assertIn('the kind of 1 entities is unknown, for example t:B: the map states no kb:kind for t.csv', reason)
+        self.assertIn('this source gives no kind for 1 entities, for example t:B: the map states no kb:kind for t.csv',
+                      reason)
+        self.assertIn('does not show if another source states class, so the kind is unknown', reason)
         self.assertEqual(self.rows('SELECT gap_id FROM src_review_gap'), [('entity_without_kind',)])
         self.import_map('code,label\nA,pump\nB,valve\n', columns)
         self.assertEqual(self.reasons(), [])

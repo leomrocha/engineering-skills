@@ -133,8 +133,18 @@ def _source_evidence(value):
     return True
 
 
+def _public_names(annotations):
+    """annotations with the public name of each key kb:NAME that an earlier table import stored, for example unit for
+    kb:unit. A key that the record holds under its public name keeps that value."""
+    names = {key: key.removeprefix('kb:') for key in annotations}
+    return {**{name: annotations[key] for key, name in names.items()
+               if name != key and name in PUBLIC_COMMON_ANNOTATION_KEYS | PUBLIC_LEGACY_ANNOTATION_KEYS},
+            **annotations}
+
+
 def public_annotations(value, extensions=None):
-    """Return versioned common fields and explicitly visible alias extensions."""
+    """Return versioned common fields and explicitly visible alias extensions. A stored key kb:NAME of a common field
+    gives the field NAME (_public_names)."""
     if not value:
         return None
     try:
@@ -143,6 +153,7 @@ def public_annotations(value, extensions=None):
         return None
     if not isinstance(annotations, dict):
         return None
+    annotations = _public_names(annotations)
     validators = {
         'schema_version': lambda x: type(x) is int and x == ANNOTATION_SCHEMA_VERSION,
         'quantities': lambda x: isinstance(x, list) and all(_annotation_quantity(v) for v in x),
@@ -256,6 +267,7 @@ def validate_annotation_fields(value):
         return ['annotations']
     if not isinstance(annotations, dict):
         return ['annotations']
+    annotations = _public_names(annotations)
     projected = public_annotations(annotations)
     projected = projected or {}
     declared = set(PUBLIC_COMMON_ANNOTATION_KEYS) | PUBLIC_LEGACY_ANNOTATION_KEYS
