@@ -288,7 +288,7 @@ Addition of a source to a built knowledge base: the agent runs `kb/acquire.py` f
 
 ## Build the ontology layer of a knowledge base
 
-The ontology layer holds passages, entities, meanings, lexical forms, facts, rules and derived facts with traces. Read `kb/ONTOLOGY.md` under the bound runtime for the tables and commands. Run every command as `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/ontology.py --db candidate.sqlite3 COMMAND`. Every command that opens a database needs `--db FILE`: each command of `kb/ontology.py`, `kb/knowledge.py`, `kb/catalog.py`, `kb/build.py` and `kb/load_sources.py`, `kb/benchmark.py run`, `kb/rdfimport.py write`, each command of `kb/passages.py` that reads the database, each command of `kb/resources.py`, `kb/compare_sources.py`, `kb/run_depth_cases.py` and `skills/knowledge-search/c4_review.py`. No command has a default database file. `candidate.sqlite3` stands for the file of `--db`: the database of the KB folder, or a copy of it for a trial. Section "Building an ontology" gives the build from a source list with `kb/build.py`. To create a candidate by single commands, use this order:
+The ontology layer holds passages, entities, meanings, lexical forms, facts, rules and derived facts with traces. Read `kb/ONTOLOGY.md` under the bound runtime for the tables and commands. Run every command as `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/ontology.py --db candidate.sqlite3 COMMAND`. Every command that opens a database needs `--db FILE`: each command of `kb/ontology.py`, `kb/knowledge.py`, `kb/catalog.py`, `kb/build.py` and `kb/load_sources.py`, `kb/benchmark.py run`, `kb/rdfimport.py write`, each command of `kb/passages.py` that reads the database, each command of `kb/resources.py`, `kb/compare_sources.py`, `kb/run_depth_cases.py` and `skills/knowledge-search/c4_review.py`. No command has a default database file. `kb/run_depth_cases.py` prints the key `status`: `replayed` (exit code 0), `database absent` (exit code 2) or `no case` (exit code 3). `candidate.sqlite3` stands for the file of `--db`: the database of the KB folder, or a copy of it for a trial. Section "Building an ontology" gives the build from a source list with `kb/build.py`. To create a candidate by single commands, use this order:
 
 1. `kb/ontology.py --db candidate.sqlite3 init` creates the database file with the statement layer and the ontology layer.
 2. `kb/ontology.py --db candidate.sqlite3 owl2rl-seed` prints the statement records of the OWL 2 RL rule tables. Add them to the source seed.
@@ -403,10 +403,10 @@ Each entry of `result.json` holds the code, the name, the title and the descript
 - **M1 `gate_defects`.** Defects that `gate` finds: the closure, coverage and structure checks.
 - **M2 `grounding`.** Share of the definitions that pass `quote-check` and `support`.
 - **M3 `coverage`.** Share of the candidate terms and passages that the knowledge base or a form decision holds.
-- **M4 `structure`.** Pitfalls of the OOPS! catalogue that code detects, and `check-owl` of the export.
-- **M5 `gold_comparison`.** Recall, precision and F1 against a reference ontology: terms, subclass pairs, domain and range, definitions.
+- **M4 `structure`.** Count of the items with a pitfall of the OOPS! catalogue that code detects, with the count of pitfall types, and `check-owl` of the export. Without a result of `check-owl`, the entry names the cause.
+- **M5 `gold_comparison`.** Recall, precision and F1 against a reference ontology: terms, subclass pairs, domain and range, and the word overlap of the definitions. A measure without an input for its value stays empty.
 - **M6 `questions`.** One agent answers questions from the knowledge base alone; code scores the answers.
-- **M7 `sample_check`.** One agent checks a sample that code draws; code computes the upper bound of the defect share.
+- **M7 `sample_check`.** One agent checks a sample that code draws; code computes the upper bound of the defect share. An incomplete reply gives no value, and the entry names the missing sample items.
 - **M8 `reproducibility`.** Agreement of the exported triples of two builds of the same targets (`--repeat 2`).
 - **M9 `variants`.** One build per variant of the profile; M1 to M7 score each variant.
 - **M10 `seeded_defects`.** Known defects that the checks catch. The measure runs as code and makes no agent call.
