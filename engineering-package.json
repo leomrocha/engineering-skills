@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "cbd29aad6edbaf53278c57960028e4e761bdbcca9879ab36cb7232fbb718eaae"
+    "sha256": "7b4f947fab93043edb5fdd801e2da9e9961960be8405e56a77e40a345b99f69c"
   },
   "files": [
     ".env",
@@ -63,6 +63,7 @@
     "harness/cli.py",
     "harness/commands.py",
     "harness/comparison.py",
+    "harness/decision_memory.py",
     "harness/decisions.py",
     "harness/drafting.py",
     "harness/flags.py",

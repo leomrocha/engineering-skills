@@ -15,6 +15,9 @@ import time
 import unicodedata
 
 from . import components, goal_protection, incidents, local_models, registry
+from .decision_memory import (
+    GoalLog, applied_level, chain, object_decisions, record_selection, rule_event, status_command, warning_text,
+)
 from .policy import resolve
 from .state import (
     RECALL_CONTEXT_KEYS, RECALL_KEYS, RelatedObjects, Store, digest, encode, object_terms, recall_metadata, recall_namespace,
@@ -112,6 +115,16 @@ def _request_goals(store, state, request_id):
             if goal.get("status") == "ACTIVE" and goal.get("session") == store.session
             and goal.get("project") == store.key and goal.get("actor") == store.actor
             and any(ref.get("request_id") == request_id for ref in goal.get("request_refs", []))]
+
+
+SAME_PINS = "it has the same method, input, conditions and artifact pins"
+PROJECT_CHOICE = "the project selects its result"
+
+
+def choose_receipt(store, state, job, selected, reason, *, projection=None):
+    """Record that a stored receipt decides a request, with the goal when one active goal names the request."""
+    goals = _request_goals(store, state, job.get("request_id"))
+    record_selection(store, state, job, selected, reason, projection=projection, goal=goals[0] if len(goals) == 1 else None)
 
 
 def operation_goal_fields(store, state, request_id, guard=None):
@@ -460,14 +473,57 @@ def read_provision(call, hit, spec, source_revision):
     return result
 
 
+def claim_relation(first, other):
+    """Compare two claims: equal, different, dimension (their units measure two quantities) or unit (one states none).
+
+    Two numbers convert to one unit. Each other value needs the exact same content.
+    """
+    from .reporting import comparison_value, values_agree
+
+    if any(type(row["claim"]) not in (int, float) for row in (first, other)):
+        return "equal" if digest(first["claim"]) == digest(other["claim"]) else "different"
+    if (first.get("unit") is None) != (other.get("unit") is None):
+        return "unit"
+    if first.get("unit") is None:
+        return "equal" if first["claim"] == other["claim"] else "different"
+    pair = [dict(value=row["claim"], unit=row["unit"]) for row in (first, other)]
+    if comparison_value(pair[0])[0] != comparison_value(pair[1])[0]:
+        return "dimension"
+    return "equal" if values_agree(*pair) else "different"
+
+
+def claim_label(row):
+    return f"{json.dumps(row['claim'], ensure_ascii=False)} {row.get('unit') or '(no unit stated)'}" if type(
+        row["claim"]) in (int, float) else json.dumps(row["claim"], ensure_ascii=False)
+
+
 def required_result(receipt, spec, reason):
-    claims = {digest(row["claim"]) for row in receipt["provisions"] if "claim" in row}
-    if len(claims) > 1:
-        return dict(receipt, status="CONFLICT", reason="contradictory applicable provisions")
+    claims = [row for row in receipt["provisions"] if "claim" in row]
+    relations = [(claim_relation(first, other), first, other)
+                 for index, first in enumerate(claims) for other in claims[index + 1:]]
+    for name, detail in (("different", ""), ("dimension", "; the units measure two quantities")):
+        for relation, first, other in relations:
+            if relation == name:
+                return dict(receipt, status="CONFLICT", reason=f"contradictory applicable provisions: "
+                                                               f"{claim_label(first)} and {claim_label(other)}{detail}")
+    for relation, first, other in relations:
+        if relation == "unit":
+            return dict(receipt, status="UNKNOWN", reason=f"the provisions {claim_label(first)} and {claim_label(other)} "
+                                                          "cannot be compared: one of them states no unit")
     if "expected_claim" in spec:
         if not claims:
             return dict(receipt, reason="verified provision lacks the registered claim field")
-        if digest(spec["expected_claim"]) not in claims:
+        # A matching unit is the unit of the expectation: each accepted provision has it.
+        expected = dict(claim=spec["expected_claim"], unit=spec.get("expected_unit", spec.get("matching", {}).get("unit")))
+        relation = claim_relation(expected, claims[0])
+        if relation == "unit":
+            return dict(receipt, status="UNKNOWN", reason=f"the registered expectation {claim_label(expected)} and the "
+                                                          f"verified claim {claim_label(claims[0])} cannot be compared: "
+                                                          "one of them states no unit")
+        if relation == "dimension":
+            return dict(receipt, status="CONFLICT", reason=f"the units of the registered expectation {claim_label(expected)} "
+                                                           f"and of the verified claim {claim_label(claims[0])} measure two quantities")
+        if relation == "different":
             return dict(receipt, status="FAIL", reason="verified claim differs from the registered expectation")
     return dict(receipt, status="PASS", reason=reason)
 
@@ -3582,6 +3638,8 @@ def record_conflict_decision(store, record, *, origin="operator"):
                        for row in choice_states(state["decision_events"], store.actor)}
             if action == "select_option":
                 extra["result"] = record_choice(record)
+                # The rules that can apply now. A later rule changes no recorded choice.
+                extra["policy"] = option_policy(store, state, record["question"])
                 active = choices.get((extra["result"].get("object"), extra["result"]["question_id"]))
                 require(record.get("previous_decision_id") == (active["event_id"] if active else None),
                         "prior decision revision changed")
@@ -3595,6 +3653,21 @@ def record_conflict_decision(store, record, *, origin="operator"):
                      sequence=len(state["decision_events"]) + 1, time=time.time())
         state["decision_events"][key] = event
         return event
+
+
+def option_policy(store, state, question):
+    """The active owner rules that can apply to a question now, with the values that the question does not give."""
+    from .policy import rule_applicability
+
+    conditions = question.get("conditions") if isinstance(question.get("conditions"), dict) else {}
+    context = {**conditions, **({"object": question["object"]} if question.get("object") is not None else {})}
+    given = dict(project=store.key, domain=question.get("domain"), operation=question.get("operation"),
+                 purpose=question.get("purpose"))
+    return [dict(id=rule_id, revision=row["revision"], event_id=row.get("event_id"), field=row["rule"]["field"],
+                 rationale=row["rule"]["rationale"], owner=row["rule"]["owner"], not_given=missing)
+            for rule_id, revisions in state["decision_rules"].items() for row in revisions
+            if row.get("active") and row.get("actor") == store.actor
+            and (missing := rule_applicability(row["rule"], given, context, now=time.time())) is not None]
 
 
 def reuse_candidate(store, state, job):
@@ -5477,6 +5550,7 @@ def prepare(store, op, request):
                                  reuse=dict(id=selected["request_id"], digest=digest(selected)),
                                  receipt=selected, receipt_conflict=projection,
                                  functional_context=functional)
+                    choose_receipt(store, state, previous, selected, PROJECT_CHOICE, projection=projection)
                     return prepare_recall_reply(reply, recall)
             if previous["status"] == "BLOCKED":
                 retry_receipt = previous
@@ -5891,6 +5965,8 @@ def prepare(store, op, request):
             if old and old.get("failed_attempts"):
                 job["failed_attempts"] = old["failed_attempts"]
             state["jobs"][ident] = job
+            if job.get("reuse"):
+                choose_receipt(store, state, job, reused, PROJECT_CHOICE if projection else SAME_PINS, projection=projection)
     reply = dict(job, receipt=reused) if job.get("reuse") else job
     reply["functional_context"] = functional
     return prepare_recall_reply(reply, recall)
@@ -6502,6 +6578,7 @@ def finish_local(store, state, job, snapshot, output, checks):
             job.pop("next_stage", None)
             return
         job["receipt_conflict"] = projection
+        choose_receipt(store, state, job, candidate, PROJECT_CHOICE, projection=projection)
     if job.get("provisional_dependencies"):
         job.update(status="PROVISIONAL", technical_status="VERIFIED", completed=time.time(),
                    result=output, checks=checks, output_digest=digest(output),
@@ -6711,11 +6788,13 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
                 job.update(status=selected_status,
                            reuse=dict(id=selected["request_id"], digest=digest(selected)),
                            receipt_conflict=projection)
+                choose_receipt(store, state, job, selected, PROJECT_CHOICE, projection=projection)
                 return dict(job, receipt=selected)
         if projection and job.get("status") in {"VERIFIED", "FAILED", "PROVISIONAL"}:
             if digest(_receipt_outcome(job)) != digest(projection.get("selected_outcome")):
                 selected = selected_conflict_receipt(comparison, projection)
                 if selected is not None:
+                    choose_receipt(store, state, job, selected, PROJECT_CHOICE, projection=projection)
                     return dict(job, status=selected["status"],
                                 reuse=dict(id=selected["request_id"], digest=digest(selected)),
                                 receipt=selected, receipt_conflict=projection)
@@ -6779,6 +6858,7 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
             if prior is not None and prior["request_id"] != ident:
                 revalidate(job, snapshot["contract"], project=store.project, store=store)
                 job.update(status=prior["status"], reuse=dict(id=prior["request_id"], digest=digest(prior)))
+                choose_receipt(store, state, job, prior, SAME_PINS)
                 return reused_result(store, state, job)
         calculation_result = (None if job["request"].get("recheck") or job.get("effect_handoff")
                               else calculation_source(store, state, job, snapshot,
@@ -6803,6 +6883,8 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
                                  receipt_digest=digest(prior_calculation),
                                  result_digest=prior_calculation["output_digest"]),
             )
+            choose_receipt(store, state, job, prior_calculation,
+                             "it holds the result of the same calculation with the same inputs, assumptions and formula")
             finish_local(store, state, job, snapshot,
                          prior_calculation["result"], prior_calculation["checks"])
             return job
@@ -6961,6 +7043,33 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
             return active
 
 
+def record_limited_run(store, state, job, goals, *, resume=False):
+    """Record for each goal why one request runs, waits or keeps its result, before the run."""
+    guard = {}
+    for row in goal_request_guard(store, state, job):
+        guard.setdefault(row["goal_id"], row["reason"])
+    scope, stage_ref, key = job_recall_scope(job), job.get("stage_ref") or {}, job["request_id"]
+    for goal in goals:
+        ref = next((row for row in goal["request_refs"] if row["request_id"] == key), {})
+        eligibility = decision_goal_eligibility(
+            store, state, goal["goal_id"], request_id=key, object_id=scope.get("object"),
+            stage_id=stage_ref.get("stage_id", ref.get("stage_id")))
+        found = eligibility.get("preference")
+        preference = found if isinstance(found, dict) else decision_preference(
+            store, state, goal_id=goal["goal_id"], request_id=key, object_id=scope.get("object"),
+            stage_id=stage_ref.get("stage_id", ref.get("stage_id")))
+        log = GoalLog(store, goal)
+        log.level = applied_level(goal, preference, eligibility.get("exception"))
+        if goal["goal_id"] in guard:
+            reason, waits = guard[goal["goal_id"]], not eligibility.get("eligible")
+            log.record("ask" if waits else "stop", key, "wait" if waits else "stop", reason)
+        elif job.get("status") in {"FAILED", "VERIFIED", "QUARANTINED"} and not resume:
+            log.record("leave_out", key, "keep the recorded result",
+                       f"the request already has the status {job['status']} for the same input")
+        else:
+            log.record("continue", key, "run", "the user asks for this request, and the goal permits it")
+
+
 def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_reply=None):
     """Continue the active to-goal assignment through its exact request references."""
     state = store.snapshot()
@@ -6984,6 +7093,7 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
     require(initial.get("project", store.key) == store.key and initial.get("actor", store.actor) == store.actor,
             "different project or state owner")
     if len(goals) > 1:
+        record_limited_run(store, state, initial, goals, resume=resume)
         blockers = goal_request_guard(store, state, initial)
         if blockers:
             return dict(status="BLOCKED", request_id=request_id, gap="shared request violates an active goal constraint",
@@ -7051,8 +7161,11 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
     goal = goals[0]
     pref = decision_preference(store, state, goal_id=goal["goal_id"])
     if (pref.get("preference") if pref else goal.get("preference", "inherit")) != "to_goal":
+        record_limited_run(store, state, initial, goals, resume=resume)
         return run(store, request_id, resume=resume, via_mcp=via_mcp)
-    results, blockers, tried = [], [], set()
+    results, blockers, tried = [], GoalLog(store, goal), set()
+    if pref:
+        blockers.level = applied_level(goal, pref)
     from .planning import stage_graph
     stage_scope, stage_refs_by_request = {}, {}
     target_stage_ids = {row.get("stage_id", row["id"]) for row in goal["targets"]
@@ -7261,6 +7374,21 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
                     goal_id=owner_goal["goal_id"], route_key=route_key, source_stage=source_stage,
                     endpoint_stage=endpoint, allowed_stages=allowed, stages=stages, goal_exception=True))
 
+    def dependents(ident):
+        """The later requests of the goal whose stage needs this request, or None when no recorded route tells it."""
+        pins = stage_refs_by_request.get(ident)
+        if not pins:
+            return None
+        route = state["decision_routes"].get(digest([pins.get("route_id"), pins.get("route_revision")]))
+        if not route:
+            return None
+        stages = {row["id"]: row for row in route["route"]["stages"]}
+        return [name for name, other in stage_refs_by_request.items()
+                if name != ident and (other.get("route_id"), other.get("route_revision"))
+                == (pins.get("route_id"), pins.get("route_revision"))
+                and depends_on(other.get("stage_id"), pins.get("stage_id"), stages)]
+
+    blockers.dependents = dependents
     choice_excluded, choice_decisions, choice_blockers = _goal_choice_selection(
         store, goal, goal["request_refs"], state["jobs"], state)
     choice_record = dict(goal_id=goal["goal_id"], goal_revision=goal["revision"],
@@ -7274,6 +7402,14 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
         if not any(item.get("fingerprint") == choice_record["fingerprint"] for item in history):
             history.append(dict(choice_record, time=time.time(), actor=store.actor, session=store.session))
     blockers.extend(choice_blockers)
+    for made in choice_decisions:
+        others = next(row["request_ids"] for row in goal["decision_choices"] if row["id"] == made["id"])
+        blockers.record("select", made["selected_request_id"], made["selected_request_id"],
+                        f"the input {made['field']} equals the value {made['value']!r} of the goal choice {made['id']}",
+                        alternatives=[dict(id=name, reason=f"its input {made['field']} differs from this value")
+                                      for name in others if name != made["selected_request_id"]],
+                        sources=[dict(pin=pin, publication=None, locator=pin.get("path"), revision=pin.get("sha256"))
+                                 for pin in made["evidence"]], input_id=made["id"])
     for ref in ordered_refs:
         state = store.snapshot()
         current_goal = state.get("decision_goals", {}).get(goal["goal_id"], {})
@@ -7281,7 +7417,13 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
             blockers.append(dict(request_id=ref["request_id"], reason="goal changed or withdrawn"))
             continue
         key = ref["request_id"]
+        blockers.level = applied_level(goal, pref)
         if key in choice_excluded:
+            choice = next(row for row in goal["decision_choices"] if key in row["request_ids"])
+            made = next((row for row in choice_decisions if row["id"] == choice["id"]), None)
+            blockers.record("leave_out", key, "leave_out",
+                            f"the goal choice {choice['id']} selects {made['selected_request_id']}" if made else
+                            f"the goal choice {choice['id']} has no result", input_id=choice["id"])
             continue
         job = state["jobs"].get(key)
         if job is None:
@@ -7381,6 +7523,8 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
                                      reason="goal route or artifact revision differs from stage authority"))
                 continue
             if route_key in stage_scope and stage_ref.get("stage_id") not in stage_scope[route_key]:
+                blockers.record("leave_out", key, "leave_out",
+                                f"no target of the goal needs the stage {stage_ref.get('stage_id')}")
                 continue
         dependencies = []
         stage_id = stage_ref.get("stage_id", ref.get("stage_id"))
@@ -7436,8 +7580,10 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
             store, state, goal["goal_id"], request_id=key, object_id=scope.get("object"),
             stage_id=(job.get("stage_ref") or {}).get("stage_id", ref.get("stage_id")), field=field,
             owner_decision=owner_decision)
+        applied = eligibility.get("preference")
+        blockers.level = applied_level(goal, applied if isinstance(applied, dict) else pref, eligibility.get("exception"))
         if not eligibility.get("eligible"):
-            blockers.append(dict(request_id=key, reason=eligibility["reason"]))
+            blockers.append(dict(request_id=key, reason=eligibility["reason"]), "ask")
             continue
         if (job.get("status") == "VERIFIED" and conflict
                 and (conflict_is_provisional(conflict)
@@ -7478,9 +7624,12 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
             continue
         resumable_quarantine = job.get("status") == "QUARANTINED" and can_resume(job)
         if job.get("status") in {"FAILED", "VERIFIED", "QUARANTINED"} and not resumable_quarantine:
+            blockers.record("leave_out", key, "keep the recorded result",
+                            f"the request already has the status {job['status']} for the same input")
+            blockers.finished(key)
             continue
         if (job.get("status") == "INTERRUPTED" or resumable_quarantine) and not (resume and key == request_id):
-            blockers.append(dict(request_id=key, reason="interrupted request requires an explicit resume"))
+            blockers.append(dict(request_id=key, reason="interrupted request requires an explicit resume"), "ask")
             continue
         tried.add(signature)
         try:
@@ -7488,9 +7637,14 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
             authority_event = state.get("decision_events", {}).get(authority_id) if authority_id else None
             goal_guard = (goal["goal_id"], goal["revision"], authority_id,
                           digest(authority_event) if authority_event else None)
+            blockers.record("continue", key, "run", "the active goal permits the request, and no recorded constraint stops it",
+                            rules=[dict(id=conflict["rule"].get("field"), revision=conflict["rule"].get("revision"),
+                                        event_id=rule_event(state, conflict["rule"]))]
+                            if conflict and conflict.get("rule") else [])
             result = run(store, key, resume=(resume and key == request_id),
                          via_mcp=via_mcp, goal_guard=goal_guard)
             results.append(result)
+            blockers.finished(key)
             applicable_conditions = [
                 condition for condition in goal["completion_checks"]
                 if condition.get("request_id", condition["id"]) == key
@@ -7607,6 +7761,12 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
         except (KeyError, OSError, TypeError, ValueError) as error:
             complete = False
             blockers.append(dict(request_id=request_id, reason=str(error)))
+    if complete:
+        blockers.level = applied_level(goal, pref)
+        blockers.record("stop", None, "complete the goal",
+                        f"{len(checks)} of {len(checks)} completion checks and {len(targets)} of {len(targets)} targets pass",
+                        result="PASS")
+    warnings = blockers.warnings
     primary = final["jobs"].get(request_id, initial)
     primary = dict(primary)
     decisions = [dict(event_id=event_id, conflict_id=event.get("record", {}).get("conflict_id"),
@@ -7632,7 +7792,9 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
                                    choice_history=[item for item in final.get("decision_goals", {}).get(
                                        goal["goal_id"], {}).get("choice_history", [])
                                        if item.get("goal_revision") == goal["revision"]],
-                                   completion_checks=checks, blockers=blockers,
+                                   completion_checks=checks, blockers=list(blockers),
+                                   warnings=[dict(row, text=warning_text(row)) for row in warnings],
+                                   decisions_command=status_command(store, request_id),
                                    conflicts=child_conflicts,
                                    remaining=[row["id"] for row in [*targets, *checks]
                                               if row["status"] != "PASS"])
@@ -7837,7 +7999,8 @@ def conflict_notice(projection, job=None):
     else:
         decision_basis = "no governing owner decision"
     waiting = "Decision required" if projection.get("decision_required") else (
-        "Provisional work only" if conflict_is_provisional(projection) else "Authorized work may continue")
+        "The conflict is open, and each result that uses this request rests on an open decision"
+        if conflict_is_provisional(projection) else "Authorized work may continue")
     endpoint = (f"through recorded route stage {projection['endpoint_stage_id']}"
                 if projection.get("permitted_endpoint") == "through_stage"
                 and projection.get("endpoint_stage_id") else projection.get("permitted_endpoint"))
@@ -8722,6 +8885,8 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         else:
             changed.append(dict(item, state=row["pins"], reason=row["reason"]))
 
+    decisions, unread = object_decisions(store, state, asked, PRIVATE_TEXT)
+    gaps += [dict(field="decisions", reason=reason) for reason in unread]
     read = ", ".join(row["source"] for row in sources if row["outcome"] != "not_searched" or row["source"] == "tasks")
 
     def listed(name, items, least=0):
@@ -8732,6 +8897,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
 
     result = dict(subject=dict(text=selected.get("subject") or goal["text"], state=subject_state, objects=list(asked)), goal=goal,
                   exclusions=listed("exclusions", exclusions), instructions=listed("instructions", instructions, len(files)),
+                  decisions=listed("decisions", decisions),
                   failures=listed("failures", failures), earlier_work=listed("earlier_work", earlier),
                   changed_sources=listed("changed_sources", changed))
     for row in sources:
@@ -9166,6 +9332,8 @@ def recall_task(store, state, job, *, since=None, reference=None):
 def job_action(store, action, ident, *, detail=None, since=None, reference=None, via_mcp=False):
     if action == "status":
         state = store.snapshot()
+        if detail == "decisions":
+            return chain(store, state, ident, PRIVATE_TEXT)
         require(ident in state["jobs"], "prepared job unavailable")
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")
@@ -9182,6 +9350,7 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
         require(job.get("project", store.key) == store.key and job.get("actor", store.actor) == store.actor,
                 "different project or state owner")
         task = recall_task(store, state, job, since=since, reference=reference)
+        task["decisions"] = dict(total=chain(store, state, ident, PRIVATE_TEXT)["total"], command=status_command(store, ident))
         if conflict:
             task["receipt_conflict"] = conflict
             task["conflict_notice"] = conflict_notice(conflict, job)

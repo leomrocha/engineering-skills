@@ -1,15 +1,28 @@
 """Reasons of a decision: weighing without invented inputs, the reader of a stored decision and the complete chain."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import pty
+import re
+import select
+import shlex
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
-from harness import decisions, operations, policy
+from harness import decision_memory, decisions, operations, policy, registry, reporting
 from harness.decisions import weigh
-from harness.state import Store
+from harness.state import Store, digest
+import test_goal_execution as goal_fixtures
+
+ROOT = Path(__file__).resolve().parents[1]
+COMMAND = [sys.executable, "-B", str(ROOT / "scripts" / "eng_sk.py")]
+FORBIDDEN = re.compile(r"\byours?\b|provisional", re.I)
 
 
 def options(*names):
@@ -141,6 +154,7 @@ class Weighing(unittest.TestCase):
 
         found = result()
         self.assertEqual((found["recommendation"]["option_id"], fields(found, "weight")), (None, ["life"]))
+        self.assertEqual(found["needs"], ["the weight of life"])
         found = result(weight=[0, 1], set_by="owner")
         self.assertEqual((found["recommendation"]["option_id"], fields(found, "weight")), ("A", []))
 
@@ -291,6 +305,401 @@ class PolicyInputs(unittest.TestCase):
             self.assertIsNone(policy.vpn_rule(text), text)
         self.assertEqual(policy.vpn_sentences("# Web\nBefore a search\nconnect the VPN. Then read.\n\n- No VPN here\n"),
                          ["Before a search connect the VPN.", "- No VPN here"])
+
+
+class Caller(unittest.TestCase):
+    """Each call runs the command in a fresh process of a disposable project."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name).resolve()
+        self.project = self.home / "project"
+        self.project.mkdir()
+        self.env = {**{key: value for key, value in os.environ.items() if key in ("PATH", "LANG", "TMPDIR")},
+                    "HOME": str(self.home), "CODEX_HOME": str(self.home / ".codex"),
+                    **{f"XDG_{name}_HOME": str(self.home / name.lower()) for name in ("STATE", "CONFIG", "CACHE")}}
+        with patch.dict(os.environ, self.env):
+            self.store = Store(self.project)
+
+    def cli(self, *arguments, value=None, code=0):
+        done = subprocess.run([*COMMAND, *arguments], cwd=self.project, env=self.env, text=True, capture_output=True,
+                              input="" if value is None else json.dumps(value), timeout=60, check=False)
+        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        return json.loads(done.stdout) if done.stdout else json.loads(done.stderr)
+
+    def decide(self, record):
+        """Type the confirmation that the terminal shows. Return the text that the owner reads."""
+        source, out = self.home / "in.json", self.home / "out.json"
+        source.write_text(json.dumps(record))
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.chdir(self.project)
+            os.dup2(0, 9)  # keep the terminal open for the child process
+            os.dup2(os.open(source, os.O_RDONLY), 0)
+            for number in (1, 2):
+                os.dup2(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), number)
+            os.execve(COMMAND[0], [*COMMAND, "decide"], self.env)
+        shown, sent, limit = b"", False, time.time() + 60
+        while time.time() < limit:
+            if select.select([terminal], [], [], 0.5)[0]:
+                try:
+                    part = os.read(terminal, 65536)
+                except OSError:
+                    break
+                if not part:
+                    break
+                shown += part
+                found = re.search(rb"Type (confirm [0-9a-f]+)", shown)
+                if found and not sent:
+                    os.write(terminal, found[1] + b"\n")
+                    sent = True
+        code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+        os.close(terminal)
+        self.assertEqual(code, 0, out.read_text())
+        return shown.decode("utf-8", "replace")
+
+    CASES = (
+        ("Pin P-7", "slot depth", "stock use", "Why is the slot depth of pin P-7 one quarter?"),
+        ("Price table import", "import mode", "speed", "Continue the price table import."),
+        ("Humidity sensor H7", "mounting height", "accuracy", "Who chose the mounting height of humidity sensor H7?"))
+
+    def question(self, about, name, criterion, **changes):
+        return dict(dict(
+            id=name, object=about, question_type="design", statement=f"Which {name}?", conditions=dict(phase="test"),
+            options=options("first", "second", "third"), criteria=[goal(criterion), dict(id="holds", kind="constraint")],
+            claims=[dict(sure("c1", "first", criterion, 9, unit="1", origin="measurement"),
+                         source=dict(title="Test record", edition="2", locator="row 4")),
+                    dict(sure("c2", "second", criterion, 5, unit="1", origin="calculation"),
+                         source=dict(title="Method note", locator="line 9")),
+                    dict(says("c3", "third", "holds", "against", origin="observation"),
+                         source=dict(title="Bench log", locator="run 2")),
+                    dict(says("c4", "first", "holds", origin="observation"), source=dict(title="Bench log", locator="run 1"))]), **changes)
+
+    def choose(self, ident, question, option="first", previous=None, **fields):
+        return self.decide(dict(event_id=ident, action="select_option", question=question, option_id=option,
+                                reasons=["It needs one tool."], rejected=dict(second="It needs two tools."),
+                                previous_decision_id=previous, **fields))
+
+    def test_a_short_request_gives_the_choice_with_its_reasons_and_evidence(self):
+        for number, (about, name, criterion, _) in enumerate(self.CASES):
+            shown = self.choose(f"choice-{number}", self.question(about, name, criterion))
+            self.assertIn("Choice: first", shown)
+            self.assertIn("Reasons: It needs one tool.", shown)
+            self.assertNotRegex(shown, FORBIDDEN)
+        before = (self.store.base / "state.json").read_bytes()
+        for number, (about, name, _, text) in enumerate(self.CASES):
+            with self.subTest(about):
+                found = self.cli("recall", text)["context"]["decisions"]
+                item, = found["items"]
+                self.assertEqual((found["total"], item["id"], item["object"], item["chosen"]["id"], item["reasons"]),
+                                 (1, f"choice-{number}", about, "first", ["It needs one tool."]))
+                rejected = {row["id"]: row for row in item["rejected"]}
+                self.assertEqual((rejected["second"]["reason"], rejected["third"]["reason"], rejected["third"]["excluded_by"]),
+                                 ("It needs two tools.", None, ["c3"]))
+                self.assertEqual([(row["id"], row["kind"]) for row in item["for"]],
+                                 [("c1", "measurement"), ("c2", "calculation"), ("c4", "observation")])
+                self.assertEqual([row["id"] for row in item["against"]], ["c3"])
+                self.assertEqual((item["authority"]["decided_by"], item["reuse"]["authority"], item["agrees_with_recommendation"]),
+                                 ("owner", "NONE", True))
+                self.assertTrue(item["reopen"]["change_condition"])
+                for part in ("Reasons: It needs one tool.", "Reason: It needs two tools.", "publication Test record, 2",
+                             "Decided by the owner", "grants no permission"):
+                    self.assertIn(part, item["text"])
+                self.assertNotRegex(item["text"], FORBIDDEN)
+                held = self.cli(*shlex.split(item["open"])[1:])
+                self.assertEqual((held["total"], {row["publication"] for row in held["sources"]}),
+                                 (1, {"Test record, 2", "Method note", "Bench log"}))
+        other = self.cli("recall", "Paint the garden gate G-1.")
+        self.assertEqual((other["context"]["decisions"]["total"], other["status"]), (0, "EMPTY"))
+        self.assertEqual((self.store.base / "state.json").read_bytes(), before)
+
+    def test_a_later_choice_replaces_the_earlier_one_and_the_chain_names_each_change(self):
+        question = self.question("Pin P-7", "slot depth", "stock use")
+        self.choose("old", question)
+        changed = json.loads(json.dumps(question))
+        changed["claims"][0]["source"]["edition"] = "3"
+        changed["claims"] = [row for row in changed["claims"] if row["id"] != "c2"] + [says("c9", "second", "stock use", value=6, unit="1")]
+        self.choose("new", changed, previous="old")
+        items = self.cli("recall", "pin P-7")["context"]["decisions"]
+        self.assertEqual([row["id"] for row in items["items"]], ["new"])
+        held = self.cli("status", "new", "--detail", "decisions")
+        self.assertEqual([row["id"] for row in held["decisions"]], ["old", "new"])
+        self.assertEqual(held["decisions"][1]["changes"], [
+            dict(claim="c1", change="different", fields=["source"]), dict(claim="c2", change="absent"), dict(claim="c9", change="new")])
+        self.assertIn("A later choice replaces this one", held["decisions"][0]["text"])
+
+    def test_an_observation_outside_the_limit_opens_the_question(self):
+        expected = dict(quantity="loss", value=8, unit="kPa", uncertainty=0, direction="at_most")
+        self.choose("choice", self.question("Pump P-1", "size", "flow"), expected_outcome=expected)
+        self.assertEqual(self.cli("recall", "pump P-1")["context"]["decisions"]["items"][0]["reopen"]["status"], "open")
+        self.decide(dict(event_id="seen", action="outcome", decision_event_id="choice", evidence_id="log",
+                         observed=dict(quantity="loss", value=9, unit="kPa", uncertainty=0)))
+        item, = self.cli("recall", "pump P-1")["context"]["decisions"]["items"]
+        self.assertEqual((item["reopen"]["status"], item["reopen"]["observations"], item["flags"]["result"]), ("reopen", ["seen"], "FAIL"))
+        held = self.cli("status", "choice", "--detail", "decisions")
+        self.assertEqual([row["id"] for row in held["decisions"]], ["choice", "seen"])
+        self.assertIn("Result of the comparison: not_met", held["text"])
+
+    def test_an_owner_rule_is_stored_with_the_choice_and_an_old_choice_says_not_recorded(self):
+        with patch.dict(os.environ, self.env):
+            operations.record_conflict_decision(self.store, dict(event_id="rule-1", action="rule_approve", rule=dict(
+                project=self.store.key, domain="layout", operation="choose", field="size", purpose="unspecified",
+                conditions={}, exclusions=[], source_priority=[], continuation_limit="draft", owner="operator",
+                rationale="Use stock sizes.", revision=1, expiry=9999999999)))
+        self.choose("choice", self.question("Pump P-1", "size", "flow"))
+        item, = self.cli("recall", "pump P-1")["context"]["decisions"]["items"]
+        self.assertEqual([(row["event_id"], row["rationale"], row["not_given"]) for row in item["policy"]],
+                         [("rule-1", "Use stock sizes.", ["domain", "operation"])])
+        self.assertEqual([row["id"] for row in self.cli("status", "choice", "--detail", "decisions")["decisions"]], ["rule-1", "choice"])
+        with patch.dict(os.environ, self.env), self.store.transaction() as state:
+            # An event of an earlier version holds no policy, no time and no weighing.
+            event = state["decision_events"]["choice"]
+            for key in ("policy", "time"):
+                del event[key]
+            event["result"] = dict(question_id="size", object="Pump P-1", option_id="first")
+            del event["record"]["reasons"]
+            del state["decision_records"]
+        item, = self.cli("recall", "pump P-1")["context"]["decisions"]["items"]
+        self.assertEqual((item["policy"], item["reasons"], item["recommendation"], item["authority"]["recorded_at"]), (None,) * 4)
+        self.assertLessEqual({"policy", "reasons", "recommendation", "time"}, {row["field"] for row in item["missing"]})
+        self.assertIn("Reasons: not recorded.", item["text"])
+        self.assertIn("Owner rules at the time of the choice: not recorded.", item["text"])
+        held = self.cli("status", "choice", "--detail", "decisions")
+        self.assertFalse(held["decisions"][-1]["intact"])
+        self.assertIn("differs from its digest", held["text"])
+
+    def test_private_text_stays_in_the_journal_and_the_reply_names_the_command(self):
+        self.decide(dict(event_id="choice", action="select_option", question=self.question("Pump P-1", "size", "flow"),
+                         option_id="first", reasons=["The password is in the drawer."], previous_decision_id=None))
+        page = self.cli("recall", "pump P-1")
+        self.assertNotIn("drawer", json.dumps(page["context"]))
+        missing = page["context"]["decisions"]["items"][0]["missing"]
+        self.assertTrue(any(row["field"] == "reasons" and "--detail decisions" in row["affects"] for row in missing))
+
+    def test_an_unknown_id_and_the_present_details_keep_their_replies(self):
+        self.assertIn("prepared job unavailable", self.cli("status", "nothing", "--detail", "decisions", code=2)["reason"])
+        self.assertIn("prepared job unavailable", self.cli("status", "nothing", "--detail", "task", code=2)["reason"])
+
+
+class GoalRecords(unittest.TestCase):
+    """The scheduler runs in this process with invented operations. The readers run in fresh processes."""
+
+    def setUp(self):
+        self.goals = goal_fixtures.GoalExecutionTests()
+        self.goals.setUp()
+        self.addCleanup(self.goals.doCleanups)
+        self.store, self.project = self.goals.store, self.goals.project
+        entry = self.project / "open-check.py"
+        result = dict(result=2, flags=dict(result="PASS", information="INCOMPLETE", validity=[],
+                                           missing=[dict(field="revision of the drawing", affects="the measured length")]))
+        entry.write_text(f"import json\nprint(json.dumps({result!r}))\n", encoding="utf-8")
+        staged = registry.stage(self.store, dict(
+            entry=entry.name, owner="fixture", source="fixture", role="mechanical-engineer", operation="open-check",
+            term="fixture check", conditions=self.goals.conditions, checks=["result"],
+            cases=[dict(input={"value": 2}, expected=result)]))
+        registry.activate(self.store, "open-check", staged["revision"], None, "reviewer")
+
+    def ref(self, request_id, operation="fixture-conversion", value=2):
+        # Each request has its own input: no receipt of another request can take its place.
+        request = dict(request_id=request_id, input=dict(value=value, trial=request_id), conditions=self.goals.conditions)
+        self.goals.tools.invoke("prepare", request, operation=operation)
+        (self.project / f"{request_id}.json").write_text(json.dumps(dict(request, operation=operation)), encoding="utf-8")
+        return dict(request_id=request_id, path=f"{request_id}.json", operation=operation,
+                    input_digest=digest(request["input"]), request_digest=digest(request))
+
+    def cli(self, *arguments, value=None):
+        done = subprocess.run([*COMMAND, *arguments], cwd=self.project, text=True, capture_output=True, timeout=60,
+                              input="" if value is None else json.dumps(value), check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return json.loads(done.stdout)
+
+    def records(self):
+        return sorted(self.store.snapshot()["decision_records"].values(), key=lambda row: row["sequence"])
+
+    def test_a_goal_to_the_end_records_each_decision_and_repeats_the_first_open_point(self):
+        refs = [self.ref("measure-1", "open-check"), self.ref("compare-2"), self.ref("conclude-3")]
+        self.goals.goal("G", refs)
+        self.assertEqual(self.records(), [])
+        result = operations.continue_goal(self.store, "measure-1")
+        self.assertEqual(result["goal_summary"]["status"], "complete")
+        rows = self.records()
+        self.assertEqual([(row["request_id"], row["action"]) for row in rows],
+                         [("measure-1", "continue"), ("compare-2", "continue"), ("conclude-3", "continue"), (None, "stop")])
+        for row in rows:
+            self.assertEqual((row["level"], row["level_set_by"]), ("to_goal", dict(by="user", reference="operator:G")))
+            self.assertTrue(decision_memory.record_is_intact(row))
+        self.assertEqual(rows[0]["warnings"], [])
+        for row in rows[1:]:
+            self.assertEqual([(item["request_id"], item["field"]) for item in row["warnings"]], [("measure-1", "revision of the drawing")])
+        self.assertEqual(rows[-1]["reason"], "3 of 3 completion checks and 3 of 3 targets pass")
+        self.assertEqual([row["flags"]["information"] for row in rows], ["COMPLETE"] * 3 + ["INCOMPLETE"])
+        warning, = result["goal_summary"]["warnings"]
+        self.assertIn("Open point of the earlier request measure-1: revision of the drawing", warning["text"])
+        held = self.cli(*shlex.split(result["goal_summary"]["decisions_command"])[1:])
+        system = [row for row in held["decisions"] if row["kind"] == "system-decision"]
+        self.assertEqual([row["id"] for row in system], [row["id"] for row in rows])
+        self.assertIn("Level of freedom: to_goal, set by the user with operator:G.", held["text"])
+        self.assertNotRegex(held["text"], FORBIDDEN)
+        self.assertTrue(any(row["field"].startswith("owner decision of the goal") for row in held["missing"]))
+        report = self.cli("report", value=dict(request_id="conclude-3", original_request="Report the length.", sections=[
+            dict(kind="dictionary", data=dict(terms=dict(length="The measured length.")))]))
+        self.assertEqual(report["decisions"]["command"], "eng_sk status conclude-3 --detail decisions")
+        self.assertIn(report["decisions"]["command"], report["markdown"])
+        self.assertIn("Open point of the earlier request measure-1: revision of the drawing", report["markdown"])
+
+    def test_a_second_run_leaves_each_earlier_record_equal(self):
+        refs = [self.ref("first"), self.ref("second")]
+        self.goals.goal("G", refs, checks=[dict(id="c", request_id="second", check_id="result", kind="effect", expected=3)])
+        operations.continue_goal(self.store, "first")
+        before = json.dumps(self.records())
+        operations.continue_goal(self.store, "first")
+        middle = self.records()
+        self.assertEqual(json.dumps(middle[:len(json.loads(before))]), before)
+        self.assertEqual([row["action"] for row in middle[len(json.loads(before)):]], ["leave_out", "leave_out"])
+        operations.continue_goal(self.store, "first")
+        self.assertEqual(self.records(), middle)
+
+    def test_each_level_enters_the_record_with_the_one_who_set_it(self):
+        for number, (level, action) in enumerate((("ask", "ask"), ("draft", "stop"), ("inherit", "continue"))):
+            ref = self.ref(f"job-{number}")
+            self.goals.goal(f"G{number}", [ref], preference=level)
+            try:
+                operations.continue_goal(self.store, ref["request_id"])
+            except ValueError as error:
+                self.assertNotEqual(action, "continue", str(error))
+            row = self.records()[-1]
+            self.assertEqual((row["request_id"], row["action"], row["level"], row["level_set_by"]),
+                             (ref["request_id"], action, level, dict(by="user", reference=f"operator:G{number}")))
+        ref = self.ref("bare")
+        self.goals.goal("bare", [ref])
+        with self.store.transaction() as state:
+            del state["decision_goals"]["bare"]["preference"]
+        operations.continue_goal(self.store, "bare")
+        self.assertEqual((self.records()[-1]["level"], self.records()[-1]["level_set_by"]), ("inherit", dict(by="default")))
+        operations.record_conflict_decision(self.store, dict(
+            event_id="slow", action="preference", preference="ask", scope=dict(request_id="late")))
+        self.goals.goal("late", [self.ref("late")])
+        operations.continue_goal(self.store, "late")
+        row = self.records()[-1]
+        self.assertEqual((row["action"], row["level"], row["level_set_by"]), ("ask", "ask", dict(by="user", reference="slow")))
+
+    def test_a_goal_choice_and_a_reused_receipt_name_the_other_possibility(self):
+        source = self.project / "choice.json"
+        source.write_text(json.dumps(dict(count=2)))
+        evidence = [dict(kind="project", path="choice.json", sha256=digest(source.read_bytes()), field="count", value=2)]
+        self.goals.goal("G", [self.ref("left"), self.ref("right", value=3)], checks=[
+            dict(id="c", request_id="left", check_id="result", kind="effect", expected=2)],
+            targets=[dict(id="t", request_id="left")],
+            decision_choices=[dict(id="side", request_ids=["left", "right"], field="value", value=2, evidence=evidence)])
+        operations.continue_goal(self.store, "left")
+        rows = self.records()
+        self.assertEqual([(row["request_id"], row["action"]) for row in rows],
+                         [("left", "select"), ("left", "continue"), ("right", "leave_out"), (None, "stop")])
+        self.assertEqual([row["id"] for row in rows[0]["alternatives"]], ["right"])
+        self.assertEqual((rows[0]["sources"][0]["locator"], rows[2]["reason"]), ("choice.json", "the goal choice side selects left"))
+        request = dict(request_id="one", input={"value": 7}, conditions=self.goals.conditions)
+        for name in ("one", "two"):
+            self.goals.tools.invoke("prepare", dict(request, request_id=name), operation="fixture-conversion")
+            operations.run(self.store, name)
+        row = self.records()[-1]
+        self.assertEqual((row["request_id"], row["action"], row["choice"]), ("two", "select", "one"))
+        self.assertIn("same method, input, conditions", row["reason"])
+
+    def test_a_conflict_choice_of_the_owner_is_in_the_chain_of_its_request(self):
+        self.ref("first")
+        job = self.store.snapshot()["jobs"]["first"]
+        rows = [dict(outcome_digest=letter * 64, outcome=dict(result=dict(gap=value)), sources=[dict(id=f"receipt-{letter}", digest=letter)])
+                for letter, value in (("a", 3), ("b", 5))]
+        conflict = operations.record_conflict(self.store, dict(
+            conflict=True, fingerprint="f" * 64, alternatives=rows, differing_fields=["result.gap"]), job=job)
+        operations.record_conflict_decision(self.store, dict(
+            event_id="owner-1", action="select", conflict_id=conflict["id"], selection="a" * 64, comparison_fingerprint="f" * 64))
+        for ident in ("first", conflict["id"], "owner-1"):
+            held = self.cli("status", ident, "--detail", "decisions")
+            item, = [row for row in held["decisions"] if row["id"] == "owner-1"]
+            self.assertEqual((item["kind"], item["chosen"]["id"], [row["id"] for row in item["rejected"]], item["intact"]),
+                             ("conflict-decision", "a" * 64, ["b" * 64], True))
+            self.assertEqual([row["field"] for row in item["missing"]], ["reasons"])
+        page = self.cli("recall", f"Continue the {self.goals.conditions['object']}.")
+        self.assertEqual([row["id"] for row in page["context"]["decisions"]["items"]], ["owner-1"])
+
+    def test_a_changed_record_is_shown_as_changed(self):
+        self.goals.goal("G", [self.ref("first")])
+        operations.continue_goal(self.store, "first")
+        with self.store.transaction() as state:
+            min(state["decision_records"].values(), key=lambda row: row["sequence"])["reason"] = "another reason"
+        held = self.cli("status", "first", "--detail", "decisions")
+        self.assertEqual([row["intact"] for row in held["decisions"] if row["kind"] == "system-decision"], [False, True])
+        self.assertIn("The record differs from its digest", held["text"])
+        with self.store.transaction() as state:
+            del state["decision_records"]
+        held = self.cli("status", "first", "--detail", "decisions")
+        self.assertTrue(any(row["field"] == "decisions of the system" for row in held["missing"]))
+
+
+class Reports(unittest.TestCase):
+    def render(self, decision, items):
+        return reporting.decision(dict(decisions=[decision], items=items))
+
+    def test_the_decision_section_gives_the_owner_and_the_order_of_each_receipt(self):
+        row = dict(id="D1", statement="Accept the drawing.", owner="drawing expert", reasons=["The marks agree."], uses=["reader"])
+        for sequence, receipt, order in ((2, 1, "before the action"), (1, 2, "after the action"), (1, 1, "unknown"),
+                                         (None, 1, "unknown"), (2, None, "unknown"), (2, True, "unknown")):
+            found = self.render(dict(row, sequence=sequence), [dict(name="reader", sequence=receipt)])
+            self.assertEqual((found["decisions"][0]["uses"][0]["order"], found["complete"]), (order, order == "before the action"))
+        found = self.render(dict(id="D2", uses=["reader"], sequence=2), [])
+        self.assertEqual((found["decisions"][0]["owner"], found["complete"]), (None, False))
+        self.assertIn("- Owner: not recorded", found["markdown"])
+
+    def test_the_expectations_of_the_replay_stay_equal(self):
+        data = json.loads((ROOT / "tests/fixtures/phase1-replay.json").read_text())
+        self.assertEqual(hashlib.sha256(json.dumps(data["expectations"], sort_keys=True).encode()).hexdigest(),
+                         "1dcf72aeffe544c56709879d2799e4d9d1607f2a27cc3dabdf0a61d39e1ee5ea")
+
+    def test_a_recommended_option_prints_its_record_and_an_infeasible_one_gives_a_gap(self):
+        row = dict(id="s", subject="Shelf", function="Carries load", scope="S", scope_role="target", verdict="FAIL",
+                   evidence_status="complete", deviation="Bends 5 mm", requirement="At most 1 mm", consequence="The door jams",
+                   interfaces="Wall", check="Measure", action="Replace", identity="s", conditions="C", method="Fit the plate",
+                   evidence=[dict(source="k:s:1", locator="p1", claim="4 mm", revision=1)],
+                   recommendation=dict(alternative="6 mm plate", basis="Cheap."))
+        for feasible, gaps in ((False, 1), (True, 0), (None, 0)):
+            option = dict(name="6 mm plate", reason="Fails in buckling.", method="Bolt the plate.", limit="Below 80 degC",
+                          **({} if feasible is None else dict(feasible=feasible)))
+            made = reporting.report(dict(request_id="r", original_request="Which plate?", delivery=[dict(row, alternatives=[option])]))
+            for part in ("**Recommendation.** 6 mm plate", "Fails in buckling.", "Bolt the plate.", "Limit: Below 80 degC"):
+                self.assertIn(part, made["markdown"])
+            self.assertEqual("not feasible" in made["markdown"], feasible is False)
+            self.assertEqual(len([gap for gap in made["delivery"]["gaps"] if gap["decision"] == "recommendation"]), gaps)
+
+
+class RequiredClaims(unittest.TestCase):
+    def test_units_enter_the_comparison(self):
+        def result(*rows, **spec):
+            found = operations.required_result(dict(provisions=[
+                dict(claim=value, **(dict(unit=unit) if unit else {})) for value, unit in rows]), spec, "ok")
+            return found["status"], found["reason"]
+
+        self.assertEqual(result((10, "mm"), (1, "cm"))[0], "PASS")
+        self.assertEqual(result((10, "mm"), (10.0, "mm"))[0], "PASS")
+        self.assertEqual(result((10, None), (10.0, None))[0], "PASS")
+        self.assertEqual(result((10, "mm"), (10, "cm")), ("CONFLICT", "contradictory applicable provisions: 10 mm and 10 cm"))
+        self.assertIn("measure two quantities", result((10, "mm"), (10, "kg"))[1])
+        status, reason = result((10, "mm"), (10, None))
+        self.assertEqual(status, "UNKNOWN")
+        self.assertIn("10 (no unit stated)", reason)
+        self.assertEqual(result(("oak", None), ("ash", None))[0], "CONFLICT")
+        self.assertEqual(result((True, None), (1, None))[0], "CONFLICT")
+
+    def test_the_expectation_uses_the_unit_of_the_matching_record(self):
+        def result(value, unit, expected, **spec):
+            return operations.required_result(dict(provisions=[dict(claim=value, unit=unit)]), dict(spec, expected_claim=expected), "ok")["status"]
+
+        self.assertEqual(result(10, "mm", 10.0, matching=dict(unit="mm")), "PASS")
+        self.assertEqual(result(10, "mm", 1, expected_unit="cm"), "PASS")
+        self.assertEqual(result(10, "mm", 11, matching=dict(unit="mm")), "FAIL")
+        self.assertEqual(result(10, "mm", 10), "UNKNOWN")
+        self.assertEqual(result(10, "mm", 10, expected_unit="kg"), "CONFLICT")
 
 
 if __name__ == "__main__":

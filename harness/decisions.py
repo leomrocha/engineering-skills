@@ -468,6 +468,8 @@ def _weigh(question):
             needs.append("a test that separates the open causes")
         elif kind != "value" and len(set(leaders.values())) > 1 and not any(goal.get("weight") is not None for goal in goals):
             needs.append("the weight of " + ", ".join(leaders))
+        elif unweighted := [row["id"] for row in missing if row["field"] == "weight"]:
+            needs.append("the weight of " + ", ".join(unweighted))
         names = ", ".join(f"{option} ({', '.join(disputed[option])})" for option in close if option in disputed)
         reason = ("".join(f"{text} " for option in close for text in reasons_open.get(option, ())) +
                   (f"A constraint of {names} is disputed. " if names else

@@ -10,7 +10,8 @@ import math
 import re
 import runpy
 
-from . import operations  # puts kb/ on the import path
+from . import flags, operations  # operations puts kb/ on the import path
+from .decision_memory import summary as decision_summary, warning_text
 import lineage
 import units
 from .state import digest, require, text
@@ -1081,6 +1082,41 @@ def stage_findings(data):
     )
 
 
+def decision(data):
+    """Render recorded decisions with the owner, the reasons and the order of each used tool receipt.
+
+    `items` holds receipts with a name and a sequence. An absent sequence gives the order unknown.
+    """
+    rows = entries(data["decisions"])
+    held = data.get("items", [])
+    require(type(held) is list, "decision items: expected a list")
+    receipts = {}
+    for item in held:
+        receipts.setdefault(text(item.get("name")), []).append(item)
+    lines, records, complete = [], [], True
+    for row in rows:
+        ident, owner = text(row.get("id")), row.get("owner")
+        reasons = row.get("reasons") or []
+        require(type(reasons) is list and type(row.get("uses", [])) is list, f"decision {ident}: expected lists of reasons and uses")
+        uses = []
+        for name in row.get("uses", []):
+            found = receipts.get(text(name), [])
+            first, second = (found[0].get("sequence") if len(found) == 1 else None), row.get("sequence")
+            known = type(first) is int and type(second) is int and first != second
+            order = "unknown" if not known else "before the action" if first < second else "after the action"
+            uses.append(dict(name=name, order=order))
+            complete = complete and order == "before the action"
+        records.append(dict(id=ident, owner=owner, reasons=reasons, uses=uses))
+        complete = complete and bool(owner) and bool(reasons)
+        lines.append(f"**Decision {ident}.** {text(row.get('statement')) if row.get('statement') else 'Statement: not recorded.'}")
+        lines.append(f"- Owner: {text(owner) if owner else 'not recorded'}")
+        lines.append(f"- Reasons: {'; '.join(map(text, reasons)) or 'not recorded'}")
+        lines += [f"- Receipt {row['name']}: {row['order']}" + (
+            "; the record of one of them states no sequence, or the name has no single receipt" if row["order"] == "unknown" else "")
+            for row in uses]
+    return dict(markdown="\n".join(lines), decisions=records, complete=complete)
+
+
 RENDERERS = {
     fn.__name__: fn
     for fn in (
@@ -1097,6 +1133,7 @@ RENDERERS = {
         completion,
         planning,
         stage_findings,
+        decision,
     )
 }
 
@@ -1156,6 +1193,7 @@ DELIVERY_FIELDS = {
     "deviation", "consequence", "method", "interfaces", "check", "alternatives",
     "recommendation", "conflict_policy", "evidence", "missing_facts", "conflict",
     "observation", "figure", "selection_policy", "reason", "retain", "continuation", "administration", "calculations", "notes",
+    "flags",
 }
 DELIVERY_RULES = {key: "text" for key in DELIVERY_FIELDS | {"sources", "investigation_details", "survey", "images", "assumptions", "assembly_sequence", "units", "frame_definition", "hits_definition", "exclude"}}
 DELIVERY_RULES["verdict"] = {"PASS", "FAIL", "UNKNOWN", "CONFLICT", "OPEN", "NOT_APPLICABLE"}
@@ -1669,6 +1707,15 @@ def lookup_gap(section, store, state):
     raise ValueError(f"required source {label}: supply the applicable evidence")
 
 
+def _recommended_option(row):
+    """The recorded alternative that the recommendation of an occurrence names, or an empty record."""
+    suggestion = row.get("recommendation")
+    name = suggestion.get("alternative") if isinstance(suggestion, dict) else suggestion
+    options = row.get("alternatives")
+    return next((option for option in options if isinstance(option, dict) and name and option.get("name") == name),
+                {}) if isinstance(options, list) else {}
+
+
 def grouped_delivery(records):
     """Group supplied occurrence records and derive eligible correction proposals."""
     require(type(records) is list, "delivery: expected a list of occurrence records")
@@ -1735,6 +1782,10 @@ def grouped_delivery(records):
             if row.get(optional):
                 proposal[optional] = row[optional]
         proposals.append(proposal)
+        if _recommended_option(row).get("feasible") is False:
+            gaps.append(dict(occurrence=", ".join(ids), fact="a decision on the recommended option",
+                             decision="recommendation", impact=f"The record recommends {_recommended_option(row)['name']} "
+                                                               "and states that it is not feasible."))
     return dict(occurrences=occurrences, groups=shared, proposals=proposals, gaps=gaps, conflicts=conflicts)
 
 
@@ -2037,6 +2088,7 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
         observation = row.get("deviation") or row.get("observation")
         blocks.append(_sentences(None if key in receipt["composed"] else observation,
                                  row.get("uncertainty"), explanation))
+        blocks.append(_limit_flags(row))
         if row.get("conflict"):
             conflict_subject = label if "id" in requested else row["subject"]
             blocks.append(f"**Conflict for {conflict_subject}** — {row['conflict']}")
@@ -2109,7 +2161,13 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
         selected = suggestion.get("alternative") if isinstance(suggestion, dict) else suggestion
         if selected:
             basis = suggestion.get("basis") if isinstance(suggestion, dict) else None
-            blocks.append(_sentences(f"**Recommendation.** {selected}", basis))
+            found = _recommended_option(row)
+            method = found.get("method") if found.get("method") != row.get("method") else None
+            blocks.append(_sentences(f"**Recommendation.** {selected}", basis, method, found.get("reason"),
+                                     *(f"Limit: {value}" for value in [found.get("limit") or found.get("limits")]
+                                       if isinstance(value, str))))
+            if found.get("feasible") is False:
+                blocks.append(f"The record states that {selected} is not feasible.")
         options = row.get("alternatives", []) if allowed else []
         for option in ([options] if isinstance(options, str) else options):
             if isinstance(option, dict):
@@ -2150,6 +2208,26 @@ def delivery_markdown(delivery, *, writer=None, cache=None, terminology=None,
             blocks.append(f"### {row['subject']}")
             blocks.append(_sentences(row["calculation_annex"]))
     return "\n\n".join(filter(None, blocks)), receipt
+
+
+def _limit_flags(row):
+    """The flags of a limit check that lacks an input which no gap of the report names. Another check adds none."""
+    held = row.get("flags")
+    if not isinstance(held, dict) or held.keys() < {"result", "information", "missing", "validity"}:
+        return None
+    named = {gap.get("fact") for gap in row.get("missing_facts") or []}
+    return flags.sentence(held) if any(item.get("field") not in named for item in held["missing"]) else None
+
+
+def _record_data(section, store):
+    """The data of a section, read from its record when it names one. An unreadable record gives None."""
+    if "record" not in section:
+        return section.get("data") if type(section.get("data")) is dict else None
+    try:
+        data = operations.evidence_record(store, section)[0]
+    except (KeyError, OSError, TypeError, ValueError):
+        return None
+    return data if type(data) is dict else None
 
 
 def report(request, *, settings=None, store=None, state=None, writer=None, cache=None, terminology=None):
@@ -2281,6 +2359,14 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
             else:
                 if kind == "comparison" and "capabilities" in kinds:
                     require("capabilities" in kinds[:i], "inventory precedes comparison")
+                if kind == "decision":
+                    # A receipt in a capabilities section of the same report serves a decision too.
+                    held = [item for earlier in sections if type(earlier) is dict and earlier.get("kind") == "capabilities"
+                            for item in (_record_data(earlier, store) or {}).get("items", [])]
+                    own = section["data"].get("items", [])
+                    names_held = {item.get("name") for item in own}
+                    section = dict(section, data=dict(section["data"], items=[
+                        *own, *(item for item in held if item.get("name") not in names_held)]))
                 if (
                     kind == "claim"
                     and section["data"].get("kind") == "proposal"
@@ -2365,6 +2451,11 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
                                   projection=conflict,
                                   status_command=f"eng_sk status {request_id} --detail task"))
             markdown = "## Receipt conflict\n\n" + notice + ("\n\n" + markdown if markdown else "")
+    decided = None
+    if store is not None and stored_job is not None:
+        decided = decision_summary(store, state, request_id, operations.PRIVATE_TEXT)
+        note = [f"Recorded decisions: {decided['total']}. The complete chain to each source: `{decided['command']}`."]
+        markdown = "\n\n".join(filter(None, (markdown, *note, *map(warning_text, decided["warnings"]))))
     if delivery is not None:
         supplements = project_fields(request, {"sources"}, layers, set(), set()).get("sources", [])
         markdown += "\n\n" + _bibliography(delivery["selected_occurrences"], supplements)
@@ -2407,6 +2498,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
         draft=draft,
         receipt_conflicts=conflicts,
         **({"evidence": reads} if named else {}),
+        **({"decisions": decided} if decided is not None else {}),
         scope=("Checks supplied records and the named project records only." if named else "Checks supplied records only.")
         + " Review sources, engineering interpretation and prose separately.",
     )

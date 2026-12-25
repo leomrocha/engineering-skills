@@ -186,6 +186,18 @@ The command returns `status: "FOUND"` and the matching `record` only when all fo
 
 The `prepare` operation reads scoped recall directly. The prompt route reads the records of each related object. They surface matching candidate references and eligibility without requiring a status command. A route or recalled reference supplies no execution authority. The launcher checks current permissions and evidence before an operation. Legacy version-1 journal records remain readable; a record without the pins needed for comparison remains visible with `UNKNOWN` reuse eligibility. The recall projection copies no database and does not rewrite historical records during reads.
 
+### Follow the decisions of a request to each source
+
+`eng_sk status ID --detail decisions` lists each decision behind a request, a decision, a conflict or a goal, oldest first, and each source that these decisions use:
+
+```sh
+eng_sk status REQUEST_ID --detail decisions
+```
+
+The command starts at the ID and follows the goal, the conflicts, the stage authorization, the earlier decisions, the reused receipts and the evidence pins. `decisions` holds the records of the owner and the records of the system. `sources` holds each claim or pin with its publication, locator and revision, and `used_by` names the records that use it. Between a choice and its previous one, `changes` names each claim that is new, absent or different. `missing` names each link and each publication that the journal does not hold. The command writes nothing.
+
+A goal run records each decision of the system before its effect. A record holds the action (`continue`, `stop`, `ask`, `leave_out` or `select`), the choice with its alternatives, the reason, the input, the rules, the sources, the level of freedom with the one who set it in `level_set_by`, `flags`, `missing` and `warnings`. `warnings` repeats the open points of the earlier requests of the goal, up to its completion and in the report. No later step changes a record. `intact: false` marks a record that differs from its digest. The digest gives no protection against a person who writes both. An identical decision adds no record. A request outside a goal gets a record only when a stored receipt or a rule selects its result.
+
 ### Find earlier work by its object
 
 `eng_sk recall TEXT` finds earlier work without a request ID. The text is a request or the name of an object:
@@ -226,6 +238,7 @@ The field `context` groups the records for the request. Each page of one search 
 - `goal`: the request without its restrictions, with `operation` and `mode` from the prompt route. A value is `null` when no route agrees.
 - `exclusions`: the restrictions of the request, the exclusions of the earlier tasks and the restriction lines of the documents. `origin` is `request`, `task` or `document`. The task exclusions come from the condition fields `exclusion`, `exclusions`, `exclude`, `excluded`, `constraint` and `constraints`. A task text with an absolute path or a protected word, such as `token` or `password`, stays in the receipt; a gap gives the field, the task and the `eng_sk status` command that reads it.
 - `instructions`: the project decision rules with their recorded rationale, and the instruction files that the policy check reads, such as `AGENTS.md`. A file item gives `path` and `sha256` and no text: read the file.
+- `decisions`: the current choice between options, each route choice and each conflict choice of the asked objects. An item gives `chosen`, `reasons`, `rejected` with the reason of each option, `conditions`, the claims `for`, `against` and `undecided` with their kind and source, `policy` with the owner rules at the time of the choice, `authority`, `recommendation`, what opens the question again in `reopen`, `flags` and `missing`. `text` states the same facts in sentences. An absent field of an old record is `null`, and `missing` names it. `reuse.authority` is `NONE`: compare the values in `reuse.needs` first. `open` is the command of the complete chain.
 - `failures`: one item for each failed or blocked task, and for each task with an earlier failed attempt. `cause` is the recorded cause. It is `null` when the record holds none, or when it holds a path or a protected word; a gap gives the reason. For a stage of a recorded route, `blocks` names the stages that need it and `independent` names the others.
 - `earlier_work`: each verified task whose method, input and artifact pins agree now, with its recorded `conditions`. `scope` gives the recorded identity, such as `purpose`, `stage` and `occurrence`; the task items of `exclusions`, `failures` and `changed_sources` give it too. A condition with a path or a protected word is absent, and a gap names it. Check the scope before reuse. The item grants no permission, and its reference stays `UNKNOWN`.
 - `changed_sources`: each verified task whose pins do not agree. `state` is `changed`, or `unknown` when a pin or a file is absent. `reason` names the check. Do not reuse the result before a new check.
@@ -480,7 +493,7 @@ An absent input keeps its place in the result, and no value replaces it. A crite
 
 An option without evidence stays open. Two sources that give two values widen the range of the option, and `conflict_effect` states the recommendation for each value. A claim that `attacks` another claim defeats it only with `confirmed_by: "owner"`. Else both stay. An observation with the origin `assumption` excludes no cause. `without_proposals` states the result without each weight and grade that lacks `set_by: "owner"`. An option leads when it is worse on no permitted weighting and its advantage is above `margin` (default 0.05 on a score from 0 to 1). The system recommends and the owner decides.
 
-`eng_sk decide` records the choice through the confirmation on `/dev/tty`. The record of the action `select_option` holds `event_id`, `question` with an `id`, `option_id`, `reasons`, and optionally `rejected` (option ID to reason), `expected_outcome` and `previous_decision_id` of the current choice for this question. The owner can choose each option. The journal keeps the question, every option and claim, the recommendation and its difference from the choice. A later change of a case file changes none of them.
+`eng_sk decide` records the choice through the confirmation on `/dev/tty`. The record of the action `select_option` holds `event_id`, `question` with an `id`, `option_id`, `reasons`, and optionally `rejected` (option ID to reason), `expected_outcome` and `previous_decision_id` of the current choice for this question. The owner can choose each option. The journal keeps the question, every option and claim, the recommendation, its difference from the choice and the owner rules that can apply at that time. Two objects can use the same question `id`: each object keeps its own current choice. A later change of a case file changes none of them.
 
 Diagnosis uses the test ID, result, origin and evidence ID of each observation. An assumption cannot exclude a cause. A single route with a contrary or disputed constraint still requires resolution.
 

@@ -108,6 +108,7 @@ sequenceDiagram
     Owner->>Launcher: Execute or resume exact request
     Launcher->>State: Read active goals and exact references
     Launcher->>Launcher: Resolve every goal preference and completion rule
+    Launcher->>State: Record the decision, its reason and the level of freedom
     alt A reference, preference, or preserved digest blocks the request
         Launcher-->>Owner: Return the affected request and blocker
     else Request can proceed
@@ -124,7 +125,7 @@ sequenceDiagram
     end
 ```
 
-A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue.
+A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue. Each decision of the launcher enters the journal before its effect, and no later step changes the record. The open points of an earlier request stay in each later record and in the report.
 
 ## 4. Project memory and recall
 
@@ -136,12 +137,13 @@ flowchart TD
     object["Object named in the request"] --> match["Compare with recorded objects"]
     match --> recall
     sources["Project documents, scripts, procedures, preferences and knowledge collections"] -->|"--source"| recall
-    recall --> context["Context: subject, goal, exclusions, instructions, failures, earlier work, changed sources and gaps"]
+    recall --> context["Context: subject, goal, exclusions, instructions, decisions, failures, earlier work, changed sources and gaps"]
     recall --> current["Working memory: task state"]
     recall --> episodic["Episodic memory: verified cases, failures, stage results and private logs"]
     recall --> pinned["Semantic memory: documents and pinned knowledge evidence"]
     recall --> procedural["Procedural memory: procedures and scripts"]
     recall --> decisions["Decision memory: owner rules, conflicts, routes, choices and preferences"]
+    decisions --> chain["Chain: each decision with its reason, level of freedom and sources"]
     episodic --> prior["Verified earlier cases"]
     prior --> check{"Do scope, inputs and evidence revision still match?"}
     check -->|Yes| reuse["Eligible result for reuse"]
