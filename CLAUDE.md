@@ -1,5 +1,9 @@
 # CLAUDE.md
 
+The next line loads the complete rules of the repository. Each agent follows all of them.
+
+@AGENTS.md
+
 ## Work files
 
 Every work file of the KB and ontology work goes into `./tmp/` of this repository. Examples: build scripts such as `classify_rules.py`, maps, intermediate outputs, logs, copies of databases, agent work directories. `./tmp/` is git-ignored.
