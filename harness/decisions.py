@@ -930,7 +930,7 @@ def produce_characteristic_delivery(investigation, assessment):
                 f"The sources disagree on {item['subject']}: " + "; ".join(text for _, text in contested))
             if len(contested) == len(evidence) and record["verdict"] in {"PASS", "FAIL"}:
                 record.update(verdict="CONFLICT", evidence_status="conflict",
-                              action="Choose between the claims that disagree, or obtain a further observation.")
+                              action="The claims disagree, and the record states no decision between them.")
         gaps = list(item.get("missing_facts", []))
         for ident, issue in mismatches.items():
             gaps.append(dict(fact=f"{ident} {issue}", decision=item["subject"],

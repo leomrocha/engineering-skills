@@ -214,8 +214,7 @@ def handoff_receipt(command, scope, value, *, outcome=None):
         requested = command.argument or action == "on"
         effective = value["settings"].get(action if command.argument else family)
     elif command.handler == "registry":
-        requested = action == "enable"
-        effective = requested
+        requested, effective = ("remove", "removed") if action == "remove" else (action == "enable",) * 2
     elif family == "refresh":
         requested = "refresh availability"
         effective = "refreshed"

@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from harness import commands, policy
-from harness.cli import control, menu
+from harness.cli import control, handoff_receipt, menu
 from harness.state import Store
 from installers.native import activate_local
 
@@ -190,6 +190,13 @@ class CommandCatalogue(unittest.TestCase):
         self.assertIn("A model call with an unknown result disables its deployment",
                       (skills / "eng_sk_models/SKILL.md").read_text(encoding="utf-8"))
         self.assertIn("The command contacts no service.", (skills / "eng_sk_refresh/SKILL.md").read_text(encoding="utf-8"))
+
+    def test_the_receipt_of_a_removed_entry_says_removed(self):
+        control(self.store, "/eng_sk_providers add", dict(id="p", protocol="json-http"))
+        for action, expected in (("enable", (True, True)), ("disable", (False, False)), ("remove", ("remove", "removed"))):
+            line = f"/eng_sk_providers {action} p"
+            receipt = handoff_receipt(commands.parse(line), "project", control(self.store, line))
+            self.assertEqual((receipt["requested"], receipt["effective"]), expected)
 
     def test_absent_library_without_a_lock_file_changes_no_setting(self):
         from harness import local_models

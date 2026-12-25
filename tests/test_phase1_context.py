@@ -36,10 +36,10 @@ WIRE_CAP = 4096
 REFERENCE_CAP = 8
 DRAFTING = {"engineering-writing", "engineering-controlled-language"}
 BASELINE_WAITS = {
-    # The profile bodies are unchanged from the independent I3 freeze.
+    # The profile bodies of the independent I3 freeze. The body of cad-expert also names the external repository of its procedures.
     "architect": "8fa8ae98d2dfe5f827aaf21ce2b686be8e68e9acac0ec767fb7871b7fbc14773",
     "building-construction-engineer": "ef0020270752e74af4fb1a25940aa55fc8c6c55234091772c638cd4026384b52",
-    "cad-expert": "2aea589ac9908ba9bb1710ffe57ee234fe9742389bedfc4ba43777218cd59089",
+    "cad-expert": "6c3c8fc0fbf13fd1142b5e9e64c93cb2f7245f7799da55414e40ddc62f84e979",
     "civil-engineer": "e6636d095ccbaa62493009e96f3ccca26e87f3731ada6dff3e4d1bb94a8d52d3",
     "electrical-engineer": "1750762b80b10e2fdebf5c9e3f62b0219b53f8b5aec557a165dfd29d2e8da8de",
     "electronics-engineer": "4dfc3a50ac7b3aed30403169eebc1e48c4dbcdfd07a1bde9a5fd9254dd467378",
