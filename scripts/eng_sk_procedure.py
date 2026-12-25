@@ -36,8 +36,10 @@ def main():
     search = command("find", "find the stored procedures and capabilities for a goal")
     search.add_argument("goal", nargs="?", help="the goal, or - for JSON with goal, conditions, input and answers on stdin")
     search.add_argument("--search", help="repeat a stored search with the present catalogue")
-    search.add_argument("--limit", default=str(procedure.PAGE), help="candidates of one reply, or all; default %(default)s")
-    search.add_argument("--after", metavar="CURSOR", help="continue an earlier reply")
+    search.add_argument("--limit", default=str(procedure.PAGE),
+                        help="candidates and stored step results of one reply, or all; default %(default)s")
+    search.add_argument("--after", metavar="CURSOR", help="continue the candidates of an earlier reply")
+    search.add_argument("--partial-after", metavar="CURSOR", help="continue the steps and stored results of an earlier reply")
     command("searches", "list the stored searches and their changes").add_argument("search", nargs="?")
     choice = command("choose", "record the selection of the owner for one search")
     choice.add_argument("search")
@@ -66,7 +68,7 @@ def main():
                 given["data"] = given.pop("input", None)
             require(args.limit == "all" or args.limit.isdecimal(), "--limit: expected a positive integer or all")
             result = procedure.find(store, **given, search=args.search, after=args.after,
-                                    limit=None if args.limit == "all" else int(args.limit))
+                                    partial_after=args.partial_after, limit=None if args.limit == "all" else int(args.limit))
         elif args.action == "searches":
             result = procedure.searches(store, args.search)
         elif args.action == "choose":

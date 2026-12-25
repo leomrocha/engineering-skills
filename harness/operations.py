@@ -7393,11 +7393,26 @@ class RunStopped(RuntimeError):
     """A cancellation or another claim ended this run between two steps. The failure says nothing about the procedure."""
 
 
+class AuthorityEnded(RuntimeError):
+    """The authority of this run changed between two steps. The launcher starts no further step."""
+
+    def __init__(self, reason, status="QUARANTINED"):
+        super().__init__(reason)
+        self.status = status
+
+
+def authority_ended(job):
+    """Tell that the authority changed during the last run of a job. A later cancellation does not change this fact."""
+    last = (job.get("failed_attempts") or [{}])[-1]
+    status = last.get("status") if job.get("status") == "CANCELLED" else job.get("status")
+    return status == "QUARANTINED" and job.get("quarantine_cause") != "journal_write"
+
+
 def step_jobs(store, state):
     """Return the jobs of the caller whose step results can be used again, the newest first."""
     jobs = sorted((job for job in state["jobs"].values() if job.get("steps")), key=lambda job: -(job.get("started") or 0))
     return [job for job in jobs if own_job(store, job) and job.get("revision") not in state["quarantine"]
-            and not rejected_result(job, state)]
+            and not authority_ended(job) and not rejected_result(job, state)]
 
 
 def stored_steps(jobs):
@@ -7420,6 +7435,20 @@ def step_source(store, state, job):
     return stored_steps(() if job["request"].get("recheck") else step_jobs(store, state))
 
 
+def run_refusal(store, state, job, contract):
+    """Return the reason why the launcher refuses to run a prepared request now, or None. A blocked request has its gap."""
+    from . import capabilities
+
+    try:
+        require("local" in resolve(store, state)["locations"], "local operation disallowed by policy")
+        capabilities.require_procedure_skills(store, state, contract)
+        if job["status"] == "PENDING":
+            check(store, state, job)
+    except (ValueError, KeyError, TypeError, OSError) as error:
+        return str(error)
+    return None
+
+
 def job_steps(store, state, job):
     """Return the steps of a job, or before its run the steps that a stored result covers. It runs nothing."""
     if job.get("steps"):
@@ -7434,7 +7463,11 @@ def job_steps(store, state, job):
             return []
     except ValueError:
         return []  # An earlier version stored this definition without a check. The catalogue names its defect.
-    rows = registry.step_rows(store.key, snapshot, job["request"]["input"], step_source(store, state, job))
+    refusal = run_refusal(store, state, job, snapshot["contract"])
+    source = stored_steps(()) if refusal else step_source(store, state, job)
+    rows = registry.step_rows(store.key, snapshot, job["request"]["input"], source)
+    if refusal:
+        return [dict(row, state="withheld", reason=refusal) for row in rows]
     return [dict(row, state="reusable" if "result" in row else "to_run") for row in rows]
 
 
@@ -7655,6 +7688,18 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             active = state["jobs"][ident]
             if active["status"] != "CLAIMED" or active["claim"] != job["claim"] or active.get("cancel_requested"):
                 raise RunStopped("job cancelled")
+            # The next step needs the same authority as the start of the run and the use of its result.
+            try:
+                require_goal_guard(state, goal_guard, ident)
+                check(store, state, active)
+                if via_mcp:
+                    require(components.effective(store, state, "mcp", components.ACTIONS), "engineering-actions MCP is disabled")
+            except Exception as error:
+                raise AuthorityEnded(str(error)) from error
+            try:
+                require_goal_request_guard(store, state, active, goal_guard=goal_guard)
+            except ValueError as error:
+                raise AuthorityEnded(str(error), "INTERRUPTED") from error
             active["steps"] = rows
 
     # Recheck filesystem and journal observations after the worker boundary.
@@ -7778,6 +7823,10 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 active.update(record)
                 if active.get("publication", {}).get("status") == "PREPARED" and isinstance(exc, OSError):
                     active.update(status="INTERRUPTED", gap=str(exc))
+                elif isinstance(exc, AuthorityEnded):
+                    active.update(status=exc.status, gap=str(exc))
+                    if exc.status == "INTERRUPTED":
+                        active["recovery_reference"] = dict(id=ident, action="resume")
                 elif "output" in locals():
                     state["quarantine"].append(
                         dict(

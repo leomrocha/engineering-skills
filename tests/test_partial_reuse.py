@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from harness import operations, planning, procedure, registry  # noqa: E402
+from harness import operations, planning, policy, procedure, registry  # noqa: E402
 from harness.state import Store, digest  # noqa: E402
 
 # Each result holds a random mark. An equal mark in two requests proves that the step ran one time.
@@ -303,9 +304,9 @@ class Partial(unittest.TestCase):
 
     def test_step_reads_only_what_it_declares(self):
         spec = contract(PLATE)
-        spec["definition"]["steps"][2]["inputs"] = ["width"]
+        spec["definition"]["steps"][2]["inputs"] = ["hole"]
         self.write(**{name.removesuffix(".py"): body for name, body in PLATE["files"].items()})
-        with self.assertRaisesRegex(ValueError, "(?s)step net: .*KeyError: 'hole'"):
+        with self.assertRaisesRegex(ValueError, "(?s)step net: .*KeyError: 'width'"):
             registry.stage(self.store, spec)
         self.write(net="import area\n" + PLATE["files"]["net.py"])
         with self.assertRaisesRegex(ValueError, "No module named 'area'"):
@@ -333,6 +334,9 @@ class Partial(unittest.TestCase):
             ("definition.steps[0].outputs[0].type", lambda spec, stated, steps: steps[0]["outputs"][0].update(type="other")),
             ("definition.inputs[4].name: the name steps",
              lambda spec, stated, steps: stated["inputs"].append(dict(name="steps.a", type="number", required=False))),
+            ("definition.inputs[4].name: no step reads this input",
+             lambda spec, stated, steps: stated["inputs"].append(dict(name="safety", type="number", required=False))),
+            ("definition.inputs[2].name: no step reads this input", lambda spec, stated, steps: steps[1].update(inputs=[])),
             ("definition.steps[0]: unknown field", lambda spec, stated, steps: steps[0].update(other=1)),
         ):
             with self.subTest(words), self.assertRaises(ValueError) as caught:
@@ -386,6 +390,158 @@ class Partial(unittest.TestCase):
         self.assertEqual(self.states(self.cli("inspect", "p1", script="eng_sk_procedure")), ["reused", "reused", "verified"])
         self.assertNotIn("result", operations.compact_job(self.store.snapshot()["jobs"]["p1"])["steps"][0])
 
+    def test_changed_authority_during_a_run_stops_the_next_step_and_each_reuse(self):
+        self.ready()
+        run_entry, reader = registry.run_entry, self.project / ".engineering-skills" / "component-policy.json"
+        reader.parent.mkdir()
+
+        def harness(value):
+            with self.store.transaction() as state:
+                policy.change(self.store, state, "harness", value)
+
+        def component(value):
+            reader.write_text(json.dumps(dict(components=dict(skills={"engineering-router": value}))))
+
+        def revision(value):
+            with self.store.transaction() as state:
+                state["active"]["plate-load"] = {True: self.active, False: "another"}[value]
+
+        self.active = self.store.snapshot()["active"]["plate-load"]
+        for number, (words, change) in enumerate({
+                "harness off": lambda value: harness("on" if value else "off"), "required skill is disabled": component,
+                "active method revision changed": revision}.items()):
+            for entry, states in (("load.py", ["verified", "verified", "not_started"]), ("net.py", ["verified"] * 3)):
+                with self.subTest(words, entry=entry):
+                    calls, ident = [], f"r{number}-{entry}"
+                    given = dict(width=amount(200 + 10 * number + len(entry), "mm"))
+
+                    def run(snapshot, name, *args):
+                        calls.append(name)
+                        output = run_entry(snapshot, name, *args)
+                        if name == entry:
+                            change(False)
+                        return output
+
+                    with patch.object(registry, "run_entry", run):
+                        stopped = self.execute(ident, store=self.store, **given)
+                    change(True)
+                    self.assertEqual((stopped["status"], calls[-1], self.states(stopped)), ("QUARANTINED", entry, states))
+                    self.assertIn(words, stopped["gap"])
+                    self.assertNotIn("result", stopped)
+                    with self.assertRaisesRegex(ValueError, "QUARANTINED"):
+                        operations.run(self.store, ident, resume=True)
+                    if entry == "net.py":
+                        # A cancellation of the quarantined request permits no reuse.
+                        self.assertEqual(operations.job_action(self.store, "cancel", ident)["status"], "CANCELLED")
+                    found = procedure.find(self.store, "gross section area")["partial"]
+                    self.assertNotIn(ident, [item["request_id"] for row in found for item in row["results"]])
+                    again = self.execute(ident + "-new", store=self.store, **given)
+                    self.assertEqual((again["status"], self.states(again)), ("VERIFIED", ["verified"] * 3))
+                    self.assertFalse(set(self.marks(again).values()) & set(self.marks(stopped).values()))
+
+    def test_goal_that_stops_a_request_between_two_steps(self):
+        self.ready()
+        guard = operations.require_goal_request_guard
+        run_entry, ended = registry.run_entry, []
+
+        def blocked(*args, **options):
+            if ended:
+                raise ValueError("goal execution blocked: g1")
+            return guard(*args, **options)
+
+        def run(snapshot, entry, *args):
+            output = run_entry(snapshot, entry, *args)
+            ended.append(entry)
+            return output
+
+        with patch.object(operations, "require_goal_request_guard", blocked), patch.object(registry, "run_entry", run):
+            stopped = self.execute("r1", store=self.store)
+        self.assertEqual((stopped["status"], ended), ("INTERRUPTED", ["area.py"]))
+        self.assertIn("goal execution blocked", stopped["gap"])
+        resumed = self.cli("resume", "r1")
+        self.assertEqual((resumed["status"], self.marks(resumed)["area"]), ("VERIFIED", self.marks(stopped)["area"]))
+
+    def test_failed_journal_write_keeps_the_steps_for_a_resume(self):
+        self.ready()
+        first = self.execute("r1", store=self.store)
+        with self.store.transaction() as state:
+            state["jobs"]["r1"].update(status="QUARANTINED", quarantine_cause="journal_write")
+        second = self.execute("r2", store=self.store, hole=amount(30, "mm"))
+        self.assertEqual(self.marks(second)["load"], self.marks(first)["load"])
+
+    def test_request_value_that_no_step_reads(self):
+        self.ready()
+        self.execute("r1", store=self.store)
+        for ident, extra, path in (("e1", dict(safety=2), "safety"), ("e2", dict(steps=dict(load=dict(load=1))), "steps"),
+                                   ("e3", {"width.value": 3}, "width.value")):
+            with self.subTest(path):
+                refused = self.execute(ident, code=1, **extra)
+                self.assertEqual(refused["status"], "BLOCKED")
+                self.assertIn(f"input {path}: no step reads this value", refused["gap"])
+                self.assertNotIn("result", refused)
+        self.ready(IMPORT)
+        refused = self.execute("e4", IMPORT, store=self.store, table=dict(rows=5000, header=2))
+        self.assertIn("input table.header: no step reads this value", refused["gap"])
+        # A quantity keeps its own fields, and the launcher reads a required value and the versions itself.
+        self.ready(CABLE, require_input=dict(sample="s1"), cases=[dict(input=dict(CABLE["input"], sample="s1"), expected=CABLE["result"])])
+        given = dict(sample="s1", input_versions=dict(drawing="B"), length=dict(amount(10, "m"), source="tape"))
+        self.assertEqual(self.execute("e5", CABLE, store=self.store, **given)["status"], "VERIFIED")
+        spec = contract(PLATE, cases=[dict(input=dict(PLATE["input"], safety=2), expected=PLATE["result"])])
+        self.assertIn("cases[0]: input safety: no step reads this value", self.cli("stage", data=spec, code=2)["reason"])
+
+    def test_inspect_of_a_request_that_the_launcher_refuses(self):
+        self.ready()
+        self.execute("r1", store=self.store)
+        request = dict(request_id="p1", conditions={"object": "sample 1"}, input=dict(PLATE["input"], hole=amount(30, "mm")))
+        operations.prepare(self.store, "plate-load", request)
+        rules = self.project / ".engineering-skills" / "component-policy.json"
+        rules.parent.mkdir()
+        rules.write_text(json.dumps(dict(components=dict(skills={"engineering-router": False}))))
+        shown = procedure.inspect(self.store, "p1")["steps"]
+        self.assertEqual([(row["state"], "result" in row) for row in shown], [("withheld", False)] * 3)
+        self.assertIn("required skill is disabled: engineering-router", shown[0]["reason"])
+        rules.unlink()
+        self.assertEqual(self.states(procedure.inspect(self.store, "p1")), ["reusable", "reusable", "to_run"])
+        self.write(net=PLATE["files"]["net.py"] + "\n# correction")
+        self.activate(contract(PLATE))
+        shown = procedure.inspect(self.store, "p1")["steps"]
+        self.assertEqual({(row["state"], row["reason"]) for row in shown}, {("withheld", "active method revision changed")})
+
+    def test_recovery_command_of_an_unusual_request_id(self):
+        step = PLATE["steps"][0]
+        for ident in ("rig 7; echo x", "r1", "it's"):
+            with self.subTest(ident):
+                found = registry.failed_step(step, TimeoutError("limit"), {}, [dict(id="area")], 0, ident)
+                command = found["recovery"].removeprefix("Run: ")
+                self.assertEqual(shlex.split(command), ["eng_sk", "resume", ident])
+
+    def test_pages_of_the_stored_step_results(self):
+        self.ready()
+        for number in range(3):
+            self.execute(f"r{number}", store=self.store, width=amount(100 + number, "mm"))
+        find = lambda *args: self.cli("find", *args, script="eng_sk_procedure")
+        # The words agree with two steps: `area` with three results and `load` with three results.
+        complete = find("gross section area", "--limit", "all")
+        rows = [(row["step"], item["request_id"]) for row in complete["partial"] for item in row["results"]]
+        self.assertEqual((rows[:3], complete["partial_next"]), ([("area", "r2"), ("area", "r1"), ("area", "r0")], None))
+        self.assertEqual(complete["partial_total"], dict(steps=len(complete["partial"]), results=len(rows)))
+        for limit in (1, 2, 4, len(rows)):
+            with self.subTest(limit):
+                page, found = find("gross section area", "--limit", str(limit)), []
+                while True:
+                    items = [(row["step"], item["request_id"]) for row in page["partial"] for item in row["results"]]
+                    self.assertLessEqual(len(items), limit)
+                    self.assertEqual({row["results_total"] for row in page["partial"]}, {3})
+                    self.assertEqual(page["partial_total"], complete["partial_total"])
+                    found += items
+                    if page["partial_next"] is None:
+                        break
+                    page = find(*shlex.split(page["partial_next"])[2:])
+                self.assertEqual(found, rows)
+        following = shlex.split(find("gross section area", "--limit", "1")["partial_next"])[2:]
+        self.execute("r3", store=self.store, width=amount(110, "mm"))
+        self.assertIn("stored results changed", self.cli("find", *following, script="eng_sk_procedure", code=2)["reason"])
+
     def test_find_a_step_and_its_stored_results(self):
         self.ready()
         first = self.execute("r1", store=self.store)
@@ -400,7 +556,7 @@ class Partial(unittest.TestCase):
         self.assertEqual(row["results"][0]["result_digest"], digest(second["steps"][0]["result"]))
         paged = self.cli("find", "-", "--limit", "1", data=dict(goal="gross section area", conditions={"object": "sample 1"},
                                                                 input={}), script="eng_sk_procedure")
-        self.assertEqual((paged["complete"], paged["partial"]), (False, reply["partial"]))
+        self.assertEqual((paged["complete"], len(paged["partial"])), (False, 1))
         self.assertEqual(self.cli("find", "granite violin", script="eng_sk_procedure")["partial"], [])
         with patch.object(procedure, "resolve", return_value=dict(procedure.resolve(self.store, self.store.snapshot()), locations=[])):
             refused = next(row for row in procedure.find(self.store, "gross section area")["partial"] if row["step"] == "area")

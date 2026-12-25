@@ -4,6 +4,7 @@ import base64
 import copy
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -272,12 +273,47 @@ def check_steps(contract):
         earlier.append(step["id"])
     require(steps[-1]["entry"] == contract["entry"],
             f"definition.steps[{len(steps) - 1}].entry: the last step has the entry of the contract")
+    read = {name for step in steps for name in step.get("inputs", [])}
+    for index, name in enumerate(inputs):
+        require(covered(name.split("."), read), f"definition.inputs[{index}].name: no step reads this input. Add it to the "
+                                                "inputs of each step that reads it or remove it")
 
 
 def bound_steps(contract):
     """Return the steps of a contract when each one has its own entry, or []."""
     steps = definition(contract).get("steps", [])
     return steps if steps and "entry" in steps[0] else []
+
+
+def covered(keys, names):
+    """Tell that one of the dot paths `names` is the path of these keys or holds it."""
+    return any(keys[:len(parts)] == parts for parts in (name.split(".") for name in names))
+
+
+# The launcher reads these request fields for the evidence, the purpose and the revision comparison.
+LAUNCHER_INPUTS = ("facts", "input_versions", "purpose", "scope")
+
+
+def unread_fields(contract, data):
+    """Return each dot path of a request that no bound step and no check of the launcher reads."""
+    if not bound_steps(contract):
+        return []  # One file receives the complete request.
+    names = {row["name"] for row in definition(contract).get("inputs", [])}
+    known = names | set(contract.get("require_input", {})) | set(LAUNCHER_INPUTS)
+    found = []
+
+    def walk(value, parents):
+        for key, item in value.items():
+            keys = [*parents, key]
+            if covered(keys, known):
+                continue
+            if isinstance(item, dict) and any(name.split(".")[:len(keys)] == keys for name in known):
+                walk(item, keys)
+            else:
+                found.append(".".join(keys))
+
+    walk(data, [])
+    return found
 
 
 def locate(data, path):
@@ -345,11 +381,12 @@ def reading(row, value):
 
 def check_input(contract, data):
     """Return the input for the worker: each declared quantity in its declared unit. The input of the caller stays."""
-    rows = definition(contract).get("inputs", [])
-    if not rows:
+    rows, unread = definition(contract).get("inputs", []), unread_fields(contract, data)
+    if not rows and not unread:
         return data
     data = copy.deepcopy(data)
-    problems = []
+    problems = [(f"input {quoted(path)}: no step reads this value. Remove it or stage a procedure that declares it",
+                 "definition.inputs: the input holds a value that no step reads", "wrong") for path in unread]
     for index, row in enumerate(rows):
         parent, name = locate(data, row["name"])
         if parent is None and not row.get("required", True):
@@ -589,7 +626,8 @@ def failed_step(step, error, values, rows, index, request_id):
         condition = f"the result is no JSON object: {message}" if isinstance(error, json.JSONDecodeError) else message
     kept = ", ".join(completed)
     if cause == "not_run":
-        recovery = f"Run: eng_sk resume {request_id}" + (f". It reuses the results of the steps {kept}" if kept else "")
+        recovery = "Run: " + shlex.join(["eng_sk", "resume", str(request_id)])
+        recovery += (f". It reuses the results of the steps {kept}" if kept else "")
     else:
         inputs = ", ".join(step.get("inputs", []))
         needs = ", ".join(step.get("needs", []))

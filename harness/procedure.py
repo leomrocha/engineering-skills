@@ -884,21 +884,21 @@ def command_line(session, *words):
     return ["eng_sk_procedure", *(["--session", session] if session else []), *words]
 
 
-def page(count, revision, command, limit, after):
+def page(count, revision, command, limit, after, *, option="--after", listed="the catalogue"):
     """Return the first and the last place of one page, and the command for the next page or None."""
     require(limit is None or limit > 0, "--limit: expected a positive integer")
     start = 0
     if after is not None:
         cursor = re.fullmatch(r"([0-9a-f]{64}):([0-9]+)", after)
-        require(cursor, "--after: expected the cursor of an earlier reply")
-        require(cursor[1] == revision, f"the catalogue changed from revision {cursor[1]} to revision {revision}. "
+        require(cursor, f"{option}: expected the cursor of an earlier reply")
+        require(cursor[1] == revision, f"{listed} changed from revision {cursor[1]} to revision {revision}. "
                                        f"Start again with: {shlex.join(command)}")
         start = int(cursor[2])
-        require(start <= count, "--after: the cursor is outside the catalogue")
+        require(start <= count, f"{option}: the cursor is outside {listed}")
     end = count if limit is None else min(start + limit, count)
     following = None
     if end < count:
-        following = shlex.join([*command, "--limit", str(limit), "--after", f"{revision}:{end}"])
+        following = shlex.join([*command, "--limit", str(limit), option, f"{revision}:{end}"])
     return start, end, following
 
 
@@ -1200,6 +1200,21 @@ def partial_matches(store, state, goal, base, rows):
     return result
 
 
+def partial_page(found, command, limit, after):
+    """Return one page of the steps and their results. A step without a result takes one place, as a result does."""
+    places = [(number, place) for number, row in enumerate(found) for place in range(len(row["results"]) or 1)]
+    revision = digest([[row["procedure"], row["step"], [[item["request_id"], item["result_digest"]] for item in row["results"]]]
+                       for row in found])
+    start, end, following = page(len(places), revision, command, limit, after, option="--partial-after",
+                                 listed="the list of steps and stored results")
+    shown = {}
+    for number, place in places[start:end]:
+        row = shown.setdefault(number, dict(found[number], results=[], results_total=len(found[number]["results"])))
+        row["results"] += found[number]["results"][place:place + 1]
+    return dict(partial=list(shown.values()),
+                partial_total=dict(steps=len(found), results=sum(len(row["results"]) for row in found)), partial_next=following)
+
+
 def step_results(store, snapshot, step, jobs, stored):
     """Return the stored results that the launcher can use for one step of this revision, the newest first."""
     result = {}
@@ -1252,7 +1267,7 @@ def selection_view(store, state, record, rows):
                 alternatives=[reference(row) for row in rows if obstacle(row) is None and reference(row) != own], runs=runs)
 
 
-def find(store, goal=None, *, conditions=None, data=None, answers=None, search=None, limit=PAGE, after=None):
+def find(store, goal=None, *, conditions=None, data=None, answers=None, search=None, limit=PAGE, after=None, partial_after=None):
     """Search the stored procedures and the capabilities for a goal, and record the result in the private journal."""
     state = store.snapshot()
     if search is None:
@@ -1269,6 +1284,7 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
         search = digest([store.session, *(request[name] for name in SEARCH_FIELDS)])[:16]
     command = command_line(store.session, "find", "--search", search)
     start, end, following = page(len(rows), revision, command, limit, after)
+    partial = partial_page(partial_matches(store, state, request["goal"], base, rows), command, limit, partial_after)
     result, policy = search_result(rows, revision), resolve(store, state)
     scope = dict(project=store.key, session=store.session, locations=policy["locations"], policy_revision=policy["revision"])
     with store.transaction() as current:
@@ -1291,7 +1307,7 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
         states=result["states"], candidates=rows[start:end],
         questions=sorted(questions.values(), key=lambda row: -row["candidates"]),
         usable=[reference(row) for row in rows if obstacle(row) is None],
-        partial=partial_matches(store, state, request["goal"], base, rows), selection=selection, next=following)
+        **partial, selection=selection, next=following)
 
 
 def search_changes(store, state, searches):
