@@ -431,6 +431,13 @@ def functional_context(request, sources=(), required=(), differing=()):
                 **(dict(unread=unread) if unread else {}))
 
 
+def session_option(session):
+    """Return the words that select a session in a command. A name such as `-x` needs the form with `=`."""
+    if not session:
+        return []
+    return [f"--session={session}"] if session.startswith("-") else ["--session", session]
+
+
 def recall_metadata(value, keys):
     if not isinstance(value, dict):
         return {}

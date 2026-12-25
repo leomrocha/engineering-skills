@@ -30,7 +30,7 @@ from .state import (
     RECALL_CONTEXT_KEYS, RECALL_KEYS, RelatedObjects, Store, digest, encode, object_terms, recall_metadata, recall_namespace,
     publication_matches, publish_candidate, recall_pointer_key, recall_scope, reference_identity,
     ACCESS_VALUE, FUNCTION_WORDS, GENERIC_WORDS, RESTRICTED, PassageMatch, functional_context, names_object, printable, prose_key,
-    remove_candidate, require, search_key, stage_publication, store_reference, text, unique_object,
+    remove_candidate, require, search_key, session_option, stage_publication, store_reference, text, unique_object,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -3149,7 +3149,7 @@ def recall_fit(payload, related, render):
              **({"task": row["task"]} if row.get("task") not in (None, row["reference"]["id"]) else {}),
              **({"differing_fields": row["differing_fields"]} if "differing_fields" in row else {}),
              **({"cause": shortened(cause)} if (cause := group["cause"] if group else row.get("cause")) else {}),
-             **({key: group[key] for key in ("runs", "attempts")} if group else {}), "memory": row["memory"]}
+             **(group_row(group) if group else {}), "memory": row["memory"]}
             for row, group, _ in ordered]
     names = [row.get("scope", {}).get("object") for row, _, _ in ordered]
     total = len(first) + len(repeated)
@@ -3161,8 +3161,10 @@ def recall_fit(payload, related, render):
     limits = list(dict.fromkeys(row["text"] for row in related["exclusions"]))
     withheld = related["withheld_exclusions"]
 
-    def reply(shown, command, given=(), refuted=(), sessions=()):
+    def reply(shown, command, given=(), refuted=(), sessions=(), named=()):
         fields = dict(recall=rows[:shown], recall_total=total, more_references=given_rows[shown] < total)
+        # The names of defective records come after the readable causes; their number always stays.
+        unnamed = len(related["diagnostics"]) - len(named)
         causes, cases = len(related["causes"]) - given_causes[shown], len(reasons) - len(refuted) + unread
         if causes:
             fields["recall_causes_omitted"] = causes
@@ -3174,7 +3176,7 @@ def recall_fit(payload, related, render):
             fields["exclusions"] = list(given)
         if omitted := len(limits) - len(given) + withheld:
             fields["recall_exclusions_omitted"] = omitted
-        if shown < len(rows) or omitted or cases:
+        if shown < len(rows) or omitted or cases or unnamed:
             fields["recall_next"] = command
             if command == related["commands"][-1]:
                 fields["recall_input"] = RECALL_INPUT
@@ -3186,8 +3188,10 @@ def recall_fit(payload, related, render):
             fields["other_sessions"] = related["other_sessions"]
         if sessions:
             fields["other_sessions_next"] = list(sessions)
-        if related["diagnostics"]:
-            fields["recall_diagnostics"] = related["diagnostics"]
+        if named:
+            fields["recall_diagnostics"] = list(named)
+        if unnamed:
+            fields["recall_diagnostics_omitted"] = unnamed
         return render({**payload, **fields})
 
     def fits(value):
@@ -3196,9 +3200,9 @@ def recall_fit(payload, related, render):
     command = next((item for item in related["commands"] if fits(reply(0, item))), None)
     if command is None:
         return None, ()
-    best, given, refuted, sessions, placed = reply(0, command), [], [], [], 0
+    best, given, refuted, sessions, named, placed = reply(0, command), [], [], [], [], 0
     for shown in range(len(rows) + 1):
-        candidate = reply(shown, command, given, refuted, sessions)
+        candidate = reply(shown, command, given, refuted, sessions, named)
         if not fits(candidate):
             break
         best, placed = candidate, shown
@@ -3209,15 +3213,21 @@ def recall_fit(payload, related, render):
                     given.append(limit)
                     best = candidate
         if shown == lead:
-            for found, further in ((refuted, reasons), (sessions, related["other_sessions_next"])):
+            for found, further in ((named, related["diagnostics"]), (refuted, reasons), (sessions, related["other_sessions_next"])):
                 for item in further:
                     found.append(item)
-                    if fits(candidate := reply(shown, command, given, refuted, sessions)):
+                    if fits(candidate := reply(shown, command, given, refuted, sessions, named)):
                         best = candidate
                     else:
                         found.pop()
     return best, (max(rules + conflicts - placed, 0), len(limits) - len(given), len(set(names)) - len(set(names[:placed])),
                   len(related["causes"]) - given_causes[placed], total - given_rows[placed])
+
+
+def group_row(group):
+    """Return the counts of one cause for a short reply, and the failure codes when the cause is absent."""
+    codes = {"failure_codes": group["failure_codes"]} if group["cause"] is None and group["failure_codes"] else {}
+    return dict(runs=group["runs"], attempts=group["attempts"], **codes)
 
 
 def cause_order(rows, causes):
@@ -5677,7 +5687,7 @@ def open_effects(store, state, rows):
             continue
         since, shown = row.get("handed_off"), json.dumps(row["target"], ensure_ascii=False)
         other = row.get("session") != store.session
-        command = shlex.join(["eng_sk", *(["--session", row["session"]] if other and row.get("session") else []), "stage-result"])
+        command = shlex.join(["eng_sk", *session_option(row.get("session") if other else None), "stage-result"])
         found.append(dict(
             request_id=row["request_id"], handoff_id=row["handoff_id"], effect_id=row["effect_id"], target=row["target"],
             payload_digest=row["payload_digest"],
@@ -9909,7 +9919,7 @@ def read_private_log_reference(store, pointer):
 
 def task_command(session, request_id):
     """Write the complete command that gives every reference of one task."""
-    return shlex.join(["eng_sk", *(["--session", session] if session else []), "status", request_id, "--detail", "task"])
+    return shlex.join(["eng_sk", *session_option(session), "status", request_id, "--detail", "task"])
 
 
 def prepare_recall_reply(job, recall):
@@ -10095,6 +10105,53 @@ def prior_lookup_receipts(store, state, operation, request, revision, contract_d
     return found
 
 
+# The type of each field that a recall reads, and the value that takes the place of a defective one.
+# A defective guard stays a guard, a defective status is no verified result, and a defective publication can be an open effect.
+TASK_FIELDS = {
+    "status": (lambda value: isinstance(value, str), "UNKNOWN"),
+    "guard": (lambda value: not value or isinstance(value, dict), {"unreadable": True}),
+    "claim": (lambda value: value is None or isinstance(value, str) and "\0" not in value, None),
+    "operation": (lambda value: value is None or isinstance(value, str), None),
+    "publication": (lambda value: not value or isinstance(value, dict), {"unreadable": True}),
+    "evidence": (lambda value: isinstance(value, dict), {}),
+    "output_reading": (lambda value: not value or isinstance(value, dict), {}),
+    "open_effects": (lambda value: not value or isinstance(value, list) and all(isinstance(row, dict) for row in value), []),
+}
+
+
+def readable_journal(store, state):
+    """Return the journal for a recall: each defective field is replaced, and `unreadable` names it.
+
+    One defective field leaves the other fields of its record and the other records in the reply. A task with a defective
+    session belongs to no known session, so no session receives it. `unreadable.jobs` keeps the original of each changed task
+    for its digest. The function changes no record of the given state.
+    """
+    if "unreadable" in state:
+        return state
+    defects, originals, jobs = [], {}, dict(state["jobs"])
+    for ident, job in state["jobs"].items():
+        if not isinstance(job, dict):
+            continue
+        if not isinstance(job.get("session"), (str, type(None))):
+            defects.append("malformed session of a task record")
+            del jobs[ident]
+            continue
+        changed = {key: value for key, (readable, value) in TASK_FIELDS.items() if key in job and not readable(job[key])}
+        if changed:
+            defects.append(f"malformed {', '.join(changed)} of " + (
+                f"task {ident}" if own_job(store, job) else "a task of another session"))
+            originals[ident], jobs[ident] = job, {**job, **changed}
+    active = {}
+    for operation, revision in state["active"].items():
+        if isinstance(revision, str):
+            active[operation] = revision
+        elif revision is not None:
+            defects.append(f"malformed active revision of the procedure {operation}")
+    defects += [f"malformed record in {name}" for name in ("attempts", "stage_handoffs") for row in state.get(name, {}).values()
+                if not isinstance(row, dict) or not isinstance(row.get("status"), str)]
+    return dict(state, jobs=jobs, active=active, unreadable=dict(defects=defects, jobs=originals))
+
+
 def own_job(store, job):
     """A task belongs to the caller: same project, actor and session."""
     return (job.get("session") == store.session and job.get("project", store.key) == store.key
@@ -10104,7 +10161,7 @@ def own_job(store, job):
 def other_session_tasks(store, state, matches):
     """Return the session, the status and the time of each task of the same project and actor in another session."""
     found = []
-    for job in state["jobs"].values():
+    for job in readable_journal(store, state)["jobs"].values():
         if (not isinstance(job, dict) or job.get("session") == store.session or job.get("project", store.key) != store.key
                 or job.get("actor", store.actor) != store.actor):
             continue
@@ -10139,6 +10196,9 @@ def other_sessions_next(store, found, text):
             for session in sorted(times, key=lambda name: (newest[name] is None, -(newest[name] or 0), str(name)))]
 
 
+RECORD_ERRORS = (AttributeError, KeyError, TypeError, ValueError)
+
+
 def open_issue(ident, job):
     """Return the recorded next action, reason and affected input of a task that has no verified result."""
     if job.get("status") == "VERIFIED" and not job.get("guard"):
@@ -10165,7 +10225,7 @@ FAILED_STATUSES = {"FAILED", "BLOCKED", "QUARANTINED", "INTERRUPTED", "CANCELLED
 def job_clock(job):
     """Return the recorded time of a task, or None."""
     clock = job.get("completed", job.get("started", job.get("prepared_at")))
-    return clock if type(clock) in (int, float) else None
+    return clock if type(clock) in (int, float) and math.isfinite(clock) else None
 
 
 def failed_attempts(job):
@@ -10175,15 +10235,24 @@ def failed_attempts(job):
     return found, not isinstance(rows, list) or len(found) < len(rows)
 
 
+def readable_code(record):
+    """Return the failure code of a record, or None. A code names the kind of a failure and is no cause."""
+    code = record.get("failure_code")
+    return code.strip() if isinstance(code, str) and code.strip() and not PRIVATE_TEXT.search(code) else None
+
+
 def recorded_cause(ident, record, job=None):
     """Return the cause of one record, or None and the reason of the gap. `job` is the task when the record is its present state."""
     cause = record.get("gap")
     if not isinstance(cause, str) or not cause.strip():
-        issue = (open_issue(ident, job) or {}) if job else {}
+        try:
+            issue = (open_issue(ident, job) or {}) if job else {}
+        except RECORD_ERRORS:
+            issue = {}
         cause = issue.get("reason") if issue.get("reason") != NO_CAUSE else None
-        cause = cause or record.get("failure_code")
     if not isinstance(cause, str) or not cause.strip():
-        return None, f"the record of task {ident} holds no cause"
+        code = readable_code(record)
+        return None, f"the record of task {ident} holds no cause" + (f"; its failure code is {code}" if code else "")
     if PRIVATE_TEXT.search(cause):
         return None, f"the cause of task {ident} holds a path or a protected word; read it with eng_sk status {ident}"
     return cause.strip(), None
@@ -10196,7 +10265,7 @@ def attempt_causes(ident, job):
     """
     def attempt(record, clock, present=None):
         cause, missing = recorded_cause(ident, record, present)
-        return dict(cause=cause, missing=missing, status=record.get("status"), failure_code=record.get("failure_code"),
+        return dict(cause=cause, missing=missing, status=record.get("status"), failure_code=readable_code(record),
                     time=clock if type(clock) in (int, float) else None)
 
     attempts, _ = failed_attempts(job)
@@ -10232,10 +10301,11 @@ def with_time(item, clock):
 
 
 def task_causes(attempts):
-    """Return one row for each different cause of one task, the oldest first."""
+    """Return one row for each different cause of one task, the oldest first. Attempts without a cause give one row for each code."""
     found = {}
     for row in attempts:
-        item = found.setdefault(row["cause"], dict(cause=row["cause"], status=None, failure_code=None, attempts=0, first=None, last=None))
+        key = row["cause"], row["failure_code"] if row["cause"] is None else None
+        item = found.setdefault(key, dict(cause=row["cause"], status=None, failure_code=None, attempts=0, first=None, last=None))
         item.update(status=row["status"], failure_code=row["failure_code"], attempts=item["attempts"] + 1)
         with_time(item, row["time"])
     return list(found.values())
@@ -10272,16 +10342,20 @@ def failure_groups(store, jobs, attempts, objects=None):
         for number, row in enumerate(rows):
             named = {} if objects is None else dict(object=objects[ident], operation=job.get("operation"))
             item = groups.setdefault(digest([row["cause"], named]), dict(
-                cause=row["cause"], **named, runs=set(), attempts=0, retries=0, inputs=set(), tasks={}, first=None, last=None))
+                cause=row["cause"], **named, runs=set(), attempts=0, retries=0, inputs=set(), tasks={}, codes={},
+                first=None, last=None))
             item["runs"].add(first)
             item["attempts"] += 1
             item["retries"] += bool(number) or first != ident
             item["tasks"][ident] = job.get("status", "UNKNOWN")
+            if row["failure_code"]:
+                item["codes"][row["failure_code"]] = None
             if isinstance(job.get("input_digest"), str):
                 item["inputs"].add(job["input_digest"])
             with_time(item, row["time"])
     found = [dict(cause=item["cause"], **{key: item[key] for key in ("object", "operation") if key in item}, runs=len(item["runs"]),
-                  attempts=item["attempts"], retries=item["retries"], inputs=len(item["inputs"]), tasks=list(item["tasks"]),
+                  attempts=item["attempts"], retries=item["retries"], inputs=len(item["inputs"]),
+                  failure_codes=list(item["codes"]), tasks=list(item["tasks"]),
                   statuses=dict(sorted(Counter(map(str, item["tasks"].values())).items())), first=item["first"], last=item["last"])
              for item in groups.values()]
     return sorted(found, key=lambda item: (item["runs"], item["first"] is None, item["first"] or 0))
@@ -10308,7 +10382,8 @@ def recorded_counterexamples(store, state, rows):
             try:
                 stated = stage["contract"].get("definition", {}).get("counterexamples", [])
                 parts = [(row["reason"], digest(row["input"]), "expected" in row, digest(row.get("expected"))) for row in stated]
-            except (AttributeError, KeyError, TypeError):
+                original = reference_identity("procedure-revision", operation, revision, stage)
+            except RECORD_ERRORS:
                 diagnostics.append(f"malformed counterexample record of the procedure {operation}")
                 continue
             for number, (reason, given, expected, values) in enumerate(parts):
@@ -10321,7 +10396,7 @@ def recorded_counterexamples(store, state, rows):
                 found[key] = dict(
                     origin="procedure", operation=operation, reason=None if private else reason.strip(), revision=revision,
                     active=state["active"].get(operation) == revision, input_digest=given, expected=expected, read=read,
-                    memory="procedural", reference=reference_identity("procedure-revision", operation, revision, stage),
+                    memory="procedural", reference=original,
                     authority="NONE")
     items = list(found.values())
     for ident, row in rows.items():
@@ -10370,6 +10445,8 @@ def recorded_effect(store, ident, job, handoffs, attempts):
     request = job.get("request") if isinstance(job.get("request"), dict) else {}
     if publication.get("status") == "PREPARED":
         held, value = "a prepared publication", publication.get("target")
+    elif publication.get("unreadable"):
+        held, value = "a publication without a readable state", None
     elif ident in handoffs:
         held, value = "a handoff without a result", handoffs[ident].get("target")
     elif ident in attempts:
@@ -10386,9 +10463,10 @@ def recorded_effect(store, ident, job, handoffs, attempts):
 def unfinished_work(store, state, rows):
     """Return each task of `rows` that has no end, with its process and its open effect, and the gaps. It writes nothing."""
     found, gaps = [], []
-    # A malformed receipt of one effect leaves the other tasks in the reply.
+    # A malformed receipt of one effect leaves the other tasks in the reply. An effect with a defective status can be open.
     handoffs, attempts = ({row["request_id"]: row for row in state[name].values()
-                           if isinstance(row, dict) and isinstance(row.get("request_id"), str) and row.get("status") in open_states}
+                           if isinstance(row, dict) and isinstance(row.get("request_id"), str) and (
+                               not isinstance(row.get("status"), str) or row["status"] in open_states)}
                           for name, open_states in (("stage_handoffs", {"HANDED_OFF"}), ("attempts", {"SENT", "UNKNOWN"})))
     for ident, row in rows.items():
         job = state["jobs"][ident]
@@ -10405,7 +10483,7 @@ def unfinished_work(store, state, rows):
         if status == "CLAIMED":
             try:
                 process = store.claim_state(job)
-            except (KeyError, OSError):
+            except (KeyError, OSError, ValueError):
                 process = "UNKNOWN"
         found.append(dict(task=ident, object=row["scope"].get("object"), scope=item_scope(row), operation=job.get("operation"),
                           status=status, process=process, effect=effect, read=task_status_command(store, ident),
@@ -10445,10 +10523,11 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
     """
     from .policy import resolve_decision_rule, rule_applicability
 
+    state = readable_journal(store, state)
     found = {}
     derived = {}
     refs, error = recall_namespace(state)
-    diagnostics = [error] if error else []
+    diagnostics = [*state["unreadable"]["defects"], *([error] if error else [])]
 
     def outside(record_scope):
         if objects is not None:
@@ -10490,24 +10569,31 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             continue
         try:
             original_scope = job_recall_scope(job)
-        except (AttributeError, TypeError):
+            # A record with a number that JSON does not permit has no digest, so no reference can name it.
+            digest(original_scope)
+            if outside(original_scope):
+                continue
+            record = state["unreadable"]["jobs"].get(ident, job)
+            digest(record)
+        except RECORD_ERRORS:
             diagnostics.append("malformed task record")
-            continue
-        if outside(original_scope):
             continue
         status = job.get("status", "UNKNOWN")
         revision = job.get("receipt_revision", job.get("revision") or 1)
         fields = recall_metadata(job, ("operation", "status", "input_digest"))
         related = {} if objects is None else {"task": ident}
-        if objects is not None and (issue := open_issue(ident, job)):
-            fields["unresolved"] = issue
+        try:
+            if objects is not None and (issue := open_issue(ident, job)):
+                fields["unresolved"] = issue
+        except RECORD_ERRORS:
+            diagnostics.append(f"malformed recovery record of task {ident}")
         fields.update(related)
         incident_refs = recall_metadata(job.get("operation_incident_refs"),
                                         ("failure_event_id", "recovery_event_id", "last_event_id"))
         if incident_refs:
             fields["operation_incident_refs"] = incident_refs
         clock = job.get("completed", job.get("started", job.get("prepared_at")))
-        add("working-state", ident, revision, job, original_scope, "jobs", fields, timestamp=clock)
+        add("working-state", ident, revision, record, original_scope, "jobs", fields, timestamp=clock)
         ref = job.get("stage_ref")
         if ref and STAGE_FIELDS <= ref.keys():
             route_key = digest([ref["route_id"], ref["route_revision"]])
@@ -10520,8 +10606,11 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
                         "result_digest", "engineering_verdict", "authorization")), **related},
                     timestamp=clock)
         if status == "VERIFIED":
-            detail, eligibility, reason = result_recall(store, state, job, original_scope,
-                                                        observations=observations)
+            try:
+                detail, eligibility, reason = result_recall(store, state, job, original_scope, observations=observations)
+            except RECORD_ERRORS:
+                detail, eligibility, reason = {}, "UNKNOWN", "the result record is malformed"
+                diagnostics.append(f"malformed result record of task {ident}")
             if objects is not None:
                 # The result of the pin check stays visible when the scope still needs a check.
                 detail["pins"] = {"ELIGIBLE": "verified", "STALE": "changed"}.get(eligibility, "unknown")
@@ -10534,9 +10623,14 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
                     eligibility, reason = "STALE", "current comparison conditions differ"
                 elif "input" not in current_request or job["input_digest"] != digest(current_request["input"]):
                     eligibility, reason = "STALE", "current input digest differs"
-            add("case-memory", ident, revision, job, original_scope, "jobs",
+            add("case-memory", ident, revision, record, original_scope, "jobs",
                 dict(fields, **detail), eligibility, reason, clock)
-            for item in prior_evidence(job):
+            try:
+                evidence = list(prior_evidence(job))
+            except RECORD_ERRORS:
+                evidence = []
+                diagnostics.append(f"malformed evidence of task {ident}")
+            for item in evidence:
                 pin = item["pin"]
                 knowledge_id = digest([ident, item["obligation"], pin])
                 add("knowledge", knowledge_id, pin["revision"], item,
@@ -10552,7 +10646,7 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             diagnostics.append(f"malformed attempt record of task {ident}")
         if (status in FAILED_STATUSES and not result_waits(job)
                 or job.get("counterexample")):
-            add("failure", ident, revision, job, original_scope, "jobs",
+            add("failure", ident, revision, record, original_scope, "jobs",
                 dict(fields, failure_code=job.get("failure_code", status),
                      affected_input=job.get("input_digest"), attempted_action=job.get("operation"),
                      dependency_state=recall_metadata(job.get("dependency_state"), ("status", "id", "revision")),
@@ -10560,7 +10654,7 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
                 timestamp=clock)
         elif attempts:
             earlier = attempts[-1]
-            add("failure", ident, revision, job, original_scope, "jobs",
+            add("failure", ident, revision, record, original_scope, "jobs",
                 dict(fields, failure_code=earlier.get("failure_code"), failed_status=earlier.get("status"),
                      affected_input=job.get("input_digest"), attempted_action=job.get("operation")),
                 reason=f"earlier attempt {earlier.get('status')}; request status is {status}",
@@ -10801,25 +10895,38 @@ def session_records(store, state):
 
     `eng_sk recall` gives the same records with their references. This function reads the journal and opens no result file.
     """
-    rows, unreadable = {}, 0
+    state = readable_journal(store, state)
+    rows, unreadable, private = {}, len(state["unreadable"]["defects"]), set()
     for ident, job in state["jobs"].items():
         try:
             if own_job(store, job):
-                rows[ident] = dict(scope=job_recall_scope(job), memory=None, reference=None)
+                scope = job_recall_scope(job)
+                digest(scope)
+                rows[ident] = dict(scope=scope, memory=None, reference=None)
                 unreadable += failed_attempts(job)[1]
-        except (AttributeError, TypeError):
+        except RECORD_ERRORS:
             unreadable += 1
+    for row in rows.values():
+        # The start text enters each session without a request, so it gives no path and no protected word.
+        if isinstance(name := row["scope"].get("object"), str) and PRIVATE_TEXT.search(name):
+            private.add(name)
+
+    def shown(row):
+        return {**row, "object": None} if isinstance(row["object"], str) and row["object"] in private else row
+
     attempts = {ident: found for ident in rows if (found := attempt_causes(ident, state["jobs"][ident]))}
     others = other_session_tasks(store, state, lambda name: True)
     counterexamples, _, malformed = recorded_counterexamples(store, state, rows)
     unreadable += len(malformed)
     return dict(
         total=len(rows), **({"unreadable_records": unreadable} if unreadable else {}),
-        unfinished=[{**{key: item[key] for key in ("task", "object", "status")}, "effect": {"state": item["effect"]["state"]},
+        **({"withheld_objects": len(private)} if private else {}),
+        unfinished=[{**{key: shown(item)[key] for key in ("task", "object", "status")}, "effect": {"state": item["effect"]["state"]},
                      "target": item["effect"]["target"]}
                     for item in sorted(unfinished_work(store, state, rows)[0],
                                        key=lambda item: -(job_clock(state["jobs"][item["task"]]) or 0))],
-        failures=[{key: item[key] for key in ("cause", "object", "operation", "runs", "attempts")} for item in failure_groups(
+        failures=[{"cause": item["cause"], "object": shown(item)["object"], "operation": item["operation"],
+                   **group_row(item)} for item in failure_groups(
             store, state["jobs"], attempts, {ident: row["scope"].get("object") for ident, row in rows.items()})],
         counterexamples=[{key: item[key] for key in ("operation", "reason")} for item in counterexamples],
         other_sessions_next=other_sessions_next(store, others, None))
@@ -10840,7 +10947,6 @@ OWN_SESSION = object()
 def recall_command(store, text, *, operation=None, task=None, after=None, sources=(), limit=RECALL_PAGE, session=OWN_SESSION):
     """Write the complete command. A text of `-` names the standard input, and None gives each task."""
     session = store.session if session is OWN_SESSION else session
-    session = ["--session", session] if session else []
     named = () if tuple(sources) == ("tasks",) else ("all",) if tuple(sources) == RECALL_SOURCES else sources
     options = [part for name, value in (*(("--source", name) for name in named), ("--operation", operation),
                                         ("--task", task), ("--limit", None if limit == RECALL_PAGE else str(limit)),
@@ -10848,7 +10954,7 @@ def recall_command(store, text, *, operation=None, task=None, after=None, source
                if value for part in (name, value)]
     # A space keeps a text such as "-5.2-3" an argument and not an option.
     text = " " + text if text and text.startswith("-") and text != "-" else text
-    return shlex.join(["eng_sk", *session, "recall", *([] if text is None else [text]), *options])
+    return shlex.join(["eng_sk", *session_option(session), "recall", *([] if text is None else [text]), *options])
 
 
 def related_recall(store, state, text, *, operation=None, task=None):
@@ -10857,6 +10963,7 @@ def related_recall(store, state, text, *, operation=None, task=None):
     `task` names a verified current task. Only a record with the scope and the pins of that task can be ELIGIBLE.
     Without a text, each task of the project, user and session matches.
     """
+    state = readable_journal(store, state)
     objects = EveryObject() if text is None else RelatedObjects(*request_names(text))
     job = state["jobs"][task] if task else {}
     scope = job_recall_scope(job) if task else recall_scope({}, purpose=operation)
@@ -10920,7 +11027,7 @@ def related_recall(store, state, text, *, operation=None, task=None):
 
 
 def task_status_command(store, ident):
-    return shlex.join(["eng_sk", *(["--session", store.session] if store.session else []), "status", ident])
+    return shlex.join(["eng_sk", *session_option(store.session), "status", ident])
 
 
 def item_scope(row):
@@ -10998,6 +11105,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
 
     The function reads the journal snapshot and the rows of the searched sources. It fills no gap.
     """
+    state = readable_journal(store, state)
     (goals, limits), asked, jobs = related["parts"], related["asked"], state["jobs"]
     recorded, occurrences = [], {}
     for job in jobs.values():
@@ -11076,6 +11184,10 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
             failures.append(item)
             continue
         conditions = job.get("request", {}).get("conditions") or {}
+        if not isinstance(conditions, dict):
+            gaps.append(dict(field="conditions", task=ident, search=task_status_command(store, ident),
+                             reason=f"the conditions of task {ident} are no object"))
+            conditions = {}
         conditions = {key: value for key, value in conditions.items() if key not in (*RECALL_KEYS, *RECALL_CONTEXT_KEYS)}
         item["conditions"] = {key: value for key, value in conditions.items()
                               if value is None or type(value) in (str, int, float, bool)
