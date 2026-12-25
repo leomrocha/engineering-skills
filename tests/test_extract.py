@@ -955,6 +955,35 @@ class ExtractTest(unittest.TestCase):
         self.assertIn("no publisher in the file or in the source list, 4 sources", text)
         self.assertIn("m (the file states: author B. Writer)", text)
 
+    def test_entry_registered_during_the_copy_of_an_extraction_stays_in_the_source_list(self):
+        listing, document = self.tmp / "sources.jsonl", self.tmp / "a.json"
+        document.write_text("{}", encoding="utf-8")
+        acquire.write_source_list(listing, [dict(id="a", path="a.pdf")])
+        copy = extract.shutil.copyfile
+
+        def copy_and_register(source, target):
+            acquire.upsert_entries(listing, [dict(id="b", path="b.pdf")])
+            return copy(source, target)
+
+        with mock.patch.object(extract.shutil, "copyfile", copy_and_register):
+            extract.record_extractions(listing, {"a": document}, self.tmp / "x")
+        self.assertEqual([(entry["id"], entry.get("extraction")) for entry in acquire.read_source_list(listing)],
+                         [("a", "x/a.json"), ("b", None)])
+
+    def test_parallel_runs_keep_the_extraction_of_each_source(self):
+        from concurrent.futures import ThreadPoolExecutor
+        listing, document = self.tmp / "sources.jsonl", self.tmp / "d.json"
+        document.write_text("{}", encoding="utf-8")
+        ids = [f"s{number}" for number in range(24)]
+        acquire.write_source_list(listing, [dict(id=source_id, path=f"{source_id}.pdf") for source_id in ids])
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(lambda source_id: extract.record_extractions(listing, {source_id: document}, self.tmp / "x"),
+                          ids))
+        self.assertEqual({entry["id"]: entry.get("extraction") for entry in acquire.read_source_list(listing)},
+                         {source_id: f"x/{source_id}.json" for source_id in ids})
+        with self.assertRaisesRegex(ValueError, "no entry with the id absent"):
+            extract.record_extractions(listing, {"absent": document}, self.tmp / "x")
+
     def test_open_recovery_cuts_once_check_recovery_deletes_and_a_failed_cut_gives_no_window_file(self):
         out = self.tmp / "out"
         pdf = self.tmp / "p.pdf"

@@ -2086,15 +2086,34 @@ def has_extractions_key(folder):
     return path.is_file() and json.loads(path.read_text(encoding="utf-8")).get("extractions") is not None
 
 
+@contextmanager
+def source_list_lock(source_list):
+    """Hold the exclusive lock of the folder of the source list. The lock leaves no file and ends with the process."""
+    import fcntl
+    folder = os.open(Path(source_list).absolute().parent, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
+
+
+def _listed_entries(source_list, ids):
+    """The entries of the source list. ValueError for an id of ids that the list does not hold."""
+    entries = acquire.read_source_list(source_list)
+    missing = sorted(set(ids) - {entry["id"] for entry in entries})
+    if missing:
+        raise ValueError(f"{source_list}: no entry with the id {', '.join(missing)}")
+    return entries
+
+
 def record_extractions(source_list, documents, extractions):
     """Copy each DoclingDocument file of documents ({source id: file}) to EXTRACTIONS/<id>.json and write the location
     of the copy into the key extraction of the entry of the source list: the path relative to the folder of the
-    source list. The other entries and keys stay. Returns {source id: location}. ValueError for an id that the
+    source list. The other entries and keys stay: the function reads the list again after the copies, and holds
+    source_list_lock from that read to the write. Returns {source id: location}. ValueError for an id that the
     source list does not hold."""
-    entries = acquire.read_source_list(source_list)
-    missing = sorted(set(documents) - {entry["id"] for entry in entries})
-    if missing:
-        raise ValueError(f"{source_list}: no entry with the id {', '.join(missing)}")
+    _listed_entries(source_list, documents)
     folder = Path(extractions).absolute()
     folder.mkdir(parents=True, exist_ok=True)
     list_dir = Path(source_list).absolute().parent
@@ -2111,11 +2130,13 @@ def record_extractions(source_list, documents, extractions):
         except OSError as error:
             raise OSError(f"copy output failed for {source_id} at {target}: {error}") from error
         locations[source_id] = os.path.relpath(target, list_dir)
-    for entry in entries:
-        if entry["id"] in locations:
-            entry["extraction"] = locations[entry["id"]]
     try:
-        acquire.write_source_list(source_list, entries)
+        with source_list_lock(source_list):
+            entries = _listed_entries(source_list, documents)
+            for entry in entries:
+                if entry["id"] in locations:
+                    entry["extraction"] = locations[entry["id"]]
+            acquire.write_source_list(source_list, entries)
     except OSError as error:
         raise OSError(f"registration failed for {list(documents)} at {source_list}: {error}") from error
     return locations
