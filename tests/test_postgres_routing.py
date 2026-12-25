@@ -85,6 +85,12 @@ class Parity(ServerCase):
                 self.assertEqual(server['copy']['name'], 'postgresql')
         self.assertEqual([row['statement_id'] for row in self.call('statements', kb=SE)['result']], ['st-B', 'st-a-1', 'st-a1', 'st-b', 'st-pool', 'st-retry'])
 
+    def test_a_list_of_facts_names_the_time_limit_that_the_server_does_not_use(self):
+        self.route()
+        reply = self.call('facts', kb=SE, limit=2, time_limit=5)
+        self.assertEqual((len(reply['result']), reply['filters_not_applied']), (2, ['time_limit']))
+        self.assertNotIn('filters_not_applied', self.call('facts', kb=SE, limit=2))
+
     def test_an_absent_record_has_the_same_refusal(self):
         calls = [('statement_source', dict(kb=SE, id='x')), ('passage_source', dict(kb=SE, id='x')), ('fact_record', dict(kb=SE, id='x')),
                  ('statements', dict(kb=SE, offset=-1))]
@@ -375,7 +381,7 @@ class Outage(ServerCase):
         """The project reads through a line that forwards nothing after a statement with the mark."""
         relay = fixture.SilentRelay((self.server.host, self.server.port), mark)
         self.addCleanup(relay.close)
-        self.team(port=relay.port, connect_seconds=2, statement_seconds=1)
+        self.team(port=relay.port, connect_seconds=2, statement_seconds=1, test_first_seconds=0)
         self.route(**entry)
         return relay
 

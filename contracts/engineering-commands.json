@@ -900,7 +900,9 @@
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"},
         {"when": "the request belongs to another session", "reason": "different session"},
-        {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"}
+        {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"},
+        {"when": "the output file has another state than previous_digest names", "reason": "stale output approval, with the file, its state and the previous_digest of a new request"},
+        {"when": "the sandbox denies an effect of the procedure", "reason": "the reply holds the status FAILED, and denied names the resource, the rule and the action"}
       ],
       "reads": ["journal", "policy", "procedure registry", "capability registry", "project files", "knowledge bases"],
       "interfaces": {
@@ -1258,22 +1260,23 @@
     },
     {
       "name": "resources.storage",
-      "summary": "show, check or change the storage choice of the project",
+      "summary": "show, check or change the storage choice of the project, or accept the present server of a route",
       "effect": "write",
-      "authorization": "The local user who owns the project state. Only set and unset with save write, and they write one file of the project settings.",
+      "authorization": "The local user who owns the project state. Only set, unset and accept with save write. set and unset write one file of the project settings, and accept writes the local record of the known server.",
       "inputs": [
-        {"name": "action", "type": "text", "required": true, "argument": true, "choices": ["show", "check", "set", "unset"]},
+        {"name": "action", "type": "text", "required": true, "argument": true, "choices": ["show", "check", "set", "unset", "accept"]},
         {"name": "kb", "type": "text", "required": false, "option": "--kb"},
         {"name": "route", "type": "text", "required": false, "option": "--route", "choices": ["sqlite", "postgresql", "postgresql-or-offline-copy"]},
         {"name": "profile", "type": "text", "required": false, "option": "--profile"},
         {"name": "collection", "type": "text", "required": false, "option": "--collection"},
         {"name": "offline_copy", "type": "text", "required": false, "option": "--offline-copy"},
+        {"name": "permitted_age_hours", "type": "any", "required": false, "option": "--permitted-age-hours", "note": "a number of hours: a reply names an offline copy above this age as older. The default is 168"},
         {"name": "save", "type": "flag", "required": false, "option": "--save"},
         {"name": "config", "type": "text", "required": false, "option": "--config"},
         {"name": "data_root", "type": "text", "required": false, "option": "--data-root"}
       ],
       "refusals": [
-        {"when": "set or unset names no knowledge base", "reason": "ACTION requires --kb"},
+        {"when": "set, unset or accept names no knowledge base", "reason": "ACTION requires --kb"},
         {"when": "set names no route", "reason": "set requires --route"}
       ],
       "reads": ["project files", "knowledge bases"],

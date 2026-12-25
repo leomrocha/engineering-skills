@@ -19,11 +19,11 @@ import subprocess
 from urllib.parse import unquote
 
 from .state import (
-    FUNCTION_WORDS, NAMED, PASSAGE_WORD, RelatedObjects, _identifiers, _one_edit, _same_number, _script, _word_forms, digest,
-    object_terms, private, require, save,
+    FUNCTION_WORDS, GENERIC_WORDS, NAMED, PASSAGE_WORD, RelatedObjects, _identifiers, _one_edit, _same_number, _script, _word_forms,
+    digest, object_terms, private, require, save,
 )
 
-VERSION = 2  # Raise it when the stored words or passages change.
+VERSION = 4  # Raise it when the stored words or passages change.
 SUFFIXES = {"documents": ".md", "helpers": ".py"}
 EXCERPT = 600
 QUESTION_WORDS = frozenset("between could many may might much must out shall who whom whose".split())
@@ -33,6 +33,8 @@ check compare continue correct examine execute fix inspect open plan prepare pro
 search update use verify work
 """.split())
 STOP_WORDS = (FUNCTION_WORDS | QUESTION_WORDS) - ACTIONS
+# A request names the kind of its answer with these words: "the function that ...", "which document ...".
+KIND_WORDS = GENERIC_WORDS | frozenset("class document documents function functions helper helpers method methods script scripts".split())
 TEST_WORDS = frozenset("test tests testing testdata fixture fixtures benchmark benchmarks".split())
 PROGRAMS = frozenset(".c .cc .cpp .cs .go .java .jl .js .jsx .kt .lua .m .php .pl .py .r .rb .rs .scala .sh .swift .ts .tsx".split())
 LINK = re.compile(r"\]\(\s*<?([^)\s>#?]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>#?]+)", re.M)
@@ -51,6 +53,8 @@ def split_word(token):
             found = [term.text for term in object_terms(token)]
         elif token.isdecimal():
             found = [token.lstrip("0") or "0"]
+        elif token[0].isdecimal():
+            found = [token]
         else:
             parts = CAPITAL.split(token)
             found = [part.lower() for part in ([token, *parts] if len(parts) > 1 else parts)]
@@ -340,7 +344,7 @@ class Passages:
 
     def agreeing(self, word):
         """Return the words of the files that agree with one word of the request, and True when they agree by spelling only."""
-        if word.isdecimal():
+        if word[0].isdecimal():
             return {word} & self.vocabulary, False
         if _script(word[0]) != "word":
             return {other for other in self.vocabulary if not other.isascii() and (
@@ -351,6 +355,17 @@ class Passages:
             return found, False
         found = {other for other in self.vocabulary if not other.isdecimal() and _one_edit(word, other)}
         return found, bool(found)
+
+    def near(self, word):
+        """Return the words of the files with the beginning of a word: 4 equal letters or more, and half of the longer word."""
+        def equal(other):
+            return next((at for at, (left, right) in enumerate(zip(word, other)) if left != right), min(len(word), len(other)))
+
+        if word[0].isdecimal():
+            return []
+        found = [(equal(other), other) for other in self.vocabulary if other[:4] == word[:4] and other != word]
+        return [other for same, other in sorted(found, key=lambda row: (-row[0], len(row[1]), row[1]))
+                if same >= max(4, len(word) / 2, len(other) / 2)]
 
     def request_words(self, clauses):
         """Return the words of a request that carry its content, in their order."""
@@ -367,10 +382,12 @@ FEW_WORDS = "it holds few words of the request"
 class Hit:
     """One passage that agrees with a request."""
 
-    def __init__(self, index, name, first, last, match, *, score=0.0, named=False, text=None, row=None, weights=None, few=False):
+    def __init__(self, index, name, first, last, match, *, score=0.0, named=False, text=None, row=None, weights=None, few=False,
+                 held):
         self.index, self.name, self.first, self.last, self.match, self.score = index, name, first, last, match, score
         self.named, self.text, self.row, self.weights = named, text, row, weights or {}
         self.pin, self.exclusion, self.few = index.files[name]["sha256"], None, few
+        self.words = held[2].keys() | set(held[3])  # The words of the passage and of its context.
 
     def order(self):
         # "stable 2" is similar to "table 2": a line that agrees by spelling only stands after the exact names.
@@ -396,7 +413,12 @@ def other_number(request, text):
 
 
 def search(index, ask):
-    """Return the hits of one request in their order, and the words of the request that no passage holds.
+    """Return the hits of one request in their order, and what the files hold of its words.
+
+    The second value gives `absent`, the words that no passage holds, `near`, the words of the files with the same beginning as
+    each absent word, and `main`. The main words are the rarest subject words of the request that give two thirds of the weight
+    of all its subject words, and at least two. A similar spelling holds no word. `together` counts the hits that hold all of
+    them, and `fewer` counts each other hit. A request with one subject word gives no main words.
 
     A line or a function that names an identifier of the request comes first, by the comparison of the recorded objects.
     Then come the passages by their words. First stands a passage that holds two words of the request with one third of the
@@ -423,7 +445,7 @@ def search(index, ask):
             """True when a passage holds the word and the number, or two numbers that can give a range or a list."""
             if not codes & row[2].keys():
                 return False
-            given = {word for word in row[2] if word.isdecimal()}
+            given = {word for word in row[2] if word[0].isdecimal()}
             return bool(given & numbers) or len(given) > 1 or wide and bool(given)
 
         for name in list(index.files):
@@ -431,7 +453,7 @@ def search(index, ask):
             if index.source == "helpers":
                 for row in rows:
                     if match := compare([row[4], row[5]]):
-                        hits.append(Hit(index, name, row[0], row[1], match, named=True, row=row))
+                        hits.append(Hit(index, name, row[0], row[1], match, named=True, row=row, held=row))
                         taken.add((name, row[0]))
             elif rows:
                 lines = index.read(name)
@@ -439,7 +461,7 @@ def search(index, ask):
                     if possible(row):
                         for number in range(row[0], min(row[1], len(lines)) + 1):
                             if match := compare([lines[number - 1]]):
-                                hits.append(Hit(index, name, number, number, match, named=True, text=lines[number - 1]))
+                                hits.append(Hit(index, name, number, number, match, named=True, text=lines[number - 1], held=row))
                                 taken.add((name, row[0]))
     words = index.request_words(ask.clauses)
     agreed = {word: index.agreeing(word) for word in words}
@@ -467,6 +489,9 @@ def search(index, ask):
                 counts.update(held.keys() | above)
                 found.append((name, row, held, above))
     weights = {word: math.log(1 + (passages - counts[word] + 0.5) / (counts[word] + 0.5)) for word in words}
+    # A single digit tells nothing about a subject, unless it belongs to a name such as "bay 4".
+    codes = {part for row in request.identifiers for number in row.source for part in text_words(number)}
+    weights.update((word, 0) for word in words if len(word) == 1 and word.isdecimal() and word not in codes)
     total = sum(weights.values()) or 1
     present = sum(weights[word] for word in words if counts[word])
     # A number or an action alone names no subject.
@@ -491,7 +516,8 @@ def search(index, ask):
             matches = [(label, match) for label in row[5] if (match := ask(label))]
             if matches:
                 best = min((match for _, match in matches), key=lambda match: match["rank"])
-                hits.append(Hit(index, name, 1, 1, best, score=score, named=best["rank"] <= 2, row=[*row[:5], [label for label, _ in matches]]))
+                hits.append(Hit(index, name, 1, 1, best, score=score, named=best["rank"] <= 2, row=[*row[:5], [label for label, _ in matches]],
+                                held=row))
             continue
         if not subjects & held.keys():
             continue
@@ -503,14 +529,33 @@ def search(index, ask):
         if few:
             reason += "; " + FEW_WORDS
         hit = Hit(index, name, row[0], row[1], dict(rank=3, reason=reason, terms=terms), score=score, row=row, few=few,
-                  weights={other: weights[word] for other, names in wanted.items() for word in names})
+                  weights={other: weights[word] for other, names in wanted.items() for word in names}, held=row)
         if request.identifiers and other_number(request, row[5] if len(row) > 4 else hit.passage()):
             continue
         hits.append(hit)
     hits.sort(key=Hit.order)
     # A range such as "bays 1 to 5" names bay 3 and does not hold the word 3. The reason of its hit gives this number.
     named = {word for hit in hits if hit.named for word in text_words(hit.match["reason"])}
-    return hits, [word for word in words if (not agreed[word][0] or agreed[word][1]) and word not in named]
+    absent = [word for word in words if (not agreed[word][0] or agreed[word][1]) and word not in named]
+    return hits, dict(absent=absent, near={word: index.near(word) for word in absent}, main=main_words(hits, agreed, weights, passages))
+
+
+def main_words(hits, agreed, weights, passages):
+    """Return the main words of a request with the number of hits that hold them together, or None for one subject word."""
+    # The weight of a word that agrees by spelling only is the weight of an absent word.
+    rare = {word: math.log(2 * passages + 2) if agreed[word][1] else weights[word]
+            for word in agreed if not word.isdecimal() and word not in ACTIONS}
+    subjects = {word: weight for word, weight in rare.items() if not _word_forms(word) & (KIND_WORDS | ACTIONS)}
+    subjects = subjects or rare
+    if len(subjects) < 2:
+        return None
+    main = []
+    for word in sorted(subjects, key=lambda word: -subjects[word]):
+        main.append(word)
+        if len(main) > 1 and sum(subjects[word] for word in main) * 3 >= sum(subjects.values()) * 2:
+            break
+    together = sum(all(not agreed[word][1] and agreed[word][0] & hit.words for word in main) for hit in hits)
+    return dict(words=main, together=together, fewer=len(hits) - together)
 
 
 def names_in(hit, name):

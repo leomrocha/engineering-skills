@@ -513,6 +513,50 @@ class Evidence(Project):
                 "INSERT OR IGNORE INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('S1','supersedes','N1','store')"))
             self.assertEqual(self.send(kind, kind)["result"], first["result"])
 
+    STATES = dict(
+        superseded_by=(["N1"], "INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('N1','supersedes','{0}','x')"),
+        replaced_by_editions=(["E2"], "INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('E2','D','2','x','urn:y');"
+                              "INSERT INTO edition_successor(previous_edition_id,next_edition_id) VALUES('E','E2')"),
+        edition_applicable_until=("2020-01-01", "INSERT INTO edition_timing(edition_id,applicable_until) VALUES('E','2020-01-01')"))
+
+    def test_a_new_result_names_the_later_source_of_a_used_record(self):
+        for kind in KINDS:
+            linked = kind in ("retrieval", "resource")
+            for name, (value, script) in self.STATES.items():
+                with self.subTest(kind=kind, state=name):
+                    self.shop.unlink(missing_ok=True)
+                    self.change(fill)
+                    self.change(lambda db: statement(db, "N1", "Count the doors.", "store"))
+                    self.change(lambda db: db.executescript(script.format("S0" if linked else "S1")))
+                    self.activate(self.evidence_contract(kind))
+                    job = self.send(kind, "one")
+                    self.assertEqual((job["status"], job["result"]["flow"]), ("VERIFIED", 6))
+                    row = dict(kind="resource" if linked else "statement", id="P1" if linked else "S1", kb=ALIAS, **{name: value})
+                    self.assertIn(row, job["source_state"])
+                    self.assertEqual(self.command("status", "one")["source_state"], job["source_state"])
+                    again = self.send(kind, "two", purpose="order")
+                    self.assertEqual((again["calculation_record"]["invocation_count"], again["source_state"]), (0, job["source_state"]))
+                    self.change_state(lambda state: state["jobs"].clear())
+
+    def test_a_result_with_a_current_source_has_no_source_state(self):
+        self.change(lambda db: (statement(db, "N1", "Count the doors.", "store"), statement(db, "N2", "Count the windows.", "store"),
+                                db.execute("INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) "
+                                           "VALUES('N2','supersedes','N1','store')"),
+                                db.execute("INSERT INTO edition_timing(edition_id,applicable_from,applicable_until) VALUES('E','2020-01-01','9999-01-01')")))
+        for kind in KINDS:
+            self.activate(self.evidence_contract(kind))
+            job = self.send(kind, kind)
+            self.assertEqual((job["status"], "source_state" in job), ("VERIFIED", False), kind)
+        self.ready()
+        self.assertNotIn("source_state", self.run_job("plain"))
+
+    def test_the_end_date_of_an_edition_counts_from_the_next_day(self):
+        today = operations.time.strftime("%Y-%m-%d")
+        for value, named in ((today, False), (today[:4], False), ("9999", False), ("1999", True), ("1999-12", True)):
+            result = dict(search=dict(matches=[dict(kind="statement", id="S1", kb="a", record_sha256="x",
+                                                    record_state=dict(edition_applicable_until=value))]))
+            self.assertEqual(bool(operations.source_state(dict(require_search=True), result)), named, value)
+
     def test_a_second_record_of_the_first_lookup_stays_a_provision(self):
         self.change(lambda db: statement(db, "S2", "Fill the pump before the start."))
         self.activate(self.evidence_contract("provision"))

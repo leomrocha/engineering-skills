@@ -13,7 +13,9 @@ import sqlite3
 import threading
 import time
 import unicodedata
+import weakref
 from fnmatch import fnmatchcase
+from functools import partial
 
 from catalog_ranking import UNSPACED_SCRIPT, asked, quantities
 from file_cache import file_value
@@ -565,32 +567,85 @@ def _letters(word: str) -> int:
     return mask
 
 
-def _vocabulary(index: sqlite3.Connection) -> list:
-    return [(term, len(term), _letters(term)) for term, in index.execute('SELECT term FROM search_term ORDER BY term')]
+def near_terms(index: sqlite3.Connection, word: str, maximum: int, stopped=None):
+    """Give (term, distance) for each term of a word index within maximum edits of a word, in the order of the terms.
+
+    An edit inserts, removes or replaces a letter, or exchanges two adjacent letters. The terms are sorted. When a beginning
+    is too far from the word, the walk continues after the last term with this beginning, so it reads a small part of a large
+    vocabulary. The walk ends early when stopped() is true: the caller looks at stopped() again."""
+    size, far = len(word), maximum + 1
+
+    def following(before, row, last):
+        """The letters that can follow a beginning, or None for each letter."""
+        if min(row) < maximum:
+            return None
+        letters = {word[at] for at in range(size) if row[at] <= maximum}
+        return letters | {word[at - 1] for at in range(1, size) if word[at] == last and before[at - 1] < maximum}
+
+    # The first len(path) letters of the last term, and for each of its beginnings a row of distances and the next letters.
+    path, rows = '', [[far] * (size + 1), [min(at, far) for at in range(size + 1)]]
+    nexts, bound, count = [following(*rows, '')], '', 0
+    while bound is not None:
+        count += 1
+        if stopped is not None and count % 256 == 0 and stopped():
+            return
+        found = index.execute('SELECT term FROM search_term WHERE term>=? ORDER BY term LIMIT 1', (bound,)).fetchone()
+        if found is None:
+            return
+        term, depth = found[0], 0
+        while depth < len(path) and term[depth:depth + 1] == path[depth]:
+            depth += 1
+        del rows[depth + 2:], nexts[depth + 1:]
+        while depth < len(term) and nexts[depth] != set():
+            letter, last, before, row = term[depth], term[depth - 1:depth], rows[depth], rows[depth + 1]
+            depth += 1
+            new = [min(depth, far)] + [far] * size
+            for at in range(max(1, depth - maximum), min(size, depth + maximum) + 1):
+                value = min(row[at] + 1, new[at - 1] + 1, row[at - 1] + (letter != word[at - 1]))
+                if at > 1 and letter == word[at - 2] and last == word[at - 1]:
+                    value = min(value, before[at - 2] + 1)
+                new[at] = min(value, far)
+            rows.append(new)
+            nexts.append(following(row, new, letter))
+        path = term[:depth]
+        if depth == len(term) and rows[-1][size] <= maximum:
+            yield term, rows[-1][size]
+        # The next beginning after this term that can still be near the word.
+        after, bound = '', None
+        while bound is None:
+            letters = nexts[-1]
+            if letters is None:
+                code = ord(after) + 1 if after else 0
+                code = 0xE000 if code == 0xD800 else code       # no text holds the codes between these two
+                bound = path + chr(code) if code <= 0x10FFFF else None
+            else:
+                letter = min((letter for letter in letters if letter > after), default=None)
+                bound = None if letter is None else path + letter
+            if bound is None:
+                if not path:
+                    return
+                after, path = path[-1], path[:-1]
+                rows.pop()
+                nexts.pop()
 
 
-def _typo_query(vocabularies, term: str, cancel_event=None) -> str:
-    """Map each query word to its nearest spellings in the whole vocabularies of the indexes."""
+def _typo_query(readers, term: str, stopped) -> str | None:
+    """Map each query word to its nearest spellings in the whole vocabularies of the indexes. None: stopped() ended the walk."""
     alternatives = []
     for word in dict.fromkeys(re.findall(r"[^\W_]+", _normalize(term), re.UNICODE)):
-        if len(word) < 4:
-            alternatives.append([word])
-            continue
-        maximum = 1 if len(word) <= 5 else 2
-        letters, near = _letters(word), {}
-        for vocabulary in vocabularies:
-            if cancel_event is not None and cancel_event.is_set():
-                return ''
-            for candidate, length, mask in vocabulary:
-                # One edit changes the length by one at most, and the set of letters by two at most.
-                if abs(length - len(word)) <= maximum and (mask ^ letters).bit_count() <= 2 * maximum:
-                    distance = _edit_distance_one_transposition(word, candidate)
-                    if distance <= maximum:
-                        near[candidate] = distance
+        near = {word} if len(word) < 4 else set()
+        for distance in range(2 if len(word) <= 5 else 3):
+            if near:
+                break
+            for reader in readers:
+                with reader() as index:
+                    if index is not None:
+                        near.update(candidate for candidate, _ in near_terms(index, word, distance, stopped))
+                if stopped():
+                    return None
         if not near:
             return ''
-        minimum = min(near.values())
-        alternatives.append(sorted(candidate for candidate, distance in near.items() if distance == minimum))
+        alternatives.append(sorted(near))
     return ' AND '.join('(' + ' OR '.join('"' + word.replace('"', '""') + '"' for word in words) + ')'
                         for words in alternatives)
 
@@ -676,6 +731,8 @@ class Changes:
 
     def __init__(self, memory, gone, count, exact):
         self.memory, self.gone, self.count, self.exact, self.lock = memory, gone, count, exact, threading.Lock()
+        # An active reader keeps this object alive even if the cache replaces its entry.
+        weakref.finalize(self, memory.close)
 
     @contextmanager
     def reader(self, stopped=None):
@@ -749,13 +806,17 @@ def _read_changes(source, index, token):
     if count > CHANGED_RECORDS:
         return None
     memory = sqlite3.connect(':memory:', check_same_thread=False)
-    _schema(memory)
-    # The trigrams cost most of the build time. A query for a part of a word scans these few records instead.
-    _index_rows(memory, _documents(source, only), trigrams=False)
-    memory.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
-    memory.commit()
-    gone = (indexed - current) | {key for key in indexed if key[1] in only[key[0]]}
-    return Changes(memory, frozenset(gone), count, rows)
+    try:
+        _schema(memory)
+        # The trigrams cost most of the build time. A query for a part of a word scans these few records instead.
+        _index_rows(memory, _documents(source, only), trigrams=False)
+        memory.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
+        memory.commit()
+        gone = (indexed - current) | {key for key in indexed if key[1] in only[key[0]]}
+        return Changes(memory, frozenset(gone), count, rows)
+    except BaseException:
+        memory.close()
+        raise
 
 
 def _open_layers(source):
@@ -944,12 +1005,8 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
             long=[word for word in parts if len(word)>=3]
             channel,query=('trigram' if long else 'scan' if parts else 'none'),' AND '.join(f'"{word}"' for word in long or parts)
         if mode=='typo':
-            vocabularies=[]
-            for number in layers:
-                with reader(number) as layer:
-                    if layer is None: return failed()
-                    vocabularies.append(file_value(layer,'search_vocabulary',_vocabulary))
-            channel='fts';query=_typo_query(vocabularies,term,cancel_event)
+            channel='fts';query=_typo_query([partial(reader,number) for number in layers],term,stopped)
+            if query is None: return failed()
         if stopped(): return failed()
         filters,params=_conditions(args,kinds,language,subject)
         annotation_filters=args.get('annotation_filters') or {}

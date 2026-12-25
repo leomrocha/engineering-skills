@@ -513,6 +513,8 @@ NUMBER = re.compile(r"(?:(?<![^\s(=,;:])-)?\d+(?:[.,:/\-]\d+)*")
 DATE = re.compile(r"\d{4}([-/])\d{1,2}\1\d{1,2}|\d{1,2}([-/])\d{1,2}\2\d{4}")
 # A sign after a number that makes it a designation: 3\u53f7 is "number 3".
 COUNTERS = frozenset("\u53f7\u865f\u756a\ud638\ubc88")
+# An IPv4 address is one word: its four numbers name nothing alone. A letter can touch it: `v1.2.3.4`, `10.0.0.7\u4e0a`.
+ADDRESS = r"(?<![\d.])(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])(?!\d|\.\d)"
 ObjectTerm = namedtuple("ObjectTerm", "text gap script number")
 # `basis` tells how a number belongs to the word when it does not follow the word directly.
 Identifier = namedtuple("Identifier", "word number suffix code basis span source")
@@ -610,6 +612,10 @@ def _readings(number):
 def _same_number(left, right):
     """True when two identifiers can mean one number. The caller names a difference in the spelling."""
     if left.number == right.number:
+        return True
+    # An address with a port or a prefix length names the address too: 10.0.0.7:8080 and 10.0.0.7/24. Two ports differ.
+    if any(re.fullmatch(ADDRESS, one.number) and other.number.startswith((one.number + ":", one.number + "/"))
+           for one, other in ((left, right), (right, left))):
         return True
     (values, spans), (others, ranges) = (
         (frozenset(), (row.span,)) if row.span else _readings(row.number) for row in (left, right))
@@ -868,7 +874,7 @@ def object_match(recorded, request):
 
 # A letter, or a sign outside ASCII that is no space: the vowel signs of Hindi and the points of Hebrew are no `\w`.
 # A part can hold more than one word. `object_terms` separates them.
-PASSAGE_WORD = re.compile(r"(?:[^\W\d_]|[^\x00-\x7f\w\s])+|\d+")
+PASSAGE_WORD = re.compile(ADDRESS + r"|(?:[^\W\d_]|[^\x00-\x7f\w\s])+|\d+")
 
 
 class PassageMatch:
@@ -898,6 +904,8 @@ class PassageMatch:
                 continue
             if word.isdecimal():
                 self.known[word] = "".join(str(unicodedata.decimal(char)) for char in word).lstrip("0") in self.numbers
+            elif word[0].isdecimal():
+                self.known[word] = any(part.lstrip("0") in self.numbers for part in word.split("."))
             else:
                 self.known[word] = any(
                     self.request.agree(term)[0] & self.words or any(term.text in run or run in term.text for run in self.runs)

@@ -430,7 +430,7 @@ class RelatedRules(unittest.TestCase):
                 shown = len(part['rules'])
                 self.assertEqual((part['page']['total'], part['page']['next_offset']), (len(whole), shown))
                 self.assertTrue(0 < shown < 10 if size else shown == 10)
-                self.assertEqual(set(part['rules'][0]), set(full['rules'][0]))
+                self.assertNotIn('reason', part['rules'][0])
                 self.assertIn(f'related_offset {shown}', part['text'])
                 self.assertIn('related_limit 0', part['text'])
                 read, calls = list(part['rules']), 0
@@ -444,6 +444,47 @@ class RelatedRules(unittest.TestCase):
                 self.assertEqual(calls > 1, bool(size))
         self.assertEqual(len(self.call('search_kbs', 'T-9', detail='references', page_size=100, related_limit=25)['related_rules']['rules']), 25)
         self.assertEqual(len(self.call('statements', 'T-9')['related_rules']['rules']), 50)
+
+    def test_the_rules_stand_short_beside_compact_references(self):
+        long = 'Write the state into the log of the plant. ' * 9
+        self.write("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id,valid_from,valid_until) VALUES('long',1,'case',"
+                   f"'An outlet valve jams.','{long}(obligation word of the source: shall)','p-pause','2025-01-01','2027-01-01')")
+        ask = dict(detail='references', page_size=100)
+        reply = self.call('search_kbs', 'T-9', **ask)
+        part = reply['related_rules']
+        rules = {row['id']: row for row in part['rules']}
+        whole = self.call('search_kbs', 'T-9', **ask, related_limit=0)['related_rules']
+        full = {row['id']: row for row in whole['rules']}
+        self.assertEqual(set(rules), set(full))
+        text = f'An outlet valve jams. {long}(obligation word of the source: shall)'
+        self.assertEqual({name: rules['long'][name] for name in ('kb', 'kind', 'relation', 'text_total', 'obligation', 'valid_from', 'valid_until')},
+                         dict(kb='store', kind='rule', relation='shared words', text_total=len(text), obligation='shall', valid_from='2025-01-01',
+                              valid_until='2027-01-01'))
+        self.assertTrue(text.startswith(rules['long']['text'].removesuffix(' …') + ' '))
+        self.assertEqual((rules['leak']['text'], rules['leak']['exceptions_total']), ('An outlet valve leaks. Close the inlet.', 1))
+        self.assertEqual(rules['valve']['text'], full['valve']['text'])
+        self.assertFalse({'reason', 'condition', 'source'} & set(rules['long']))
+        self.assertEqual((full['long']['action'], 'complete_call' in whole), (text.removeprefix('An outlet valve jams. '), False))
+        self.assertIn('dated', whole)
+        following = part['complete_call']
+        again = self.call(following['tool'], **{name: value for name, value in following['arguments'].items() if name != 'sources'})['related_rules']
+        self.assertEqual(again['rules'], [full[row['id']] for row in part['rules']])
+        self.assertIn('complete_call gives their complete rows', part['text'])
+        self.assertNotIn('complete_call', self.call('search_kbs', 'T-9', page_size=100)['related_rules'])
+
+    def test_the_obligation_word_of_a_short_rule(self):
+        for text, word in (('The pump shall stop.', 'shall'), ('The pump SHALL NOT start.', 'SHALL NOT'), ('Stop. (obligation word of the source: should)', 'should'),
+                           ('Stop the pump.', None), ('Marshall the pumps.', None),
+                           ('If the seal may exceed 80 degrees, the operator shall stop the pump.', 'shall'),
+                           ('From May 2020 each pump shall have a second seal.', 'shall'), ('May 2020 is the start of the test.', None),
+                           ('The report of May names the pump.', None), ('May not run dry.', 'May not'), ('The pump may run in May 2021.', 'may'),
+                           ('If the pressure is above 0.5 bar and the pump must stop, the operator may open the valve.', 'may'),
+                           ('The operator may open the valve when the pump must stop.', 'may'), ('The seal, which may be hot, should stay closed.', 'should'),
+                           ('Stop when the seal may leak.', 'may')):
+            with self.subTest(text=text):
+                self.assertEqual(rule_search.short_rule(dict(kb='x', kind='statement', id='s', text=text)).get('obligation'), word)
+        self.assertEqual(rule_search.short_rule(dict(id='s', condition='The pump must stop.', action='The operator may open the valve.'))['obligation'], 'may')
+        self.assertEqual(rule_search.short_rule(dict(id='s', text='x' * 400))['text'], 'x' * 160 + ' …')
 
     def test_stored_rules_equal_the_computed_ones_and_another_state_computes_them(self):
         self.write("INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('new','explains','coat','')")
@@ -505,7 +546,7 @@ class RelatedRules(unittest.TestCase):
     def test_a_rule_beyond_the_size_limit_is_named_with_the_limit(self):
         self.write(f"UPDATE kb_inference_rule SET action='{'Close the inlet. ' * 3000}'", 'DELETE FROM source_statement '
                    "WHERE statement_id IN ('valve','sign')")
-        reply = self.call('search_kbs', 'T-9', detail='references', page_size=100, reply_bytes=16384)
+        reply = self.call('search_kbs', 'T-9', detail='references', page_size=100, reply_bytes=16384, related_limit=1)
         self.assertTrue(reply['matches'])
         related = reply['related_rules']
         self.assertEqual((related['rules'], related['page']['total'], related['page']['has_more'], related['page']['next_offset']),

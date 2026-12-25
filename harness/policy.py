@@ -153,6 +153,55 @@ action actions activity activities anything begin beginning job jobs open openin
 starting task tasks thing things use using work working connect connecting each every any all other activite commencer debut debuter demarrer
 project projects projet projets repository checkout computer machine seance taches travail travailler chaque toute toutes autre autres vous tu
 """.split())
+# A thing that a work can use: "for the supplier portal".
+VPN_OBJECT = re.compile(
+    r"\b(?:portals?|archives?|catalog(?:ue)?s?|databases?|registr(?:y|ies)|mirrors?|librar(?:y|ies)|servers?|services?|hosts?|sites?|"
+    r"websites?|pages?|repositor(?:y|ies)|stores?|shops?|director(?:y|ies)|folders?|drives?|wikis?|trackers?|mailbox(?:es)?|lists?|"
+    r"documents?|files?|drawings?|plans?|records?|datasets?|mail|portails?|catalogues?|bases?|registres?|miroirs?|bibliothèques?|"
+    r"serveurs?|dépôts?|boutiques?|dossiers?|fichiers?|dessins?|listes?|courriers?)\b")
+# Words that need another word to name a separate work: "any connection", "each step", "all agents". Accents are folded.
+VPN_WIDE_WORD = re.compile(
+    r"(?:access|call|run|command|connect|contact|quer(?:y|ies)|send|visit|fetch|transfer|execut|invocation|operat|process|"
+    r"communicat|exchange|interact|exploit|lookup|read|writ|lire|ecri|acces|appel|envo[iy]|commande|requet|transfer|echange)\w*"
+    r"|(?:https?|apis?|urls?|tcp|ip|traffic|packets?|data|remote|outside|outgoing|outbound|inbound|local|public|private|company|corporate|"
+    r"steps?|prompts?|turns?|phases?|stages?|files?|documents?|servers?|services?|hosts?|sites?|websites?|pages?|systems?|resources?|"
+    r"address(?:es)?|endpoints?|terminals?|shells?|editors?|browsers?|programs?|applications?|apps?|devices?|laptops?|environments?|"
+    r"models?|tools?|scripts?|agents?|code|outils?|keep|leave|stay|do|doing|go|going|on|own|whole|entire|full|complete|duration|rest|kinds?|sorts?|types?|"
+    r"trafic|donnees|distante?s?|sortante?s?|entrante?s?|entreprise|etapes?|fichiers?|serveurs?|adresses?|"
+    r"systemes?|ressources?|terminal|navigateur|ordinateurs?|programmes?|modeles?|depots?|duree|entiere?|garde\w*|laisse\w*)")
+VPN_PERSON = (r"(?:agents?|assistants?|bots?|contributors?|developers?|engineers?|partners?|operators?|authors?|maintainers?|reviewers?|"
+              r"colleagues?|people|persons?|clients?|customers?|compan(?:y|ies)|organi[sz]ations?|departments?|groups?|tools?|scripts?|"
+              r"contributeurs?|développeurs?|ingénieurs?|partenaires?|opérateurs?|auteurs?|collègues?|personnes?|entreprises?|"
+              r"organisations?|outils?)")
+# A person or a tool after "for" says who obeys the order: "for all agents and tools". "For the client portal" names a portal.
+VPN_WHO = re.compile(
+    rf"^(?:for|pour) (?:(?!(?:by|from|to|of|in|on|de|du|des|par)\b)\S+ ){{0,3}}?{VPN_PERSON}"
+    r"(?=$|[,;)]| (?:and|or|who|that|which|of|on|at|in|with|when|et|ou|qui|de|du|des|sur|dans|avec)\b)")
+# The condition gives an example or one part of a wider duty: "for downloads and otherwise", "for example for downloads".
+VPN_OPEN = re.compile(
+    r"^(?:for example|for instance)\b|\b(?:otherwise|elsewhere|too|as well|et cetera|etc|et ailleurs|(?:and|or) (?:\w+ ){0,2}?(?:others?|else|more)|"
+    r"(?:et|ou) (?:\w+ ){0,2}?autres?)\b")
+VPN_WIDER = re.compile(
+    r"\b(?:also|even|including|especially|particularly|notably|in particular|for example|for instance|such as|e\.g|aussi|même|notamment|"
+    r"y compris|surtout|en particulier|par exemple|comme)[ ,.:]*$"
+    r"|\b(?:at all times|all the time|everywhere|en permanence|en tout temps|partout)\b")
+# The words between the order and the condition start a reason or a remark: "mandatory because we download files for the hospital".
+VPN_REMARK = re.compile(r"\b(?:because|since|as|so|until|car|parce|puisque|comme|donc|jusqu)\b|\(\s*\w")
+# "Never disconnect the VPN before the release ends" keeps the VPN on for each work up to this event.
+VPN_KEEP_UP = re.compile(
+    r"\b(?:disconnect\w*|disabl\w*|deactivat\w*|clos(?:e|ing)|stop\w*|leav\w*|exit\w*|quit\w*|off|déconnect\w*|désactiv\w*|"
+    r"coupe\w*|étei\w*|quitte\w*)\b")
+VPN_TELL = r"(?:tell|ask|inform|notify|warn|write|send|obtain|make|get|remember|please|then|prévenez|demandez|informez|avertissez)"
+# Another order in the text of a condition: "before a release tell the owner".
+VPN_SECOND_ORDER = re.compile(
+    rf"(?<!^)(?<!\bto )(?<!\byou )(?<!\bwe )(?<!\bthey )(?<!\bbefore )(?<!\bafter )(?<!\bduring )(?<!\bfor )\b{VPN_TELL}\b"
+    r"|(?:\b(?!(?:you|we|they|to|before|after|during|for|prior|while|when|whenever|if|time|and|or|the|a|an|each|every|any)\b)[\w'-]+,? )"
+    r"(?!(?:from|to|of|in|on|at|with|by|for|and|or|into|onto|over|through|via|during|before|after|near|under|between|against|about|within|"
+    r"without|behind|is|are|as|if|that|than|when|while|avant|dans|sur|par|avec|pour|vers|chez)\b|\w*(?:s|ed|ing)\b)[a-z]+ "
+    r"(?:the|a|an|your|it|them|us)\b"
+    r"|(?<!\bvous )\b(?!chez\b|assez\b)\w+ez\b")
+
+
 # A second order that still belongs to the VPN: "connect the VPN and confirm it before the download".
 VPN_SAME_ORDER = re.compile(r"\b(?:confirm\w*|it|connection|connexion|log ?in|sign in|authenticate|authentifi\w+)\b")
 
@@ -166,19 +215,37 @@ def _condition_words(condition):
             and not VPN_WORK_START.fullmatch(term.text)}
 
 
+def _specific(part):
+    """The words of a condition that can separate one work from each other work."""
+    return {word for word in _condition_words(part) if not VPN_WIDE_WORD.fullmatch(word)}
+
+
 def _names_work(condition):
-    """True when a condition names a work. A state, a time, a place and a reason name none."""
-    line = re.split(r"\b(?:unless|except|sauf|à moins|hors)\b", condition.lower())[0]
-    if VPN.search(line) or NEGATION.search(line) or VPN_STATE.search(line) or not _condition_words(line):
+    """True when a condition names a separate work. A state, a time, a person, a reason and a wide word name none.
+
+    An unknown noun names no work: a doubt keeps the order complete, because a confirmation costs one command.
+    """
+    line = " ".join(re.split(r"\b(?:unless|except|sauf|à moins|hors)\b", condition.lower())[0].split())
+    if VPN.search(line) or NEGATION.search(line) or VPN_STATE.search(line) or VPN_OPEN.search(line) or not _condition_words(line):
         return False
-    return not VPN_WHEN.match(line) or bool(VPN_ACTION.search(line) or VPN_GENERAL.search(line))
+    if VPN_GENERAL.search(line):
+        return True
+    # "Before a download and for each contributor" holds two conditions. Each one names a work, or the order is complete.
+    for part in re.split(rf"(?:[,;]| and| or| et| ou) +(?={VPN_WORK}\b)", line):
+        main = re.split(r"\b(?:who|that|which|qui|dont)\b", part)[0]
+        if VPN_WHO.search(part) or not (VPN_ACTION.search(main) or not VPN_WHEN.match(part) and VPN_OBJECT.search(main)):
+            return False
+    # "Before any download or any command" holds each command. "The portal and its pages" stays one named thing.
+    return all(_specific(part) or not _condition_words(part) or re.match(r"\s*(?:its|their|ses|leurs)\b", part)
+               for part in re.split(r"[,;]|\b(?:and|or|et|ou)\b", line))
 
 
 def vpn_condition(sentence):
     """Return the text of the condition of a VPN order, or None for an order without one.
 
     A condition stands before or after the order: "before web access", "for the supplier portal", "when you download a file".
-    When a second order can own the condition, the VPN order has none: "keep the VPN on and ask the owner before a release".
+    When a second order can own the condition, the VPN order has none: "keep the VPN on and ask the owner before a release",
+    "the VPN is mandatory, and before a release tell the owner".
     """
     line = " ".join(sentence.replace("\u2019", "'").replace("*", " ").replace("`", " ").replace("_", " ").split())
     line = re.sub(r"^(?:[-+#>|\s]+|\d+[.)]\s+)+", "", line).rstrip(" .!;|")
@@ -196,17 +263,26 @@ def vpn_condition(sentence):
         lead = order["lead"] if order else None
         before = low[:start].rstrip(" ,;:")
         if lead and VPN_WORK_START.match(lead):
+            if VPN_SECOND_ORDER.search(lead) and not VPN_WHEN.match(lead):
+                return None
             begin = start + len(clause) - len(clause.lstrip())
             parts.append(line[begin:begin + len(lead)].strip())
         elif number and VPN_WORK_START.match(before) and not VPN.search(before) and not re.match(r"\s*(?:and|then|et|puis)\b", clause) \
-                and all(len(low[left:right].split()) < 4 for left, right in clauses[1:number]):
+                and all(len(low[left:right].split()) < 4 for left, right in clauses[1:number]) \
+                and (VPN_WHEN.match(before) or not VPN_SECOND_ORDER.search(before)):
             parts.append(line[:len(before)])
         if after := VPN_WORK_START.search(low, start + name.end()):
             between = low[start + name.end():after.start()]
             second = re.search(r"\b(?:and|then|et|puis)\b(.*)", between)
-            foreign = second and second[1].strip(" ,") not in {"", "also", "aussi"} and not (order and VPN_SAME_ORDER.search(second[1]))
-            wider = re.search(r"\b(?:also|even|including|especially|particularly|notably|in particular|aussi|même|notamment|y compris|"
-                              r"surtout|en particulier)[ ,]*$", between)
+            foreign = second and not (order and VPN_SAME_ORDER.search(second[1]))
+            foreign = foreign or VPN_REMARK.search(between)
+            if not foreign and re.search(r"[,:(]| (?:–|—|-) ", between):
+                # A separate clause can hold its own order: "mandatory, when a download fails, stop". A short list is one condition.
+                rest = re.split(r"[,:] ", low[after.start():])
+                foreign = VPN_SECOND_ORDER.search(low, after.start()) or len(rest) > 1 and (
+                    VPN_WHEN.match(after[0]) or any(len(part.split()) > 5 or re.match(r"(?:the|you|we|le|la|vous)\b", part) for part in rest[1:]))
+            foreign = foreign or re.match(r"(?:before|prior to|avant)\b", after[0]) and VPN_KEEP_UP.search(low, start, after.start())
+            wider = VPN_WIDER.search(between)
             if not foreign and (parts or not wider and not between.strip(" ").endswith(";")):
                 parts.append(line[after.start():])
         if not parts:

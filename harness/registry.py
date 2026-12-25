@@ -2,34 +2,53 @@
 
 import ast
 import base64
+from contextlib import suppress
 import copy
 import json
+import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
+import warnings
 from .policy import resolve
 from .state import digest, encode, require, text
-from .worker import STARTED, WORKER, command
+from .worker import STARTED, SYSTEM_LIBRARIES, WORKER, command
 
-# Defaults of one run. The contract fields `timeout_s` and `message_limit` give another number, and null gives no limit.
+# Defaults of one run. The contract fields `timeout_s`, `message_limit` and `output_limit` give another number, and null
+# gives no limit.
 TIMEOUT_S = 600
 MESSAGE_LIMIT = 640 * 1024
+OUTPUT_LIMIT = 640 * 1024 * 1024
 FAILURE_TEXT = 15_000
+# The guard has its own session and reads a pipe that only the launcher holds. The first line is the process group of the
+# procedure. The launcher writes a second line at the end of the run. When the launcher ends without it, the pipe closes,
+# and the guard kills the group. The guard always removes the folder of the run.
+GUARD = 'if read -r group; then read -r end || kill -s KILL -- "-$group"; fi; /bin/rm -rf -- "$1"'
+# The procedure starts after the guard knows its process group. A launcher that ends earlier starts nothing.
+GATE = 'read -r go && exec /usr/bin/env -i "$@" </dev/null'
+THREADS = ("OPENBLAS_NUM_THREADS=1", "OMP_NUM_THREADS=1")
 
 
 class ProcedureNotRun(OSError):
     """The host did not start the procedure, or a signal ended it. The failure says nothing about the procedure."""
 
 
-def kept_text(raw, limit):
-    """The end of a text of the procedure, its size, and what is left out."""
+class RunStopped(RuntimeError):
+    """A cancellation or another claim ended this run. The failure says nothing about the procedure."""
+
+
+def kept_text(raw, limit, total=None):
+    """The end of a text of the procedure, its size, and what is left out. `raw` can be the end of a text of `total` bytes."""
+    total = len(raw) if total is None else total
     shown = raw if limit is None else raw[max(len(raw) - limit, 0):]
-    row = dict(text=shown.decode(errors="replace"), bytes_total=len(raw))
-    if len(shown) < len(raw):
+    row = dict(text=shown.decode(errors="replace"), bytes_total=total)
+    if len(shown) < total:
         row.update(bytes_shown=len(shown), left_out="the start of the text. The contract field message_limit holds the number "
                                                      "of bytes, and null keeps the complete text.")
     return row
@@ -98,6 +117,154 @@ class Refusal(ValueError):
     def __init__(self, message, condition=None):
         super().__init__(message)
         self.condition = condition
+
+
+class Denied(Refusal):
+    """The sandbox denied an effect of the entry. `denied` names the resource, the access, the rule, the program that
+    enforces it and the action. `general` is the text without the resource."""
+
+    def __init__(self, message, condition, denied, general):
+        super().__init__(message, condition)
+        self.denied, self.general = denied, general
+
+
+WRITES = "a procedure writes no file"
+READS = "a procedure reads its staged files, the Python libraries and the system libraries only"
+RETURN = "Return the value in the result. The request field output_path writes the result to a project file"
+# access: (text with the resource, text without it, rule, action)
+DENIALS = dict(
+    write=("a write to {}", "a write", WRITES, RETURN),
+    open=("access to {}", "access to a file outside the files of the procedure", f"{READS}, and it writes no file",
+          "For a read, add a .json or .py file of the project to dependencies, or give the value in the input. For a write, "
+          "return the value in the result, and the request field output_path writes it to a project file"),
+    network=("access to {}", "access to the network", "a procedure has no network", "Give the value in the input"),
+    program=("the start of {}", "the start of another program", "a procedure starts no other process",
+             "Calculate the value in the Python files of the procedure, or give it in the input"),
+    unknown=("an effect", "an effect", f"{WRITES}, {READS.removeprefix('a procedure ')}, and it has no network and no access to "
+             "other processes", "The messages of the procedure do not name the resource. Read them in procedure_messages, and "
+             "remove this effect from the procedure"),
+)
+SYSTEM_DENIAL = re.compile(r"""\[Errno\ (?:1|13)\]\ (?:Operation\ not\ permitted|Permission\ denied)
+                           (?::\ (?P<path>b?'(?:\\.|[^'\\])*'|b?"(?:\\.|[^"\\])*"))?""", re.X)
+NO_SCRATCH = "No usable temporary directory found in"
+# The sandbox denies the connection to the name service, and SQLite opens each file itself. Neither error has the number 1 or 13.
+NO_NAME = re.compile(r"(?:\w+\.)*(?:gaierror|herror): \[Errno -?\d+\]")
+NO_DATABASE = re.compile(r"(?:\w+\.)*OperationalError: unable to open database(?: file$|: (?P<path>.+))")
+PROGRAM_CALLS = {"fork", "forkpty", "fork_exec", "_fork_exec", "posix_spawn", "posix_spawnp", "execv", "execve"}
+NETWORK_CALLS = {"socket", "socketpair"}
+FRAME = re.compile(r'  File "(?P<file>.*)", line \d+(?:, in (?P<function>.+))?')
+CAUSE = "The above exception was the direct cause of the following exception:"
+CONTEXT = "During handling of the above exception, another exception occurred:"
+
+
+def error_chain(rows):
+    """Return the rows of the last exception after the rows of each exception that caused it, the first cause first.
+
+    `raise ... from` states a cause, and so does an error that holds the text of the error before it. Another error that the
+    procedure raises while it handles a denial is its own refusal."""
+    parts, links = [[]], []
+    for row in rows:
+        if row in (CAUSE, CONTEXT):
+            links.append(row)
+            parts.append([])
+        else:
+            parts[-1].append(row)
+    chain = [parts.pop()]
+    while links and parts[-1] and len(chain[0]) > 1 and chain[0][-2].startswith("  "):
+        said = parts[-1][-1].partition(": ")[2]
+        if links.pop() != CAUSE and not (said and said in chain[0][-1]):
+            break
+        chain.insert(0, parts.pop())
+    return chain
+
+
+def called(source, marks):
+    """Return the name of the function that a source row of a traceback calls. `marks` is the row of ^ and ~ below it."""
+    if marks:
+        start, end, column, kept = len(marks) - len(marks.lstrip()), len(marks.rstrip()), 0, ""
+        for character in source:
+            kept += character if start <= column < end else ""
+            column += 2 if unicodedata.east_asian_width(character) in "WF" else 1
+        source = kept
+    left = re.sub(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\"""", "", source.strip()).removesuffix(")")
+    while (shorter := re.sub(r"\([^()]*\)", "", left)) != left:
+        left = shorter
+    found = re.search(r"(\w+)\s*\(", left)
+    return found[1] if found else None
+
+
+def last_call(rows):
+    """Return (called function, True when a frame stands in socket.py of Python) for the rows of one exception."""
+    library = Path(os.__file__).resolve().parent
+    frames = [(index, found["file"], found["function"]) for index, row in enumerate(rows) if (found := FRAME.fullmatch(row))]
+    if not frames:
+        return None, False
+    in_library = lambda file, name: Path(os.path.realpath(file)) == library / name
+    index, file, function = frames[-1]
+    if (function == "_execute_child" and in_library(file, "subprocess.py")
+            or function == "_execvpe" and (file == "<frozen os>" or in_library(file, "os.py"))):
+        name = "execve"
+    else:
+        source, marks = (*rows[index + 1:-1], "", "")[:2]
+        name = called(source, marks if marks.strip() and set(marks.strip()) <= set("^~") else "")
+    return name, any(in_library(file, "socket.py") for _, file, _ in frames)
+
+
+def denied_path(path, root):
+    """Return (access, resource) for a denied path. A text that is no path of a system call raises ValueError."""
+    full = Path(os.path.realpath(root / path))
+    system = SYSTEM_LIBRARIES.get("linux" if sys.platform.startswith("linux") else sys.platform, ())
+    inside = any(full.is_relative_to(os.path.realpath(folder)) for folder in (root, sys.prefix, sys.base_prefix, *system))
+    return "write" if inside else "open", str(full.relative_to(root)) if full.is_relative_to(root) else path
+
+
+def written_path(literal):
+    """Read the path of an error text. The system error writes a Python literal. Another text raises ValueError."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # An invalid escape shows a text of the procedure.
+            return os.fsdecode(ast.literal_eval(literal))
+    except SyntaxError as error:
+        raise ValueError("no Python literal") from error
+
+
+def denied_effect(rows, root):
+    """Return (access, resource) of the denial that the rows of one exception state, or None."""
+    last = rows[-1] if rows else ""
+    if NO_SCRATCH in last:
+        return "write", "a temporary file"
+    if NO_NAME.match(last):
+        return "network", "the network"
+    try:
+        if found := NO_DATABASE.match(last):
+            return denied_path(found["path"], root) if found["path"] else ("open", "a database file of SQLite")
+        if not (found := SYSTEM_DENIAL.search(last)):
+            return None
+        path = found["path"] and written_path(found["path"])
+        name, network = last_call(rows)
+        if name in PROGRAM_CALLS:
+            return "program", path or "another program"
+        if path:
+            return denied_path(path, root)
+    except ValueError:
+        return None  # The procedure wrote this text. No system call accepts such a path.
+    return ("network", "the network") if network or name in NETWORK_CALLS else ("unknown", None)
+
+
+def denial(text, root, program):
+    """Return the Denied error for messages whose last error is a denial of the operating system or comes from one, or None.
+
+    A PermissionError without an error number is a text of the procedure."""
+    chain = error_chain([row for row in text.splitlines() if row.strip()])
+    found = next(filter(None, (denied_effect(rows, root) for rows in chain)), None)
+    if not found:
+        return None
+    access, resource = found
+    named, general, rule, action = DENIALS[access]
+    condition = f"the sandbox denied {named.format(resource)}. Rule: {rule}. {action}."
+    return Denied("procedure failed: " + condition, condition,
+                  dict(resource=resource, access=access, rule=rule, enforced_by=f"operating system ({program})", action=action),
+                  f"procedure failed: the sandbox denied {general}. Rule: {rule}. {action}.")
 
 
 class StepOutput(ValueError):
@@ -489,11 +656,104 @@ def invoke(snapshot, data):
     return run_entry(snapshot, contract["entry"], snapshot["files"], data, snapshot.get("record", {}))
 
 
+def tell(process, line):
+    process.stdin.write(f"{line}\n".encode())
+    process.stdin.flush()
+
+
+def run_worker(args, root, out, err, wait):
+    """Run `args` in its own process group with the folder `root`, and return the value of wait(process).
+
+    No process of the group and no file of the folder stays after the end of this function or of the launcher."""
+    guard = process = None
+    pipes = dict(cwd="/", env={}, stdin=subprocess.PIPE, start_new_session=True)
+    try:
+        try:
+            guard = subprocess.Popen(["/bin/sh", "-c", GUARD, "guard", str(root)], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL, **pipes)
+            process = subprocess.Popen(["/bin/sh", "-c", GATE, "gate", *THREADS, *args], stdout=out, stderr=err,
+                                       **dict(pipes, cwd=root))
+            tell(guard, process.pid)
+            tell(process, "go")
+        except OSError as error:
+            raise ProcedureNotRun(f"the guard of the run did not start: {error.strerror or error}") from error
+        return wait(process)
+    finally:
+        if process:
+            with suppress(ProcessLookupError, PermissionError):  # No process of the group remains.
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            with suppress(OSError):
+                process.stdin.close()
+        if guard:
+            with suppress(OSError):
+                tell(guard, "end")
+            with suppress(OSError):
+                guard.stdin.close()
+            guard.wait()
+
+
+def wait_for(process, out, limit, most, stopped):
+    """Return the return code of the process. Raise at the time limit, at the output limit and when stopped() is true."""
+    began = asked = time.monotonic()
+    while True:
+        # Short steps at the start: most procedures end in less than one second.
+        left = 0.01 if time.monotonic() - began < 1 else 0.1
+        if limit is not None:
+            left = min(left, began + limit - time.monotonic())
+        with suppress(subprocess.TimeoutExpired):
+            return process.wait(max(left, 0))
+        now = time.monotonic()
+        if limit is not None and now - began >= limit:
+            raise TimeoutError(f"The procedure passed the limit of {limit} s. The contract field timeout_s holds another "
+                               "limit or null for no limit.")
+        check_size(out, most)
+        if now - asked >= 0.5:
+            if stopped():
+                raise RunStopped("job cancelled")
+            asked = time.monotonic()
+
+
+def check_size(out, most):
+    size = os.fstat(out.fileno()).st_size
+    if most is not None and size > most:
+        raise ValueError(f"The procedure wrote {size} bytes to its standard output and passed the limit of {most} bytes. The "
+                         "contract field output_limit holds another limit or null for no limit.")
+
+
+def read_messages(stream, limit):
+    """Return (started, end of the messages, size of the messages). The line of the entry runner is no message.
+
+    The launcher reads the start and the last `limit` bytes only."""
+    size = stream.seek(0, os.SEEK_END)
+    stream.seek(0)
+    before, started, _ = stream.read(64 * 1024).partition(STARTED.encode())
+    cut = len(before) + len(started) if started else 0
+    begin = cut if limit is None else max(size - limit, cut)
+    stream.seek(begin)
+    end = stream.read()
+    if begin == cut and started:
+        end = before + end
+    return bool(started), end if limit is None else end[max(len(end) - limit, 0):], size - len(started)
+
+
+def not_started(cause, request_id):
+    """The error of a run whose sandbox did not start. A cause with a path stays out of a reply that hides paths."""
+    after = ("No line of the procedure ran, and no procedure runs without the sandbox. Another sandbox around the launcher can "
+             "be the cause. In a terminal outside it, " + (f"run eng_sk resume {request_id}." if request_id
+                                                            else "run the same command again."))
+    text = "the sandbox did not start the procedure: "
+    return ProcedureNotRun(reported(f"{text}{cause}. {after}", f"{text}the program of the sandbox failed. {after}"))
+
+
 def run_entry(snapshot, entry, files, data, record):
-    """Run one file with these files beside it. `record` receives its messages."""
-    limit = snapshot["contract"].get("timeout_s", TIMEOUT_S)
-    shown = snapshot["contract"].get("message_limit", MESSAGE_LIMIT)
-    with tempfile.TemporaryDirectory() as work:
+    """Run one file with these files beside it. `record` receives its messages and the name of its sandbox program.
+
+    `snapshot["stopped"]`, a function of the caller, tells during the run that the run has to end."""
+    contract, request_id = snapshot["contract"], snapshot.get("request_id")
+    limit, shown = contract.get("timeout_s", TIMEOUT_S), contract.get("message_limit", MESSAGE_LIMIT)
+    most, stopped = contract.get("output_limit", OUTPUT_LIMIT), snapshot.get("stopped", lambda: False)
+    with tempfile.TemporaryDirectory() as work, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         root = Path(work).resolve()
         for name, blob in files.items():
             path = root / relative(name)
@@ -501,48 +761,37 @@ def run_entry(snapshot, entry, files, data, record):
             path.write_bytes(base64.b64decode(blob, validate=True))
         request = root / ".request.json"
         request.write_bytes(encode(data))
-        args = command(root)
-        args.extend(
-            [
-                sys.executable,
-                "-IB",
-                str(WORKER),
-                entry,
-                str(request),
-            ]
-        )
-        def messages(raw):
-            started, _, rest = raw.partition(STARTED.encode())
-            if rest or started:
-                record["procedure_messages"] = kept_text(started + rest, shown)
-            return started + rest
-
         try:
-            process = subprocess.run(
-                args,
-                cwd=root,
-                env={"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"},
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                timeout=limit,
-                start_new_session=True,
-            )
-        except subprocess.TimeoutExpired as error:
-            messages(error.stderr or b"")
-            raise TimeoutError(f"The procedure passed the limit of {limit} s. The contract field timeout_s holds another "
-                               "limit or null for no limit.") from error
-        said = messages(process.stderr)
-        if process.returncode < 0:
-            raise ProcedureNotRun(f"signal {-process.returncode} ended the procedure")
-        if STARTED.encode() not in process.stderr:
-            raise ProcedureNotRun("the sandbox did not start the procedure: " + (
-                said[-FAILURE_TEXT:].decode(errors="replace").strip() or f"return code {process.returncode}"))
-        if process.returncode:
-            failure = said[-FAILURE_TEXT:].decode(errors="replace")
+            args = command(root)
+        except OSError as error:
+            raise not_started(error, request_id) from error
+        program = Path(args[0]).name
+        if not os.access(args[0], os.X_OK):
+            raise not_started(f"the program {program} is absent or not executable", request_id)
+        args.extend([sys.executable, "-IB", str(WORKER), entry, str(request)])
+        try:
+            returncode = run_worker(args, root, out, err, lambda process: wait_for(process, out, limit, most, stopped))
+        finally:
+            started, said, total = read_messages(err, None if shown is None else max(shown, FAILURE_TEXT))
+            if total:
+                record["procedure_messages"] = kept_text(said, shown, total)
+            if started:
+                record["isolation"] = program
+        if returncode < 0:
+            raise ProcedureNotRun(f"signal {-returncode} ended the procedure")
+        failure = said[-FAILURE_TEXT:].decode(errors="replace")
+        if not started:
+            raise not_started(failure.strip() or f"return code {returncode}", request_id)
+        if returncode:
+            if denied := denial(failure, root, program):
+                record["denied"] = denied.denied
+                raise denied
             shown_lines = [row.strip() for row in failure.splitlines() if row.strip()]
             raise Refusal("procedure failed: " + failure,
-                          shown_lines[-1] if shown_lines else f"return code {process.returncode}")
-        output = procedure_output(process.stdout, record, shown)
+                          shown_lines[-1] if shown_lines else f"return code {returncode}")
+        check_size(out, most)
+        out.seek(0)
+        output = procedure_output(out.read(), record, shown)
         reader = snapshot["contract"].get("cad_reader")
         if reader:
             require(
@@ -719,6 +968,8 @@ def step_error(index, error, failure):
     """Return the error of a step in its own class with the ID of the step before its text."""
     message = f"step {failure['id']}: " + (failure["evidence"]["message"])
     if isinstance(error, Refusal):
+        if isinstance(error, Denied):
+            return Denied(message, error.condition, error.denied, f"step {failure['id']}: {error.general}")
         silent = failure["evidence"]["message"].endswith(": ")
         return Refusal(message + (error.condition if silent else ""), error.condition)
     if isinstance(error, OSError):
@@ -786,9 +1037,11 @@ def compare_expected(output, criteria):
 def check_counterexample(snapshot, index, row):
     """Run one counterexample. The procedure refuses its input, or gives the values that the row expects."""
     place = f"definition.counterexamples[{index}]"
-    receipt = dict(input_digest=digest(row["input"]), reason=row["reason"])
+    receipt, after = dict(input_digest=digest(row["input"]), reason=row["reason"]), ""
     try:
         output = invoke(snapshot, row["input"])
+    except Denied as error:
+        problem, after = "the sandbox stopped the procedure, and the procedure did not refuse the input", ". " + error.general
     except (Mismatch, Refusal) as error:
         if getattr(error, "unknown_unit", False):
             problem = "the input has an unknown unit"
@@ -807,7 +1060,7 @@ def check_counterexample(snapshot, index, row):
                 return dict(receipt, outcome="as expected")
             except (ValueError, KeyError, TypeError):
                 problem = "the result differs from the expected values"
-    raise ValueError(reported(f"{place}: {problem}: {row['reason']}", f"{place}: {problem}"))
+    raise ValueError(reported(f"{place}: {problem}: {row['reason']}{after}", f"{place}: {problem}{after}"))
 
 
 def interface_break(previous, current, *, own=True):
@@ -936,9 +1189,10 @@ def stage(store, contract, *, bundle=None):
             "calculation reuse requires declared read-only deterministic inputs, assumptions, formula and result reference",
         )
     require(contract["entry"].endswith(".py"), "expected a Python entry point")
-    timeout, shown = contract.get("timeout_s"), contract.get("message_limit")
+    timeout, shown, most = map(contract.get, ("timeout_s", "message_limit", "output_limit"))
     require(timeout is None or type(timeout) in (int, float) and timeout > 0, "timeout_s is a positive number or null")
     require(shown is None or type(shown) is int and shown >= 0, "message_limit is a number of bytes or null")
+    require(most is None or type(most) is int and most >= 0, "output_limit is a number of bytes or null")
     files = {}
     for name in [contract["entry"], *contract.get("dependencies", [])]:
         if bundle is not None:
@@ -966,6 +1220,13 @@ def stage(store, contract, *, bundle=None):
             except (Mismatch, StepOutput) as error:
                 place = f"cases[{index}]"
                 raise ValueError(reported(f"{place}: {error}", f"{place}: {error.place}")) from error
+            except Denied as error:
+                raise ValueError(reported(f"cases[{index}]: {error}", f"cases[{index}]: {error.general}")) from error
+            except Refusal as error:
+                step = str(error).partition("procedure failed: ")[0]
+                raise ValueError(reported(f"cases[{index}]: {step}procedure failed: {error.condition}",
+                                          f"cases[{index}]: procedure failed. Its message can hold a path or a private text. Run "
+                                          "the file with the input of this case to read it")) from error
             require(case["expected"], "missing regression criteria")
             compare_expected(output, case["expected"])
             receipts.append(

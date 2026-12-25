@@ -66,11 +66,12 @@ class Lists(Case):
                     seen += [row[key] for row in reply['result']]
                     offset = reply['page']['next_offset']
                 self.assertEqual((len(seen), len(set(seen))), (1200, 1200))
-                for args in ({}, dict(limit=0)):
+                default = 1000 if name == 'facts' else 0
+                for args, count in (({}, default or 1200), (dict(limit=0), 1200)):
                     reply = self.tool(name, term='pump', **args)
-                    self.assertEqual((len(reply['result']), reply['page']['has_more'], reply['page']['total']), (1200, False, 1200))
+                    self.assertEqual((len(reply['result']), reply['page']['has_more'], reply['page']['total']), (count, count < 1200, 1200))
                 self.assertEqual(self.tool(name, term='absent')['page'],
-                                 dict(offset=0, limit=0, total=0, has_more=False, next_offset=None))
+                                 dict(offset=0, limit=default, total=0, has_more=False, next_offset=None))
                 self.assertEqual(self.tool(name, term='pump', offset=5000)['page']['total'], 1200)
         for args, count, following in (({}, 73, None), (dict(limit=20), 20, 20), (dict(limit=0), 73, None)):
             reply = self.tool('meanings', term='pump', **args)

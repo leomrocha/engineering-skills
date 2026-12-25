@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.015",
+  "version": "0.6.016",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "2f0f49b5b2dffd0d02c84515c5c4a6a2d2322723d29d0c581efb25978082470e"
+    "sha256": "29c792a9aaff815d09765e430d76c60d03d9adaa29527dbf70fd44a0717f4054"
   },
   "files": [
     ".env.example",
@@ -119,6 +119,7 @@
     "tests/test_procedure_catalogue.py",
     "tests/test_host_interface.py",
     "tests/test_pi_execution.py",
+    "tests/test_host_isolation.py",
     "tests/test_method_selection.py",
     "tests/test_partial_reuse.py",
     "tests/test_session_recovery.py",
@@ -302,6 +303,7 @@
     "kb/mcp_catalog.py",
     "kb/project_catalog.py",
     "kb/collection_store.py",
+    "kb/storage_state.py",
     "kb/postgres_store.py",
     "kb/collection_load.py",
     "kb/postgres_writer.py",
@@ -2678,6 +2680,7 @@
     "tests/postgres_fixture.py",
     "tests/test_postgres_routing.py",
     "tests/test_postgres_loading.py",
+    "tests/test_outage_recovery.py",
     "tests/test_collection_load.py",
     "tests/test_storage_routing.py",
     "tests/test_full_search.py",
@@ -2706,6 +2709,7 @@
     "benchmarks/existing-measures.md",
     "benchmarks/phase1_replay.py",
     "benchmarks/pi_execution.py",
+    "benchmarks/host_isolation.py",
     "benchmarks/procedure_catalogue.py",
     "benchmarks/reasoning_cases.py",
     "benchmarks/kb_search.py",

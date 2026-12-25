@@ -364,7 +364,7 @@ class Phase1Retrieval(unittest.TestCase):
         ((restored, _),) = self.public([(pointer["tool"], args)])
         self.assertEqual(restored, expanded)
 
-    def test_inventory_snapshot_rejects_changed_alias_and_source_revision(self):
+    def test_inventory_snapshot_rejects_a_changed_catalog_and_names_a_changed_file(self):
         paths = {alias: self.database(alias) for alias in ("alpha", "beta", "gamma")}
         configured = {"alpha": paths["alpha"], "beta": paths["beta"]}
         self.catalog(configured)
@@ -381,8 +381,9 @@ class Phase1Retrieval(unittest.TestCase):
             with closing(sqlite3.connect(paths["alpha"])) as db:
                 db.execute("UPDATE source_statement SET statement_text='changed clause'")
                 db.commit()
-            with self.assertRaisesRegex(ValueError, "revision changed.*restart"):
-                call("list_kbs", **options, **pinned)
+            later = call("list_kbs", **options, **pinned)
+            self.assertEqual([row["kb"] for row in later["aliases"]], ["beta"])
+            self.assertEqual(later["changed_after_an_earlier_page"], ["alpha"])
             exact = call("list_kbs", detail="references", aliases=["beta"])
             self.assertEqual(exact["aliases"][0]["availability"], "available")
 

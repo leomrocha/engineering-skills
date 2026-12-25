@@ -2,7 +2,7 @@
 from array import array
 from base64 import b64decode
 from collections import OrderedDict, deque
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from decimal import Decimal
 from fractions import Fraction
 from heapq import heappop, heappush
@@ -26,7 +26,7 @@ from external_sources import PROVIDERS, query_edition
 from file_cache import file_value
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
-from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
+from search_index import LANGUAGE_TAG, WORD, _cache_path, _normalize, _open_layers, language_condition, register_normalized
 import search_recovery
 from settings import count_limit
 
@@ -215,7 +215,7 @@ def _page_receipt(result, databases, catalog, args, before):
             ['weight'] if number else []))] for number, row in enumerate(used))))
     term = query.get('term')
     # The order of these requests depends on the source text, so a page of an earlier order does not continue.
-    order = [EXACT_ORDER] if isinstance(term, str) and exact_first(term) else []
+    order = [MATCH_ORDER, *([EXACT_ORDER] if isinstance(term, str) and exact_first(term) else [])]
     asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'excerpt_size', 'time_limit', 'related_limit', 'recovery_limit')}
     snapshot = _token([asked_for, versions, *order]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
@@ -474,10 +474,13 @@ def reply_bytes(args, default):
 
 
 def related_state(state, args, snapshot):
-    """The state for related_page of a part of the related rules, with the call that gives the rules after this part."""
-    return dict({name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, next_call=dict(
-        tool='search_kbs', arguments={**{name: value for name, value in args.items() if not name.startswith('_')},
-                                      **({'snapshot': snapshot} if snapshot else {}), 'related_limit': 0}))
+    """The state for related_page of a part of the related rules, with the call that gives the rules after this part.
+
+    A request without related_limit gets short rows, and complete_call gives the complete rows of the part."""
+    call = lambda **more: dict(tool='search_kbs', arguments={**{name: value for name, value in args.items() if not name.startswith('_')},
+                                                             **({'snapshot': snapshot} if snapshot else {}), **more})
+    return dict({name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, next_call=call(related_limit=0),
+                **({} if args.get('related_limit') is not None else {'complete_call': call()}))
 
 
 def compact_related(result, rows, related, wire_limit, dates, args):
@@ -540,9 +543,23 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT, args=None):
     result.update(detail='references', sources=[reference_state(row) for row in states],
                   linked=[], links=[], link_expansion='deferred')
     result.pop('link_page', None)
+    if result.get('absent_words') and wire_limit is not None:
+        # The statements take at most half of the reply, so that the matches keep a place.
+        from resource_mcp import result_bytes
+        words = result['absent_words']
+        least, most = 0, len(words) + 1
+        while most - least > 1:
+            middle = (least + most) // 2
+            least, most = (middle, most) if result_bytes(words[:middle]) <= wire_limit / 2 else (least, middle)
+        if least < len(words):
+            result.update(absent_words=words[:least], absent_words_total=len(words))
     if result.get('gaps'):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
     related, recovery, dates = result.pop('related_rules', None), result.pop('recovery', None), shown_dates(result, rows)
+    if recovery and not ({'recovery_limit', 'recovery_offset', 'source_id', 'edition_id'} & {
+            name for name, value in (args or {}).items() if value is not None}):
+        recovery = search_recovery.counted_causes(recovery, dict(tool='search_kbs', arguments={
+            name: value for name, value in (args or {}).items() if name not in PLACES and not name.startswith('_')}))
     if recovery:
         recovery = compact_recovery(result, rows, recovery, wire_limit, dates, related, args)
         if recovery:
@@ -776,6 +793,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     if not args['_requested'] and 'sources' not in args:
         result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
+    if result.get('absent_words'):
+        result['absent_words'] = [absent_word(row, asked, result['matches']) for row in result['absent_words']]
     from mcp_catalog import published_copy
     for state in result['sources']:
         state.update(published_copy(catalog.get(state['kb']), databases))
@@ -784,6 +803,30 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         return result
     return excerpts.add_excerpts(compact_search_result(dict(result), wire_limit, asked), databases, result['matches'], asked, wire_limit,
                                  lambda limit: compact_search_result(dict(result), limit, asked))
+
+
+# The arguments that name a place in one reply. A call with another search text starts at the first match.
+PLACES = ('offset', 'snapshot', 'link_offset', 'related_offset', 'recovery_offset')
+
+
+def absent_word(row, args, matches):
+    """The statement on one word of the request that no searched source holds, with the call for its similar word."""
+    word, similar = row['word'], row.get('suggestion')
+    text = f"No record of {', '.join(row['sources'])} holds the word \"{word}\"."
+    if row['spelled_in']:
+        text += f" The source {', '.join(row['spelled_in'])} holds it."
+    if row.get('typing_error_in'):
+        text += (f" The source {', '.join(row['typing_error_in'])} holds it, but the configured sources hold the similar word at least "
+                 f"{search_recovery.ERROR_RATE} times as often, so the word counts as a typing error.")
+    if similar:
+        text += f" The similar word \"{similar['word']}\" gives {similar['documents']} matches, and next_call searches it."
+        similar = dict(similar, next_call=dict(tool='search_kbs', arguments={**{
+            name: value for name, value in args.items() if name not in PLACES and not name.startswith('_') and (name, value) != ('mode', 'typo')},
+            'term': similar['word']}))
+    if any(match.get('match_explanation', {}).get('corrected') for match in matches):
+        text += ' A match with match_explanation.corrected holds the corrected text and not the typed text.'
+    return dict(word=word, sources=row['sources'], text=text, spelled_in=row['spelled_in'],
+                **{name: row[name] for name in ('typing_error_in',) if name in row}, **({'suggestion': similar} if similar else {}))
 
 
 def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):
@@ -1241,6 +1284,8 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
 
 # The version of the order that puts the matches with an exact quantity or with the typed sound marks first.
 EXACT_ORDER = 'exact order 2'
+# A change of the levels of Ranking gets a new number, so that no page of an earlier order continues.
+MATCH_ORDER = 'match order 3'
 SUPERSCRIPTS = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
 # Kana, Thai, Lao, Burmese and Khmer have marks that change the word. The word index removes them, so the source text decides.
 SOUND_MARKS = re.compile('[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff]')
@@ -1375,17 +1420,26 @@ class Ranking:
     keys holds (kind, ID, revision) in the order of the points. The role of a page needs its text, so the class reads
     the roles only as far as a caller asks. A contents page or an index page then gets a quarter of its points.
     exact holds (count, entries of match_explanation) by key. A match with a higher count of exact quantities comes first.
+    named holds (level, text of match_explanation) by key of the records that the request names. The first of them with the
+    highest level comes before the other matches with the same count, and the others win a tie.
+    share(db, keys) gives the part of the request words that each match holds. It decides the other ties, also as far as a
+    caller asks. Without it, the kind and the ID decide.
     """
 
-    def __init__(self, points, pages, private=(), exact=None):
-        self.explained = exact or {}
-        if self.explained:
-            count = lambda key: self.explained.get(key, (0,))[0]
-            self.order = sorted(((-count(key), -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
-        else:
-            self.order = sorted([((0, -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items()])
+    def __init__(self, points, pages, private=(), exact=None, named=None, share=None):
+        self.explained, self.named, self.share, self.settled = exact or {}, named or {}, share, 0
+        count = lambda key: self.explained.get(key, (0,))[0]
+        level = lambda key: self.named.get(key, (0,))[0]
+        place = lambda key, value: (((-count(key) if self.explained else 0), -value, -level(key)), key[0], str(key[1]), key[2] or 0, key)
+        self.order = sorted([place(key, value) for key, value in points.items()])
+        chosen = [row for row in self.order if row[4] in self.named] if self.named else ()
+        if chosen:
+            best = min(chosen, key=lambda row: (row[0][0], row[0][2], row))
+            self.order.remove(best)
+            self.order.append(place(best[4], max(points.values()) + 1))
+            self.order.sort()
         self.first = sum(row[0][0] < 0 for row in self.order) if self.explained else 0      # the matches with an exact quantity
-        self.order += [((0, 0.0), 'private', str(key[1]), key[2] or 0, key) for key in private]
+        self.order += [((0, 0.0, 0), 'private', str(key[1]), key[2] or 0, key) for key in private]
         self.pages = pages          # discovery ID -> (row number, score)
         self.position, self.later, self.final, self.roles = 0, [], [], {}
         self.words, self.similarity, self.hits, self.match, self.index = {}, {}, None, None, None
@@ -1403,12 +1457,26 @@ class Ranking:
     def movable(self, row):
         return row[1] == 'discovery' and self.pages[row[4][1]][1] != 1.0
 
+    def settle(self, db, count):
+        """Put the matches with equal points in the order of their share, to the end of the tie that holds the place count."""
+        start = end = self.settled
+        while end < len(self.order) and (end < count or end > start and self.order[end][0] == self.order[end - 1][0]):
+            end += 1
+        rows = self.order[start:end]
+        tied = [row[4] for row, *near in zip(rows, [None, *rows], [*rows[1:], None]) if any(other and other[0] == row[0] for other in near)]
+        if tied:
+            share = self.share(db, tied)        # an interruption here leaves the ranking as it is
+            self.order[start:end] = sorted(rows, key=lambda row: (row[0], -share.get(row[4], 0), row[1:4]))
+        self.settled = end
+
     def advance(self, db, count):
         """Fix the first count places."""
         from discovery import ROLE_TEXT, page_roles
         with self.lock:
             count = min(count, len(self.order))
             while len(self.final) < count:
+                if self.share and self.settled <= self.position < len(self.order):
+                    self.settle(db, self.position + max(20, min(200, count - len(self.final))))
                 row = self.order[self.position] if self.position < len(self.order) else None
                 if row is None or self.later and self.later[0] < row:
                     self.final.append(heappop(self.later))
@@ -1421,7 +1489,7 @@ class Ranking:
                         found = page_roles(db, rowids, (self.match or {}).get('role_text', ROLE_TEXT))      # an interruption here leaves the ranking as it is
                         self.roles.update(dict.fromkeys(rowids, '') | found)
                     if self.roles[rowid]:
-                        heappush(self.later, ((row[0][0], row[0][1] * 0.25), *row[1:]))
+                        heappush(self.later, ((row[0][0], row[0][1] * 0.25, *row[0][2:]), *row[1:]))
                         self.position += 1
                         continue
                 self.final.append(row)
@@ -1478,7 +1546,160 @@ def record_key(kind, ident, revision):
     return kind, ident, None if kind == 'media' else revision
 
 
-def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None, models=(), first=None):
+NAME, TEXT = 'name equals the request', 'text equals the request'
+
+
+def named_records(db, term, stopped=lambda: False):
+    """The records whose name or complete text equals the request: {key: (level, text of match_explanation)}.
+
+    Level 2: the name of a statement, a passage or a resource, a name of the subject of a fact, and an equal text. Level 1:
+    another name of a fact, and the title of a figure. The names come from the search index, and the texts from the source.
+    """
+    from discovery import form_entities
+    text = _normalize(term.replace('\0', ' ').strip().strip('"'))
+    words = WORD.findall(text)
+    index, _, changes = _open_layers(db) if words else (None, None, None)
+    if index is None:
+        return {}
+    # The phrase of one frequent word stands in many texts, so a text with one word has to begin with it.
+    phrase = '{title body} : ' + ('^' if len(words) == 1 else '') + '"' + ' '.join(words) + '"'
+    named, found = set(), {}
+    try:
+        index.set_progress_handler(lambda: int(stopped()), 1000)
+        for number in (0, 1) if changes is not None else (0,):
+            with changes.reader(stopped) if number else nullcontext(index) as layer:
+                if layer is None:
+                    raise sqlite3.OperationalError('interrupted')
+                gone = changes.gone if changes is not None and not number else ()
+                named.update(row for row in map(tuple, layer.execute(
+                    'SELECT DISTINCT kind,ident,revision FROM search_alias WHERE normalized=?', (text,))) if row not in gone)
+                for row in layer.execute('SELECT m.kind,m.ident,m.revision FROM search_fts JOIN search_meta m ON m.rowid=search_fts.rowid '
+                                         'WHERE search_fts MATCH ?', (phrase,)):
+                    if tuple(row) not in gone:
+                        found.setdefault(row[0], set()).add(row[1])
+    finally:
+        index.close()
+    register_normalized(db)
+    tables, result = _tables(db), {}
+    if len(words) == 1 and 'kb_fact' in tables:
+        written = ' '.join(term.split()).strip('"')
+        found['fact'] = {row[0] for row in db.execute('SELECT fact_id FROM kb_fact WHERE object IN (SELECT value FROM json_each(?))', (
+            json.dumps(sorted({written, written.lower(), written.capitalize()})),))}
+    for kind, (table, key, column, level) in dict(
+            statement=('source_statement', 'statement_id', 'statement_text', 2), passage=('src_source_passage', 'passage_id', 'summary', 2),
+            fact=('kb_fact', 'fact_id', 'object', 2), media=('media_reference', 'media_reference_id', 'title', 1)).items():
+        if found.get(kind) and table in tables:
+            literal = " AND object_kind='literal'" if kind == 'fact' else ''
+            for ident, in db.execute(f'SELECT {key} FROM {table} WHERE {key} IN (SELECT value FROM json_each(?)) AND normalized({column})=?{literal}',
+                                     (json.dumps(sorted(found[kind])), text)):
+                result[kind, ident, None] = level, TEXT
+    if found.get('resource') and 'resource_revision' in tables:
+        for ident, revision, name in db.execute(
+                'SELECT resource_id,revision,normalized(title)=?1 FROM resource_revision LEFT JOIN source_statement USING(statement_id) '
+                'WHERE resource_id IN (SELECT value FROM json_each(?2)) AND (normalized(title)=?1 OR normalized(statement_text)=?1)',
+                (text, json.dumps(sorted(found['resource'])))):
+            result['resource', ident, revision] = 2, NAME if name else TEXT
+    facts = [ident for kind, ident, _ in named if kind == 'fact']
+    entities = form_entities(db, text, tables) if facts else ()
+    subjects = {row[0] for row in db.execute(
+        'SELECT fact_id FROM kb_fact WHERE fact_id IN (SELECT value FROM json_each(?)) AND subject IN (SELECT value FROM json_each(?))',
+        (json.dumps(facts), json.dumps(sorted(entities))))} if entities else set()
+    for kind, ident, revision in named:
+        level = 2 if kind != 'fact' or ident in subjects else 1
+        if level > result.get(record_key(kind, ident, revision), (0,))[0]:
+            result[record_key(kind, ident, revision)] = level, NAME
+    return result
+
+
+def written_words(text):
+    """The words of a text. A word in a script without spaces keeps its marks, because WORD ends at such a mark."""
+    text = ''.join(char if not UNSPACED_SCRIPT.match(char) or char.isalnum() or unicodedata.category(char)[0] == 'M' else ' '
+                   for char in text)
+    return re.findall(f'(?:[^\\W_]|{UNSPACED_SCRIPT.pattern})+', text)
+
+
+def request_words(term):
+    """The words of a request that name its subject, each one time. A question word names none."""
+    from discovery import QUESTION_WORDS
+    return [word for word in dict.fromkeys(written_words(_normalize(term.replace('\0', ' ')))) if word not in QUESTION_WORDS]
+
+
+def held_words(words, text):
+    """The words that a text holds: each one that begins a word of the text. A plural also counts for its singular. A word in a
+    script without spaces counts at each place of the text."""
+    whole = _normalize(text)
+    text = ' ' + ' '.join(WORD.findall(whole))
+    return [word for word in words if ' ' + word in text or UNSPACED_SCRIPT.search(word) and word in whole
+            or len(word) > 4 and word[-1] == 's' and ' ' + word[:-1] + ' ' in text + ' ']
+
+
+def match_texts(ranking, db, keys):
+    """The indexed texts of the matches of one source: {key: text}. A match that only the vectors found, and a match of the
+    bounded fallback, has no text here."""
+    hits = {key: ranking.words[key][1] for key in keys if key[0] != 'discovery' and key in ranking.words} if ranking.hits is not None else {}
+    texts = {record_key(*key): ' '.join((*fields.values(), str(key[1])))
+             for key, (fields, _) in ranking.hits.fields(db, hits.values()).items()} if hits else {}
+    pages = {ranking.pages[key[1]][0]: key for key in keys if key[0] == 'discovery'}
+    for rowid, *fields in db.execute('SELECT rowid,title,metadata_text,content FROM discovery_record WHERE rowid IN (SELECT value FROM json_each(?))',
+                                     (json.dumps(sorted(pages)),)) if pages else ():
+        texts[pages[rowid]] = ' '.join(filter(None, fields))
+    return texts
+
+
+def request_share(term):
+    """The function share(ranking, db, keys) for the words of a request, or None for a request without a subject word.
+
+    The share of a match is the sum of the weights of the request words that it holds. A rare word has a greater weight. A
+    figure has the share 0, because its text is a short caption."""
+    words = request_words(term)
+    if not words:
+        return None
+
+    def share(ranking, db, keys):
+        weights = word_weights(db, words)
+        return {key: sum(weights[word] for word in held_words(words, text))
+                for key, text in match_texts(ranking, db, keys).items() if key[0] != 'media'}
+    return share
+
+
+def word_coverage(term, matches, texts):
+    """The statement for a page whose matches hold only a part of the request, or None.
+
+    texts holds the text of each match. The function names the held words, as the request writes them without its case,
+    in match_explanation.words_held. A request with
+    fewer than three subject words, and a page with a match of each word, a corrected match or no word match, has no statement."""
+    from search_index import ANY, ANY_BEGINNING
+    words = request_words(term)
+    notes = [match.get('match_explanation', {}) for match in matches]
+    if len(words) < 3 or not matches or any(note.get('corrected') or note.get('words') not in (None, ANY, ANY_BEGINNING) for note in notes):
+        return None
+    typed = {_normalize(word): word.lower() for word in written_words(unicodedata.normalize('NFC', term))}
+    held = [[typed.get(word, word) for word in held_words(words, text)] for text in texts]
+    most = max(held, key=len)
+    if len(most) == len(words):
+        return None
+    for note, own in zip(notes, held):
+        note['words_held'] = own
+    return dict(held=len(most), asked=len(words), text=(
+        f'No match of this page holds each subject word of the request. The match with the most words holds {len(most)} of {len(words)}'
+        + (f": {', '.join(most)}" if most else '') + '. A match can have another subject. match_explanation.words_held names the words of each match. '
+        'A search with two or three words of the subject finds the records on it.'))
+
+
+def word_weights(db, words):
+    """The inverse document frequency of each word in the word index. A word that the index lacks has the greatest weight."""
+    index, _, _ = _open_layers(db)
+    if index is None:
+        return dict.fromkeys(words, 1.0)
+    try:
+        count = index.execute('SELECT max(rowid) FROM search_meta').fetchone()[0] or 1
+        known = {word: index.execute('SELECT documents FROM search_term WHERE term=?', (word,)).fetchone() for word in words}
+        return {word: math.log1p((max(0, count - (row[0] if row else 0)) + .5) / ((row[0] if row else 0) + .5)) for word, row in known.items()}
+    finally:
+        index.close()
+
+
+def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None, models=(), first=None, named=None, share=None):
     """Join the ordered lists of one source. Each list has its own ranks, because the scales of the scores differ.
 
     lexical holds (key, score, detail), match the pages of the word search, vectors (kind, ID, revision, similarity) or
@@ -1490,6 +1711,8 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
     models holds (label, weight, kinds, vectors) of each answering model of a search with further models, the model of the
     knowledge base first. The models that hold vectors of one kind share the weight 1 in the ratio of their weights. Only
     the places count, because the similarities of two models have no common scale.
+
+    named comes from named_records and share from request_share. Without them, the order holds the points, the kind and the ID.
     """
     pages, words, copies = {}, {}, {}
     answers = models or ([(None, 1, None, vectors)] if vectors is not None else [])
@@ -1543,7 +1766,8 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
         values = sorted(points.values(), reverse=True)
         order = sorted(points, key=lambda key: (first.get(key, 2), -points[key], key[0], str(key[1]), key[2] or 0))
         points = {key: value - place * 1e-15 for place, (key, value) in enumerate(zip(order, values))}
-    ranking = Ranking(points, pages, private, exact)
+    named = {key: value for key, value in (named or {}).items() if key in points}
+    ranking = Ranking(points, pages, private, exact, named, share and (lambda source, keys: share(ranking, source, keys)))
     ranking.words, ranking.word_places = words, places
     # A record that only a further model finds has no similarity of the model of the knowledge base.
     ranking.similarity = found[0][1] if vectors is not None else {}
@@ -1642,7 +1866,16 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return ([(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state,
                 {record_key(*key):rule for key,rule in hits.rules.items()})
 
+    files=args.get('_files') or {}      # alias -> file of each configured local source
     word_holders={}         # (alias, word) -> the answer of word_held
+    spellings={}            # word -> the alias of a configured source that holds it, or None
+    def spelled(word,late):
+        if word not in spellings: spellings[word]=search_recovery.spelled({alias:path for alias,path in files.items() if alias not in selected},word,late)
+        return spellings[word]
+    typing_errors={}        # (word, similar word) -> True when the configured sources hold the word as a typing error
+    def typing_error(word,other,late):
+        if (word,other) not in typing_errors: typing_errors[word,other]=search_recovery.typing_error(files,word,other,late)
+        return typing_errors[word,other]
     def word_held(other,word,late,step_end):
         """True when a searched source holds a word, False when it does not, and None without a complete answer."""
         info=catalog.get(other,{});ask=dict(term=word,mode='auto',_cancel_event=cancel_event)
@@ -1668,8 +1901,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return held
 
     def other_versions(alias):
-        """The other sources of the request with their versions. A correction depends on their words."""
-        return [[other,args.get('_versions',{}).get(other)] for other in selected if other!=alias]
+        """The other sources of the request with their versions. A correction depends on their words, and on the word index of
+        each configured file."""
+        return [*([other,args.get('_versions',{}).get(other)] for other in selected if other!=alias),
+                *([other,_file_revision(index) if (index:=_cache_path(path)).is_file() else None] for other,path in files.items())]
 
     def search_source(db,alias,info):
         """Return the ranking and the state of one source."""
@@ -1741,6 +1976,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         lexical,hits,lexical_state,word_rules=[],None,dict(kb=alias,index='skipped',count=0,has_more=False),{}
         corrected,fixed=None,None       # the state of the correction, and the matches of the corrected text
         compared=False                  # True when the reply depends on the words of the other sources
+        similar={}                      # typed word with a correct spelling -> the nearest word of this source
         def whole(rules):
             """The keys of the word rules that say: the record holds each word of the text."""
             return {key for key,rule in rules.items() if rule not in {ANY,ANY_BEGINNING}}
@@ -1752,8 +1988,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             now=time.monotonic();step_end=now+max(0,source_deadline[0]-now)/4
             late=lambda:source_stopped() or time.monotonic()>=step_end
             partly,absent,unsure=None,{},[]
-            def elsewhere(word):
-                """True when another searched source holds the word, so the word is no typing error."""
+            def searched_elsewhere(word):
+                """True when another searched source holds the word or gives no complete answer."""
                 nonlocal compared
                 compared=True
                 silent=[]
@@ -1766,6 +2002,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     if word_holders[other,word] is None: silent.append((other,word))
                 unsure.extend(silent)
                 return bool(silent)
+            def elsewhere(word,other):
+                """True when another source holds the word and not as a typing error of the similar word other. The mode typo asks for
+                similar words, so it reads the searched sources only."""
+                if searched_elsewhere(word): return True
+                if mode=='typo' or not spelled(word,late) or typing_error(word,other,late): return False
+                similar[word]=other
+                return True
             def undecided():
                 """The state of a request whose words another searched source did not judge."""
                 other,word=unsure[0]
@@ -1819,7 +2062,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 partly=partly or value(rows,page_rows)
             # Records with some of the corrected words follow only when the typed text gives no record at all.
             if partly and mode!='typo' and not lexical and not (match and match['rows']) and (partly[1][0] or partly[1][3]) and not any(
-                    elsewhere(word) for word in dict.fromkeys(re.findall(r'[^\W_]+',term)) if _normalize(word) not in QUESTION_WORDS):
+                    searched_elsewhere(word) for word in dict.fromkeys(re.findall(r'[^\W_]+',term)) if _normalize(word) not in QUESTION_WORDS):
                 corrected,fixed=partly
             elif unsure: corrected=undecided()
         def join():
@@ -1928,8 +2171,20 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                         raise
                     skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
                 db.set_progress_handler(lambda:int(source_stopped()),1000)
+            named=None
+            if term.strip() and not first and (lexical or near):
+                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
+                late=lambda:source_stopped() or time.monotonic()>=step_end
+                db.set_progress_handler(lambda:int(late()),1000)
+                try:
+                    named=named_records(db,term,late)
+                except sqlite3.OperationalError as error:
+                    if not interrupted(error):
+                        raise
+                    skip('name-order-incomplete','the time limit ended the comparison of the request with the names and the texts of the records')
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
             ranking=rank_source(db,lexical,match,vectors,filters,private,weight if mode in {'semantic','hybrid'} else 1,
-                                exact,answers,first)
+                                exact,answers,first,named,request_share(term))
         if not vector_models and args.get('mode') in {None,'','hybrid'} and re.search(r'[^\W_]',term) and not (
                 language or args.get('subject') or annotation_filters):
             # The reply names the further models when the search finds little without them.
@@ -2004,6 +2259,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if corrected:
             late_words=corrected.pop('_stopped',False)
             state['corrected']=corrected;ranking.corrected={key for key,place in first.items() if place}
+        nearest_words={**((corrected or {}).get('words') or {}),**{word:other for word,other in similar.items() if other}}
+        if nearest_words: state['_similar']=nearest_words
         state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
                      outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
                      _compared=compared,
@@ -2105,6 +2362,41 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return dict(sources=states,identities=[(alias,*row[4]) for alias,ranking in rankings.items() for row in ranking.order])
     if deadline<math.inf:
         deadline=time.monotonic()+LINK_SECONDS          # the records and the links of the page have their own time
+    similar={}
+    for state in states:
+        for word,other in state.pop('_similar',{}).items(): similar.setdefault(word,{})[state['kb']]=other
+    def absent_words():
+        """The words of the request that no searched source holds, each with a similar word of these sources."""
+        if mode not in {'auto','hybrid','typo'} or not term.strip() or any(
+                rule not in {ANY,ANY_BEGINNING} for ranking in rankings.values() for rule in getattr(ranking,'word_rules',{}).values()) and not similar:
+            return []
+        now=time.monotonic();step_end=now+(SOURCE_SECONDS if deadline==math.inf else max(0,deadline-now))/4
+        late=lambda:stopped() or time.monotonic()>=step_end
+        result=[]
+        for word in dict.fromkeys(WORD.findall(term.replace('\0',' '))):
+            if _normalize(word) in QUESTION_WORDS or UNSPACED_SCRIPT.search(word): continue
+            for alias in selected:
+                if word_holders.get((alias,word)) is None:
+                    try: word_holders[alias,word]=word_held(alias,word,late,step_end)
+                    except (OSError,ValueError,KeyError,sqlite3.Error): word_holders[alias,word]=None
+                if word_holders[alias,word] is not False: break         # the source holds the word, or it gave no complete answer
+            else:
+                row=dict(word=word,sources=[alias for alias in selected if alias in rankings or alias in PROVIDERS],spelled_in=list(filter(None,[spelled(word,late)])))
+                if not row['sources']: continue
+                counts={}
+                for other in dict.fromkeys(similar.get(word,{}).values()):
+                    left=max(0,step_end-time.monotonic())
+                    found=search_bounded(databases,catalog,{**{name:value for name,value in args.items() if name not in (
+                        'offset','link_offset','role_text')},'term':other,'mode':'auto','_identities':True,'_typed':True,'_seconds':left},
+                        dispatch,records,None,None)
+                    counts[other]=len(found['identities'])
+                if counts:
+                    best=max(counts,key=lambda other:(counts[other],other))
+                    row['suggestion']=dict(word=best,documents=counts[best])
+                    if row['spelled_in'] and typing_error(word,best,late): row.update(spelled_in=[],typing_error_in=row['spelled_in'])
+                result.append(row)
+        return result
+    absent=absent_words()
     # The place in each source gives the order across the sources. The scores of two sources have no common scale.
     local=sum(map(len,rankings.values()));total=local+len(provider_rows)       # the provider records stand last
     # The matches with an exact quantity of all sources come before the other matches of all sources.
@@ -2204,6 +2496,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     parts=[record.get(name) for name in ('subject','predicate','object')] if kind=='fact' else _texts(record)
                     notes=explain(item,wanted,[*map(str,parts),*annotation_texts(record.get('annotations'))])[1]
                 item['match_explanation'].update(notes or {})
+                if found in ranking.named:
+                    item['match_explanation']['request']=ranking.named[found][1]
                 if found in ranking.corrected:
                     item['match_explanation']['corrected']=next(row['corrected']['searched'] for row in states if row['kb']==alias)
                 if kind=='discovery' and record.get('added_forms'):
@@ -2215,6 +2509,15 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 matches.append(item);known[key]=record
             except ERRORS as exc:
                 hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,reason=str(exc)))
+    texts_held=[]
+    try:
+        with limited(connections,stopped):
+            found={alias:match_texts(ranking,databases[alias],[key for name,key,_ in page if name==alias])
+                   for alias,ranking in rankings.items() if alias not in served} if len(request_words(term))>2 else {}
+        texts_held=[found.get(row['kb'],{}).get(record_key(row['kind'],row['id'],row['revision'])) or ' '.join(_texts(row['record'])) for row in matches]
+    except sqlite3.Error:
+        pass            # the time limit ended the read, so the reply has no statement on the words
+    coverage=word_coverage(term,matches,texts_held) if texts_held and not provider_page else None
     matches+=provider_page
     resource_sources=[alias for alias,info in catalog.items() if alias in databases and 'get' in info.get('tools',[])]
     link_count=None if args.get('_all_links') else LINK_PAGE
@@ -2280,7 +2583,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                 'The language "und" selects them.')))
         if action:
             state['action']=action
-    result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
+    result=dict(**({'absent_words':absent} if absent else {}),**({'word_coverage':coverage} if coverage else {}),requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
                 link_page=link_page,skipped=[],outcome='complete' if complete else 'incomplete',
                 page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
                           next_offset=offset+shown if has_more else None))

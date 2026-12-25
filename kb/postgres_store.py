@@ -5,6 +5,7 @@ connection with one read-only transaction, so a reply reads one revision and a r
 kb/RESOURCES.md, section "Choose the storage of a project", describes the tables that a server must hold.
 """
 from contextlib import contextmanager, suppress
+import hashlib
 import logging
 import math
 import os
@@ -46,6 +47,7 @@ STATEMENT_TEXTS = ('statement_id', 'alias', 'subject')
 UNSENDABLE = re.compile('[\0\ud800-\udfff]')
 ENVIRONMENT = threading.Lock()
 # The system asks an idle line for a sign of life. A lost computer then ends a statement without a time limit too.
+REPEAT_SECONDS = 0.1, 0.3       # the pauses before the second and the third test of an address that gives no answer
 KEEPALIVE = dict(keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
 
 
@@ -59,11 +61,11 @@ def driver():
     return psycopg
 
 
-def probe(profile):
+def probe(profile, seconds=None):
     """Ask the address for TLS as a client does. Return the network address that answered, or None for a socket.
 
-    An address without an answer, or with another answer than S or N, is an outage."""
-    host, port, seconds = profile['host'], profile['port'], profile['connect_seconds'] or None
+    An address without an answer, or with another answer than S or N, is an outage. seconds: the limit; default connect_seconds."""
+    host, port, seconds = profile['host'], profile['port'], seconds or profile['connect_seconds'] or None
     end = None if seconds is None else time.monotonic() + seconds
     silent = StoreFault('outage', f"the server of profile {profile['name']} gives no answer")
     if host.startswith('/'):
@@ -139,11 +141,23 @@ def connect(profile):
 
 
 def login(profile):
-    psycopg, started = driver(), time.monotonic()
+    """Open a connection. An address without an answer gets further tests inside connect_seconds, and each other cause ends at once."""
+    psycopg, started, limit = driver(), time.monotonic(), profile['connect_seconds']
     password = profile_password(profile)
-    address = probe(profile)
-    name, limit = profile['name'], profile['connect_seconds']
-    left = max(1, math.ceil(limit - (time.monotonic() - started))) if limit else 2**31 - 1
+    for pause in (*REPEAT_SECONDS, None):
+        left = limit - (time.monotonic() - started) if limit else None
+        try:
+            return login_once(psycopg, profile, password, left)
+        except StoreFault as fault:
+            if fault.cause != 'outage' or pause is None or limit and time.monotonic() - started + pause >= limit:
+                raise
+        time.sleep(pause)
+
+
+def login_once(psycopg, profile, password, seconds):
+    started, name = time.monotonic(), profile['name']
+    address = probe(profile, seconds)
+    left = max(1, math.ceil(seconds - (time.monotonic() - started))) if seconds else 2**31 - 1
     certificate = profile.get('sslrootcert')
     if certificate not in (None, 'system'):
         certificate = str(profiles_file().parent / Path(certificate).expanduser())
@@ -186,7 +200,7 @@ class Session:
     opening = 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'
 
     def __init__(self, profile):
-        self.profile, self.requests = profile, 0
+        self.profile, self.requests, self.lost = profile, 0, None      # lost: the outage that ended the line
         # The server stops a statement after statement_seconds. The client waits longer for the message that says so.
         self.grace = profile['connect_seconds'] or PROFILE_DEFAULTS['connect_seconds']
         self.seconds = profile['statement_seconds'] + self.grace if profile['statement_seconds'] else None
@@ -205,16 +219,18 @@ class Session:
                 if isinstance(text, str) and UNSENDABLE.search(text):
                     raise ValueError('the server cannot hold a text with a NUL character or an unpaired surrogate')
         if self.profile.get('silent'):
-            raise StoreFault('outage', self.profile['outage'])
+            self.lost = StoreFault('outage', self.profile['outage'])
+            raise self.lost
         self.requests += 1
         try:
             with self.watch() as ended:
                 cursor = self.db.execute(query, values)
                 return cursor.fetchall() if cursor.description else []
         except (psycopg.Error, OSError) as error:
-            if ended.is_set():
-                raise self.silence() from None
-            raise statement_fault(self.profile['name'], error) from None
+            fault = self.silence() if ended.is_set() else statement_fault(self.profile['name'], error)
+            if fault.cause == 'outage':
+                self.lost = fault
+            raise fault from None
 
     @contextmanager
     def watch(self):
@@ -266,18 +282,28 @@ FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespac
 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
 WHERE n.nspname=%s AND c.relkind IN ('r','p','v','m','f')"""
 
+# The number of the server and of its database, or NULL without the right on the function. query_to_xml reads the function only
+# when the right exists, so the value needs no statement of its own.
+IDENTITY = r"""(SELECT CASE WHEN has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE') THEN
+  substring(query_to_xml('SELECT system_identifier FROM pg_catalog.pg_control_system()', false, true, '')::text from '<system_identifier>(\d+)<')
+  || ' ' || (SELECT oid FROM pg_catalog.pg_database WHERE datname=current_database())::text END)"""
+
 COLLECTION = """
-SELECT k.collection_id, k.schema_name, k.revision, k.title,
+SELECT k.collection_id, k.schema_name, k.revision, k.title, {} AS identity,
        n.oid IS NOT NULL AS present, coalesce(has_schema_privilege(n.oid, 'USAGE'), false) AS usable
 FROM {}.kb_collection k LEFT JOIN pg_catalog.pg_namespace n ON n.nspname=k.schema_name"""
 
 
 def collection_rows(session, collection=None):
     from psycopg import sql
-    query = sql.SQL(COLLECTION).format(sql.Identifier(session.profile['schema']))
+    query = sql.SQL(COLLECTION).format(sql.SQL(IDENTITY), sql.Identifier(session.profile['schema']))
     if collection is not None:
         return session.run(query + sql.SQL(' WHERE k.collection_id=%s'), [collection])
     return session.run(query + sql.SQL(' ORDER BY k.collection_id COLLATE "C"'))
+
+
+def identity_digest(text):
+    return None if text is None else hashlib.sha256(text.encode()).hexdigest()
 
 
 def collections(profile):
@@ -299,7 +325,7 @@ class Collection:
         self.collection, self.profile = collection, profile['name']
         self.session = session = Session(profile)
         try:
-            rows = ([dict(usable=True, revision='', title=None, schema_name=staged)] if staged else
+            rows = ([dict(usable=True, revision='', title=None, schema_name=staged, identity=None)] if staged else
                     collection_rows(session, collection))
             if not rows or not rows[0]['usable']:
                 # One text for both causes: the reply does not tell that a hidden collection exists.
@@ -308,6 +334,7 @@ class Collection:
                 raise StoreFault('permission', f'the server of profile {self.profile} gives this identity no collection with the ID {collection}')
             row = rows[0]
             self.revision, self.title, schema = row['revision'], row['title'], row['schema_name']
+            self.identity, self.returned = identity_digest(row['identity']), None
             self.fields, hidden = {}, set()
             for column in session.run(COLUMNS, [schema]):
                 (self.fields.setdefault(column['name'], set()).add(column['field']) if column['readable'] else hidden.add(column['name']))

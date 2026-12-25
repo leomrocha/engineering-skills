@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from collection_store import Storage, StoreFault, is_sample, open_collection, refusal_cause, storage_file
+from collection_store import Attempt, Storage, StoreFault, is_sample, open_collection, refusal_cause, storage_file
 import excerpts
 from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
@@ -92,7 +92,8 @@ SEARCH_DESCRIPTIONS = {
 }
 CATALOG_TOOLS = {
     'list_kbs': ('Return each configured KB alias with its availability, layers, supported tools and error. Call it '
-                 'first and pass one returned alias as kb or in sources. Use detail references for a bounded inventory.',
+                 'first and pass one returned alias as kb or in sources. Use detail references for a bounded inventory; '
+                 'changed_during_call names a file that changed while the call read it.',
                  'detail aliases limit offset snapshot reply_bytes', ''),
     'search_kbs': ('Return ranked matches from the selected local aliases, one state per source in sources before '
                    'matches, the linked records and the outcome. Call it for a question with no known record ID. '
@@ -108,10 +109,14 @@ CATALOG_TOOLS = {
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
                    'With detail references, excerpt gives the text of a match around the words of term; excerpt_total counts the '
                    'characters of a longer text, excerpt_size sets another length, and excerpts counts the texts that the size limit left out. '
-                   'A word that no searched source holds gets the nearest stored word: corrected in the source state names it, '
+                   'absent_words stands before matches and names each word of term that no searched source holds, with the similar '
+                   'stored word in suggestion, its count and its call. '
+                   'word_coverage says that no match of the page holds each subject word of term. '
+                   'A word that no configured source holds gets the nearest stored word: corrected in the source state names it, '
                    'match_explanation.corrected marks its matches, and mode phrase searches the typed text only. '
                    'related_rules gives the stored rules, requirements, recommendations and definitions that relate to the found records '
-                   'and stand outside the matches, each with its source and the reason of the relation. '
+                   'and stand outside the matches, each with its source and the reason of the relation. With detail references they stand '
+                   'short, and complete_call gives their complete rows. '
                    'replaced_by_editions names the recorded later editions of the source of a record; it is no end date of the record. '
                    'recovery stands in a reply without a match, when each match holds a corrected word, and when each match is only a link between two concepts. causes names '
                    'what each source lacks. records holds what the other written forms, the linked concepts, the text without the '
@@ -131,11 +136,11 @@ CATALOG_TOOLS = {
               'object form contains term, with public annotations, attestations, the stored derivation and its conflicts. Call it to read facts by a literal substring. '
               'recovery stands in a reply without a row, as in search_kbs. '
               'Call meanings for the definitions of a written form; call passage_source for the passage of a fact.',
-              'kb term limit offset related_limit related_offset recovery_limit recovery_offset', 'kb'),
+              'kb term limit offset related_limit related_offset recovery_limit recovery_offset time_limit', 'kb'),
     'meanings': ('Return the ontology meanings of one exact written form with definitions, domains, forms and '
                  'citations. Supply as_of (YYYY-MM-DD) to filter by validity. recovery stands in a reply without a meaning, as in search_kbs. '
                  'Call it to define a term. Call facts for '
-                 'the facts about the entity of a meaning.', 'kb term language as_of limit offset recovery_limit recovery_offset', 'kb term'),
+                 'the facts about the entity of a meaning.', 'kb term language as_of limit offset recovery_limit recovery_offset time_limit', 'kb term'),
     'fact_record': ('Read one fact by exact ID and optional catalog source revision. derivation gives the rule, run '
                     'date, premises and limits of the one stored proof. origin and the validity dates describe the '
                     'stored assertion. conflicts lists the violations that use a fact of the proof.',
@@ -218,11 +223,12 @@ ARGUMENTS.update({
                      'further model of the source, and a name takes this model. Without it the model of the knowledge base answers '
                      'alone. Example: ["all"].',
     'related_limit': f'Count of the general rules in related_rules, with no upper limit; 0 gives each one. Default {rule_search.RELATED}, '
-                     f'or {rule_search.RELATED_REFERENCES} for search_kbs with detail references. '
+                     f'or {rule_search.RELATED_REFERENCES} short rows for search_kbs with detail references, where a count gives complete rows. '
                      'Example: 200.',
     'related_offset': 'Offset in the general rules of the same page; take it from related_rules.page.next_offset. Example: 50.',
     'recovery_limit': 'Count of the records, and of the documents of each cause, in recovery, with no upper limit; 0 gives each one. '
-                      'Default 1000. Example: 200.',
+                      'Default 1000; search_kbs with detail references gives the count of the documents until a call names this argument. '
+                      'Example: 200.',
     'recovery_offset': 'Offset in the records and the documents of recovery; take it from recovery.page.next_offset or from '
                        'next_offset of a cause. Example: 1000.',
     'role_text': 'Count of characters up to which the search reads the text of a page record for its role, a contents page or an '
@@ -253,6 +259,8 @@ LIST_ARGUMENTS = {
     'limit': 'Count of rows per page. Without it, or with 0, the reply holds every row. page.total counts all. Example: 200.',
     'offset': 'Row offset of the page; take it from page.next_offset. Example: 200.',
 }
+LIST_TIME = {'time_limit': 'Seconds for the rows of the list; 0 means no limit. Default 30. At the limit the reply gives the rows read so far, '
+                           'incomplete with the reason, and page.next_call. Example: 120.'}
 TOOL_ARGUMENTS.update({
     'find_rules': rule_search.ARGUMENTS,
     'search_kbs': {
@@ -281,8 +289,10 @@ TOOL_ARGUMENTS.update({
     'passages': {'term': 'Literal substring of the passage ID, summary or locator, case and accents ignored. '
                          'Example: "OC-S024".', **LIST_ARGUMENTS},
     'facts': {'term': 'Literal substring of the fact ID, subject, predicate, object, subject form or object form, '
-                      'case and accents ignored. Example: "bearing".', **LIST_ARGUMENTS},
-    'meanings': {'term': 'Exact written form, case and accents ignored. Example: "ontology".', **LIST_ARGUMENTS,
+                      'case and accents ignored. A complete fact ID gives this fact first. Example: "bearing".', **LIST_ARGUMENTS,
+              'limit': f'Count of facts per page; 0 gives every one. Default {CASE_LIMIT}. page.total counts all, and page.next_call gives '
+                       'the next page. Example: 20.', **LIST_TIME},
+    'meanings': {'term': 'Exact written form, case and accents ignored, or a complete meaning ID. Example: "ontology".', **LIST_ARGUMENTS, **LIST_TIME,
                  'limit': 'Count of meanings per page; 0 gives every one. Default 1000. page.total counts all. Example: 20.'},
     'private_records': {'term': 'Literal substring of the record ID or content, case and accents ignored. '
                                 'Example: "pump".', **LIST_ARGUMENTS},
@@ -545,15 +555,94 @@ def list_range(args, default=None):
     return -1 if limit is None else limit, offset
 
 
-def meanings(db, args, *, probe=False, count=False):
-    """One result per meaning, including historical records unless the caller supplies a date. count=True gives their number."""
+# The time of a list of facts or meanings without time_limit, in seconds, and the rows that get their details in one step.
+LIST_SECONDS, LIST_STEP = 30, 10
+
+
+class ListTime:
+    """The time limit of one list. ended is True when the limit left out rows, and fetched counts the rows of a complete read."""
+
+    def __init__(self, seconds=None):
+        seconds = LIST_SECONDS if seconds is None else seconds
+        if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not 0 <= seconds < float('inf'):
+            raise ValueError('time_limit must be a number of seconds from 0; 0 means no limit')
+        self.seconds, self.end = seconds, time.monotonic() + seconds if seconds else None
+        self.ended, self.fetched = False, None
+        self.by_key = False     # the rows come from a key, so the list starts again at the same offset
+
+    def over(self):
+        return self.end is not None and time.monotonic() >= self.end
+
+    def fetch(self, db, sql, params):
+        """The rows that the query gives before the end of the time."""
+        rows = []
+        db.set_progress_handler(lambda: int(self.over()), 1000)
+        try:
+            for row in db.execute(sql, params):
+                rows.append(row)
+            self.fetched = len(rows)
+        except sqlite3.OperationalError as error:
+            if 'interrupted' not in str(error):
+                raise
+            self.ended = True
+        finally:
+            db.set_progress_handler(None, 0)
+        return rows
+
+    def detailed(self, rows, step):
+        """step(part) for the rows, part by part, up to the end of the time. The first part always runs."""
+        done = []
+        for start in range(0, len(rows), LIST_STEP):
+            if done and self.over():
+                self.ended = True
+                break
+            done += step(rows[start:start + LIST_STEP])
+        return done
+
+    def page(self, tool, args, rows, count):
+        """The keys page and incomplete of the reply. The page of a complete list equals the one of list_page."""
+        offset, limit = args.get('offset', 0), settings.count_limit(args.get('limit'), CASE_LIMIT)
+        if not self.ended:
+            page = list_page(args, rows, lambda: self.counted(count), CASE_LIMIT)
+            if not self.ended:
+                return dict(page=following_call(tool, args, page))
+        first = not offset and self.fetched is not None and (limit is None or self.fetched < limit)
+        page = dict(offset=offset, limit=limit or 0, total=self.fetched if first else None, has_more=True,
+                    next_offset=offset + (0 if self.by_key else len(rows)))
+        reason = (f'time limit of {self.seconds:g} s reached: this reply gives {len(rows)} rows, and '
+                  + (f'the list has {page["total"]}. ' if first else 'the count of all rows is unknown. ')
+                  + ('next_call gives the rows after them.' if rows and not self.by_key else
+                     ('These rows hold term as their key, and other rows can exist. ' if rows else 'Rows can exist. ')
+                     + 'next_call reads the list without a time limit, and search_kbs reads the word index of the source.'))
+        page = following_call(tool, args, page, **({} if rows and not self.by_key else {'time_limit': 0}))
+        return dict(page=page, incomplete=reason)
+
+    def counted(self, count):
+        """The count of all rows, or 0 with ended when the time ended the count."""
+        rows = self.fetch(*count())
+        return rows[0][0] if rows and not self.ended else 0
+
+
+def following_call(tool, args, page, **more):
+    """The page with the call for the rows after it."""
+    if not page['has_more']:
+        return page
+    return dict(page, next_call=dict(tool=tool, arguments={**{name: value for name, value in args.items() if not name.startswith('_')},
+                                                          'offset': page['next_offset'], **more}))
+
+
+def meanings(db, args, *, probe=False, count=False, clock=None):
+    """One result per meaning, including historical records unless the caller supplies a date. A meaning ID also selects its meaning.
+
+    count=True gives their number. clock (ListTime) limits the time; count=True then gives the arguments of ListTime.fetch."""
     term = args['term'].strip()
     if not term:
         raise ValueError('meanings requires a nonempty written form')
     limit, offset = list_range(args, CASE_LIMIT)
     register_normalized(db)
-    filters = ['normalized(f.written_form) = ?']
-    params = [_normalize(term)]
+    exact = db.execute('SELECT 1 FROM kb_meaning WHERE meaning_id=?', (term,)).fetchone() if not probe else None
+    filters = ['(normalized(f.written_form) = ? OR m.meaning_id = ?)' if exact else 'normalized(f.written_form) = ?']
+    params = [_normalize(term), term] if exact else [_normalize(term)]
     if 'language' in args:
         if not re.fullmatch(LANGUAGE_TAG, args['language']):
             raise ValueError('language must be a BCP 47 language tag')
@@ -582,22 +671,31 @@ def meanings(db, args, *, probe=False, count=False):
                JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id=?
                ORDER BY f.language,f.written_form,mf.form_type"""
     if count:
-        return db.execute('SELECT count(*) FROM (' + query + ')', (*params, -1, 0)).fetchone()[0]
+        counting = db, 'SELECT count(*) FROM (' + query + ')', (*params, -1, 0)
+        return counting if clock else db.execute(*counting[1:]).fetchone()[0]
     if probe:
         db.execute(query, (*params, 0, 0))
         db.execute(forms + ' LIMIT 0', ('',))
         return
-    results = []
-    for row in db.execute(query, (*params, limit, offset)):
-        item = dict(row)
-        item['definitions'] = json.loads(item['definitions'])
-        item['forms'] = [dict(form) for form in db.execute(forms, (item['meaning_id'],))]
-        results.append(item)
-    return results
+
+    def detailed(rows):
+        return [dict(row, definitions=json.loads(row['definitions']), forms=[dict(form) for form in db.execute(forms, (row['meaning_id'],))])
+                for row in rows]
+    if clock is None:
+        return detailed(db.execute(query, (*params, limit, offset)))
+    rows = clock.fetch(db, query, (*params, limit, offset))
+    if clock.ended and not rows and not offset:
+        # The comparison of every written form took the time. The keys give the equal form or the meaning with this ID at once.
+        clock.by_key = True
+        rows = db.execute(query.replace(filters[0], 'm.meaning_id = ?' if exact else 'f.written_form = ?', 1),
+                          (term, *params[1 + bool(exact):], limit, 0)).fetchall()
+    return clock.detailed(rows, detailed)
 
 
-def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None, count=False):
-    """The records of a list tool, or one record of a source tool. count=True gives the number of records of the list."""
+def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=None, count=False, clock=None):
+    """The records of a list tool, or one record of a source tool. count=True gives the number of records of the list.
+
+    clock (ListTime) limits the time of the list facts; count=True then gives the arguments of ListTime.fetch."""
     search = SOURCES.get(name, name)
     sql, key, fields = SEARCH[search]
     fact_annotations_available = False
@@ -618,8 +716,8 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         if search == 'passages':
             return rule_search.name_replaced(db, [passage_with_evidence(db, result)])[0]
         return rule_search.name_replaced(db, statements_with_meanings(db, [result]))[0]
-    limits = list_range(args)
-    term = args.get('term', '')
+    limits = list_range(args, CASE_LIMIT if clock else None)
+    term, plain = args.get('term', ''), sql
     params, filters = [], []
     if exact_id is not None:
         filters.append(key + '=?')
@@ -637,15 +735,8 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         params.extend([_normalize(term)] * len(matches))
     if filters:
         sql += ' WHERE ' + ' AND '.join(filters)
-    if count:
-        return db.execute('SELECT count(*) FROM (' + sql + ')', params).fetchone()[0]
-    rows = db.execute(sql + ' ORDER BY ' + key + ' LIMIT ? OFFSET ?', (*params, *limits))
-    result = [dict(row) for row in rows]
-    if search == 'passages':
-        return rule_search.name_replaced(db, [passage_with_evidence(db, row) for row in result])
-    if search == 'statements':
-        return rule_search.name_replaced(db, statements_with_meanings(db, result))
-    if name == 'facts':
+    def detailed_facts(result):
+        """The facts with their public annotations, object forms, attestations, proof and conflicts."""
         from scoped_union import add_scoped_union_evidence
 
         object_entities={}
@@ -667,6 +758,25 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
             if forms:
                 fact['object_entity']=forms
         return rule_search.name_replaced(db, add_scoped_union_evidence(db, add_attestations(db, result, alias), alias))
+
+    if count:
+        counting = db, 'SELECT count(*) FROM (' + sql + ')', params
+        return counting if clock else db.execute(*counting[1:]).fetchone()[0]
+    order = ' ORDER BY ' + key
+    named = clock and term and db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (term,)).fetchone()
+    if named:       # the fact with this ID comes first, and then each fact with a text that holds the ID
+        order, params = f' ORDER BY {key}=? DESC,{key}', [*params, term]
+    listing = sql + order + ' LIMIT ? OFFSET ?', (*params, *limits)
+    rows = clock.fetch(db, *listing) if clock else db.execute(*listing)
+    if named and clock.ended and not rows and not limits[1]:
+        clock.by_key, rows = True, db.execute(plain + f' WHERE {key}=?', (term,)).fetchall()
+    result = [dict(row) for row in rows]
+    if search == 'passages':
+        return rule_search.name_replaced(db, [passage_with_evidence(db, row) for row in result])
+    if search == 'statements':
+        return rule_search.name_replaced(db, statements_with_meanings(db, result))
+    if name == 'facts':
+        return clock.detailed(result, detailed_facts) if clock else detailed_facts(result)
     return result
 
 
@@ -1045,6 +1155,9 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                 raise ValueError('file is already designated by another alias')
             with ExitStack() as opening:
                 db = opening.enter_context(closing(open_collection(path)))
+                if offline and not copy.unchanged():
+                    storage.attempt.replaced = True
+                    raise ValueError('a refresh replaced the offline copy during the opening: repeat the call')
                 if selected is not None:
                     info['_opened'] = True
                 if {'private_record','private_reference'} == {n for n in table_names(db) if not n.startswith('sqlite_')}:
@@ -1170,6 +1283,7 @@ def storage_report(config, data_root, project, *, kb=None, check=False):
 
     check opens each selected collection as a call of the server does."""
     storage = Storage(project, report=True)
+    storage.test_now = check
     configured, official = launch_paths(config, data_root)
     metadata = catalog_metadata(configured, official, project=project, compact=True, storage=storage)
     paths = metadata[1]
@@ -1197,20 +1311,41 @@ def storage_report(config, data_root, project, *, kb=None, check=False):
             else:
                 continue        # the file of another alias
             rows.append(dict(kb=alias, collection=route.collection, route=route.route, profile=route.profile, source=route.source,
-                             copy=public, passed_over=passed_over))
+                             copy=public, passed_over=passed_over, **({'state': storage.report_state(alias)} if route.profile else {})))
     text = storage.settings.get('all_from')
     return dict(settings=str(storage_file(project)) if storage.text is not None else None, collections=rows,
                 **({'all_from': text, 'listed': check} if text else {}))
 
 
-def compact_inventory_result(catalog, databases, aliases, total, page, wire_limit=None):
+def accept_server(config, data_root, project, kb, *, save=False):
+    """Take the present server of an alias as the known one (kb/resources.py storage accept)."""
+    storage = Storage(project, report=True)
+    paths = catalog_metadata(*launch_paths(config, data_root), project=project, compact=True, storage=storage)[1]
+    if storage.needs_list([kb], paths):
+        storage.list_all(paths)
+    if kb not in storage.routes:
+        raise ValueError('unknown KB alias: ' + kb)
+    return storage.accept(kb, save=save)
+
+
+def compact_inventory_result(catalog, databases, aliases, total, page, wire_limit=None, changing=(), changed=(), later=()):
+    """The compact list of the aliases. changing names the files that changed in each probe, changed the files that changed
+    during this call, and later the files of an earlier page that changed after it."""
     from catalog_search import TOOLS, catalog_revision, compact_page, impact_kinds
 
-    rows = []
+    rows, changing = [], set(changing)
     for alias in aliases:
-        info = catalog.get(alias)
+        info, revision = catalog.get(alias), None
         if alias in databases:
-            revision, _ = catalog_revision(databases[alias], info)
+            try:
+                revision, _ = catalog_revision(databases[alias], info)
+            except ValueError:
+                changing.add(alias)     # another file replaced the open one
+        if alias in changing:
+            rows.append(dict(kb=alias, availability='changed', kinds=[], tools=[], revision=None,
+                             reason='the file changed during each of two probes, so this row gives no revision and no record kinds',
+                             action='repeat the call for this alias after the writer of the file ends', **published_copy(info, {})))
+        elif alias in databases:
             tools = list(info.get('tools', []))
             if 'facts' in tools:
                 tools.append('fact_record')
@@ -1236,6 +1371,8 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
         requested=total, probed=len(aliases), available=sum(row['availability']=='available' for row in rows),
         opened=sum(bool(catalog.get(alias, {}).get('_opened', alias in databases)) for alias in aliases),
     ))
+    changed = sorted({*changed, *changing})
+    base.update(**({'changed_during_call': changed} if changed else {}), **({'changed_after_an_earlier_page': sorted(later)} if later else {}))
     return compact_page(base, rows, 'aliases', wire_limit=wire_limit, diagnostic_tool='list_kbs')
 
 
@@ -1423,13 +1560,19 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError(f'{alias} does not support {name}: the copy postgresql gives ' + ', '.join(server.supported) +
                                  '. The route sqlite and an offline copy give the other tools')
             params = {key: value for key, value in args.items() if key not in ('kb', 'source_revision')}
+            if name == 'facts':     # the server has its own time limit
+                params = dict({'limit': CASE_LIMIT}, **{key: value for key, value in params.items() if key != 'time_limit'})
             try:
                 found = server.reply(name, params, info.get('_annotation_extensions'))
             except StoreFault as fault:
                 raise ValueError(f'{alias}: {fault}') from None
+            if name == 'facts' and 'time_limit' in args:
+                found['filters_not_applied'] = ['time_limit']
             if 'page' in found:
                 found.update(recovered(databases, alias, name, params, found['page']), cache_identity=None,
                              query={'tool': name, **{key: value for key, value in args.items() if not key.startswith('_')}})
+                if name == 'facts':
+                    found['page'] = following_call(name, args, found['page'])
             return {'kb': alias, **found}
         if name == 'impact':
             if 'impact' not in published(alias, info, databases).get('tools', ()):
@@ -1450,9 +1593,10 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError('exact fact identity unavailable or ambiguous')
             return {'kb': alias, 'result': found[0]}
         if name == 'meanings':
-            result = meanings(db, params)
-            page = list_page(params, result, lambda: meanings(db, params, count=True), CASE_LIMIT)
-            return {'kb': alias, 'result': result, 'page': page, **recovered(databases, alias, name, params, page)}
+            clock = ListTime(params.pop('time_limit', None))
+            result = meanings(db, params, clock=clock)
+            page = clock.page(name, args, result, lambda: meanings(db, params, count=True, clock=clock))
+            return {'kb': alias, 'result': result, **page, **({} if clock.ended else recovered(databases, alias, name, params, page['page']))}
         if name == 'media_record':
             from catalog_search import media_record
             return {'kb':alias,'result':media_record(db,params['id'])}
@@ -1516,12 +1660,14 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         if name in {'facts', 'passages', 'passage_source'}:
             from catalog_search import catalog_revision
             revision, _ = catalog_revision(db, info)
-            result = read_records(db, name, params, alias=alias)
-            page = {} if name in SOURCES else {'page': list_page(
-                params, result, lambda: read_records(db, name, params, alias=alias, count=True))}
+            clock = {'clock': ListTime(params.pop('time_limit', None))} if name == 'facts' else {}
+            result = read_records(db, name, params, alias=alias, **clock)
+            count = lambda: read_records(db, name, params, alias=alias, count=True, **clock)
+            page = {} if name in SOURCES else clock['clock'].page(name, args, result, count) if clock else {'page': list_page(params, result, count)}
             if name in SEARCH:
                 page.update(related_to(db, alias, name, result, params))
-                page.update(recovered(databases, alias, name, params, page['page']))
+                if 'incomplete' not in page:
+                    page.update(recovered(databases, alias, name, params, page['page']))
             if catalog_revision(db, info)[0] != revision:
                 raise ValueError('catalog changed during query, retry the same operation')
             return {'kb': alias, 'result': result, **page, 'revision': revision, 'cache_identity': None,
@@ -1601,11 +1747,12 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return dict(row, _unopened=True) if path is not None and path.is_file() else row
 
         @contextmanager
-        def current(aliases, *, again=False, until=None):
+        def current(aliases, *, again=False, until=None, attempt=None):
             """The catalogue for one call: the files and the server collections of aliases (None: each one).
 
             A file stays open for the next calls. A changed storage.json closes the files. Each call opens its server
-            collections itself and closes them. until is the last time for the wait for a file check (None: no limit)."""
+            collections itself and closes them. until is the last time for the wait for a file check (None: no limit).
+            attempt is the run of the call."""
             nonlocal catalog, connections, access, metadata, storage, tried
             if catalog is None or again or Storage(project).text != storage.text:
                 configured, official = launch_paths(config, data_root)
@@ -1617,7 +1764,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             if not storage:
                 yield entries, connections, access
                 return
-            plan, paths = storage.for_call(), dict(metadata[1])
+            plan, paths = storage.for_call(attempt), dict(metadata[1])
             if plan.needs_list(aliases, paths):
                 plan.list_all(paths)
             wanted = {alias for alias, route in plan.routes.items() if not route.local and (aliases is None or alias in aliases)}
@@ -1642,13 +1789,18 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return [path for alias, path in files.items() if not plan or plan.routes[alias].local]
         local_models.warm(local_files)
 
-        def compact_dispatch(name, args, observe, started, until):
+        def word_files(paths, plan):
+            """The configured local files whose word index can say that a word has a correct spelling. The search opens none of them."""
+            return {alias: path for alias, path in paths.items() if path is not None and (not plan or plan.routes[alias].local)}
+
+        def compact_dispatch(name, args, observe, started, until, attempt):
             from catalog_search import compact_search_sources, compact_search_scope_gap
 
             validate_arguments(name, args, CATALOG_TOOLS)
             permitted = compact_permission()
             configured, official = launch_paths(config, data_root)
             plan = Storage(project)
+            plan.attempt = attempt
             metadata = catalog_metadata(configured, official, project=project, compact=True, storage=plan)
             asked = called_aliases(name, args)
             if plan.needs_list(asked, metadata[1]):
@@ -1675,8 +1827,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 checked_args = dict(args, snapshot=receipt['metadata']) if receipt else args
                 selected, total, page = compact_inventory_selection(checked_args, paths, stamp)
                 seen = {} if receipt is None else receipt['observed']
-                if any(catalog_file_stamp(paths.get(alias)) != prior for alias, prior in seen.items()):
-                    raise ValueError('inventory source revision changed, restart at offset 0 without snapshot')
+                later = [alias for alias, prior in seen.items() if catalog_file_stamp(paths.get(alias)) != prior]
                 opening = {alias: catalog_file_stamp(paths.get(alias)) for alias in selected}
                 metadata_pin = page['snapshot']
                 page['snapshot'] = supplied or _token([metadata_pin, opening])
@@ -1692,21 +1843,34 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
                 if name == 'list_kbs':
-                    if any(catalog_file_stamp(paths.get(alias)) != before for alias, before in opening.items()):
-                        raise ValueError('inventory source revision changed during probe, restart at offset 0')
-                    inventory_snapshots[page['snapshot']] = dict(metadata=metadata_pin, observed={**seen, **opening})
+                    moved = lambda stamps: [alias for alias, before in stamps.items() if catalog_file_stamp(paths.get(alias)) != before]
+                    changed = moved(opening)
+                    changing = []
+                    if changed:
+                        # One file that a writer changes leaves the rows of the other files valid: probe this file one more time.
+                        again = {alias: catalog_file_stamp(paths.get(alias)) for alias in changed}
+                        opening.update(again)
+                        entries, readers = open_until(until, temporary, official, project=project, access=scoped_access,
+                                                      selected=set(changed), metadata=metadata, storage=plan)
+                        scoped_catalog.update(entries)
+                        scoped_readers = {**{alias: db for alias, db in scoped_readers.items() if alias not in again}, **readers}
+                        if compact_permission() != permitted:
+                            raise ValueError('catalog permissions changed during lookup, restart under current access')
+                        changing = moved(again)
+                    inventory_snapshots[page['snapshot']] = dict(metadata=metadata_pin, observed={**opening, **seen})
                     if len(inventory_snapshots) > 16:
                         del inventory_snapshots[next(iter(inventory_snapshots))]
                     from catalog_search import INVENTORY_WIRE_LIMIT, reply_bytes
                     return compact_inventory_result(scoped_catalog, scoped_readers, selected, total, page,
-                                                    reply_bytes(args, INVENTORY_WIRE_LIMIT))
+                                                    reply_bytes(args, INVENTORY_WIRE_LIMIT), changing, changed, later)
                 if name == 'search_kbs':
                     for alias in selected:
                         if alias not in scoped_catalog:
                             scoped_catalog[alias] = dict(kb=alias, _availability='absent',
                                                          error='unknown KB alias', tools=[])
                 operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
-                result = operation(scoped_readers, name, waited(args, started, until))
+                given = waited(name, args, started, until, attempt)
+                result = operation(scoped_readers, name, dict(given, _files=word_files(paths, plan)) if name == 'search_kbs' else given)
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(scoped_catalog.get(args['kb']), scoped_readers))
                 if compact_permission() != permitted:
@@ -1722,26 +1886,47 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             seconds = search_seconds(args) if name == 'search_kbs' and enforce_mcp else None
             return None if seconds is None else started + max(seconds / 2, seconds - SOURCE_SECONDS)
 
-        def waited(args, started, until):
-            """The arguments of a search with the end of its time, when the wait for a file check took a part of the time."""
+        def waited(name, args, started, until, attempt):
+            """The arguments of a search with the end of its time, when the wait for a file check or an earlier run took a part of the time."""
+            from catalog_search import search_seconds
+            if attempt.number > 1 and name == 'search_kbs':
+                seconds = search_seconds(args)
+                return args if seconds is None else dict(args, _until=started + seconds)
             if until is None or time.monotonic() - started < 1:
                 return args
-            from catalog_search import search_seconds
             return dict(args, _until=started + search_seconds(args))
 
         def dispatch(_, name, args, observe=None):
-            started = time.monotonic()
+            """The reply of one call. A lost line of a server collection drops the complete result, and the call runs again."""
+            started, attempt = time.monotonic(), Attempt(use_of(name))
+            while True:
+                result = fault = None
+                try:
+                    result = one_run(name, args, observe, started, attempt)
+                except (ValueError, OSError, sqlite3.Error) as error:
+                    fault = error
+                following = attempt.next()
+                if following is None:
+                    if fault is not None:
+                        raise fault
+                    return result
+                attempt = following
+
+        def one_run(name, args, observe, started, attempt):
             until = last_wait(name, args, started)
             compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
             if compact or 'source_revision' in args:
-                return compact_dispatch(name, args, observe, started, until)
-            with current(called_aliases(name, args), again=name == 'list_kbs', until=until) as (entries, readers, permitted):
-                result = full_dispatch(entries, readers, permitted, name, waited(args, started, until), observe)
+                return compact_dispatch(name, args, observe, started, until, attempt)
+            with current(called_aliases(name, args), again=name == 'list_kbs', until=until, attempt=attempt) as (entries, readers, permitted):
+                given = waited(name, args, started, until, attempt)
+                if name == 'search_kbs':
+                    given = dict(given, _files=word_files(metadata[1], storage))
+                result = full_dispatch(entries, readers, permitted, name, given, observe, attempt)
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(entries.get(args['kb']), readers))
                 return result
 
-        def full_dispatch(catalog, connections, access, name, args, observe):
+        def full_dispatch(catalog, connections, access, name, args, observe, attempt):
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
             operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
             if name in LOCAL_VIEWS:
@@ -1774,11 +1959,13 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                                               and (mode == 'live' or name not in providers)))
                     if live:
                         result = operation(connections, name, args)
+                        if attempt.next() is not None:
+                            return result       # the call runs again, so this run asks no provider
                         return outbound.submit(complete_external, result, live, phrase, dbpedia_resource(args), observe, args.get('term',''))
             return operation(connections, name, args)
 
         def proof(alias, identifier):
-            with current([alias]) as (entries, readers, _):
+            with current([alias], attempt=Attempt('reasoning')) as (entries, readers, _):
                 return proof_of(entries, readers, alias, identifier)
 
         def proof_of(catalog, connections, alias, identifier):
@@ -1814,6 +2001,16 @@ def with_same_file(paths, aliases):
 
 # The operations of the local interface that read a file only.
 LOCAL_VIEWS = {'graph_neighbors', 'random_graph_start', 'browse', 'open_record'}
+
+
+RECORD_TOOLS = {'statement_source', 'passage_source', 'fact_record', 'get', 'source', 'discovery_record', 'media_record',
+                'private_record_exact', 'open_record'}
+REASONING_TOOLS = {'answer_goal', 'consult_case', 'find_rules', 'impact', 'evaluate', 'select', 'discover'}
+
+
+def use_of(name):
+    """The use of an offline copy that a tool makes: storage.json can permit another age for each."""
+    return 'record' if name in RECORD_TOOLS else 'reasoning' if name in REASONING_TOOLS else 'search'
 
 
 def called_aliases(name, args):

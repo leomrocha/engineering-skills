@@ -288,12 +288,12 @@ class FilterAndSizeTests(Fixture):
 
     def test_a_small_compact_reply_keeps_its_states(self):
         from resource_mcp import result_bytes
-        full = self.search('zzqq', 'links', detail='references')
+        full = self.search('zzqq', 'links', detail='references', recovery_limit=1000)
         without = result_bytes({name: value for name, value in full.items() if name != 'recovery'})
         # The reply gives its own size limit in query, in two representations.
         for size in range(without + 60, without + 6000, 250):
             with self.subTest(size=size):
-                reply = self.search('zzqq', 'links', detail='references', reply_bytes=size)
+                reply = self.search('zzqq', 'links', detail='references', recovery_limit=1000, reply_bytes=size)
                 self.assertLessEqual(result_bytes(reply), size)
                 self.assertEqual((reply['outcome'], [row['kb'] for row in reply['sources']]), ('complete', ['links']))
                 found = reply.get('recovery', {})
@@ -301,6 +301,24 @@ class FilterAndSizeTests(Fixture):
                     self.assertTrue(row.get('documents') or 'reply_bytes 0' in found['shortened'])
                     self.assertNotEqual(row.get('next_offset'), 0)
                 self.assertTrue('causes' in found or 'reply_bytes 0' in found.get('shortened', 'reply_bytes 0'))
+
+    def test_a_compact_reply_gives_the_count_of_the_documents_and_the_call(self):
+        reply = self.search('zzqq', 'links', detail='references')
+        row = next(row for row in reply['recovery']['causes'] if row['cause'] == 'extraction-failed')
+        self.assertEqual((row['count'], 'documents' in row), (50, False))
+        self.assertIn('text recognition', row['action'])
+        following, found, offset = row['next_call'], [], 0
+        while offset is not None:
+            part = self.server.call(following['tool'], **{**following['arguments'], 'recovery_limit': 20}, recovery_offset=offset)
+            cause = next(row for row in part['recovery']['causes'] if row['cause'] == 'extraction-failed')
+            found += [document['source_id'] for document in cause['documents']]
+            offset = cause.get('next_offset')
+        self.assertEqual(sorted(found), [f'd{n:02}' for n in range(50)])
+        for more in (dict(following['arguments']), dict(detail='references', source_id='d07'), dict(detail='references', recovery_offset=0), dict(detail='full'), {}):
+            with self.subTest(more=more):
+                whole = self.search(**{'term': 'zzqq', 'source': 'links', **{name: value for name, value in more.items() if name != 'sources'}})
+                documents = next(row for row in whole['recovery']['causes'] if row['cause'] == 'extraction-failed')['documents']
+                self.assertEqual(len(documents), 1 if 'source_id' in more else 50)
 
     def test_the_search_texts_become_fewer_with_their_count(self):
         reply = self.search('Maschinenelement', 'links', kinds=['statement'], detail='references', reply_bytes=7000)

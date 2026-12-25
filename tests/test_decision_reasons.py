@@ -392,6 +392,55 @@ class PolicyInputs(unittest.TestCase):
                 self.assertTrue(found["vpn"])
                 self.assertEqual(asks("bearing loads"), needed)
 
+    def test_a_second_order_owns_its_own_condition(self):
+        for text in ("The VPN is mandatory, and before a release tell the owner.", "The VPN is mandatory and before a release tell the owner.",
+                     "The VPN is mandatory, before a release tell the owner.", "The VPN is mandatory: before a release tell the owner.",
+                     "Before a release tell the owner and connect the VPN.", "Before a release tell the owner, connect the VPN.",
+                     "The VPN is mandatory, when a download fails, stop.", "The VPN is required (see the plan for the release).",
+                     "The VPN is mandatory because we download files for the hospital.", "The VPN is mandatory, e.g. for downloads.",
+                     "Never disconnect the VPN before the release ends.",
+                     "Le VPN est obligatoire, et avant une livraison prévenez le responsable."):
+            with self.subTest(text=text):
+                self.assertIs(policy.vpn_rule(text), True)
+                self.assertIsNone(policy.vpn_condition(text))
+        text = "Before each download connect the VPN, and before a release tell the owner."
+        self.assertEqual(policy.vpn_condition(text), "Before each download")
+
+    def test_a_condition_that_names_no_separate_work_holds_each_scope(self):
+        needed = "confirm VPN for this research scope"
+        for text in ("The VPN is mandatory, and before a release tell the owner.", "The VPN is mandatory for our company.",
+                     "The VPN is mandatory for this client.", "The VPN is mandatory for contributors.",
+                     "The VPN is mandatory for all agents and tools.", "The VPN is mandatory for partners with access to the drawings.",
+                     "Use the VPN for all traffic.", "Use the VPN for every connection.", "Connect the VPN before any outgoing connection.",
+                     "Connect the VPN before any HTTP request.", "Connect the VPN before any API call.", "Connect the VPN before any remote access.",
+                     "Connect the VPN before any command.", "Before each prompt, connect the VPN.", "Connect the VPN before each step.",
+                     "Connect the VPN during execution.", "Use the VPN for the whole duration.", "Use the VPN for legal purposes.",
+                     "Connect the VPN before you run a script.", "Connect the VPN before contacting any outside service.",
+                     "Use the VPN for downloads and any other connection.", "Use the VPN for downloads and for all contributors.",
+                     "Use the VPN for downloads and otherwise.", "The VPN is mandatory (for example for downloads).",
+                     "Le VPN est obligatoire pour les agents.", "Connectez le VPN avant toute connexion sortante.",
+                     "Connectez le VPN avant chaque commande.", "Le VPN est obligatoire pour notre client."):
+            with self.subTest(text=text):
+                found, asks = self.policy_of(text + "\n")
+                self.assertTrue(found["vpn"])
+                self.assertEqual(asks("bearing loads"), needed)
+
+    def test_a_wide_word_beside_a_named_work_leaves_the_limit(self):
+        for text, inside in (
+                ("The VPN is required for the client portal.", "portal prices"),
+                ("Connect the VPN before any access to the supplier catalogue.", "supplier parts"),
+                ("Connect the VPN before you open the remote archive.", "archive index"),
+                ("The VPN is required for the archive portal and its pages.", "archive index"),
+                ("Use the VPN for access to the supplier and archive portals.", "supplier parts"),
+                ("The VPN is required: for downloads, uploads and mail transfers.", "uploads of drawings"),
+                ("Connect the VPN before a release and tell the owner.", "release notes"),
+                ("Le VPN est obligatoire pour le portail du fournisseur.", "portail des prix")):
+            with self.subTest(text=text):
+                found, asks = self.policy_of(text + "\n")
+                self.assertEqual((found["vpn"], found["restrictions"][0]["applies"]), (False, policy.VPN_NAMED_WORK))
+                self.assertEqual(asks(inside), "confirm VPN for this research scope")
+                self.assertIn(found["restrictions"][0]["condition"], asks("bearing loads")[0])
+
     def test_an_order_without_a_condition_adds_no_field_to_the_policy(self):
         found, _ = self.policy_of("The VPN is mandatory.\n")
         self.assertEqual([set(row) for row in found["restrictions"]], [{"rule", "source"}])

@@ -21,7 +21,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
-from collection_store import Storage, StoreFault
+from collection_store import Attempt, Storage, StoreFault
 from catalog_search import file_token
 import kb_stats_readers as readers
 import mcp_catalog
@@ -74,12 +74,8 @@ def inventory(scope, db=None):
         storage.list_all(paths)
     entries = []
     for alias, path in paths.items():
-        copy = storage.resolve(alias, path) if storage and (db is None or alias in db) else None
+        copy, store = observed(storage, alias, path) if storage and (db is None or alias in db) else (None, None)
         if copy is not None and (copy.server is not None or copy.fault is not None):
-            store = None
-            if copy.server is not None:
-                with closing(copy.server):
-                    store = server_store(copy)
             entries.append(dict(alias=alias, group='server' if alias not in canonical else 'canonical', path=None, file=path,
                                 copy=copy, code='no_copy', store=store))
             continue
@@ -96,6 +92,20 @@ def inventory(scope, db=None):
             entries.append(dict(alias=name, group='external', path=item['path'],
                                 code=readers.regular(item['path']) or 'adapter'))
     return entries
+
+
+def observed(storage, alias, path):
+    """(copy, observation of a server collection or None). A line that ends during the counts starts them again."""
+    storage.attempt = Attempt()
+    while True:
+        copy, store = storage.resolve(alias, path), None
+        if copy.server is not None:
+            with closing(copy.server):
+                store = server_store(copy)
+        following = storage.attempt.next()
+        if following is None:
+            return copy, store
+        storage.attempt = following
 
 
 def file_copy(entry, store):

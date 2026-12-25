@@ -724,15 +724,56 @@ def related_reply(parts, args):
         total=len(rows), offset=offset, limit=limit or 0, relations=dict(relations)), gaps)
 
 
+# The start of the text of a short rule, in characters.
+SHORT_RULE = 160
+SOURCE_OBLIGATION = re.compile(r'\bobligation word of the source: ([^)]*)\)', re.I)
+# The month May has a date after it or a word of time before it, and it is no obligation word.
+MONTH = re.compile(r'\b(?:May(?=,?\s+\d)|((?:\d|\b(?i:in|from|of|by|since|until|till|before|after|during|between|through|early|late|mid|next|last))[\s-]+)May)\b(?!\s+not\b)')
+CONDITION = re.compile(r'\b(?:if|when|whenever|where|unless|while|until|provided that)\b(?:[^,;:.]|(?<=\d)[.,](?=\d))*', re.I)
+# The obligation words, the strongest first.
+OBLIGATIONS = [re.compile(rf'\b(?:{words})\b', re.I) for words in (
+    'shall not|shall|must not|must|is prohibited|is required', 'should not|should', 'may not', 'may')]
+
+
+def obligation_word(text):
+    """The strongest obligation word of a rule, or None. A word of a condition counts only when the rest of the text has none."""
+    named = SOURCE_OBLIGATION.search(text)
+    if named:
+        return named[1].strip()
+    text = MONTH.sub(r'\1', text)
+    return next((found[0] for part in (CONDITION.sub(' ', text), text) for words in OBLIGATIONS if (found := words.search(part))), None)
+
+
+def short_rule(row):
+    """The short form of a related rule beside compact references: its identity, its relation, the start of its text, its
+    obligation word and each stored field of its validity. A cut text has its complete length in text_total."""
+    text = ' '.join(' '.join(filter(None, (row.get('condition'), row.get('action'), row.get('text')))).split())
+    obligation, start = obligation_word(row.get('action') or '') or obligation_word(text), text[:SHORT_RULE + 1]
+    if len(text) > SHORT_RULE:
+        start = (start.rpartition(' ')[0] or text[:SHORT_RULE]) + ' …'
+    short = {name: row[name] for name in ('kb', 'kind', 'id', 'version', 'relation') if name in row}
+    short['text'] = start if len(text) > SHORT_RULE else text
+    if len(text) > SHORT_RULE:
+        short['text_total'] = len(text)
+    if obligation:
+        short['obligation'] = obligation
+    if row.get('exceptions'):
+        short['exceptions_total'] = len(row['exceptions'])
+    return {**short, **{name: row[name] for name in ('status', 'valid_from', 'valid_until', 'replaced_by_editions') if row.get(name)}}
+
+
 def related_page(page, state, gaps):
     """The reply with some of the related rules, and the way to the rest. state gives the counts of all of them, and it can
-    give next_call: the call for the rules after this page, without its offset."""
-    following, state = state.get('next_call'), {name: value for name, value in state.items() if name != 'next_call'}
+    give next_call: the call for the rules after this page, without its offset. It can also give complete_call: the call for the
+    complete rows of this page, without its place. The rows are short then."""
+    following, complete = state.get('next_call'), state.get('complete_call')
+    state = {name: value for name, value in state.items() if name not in ('next_call', 'complete_call')}
     total, offset = state['total'], state['offset']
     more = offset + len(page) < total
     text = (f'Stored rules and rule statements that relate to the found records and stand outside the matches of this page: {total} (' + '; '.join(
                 f'{name}: {count}' for name, count in state['relations'].items()) + '). '
-            f'This reply shows {len(page)}. reason names the relation of each one. A relation does not say that the rule applies.'
+            f"This reply shows {len(page)}{' in a short form, and complete_call gives their complete rows' if complete and page else ''}. "
+            f"{'relation' if complete else 'reason'} names the relation of each one. A relation does not say that the rule applies."
             if total else 'The comparison gave no rule with a relation to the found records.' if gaps
             else 'No stored rule and no rule statement has a relation to the found records.')
     if more and not page:
@@ -741,15 +782,21 @@ def related_page(page, state, gaps):
     elif more:
         text += (f' The same call with related_offset {offset + len(page)} gives the next ones, and with related_limit 0 it '
                  'gives all of them' + (' that fit in reply_bytes; reply_bytes 0 sets no size limit.' if following else '.'))
-    documents = {(row['kb'], row['document_id']): f"{row.get('source') or row['document_id']} ({row['further_rules_of_document']})"
+    documents = {} if complete else {(row['kb'], row['document_id']): f"{row.get('source') or row['document_id']} ({row['further_rules_of_document']})"
                  for row in page if 'further_rules_of_document' in row}
     if documents:
         text += (' These documents hold further rules without such a relation, with the count of each document: '
                  + '; '.join(documents.values()) + '.')
     if gaps:
         text += ' The comparison is incomplete: ' + '; '.join(f"{gap['kb']}: {gap['reason']}" for gap in gaps) + '.'
-    return dict(text=text, rules=page, **dated_fields(page), information='INCOMPLETE' if gaps else 'COMPLETE',
+    dates = dated_fields(page)
+    if complete:
+        page = [short_rule(row) for row in page]
+        dates.pop('dated', None)        # each short row holds its dates
+    return dict(text=text, rules=page, **dates, information='INCOMPLETE' if gaps else 'COMPLETE',
                 **({'gaps': gaps} if gaps else {}),
+                **({'complete_call': dict(complete, arguments=dict(complete['arguments'], related_limit=len(page), related_offset=offset))}
+                   if complete and page else {}),
                 page=dict(state, has_more=more, next_offset=offset + len(page) if more and page else None,
                           **({'next_call': dict(following, arguments=dict(following['arguments'], related_offset=offset + len(page)))}
                              if following and more and page else {})))

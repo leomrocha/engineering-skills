@@ -224,6 +224,51 @@ class SilentRelay(Relay):
             pass
 
 
+class Door(Relay):
+    """A relay that shuts and opens again at one port, so the profile stays the same.
+
+    lose(mark, when, times) ends the line of a client message with the mark: when 'before', the server never gets it; when
+    'after', the server gets it and its answer is lost. after: a mark that must come first. target can change."""
+
+    def __init__(self, target):
+        self.mark, self.when, self.times, self.first = None, 'after', 0, None
+        super().__init__(target)
+
+    def lose(self, mark, when='after', times=float('inf'), after=None):
+        self.mark, self.when, self.times, self.first = mark, when, times, after
+
+    def forward(self, source, sink):
+        client = source.getpeername() != self.target
+        try:
+            while part := source.recv(65536):
+                if client:
+                    if self.first and self.first in part:
+                        self.first = None
+                    elif self.mark and not self.first and self.mark in part and self.times > 0:
+                        self.times -= 1
+                        if self.when == 'after':
+                            source.shutdown(socket.SHUT_RDWR)       # the answer finds no reader
+                            sink.sendall(part)
+                        return
+                sink.sendall(part)
+        except OSError:
+            pass
+        finally:
+            for end in (source, sink):
+                try:
+                    end.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def shut(self):
+        self.close()
+
+    def open(self):
+        self.lines = []
+        self.listener = socket.create_server(('127.0.0.1', self.port))
+        threading.Thread(target=self.serve, daemon=True).start()
+
+
 def server_reason():
     """The reason why the server tests cannot run, or None."""
     if not ADDRESS or not SECRET:

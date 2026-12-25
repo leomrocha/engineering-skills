@@ -865,11 +865,29 @@ class ProjectContext(test_phase1_recall.RecallProject):
         (self.project / "result.json").write_text("changed")
         (self.project / "absent.json").unlink()
         found = self.context("Review pump 7.")
-        self.assertEqual({row["task"]: (row["state"], row["reason"]) for row in found["changed_sources"]["items"]},
-                         {ident: row[1:] for ident, row in cases.items()})
-        self.assertEqual({row["conditions"]["head"] for row in found["changed_sources"]["items"]}, {"12 m"})
+        for field, state in (("changed_sources", "changed"), ("unconfirmed_work", "unknown")):
+            self.assertEqual({row["task"]: (row["state"], row["reason"]) for row in found[field]["items"]},
+                             {ident: row[1:] for ident, row in cases.items() if row[1] == state})
+            self.assertEqual({row["conditions"]["head"] for row in found[field]["items"]}, {"12 m"})
         self.assertEqual(found["earlier_work"], {"total": 0, "items": []})
         self.assertEqual(self.gaps(found, "earlier_work"), ["the searched sources hold no record: tasks"])
+
+    def test_a_task_without_a_stage_is_changed_only_when_a_source_changed(self):
+        cases = {
+            "same": ({}, None),
+            "method": ({"revision": "method-0"}, "active method revision differs"),
+            "input": ({"input_digest": "0" * 64}, "input digest differs"),
+            "result": ({}, "result artifact digest differs"),
+        }
+        self.journal_of(*((ident, "Pump 7", "VERIFIED", {"stage": None}, fields) for ident, (fields, _) in cases.items()),
+                        ("bare", "Pump 7", "VERIFIED", {"stage": None, "purpose": None, "input_revision": None}, {"input_digest": None}))
+        (self.project / "result.json").write_text("changed")
+        found = self.context("Review pump 7.")
+        self.assertEqual({row["task"]: row["reason"] for row in found["changed_sources"]["items"]},
+                         {**{ident: reason for ident, (_, reason) in cases.items() if reason}, "bare": "input digest differs"})
+        self.assertEqual([(row["task"], row["state"], row["reason"]) for row in found["unconfirmed_work"]["items"]],
+                         [("same", "unknown", "missing task identity pin: stage")])
+        self.assertEqual(found["earlier_work"]["total"], 0)
 
     def test_a_malformed_policy_stops_the_search_and_a_repair_restores_it(self):
         self.journal_of(("one", "Pump 7", "VERIFIED", {}, {}))

@@ -30,8 +30,9 @@ REVISION = 'engineering_skills.revision'
 LATE = 'ES001'
 LOCK_SECONDS = 120
 # The tables of a collection schema that hold no record of the file.
-OWN_TABLES = ('kb_search_text', 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part')
-PRIVATE_TABLES = ('kb_refused', 'kb_origin', 'kb_batch', 'kb_change')
+OWN_TABLES = ('kb_search_text', 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
+              'kb_operation')
+PRIVATE_TABLES = ('kb_refused', 'kb_origin', 'kb_batch', 'kb_change', 'kb_operation')
 # Further columns of a change that name its search texts: a deleted row does not give them later.
 CHANGE_COLUMNS = {'kb_meaning': ('entity_id',), 'media_segment': ('media_reference_id',)}
 RECORDS = {'source_statement': ('statement', 'statement_id'), 'src_source_passage': ('passage', 'passage_id'), 'kb_fact': ('fact', 'fact_id'),
@@ -63,6 +64,11 @@ CREATE TABLE {0}.kb_text_vector(model text NOT NULL, definition text NOT NULL, s
 CREATE TABLE {0}.kb_text_part(kind text NOT NULL, id text COLLATE "C" NOT NULL, revision bigint NOT NULL, part bigint NOT NULL,
   digest bytea NOT NULL, facts text NOT NULL, PRIMARY KEY(kind, id, revision, part));
 CREATE INDEX kb_text_part_digest ON {0}.kb_text_part(digest);"""
+# The receipt of each write command: one row for each transaction that changed records. ended is true at its last one.
+OPERATION_TABLE = """
+CREATE TABLE IF NOT EXISTS {0}.kb_operation(operation_id text NOT NULL, command text NOT NULL, input_sha256 text NOT NULL, base_revision text NOT NULL,
+  revision text NOT NULL, ended boolean NOT NULL, committed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(operation_id, revision));"""
+STATE_TABLES += OPERATION_TABLE
 
 # The functions of SQLite that a CHECK or a statement of the load path uses. kb_key keeps an entry of a unique index short:
 # PostgreSQL refuses an index entry above about 2,700 bytes.
@@ -306,7 +312,7 @@ class WriteSession(Session):
     opening = 'SET default_transaction_read_only=off'
 
     def __init__(self, profile, collection, schema=None, generation=None):
-        self.collection, self.schema, self.generation, self.broken = collection, schema, generation, None
+        self.collection, self.schema, self.generation, self.broken, self.lock_seconds = collection, schema, generation, None, LOCK_SECONDS
         super().__init__(profile)
         self.db.prepare_threshold = 5
         psycopg = driver()
@@ -425,7 +431,7 @@ class WriteSession(Session):
         self.run('BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE')
         try:
             before, self.seconds = self.seconds, None
-            self.run(f"SET LOCAL statement_timeout={LOCK_SECONDS * 1000}")
+            self.run(f"SET LOCAL statement_timeout={max(1, round(self.lock_seconds * 1000))}")
             self.run('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [f"{self.profile['schema']} {self.collection}"])
             self.run('SET LOCAL statement_timeout TO DEFAULT')
             self.seconds = before
@@ -434,7 +440,7 @@ class WriteSession(Session):
         except StoreFault as fault:
             self.rollback()
             if fault.cause == 'server' and self.broken is None:
-                raise StoreFault('server', f'another writer holds the collection for more than {LOCK_SECONDS} s') from None
+                raise StoreFault('server', f'another writer holds the collection for more than {self.lock_seconds:g} s') from None
             raise
 
     def rollback(self):
@@ -860,6 +866,7 @@ class ServerConnection:
         self.skipped, self.closed_statements, self.skipped_dates, self.archive_copy = {}, [], [], None
         self.total_changes, self.in_transaction, self.revision, self.as_of, self.further = 0, False, None, None, {}
         self.known, self.version = None, 0
+        self.operation = None       # the write command of kb/collection_load.py whose receipt each transaction writes
         self.read_layout()
 
     # The tables
@@ -985,9 +992,13 @@ class ServerConnection:
         """Open the transaction of a change with the lock and the generation of the writer."""
         if self.in_transaction:
             return
+        if self.operation is not None:
+            self.operation.begin()
         self.session.begin()
         self.in_transaction = True
         try:
+            if self.operation is not None:
+                self.operation.require_new()
             # Another process can have changed the tables before this transaction got the lock.
             if self.session.one('SELECT md5(string_agg(xmin::text,\' \' ORDER BY kind COLLATE "C",name COLLATE "C")) FROM kb_origin') != self.layout_mark:
                 self.read_layout()
@@ -1110,6 +1121,8 @@ class ServerConnection:
         self.session.run('UPDATE kb_state SET revision=%s', [self.revision])
         self.session.run(form('UPDATE {}.kb_collection SET revision=%s WHERE collection_id=%s', quoted(self.session.profile['schema'])),
                          [self.revision, self.session.collection])
+        if self.operation is not None:
+            self.operation.receipt(self.revision)
         self.written = True
 
     def commit(self):
@@ -1125,6 +1138,8 @@ class ServerConnection:
         self.in_transaction = False
         if self.written:
             self.known = self.revision
+            if self.operation is not None:
+                self.operation.committed(self.revision)
 
     def rollback(self):
         if self.in_transaction:

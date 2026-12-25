@@ -13,7 +13,8 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - Transaction, PostgreSQL: one read-only transaction with `REPEATABLE READ` for each call and collection.
 - Files, SQLite: the database, `kb.json`, the word index and the vector files of the user cache.
 - Files, PostgreSQL: `storage.json`, `postgresql.json` and the password file. No index file.
-- Failure: `ALIAS: REASON` for an exact call, and the outcome `incomplete` or `unavailable` of one source for a search. The other sources answer. A line without an answer ends at the client limit with the cause `outage`.
+- Failure: `ALIAS: REASON` for an exact call, and the outcome `incomplete` or `unavailable` of one source for a search. The other sources answer. A line without an answer ends at the client limit with the cause `outage`. A line that ends during a call starts the call again, at one revision of one copy. Test: `tests/test_outage_recovery.py`, `Outage`.
+- Offline copy: it answers after an outage, another server or an earlier revision. A refused login, a denied access, a wrong certificate, an absent extension, an invalid query and an empty result open no other copy. Test: `Outage`, `Return`.
 
 ## Tools of the knowledge server
 
@@ -45,7 +46,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 
 - `kb/kb_stats.py`: counts for each collection, read-only. State: six counts work (`documents`, `editions`, `sections`, `passages`, `statements`, `facts`). Each other count has the reason `server_copy`. Test: `Access`.
 - `kb/writing_profile.py`: rules of `controlled-language` for the writing brief. State: a collection with a PostgreSQL route gives the diagnostic `lookup_failed`. No file answers in its place. Test: `tests/test_storage_routing.py`, `Files`.
-- `kb/resources.py storage`: settings and the copy of each alias. State: `works`. Test: `Command`.
+- `kb/resources.py storage`: settings and the copy of each alias. State: `works`. `accept` takes the present server as the known one. Test: `Command`, and `tests/test_outage_recovery.py`, `Return`.
 - `harness/operations.py` and `harness/cli.py`: calls of the tools above. State: as each tool. `eng_sk recall --source knowledge` names the copy of each collection in `copies`. Test: `tests/test_postgres_routing.py`, `Outage`, and `tests/test_storage_routing.py`, `OfflineCopy`.
 - `kb/resources.py --db`, `kb/local_ui.py`: one named SQLite file. State: `not built`.
 - `kb/search_index.py`, `kb/vector_index.py`, `kb/rule_search.py`: word, vector and rule indexes of a file. State: `not built`.
@@ -60,6 +61,8 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 
 - `stage`, `compare`: copy a file to the server and compare it. State: `works`. Test: `Stage`.
 - `switch`, `export`: change the writer in both directions. State: `works`. Test: `Writer`, `WayBack`.
+- `refresh`: brings the offline copy to the present state. State: `works`. Test: `tests/test_outage_recovery.py`, `Refresh`.
+- `settle` and `--operation-id`: the receipt of a write without an answer. State: `works` for `load`, `withdraw`, `correct-literal` and `sources` on the server; a file keeps no receipt. `stage`, `switch`, `create` and `vectors` compare the present state at a repeated call. `kb/ingest_loop.py` uses its own work state. Test: `tests/test_outage_recovery.py`, `OpenWrites`.
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.
 - `load`, `withdraw`, `correct-literal`, `sources`: the rules of `kb/ontology.py` and `kb/load_sources.py`. State: `works`; equal records on both stores. Test: `DirectWrites`.
 - `vectors`: stored vectors of a file. State: `works` for the load; no tool searches them. Test: `Vectors`.

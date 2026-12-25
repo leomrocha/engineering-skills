@@ -224,6 +224,140 @@ class DocumentTests(PassageProject):
         self.assertEqual(self.cli(*shlex.split(few["next"])[1:])["references"], rows[3:6])
 
 
+class WordStatementTests(PassageProject):
+    """The reply states what the matches hold of the request: its main words, the absent words and the words near them."""
+
+    TOOLS = (
+        "def rotate(shape):\n    '''Rotate a shape by an angle around its centre.'''\n    return shape\n\n\n"
+        "def mirror(shape):\n    '''Mirror a shape at a line.'''\n    return shape\n\n\n"
+        "def calibrate(sensor):\n    '''Calibrate a humidity sensor against two reference salts.'''\n    return sensor\n\n\n"
+        "def salts():\n    '''Read the table of the reference salts.'''\n    return []\n\n\n"
+        "def line_width(line):\n    '''Give the width of a line of the drawing.'''\n    return line\n")
+
+    def words(self, text, *options, source="helpers"):
+        page = self.ask(text, *options, source=source)
+        return page, self.state(page, source)
+
+    def test_the_reply_names_the_main_words_that_no_match_holds_together(self):
+        self.put("tools/draw.py", self.TOOLS)
+        self.put("docs/a.md", "The compressor starts at noon.\n\nThe warranty of the ladder ends in May.\n\nThe filter is blue.\n")
+        for source, text, words in (
+                ("helpers", "mirror a humidity table", {"mirror", "humidity"}),
+                ("helpers", "rotate the humidity sensor", {"rotate", "humidity"}),
+                ("documents", "What is the warranty of the compressor?", {"warranty", "compressor"}),
+                ("helpers", "calibrate a barometer", {"calibrate", "barometer"})):
+            with self.subTest(text=text):
+                page, row = self.words(text, source=source)
+                main = row["main_words"]
+                self.assertLessEqual(words, set(main["words"]))
+                self.assertEqual((main["together"], main["fewer"]), (0, page["total"]))
+                self.assertGreater(page["total"], 0)
+                self.assertTrue(main["note"].startswith("no match holds these words together"), main["note"])
+
+    def test_a_present_function_holds_the_main_words_together(self):
+        self.put("tools/draw.py", self.TOOLS)
+        for text, ident in (("calibrate the humidity sensor", "tools/draw.py#L11"), ("rotate a shape by an angle", "tools/draw.py#L1"),
+                            ("read the table of the salts", "tools/draw.py#L16")):
+            with self.subTest(text=text):
+                page, row = self.words(text)
+                main = row["main_words"]
+                self.assertEqual(page["references"][0]["reference"]["id"], ident)
+                self.assertGreaterEqual(main["together"], 1)
+                self.assertEqual(main["together"] + main["fewer"], page["total"])
+                self.assertNotIn("note", main)
+
+    def test_one_subject_word_gives_no_main_words_and_a_similar_spelling_holds_none(self):
+        self.put("tools/draw.py", self.TOOLS)
+        for text in ("mirror", "search the function that uses a mirror"):
+            row = self.words(text)[1]
+            self.assertNotIn("main_words", row, text)
+        page, row = self.words("mirorr a shape")
+        self.assertIn("similar spelling only: mirorr (mirror)", page["references"][0]["match"]["reason"])
+        self.assertEqual((row["main_words"]["words"], row["main_words"]["together"]), (["mirorr", "shape"], 0))
+
+    def test_each_weaker_match_stays_reachable(self):
+        for number in range(130):
+            self.put(f"log/n{number}.md", f"The crew reads the pressure in shift {number}.\n")
+        self.put("docs/turbine.md", "The turbine needs a new blade.\n")
+        text = "pressure of the turbine"
+        page, row = self.words(text, "--limit", "50", source="documents")
+        self.assertEqual((page["total"], row["main_words"]["together"], row["main_words"]["fewer"], row["few_words"]), (131, 0, 131, 130))
+        self.assertEqual(len(self.pages(shlex.join(["eng_sk", "recall", text, "--source", "documents", "--limit", "50"]))), 131)
+
+    def test_an_absent_word_gets_the_near_words_of_the_files(self):
+        self.put("tools/draw.py", self.TOOLS + "\n\ndef calibration_date():\n    '''Date of the last calibration.'''\n")
+        page, row = self.words("calibrator for a glockenspiel sensor")
+        self.assertEqual(row["absent_words"], ["calibrator", "glockenspiel"])
+        self.assertEqual(row["near_words"], dict(calibrator=dict(words=["calibrate", "calibration"], total=2),
+                                                 glockenspiel=dict(words=[], total=0)))
+        self.assertNotIn("near_words", self.words("humidity sensor")[1])
+        self.assertEqual(self.words("sensor 48213")[1]["near_words"], {"48213": dict(words=[], total=0)})
+        self.put("docs/a.md", "The insulated wall is dry.\n")
+        self.assertEqual(self.words("insulator of the wall", source="documents")[1]["near_words"],
+                         dict(insulator=dict(words=["insulated"], total=1)))
+
+    def test_a_long_list_of_near_words_gives_its_total_and_the_command_for_each_one(self):
+        count = operations.NEAR_WORDS + 5
+        names = [f"transform{chr(97 + number // 26)}{chr(97 + number % 26)}" for number in range(count)]
+        self.put("docs/a.md", "The cabinet is grey.\n\n" + " ".join(names) + "\n")
+        near = self.words("cabinet transformator", source="documents")[1]["near_words"]["transformator"]
+        self.assertEqual((len(near["words"]), near["total"]), (operations.NEAR_WORDS, count))
+        page = self.cli(*shlex.split(near["more"])[1:])
+        near = self.state(page, "documents")["near_words"]["transformator"]
+        self.assertEqual((sorted(near["words"]), near["total"], "more" in near), (names, count, False))
+
+
+class AddressTests(PassageProject):
+    def test_an_address_is_one_word(self):
+        self.put("tools/net.py", "def split(text):\n    '''Give part 0 and part 1 of a text of 127 letters to a relay.'''\n\n\n"
+                                 "def listen(port):\n    '''Open the relay on 127.0.0.1 and wait.'''\n")
+        self.put("docs/net.md", "The hall has 10 doors, 0 windows and 7 lamps.\n\nThe printer answers at 10.0.0.7:9100.\n\n"
+                                "The scanner answers at 10.0.0.70.\n\nThe subnet is 10.0.0.7/24.\n")
+        page = self.ask("a relay on 127.0.0.1", source="helpers")
+        self.assertEqual(page["references"][0]["reference"]["id"], "tools/net.py#L5")
+        self.assertEqual([row["match"]["reason"].split(";")[0] for row in page["references"]],
+                         ["the passage holds relay, 127.0.0.1", "the passage holds relay"])
+        self.assertEqual(sorted(self.ids("10.0.0.7")), ["docs/net.md#L3", "docs/net.md#L7"])
+        self.assertEqual(self.ids("What is at 10.0.0.70?"), ["docs/net.md#L5"])
+        self.assertEqual(self.state(self.ask("printer at 10.0.0.8"), "documents")["absent_words"], ["10.0.0.8"])
+
+    def test_an_address_beside_its_name_and_a_port(self):
+        self.put("docs/net.md", "The server 10.0.0.7:8080 is new.\n\nThe server 10.0.0.9 is old.\n\nThe server 10.0.0.7 has two fans.\n")
+        self.assertEqual(sorted(self.ids("Restart server 10.0.0.7")), ["docs/net.md#L1", "docs/net.md#L5"])
+        self.assertEqual(self.ids("Restart server 10.0.0.9"), ["docs/net.md#L3"])
+        self.assertNotIn("docs/net.md#L1", self.ids("Restart server 10.0.0.7:443"))
+
+    def test_an_address_beside_a_letter_is_one_word(self):
+        self.put("docs/a.md", "该程序在10.20.30.41上启动模拟服务。\n\nFirmware v1.2.3.4 needs a restart.\n\n"
+                              "サーバーは10.20.30.42です。\n\nCabinets 10, 20, 30 and 41 stand in the hall.\n")
+        for request, address, line in (("模拟服务 10.20.30.41", "10.20.30.41", "docs/a.md#L1"), ("firmware 1.2.3.4 restart", "1.2.3.4", "docs/a.md#L3"),
+                                       ("サーバー 10.20.30.42", "10.20.30.42", "docs/a.md#L5"), ("firmware v1.2.3.4", "1.2.3.4", "docs/a.md#L3")):
+            with self.subTest(request=request):
+                page = self.ask(request)
+                row = self.state(page, "documents")
+                self.assertEqual(page["references"][0]["reference"]["id"], line)
+                self.assertNotIn(address, row.get("absent_words", []))
+                self.assertNotEqual(row.get("main_words", {}).get("together"), 0)
+        self.assertEqual(self.state(self.ask("cabinet 10.20.30.4"), "documents")["absent_words"], ["10.20.30.4"])
+
+    def test_a_single_digit_without_a_name_gives_no_weight(self):
+        self.put("docs/a.md", "Tray 3 has 2 screws, 5 nuts, 6 pins and 8 clips for the hatch.\n")
+        self.put("docs/b.md", "The hatch of the vessel opens to the outside of the hall and carries a red lamp with a long cable.\n")
+        self.assertEqual(self.ids("the hatch of the vessel, after 2 or 5 or 6 or 8")[0], "docs/b.md#L1")
+        self.assertEqual(self.ids("tray 3"), ["docs/a.md#L1"])
+
+    def test_a_cache_of_an_earlier_version_is_read_again(self):
+        self.put("docs/net.md", "The relay answers at 192.168.4.20.\n")
+        first = self.ask("192.168.4.20")
+        self.assertEqual(first["total"], 1)
+        [stored] = (self.cache / "engineering-skills/recall").glob("*-documents.json")
+        body = json.dumps(json.loads(stored.read_bytes())["files"], separators=(",", ":")).replace(
+            '"192.168.4.20":1', '"192":1,"168":1,"4":1,"20":1').encode()
+        head = f'{{"version":2,"project":"{self.store.key}","sha256":"{passages.digest(body)}","files":'
+        stored.write_bytes(head.encode() + body + b"}")
+        self.assertEqual(self.ask("192.168.4.20"), first)
+
+
 class FunctionTests(PassageProject):
     CODE = ('import os\n\n\ndef read_meter(path):\n    """Return the counter value of one energy meter. It opens the file."""\n    return 1\n\n\n'
             'class ParcelQueue:\n    """Order the parcels of a depot by their weight."""\n\n    @property\n    def heaviest(self):\n'
@@ -441,6 +575,10 @@ class WordTests(unittest.TestCase):
     def test_words_of_names_and_scripts(self):
         for text, words in {"PassageMatch": ["passagematch", "passage", "match"], "eng_sk_recall": ["eng", "sk", "recall"],
                             "the M-020": ["m", "20"], "R\u00e9servoir": ["reservoir"], "HTTPServer": ["httpserver", "http", "server"],
+                            "at 10.0.0.1:80, http://10.0.0.2/8.": ["10.0.0.1", "80", "http", "10.0.0.2", "8"],
+                            "10.0.0.1-10.0.0.9": ["10.0.0.1", "10.0.0.9"], "255.255.255.255": ["255.255.255.255"],
+                            "256.1.1.7": ["256", "1", "1", "7"], "1.2.3.4.5": ["1", "2", "3", "4", "5"], "4.2.1": ["4", "2", "1"],
+                            "v1.2.3.4": ["v", "1.2.3.4"], "\u572810.20.30.41\u4e0a": ["\u5728", "10.20.30.41", "\u4e0a"], "2026.12.25": ["2026", "12", "25"],
                             "\u6c34\u6cf5\u505c\u6b62": ["\u6c34\u6cf5\u505c\u6b62"], "of the": []}.items():
             with self.subTest(text=text):
                 self.assertEqual(passages.text_words(text), words)

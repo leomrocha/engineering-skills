@@ -503,6 +503,7 @@ class CorrectedWords(FileCase):
             reply = call('search_kbs', term='eror polixy', sources=['one', 'two'], mode='auto')
             self.assertEqual([state['corrected']['words'] for state in reply['sources']], [dict(polixy='policy')] * 2)       # `two` holds eror
             self.words('three', rows=['The policy of the harbor.'])
+            self.files(one='one.sqlite3', three='three.sqlite3')        # `two` would spell budgte
         with self.server() as (call, _):
             reply = call('search_kbs', term='budgte policy', sources=['one', 'three'], mode='auto')
             self.assertEqual({row['kb'] for row in reply['matches'][:2]}, {'one', 'three'})
@@ -550,15 +551,18 @@ class CorrectedWords(FileCase):
                             self.assertNotIn('corrected', state)
                             if mode.get('mode') != 'typo':
                                 self.assertEqual({row['kb'] for row in reply['matches']}, {other})
-            self.assertEqual(call('search_kbs', term='valve', sources=['finance'])['sources'][0]['corrected']['matches'], 6)
+            alone = call('search_kbs', term='valve', sources=['finance'])
+            self.assertEqual((alone['page']['total'], 'corrected' in alone['sources'][0]), (0, False))
 
     def test_the_order_of_one_source_is_not_reused_beside_a_source_that_holds_the_word(self):
         self.words('finance', rows=self.VALUE)
         self.words('pumps', rows=self.VALVE)
         with self.server() as (call, _):
-            for sources, total in ((['finance'], 6), (['finance', 'pumps'], 6), (['finance'], 6), (['finance', 'pumps'], 6)):
-                reply = call('search_kbs', term='valve', sources=sources, mode='auto', page_size=20)
-                self.assertEqual((reply['page']['total'], {row['kb'] for row in reply['matches']}), (total, {sources[-1]}))
+            for term, sources, total in (('valxe', ['finance'], 6), ('valxe', ['finance', 'pumps'], 12), ('valve', ['finance'], 0),
+                                         ('valve', ['finance', 'pumps'], 6), ('valxe', ['finance'], 6), ('valve', ['finance'], 0)):
+                reply = call('search_kbs', term=term, sources=sources, mode='auto', page_size=20)
+                self.assertEqual((reply['page']['total'], {row['kb'] for row in reply['matches']}),
+                                 (total, set(sources if term == 'valxe' else sources[1:])))
 
     def test_a_partial_correction_adds_no_match_beside_the_typed_matches_of_another_source(self):
         self.words('one', rows=['The motor turns.', 'The gasket seals.'])
@@ -598,6 +602,124 @@ class CorrectedWords(FileCase):
                 following = call('search_kbs', **ask, offset=4, snapshot=reply['page']['snapshot'])
                 self.assertEqual((len(following['matches']), 'recovery' in following), (2, False))
             self.assertNotIn('recovery', call('search_kbs', term='value', sources=['texts'], mode='auto'))
+
+    def test_a_word_that_a_configured_source_spells_gets_a_statement_and_no_match_of_a_similar_word(self):
+        cases = (('valve', self.VALUE, self.VALVE, 'value', 6), ('gasket', ['The basket of the shop.', 'A basket.'], ['The gasket seals.'], 'basket', 2),
+                 ('Kupplung', ['Die Kupplang.'], ['Die Kupplung.'], 'kupplang', 1))
+        for number, (word, own, other, similar, count) in enumerate(cases):
+            self.words(f'own{number}', rows=own)
+            self.words(f'other{number}', rows=other)
+        with self.server() as (call, checked):
+            for number, (word, own, other, similar, count) in enumerate(cases):
+                for detail in ('full', 'references'):
+                    with self.subTest(word=word, detail=detail):
+                        reply = call('search_kbs', term=word, sources=[f'own{number}'], detail=detail, page_size=5, kinds=['statement'])
+                        row, = reply['absent_words']
+                        self.assertLess(list(reply).index('absent_words'), list(reply).index('matches'))
+                        self.assertEqual((reply['matches'], reply['page']['total'], reply['sources'][0]['outcome']), ([], 0, 'complete_no_match'))
+                        self.assertEqual((row['word'], row['sources'], row['spelled_in']), (word, [f'own{number}'], [f'other{number}']))
+                        self.assertIn(f'No record of own{number} holds the word "{word}"', row['text'])
+                        self.assertEqual((row['suggestion']['word'], row['suggestion']['documents']), (similar, count))
+                        following = row['suggestion']['next_call']
+                        self.assertEqual(following['arguments'], dict(term=similar, sources=[f'own{number}'], detail=detail, page_size=5, kinds=['statement']))
+                        self.assertEqual(call(following['tool'], **following['arguments'])['page']['total'], count)
+            self.assertFalse([name for name in checked if name.startswith('other')])      # the word index answers, and no other file opens
+
+    def test_a_typing_error_that_a_configured_source_holds_keeps_the_marked_matches(self):
+        cases = (('managment', 'management'), ('refered', 'referred'), ('maintainance', 'maintenance'), ('requirment', 'requirement'))
+        self.words('office', rows=[f'The {word} of the team.' for _, word in cases])
+        self.words('library', rows=[f'The {typed} of the team.' for typed, _ in cases] + [f'The {word} of part {n}.' for _, word in cases for n in range(12)])
+        with self.server() as (call, _):
+            for typed, word in cases:
+                for detail in ('full', 'references'):
+                    for mode in ({}, dict(mode='typo')):
+                        with self.subTest(typed=typed, detail=detail, mode=mode):
+                            reply = call('search_kbs', term=typed, sources=['office'], detail=detail, **mode)
+                            row, = reply['absent_words']
+                            self.assertEqual([match['match_explanation']['corrected'] for match in reply['matches']], [word])
+                            self.assertEqual((row['spelled_in'], row['typing_error_in'], row['suggestion']['word']), ([], ['library'], word))
+                            self.assertIn('counts as a typing error', row['text'])
+                            self.assertNotIn('correct spelling', row['text'])
+
+    def test_a_rare_word_of_a_configured_source_is_no_typing_error(self):
+        # The frequent word is a slip of no letter (valve, etching), or it stands in too few records (coating).
+        for number, (typed, word, count) in enumerate((('valve', 'value', 40), ('etching', 'thing', 40), ('coating', 'coasting', 5))):
+            self.words(f'own{number}', rows=[f'The {word}.'])
+            self.words(f'other{number}', rows=[f'The {typed}.', *[f'The {word} {n}.' for n in range(count)]])
+        with self.server() as (call, _):
+            for number, typed in enumerate(('valve', 'etching', 'coating')):
+                with self.subTest(typed=typed):
+                    reply = call('search_kbs', term=typed, sources=[f'own{number}'])
+                    row, = reply['absent_words']
+                    self.assertEqual((reply['page']['total'], row['spelled_in'], 'typing_error_in' in row), (0, [f'other{number}'], False))
+                    self.assertIn(f'The source other{number} holds it.', row['text'])
+                    self.assertNotIn('correct spelling', row['text'])
+
+    def test_the_form_of_a_typing_error(self):
+        for typed, word in (('occured', 'occurred'), ('recieve', 'receive'), ('existant', 'existent'), ('sofware', 'software'), ('developement', 'development')):
+            self.assertTrue(search_recovery.slip(typed, word), typed)
+        for typed, word in (('valve', 'value'), ('tension', 'version'), ('bread', 'read'), ('plane', 'plan'), ('value', 'Value'), ('', 'a'), ('sensor', 'tensor')):
+            self.assertFalse(search_recovery.slip(typed, word), typed)
+
+    def test_a_typing_error_and_the_mode_typo_keep_the_marked_matches_after_the_statement(self):
+        self.words('finance', rows=self.VALUE)
+        self.words('pumps', rows=self.VALVE)
+        with self.server() as (call, _):
+            for term, mode, spelled in (('vlaue', {}, []), ('valve', dict(mode='typo'), ['pumps'])):
+                for detail in ('full', 'references'):
+                    with self.subTest(term=term, detail=detail):
+                        reply = call('search_kbs', term=term, sources=['finance'], detail=detail, page_size=3, **mode)
+                        row, = reply['absent_words']
+                        self.assertEqual((reply['page']['total'], row['spelled_in'], row['suggestion']['documents']), (6, spelled, 6))
+                        self.assertEqual({match['match_explanation']['corrected'] for match in reply['matches']}, {'value'})
+                        self.assertIn('not the typed text', row['text'])
+                        self.assertNotIn('mode', row['suggestion']['next_call']['arguments'])
+
+    def test_the_matches_of_the_held_words_stay_beside_an_absent_word(self):
+        self.words('finance', rows=[*self.VALUE, 'The pressure of the market.'])
+        self.words('pumps', rows=self.VALVE)
+        with self.server() as (call, _):
+            reply = call('search_kbs', term='valve pressure', sources=['finance'], mode='auto')
+            self.assertEqual([row['id'] for row in reply['matches']], ['s6'])
+            self.assertEqual([row['word'] for row in reply['absent_words']], ['valve'])
+            both = call('search_kbs', term='valve presure', sources=['finance'], mode='auto')
+            self.assertEqual([(row['id'], row['match_explanation']['corrected']) for row in both['matches']], [('s6', 'valve pressure')])
+            self.assertEqual([(row['word'], row['spelled_in']) for row in both['absent_words']], [('valve', ['pumps']), ('presure', [])])
+            for term in ('value', 'the pressure', 'market', 'mark', 'value valve market'):
+                words = [row['word'] for row in call('search_kbs', term=term, sources=['finance'], mode='auto').get('absent_words', ())]
+                self.assertEqual(words, ['valve'] if 'valve' in term else [])
+            self.assertNotIn('absent_words', call('search_kbs', term='valve', sources=['finance', 'pumps'], mode='auto'))
+
+    def test_an_absent_or_older_index_file_of_another_source_does_not_spell_a_word(self):
+        self.words('finance', rows=self.VALUE)
+        index = search_index._cache_path(self.words('pumps', rows=self.VALVE))
+        with self.server() as (call, _):
+            self.assertEqual(call('search_kbs', term='valve', sources=['finance'], mode='auto')['page']['total'], 0)
+            with closing(sqlite3.connect(index)) as db:
+                db.execute("UPDATE search_state SET value='0' WHERE key='version'")
+                db.commit()
+            older = call('search_kbs', term='valve', sources=['finance'], mode='auto')     # the kept order of the first call is not used again
+            index.unlink()
+            absent = call('search_kbs', term='valve', sources=['finance'], mode='auto')
+            for reply in (older, absent):
+                self.assertEqual((reply['page']['total'], reply['absent_words'][0]['spelled_in']), (6, []))
+                self.assertNotIn('correct spelling', reply['absent_words'][0]['text'])
+
+    def test_a_source_without_a_complete_answer_gives_no_statement(self):
+        self.words('finance', rows=self.VALUE)
+        with self.server() as (call, _), patch.object(search_recovery, 'holds_word', side_effect=sqlite3.OperationalError('interrupted')):
+            self.assertNotIn('absent_words', call('search_kbs', term='zeppelin', sources=['finance'], mode='auto'))
+
+    def test_many_absent_words_leave_a_place_for_the_matches(self):
+        self.words('finance', rows=self.VALUE)
+        term = 'value ' + ' '.join(f'zq{"abcdefghij"[n % 10]}{"abcdefghij"[n // 10]}x' for n in range(60))
+        with self.server() as (call, _):
+            reply = call('search_kbs', term=term, sources=['finance'], detail='references', reply_bytes=12_000, mode='auto')
+            self.assertTrue(reply['matches'])
+            self.assertEqual(reply['absent_words_total'], 60)
+            self.assertLess(len(reply['absent_words']), 60)
+            whole = call('search_kbs', term=term, sources=['finance'], detail='references', reply_bytes=0, mode='auto')
+            self.assertEqual((len(whole['absent_words']), 'absent_words_total' in whole), (60, False))
 
 
 if __name__ == '__main__':

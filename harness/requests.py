@@ -9,6 +9,8 @@ too few cues gives no suggestion.
 
 import re
 
+from .state import FUNCTION_WORDS, GENERIC_WORDS, names_object
+
 # A strong term occurs in one discipline only and counts 2. A weak term has other senses and counts 1.
 # A term ends with * when other endings are permitted.
 DISCIPLINES = {
@@ -675,10 +677,33 @@ def work(clauses, limits, stops):
     return dict(kinds=list(kinds), permissions=permissions)
 
 
+# A plan of daily life with a word that also names a machine: "check the train times".
+_TIMETABLE = re.compile(
+    r"\b(?:trains?|bus(?:es)?|trams?|metro|subway|ferry|ferries|planes?) (?:times?|timetables?|tickets?|departures?|arrivals?)\b"
+    r"|\btrain schedules?\b|\bopening (?:hours|times)\b|\b(?:horaires?|billets?) (?:de |du |des |d')(?:trains?|bus|tram|m[ée]tro|avion)\b"
+    r"|\b(?:horaires?|heures?) d'ouverture\b", re.I)
+
+
 def engineering_subject(text):
     """True when a request names a technical document, an object with a number or a code, or a technical word."""
-    text = text.replace("’", "'")
+    text = _TIMETABLE.sub(" ", text.replace("’", "'"))
     if _ORDINARY.search(text) or _PRIVATE_LIFE.search(text):
         return False
     return bool(_TECHNICAL_DOCUMENT.search(text) or _NAMED.search(text)) or any(
         not _EVERYDAY.fullmatch(term) for patterns in _DISCIPLINES.values() for pattern in patterns for term in _found(pattern, text))
+
+
+# Verbs of a review, and objects of ordinary conversation that a review can name: "check the time", "relis ma lettre".
+_PERSONAL = frozenset("""
+actualites courrier courriers cv email emails game games heure inbox jeu jeux letter letters lettre lettres ma mail mails mes mon news nos notre orthographe
+photo photos picture pictures resume score spelling time watch
+controle controler controlez double everything examine examiner inspecte inspecter proofread relire relis relisez revoir revois verifie verifier verifiez
+""".split())
+
+
+def reviews_object(kinds, clauses):
+    """True when a request asks for a review and names its object, also a short one: "review the shim"."""
+    clauses = [_TIMETABLE.sub(" ", clause.replace("’", "'")) for clause in clauses]
+    text = ". ".join(clauses)
+    return "review" in kinds and names_object(clauses, FUNCTION_WORDS | GENERIC_WORDS | _PERSONAL) and not (
+        _ORDINARY.search(text) or _PRIVATE_LIFE.search(text))
