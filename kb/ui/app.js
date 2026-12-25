@@ -1473,7 +1473,7 @@ function monitor() {
   }
   if (!current) {
     panel.replaceChildren(h(selected?'Request unavailable in this view':scope.length?'No matching event':'No calls to display'),
-      sub(purple?'Connect a Streamable HTTP client to '+location.origin+'/mcp. Independent stdio calls are outside this log.':'Browse or search to see your own calls here.'));
+      sub(purple?'Connect a Streamable HTTP client to '+location.origin+'/mcp. Independent stdio calls are outside this log.':'A search or an opened record adds its calls here.'));
     if (selected) panel.append(button('Return to list',() => {selected=null;monitor();}));
     return;
   }
