@@ -43,6 +43,17 @@ VPN_THING = re.compile(
 NEGATION = re.compile(
     r"\b(?:no|not|never|nothing|without|optional(?:ly)?|unnecessary|needless|cannot|ne|pas|non|sans|aucune?|jamais|"
     r"facultati(?:f|ve|vement)|optionnel(?:le|lement)?|inutile)\b|n't\b|\bn'")
+# Words that start a condition or a relative clause. A negation after them says nothing about the order before them.
+CONDITION = (r"(?:if|when|whenever|unless|while|where|until|except|because|since|whether|that|which|who|whose|si|quand|"
+             r"lorsque|lorsqu'|sauf|tant que|à moins|parce|car|qui|dont)")
+# An exception reverses a sentence without a requirement: "no VPN unless the site is external".
+EXCEPTION = re.compile(r"\b(?:unless|except|until|only|sauf|à moins|jusqu'|uniquement|seulement|hors)\b")
+VPN_VERB = (r"(?:(?:re)?connect(?: to)?|use|enable|activate|confirm|check|verify|start|turn on|switch on|open|join|establish|"
+            r"require|ensure|make sure|(?:re)?connecte[zr]?(?:-vous)?|utilise[zr]?|active[zr]|confirme[zr]?|vérifie[zr]?|"
+            r"lance[zr]?|démarre[zr]?|allume[zr]?|établi(?:r|ssez)|assure[zr]?(?:-vous)?)")
+VPN_OFF = (r"(?:off|down|disconnected|disabled|inactive|unavailable|(?:not|n't|not yet) (?:on|up|connected|active|enabled|running)|"
+           r"éteint|coupé|déconnecté|désactivé|inactif|pas (?:connecté|actif|activé))")
+VPN_STATE_OFF = re.compile(rf"\bvpns?\b(?: \S+){{0,3}}? {VPN_OFF}\b|\bvpn isn't (?:on|up|connected|active)\b")
 # Two negations that leave a requirement: "never search without the VPN", "do not forget to connect the VPN".
 VPN_KEPT = re.compile(
     r"\b(?:no|not|never|nothing|cannot|ne|pas|jamais|aucune?|interdite?s?|forbidden|prohibited|refuse)\b.*"
@@ -50,65 +61,148 @@ VPN_KEPT = re.compile(
     r"|\b(?:not|never|ne|jamais)\b.{0,24}\b(?:forget|omit|skip|bypass|disable|disconnect|turn off|oubli\w+|désactiv\w+|"
     r"déconnect\w+|contourn\w+)\b.*\bvpn|\bn'oubli\w+\b.*\bvpn"
     r"|\bvpn\b.*\b(?:not optional|never optional|pas (?:facultatif|optionnel)|non facultatif)\b"
-    r"|\bvpn\b.*\b(?:not|never|ne|jamais)\b.{0,16}\b(?:be (?:disabled|disconnected|skipped|bypassed|turned off)|"
-    r"être (?:désactivé|déconnecté|contourné))\b")
-VPN_FREE = re.compile(r"\b(?:no need|not? need|not? necessary|not? required|not? mandatory|need not|needn't|"
-                      r"pas besoin|pas nécessaire|pas obligatoire|pas requis)\b|n't need\b")
+    r"|\bvpn\b.*\b(?:not|never|ne|jamais)\b.{0,16}\b(?:(?:be|stay|remain) (?:off|disabled|disconnected|skipped|bypassed|turned off)|"
+    r"(?:être|rester) (?:désactivé|déconnecté|contourné))\b"
+    r"|\bno vpn, no\b|\bpas de vpn, pas\b"
+    r"|\b(?:without|sans) (?:the |a |an |le |un )?(?:active )?vpn\b.*\b(?:forbidden|prohibited|refused|denied|blocked|"
+    r"not (?:allowed|permitted)|interdite?s?|refusée?s?)\b")
+# A stop of the web work while the VPN is off is a requirement: "it is forbidden to search while the VPN is off".
+STOP = re.compile(r"\b(?:no|not|never|cannot|forbidden|prohibited|stop|refuse|ne|jamais|aucune?|interdite?s?|arrête[zr]?)\b|n't\b|\bn'")
+WEB_WORK = re.compile(
+    r"\b(?:search\w*|brows\w+|access\w*|research\w*|download\w*|connect|start|fetch\w*|open\w*|send\w*|work\w*|upload\w*|request\w*|"
+    r"visit\w*|quer(?:y|ies)|cherche\w*|recherche\w*|navigu\w+|télécharge\w*|accès|accède\w*|travaille\w*)\b")
+WHILE_VPN_OFF = re.compile(
+    r"\b(?:while|when|whenever|if|as long as|with|si|quand|lorsque|tant que|avec) (?:the |a |le |un )?"
+    rf"vpn\b(?: \S+){{0,2}}? {VPN_OFF}\b")
+PLACE = re.compile(r"\b(?:for|on|in|at|to|with|before|during|pour|sur|dans|avec|avant|à)\b")
+VPN_FREE = re.compile(r"\b(?:no need|not? need|not? necessary|not? required|not? mandatory|not? needed|not? obligatory|need not|"
+                      r"needn't|pas besoin|pas nécessaire|pas obligatoire|pas requis|pas exigé)\b|n't (?:need|required|necessary)\b")
+# A negation on the VPN itself. Another negation beside a VPN stays undecided.
+VPN_NONE = re.compile(
+    r"\b(?:optional(?:ly)?|unnecessary|needless|facultati(?:f|ve|vement)|optionnel(?:le|lement)?|inutile)\b"
+    r"|\b(?:no|aucune?|pas de|pas d'|non) (?:\w+ ){0,2}?vpn"
+    rf"|(?:\b(?:not|never|cannot|ne|jamais|pas) |n't |\bn')(?:\S+ ){{0,2}}?{VPN_VERB}\b(?: (?!{CONDITION}\b)\S+){{0,4}}? vpn"
+    r"|\bvpn\b(?: \S+){0,3}? (?:not|never|jamais|pas)\b(?: \S+){0,2}? (?:used?|necessary|allowed|permitted|nécessaire|"
+    r"obligatoire|utilisé|autorisé)\b|\b(?:n'est|n'est pas|ne sont pas) .{0,16}\bvpn")
 VPN_ONLY = re.compile(r"\b(?:only|exclusively|uniquement|seulement|exclusivement)\b.*\bvpn|"
                       r"\b(?:over|through|via|with|par|avec|sur) (?:the |a |le |un )?vpn (?:only|uniquement|seulement)\b")
-VPN_CHOICE = re.compile(r"\b(?:can|may|might|could|peut|peuvent|pouvez|peux)\b"
-                        r"|\bif (?:you |the \w+ )?(?:want|like|prefer|wish)|\bsi (?:vous|tu) (?:voulez|veux|préfér\w+)")
+VPN_WISH = re.compile(r"\bif (?:you |the \w+ )?(?:want|like|prefer|wish)|\bsi (?:vous|tu) (?:voulez|veux|préfér\w+)")
+VPN_CHOICE = re.compile(
+    rf"\b(?:can|may|might|could|peut|peuvent|pouvez|peux) (?:\w+ )?(?:{VPN_VERB}|skip|omit)\b(?: (?!{CONDITION}\b)\S+){{0,3}}? vpn"
+    r"|\bvpn\b(?: \w+){0,2}? (?:can|may|might|could|peut)\b")
 VPN_DUTY = re.compile(
     r"\b(?:must|shall|should|mandatory|required|obligatory|compulsory|needed|necessary|essential|have to|has to|needs? to|"
     r"always|doit|doivent|devez|dois|devrai(?:t|ent)|obligatoires?|requise?s?|exigée?s?|nécessaires?|indispensables?|"
     r"il faut|impérati\w+|toujours)\b"
     r"|\b(?:requires?|needs?|exige(?:nt)?|nécessite(?:nt)?|demande(?:nt)?) (?:\w+ ){0,3}vpn")
-VPN_VERB = (r"(?:(?:re)?connect(?: to)?|use|enable|activate|confirm|check|verify|start|turn on|switch on|open|join|establish|"
-            r"require|ensure|make sure|(?:re)?connecte[zr]?(?:-vous)?|utilise[zr]?|active[zr]|confirme[zr]?|vérifie[zr]?|"
-            r"lance[zr]?|démarre[zr]?|allume[zr]?|établi(?:r|ssez)|assure[zr]?(?:-vous)?)")
 VPN_LEAD = (r"(?:(?:please|first|then|always|and|also|you|veuillez|d'abord|puis|ensuite|et|toujours|pensez à|"
             r"remember to|be sure to|(?:remind|ask|tell|instruct) (?:\w+ ){1,3}?to|"
             r"(?:rappelez|demandez|dites) (?:à |au |aux )?(?:\w+ ){1,3}?(?:de|d')) )*")
-VPN_ORDER = re.compile(rf"^(?:(?:before|for|when|pour|avant|when) (?:\S+ ){{1,8}}?)?{VPN_LEAD}{VPN_VERB}\b(?! of\b)"
-                       r"(?: (?!vpn)\S+){0,6}? ?\bvpn")
+# Words before the order. A subject or a negation directly before the verb makes no order: "when you connect the VPN".
+VPN_START = (r"^(?P<lead>(?:(?:before|for|after|during|pour|avant|après|pendant) (?:\S+ ){1,8}?"
+             r"|(?:when|if|si|quand|lorsque) (?:\S+ ){1,8}?(?:is|are|has|have|exists?|needs?|est|sont) (?:\S+ ){1,6}?)"
+             r"(?<!you )(?<!they )(?<!we )(?<!not )(?<!never )(?<!to )(?<!vous )(?<!pas )(?<!de ))?" + VPN_LEAD)
+VPN_ORDER = re.compile(rf"{VPN_START}{VPN_VERB}\b(?! of\b)"
+                       r"(?: (?!vpn|when\b|while\b|unless\b|before\b|after\b|until\b|without\b|instead\b)\S+){0,6}? ?\bvpn")
+VPN_SET = re.compile(
+    VPN_START + r"(?:(?:turn|switch|put|get|bring|keep|leave|have|hold) (?:\S+ ){0,2}?vpns? (?:\w+ ){0,2}?"
+    r"(?:on|up|connected|active|activated|enabled|running|open|started)"
+    r"|(?:stay|remain|keep|work|search|browse|go|route|do|run|navigate|download) (?:\S+ ){0,4}?"
+    r"(?:on|behind|over|through|via|inside|within|with|to) (?:the |a |an )?(?:active )?vpns?(?! (?:is|are|was|has)\b)"
+    r"|(?:mett(?:ez|re)|mets|garde[zr]?|laisse[zr]?|maint(?:enez|enir|iens)) (?:\S+ ){0,2}?vpn (?:\w+ )?"
+    r"(?:en marche|en route|en service|actif|activé|connecté|allumé|ouvert)"
+    r"|(?:reste[zr]?|passe[zr]?|travaille[zr]?|navigue[zr]?|cherche[zr]?) (?:\S+ ){0,4}?"
+    r"(?:sur|par|via|avec|derrière) (?:le |un )?vpn(?! est\b))(?!\w)")
+VPN_END = re.compile(
+    rf"^{VPN_LEAD}(?:(?:turn off|switch off|disconnect|disable|deactivate|stop|close|leave|exit|quit|éteign\w+|éteindre|coupe[zr]?|"
+    r"désactive[zr]?|déconnecte[zr]?|quitte[zr]?)\b(?: from)? (?:\w+ ){0,2}?vpn"
+    r"|(?:turn|switch|put|keep|leave) (?:\S+ ){0,2}?vpn off\b)")
+VPN_DESCRIBED = re.compile(
+    r"\b(?:describes?|shows?|displays?|lists?|contains?|explains?|mentions?|includes?|documents|décri(?:t|vent)|affichent?|"
+    r"montrent?|contient|contiennent|expliquent?|mentionnent?)\b(?: \S+){0,6}? ?\bvpn")
+VPN_YES = {"yes", "on", "true", "required", "mandatory", "always", "oui", "obligatoire", "requis"}
+VPN_NO = {"no", "off", "false", "none", "optional", "never", "non", "aucun", "facultatif"}
 VPN_UNREAD = re.compile(rf"\b{VPN_VERB}\b")
+
+
+def _stops_without_vpn(line):
+    condition = WHILE_VPN_OFF.search(line)
+    stop = STOP.search(line, 0, condition.start()) if condition else None
+    return bool(stop and WEB_WORK.search(line, stop.end(), condition.start()))
+
+
+def _vpn_clause(clause, earlier):
+    """Read one clause that names a VPN. `earlier` says that a negation stands in a clause before it."""
+    first = VPN.search(clause)
+    cut = re.search(rf"\b{CONDITION}\b", clause[first.end():])
+    main = clause[:first.end() + cut.start()].strip() if cut else clause
+    order = VPN_ORDER.search(main) or VPN_SET.search(main)
+    if VPN_WISH.search(clause):
+        return False
+    if order and order["lead"]:
+        main = main[len(order["lead"]):]
+        order = VPN_ORDER.search(main) or VPN_SET.search(main)
+    elif re.match(rf"{CONDITION}\b", main) and not VPN_ONLY.search(clause):
+        return None
+    if VPN_ONLY.search(clause) and not NEGATION.search(main):
+        return True
+    if VPN_NONE.search(main) or VPN_FREE.search(main):
+        return None if EXCEPTION.search(clause) else False
+    if VPN_END.search(main) and not VPN_SET.search(main):
+        return False
+    if order and not NEGATION.search(order.group()):
+        return None if earlier or VPN_STATE_OFF.search(main) else True
+    negation, duty = NEGATION.search(main), VPN_DUTY.search(main)
+    if VPN_STATE_OFF.search(main):
+        return None
+    # "The VPN is required for hosts not in the list": the negation stands after the duty and names a place.
+    if negation and not (duty and PLACE.search(main, duty.end(), negation.start())):
+        return None
+    if VPN_CHOICE.search(main):
+        return False
+    if duty:
+        return None if earlier else True
+    return False if VPN_DESCRIBED.search(main) else None
 
 
 def vpn_rule(sentence):
     """Read one sentence on a VPN: True for an order or an obligation, False for none, None when the code cannot decide.
 
-    A negation, a free choice and a description set no requirement. The words are English and French.
+    False needs a sentence that the code understands: a negation of the VPN, a free choice, an order to end the
+    connection, a heading or a description. Each other sentence gives None. The words are English and French.
     """
     line = " ".join(sentence.casefold().replace("\u2019", "'").replace("*", " ").replace("`", " ").replace("_", " ").split())
+    heading = line.startswith("#")
     line = re.sub(r"^(?:[-+#>|\s]+|\d+[.)]\s+)+", "", line)
-    line = re.sub(r"\bvpn ?[:=|] ?", "vpn is ", line).rstrip(" .!|")
     if not VPN.search(line):
         return False
+    if value := re.fullmatch(r"vpn ?[:=|] ?(\w+)[ .!|]*", line):
+        return True if value[1] in VPN_YES else False if value[1] in VPN_NO else None
+    line = re.sub(r"\bvpn ?[:=|] ?", "vpn is ", line).rstrip(" .!|")
     if line.endswith("?"):
         return None
     if VPN_THING.search(line):
-        return None if (VPN_DUTY.search(line) or VPN_ORDER.search(line)) and not NEGATION.search(line) else False
-    if VPN_KEPT.search(line) and not VPN_FREE.search(line):
+        rest = VPN_THING.sub("it", line)
+        if not VPN.search(rest):
+            if VPN_DESCRIBED.search(line) or not any(rule.search(line) for rule in (VPN_DUTY, NEGATION, VPN_UNREAD)):
+                return False
+            return False if re.match(r"optional\b", line) else None
+        line = rest
+    # "Not only A but B" states both. "Without delay" and "no exception" deny nothing on the VPN.
+    line = re.sub(r"\b(?:not only|non seulement) (.{1,60}?),? (?:but|mais)\b", r"\1 and", line)
+    line = re.sub(r"\b(?:without (?:delay|exceptions?|fail)|no exceptions?|sans (?:délai|exceptions?|faute))\b", "", line).strip()
+    if _stops_without_vpn(line) or VPN_KEPT.search(line) and not VPN_FREE.search(line):
         return True
     found, earlier = [], False
     for clause in re.split(r"[,;:]| (?:but|mais|–|—|-) ", line):
-        clause, negated = clause.strip(), bool(NEGATION.search(clause))
-        if not VPN.search(clause):
-            earlier = earlier or negated
-            continue
-        if negated:
-            found.append(False)
-        elif VPN_ONLY.search(clause):
-            found.append(True)
-        elif VPN_CHOICE.search(clause):
-            found.append(False)
-        elif re.match(r"(?:if|whether|si|unless)\b", clause):
-            found.append(None if VPN_DUTY.search(clause) or VPN_UNREAD.search(clause) else False)
-        elif VPN_DUTY.search(clause) or VPN_ORDER.search(clause):
-            found.append(None if earlier else True)
+        clause = clause.strip()
+        if VPN.search(clause):
+            found.append(_vpn_clause(clause, earlier))
         else:
-            found.append(None if VPN_UNREAD.search(clause) else False)
-    return True if True in found else None if None in found else False
+            earlier = earlier or bool(NEGATION.search(re.split(rf"\b{CONDITION}\b", clause)[0]))
+    if True in found:
+        return True
+    return None if None in found and not (heading and len(line.split()) < 5) else False
 
 
 def vpn_sentences(source):

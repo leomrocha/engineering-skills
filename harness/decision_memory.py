@@ -16,14 +16,22 @@ ACTIONS = ("continue", "stop", "ask", "leave_out", "select")
 CLAIM_FIELDS = ("value", "unit", "uncertainty", "conditions", "scope", "datum")
 SAME_DECISION = ("action", "choice", "alternatives", "reason", "input", "rules", "sources", "level", "level_set_by",
                  "flags", "missing", "warnings", "goal_revision")
+RULE_FIELDS = ("owner", "field", "domain", "operation", "purpose", "conditions", "exclusions", "revision")
 NEEDS = ["scope", "conditions", "artifact revision", "evidence pins"]
 NO_RECORD = ("the steps between the decisions of the owner; a request outside a goal can have no record, and a journal of an "
              "earlier version has none")
 
 
-def status_command(store, ident):
+WITHHELD = "withheld, the text holds a path or a protected word"
+CHANGED = "The record differs from its digest. Something changed it after the recording."
+# Names of records. A command or a link needs them.
+IDENTITY = ("id", "open", "request_id", "goal_id", "previous", "project", "actor", "session", "kind")
+
+
+def status_command(store, ident, detail="decisions"):
+    """The command that reads one ID: `decisions` gives its chain, `record` gives the stored record with each text."""
     return shlex.join(["eng_sk", *(["--session", store.session] if store.session else []), "status", ident,
-                       "--detail", "decisions"])
+                       "--detail", detail])
 
 
 def _missing(field, affects, ident=None):
@@ -220,12 +228,60 @@ class GoalLog(list):
 
 # ---------------------------------------------------------------- reader of the stored decisions
 
-def _private(value, field, ident, missing, private_text, command):
-    """A text with a path or a protected word stays in the journal. The reply names the field and the command."""
-    if value is not None and private_text.search(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)):
-        missing.append(_missing(field, f"the text holds a path or a protected word; {command} shows the record", ident))
-        return None
-    return value
+def _hide(value, private_text, note, mark, path="", ident=None):
+    """Copy a value without each text that holds a path or a protected word. `note` receives the field of each one."""
+    if isinstance(value, str):
+        if not private_text.search(value):
+            return value
+        note(path, ident)
+        return mark
+    if isinstance(value, (list, tuple)):
+        if all(isinstance(row, str) for row in value):
+            if not any(map(private_text.search, value)):
+                return list(value)
+            note(path, ident)
+            return [mark] if mark else None
+        return [_hide(row, private_text, note, mark, path, ident) for row in value]
+    if not isinstance(value, dict):
+        return value
+    name = value.get("id")
+    ident = name if isinstance(name, str) and not private_text.search(name) else ident
+    found = {}
+    for key, row in value.items():
+        if private_text.search(str(key)):
+            note(f"{path}, the name of one field" if path else "the name of one field", ident)
+        else:
+            found[key] = _hide(row, private_text, note, mark, f"{path}.{key}" if path else str(key), ident)
+    return found
+
+
+def shown(item, text, private_text, command):
+    """Protect each printed field of one item and write its text.
+
+    A text with a path or a protected word stays in the journal. The field is None, `missing` names it, and `command`
+    gives the stored record to its owner. `text` writes the sentences from the protected item.
+    """
+    kept = {key: item[key] for key in IDENTITY if key in item}
+    rest = {key: value for key, value in item.items() if key not in kept}
+    withheld = {}
+
+    def note(field, ident):
+        row = _missing(field, f"the text holds a path or a protected word; {command} shows the record", ident)
+        withheld[digest(row)] = row
+
+    result = dict(_hide(rest, private_text, note, None), **kept)
+    sentences = dict(_hide(rest, private_text, lambda *_: None, WITHHELD), **kept)
+    result, sentences = ({key: row[key] for key in item} for row in (result, sentences))
+    if withheld:
+        for row in (result, sentences):
+            row["missing"] = [*(row.get("missing") or []), *withheld.values()]
+            # A decision of the system keeps the flags of its recording.
+            if item["kind"] != "system-decision":
+                row["flags"] = dict(row["flags"], information="INCOMPLETE", missing=[*row["flags"]["missing"], *withheld.values()])
+    result["text"] = text(sentences)
+    if item.get("intact") is False:
+        result["text"] += "\n" + CHANGED
+    return result
 
 
 def option_claims(question):
@@ -260,7 +316,7 @@ def _claim_text(row):
     return f"{_say(row['text'])}{f', {value}' if value else ''} ({', '.join(parts)})"
 
 
-def option_item(store, ident, event, state_row, private_text):
+def option_item(store, ident, event, state_row):
     """One choice between options with its reasons, its evidence and what opens the question again."""
     record, stored = _dict(event.get("record")), _dict(event.get("result"))
     question, weighed = _dict(record.get("question")), _dict(stored.get("weighing"))
@@ -270,7 +326,7 @@ def option_item(store, ident, event, state_row, private_text):
         if value in (None, "", [], {}):
             missing.append(_missing(field, affects, ref))
             return None
-        return _private(value, field, ref, missing, private_text, command)
+        return value
 
     statements = {row.get("id"): row.get("statement") for row in _rows(question.get("options"))}
     chosen = stored.get("option_id", record.get("option_id"))
@@ -284,7 +340,7 @@ def option_item(store, ident, event, state_row, private_text):
     rejected = []
     for row in _rows(stored.get("rejected")) or [dict(option_id=name) for name in statements if name != chosen]:
         name = row.get("option_id")
-        rejected.append(dict(id=name, statement=_private(statements.get(name), "statement", name, missing, private_text, command),
+        rejected.append(dict(id=name, statement=statements.get(name),
                              reason=keep(row.get("reason"), "reason of the option that was not chosen", "the comparison of the options", name),
                              excluded_by=row.get("excluded_by") or [], dominated_by=row.get("dominated_by")))
     recommendation = _dict(weighed.get("recommendation"))
@@ -321,7 +377,6 @@ def option_item(store, ident, event, state_row, private_text):
     sources = [dict(row["source"], label=row["id"]) for row in claims if isinstance(row["source"], dict)]
     item.update(flags=flags.flags(word, missing, sources, question.get("as_of")))
     item["missing"] = item["flags"]["missing"]
-    item["text"] = option_text(item)
     return item
 
 
@@ -346,7 +401,8 @@ def option_text(item):
         f"{recommendation['id'] or 'none'}. {recommendation['reason']}" if recommendation else flags.NOT_RECORDED + "."))
     lines.append("Owner rules at the time of the choice: " + (
         flags.NOT_RECORDED if item["policy"] is None else "; ".join(
-            f"{row.get('id')} on {row.get('field')}, {row.get('rationale')}" for row in _rows(item["policy"])) or "none") + ".")
+            f"{row.get('id')} on {row.get('field')}, {row.get('rationale')}, owner {_say(row.get('owner'))}"
+            for row in _rows(item["policy"])) or "none") + ".")
     lines.append(f"Decided by the {item['authority']['decided_by']}. Previous choice: {item['previous'] or 'none recorded'}.")
     reopen = item["reopen"]
     state = {"reopen": "An observation is outside the expected outcome, and the question is open again",
@@ -366,36 +422,39 @@ def route_object(scope):
     return scope if isinstance(scope, str) else recall_scope(_dict(scope)).get("object")
 
 
-def route_item(store, state, ident, event, private_text):
+def route_item(store, state, ident, event):
     """The recorded choice of one route, with the routes that the plan did not choose when the journal holds them."""
     record = _dict(event.get("record"))
     held = _dict(state["decision_routes"].get(digest([record.get("route_id"), record.get("route_revision")])))
     route, missing, command = _dict(held.get("route")), [], status_command(store, ident)
     reasons = record.get("rationale", record.get("reasons"))
     reasons = [reasons] if isinstance(reasons, str) else reasons
-    reasons = _private(reasons, "reasons", ident, missing, private_text, command)
-    if not reasons and not missing:
+    if not reasons:
         missing.append(_missing("reasons", "the reuse of the choice"))
     missing.append(_missing("rejected", "the comparison of the routes; the plan of the case file gives them again"))
     scope = record.get("scope")
     sources = [dict(value, id=name) for name, value in _dict(held.get("evidence")).items() if isinstance(value, dict)]
     result = flags.flags("UNDETERMINED", missing)
-    lines = [f"Route: {_say(record.get('route_id'))}, revision {_say(record.get('route_revision'))}.",
-             f"Scope: {_say(scope)}.", f"Reasons of the owner: {_say(reasons)}.",
-             f"Rationale of the route in the plan: {_say(route.get('rationale'))}.", "Stages: " + (", ".join(str(row.get("id")) for row in _rows(route.get("stages"))) or flags.NOT_RECORDED) + ".",
-             "Decided by the owner.", f"Open points: {'; '.join(map(flags.missing_text, missing))}.",
-             "This record grants no permission for a new task."]
     return dict(id=ident, kind="route-decision", object=route_object(scope), question=None,
                 chosen=dict(id=record.get("route_id"), statement=route.get("rationale")), reasons=reasons,
                 rejected=[], conditions=scope or None, sources=sources, revision=record.get("route_revision"),
                 case=held.get("case"), case_digest=held.get("case_digest"), plan_digest=record.get("plan_digest"),
                 authority=dict(decided_by="owner", actor=event.get("actor"), session=event.get("session"),
                                recorded_at=event.get("time")),
-                previous=None, reuse=dict(authority="NONE", needs=NEEDS), flags=result, missing=missing,
-                text=_join(lines), open=command)
+                stages=[row.get("id") for row in _rows(route.get("stages"))],
+                previous=None, reuse=dict(authority="NONE", needs=NEEDS), flags=result, missing=missing, open=command)
 
 
-def owner_item(store, ident, event, private_text, conflict=None):
+def route_text(item):
+    return _join([f"Route: {_say(item['chosen']['id'])}, revision {_say(item['revision'])}.",
+                  f"Scope: {_say(item['conditions'])}.", f"Reasons of the owner: {_say(item['reasons'])}.",
+                  f"Rationale of the route in the plan: {_say(item['chosen']['statement'])}.",
+                  f"Stages: {', '.join(map(str, item['stages'])) or flags.NOT_RECORDED}.", "Decided by the owner.",
+                  f"Open points: {'; '.join(map(flags.missing_text, item['missing']))}.",
+                  "This record grants no permission for a new task."])
+
+
+def owner_item(store, ident, event, conflict=None):
     """Another decision of the owner: on a conflict, a goal, a rule, a preference, an outcome or a stage."""
     record, missing, command = _dict(event.get("record")), [], status_command(store, ident)
     action = record.get("action", record.get("disposition"))
@@ -403,7 +462,6 @@ def owner_item(store, ident, event, private_text, conflict=None):
     reason = record.get("reason", record.get("rationale", rule.get("rationale", record.get("owner_instruction_ref"))))
     if reason in (None, ""):
         missing.append(_missing("reasons", "the reuse of the decision"))
-    reason = _private(reason, "reasons", ident, missing, private_text, command)
     alternatives = [dict(id=row.get("outcome_digest"), sources=[source.get("id") for source in _rows(row.get("sources"))])
                     for row in _rows(_dict(conflict).get("alternatives"))]
     chosen = next((record[key] for key in ("selection", "preference", "decision_event_id", "goal_id", "stage_id")
@@ -411,10 +469,6 @@ def owner_item(store, ident, event, private_text, conflict=None):
     found = _dict(event.get("result"))
     held = _dict(found.get("flags"))
     value = held if set(held) >= {"result", "information", "missing", "validity"} else flags.flags("UNDETERMINED", missing)
-    lines = [f"Decision of the owner: {_say(action)}. Subject: {_say(chosen)}.", f"Reasons: {_say(reason)}."]
-    if found.get("result"):
-        lines.append(f"Result of the comparison: {found['result']}, {_say(found.get('reason'))}. {flags.sentence(value)}")
-    lines.append("Open points: " + ("; ".join(map(flags.missing_text, [*missing, *(value["missing"] if held else [])])) or "none") + ".")
     return dict(id=ident, kind="conflict-decision" if record.get("conflict_id") else "owner-decision", action=action,
                 object=_dict(conflict).get("object"), question=None, chosen=dict(id=chosen, statement=None),
                 reasons=None if reason is None else [reason], rejected=[row for row in alternatives if row["id"] != chosen and chosen
@@ -422,13 +476,30 @@ def owner_item(store, ident, event, private_text, conflict=None):
                 conflict_id=record.get("conflict_id"),
                 authority=dict(decided_by="owner", actor=event.get("actor"), session=event.get("session"),
                                recorded_at=event.get("time")),
+                comparison=dict(result=found["result"], reason=found.get("reason")) if found.get("result") else None,
+                rule={key: rule[key] for key in RULE_FIELDS if key in rule} or None,
                 previous=record.get("previous_decision_id"), reuse=dict(authority="NONE", needs=NEEDS), flags=value,
-                missing=missing, text=_join(lines), open=command)
+                missing=[*missing, *(row for row in value["missing"] if row not in missing)], open=command)
+
+
+def owner_text(item):
+    lines = [f"Decision of the owner: {_say(item['action'])}. Subject: {_say(item['chosen']['id'])}.",
+             f"Reasons: {'; '.join(map(_say, item['reasons'] or [None]))}."]
+    if rule := item["rule"]:
+        scope = [f"{key} {_say(rule[key])}" for key in RULE_FIELDS[2:] if rule.get(key) not in (None, [], {})]
+        lines.append(f"Owner of the rule: {_say(rule.get('owner'))}. The rule applies to: {', '.join(scope)}.")
+    if found := item["comparison"]:
+        lines.append(f"Result of the comparison: {found['result']}, {_say(found['reason'])}. {flags.sentence(item['flags'])}")
+    lines.append(f"Open points: {'; '.join(map(flags.missing_text, item['missing'])) or 'none'}.")
+    return _join(lines)
 
 
 def system_item(record):
     """One decision of the system as it was recorded, and the comparison of the record with its digest."""
-    intact = record_is_intact(record)
+    return dict(record, kind="system-decision", intact=record_is_intact(record))
+
+
+def system_text(record):
     level = _dict(record.get("level_set_by"))
     lines = [f"Decision of the system: {_say(record.get('action'))}. "
              f"Request: {record.get('request_id') or 'the whole goal ' + _say(record.get('goal_id'))}. "
@@ -439,9 +510,7 @@ def system_item(record):
     if isinstance(record.get("flags"), dict):
         lines.append(flags.sentence(record["flags"]))
     lines += [warning_text(row) for row in _rows(record.get("warnings"))]
-    if not intact:
-        lines.append("The record differs from its digest. Something changed it after the recording.")
-    return dict(record, kind="system-decision", intact=intact, text=_join(lines))
+    return _join(lines)
 
 
 def warning_text(row):
@@ -458,13 +527,17 @@ def own_event(store, event):
         record.get("action") in ("select_option", "outcome") or event.get("session") == store.session)
 
 
-def event_item(store, state, ident, event, current, private_text):
+def event_item(store, state, ident, event, current, private_text, **fields):
+    """One decision of the owner for a reader. `intact` compares the record with the digest of its recording."""
     record = event["record"]
     if record.get("action") == "select_option":
-        return option_item(store, ident, event, current.get(ident), private_text)
-    if record.get("disposition") == "choose":
-        return route_item(store, state, ident, event, private_text)
-    return owner_item(store, ident, event, private_text, state["conflict_events"].get(record.get("conflict_id")))
+        item, text = option_item(store, ident, event, current.get(ident)), option_text
+    elif record.get("disposition") == "choose":
+        item, text = route_item(store, state, ident, event), route_text
+    else:
+        item, text = owner_item(store, ident, event, state["conflict_events"].get(record.get("conflict_id"))), owner_text
+    item["intact"] = event.get("fingerprint") == digest(record) if event.get("fingerprint") else None
+    return shown(dict(item, **fields), text, private_text, status_command(store, ident, "record"))
 
 
 def _current(state, actor, diagnostics=None):
@@ -474,7 +547,10 @@ def _current(state, actor, diagnostics=None):
 
 
 def object_decisions(store, state, asked, private_text):
-    """The current option choice, route choices and conflict choices of the asked objects, newest first."""
+    """The current option choice, route choices and conflict choices of the asked objects.
+
+    `asked` gives the match of each object. The best match comes first, and the newest one inside one rank.
+    """
     current, rows, diagnostics = _current(state, store.actor), [], []
     replaced = set()
     for ident, event in state["decision_events"].items():
@@ -493,10 +569,12 @@ def object_decisions(store, state, asked, private_text):
             else:
                 continue
             if isinstance(name, str) and name in asked:
-                rows.append((event.get("sequence") or 0, ident, event_item(store, state, ident, event, current, private_text)))
+                match = asked[name]
+                rows.append((match["rank"], -(event.get("sequence") or 0), ident, event_item(
+                    store, state, ident, event, current, private_text, match={key: match[key] for key in ("reason", "terms")})))
         except (AttributeError, KeyError, TypeError, ValueError):
             diagnostics.append(f"malformed decision record {ident}")
-    return [item for _, ident, item in sorted(rows, key=lambda row: (-row[0], row[1])) if ident not in replaced], diagnostics
+    return [row[3] for row in sorted(rows, key=lambda row: row[:3]) if row[2] not in replaced], diagnostics
 
 
 # ---------------------------------------------------------------- chain from a report to each source
@@ -516,27 +594,44 @@ def claim_changes(before, after):
     return changed
 
 
+def _owned(store, kind, row):
+    if kind == "decision":
+        return own_event(store, row)
+    return (row.get("session") == store.session and row.get("project", store.key) == store.key
+            and row.get("actor", store.actor) == store.actor)
+
+
+def _owned_records(store, state, ident):
+    """The journal by kind, and the records of this project, user and session that one ID names."""
+    maps = {kind: state.get(name, {}) for kind, name in (
+        ("request", "jobs"), ("decision", "decision_events"), ("conflict", "conflict_events"),
+        ("goal", "decision_goals"), ("record", "decision_records"))}
+    start = [(kind, ident) for kind, rows in maps.items() if ident in rows]
+    require(start, "prepared job unavailable")
+    start = [(kind, name) for kind, name in start if _owned(store, kind, maps[kind][name])]
+    require(start, "different session, project or state owner")
+    return maps, start
+
+
+def stored_records(store, state, ident):
+    """The stored records of one ID with each text, for their owner. No text is withheld and nothing is added to them."""
+    maps, start = _owned_records(store, state, ident)
+    return dict(status="FOUND", id=ident, records=[dict(kind=kind, record=maps[kind][name]) for kind, name in start])
+
+
 def chain(store, state, ident, private_text):
     """Follow each decision that one ID rests on, oldest first, and each source that these decisions use.
 
     `ident` names a request, a decision, a conflict or a goal. The reply lists each record. It cuts nothing.
     """
+    maps, start = _owned_records(store, state, ident)
     state = {**{name: {} for name in ("jobs", *STAGE_JOURNAL)}, **state}
-    jobs, events = state["jobs"], state["decision_events"]
-    conflicts, goals, records = state["conflict_events"], state["decision_goals"], state["decision_records"]
-    maps = dict(request=jobs, decision=events, conflict=conflicts, goal=goals, record=records)
+    jobs, events, conflicts, goals, records = maps.values()
     current, gaps, missing = _current(state, store.actor), [], []
 
     def owned(kind, row):
-        if kind == "decision":
-            return own_event(store, row)
-        return (row.get("session") == store.session and row.get("project", store.key) == store.key
-                and row.get("actor", store.actor) == store.actor)
+        return _owned(store, kind, row)
 
-    start = [(kind, ident) for kind, rows in maps.items() if ident in rows]
-    require(start, "prepared job unavailable")
-    start = [(kind, name) for kind, name in start if owned(kind, maps[kind][name])]
-    require(start, "different session, project or state owner")
     seen, queue, sources = {}, list(start), {}
 
     def follow(kind, name, link):
@@ -634,15 +729,11 @@ def chain(store, state, ident, private_text):
     for (kind, name), row in seen.items():
         try:
             if kind == "record":
-                item = system_item(row)
+                item = shown(system_item(row), system_text, private_text, status_command(store, name, "record"))
             elif kind == "decision":
-                item = event_item(store, state, name, row, current, private_text)
-                item["intact"] = row.get("fingerprint") == digest(row["record"]) if row.get("fingerprint") else None
-                if item["intact"] is False:
-                    item["text"] += "\nThe record differs from its digest. Something changed it after the recording."
                 before = events.get(_dict(row["record"]).get("previous_decision_id"))
-                if before and row["record"].get("action") == "select_option":
-                    item["changes"] = claim_changes(before, row)
+                item = event_item(store, state, name, row, current, private_text, **(
+                    dict(changes=claim_changes(before, row)) if before and row["record"].get("action") == "select_option" else {}))
             else:
                 continue
             found.append((row.get("time") is None, row.get("time") or 0, row.get("sequence") or 0, name, item))
@@ -655,10 +746,20 @@ def chain(store, state, ident, private_text):
     missing += [_missing("publication", "the way back to the original source",
                          row.get("claim") or row.get("evidence_id") or _dict(row.get("pin")).get("id"))
                 for row in rows if not row["publication"]]
+    withheld = []
+
+    def protect(row, mark, note):
+        command = status_command(store, row["used_by"][0], "record")
+        return dict(_hide({key: value for key, value in row.items() if key != "used_by"}, private_text, lambda field, ident: note.append(
+            _missing(f"{field} of a source", f"the text holds a path or a protected word; {command} shows the record", ident)), mark),
+            used_by=row["used_by"])
+
+    printed, rows = [protect(row, WITHHELD, []) for row in rows], [protect(row, None, withheld) for row in rows]
+    missing = _hide(missing, private_text, lambda *_: None, WITHHELD) + withheld
     lines = [f"Chain of {ident}. Decisions: {len(decisions)}. Sources: {len(rows)}."]
     lines += [f"{number}. {item['text']}" for number, item in enumerate(decisions, 1)]
     lines += [f"Source: {_say(_publication(dict(publication=row['publication'])) if isinstance(row['publication'], dict) else row['publication'])}, "
-              f"locator {_say(row['locator'])}, revision {_say(row['revision'])}, used by {', '.join(row['used_by'])}." for row in rows]
+              f"locator {_say(row['locator'])}, revision {_say(row['revision'])}, used by {', '.join(row['used_by'])}." for row in printed]
     lines += [f"Missing: {flags.missing_text(row)}." for row in missing]
     return dict(status="FOUND" if decisions else "EMPTY", id=ident, kinds=[kind for kind, _ in start],
                 requests=[name for kind, name in seen if kind == "request"], goals=[name for kind, name in seen if kind == "goal"],
@@ -677,5 +778,6 @@ def summary(store, state, ident, private_text):
     # The open points of the requests themselves now decide. A warning of a solved point stays in its record only.
     points = [dict(request_id=name, needed_by=next((row.get("needed_by") for row in latest.values()
                                                     if row["request_id"] == name), None), **row)
-              for name in held["requests"] for row in open_points(state["jobs"].get(name))]
+              for name in held["requests"] for row in _hide(
+                  open_points(state["jobs"].get(name)), private_text, lambda *_: None, WITHHELD)]
     return dict(total=held["total"], command=status_command(store, ident), warnings=points)

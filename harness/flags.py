@@ -35,6 +35,7 @@ VALIDITY = {
                               example="The limit names no start date and no end date."),
 }
 NOT_RECORDED = "not recorded"
+QUESTION_DATE = "date of the question"
 START = ("valid_from", "applicable_from")
 # valid_until names the first day without validity. applicable_until names the last valid day.
 END = ("valid_until", "applicable_until")
@@ -79,19 +80,27 @@ def _item(value):
     return dict(value) if isinstance(value, dict) else dict(field=str(value), affects=None)
 
 
+def unread_date(asked):
+    """The missing item for a date of the question that is no ISO date, or None."""
+    return None if asked is None or _day(asked) else dict(
+        field=QUESTION_DATE, affects=f"the validity of the sources; the stored text {asked!r} is no ISO date")
+
+
 def flags(result, missing=(), sources=(), asked=None):
     """Give the three flags of one check.
 
     `missing` holds texts or records with field and affects. A source with dates beside a question without a date adds
-    the date of the question to the list, because the validity needs it.
+    the date of the question to the list, because the validity needs it. A date that is no ISO date enters the list
+    with its text, and the check keeps its result.
     """
     if result not in RESULT:
         raise ValueError(f"unknown result word {result!r}")
-    rows = [validity(source, asked) for source in sources]
-    items = [_item(value) for value in missing]
+    unread = unread_date(asked)
+    rows = [validity(source, None if unread else asked) for source in sources]
+    items = [_item(value) for value in missing] + ([unread] if unread else [])
     if any(row["validity"] == "NO_DATE_IN_QUESTION" for row in rows) and not any(
-            item.get("field") == "date of the question" for item in items):
-        items.append(dict(field="date of the question", affects="the validity of the sources"))
+            item.get("field") == QUESTION_DATE for item in items):
+        items.append(dict(field=QUESTION_DATE, affects="the validity of the sources"))
     items += [dict(field=name, id=row.get("source"), affects="the validity of the source; the stored text is no ISO date")
               for row in rows for name in row.get("unread", ())]
     return dict(result=result, information="INCOMPLETE" if items else "COMPLETE", missing=items, validity=rows)

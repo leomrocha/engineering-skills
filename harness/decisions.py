@@ -627,7 +627,8 @@ def choice_preview(record):
               for row in weighed["contradictions"]]
     lines += [f"Values on different conditions for {row['criterion_id']}: " + "; ".join(map(_stated_value, row["values"]))
               for row in weighed["different_conditions"]]
-    lines += [f"Missing: {flags.missing_text(row)}" for row in weighed["missing"]]
+    unread = flags.unread_date(record["question"].get("as_of"))
+    lines += [f"Missing: {flags.missing_text(row)}" for row in [*weighed["missing"], *([unread] if unread else [])]]
     return lines
 
 

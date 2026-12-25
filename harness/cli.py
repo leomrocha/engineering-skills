@@ -749,7 +749,7 @@ def main(argv=None):
         commands.add_parser(action).add_argument("operation")
     status = commands.add_parser("status")
     status.add_argument("request_id")
-    status.add_argument("--detail", choices=("task", "decisions"))
+    status.add_argument("--detail", choices=("task", "decisions", "record"))
     view = status.add_mutually_exclusive_group()
     view.add_argument("--since")
     view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))

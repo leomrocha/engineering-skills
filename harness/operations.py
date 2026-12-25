@@ -16,7 +16,8 @@ import unicodedata
 
 from . import components, goal_protection, incidents, local_models, registry
 from .decision_memory import (
-    GoalLog, applied_level, chain, object_decisions, record_selection, rule_event, status_command, warning_text,
+    GoalLog, applied_level, chain, object_decisions, record_selection, rule_event, status_command, stored_records,
+    warning_text,
 )
 from .policy import resolve
 from .state import (
@@ -8837,6 +8838,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
             original = next((item for item in state["decision_rules"].get(row["reference"]["id"], ())
                              if digest(item) == row["reference"]["digest"]), {})
             instructions.append(dict(text=original.get("rule", {}).get("rationale"), field=row["rule_scope"]["field"],
+                                     owner=original.get("rule", {}).get("owner"), event_id=original.get("event_id"),
                                      origin="decision-rule", memory=row["memory"], reference=row["reference"],
                                      eligibility=row["eligibility"], reason=row["reason"]))
 
@@ -9334,6 +9336,8 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
         state = store.snapshot()
         if detail == "decisions":
             return chain(store, state, ident, PRIVATE_TEXT)
+        if detail == "record":
+            return stored_records(store, state, ident)
         require(ident in state["jobs"], "prepared job unavailable")
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")

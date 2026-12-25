@@ -187,6 +187,13 @@ class Comparisons(unittest.TestCase):
             self.assertEqual((found["result"], found["missing"], found["flags"]["information"]), (result, [], "COMPLETE"))
         found = decisions.compare_outcome(dict(expected, uncertainty=0), dict(evidence_id="log", observed=dict(seen, value=8, uncertainty=0.5)))
         self.assertEqual((found["result"], found["flags"]["result"]), ("unknown", "INCONCLUSIVE"))
+        for asked in ("next spring", "2026-13-40", 2026):
+            found = decisions.compare_outcome(dict(expected, uncertainty=0), dict(
+                evidence_id="log", as_of=asked, observed=dict(seen, value=7, uncertainty=0)))
+            self.assertEqual((found["result"], found["flags"]["information"]), ("met", "INCOMPLETE"))
+            row, = found["flags"]["missing"]
+            self.assertEqual(row["field"], "date of the question")
+            self.assertIn(repr(asked), row["affects"])
 
     def limit(self, value, uncertainty=None, datum=(None, None)):
         source = lambda ident: dict(kb="k", kind="statement", id=ident, locator="p1", revision=1)  # noqa: E731
@@ -305,6 +312,38 @@ class PolicyInputs(unittest.TestCase):
             self.assertIsNone(policy.vpn_rule(text), text)
         self.assertEqual(policy.vpn_sentences("# Web\nBefore a search\nconnect the VPN. Then read.\n\n- No VPN here\n"),
                          ["Before a search connect the VPN.", "- No VPN here"])
+
+
+    def test_a_negation_in_a_condition_leaves_the_vpn_order(self):
+        for text in ("Connect the VPN if it is not connected.", "Connect the VPN when you are not on site.",
+                     "Require the VPN when the site is not local.", "VPN confirmation is mandatory when no exception exists.",
+                     "Connect the VPN before web access unless the host is not external.", "If the site is not local, connect the VPN.",
+                     "When the site is not local connect the VPN.", "The VPN is required for hosts not in the list.",
+                     "Connectez le VPN si le site n'est pas local.", "Connect the VPN without delay."):
+            self.assertIs(policy.vpn_rule(text), True, text)
+
+    def test_other_forms_of_a_vpn_order_set_the_requirement(self):
+        for text in ("Turn the VPN on before each download.", "Switch the VPN on first.", "Keep the VPN connected.",
+                     "Stay on the VPN during research.", "It is forbidden to search while the VPN is off.", "VPN: yes",
+                     "Mettez le VPN en marche avant la recherche.", "Gardez le VPN actif.", "Do not search if the VPN is not connected.",
+                     "No VPN, no web access.", "Web access without a VPN is prohibited.", "The VPN must never stay off.",
+                     "VPN connection is not only recommended but required.", "Connect the VPN and check the VPN status."):
+            self.assertIs(policy.vpn_rule(text), True, text)
+
+    def test_a_vpn_sentence_that_the_code_does_not_understand_is_not_decided(self):
+        for text in ("Conecte la VPN antes de buscar.", "VPN ist Pflicht.", "Do not use the VPN except abroad.", "The VPN must be off.",
+                     "No VPN unless the site is external.", "When you connect the VPN, write the time.", "The VPN is slow.",
+                     "Never search without the VPN client.", "Do not worry if the VPN is off.", "Use a cable when the VPN fails."):
+            self.assertIsNone(policy.vpn_rule(text), text)
+        for text in ("VPN: off", "# VPN", "Turn the VPN off after the download.", "Connect the VPN if you want.", "You may use a VPN.",
+                     "The report describes the VPN of the customer.", "Never use the VPN before midnight.", "N'utilisez pas le VPN."):
+            self.assertIs(policy.vpn_rule(text), False, text)
+
+    def test_a_long_vpn_line_is_read_in_a_short_time(self):
+        start = time.process_time()
+        for part in ("no search if ", "not ", "please ", "before ", "the vpn "):
+            policy.vpn_rule(part * 400 + "vpn")
+        self.assertLess(time.process_time() - start, 5)
 
 
 class Caller(unittest.TestCase):
@@ -469,13 +508,112 @@ class Caller(unittest.TestCase):
         self.assertFalse(held["decisions"][-1]["intact"])
         self.assertIn("differs from its digest", held["text"])
 
-    def test_private_text_stays_in_the_journal_and_the_reply_names_the_command(self):
-        self.decide(dict(event_id="choice", action="select_option", question=self.question("Pump P-1", "size", "flow"),
-                         option_id="first", reasons=["The password is in the drawer."], previous_decision_id=None))
-        page = self.cli("recall", "pump P-1")
-        self.assertNotIn("drawer", json.dumps(page["context"]))
-        missing = page["context"]["decisions"]["items"][0]["missing"]
-        self.assertTrue(any(row["field"] == "reasons" and "--detail decisions" in row["affects"] for row in missing))
+    def test_the_status_command_lists_each_vpn_sentence_that_it_does_not_decide(self):
+        (self.project / "AGENTS.md").write_text("Conecte la VPN antes de buscar.\n")
+        found = self.cli("control", "/eng_sk_vpn status")["policy"]
+        self.assertEqual((found["vpn"], [(row["state"], row["text"]) for row in found["restrictions"]]),
+                         (False, [("not decided", "Conecte la VPN antes de buscar.")]))
+        (self.project / "AGENTS.md").write_text("Connect the VPN when you are not on site.\n")
+        self.assertTrue(self.cli("control", "/eng_sk_vpn status")["policy"]["vpn"])
+
+    def test_private_text_stays_in_the_journal_and_the_named_command_shows_it(self):
+        secret = "/" + "home/someone/plans/"
+        question = self.question("Pump P-1", "size", "flow", conditions=dict(phase="test", place=secret + "lab"))
+        question["claims"][0].update(conditions=secret + "a", text=secret + "b", scope=secret + "c",
+                                     source=dict(title="Test record", locator=secret + "d"))
+        question["criteria"].append(goal(secret + "mass"))
+        shown = self.choose("choice", question, expected_outcome=dict(
+            quantity=secret + "log", value=8, unit="kPa", uncertainty=0, direction="at_most"))
+        self.assertIn("Choice: first", shown)
+        with patch.dict(os.environ, self.env), self.store.transaction() as state:
+            event = state["decision_events"]["choice"]
+            event["record"]["reasons"] = ["The password is in the drawer."]
+            event["fingerprint"] = digest(event["record"])
+        item, = self.cli("recall", "pump P-1")["context"]["decisions"]["items"]
+        held = self.cli("status", "choice", "--detail", "decisions")
+        for value in (item, held):
+            self.assertNotIn("someone", json.dumps(value))
+            self.assertNotIn("drawer", json.dumps(value))
+        self.assertEqual((item["reasons"], item["conditions"], item["for"][0]["value"]), (None, dict(phase="test", place=None), 9))
+        self.assertIn("Reasons: withheld", item["text"])
+        rows = {row["field"]: row for row in item["missing"] if "protected word" in (row["affects"] or "")}
+        self.assertLessEqual({"reasons", "conditions.place", "for.conditions", "for.text", "for.source.locator",
+                              "reopen.expected_outcome.quantity"}, set(rows))
+        command = re.search(r"eng_sk status .* --detail record", rows["reasons"]["affects"])[0]
+        stored, = self.cli(*shlex.split(command)[1:])["records"]
+        self.assertEqual((stored["kind"], stored["record"]["record"]["reasons"]), ("decision", ["The password is in the drawer."]))
+        self.assertEqual(stored["record"]["record"]["question"]["claims"][0]["source"]["locator"], secret + "d")
+
+    def test_the_stored_record_belongs_to_its_owner(self):
+        self.choose("choice", self.question("Pump P-1", "size", "flow"))
+        with patch.dict(os.environ, self.env), self.store.transaction() as state:
+            state["decision_events"]["choice"]["actor"] = "other"
+        reply = self.cli("status", "choice", "--detail", "record", code=2)
+        self.assertEqual(reply["status"], "BLOCKED")
+        self.assertNotIn("one tool", json.dumps(reply))
+        self.assertIn("prepared job unavailable", self.cli("status", "nothing", "--detail", "record", code=2)["reason"])
+
+    def test_a_choice_with_a_date_in_words_stays_readable(self):
+        shown = self.choose("choice", self.question("Pump P-1", "size", "flow", as_of="spring 2026"))
+        self.assertIn("Missing: date of the question", shown)
+        found = self.cli("recall", "pump P-1")["context"]
+        item, = found["decisions"]["items"]
+        self.assertEqual((item["reasons"], [row for row in found["gaps"] if row["field"] == "decisions"]), (["It needs one tool."], []))
+        row, = [row for row in item["missing"] if row["field"] == "date of the question"]
+        self.assertIn("'spring 2026' is no ISO date", row["affects"])
+        held = self.cli("status", "choice", "--detail", "decisions")
+        self.assertEqual((held["total"], held["diagnostics"]), (1, []))
+
+    def test_the_named_object_comes_first_and_each_choice_gives_its_match(self):
+        with patch.dict(os.environ, self.env):
+            for number, about in enumerate(("Pump R-1", "Pump P-1", "Pump P-10", "Pump R-1")):
+                question = self.question(about, "size" if number < 3 else "colour", "flow")
+                operations.record_conflict_decision(self.store, dict(
+                    event_id=f"k{number}", action="select_option", question=question, option_id="first", reasons=["stated"],
+                    previous_decision_id=None))
+        items = self.cli("recall", "pump R-1")["context"]["decisions"]["items"]
+        self.assertEqual([row["id"] for row in items[:2]], ["k3", "k0"])
+        self.assertEqual(items[0]["match"]["reason"], "same object")
+        self.assertGreater(len(items), 2)
+        for row in items[2:]:
+            self.assertNotEqual(row["match"]["reason"], "same object")
+
+    def test_the_owner_of_a_later_rule_reaches_the_reader(self):
+        self.choose("choice", self.question("Pump P-1", "size", "flow"))
+        with patch.dict(os.environ, self.env):
+            operations.record_conflict_decision(self.store, dict(event_id="rule-1", action="rule_approve", rule=dict(
+                project=self.store.key, domain="layout", operation="choose", field="size", purpose="unspecified",
+                conditions={"object": "Pump P-1"}, exclusions=[], source_priority=[], continuation_limit="draft", owner="workshop lead",
+                rationale="Use stock sizes.", revision=1, expiry=9999999999)))
+        context = self.cli("recall", "pump P-1")["context"]
+        rule, = [row for row in context["instructions"]["items"] if row["origin"] == "decision-rule"]
+        self.assertEqual((rule["owner"], rule["event_id"], context["decisions"]["items"][0]["policy"]), ("workshop lead", "rule-1", []))
+        item, = self.cli("status", "rule-1", "--detail", "decisions")["decisions"]
+        self.assertEqual((item["rule"]["owner"], item["rule"]["conditions"]), ("workshop lead", {"object": "Pump P-1"}))
+        self.assertIn("Owner of the rule: workshop lead.", item["text"])
+        self.choose("later", self.question("Pump P-1", "colour", "flow"))
+        later = self.cli("status", "later", "--detail", "decisions")["decisions"][-1]
+        self.assertIn("Use stock sizes., owner workshop lead", later["text"])
+
+    def test_a_changed_choice_is_marked_in_the_recall(self):
+        self.choose("choice", self.question("Pump P-1", "size", "flow"))
+        item, = self.cli("recall", "pump P-1")["context"]["decisions"]["items"]
+        self.assertTrue(item["intact"])
+        with patch.dict(os.environ, self.env), self.store.transaction() as state:
+            state["decision_events"]["choice"]["record"]["reasons"] = ["another reason"]
+        item, = self.cli("recall", "pump P-1")["context"]["decisions"]["items"]
+        self.assertFalse(item["intact"])
+        self.assertIn("The record differs from its digest", item["text"])
+
+    def test_a_record_of_another_session_is_named_in_the_chain(self):
+        self.choose("old", self.question("Pump P-1", "size", "flow"))
+        self.choose("new", self.question("Pump P-1", "size", "flow"), previous="old")
+        with patch.dict(os.environ, self.env), self.store.transaction() as state:
+            state["decision_events"]["old"]["actor"] = "other"
+        held = self.cli("status", "new", "--detail", "decisions")
+        self.assertEqual([row["id"] for row in held["decisions"]], ["new"])
+        row, = [row for row in held["missing"] if row["field"] == "decision old"]
+        self.assertIn("the record belongs to another session", row["affects"])
 
     def test_an_unknown_id_and_the_present_details_keep_their_replies(self):
         self.assertIn("prepared job unavailable", self.cli("status", "nothing", "--detail", "decisions", code=2)["reason"])
@@ -605,6 +743,24 @@ class GoalRecords(unittest.TestCase):
         row = self.records()[-1]
         self.assertEqual((row["request_id"], row["action"], row["choice"]), ("two", "select", "one"))
         self.assertIn("same method, input, conditions", row["reason"])
+
+    def test_a_reused_calculation_leaves_a_record(self):
+        entry = self.project / "double.py"
+        entry.write_text("import json, sys\nprint(json.dumps(dict(result=json.load(open(sys.argv[1]))['length'] * 2)))\n", encoding="utf-8")
+        staged = registry.stage(self.store, dict(
+            entry=entry.name, owner="fixture", source="fixture", role="mechanical-engineer", operation="double", term="length",
+            conditions={"unit": "mm"}, checks=["result"], cases=[dict(input={"length": 2}, expected={"result": 4})],
+            calculation=dict(access="read-only", deterministic=True, inputs=["length"], assumptions={"unit": "mm"},
+                             formula="result = length * 2", result_reference="result")))
+        registry.activate(self.store, "double", staged["revision"], None, "reviewer")
+        for name in ("one", "two"):
+            operations.prepare(self.store, "double", dict(request_id=name, conditions={"unit": "mm"}, input={
+                "length": 3, "object": "beam", "purpose": "bending", "input_revision": "R1"}))
+            job = operations.run(self.store, name)
+        self.assertEqual((job["calculation_record"]["reused_from"]["request_id"], "reuse" in job), ("one", False))
+        row, = self.records()
+        self.assertEqual((row["request_id"], row["action"], row["choice"]), ("two", "select", "one"))
+        self.assertIn("the same calculation with the same inputs", row["reason"])
 
     def test_a_conflict_choice_of_the_owner_is_in_the_chain_of_its_request(self):
         self.ref("first")
