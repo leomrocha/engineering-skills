@@ -4121,11 +4121,7 @@ def generalization_check(context, outputs):
         check['not_measured'] = [entry['code'] for entry in check['compare'].get('measures', [])
                                  if entry.get('move') in (NOT_MEASURED, ABSENT)]
         if check['compare'].get('passed') is None and not check['worse']:
-            lost = [entry['test'] for entry in (check['compare'].get('test_changes') or {}).get('no_longer_passed', [])]
-            check['errors'].append(f'compare: no result; {", ".join(check["unavailable"])}: no value in one of the run '
-                                   f'folders' + (f'; the tests {", ".join(lost)} passed before and did not pass after'
-                                                 if lost else '') if check['unavailable'] else
-                                   'compare: no result; no measure of M1 to M5 has a value in both run folders')
+            check['errors'].append(f'compare: no result; {result_cause(check["compare"])}')
     if check['errors']:
         check['status'] = UNAVAILABLE
         append_review(review_file(context), 'Step measure-after: generalization check unavailable',
@@ -5471,8 +5467,7 @@ def finish_round_check(root, rdir, rounds, state, status):
 
 def result_cause(compared):
     """The cause of a compare result without a value for passed."""
-    return f'no value on one side: {", ".join(compared["unavailable"])}' if (compared or {}).get('unavailable') \
-        else 'no measure of M1 to M5 has a value on both sides'
+    return '; '.join((compared or {}).get('causes') or ['no measure of M1 to M5 has a value on both sides'])
 
 
 def round_check(root, rdir, data):

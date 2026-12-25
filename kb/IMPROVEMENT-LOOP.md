@@ -292,7 +292,7 @@ The file `DIR/iterations.jsonl` holds one JSON object per line and per iteration
 
 ## Benchmark knowledge base
 
-A benchmark knowledge base is a knowledge base that `kb/benchmark.py` builds from the target files of a benchmark profile (key `targets` of `kb/benchmark.py`) and measures. A measure is a check of `kb/benchmark.py` that gives a value for one property of a built knowledge base.
+A benchmark knowledge base is a knowledge base that `kb/benchmark.py` builds from the target files of a benchmark profile (key `targets` of `kb/benchmark.py`) and measures. A measure is a check of `kb/benchmark.py` that gives a value for one property of a built knowledge base. `M4` counts the items with a pitfall. `M5` compares the words of two definitions, not their meaning, and leaves out a component without a gold statement.
 
 A run builds and measures the benchmark knowledge base only when the user gives the instruction.
 
@@ -321,6 +321,9 @@ Pass rule:
 - A test record without outcomes gives the mark `identifiers` `not recorded`: code compares the counts only.
 - A measure without value on both sides (move `absent`) or without entry on both sides (move `not measured`) blocks nothing.
 - A measure with a value on one side only gives the probe set the status `unavailable`.
+- Another profile, seed, target content or measure code (digest) on the two sides gives the move `not comparable` and the status `unavailable`.
+- A ratio measure (`M2`, `M3`, `M5`) whose count of measured records falls by more than the tolerance (list `smaller_base`) gives the status `unavailable`. The command `kb/benchmark.py compare --accept-smaller-base` accepts the smaller count.
+- The entry `M4.consistent` compares the consistency of the exported ontology. A move from true to false fails the check.
 - The key `tolerance` of the round file (0 to 1, default 0) gives the share of the absolute value before that a move in the bad direction can reach and still count as `same`. 2 builds with agents of the same code give different records. The user sets the value; code holds no hidden limit.
 
 Statuses of a check: `failed` with a move `worse` in one probe set or in the test comparison; else `passed` when each probe set passed and the test comparison has a result; else `unavailable`. A check with the status `unavailable` reverts nothing. The key `without_result` and one entry in `RDIR/round-N/to-review.md` name each probe set and each test side without a result, with its cause. A failed check writes the same entry.

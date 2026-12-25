@@ -18,7 +18,7 @@ The code (`m7_sample` of `kb/benchmark.py`) gives you one JSON packet after this
 
 ## Output
 
-Answer with one JSON object only, no other text: `{"verdicts": {MEANING_ID: VERDICT, ...}}`. `VERDICT` is `true` when the record is a defect, `false` when the span supports the definition. The code counts only the value `true` as a defect.
+Answer with one JSON object only, no other text: `{"verdicts": {MEANING_ID: VERDICT, ...}}`. `VERDICT` is `true` when the record is a defect, `false` when the span supports the definition. Each `meaning_id` of the packet has one verdict. A missing verdict or a value of another type (for example the text "true") leaves the measure without a value.
 
 ## Stop rule
 

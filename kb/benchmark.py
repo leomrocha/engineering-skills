@@ -19,7 +19,7 @@ Commands:
   version [--write]
       Print the current measure code digests. --write stores them in kb/benchmark/version.json and raises the version
       when a digest changed.
-  compare [--tolerance X] BEFORE AFTER
+  compare [--tolerance X] [--accept-smaller-base] BEFORE AFTER
       List each measure with its value before and after (generalization check of kb/IMPROVEMENT-LOOP.md, section
       "Benchmark knowledge base"). BEFORE and AFTER are the --out folders of two runs. The result file of a folder is
       FOLDER/result.json, else the result.json of the last run (key run) below FOLDER/PROFILE/RUN/. The file
@@ -36,7 +36,11 @@ Commands:
       BAD_DIRECTION or a test count with the move unavailable gives no result (passed null, list unavailable). Else a check without a
       measure of BAD_DIRECTION with a number value in both folders gives no result. Else the check passes. Exit code
       0 for a passed check, 1 for a failed check, 3 for a check without result (exit code 2 stays the code of an
-      error).
+      error). Conditions: another profile, seed or set of target SHA-256 values, or another digest of a measure, gives
+      the move not comparable and no result; a result without such a key gives the mark not recorded and blocks
+      nothing. A ratio measure (M2, M3, M5) whose denominator falls by more than the tolerance (smaller_base) gives no
+      result; the option --accept-smaller-base accepts it. M4.consistent compares check_owl. The key causes and the
+      error output hold one sentence per cause, with the values and the counts of both sides.
 A profile is a JSON object. Keys: name, targets (paths or globs, relative to the repository root), domain, db (the
 built KB), gold (files), questions, variants, repeat, agents (false: no agent measure), seed, as_of, maps, sample_size,
 extract_out (the --out folder of kb/extract.py; the question writer reads the text of a target from the DoclingDocument
@@ -57,12 +61,17 @@ holds code, name, title and description.
                           (kb/passages.py)
   M3 coverage             Source terms that reach the KB: share of candidate terms and passages in the KB or in a
                           recorded decision
-  M4 structure            Modelling pitfalls: OOPS! pitfalls that code detects, and check-owl of the export
+  M4 structure            Modelling pitfalls: count of the items with an OOPS! pitfall that code detects (keys
+                          pitfall_types: count of the pitfalls, entities: count of the graph terms, pitfalls: each item),
+                          and check-owl of the export (consistent null with the cause without the package owlrl)
   M5 gold_comparison      Agreement with a reference ontology: recall, precision and F1 of terms, subclass pairs,
-                          domain and range, definitions
+                          domain and range, definitions. The value is the mean of F1 over the components with a gold
+                          statement (in_mean true); without one it is null. definitions_word_overlap compares words, not
+                          meaning: differing_definitions lists each accepted pair with a different text
   M6 questions            Questions answered correctly: one agent answers from the KB alone; code scores the answers
   M7 sample_check         Defect share in a sample: one agent checks a code-drawn sample; code computes the upper bound
-                          of the defect share
+                          of the defect share. A reply without true or false for a record gives the value null: the keys
+                          missing and invalid name the records, received holds the counts of the valid verdicts
   M8 reproducibility      Agreement of two builds: two builds of the same targets; agreement of the exported triples
                           (repeat 2)
   M9 variants             Comparison of build configurations: build per variant, each scored with M1 to M7 (only when the
@@ -104,6 +113,7 @@ sys.path.insert(0, str(ROOT / 'kb'))
 
 import ontology  # noqa: E402
 import owl2rl  # noqa: E402
+from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
 import passages  # noqa: E402
 import reasoning  # noqa: E402
 import relational  # noqa: E402
@@ -214,7 +224,7 @@ class Subject:
                 db = ontology.open_db(path, 'read')
                 self.dbs.append(db)
                 db.execute('BEGIN')
-                day = as_of or _as_of_of(path)
+                day = as_of or _as_of_of(path) or date.today().isoformat()
                 ontology.use_as_of(db, day)
                 if pin or expected:
                     record = source_pin(db, day)
@@ -247,12 +257,25 @@ class Subject:
 
 
 def _as_of_of(db):
-    """The key as_of of the checks of the KB folder of the database file db (passages.kb_checks), else today."""
+    """The key as_of of the checks of the KB folder of the database file db (passages.kb_checks), or None."""
     try:
         value = passages.checks_as_of(passages.kb_checks(db))
     except (OSError, ValueError, KeyError):
         value = None
-    return value or date.today().isoformat()
+    return value
+
+
+RUN_DAY = ('the day of the run: the profile and the checks of the knowledge base hold no key as_of. The current views '
+           'leave out each record whose end lies before this day')
+
+
+def run_as_of(profile, db):
+    """The as-of date of a run and its source: the profile, the checks of the KB folder, else the day of the run
+    (RUN_DAY), because the current views of ontology.sql need a date."""
+    if profile.get('as_of'):
+        return profile['as_of'], 'profile'
+    value = _as_of_of(ROOT / db) if db else None
+    return (value, 'checks of the knowledge base') if value else (date.today().isoformat(), RUN_DAY)
 
 
 def _digest_of(*functions):
@@ -264,7 +287,7 @@ MEASURES = {
     'M1': ('gate_defects', 'Defects found by gate', 'Count of rows of kb_entity, kb_meaning and kb_fact that the closure, coverage and structure checks of kb/ontology.py report.'),
     'M2': ('grounding', 'Records supported by their source', 'Share of definitions that pass quote_check and support of kb/passages.py.'),
     'M3': ('coverage', 'Source terms that reach the KB', 'Share of candidate terms and source passages that the KB or a recorded decision holds.'),
-    'M4': ('structure', 'Modelling pitfalls', 'Count of OOPS! pitfalls that a code detector finds in the KB, with the check-owl result of the export.'),
+    'M4': ('structure', 'Modelling pitfalls', 'Count of items with an OOPS! pitfall that a code detector finds in the KB, with the check-owl result of the export.'),
     'M5': ('gold_comparison', 'Agreement with a reference ontology', 'Recall, precision and F1 of terms, subclass pairs, domain and range, and definitions against the gold files.'),
     'M6': ('questions', 'Questions answered correctly', 'Share of closed questions that one agent answers correctly from the KB alone. Code scores the answers.'),
     'M7': ('sample_check', 'Defect share in a sample', 'Upper bound of the defect share, from one agent check of a code-drawn sample (Clopper-Pearson).'),
@@ -504,26 +527,29 @@ def oops_titles():
 def m4_structure(subject, ctx):
     if not subject.has_graph or not CATALOGUE.is_file():
         return None
+    import rdflib
     titles = oops_titles()
     found = []
     for pitfall, detect in sorted(DETECTORS.items()):
         items = detect(subject.graph)
         if items:
-            found.append(dict(id=pitfall, title=titles[pitfall], count=len(items), items=items[:20]))
+            found.append(dict(id=pitfall, title=titles[pitfall], count=len(items), items=items))
     extra = {}
     try:
         import owlrl
-        import rdflib
         graph = rdflib.Graph()
         graph += subject.graph
         owlrl.DeductiveClosure(owlrl.OWLRL_Semantics).expand(graph)
         errors = sorted(str(m) for m in graph.objects(None, rdflib.URIRef(
             'http://www.daml.org/2002/03/agents/agent-ont#error')))
         extra['check_owl'] = dict(consistent=not errors, errors=errors)
-    except ImportError:
-        pass
-    return _entry('structure', len(found), len(found), len(DETECTORS), 'pitfalls with a code detector',
-                  ctx['seed'], 'code', (m4_structure, oops_titles, *DETECTORS.values()), pitfalls=found, **extra)
+    except ImportError as error:
+        extra['check_owl'] = dict(consistent=None, cause=f'no consistency check: the package {error.name} is absent')
+    count = sum(pitfall['count'] for pitfall in found)
+    return _entry('structure', count, count, len(DETECTORS), 'items with a pitfall, over the pitfalls with a code detector',
+                  ctx['seed'], 'code', (m4_structure, oops_titles, *DETECTORS.values()), pitfalls=found,
+                  pitfall_types=len(found), entities=len({term for triple in subject.graph for term in triple[::2]
+                                                          if not isinstance(term, rdflib.Literal)}), **extra)
 
 
 # M5 gold comparison
@@ -561,7 +587,9 @@ def _facets(graph, scope=None):
 
 
 def _tokens(text):
-    return set(re.findall(r'\w+', text.casefold()))
+    """The words of a text. Each character of a script without spaces between words is one word."""
+    return {part for word in re.findall(r'\w+', text.casefold())
+            for part in re.sub(f'({UNSPACED_SCRIPT.pattern})', r' \1 ', word).split()}
 
 
 def _definition_match(gold, found):
@@ -573,7 +601,7 @@ def _scores(gold, found, matched=None):
     hit = len(gold & found) if matched is None else matched
     recall, precision = _ratio(hit, len(gold)), _ratio(hit, len(found))
     return dict(recall=recall, precision=precision, f1=_f1(recall, precision), matched=hit, gold=len(gold),
-                found=len(found))
+                found=len(found), in_mean=bool(gold))
 
 
 def m5_gold(subject, ctx):
@@ -586,14 +614,16 @@ def m5_gold(subject, ctx):
     parts = dict(terms=_scores(gold['terms'], found['terms']),
                  subclass_pairs=_scores(gold['subclass'], found['subclass']),
                  domain_range=_scores(gold['domain_range'], found['domain_range']))
-    matched = sum(1 for t, d in gold['definitions'].items() if t in found['definitions']
-                  and _definition_match(d, found['definitions'][t]))
-    parts['definitions'] = _scores(set(gold['definitions']), set(found['definitions']), matched)
-    mean = round(sum(p['f1'] for p in parts.values()) / len(parts), 4)
+    pairs = [dict(term=str(t), gold=d, found=found['definitions'][t]) for t, d in sorted(gold['definitions'].items())
+             if t in found['definitions'] and _definition_match(d, found['definitions'][t])]
+    parts['definitions_word_overlap'] = _scores(set(gold['definitions']), set(found['definitions']), len(pairs))
+    differing = [pair for pair in pairs if ' '.join(pair['gold'].split()) != ' '.join(pair['found'].split())]
+    counted = [p['f1'] for p in parts.values() if p['in_mean']]
+    mean = round(sum(counted) / len(counted), 4) if counted else None
     return _entry('gold_comparison', mean, sum(p['matched'] for p in parts.values()),
                   sum(p['gold'] for p in parts.values()), 'terms, subclass pairs, domain and range, definitions of the gold files',
-                  ctx['seed'], 'code', (m5_gold, _facets, _scores, _definition_match, _namespace, _typed),
-                  components=parts)
+                  ctx['seed'], 'code', (m5_gold, _facets, _scores, _definition_match, _tokens, _namespace, _typed),
+                  components=parts, differing_definitions=differing)
 
 
 # Questions
@@ -819,12 +849,24 @@ def m7_sample(subject, ctx):
     sample = sorted(random.Random(f"{ctx['seed']}:sample").sample(records, size), key=lambda r: r['meaning_id'])
     packet = dict(task='For each record decide if the span supports the definition. Answer verdicts: id to true when '
                        'the record is a defect.', records=sample)
-    verdicts = ctx['log'].call('sample_checker', packet).get('verdicts', {})
-    defects = sum(1 for r in sample if verdicts.get(r['meaning_id']) is True)
-    return _entry('sample_check', clopper_pearson_upper(defects, size), defects, size,
+    verdicts = ctx['log'].call('sample_checker', packet).get('verdicts')
+    verdicts = verdicts if isinstance(verdicts, dict) else {}
+    names = [r['meaning_id'] for r in sample]
+    missing = [name for name in names if name not in verdicts]
+    invalid = [name for name in names if name in verdicts and not isinstance(verdicts[name], bool)]
+    defects = sum(1 for name in names if verdicts.get(name) is True)
+    received = dict(count=size - len(missing) - len(invalid), defects=defects)
+    extra = dict(missing=missing, invalid=invalid, unknown_ids=sorted(set(verdicts) - set(names)), received=received)
+    complete = not missing and not invalid
+    if not complete:
+        extra['cause'] = (f'{received["count"]} of {size} records have a verdict true or false; {defects} of them are '
+                          f'defects. No verdict: {", ".join(missing) or "none"}. Verdict of another type: '
+                          f'{", ".join(invalid) or "none"}.')
+    return _entry('sample_check', clopper_pearson_upper(defects, size) if complete else None,
+                  defects if complete else None, size,
                   f'{size} of {len(records)} records with a mapped span', ctx['seed'],
                   ctx['log'].models('sample_checker'), (m7_sample, clopper_pearson_upper, span_texts),
-                  confidence=0.95)
+                  confidence=0.95, **extra)
 
 
 # M10 seeded defects
@@ -1153,7 +1195,7 @@ def run(profile, out_root=None, run_id=None, *, adapter=None):
     log = RunLog(run_dir / 'agent_log.jsonl', adapter)
     agents = profile['agents'] is not False
     map_entries = read_map_index(profile.get('maps'))
-    as_of = profile.get('as_of') or (_as_of_of(ROOT / db) if db else date.today().isoformat())
+    as_of, as_of_source = run_as_of(profile, db)
     questions, population = build_question_set(profile, targets, log, agents)
     ctx = dict(seed=profile['seed'], gold=profile['gold'], targets=targets, domain=profile['domain'], agents=agents,
                log=log, run_dir=run_dir, map_entries=map_entries, questions=questions, question_population=population,
@@ -1167,7 +1209,10 @@ def run(profile, out_root=None, run_id=None, *, adapter=None):
         if entry is not None:
             measures[key] = entry
     result = dict(profile=profile['name'], run=stamp, version=json.loads(VERSION_FILE.read_text()).get('version')
-                  if VERSION_FILE.is_file() else None, measures=measures)
+                  if VERSION_FILE.is_file() else None, seed=profile['seed'],
+                  as_of=as_of, as_of_source=as_of_source,
+                  targets=[dict(path=str(path), sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest())
+                           for path in targets if Path(path).is_file()], measures=measures)
     if source_revision:
         result['source_revision'] = source_revision
     if built:
@@ -1184,7 +1229,7 @@ def run(profile, out_root=None, run_id=None, *, adapter=None):
 def measure_digests():
     groups = dict(M1=(m1_gate_defects, _defect_counts), M2=(m2_grounding, read_map_index), M3=(m3_coverage,),
                   M4=(m4_structure, oops_titles, *DETECTORS.values()),
-                  M5=(m5_gold, _facets, _scores, _definition_match, _namespace, _typed),
+                  M5=(m5_gold, _facets, _scores, _definition_match, _tokens, _namespace, _typed),
                   M6=(m6_questions, score_answer, _norm_set), M7=(m7_sample, clopper_pearson_upper, span_texts),
                   M8=(m8_repeat,), M9=(m9_variants, build_kb), M10=(m10_seeded, _defect_db, _record_found),
                   M11=(m11_cost,))
@@ -1362,17 +1407,91 @@ def compare_tests(before, after):
     return result
 
 
-def compare(before, after, tolerance=0):
+RATIO_MEASURES = ('M2', 'M3', 'M5')
+NOT_COMPARABLE, NOT_RECORDED = 'not comparable', 'not recorded'
+
+
+def run_conditions(results):
+    """The conditions of the two results (keys before and after) that a comparison needs equal: the profile, the seed
+    and the SHA-256 values of the targets. Result: name to equal, different or NOT_RECORDED (a result of an earlier
+    version holds no such key)."""
+    states = {}
+    for name in ('profile', 'seed', 'targets'):
+        old, new = (results[side].get(name) for side in ('before', 'after'))
+        if name == 'targets':
+            old, new = (sorted(item['sha256'] for item in value) if isinstance(value, list) else None
+                        for value in (old, new))
+        states[name] = NOT_RECORDED if old is None or new is None else 'equal' if old == new else 'different'
+    return states
+
+
+def _side_text(entry, side):
+    """The value of a side of a measure entry with its counts."""
+    counts = entry.get(f'counts_{side}') or {}
+    value = 'no value' if entry[side] is None else entry[side]
+    return f'{value} ({counts["numerator"]} of {counts["denominator"]})' \
+        if _number(counts.get('numerator')) and _number(counts.get('denominator')) else f'{value}'
+
+
+def consistency_entry(old, new, state):
+    """The entry M4.consistent of compare from the check_owl records of both sides; state: the move of M4."""
+    pair = old.get('consistent'), new.get('consistent')
+    if state == NOT_COMPARABLE:
+        found = NOT_COMPARABLE
+    elif pair == (None, None):
+        found = ABSENT
+    elif None in pair:
+        found = 'unavailable'
+    else:
+        found = 'same' if pair[0] == pair[1] else 'worse' if pair[0] else 'better'
+    return dict(code='M4.consistent', name='check_owl', before=pair[0], after=pair[1], bad_direction='false', move=found,
+                cause_before=old.get('cause'), cause_after=new.get('cause'))
+
+
+def compare_causes(measures, tests, conditions):
+    """One sentence per measure and per test result that stops a passed comparison."""
+    causes = []
+    different = [name for name, state in conditions.items() if state == 'different']
+    if different:
+        causes.append(f'the two runs have another {", ".join(different)}: their values are not comparable')
+    for entry in measures:
+        text = f'{entry["code"]} {entry["name"] or ""}'.strip() + \
+            f': before {_side_text(entry, "before")}, after {_side_text(entry, "after")}'
+        if entry['move'] == 'worse':
+            causes.append(f'{text}; the value moved in its bad direction ({entry["bad_direction"]})')
+        elif entry['move'] == 'unavailable':
+            causes.append(f'{text}; one side has no value' + ''.join(
+                f'; {side}: {entry[f"cause_{side}"]}' for side in ('before', 'after') if entry.get(f'cause_{side}')))
+        elif entry['move'] == NOT_COMPARABLE and not different:
+            causes.append(f'{text}; the two runs used another measure code (digest)')
+        elif entry.get('smaller_base'):
+            causes.append(f'{text}; the run after measures fewer records than the run before')
+    for entry in tests['counts']:
+        if entry['move'] in ('worse', 'unavailable'):
+            causes.append(f'{entry["code"]}: before {entry["before"]}, after {entry["after"]}')
+    for name in ('newly_failed', 'no_longer_passed'):
+        if tests[name]:
+            causes.append(f'tests.{name}: ' + ', '.join(f'{row["test"]} ({row["before"]}, then {row["after"]})'
+                                                        for row in tests[name]))
+    return causes
+
+
+def compare(before, after, tolerance=0, accept_smaller_base=False):
     """Compare the run folders before and after (module text, command compare). Result: the files, the tolerance, one
     entry per measure (code, name, before, after, bad_direction, move), one entry per test count, test_changes (the
     lists of compare_tests), the list worse, the list unavailable (the measures of BAD_DIRECTION and the test counts with
-    a value on one side only, and tests.no_longer_passed) and passed (true, false, or null without
+    a value on one side only, and tests.no_longer_passed), conditions (run_conditions), not_comparable (another
+    condition or another digest of the measure code), smaller_base (a ratio measure whose denominator falls by more
+    than the tolerance; accept_smaller_base true lets it pass), causes (one sentence per part that stops a passed
+    comparison) and passed (true, false, or null without
     result). A measure of BAD_DIRECTION without an entry in both result files gets the move NOT_MEASURED; a measure of
     BAD_DIRECTION with an entry but without a number value in both result files gets the move ABSENT. Both moves block
     nothing. The tolerance applies to the measures of BAD_DIRECTION, not to the test counts."""
     tolerance_value(tolerance)
     files = dict(before=result_file(before), after=result_file(after))
-    values = {side: json.loads(path.read_text(encoding='utf-8')).get('measures', {}) for side, path in files.items()}
+    results = {side: json.loads(path.read_text(encoding='utf-8')) for side, path in files.items()}
+    values = {side: result.get('measures', {}) for side, result in results.items()}
+    conditions = run_conditions(results)
     codes = sorted(set(values['before']) | set(values['after']) | set(BAD_DIRECTION), key=lambda c: int(c[1:]))
     measures = []
     for code in codes:
@@ -1386,17 +1505,38 @@ def compare(before, after, tolerance=0):
             state = ABSENT
         else:
             state = move(old, new, bad, tolerance)
-        measures.append(dict(code=code, name=MEASURES[code][0] if code in MEASURES else None, before=old, after=new,
-                             bad_direction=bad, move=state))
+        entries = {side: values[side].get(code) or {} for side in ('before', 'after')}
+        digests = [entry.get('digest') for entry in entries.values()]
+        if bad and _number(old) and _number(new) and (
+                'different' in conditions.values() or None not in digests and digests[0] != digests[1]):
+            state = NOT_COMPARABLE
+        entry = dict(code=code, name=MEASURES[code][0] if code in MEASURES else None, before=old, after=new,
+                     bad_direction=bad, move=state,
+                     digest=NOT_RECORDED if None in digests else 'equal' if digests[0] == digests[1] else 'different',
+                     **{f'counts_{side}': {key: value.get(key) for key in ('numerator', 'denominator')}
+                        for side, value in entries.items()})
+        bases = [entry[f'counts_{side}']['denominator'] for side in ('before', 'after')]
+        entry['smaller_base'] = (code in RATIO_MEASURES and _number(old) and _number(new) and all(map(_number, bases))
+                                 and bases[0] - bases[1] > tolerance * bases[0])
+        measures.append(entry)
+        if code == 'M4' and any('check_owl' in value for value in entries.values()):
+            measures.append(consistency_entry(*(value.get('check_owl') or {} for value in entries.values()), state))
     tests = compare_tests(_test_counts(before), _test_counts(after))
+    causes = compare_causes(measures, tests, conditions)
     counts = tests.pop('counts')
     worse = [entry['code'] for entry in measures if entry['move'] == 'worse'] + tests.pop('worse')
-    unavailable = [entry['code'] for entry in measures if entry['code'] in BAD_DIRECTION
+    unavailable = [entry['code'] for entry in measures if entry['bad_direction']
                    and entry['move'] == 'unavailable'] + tests.pop('unavailable')
+    not_comparable = [entry['code'] for entry in measures if entry['move'] == NOT_COMPARABLE]
+    smaller_base = [entry['code'] for entry in measures if entry.get('smaller_base')]
+    no_result = unavailable or not_comparable or (smaller_base and not accept_smaller_base)
     compared = [entry['code'] for entry in measures if entry['move'] in ('worse', 'better', 'same')]
-    passed = False if worse else (None if unavailable or not compared else True)
+    passed = False if worse else (None if no_result or not compared else True)
     return dict(before=str(files['before']), after=str(files['after']), tolerance=tolerance, measures=measures,
-                tests=counts, test_changes=tests, worse=worse, unavailable=unavailable, passed=passed)
+                conditions=conditions, tests=counts, test_changes=tests, worse=worse, unavailable=unavailable,
+                not_comparable=not_comparable, smaller_base=smaller_base, accept_smaller_base=accept_smaller_base,
+                causes=causes or ([] if compared else ['no measure of M1 to M5 has a value in both run folders']),
+                passed=passed)
 
 
 def main(argv=None):
@@ -1426,6 +1566,8 @@ def main(argv=None):
     c.add_argument('--tolerance', type=tolerance_value, default=0.0,
                    help='share of the absolute value before that a move in the bad direction can reach and still get '
                         'the move same (0 to 1, default 0)')
+    c.add_argument('--accept-smaller-base', action='store_true',
+                   help='a ratio measure (M2, M3, M5) with a smaller denominator after the change stops no passed check')
     c.add_argument('before', type=Path, help='--out folder of the run before the change')
     c.add_argument('after', type=Path, help='--out folder of the run after the change')
     a = parser.parse_args(argv)
@@ -1442,11 +1584,18 @@ def main(argv=None):
         result = run(load_profile(a.profile, params, **options), a.out)
         print(json.dumps(dict(run=result['run'], measures={k: v['value'] for k, v in result['measures'].items()}),
                          indent=1, sort_keys=True))
+        if result['as_of_source'] == RUN_DAY:
+            print(f'as_of {result["as_of"]}: {RUN_DAY}', file=sys.stderr)
+        for key, entry in result['measures'].items():
+            if entry.get('cause'):
+                print(f'{key} {entry["name"]}: {entry["cause"]}', file=sys.stderr)
     elif a.action == 'rescore':
         print(json.dumps(rescore(a.run_dir, a.source), indent=1))
     elif a.action == 'compare':
-        result = compare(a.before, a.after, a.tolerance)
+        result = compare(a.before, a.after, a.tolerance, a.accept_smaller_base)
         print(json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False))
+        for cause in result['causes']:
+            print(cause, file=sys.stderr)
         return {True: 0, False: 1}.get(result['passed'], COMPARE_NO_RESULT)
     else:
         print(json.dumps(write_version() if a.write else dict(measures=measure_digests()), indent=1, sort_keys=True))
