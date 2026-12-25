@@ -49,7 +49,9 @@ RECORD_IDS = (('statement', 'source_statement', 'statement_id'), ('passage', 'sr
               ('fact', 'kb_fact', 'fact_id'), ('resource', 'resource_revision', 'resource_id'),
               ('media', 'media_reference', 'media_reference_id'))
 # all: each fact with its subject and predicate. text: the text of the facts with a language, and no other fact.
-FACTS = ('all', 'text')
+FACTS = ('all', 'text', 'names')
+LABELS = ('rdfs:label', 'skos:prefLabel')
+NAME_TABLES = {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'}
 QUERIES = 256
 # The part number of the vector of a picture. The text parts of a record count from 0.
 PICTURE_PART = 1_000_000
@@ -70,17 +72,46 @@ def index_path(source, key=None):
     return local_models.vector_index_path(source, key)
 
 
+def further_names(source, subjects):
+    """Map label facts to the names of their entity that no label fact holds: the forms of the current meanings.
+
+    A name stands with the first label fact of its language, else with the first label fact of the entity. An entity
+    without a label fact with a language gives no name."""
+    if not NAME_TABLES <= {row[0] for row in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}:
+        return {}
+    chosen = json.dumps(sorted(subjects))
+    plain = lambda text: ' '.join(text.split())
+    labels, held, result = {}, {}, {}
+    for subject, language, ident, text in source.execute(
+            f"SELECT subject,lower(language),fact_id,object FROM kb_fact WHERE subject IN (SELECT value FROM json_each(?)) "
+            f"AND predicate IN ({','.join('?' * len(LABELS))}) AND language IS NOT NULL ORDER BY fact_id", (chosen, *LABELS)):
+        labels.setdefault(subject, {}).setdefault(language, ident)
+        held.setdefault(subject, set()).add(plain(text))
+    # CROSS JOIN keeps this order of the tables: the keys of each one start with the column of the join.
+    for subject, text, language in source.execute(
+            'SELECT m.entity_id,f.written_form,lower(f.language) FROM kb_meaning m CROSS JOIN kb_meaning_form USING(meaning_id) '
+            'CROSS JOIN kb_lexical_form f USING(form_id) WHERE m.valid_until IS NULL AND '
+            'm.entity_id IN (SELECT value FROM json_each(?)) ORDER BY m.entity_id,f.language,f.written_form', (chosen,)):
+        own, text = labels.get(subject), plain(text)
+        if own and text and text not in held[subject]:
+            held[subject].add(text)
+            result.setdefault(own.get(language) or min(own.values()), []).append(text)
+    return result
+
+
 def fact_texts(source, part, facts):
-    """Yield the text of each fact of a list of IDs. facts='text' gives the facts with a language, by their text alone."""
+    """Yield the text of each fact of a list of IDs. facts='text' gives the facts with a language, by their text alone.
+    facts='names' also gives a label fact the further names of its entity: the body is then a tuple of texts."""
     noted = 'annotations' in {row[1] for row in source.execute('PRAGMA table_info(kb_fact)')}
     rows = source.execute(
         f"SELECT fact_id,subject,predicate,object,{'annotations' if noted else 'NULL'} FROM kb_fact WHERE fact_id IN "
-        f"(SELECT value FROM json_each(?)){' AND language IS NOT NULL' if facts == 'text' else ''} ORDER BY fact_id",
+        f"(SELECT value FROM json_each(?)){' AND language IS NOT NULL' if facts != 'all' else ''} ORDER BY fact_id",
         (json.dumps(part),)).fetchall()
+    names = further_names(source, {row[1] for row in rows if row[2] in LABELS}) if facts == 'names' else {}
     for ident, subject, predicate, text, raw in rows:
-        if facts == 'text':
-            if text.strip():
-                yield 'fact', ident, 0, '', text
+        if facts != 'all':
+            if text.strip() or ident in names:
+                yield 'fact', ident, 0, '', (text, *names[ident]) if ident in names else text
             continue
         notes = public_annotations(raw) or {}
         yield 'fact', ident, 0, '', ' '.join(str(value) for value in (
@@ -88,7 +119,7 @@ def fact_texts(source, part, facts):
 
 
 def record_texts(source, kinds, facts='all'):
-    """Yield kind, ID, revision and text of each record, in a fixed order."""
+    """Yield kind, ID, revision, title and text of each record, in a fixed order. A tuple holds several texts."""
     if 'discovery' in kinds and source.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='discovery_record'").fetchone():
         last = ''
@@ -227,7 +258,8 @@ def build(source_path, model, sizes, *, kinds=KINDS, target=None, device=None, s
 
         complete = True
         for kind, ident, revision, title, body in record_texts(source, kinds, facts):
-            for part, text in enumerate(text_parts(title, body, limit)):
+            for part, text in enumerate(text for one in (body if isinstance(body, tuple) else (body,))
+                                        for text in text_parts(title, one, limit)):
                 digest = hashlib.sha256(text.encode()).digest()[:16]
                 keys.append((kind, ident, revision, part, digest))
                 if digest in known or digest in waiting:
@@ -710,8 +742,8 @@ def main(argv=None):
     command.add_argument('--model', help=model_help + '; without the option: the model of the knowledge base')
     command.add_argument('--size', type=int, action='append', help='repeat the option for several sizes')
     command.add_argument('--kind', choices=KINDS, action='append')
-    command.add_argument('--facts', choices=FACTS, help='all facts, or only the text of the facts with a language; '
-                         'without the option: the choice of the last build')
+    command.add_argument('--facts', choices=FACTS, help='all facts, or only the text of the facts with a language, or '
+                         'this text and the further names of each labelled entity; without the option: the choice of the last build')
     command.add_argument('--device', choices=('cpu', 'mps', 'cuda'))
     command.add_argument('--images', type=Path, help='folder of the picture files, for a model of text and images')
     command.add_argument('--seconds', type=float, help='stop after this time; the next call continues')

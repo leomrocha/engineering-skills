@@ -321,6 +321,28 @@ class Vectors(VectorCase):
             with self.subTest(options):
                 self.assertEqual(vector_index.build(self.path, 'small', [4], kinds=('fact',), **options)['parts'], count)
 
+    def test_a_label_fact_can_hold_the_vectors_of_the_further_names(self):
+        self.db.executescript("""
+            CREATE TABLE kb_fact(fact_id TEXT, subject TEXT, predicate TEXT, object TEXT, language TEXT);
+            CREATE TABLE kb_meaning(meaning_id TEXT, entity_id TEXT, valid_until TEXT);
+            CREATE TABLE kb_meaning_form(meaning_id TEXT, form_id TEXT, form_type TEXT);
+            CREATE TABLE kb_lexical_form(form_id TEXT, written_form TEXT, language TEXT);
+            INSERT INTO kb_fact VALUES('f1','s:1','rdfs:label','beam','en'),('f2','s:1','rdfs:label','column','fr'),
+              ('f3','s:1','skos:definition','steel','en'),('f4','s:2','rdfs:label','column','en');
+            INSERT INTO kb_meaning VALUES('m1','s:1',NULL),('m2','s:1','2020-01-01'),('m3','s:3',NULL);
+            INSERT INTO kb_lexical_form VALUES('w1',' beam ','en'),('w2','queue','FR'),('w3','poutre','de'),('w4','old','en');
+            INSERT INTO kb_meaning_form VALUES('m1','w1','canonical'),('m1','w2','synonym'),('m1','w3','synonym'),
+              ('m2','w4','synonym'),('m3','w2','synonym');""")
+        rows = {row[1]: row[4] for row in vector_index.record_texts(self.db, ('fact',), 'names')}
+        self.assertEqual(rows, dict(f1=('beam', 'poutre'), f2=('column', 'queue'), f3='steel', f4='column'))
+        for count in (1, 3):
+            with patch.object(vector_index, 'READ', count):
+                self.assertEqual({row[1]: row[4] for row in vector_index.record_texts(self.db, ('fact',), 'names')}, rows)
+        self.assertEqual([vector_index.build(self.path, 'small', [4], kinds=('fact',), facts=facts)['parts']
+                          for facts in ('text', 'names', None)], [4, 6, 6])
+        self.assertEqual(self.search('poutre', kinds=['fact'])['records'][0][1], 'f1')
+        self.assertEqual(self.search('queue', kinds=['fact'])['records'][0][1], 'f2')
+
     def test_download_with_another_digest_is_refused(self):
         import io
         (embedding.model_folder('small') / 'tokenizer.json').unlink()
