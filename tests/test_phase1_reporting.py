@@ -73,6 +73,10 @@ class ReportProjectionTests(unittest.TestCase):
                                 XDG_STATE_HOME=str(self.root / "state"), XDG_CONFIG_HOME=str(self.config))
         for key in ("ENGINEERING_SKILLS_BINDING", "ENGINEERING_SKILLS_RUNTIME"):
             self.environment.pop(key, None)
+        # A store of the test process writes its state below the temporary folder, not below the home folder of the user.
+        change = patch.dict(os.environ, self.environment, clear=True)
+        change.start()
+        self.addCleanup(change.stop)
         self.global_file = self.config / "engineering-skills" / "report-visibility.json"
         self.project_file = self.project / ".engineering-skills" / "report-visibility.json"
 
