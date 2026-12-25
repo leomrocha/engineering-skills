@@ -814,7 +814,10 @@ def absent_word(row, args, matches):
     word, similar = row['word'], row.get('suggestion')
     text = f"No record of {', '.join(row['sources'])} holds the word \"{word}\"."
     if row['spelled_in']:
-        text += f" The source {', '.join(row['spelled_in'])} holds it, so the word has a correct spelling."
+        text += f" The source {', '.join(row['spelled_in'])} holds it."
+    if row.get('typing_error_in'):
+        text += (f" The source {', '.join(row['typing_error_in'])} holds it, but the configured sources hold the similar word at least "
+                 f"{search_recovery.ERROR_RATE} times as often, so the word counts as a typing error.")
     if similar:
         text += f" The similar word \"{similar['word']}\" gives {similar['documents']} matches, and next_call searches it."
         similar = dict(similar, next_call=dict(tool='search_kbs', arguments={**{
@@ -822,7 +825,8 @@ def absent_word(row, args, matches):
             'term': similar['word']}))
     if any(match.get('match_explanation', {}).get('corrected') for match in matches):
         text += ' A match with match_explanation.corrected holds the corrected text and not the typed text.'
-    return dict(word=word, sources=row['sources'], text=text, spelled_in=row['spelled_in'], **({'suggestion': similar} if similar else {}))
+    return dict(word=word, sources=row['sources'], text=text, spelled_in=row['spelled_in'],
+                **{name: row[name] for name in ('typing_error_in',) if name in row}, **({'suggestion': similar} if similar else {}))
 
 
 def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):
@@ -1281,7 +1285,7 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
 # The version of the order that puts the matches with an exact quantity or with the typed sound marks first.
 EXACT_ORDER = 'exact order 2'
 # A change of the levels of Ranking gets a new number, so that no page of an earlier order continues.
-MATCH_ORDER = 'match order 2'
+MATCH_ORDER = 'match order 3'
 SUPERSCRIPTS = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
 # Kana, Thai, Lao, Burmese and Khmer have marks that change the word. The word index removes them, so the source text decides.
 SOUND_MARKS = re.compile('[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff]')
@@ -1607,16 +1611,26 @@ def named_records(db, term, stopped=lambda: False):
     return result
 
 
+def written_words(text):
+    """The words of a text. A word in a script without spaces keeps its marks, because WORD ends at such a mark."""
+    text = ''.join(char if not UNSPACED_SCRIPT.match(char) or char.isalnum() or unicodedata.category(char)[0] == 'M' else ' '
+                   for char in text)
+    return re.findall(f'(?:[^\\W_]|{UNSPACED_SCRIPT.pattern})+', text)
+
+
 def request_words(term):
     """The words of a request that name its subject, each one time. A question word names none."""
     from discovery import QUESTION_WORDS
-    return [word for word in dict.fromkeys(WORD.findall(_normalize(term.replace('\0', ' ')))) if word not in QUESTION_WORDS]
+    return [word for word in dict.fromkeys(written_words(_normalize(term.replace('\0', ' ')))) if word not in QUESTION_WORDS]
 
 
 def held_words(words, text):
-    """The words that a text holds: each one that begins a word of the text. A plural also counts for its singular."""
-    text = ' ' + ' '.join(WORD.findall(_normalize(text)))
-    return [word for word in words if ' ' + word in text or len(word) > 4 and word[-1] == 's' and ' ' + word[:-1] + ' ' in text + ' ']
+    """The words that a text holds: each one that begins a word of the text. A plural also counts for its singular. A word in a
+    script without spaces counts at each place of the text."""
+    whole = _normalize(text)
+    text = ' ' + ' '.join(WORD.findall(whole))
+    return [word for word in words if ' ' + word in text or UNSPACED_SCRIPT.search(word) and word in whole
+            or len(word) > 4 and word[-1] == 's' and ' ' + word[:-1] + ' ' in text + ' ']
 
 
 def match_texts(ranking, db, keys):
@@ -1651,14 +1665,16 @@ def request_share(term):
 def word_coverage(term, matches, texts):
     """The statement for a page whose matches hold only a part of the request, or None.
 
-    texts holds the text of each match. The function names the held words in match_explanation.words_held. A request with
+    texts holds the text of each match. The function names the held words, as the request writes them without its case,
+    in match_explanation.words_held. A request with
     fewer than three subject words, and a page with a match of each word, a corrected match or no word match, has no statement."""
     from search_index import ANY, ANY_BEGINNING
     words = request_words(term)
     notes = [match.get('match_explanation', {}) for match in matches]
     if len(words) < 3 or not matches or any(note.get('corrected') or note.get('words') not in (None, ANY, ANY_BEGINNING) for note in notes):
         return None
-    held = [held_words(words, text) for text in texts]
+    typed = {_normalize(word): word.lower() for word in written_words(unicodedata.normalize('NFC', term))}
+    held = [[typed.get(word, word) for word in held_words(words, text)] for text in texts]
     most = max(held, key=len)
     if len(most) == len(words):
         return None
@@ -1856,6 +1872,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     def spelled(word,late):
         if word not in spellings: spellings[word]=search_recovery.spelled({alias:path for alias,path in files.items() if alias not in selected},word,late)
         return spellings[word]
+    typing_errors={}        # (word, similar word) -> True when the configured sources hold the word as a typing error
+    def typing_error(word,other,late):
+        if (word,other) not in typing_errors: typing_errors[word,other]=search_recovery.typing_error(files,word,other,late)
+        return typing_errors[word,other]
     def word_held(other,word,late,step_end):
         """True when a searched source holds a word, False when it does not, and None without a complete answer."""
         info=catalog.get(other,{});ask=dict(term=word,mode='auto',_cancel_event=cancel_event)
@@ -1982,15 +2002,12 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     if word_holders[other,word] is None: silent.append((other,word))
                 unsure.extend(silent)
                 return bool(silent)
-            def elsewhere(word):
-                """True when another source holds the word, so the word is no typing error. The mode typo asks for similar words, so
-                it reads the searched sources only."""
+            def elsewhere(word,other):
+                """True when another source holds the word and not as a typing error of the similar word other. The mode typo asks for
+                similar words, so it reads the searched sources only."""
                 if searched_elsewhere(word): return True
-                if mode=='typo' or not spelled(word,late): return False
-                if word not in similar:
-                    similar[word]=None
-                    with limited([db],late): found=search_recovery.corrected_words(db,word,late)
-                    if found: similar[word]=found[1].get(word)
+                if mode=='typo' or not spelled(word,late) or typing_error(word,other,late): return False
+                similar[word]=other
                 return True
             def undecided():
                 """The state of a request whose words another searched source did not judge."""
@@ -2376,6 +2393,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 if counts:
                     best=max(counts,key=lambda other:(counts[other],other))
                     row['suggestion']=dict(word=best,documents=counts[best])
+                    if row['spelled_in'] and typing_error(word,best,late): row.update(spelled_in=[],typing_error_in=row['spelled_in'])
                 result.append(row)
         return result
     absent=absent_words()

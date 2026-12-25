@@ -625,6 +625,42 @@ class CorrectedWords(FileCase):
                         self.assertEqual(call(following['tool'], **following['arguments'])['page']['total'], count)
             self.assertFalse([name for name in checked if name.startswith('other')])      # the word index answers, and no other file opens
 
+    def test_a_typing_error_that_a_configured_source_holds_keeps_the_marked_matches(self):
+        cases = (('managment', 'management'), ('refered', 'referred'), ('maintainance', 'maintenance'), ('requirment', 'requirement'))
+        self.words('office', rows=[f'The {word} of the team.' for _, word in cases])
+        self.words('library', rows=[f'The {typed} of the team.' for typed, _ in cases] + [f'The {word} of part {n}.' for _, word in cases for n in range(12)])
+        with self.server() as (call, _):
+            for typed, word in cases:
+                for detail in ('full', 'references'):
+                    for mode in ({}, dict(mode='typo')):
+                        with self.subTest(typed=typed, detail=detail, mode=mode):
+                            reply = call('search_kbs', term=typed, sources=['office'], detail=detail, **mode)
+                            row, = reply['absent_words']
+                            self.assertEqual([match['match_explanation']['corrected'] for match in reply['matches']], [word])
+                            self.assertEqual((row['spelled_in'], row['typing_error_in'], row['suggestion']['word']), ([], ['library'], word))
+                            self.assertIn('counts as a typing error', row['text'])
+                            self.assertNotIn('correct spelling', row['text'])
+
+    def test_a_rare_word_of_a_configured_source_is_no_typing_error(self):
+        # The frequent word is a slip of no letter (valve, etching), or it stands in too few records (coating).
+        for number, (typed, word, count) in enumerate((('valve', 'value', 40), ('etching', 'thing', 40), ('coating', 'coasting', 5))):
+            self.words(f'own{number}', rows=[f'The {word}.'])
+            self.words(f'other{number}', rows=[f'The {typed}.', *[f'The {word} {n}.' for n in range(count)]])
+        with self.server() as (call, _):
+            for number, typed in enumerate(('valve', 'etching', 'coating')):
+                with self.subTest(typed=typed):
+                    reply = call('search_kbs', term=typed, sources=[f'own{number}'])
+                    row, = reply['absent_words']
+                    self.assertEqual((reply['page']['total'], row['spelled_in'], 'typing_error_in' in row), (0, [f'other{number}'], False))
+                    self.assertIn(f'The source other{number} holds it.', row['text'])
+                    self.assertNotIn('correct spelling', row['text'])
+
+    def test_the_form_of_a_typing_error(self):
+        for typed, word in (('occured', 'occurred'), ('recieve', 'receive'), ('existant', 'existent'), ('sofware', 'software'), ('developement', 'development')):
+            self.assertTrue(search_recovery.slip(typed, word), typed)
+        for typed, word in (('valve', 'value'), ('tension', 'version'), ('bread', 'read'), ('plane', 'plan'), ('value', 'Value'), ('', 'a'), ('sensor', 'tensor')):
+            self.assertFalse(search_recovery.slip(typed, word), typed)
+
     def test_a_typing_error_and_the_mode_typo_keep_the_marked_matches_after_the_statement(self):
         self.words('finance', rows=self.VALUE)
         self.words('pumps', rows=self.VALVE)

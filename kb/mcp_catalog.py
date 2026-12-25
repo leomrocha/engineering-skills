@@ -1566,6 +1566,8 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 found = server.reply(name, params, info.get('_annotation_extensions'))
             except StoreFault as fault:
                 raise ValueError(f'{alias}: {fault}') from None
+            if name == 'facts' and 'time_limit' in args:
+                found['filters_not_applied'] = ['time_limit']
             if 'page' in found:
                 found.update(recovered(databases, alias, name, params, found['page']), cache_identity=None,
                              query={'tool': name, **{key: value for key, value in args.items() if not key.startswith('_')}})

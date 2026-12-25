@@ -726,14 +726,29 @@ def related_reply(parts, args):
 
 # The start of the text of a short rule, in characters.
 SHORT_RULE = 160
-OBLIGATION = re.compile(r'\bobligation word of the source: ([^)]*)\)|\b(shall not|shall|must not|must|should not|should|may not|may|is prohibited|is required)\b', re.I)
+SOURCE_OBLIGATION = re.compile(r'\bobligation word of the source: ([^)]*)\)', re.I)
+# The month May has a date after it or a word of time before it, and it is no obligation word.
+MONTH = re.compile(r'\b(?:May(?=,?\s+\d)|((?:\d|\b(?i:in|from|of|by|since|until|till|before|after|during|between|through|early|late|mid|next|last))[\s-]+)May)\b(?!\s+not\b)')
+CONDITION = re.compile(r'\b(?:if|when|whenever|where|unless|while|until|provided that)\b(?:[^,;:.]|(?<=\d)[.,](?=\d))*', re.I)
+# The obligation words, the strongest first.
+OBLIGATIONS = [re.compile(rf'\b(?:{words})\b', re.I) for words in (
+    'shall not|shall|must not|must|is prohibited|is required', 'should not|should', 'may not', 'may')]
+
+
+def obligation_word(text):
+    """The strongest obligation word of a rule, or None. A word of a condition counts only when the rest of the text has none."""
+    named = SOURCE_OBLIGATION.search(text)
+    if named:
+        return named[1].strip()
+    text = MONTH.sub(r'\1', text)
+    return next((found[0] for part in (CONDITION.sub(' ', text), text) for words in OBLIGATIONS if (found := words.search(part))), None)
 
 
 def short_rule(row):
     """The short form of a related rule beside compact references: its identity, its relation, the start of its text, its
     obligation word and each stored field of its validity. A cut text has its complete length in text_total."""
     text = ' '.join(' '.join(filter(None, (row.get('condition'), row.get('action'), row.get('text')))).split())
-    obligation, start = OBLIGATION.search(text), text[:SHORT_RULE + 1]
+    obligation, start = obligation_word(row.get('action') or '') or obligation_word(text), text[:SHORT_RULE + 1]
     if len(text) > SHORT_RULE:
         start = (start.rpartition(' ')[0] or text[:SHORT_RULE]) + ' …'
     short = {name: row[name] for name in ('kb', 'kind', 'id', 'version', 'relation') if name in row}
@@ -741,7 +756,7 @@ def short_rule(row):
     if len(text) > SHORT_RULE:
         short['text_total'] = len(text)
     if obligation:
-        short['obligation'] = (obligation[1] or obligation[2]).strip()
+        short['obligation'] = obligation
     if row.get('exceptions'):
         short['exceptions_total'] = len(row['exceptions'])
     return {**short, **{name: row[name] for name in ('status', 'valid_from', 'valid_until', 'replaced_by_editions') if row.get(name)}}

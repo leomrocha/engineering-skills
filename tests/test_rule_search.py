@@ -474,9 +474,16 @@ class RelatedRules(unittest.TestCase):
 
     def test_the_obligation_word_of_a_short_rule(self):
         for text, word in (('The pump shall stop.', 'shall'), ('The pump SHALL NOT start.', 'SHALL NOT'), ('Stop. (obligation word of the source: should)', 'should'),
-                           ('Stop the pump.', None), ('Marshall the pumps.', None)):
+                           ('Stop the pump.', None), ('Marshall the pumps.', None),
+                           ('If the seal may exceed 80 degrees, the operator shall stop the pump.', 'shall'),
+                           ('From May 2020 each pump shall have a second seal.', 'shall'), ('May 2020 is the start of the test.', None),
+                           ('The report of May names the pump.', None), ('May not run dry.', 'May not'), ('The pump may run in May 2021.', 'may'),
+                           ('If the pressure is above 0.5 bar and the pump must stop, the operator may open the valve.', 'may'),
+                           ('The operator may open the valve when the pump must stop.', 'may'), ('The seal, which may be hot, should stay closed.', 'should'),
+                           ('Stop when the seal may leak.', 'may')):
             with self.subTest(text=text):
                 self.assertEqual(rule_search.short_rule(dict(kb='x', kind='statement', id='s', text=text)).get('obligation'), word)
+        self.assertEqual(rule_search.short_rule(dict(id='s', condition='The pump must stop.', action='The operator may open the valve.'))['obligation'], 'may')
         self.assertEqual(rule_search.short_rule(dict(id='s', text='x' * 400))['text'], 'x' * 160 + ' …')
 
     def test_stored_rules_equal_the_computed_ones_and_another_state_computes_them(self):

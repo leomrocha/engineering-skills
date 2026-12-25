@@ -111,6 +111,8 @@ def shown_text(term):
 
 
 RARE = 2                # a stored word is a possible typing error when its nearest word stands in this many times more records
+ERROR_RATE = 10         # a word of another source is a typing error when the similar word stands in this many times more records
+DOUBLED, VOWELS = re.compile(r'(.)\1+'), re.compile('[aeiou]')
 
 
 def correctable(typed):
@@ -154,36 +156,61 @@ def holds_word(source, word, stopped):
         index.close()
 
 
-def spelled(files, word, stopped=lambda: False):
-    """The first alias of files (alias -> path) whose word index holds a word, or None.
+def indexed_records(files, words, stopped=lambda: False):
+    """Give (alias, the count of the indexed records of each word) for each file of files (alias -> path).
 
     The function reads the word index of each file and opens no knowledge base. A file without an index of the present
     version gives no answer. The word index holds no private record."""
-    word = _normalize(word)
     for alias, path in files.items():
         if stopped():
-            return None
+            return
         try:
             index = _cache_path(path)
             if not path.is_file() or not index.is_file() or any(index.with_name(index.name + end).exists() for end in ('-wal', '-shm')):
                 continue
             with closing(sqlite3.connect(index.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
-                if (db.execute("SELECT value FROM search_state WHERE key='version'").fetchone() or (None,))[0] == INDEX_VERSION and db.execute(
-                        'SELECT 1 FROM search_term WHERE term=?', (word,)).fetchone():
-                    return alias
+                if (db.execute("SELECT value FROM search_state WHERE key='version'").fetchone() or (None,))[0] != INDEX_VERSION:
+                    continue
+                counts = [(db.execute('SELECT documents FROM search_term WHERE term=?', (_normalize(word),)).fetchone() or (0,))[0]
+                          for word in words]
         except (OSError, sqlite3.Error):
             continue
-    return None
+        yield alias, counts
 
 
-def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word: False):
+def spelled(files, word, stopped=lambda: False):
+    """The first alias of files (alias -> path) whose word index holds a word, or None."""
+    return next((alias for alias, (count,) in indexed_records(files, [word], stopped) if count), None)
+
+
+def slip(typed, word):
+    """True when two words differ as a typing error differs from its word: the first and the last letter are equal, and one
+    inner letter is added, left out or exchanged with the next one, or the consonants without their doubles are equal."""
+    typed, word = _normalize(typed), _normalize(word)
+    if typed == word or not typed or not word or (typed[0], typed[-1]) != (word[0], word[-1]):
+        return False
+    if _edit_distance_one_transposition(typed, word) == 1 and (len(typed) != len(word) or sorted(typed) == sorted(word)):
+        return True
+    return len({DOUBLED.sub(r'\1', VOWELS.sub('', text)) for text in (typed, word)}) == 1
+
+
+def typing_error(files, typed, word, stopped=lambda: False):
+    """True when a stored word is a typing error of a similar word: slip() holds, and the indexes of files hold the similar
+    word in ERROR_RATE times more records. A small count alone proves no error, because a rare word has a small count also."""
+    if not slip(typed, word):
+        return False
+    counts = [counts for _, counts in indexed_records(files, [typed, word], stopped)]
+    return not stopped() and sum(row[1] for row in counts) >= ERROR_RATE * max(1, sum(row[0] for row in counts))
+
+
+def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word, similar: False):
     """The nearest words of the word index for the words of a text that the source does not hold.
 
     The mode typo has the same rule: one edit for a word of four or five letters, and two edits for a longer word. The most
     frequent word of the smallest distance comes first. stored=True also corrects a stored word when its nearest word stands
-    in RARE times more records. A word that this source lacks stays as typed when elsewhere(word) finds it in another searched
-    source. Return (corrected text, used word by typed word, other words of the same distance by typed word), or None when
-    stopped() ended the search."""
+    in RARE times more records. A word that this source lacks stays as typed when elsewhere(word, nearest word) finds
+    it in another source. Return (corrected text, used word by typed word, other words of the same distance by typed word), or
+    None when stopped() ended the search."""
     index, _, changes = _open_layers(source)
     if index is None:
         return term, {}, {}
@@ -210,8 +237,8 @@ def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word: 
                     distance = _edit_distance_one_transposition(word, candidate)
                     if distance <= most:
                         near.append((distance, -documents, candidate))
-            if near and (count or not elsewhere(typed)):
-                near.sort()
+            near.sort()
+            if near and (count or not elsewhere(typed, near[0][2])):
                 used[typed] = near[0][2]
                 same = [candidate for distance, _, candidate in near[1:] if distance == near[0][0]]
                 if same:

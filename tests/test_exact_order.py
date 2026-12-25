@@ -478,6 +478,27 @@ class WordCoverage(Case):
                 self.assertNotIn('word_coverage', reply)
                 self.assertFalse([row for row in reply['matches'] if 'words_held' in row['match_explanation']])
 
+    def test_a_word_in_a_script_without_spaces_counts_inside_the_text(self):
+        for text, term, held, asked in (
+                ('离心泵的阀门压力必须低于十巴。', '离心泵 阀门 温度', ['离心泵', '阀门'], 3),
+                ('ポンプの弁の圧力を確認する。', '弁・圧力 温度', ['弁', '圧力'], 3),
+                ('วาล์วของปั๊มต้องปิด', 'วาล์ว ปั๊ม น้ำมัน', 2, 3)):
+            with self.subTest(term=term):
+                words = catalog_search.request_words(term)
+                own = catalog_search.held_words(words, text)
+                self.assertEqual((own if isinstance(held, list) else len(own), len(words)), (held, asked))
+        self.fill('离心泵的阀门压力必须低于十巴。')
+        reply = self.call('离心泵 阀门 温度')
+        self.assertEqual((reply['word_coverage']['held'], reply['word_coverage']['asked']), (2, 3))
+
+    def test_a_held_word_has_the_letters_of_the_request(self):
+        self.fill('\u30dd\u30f3\u30d7\u306e\u30d0\u30eb\u30d6\u306e\u5727\u529b\u3002', 'La humidit\u00e9 de la salle.')
+        for term, held in (('\u30d0\u30eb\u30d6 \u5727\u529b \u6e29\u5ea6', ['\u30d0\u30eb\u30d6', '\u5727\u529b']), ('Humidit\u00e9 crane token', ['humidit\u00e9'])):
+            with self.subTest(term=term):
+                reply = self.call(term)
+                self.assertEqual(reply['matches'][0]['match_explanation']['words_held'], held)
+                self.assertIn(', '.join(held), reply['word_coverage']['text'])
+
     def test_a_plural_and_a_beginning_count(self):
         self.assertEqual(catalog_search.held_words(['writers', 'bear', 'gas', 'crane'], 'A writer turns the bearing.'), ['writers', 'bear'])
 
