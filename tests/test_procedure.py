@@ -404,6 +404,19 @@ class Procedure(unittest.TestCase):
         self.assertIsNone(inspection["capability_resolution"]["selected"])
         self.assertEqual(inspection["capability_resolution"]["status"], "UNKNOWN")
 
+    def test_inspection_names_each_notice_of_the_project_documents(self):
+        (self.project / "index.md").write_text(
+            "# Shaft inputs\n1. Measure the shaft for release.\n")
+        request = dict(request_id="shaft", conditions={}, input=dict(
+            retrieval=dict(subject="shaft", scope="release", project_indexes=["index.md"])))
+        with patch("mcp_catalog.coordinator", side_effect=OSError("catalogue offline")):
+            operations.prepare(self.store, "shaft-release", request)
+        notice, = procedure.inspect(self.store, "shaft")["project_notices"]
+        self.assertEqual((notice["path"], notice["heading"], notice["lines"]), ("index.md", "Shaft inputs", ["L2"]))
+        with self.store.transaction() as state:
+            del state["jobs"]["shaft"]["evidence"]
+        self.assertEqual(procedure.inspect(self.store, "shaft")["project_notices"], [])
+
     def test_compiled_resource(self):
         source = dict(
             id="Q",
