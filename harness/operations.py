@@ -3699,15 +3699,17 @@ def prerequisite_results(state, job):
             for name, row in (event.get("dependency_pins") or {}).items()}
 
 
-def equal_stage_results(store, state, job, contract, route):
+def equal_stage_results(store, state, job, contract, route, *, needed=None):
     """Return each usable result of the stage of a request whose stage and basis are equal in the given route record.
 
     The route revision, the authorization and the time of a prerequisite can differ. Its result and its verdict are equal.
+    `needed` gives these results for a request without an authorization in the route.
     """
     from .planning import affected_stages
 
     ref, current, affected, found = job["stage_ref"], {}, {}, []
-    marked, needed = registry.purpose_shared(state, job["revision"]), prerequisite_results(state, job)
+    marked = registry.purpose_shared(state, job["revision"])
+    needed = prerequisite_results(state, job) if needed is None else needed
     for prior in state["jobs"].values():
         earlier = prior.get("stage_ref") or {}
         if any(earlier.get(name) != ref[name] for name in ("route_id", "stage_id")) or prior.get("operation") != job["operation"]:
@@ -3729,7 +3731,7 @@ def equal_stage_results(store, state, job, contract, route):
     return found
 
 
-def carried_result(store, state, job, snapshot):
+def carried_result(store, state, job, snapshot, *, needed=None):
     """Return the result of an equal stage in another revision of the same route, or None.
 
     The check of the request proved its own authorization, the current versions and the current evidence. Two results
@@ -3739,7 +3741,7 @@ def carried_result(store, state, job, snapshot):
     if not ref or not contract.get("calculation") or job["request"].get("output_path") is not None:
         return None
     route = state["decision_routes"][digest([ref["route_id"], ref["route_revision"]])]
-    found = equal_stage_results(store, state, job, contract, route)
+    found = equal_stage_results(store, state, job, contract, route, needed=needed)
     if len({row["output_digest"] for row in found}) != 1:
         return None
     # The result of a run comes before a receipt that reuses it.
@@ -7432,6 +7434,40 @@ def cause_names(cause, record, stage):
             if keys and all(record["evidence"].get(name, {}).get(key) == cause[key] for key in keys)]
 
 
+def waiting_result(store, state, ref, current, revision, pins):
+    """Return the request whose result an authorized request with equal input gets for a stage without a result, or None.
+
+    `ref` names the stage in the active route record `current`. `revision` is its active procedure. `pins` gives the known
+    result of each stage.
+    """
+    stages = {row["id"]: row for row in current["route"]["stages"]}
+    needs = stage_graph(stages, [ref["stage_id"]]).keys() - {ref["stage_id"]}
+    if revision not in state["stages"] or not needs <= pins.keys():
+        return None
+    policy = operation_policy(resolve(store, state))
+    earlier = [row["route"] for row in state["decision_routes"].values()
+               if row["family"] == current["family"] and row["route"]["id"] == ref["route_id"] and row["key"] != current["key"]]
+    for route in sorted(earlier, key=lambda row: row["revision"], reverse=True):
+        _, _, stored = stage_receipt(state, dict(ref, route_revision=route["revision"], artifact_revision=route["artifact_revision"]))
+        if not stored.get("revision"):
+            continue
+        job = dict(stored, revision=revision, policy_revision=policy,
+                   stage_ref=dict(stored["stage_ref"], route_revision=ref["route_revision"]))
+        if found := carried_result(store, state, job, state["stages"][revision], needed={name: pins[name] for name in needs}):
+            return found
+    return None
+
+
+def waiting_request(store, state, ref):
+    """Return the text of a stage request without a final result, or None. A new request can repeat its effect."""
+    for job in state["jobs"].values():
+        stated = job.get("stage_ref") or {}
+        if all(stated.get(key) == value for key, value in ref.items()) and (
+                job.get("status") in {*UNFINISHED_STATUSES, OLD_WAITING_STATUS} or request_effects(store, state, job["request_id"])):
+            return f"the request {job['request_id']} has no final result, its status is {job.get('status')}"
+    return None
+
+
 def stage_view(store, state, job, *, observations=None):
     """Give each stage of the route of a request one time: affected with its next action, or unaffected with its result."""
     observations = {} if observations is None else observations
@@ -7452,6 +7488,8 @@ def stage_view(store, state, job, *, observations=None):
     # A changed input or a changed record needs a new route revision. A changed method or policy needs none.
     revised = replaced or any("stage_id" not in cause for row in impact for cause in row["causes"])
     stages = {row["id"]: row for row in record["route"]["stages"]}
+    present = {row["id"]: row for row in current["route"]["stages"]} if current else stages
+    pins = {}  # the result that each stage has or gets in the active route revision, when it is known
     for name, stage in stage_graph(stages, list(stages)).items():
         operation = stage.get("operation", stage["method"])
         known = operation in state["active"] or "operation" in stage
@@ -7481,18 +7519,31 @@ def stage_view(store, state, job, *, observations=None):
                     gaps.update(dict.fromkeys(cause_names(cause, record, stage), cause.get("reason") or row["reason"]))
             if row["status"] == "UNKNOWN" and not gaps and not any(affected[key]["status"] == "UNKNOWN" for key in row["predecessors"]):
                 gaps["impact"] = row["reason"]
-            action = ("choose" if any("case_fields" in cause for cause in row["causes"]) else "run" if known else "review")
+            action = ("choose" if any("case_fields" in cause for cause in row["causes"]) else "none" if name not in present
+                      else "run" if known else "review")
             rows.append(dict(row, result=result, next=action))
             if action == "run":
                 coverage["rerun"].append(name)
         else:
             contract = (state["stages"].get(state["active"].get(operation)) or {}).get("contract") or {}
-            serves = (stored.get("revision") and contract.get("calculation") and current and current["route"]["id"] == ref["route_id"]
-                      and {row["output_digest"] for row in equal_stage_results(store, state, stored, contract, current)}
-                      == {complete["result_digest"]})
+            carried = waiting = None
+            if not complete:
+                target = dict(identity(ref), stage_id=name, route_id=current["route"]["id"], route_revision=current["route"]["revision"],
+                              artifact_revision=current["route"]["artifact_revision"])
+                waiting = waiting_request(store, state, target)
+                if waiting:
+                    gaps["result"] = waiting
+                elif carried := waiting_result(store, state, target, current, state["active"].get(operation), pins):
+                    stored = carried
+                    result = dict(request_id=carried["request_id"], result_digest=carried["output_digest"],
+                                  engineering_verdict=stage_verdict([carried.get("engineering_verdict")]))
+            serves = carried or (
+                stored.get("revision") and contract.get("calculation") and current and current["route"]["id"] == ref["route_id"]
+                and {row["output_digest"] for row in equal_stage_results(store, state, stored, contract, current)}
+                == {complete["result_digest"]})
             reuse = "retained" if serves else "runs_again" if complete else "no_result"
             compared = [*inputs, *evidence, *(key for key, field in (("method", "revision"), ("policy", "policy_revision"))
-                                              if stored.get(field)), *(["route"] if replaced else [])]
+                                              if stored.get(field)), *(["route"] if replaced or carried else [])]
             if "stage_control" in observations:
                 compared = []
             unaffected.append(dict(stage=name, compared=compared, result=result, reuse=reuse, reason=(
@@ -7500,8 +7551,12 @@ def stage_view(store, state, job, *, observations=None):
                 "no record names a changed part of this stage, and no prerequisite is affected")))
             if reuse == "retained":
                 coverage["retained"].append(name)
-            elif reuse == "runs_again" and revised:
+            elif reuse == "runs_again" and revised or reuse == "no_result" and known and not waiting:
                 coverage["rerun"].append(name)
+            if reuse == "retained" or complete and not revised:
+                pins[name] = [result["result_digest"], result["engineering_verdict"]]
+            elif not (complete or known):
+                pins[name] = None  # a stage without an operation gives a decision and no stored result
         missing += [dict(stage=name, name=key, reason=reason) for key, reason in gaps.items()]
     coverage.update(information="INCOMPLETE" if missing else "COMPLETE", missing=missing)
     return dict(impact=rows, unaffected=unaffected, impact_coverage=coverage)

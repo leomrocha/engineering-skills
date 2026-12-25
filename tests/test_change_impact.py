@@ -252,6 +252,96 @@ class ChangedInput(Project):
         self.assertEqual(affected["beam-load"]["causes"][0]["parts"], ["conditions.temperature"])
         self.assertEqual((affected["beam-finish"]["status"], affected["beam-finish"]["next"]), ("UNKNOWN", "review"))
 
+    def test_a_stage_absent_from_the_route_is_no_stage_to_run(self):
+        self.ready()
+        first, second, side, last = self.names
+        kept = [row for row in self.stages() if row["id"] != side]
+        self.revise([*kept[:2], dict(kept[2], prerequisites=[second])])
+        affected, unaffected, coverage = self.view(last + "-1")
+        self.assertEqual((list(affected), list(unaffected)), ([side, last], [first, second]))
+        row = affected[side]
+        self.assertEqual((row["next"], row["causes"][0]["reason"], row["result"]["request_id"]),
+                         ("none", "stage absent from the current route revision", side + "-1"))
+        self.assertEqual((affected[last]["next"], coverage["rerun"], coverage["retained"]), ("run", [last], [first, second]))
+        reply = self.command("decide", code=2, data=dict(self.ref(side), scope="part", disposition="authorize", event_id="absent",
+                                                         operation=side, request_id="absent", input_digest="a" * 64, effects=[]))
+        self.assertIn("stage is outside the chosen route", reply["reason"])
+        self.revise(self.stages())
+        affected, unaffected, coverage = self.view(last + "-1")
+        self.assertEqual((affected, coverage["rerun"], coverage["retained"]), ({}, [], list(self.names)))
+
+    def test_a_request_of_the_new_revision_names_each_stage_to_run_and_to_keep(self):
+        for number, names in enumerate((BEAM, CIRCUIT, TABLE)):
+            if number:
+                self.setUp()
+            with self.subTest(names=names):
+                self.ready(names)
+                first, second, side, last = names
+                self.write("versions.json", dict(first="B", side="A"))
+                self.revise(self.stages("B"))
+                self.execute(first, 2, x=5)
+                affected, unaffected, coverage = self.view(first + "-2")
+                self.assertEqual((affected, coverage["rerun"], coverage["retained"]), ({}, [second, last], [first, side]))
+                self.assertEqual({name: row["reuse"] for name, row in unaffected.items()},
+                                 {first: "retained", second: "no_result", side: "retained", last: "no_result"})
+                self.assertEqual(unaffected[side]["result"], dict(request_id=side + "-1", engineering_verdict=None,
+                                                                  result_digest=self.first[side]["output_digest"]))
+                self.assertEqual(unaffected[side]["compared"], ["input.side", "method", "policy", "route"])
+                self.assertEqual(self.execute(side, 2)["calculation_record"]["reused_from"]["request_id"], side + "-1")
+                for name in (second, last):
+                    self.assertNotIn("reused_from", self.execute(name, 2, x=5)["calculation_record"])
+                affected, unaffected, coverage = self.view(first + "-2")
+                self.assertEqual((affected, coverage["rerun"], coverage["retained"]), ({}, [], [first, second, side, last]))
+
+    def test_the_view_and_the_launcher_agree_on_a_stage_without_a_result(self):
+        self.ready()
+        first, second, side, last = self.names
+        self.revise(self.stages())
+        self.execute(side, 2)
+        self.assertEqual(self.view(side + "-2")[2]["retained"], list(self.names))
+        self.write("versions.json", dict(first="B", side="A"))
+        self.revise(self.stages("B"))
+        self.execute(side, 3)
+        self.assertEqual(self.view(side + "-3")[2]["rerun"], [first, second, last])
+        # The third earlier revision has equal stages again, and the newest one has none.
+        self.write("versions.json", dict(first="A", side="A"))
+        self.revise(self.stages())
+        self.execute(side, 4)
+        coverage = self.view(side + "-4")[2]
+        self.assertEqual((coverage["rerun"], coverage["retained"]), ([], list(self.names)))
+        for name in (first, second, last):
+            self.assertIn("reused_from", self.execute(name, 4)["calculation_record"])
+        self.procedure(first, factor=3)
+        self.revise(self.stages())
+        self.execute(side, 5)
+        self.assertEqual(self.view(side + "-5")[2]["rerun"], [first, second, last])
+        self.assertNotIn("reused_from", self.execute(first, 5)["calculation_record"])
+        self.write(".engineering-skills/policy.json", dict(self.policy, deny_llm=True))
+        self.revise(self.stages())
+        self.execute(side, 6)
+        self.assertEqual(self.view(side + "-6")[2]["rerun"], [first, second, last])
+
+    def test_a_stage_with_an_open_request_is_no_stage_to_run(self):
+        self.names = ("cut", "beam-load")
+        self.govern({}, names=self.names)
+        self.policy["stage_control"]["governed_operations"]["cut"] = "cad"
+        self.write(".engineering-skills/policy.json", self.policy)
+        self.procedure("beam-load")
+        self.choose([stage("beam-load", "Load", operation="beam-load"), stage("cut", "Cut", "beam-load", operation="cut")])
+        self.execute("beam-load", 1)
+        self.assertEqual(self.view("beam-load-1")[2]["rerun"], ["cut"])
+        effect = dict(effect_id="e1", target=dict(document_id="editor", revision=1), payload_digest="b" * 64)
+        given = self.permit("cut", "cad-1", dict(x=1), effects=[effect])
+        self.command("prepare", "cut", data=given)
+        for status in ("PENDING", "HANDED_OFF"):
+            if status == "HANDED_OFF":
+                self.command("stage-check", data=dict(effect, operation="cut", request_id="cad-1", stage_ref=given["stage_ref"]))
+            with self.subTest(status):
+                _, unaffected, coverage = self.view("beam-load-1")
+                self.assertEqual((unaffected["cut"]["reuse"], coverage["rerun"], coverage["information"]), ("no_result", [], "INCOMPLETE"))
+                self.assertIn(dict(stage="cut", name="result", reason=f"the request cad-1 has no final result, its status is {status}"),
+                              coverage["missing"])
+
     def test_request_without_a_route_has_no_new_field(self):
         self.procedure("beam-load")
         self.command("execute", "beam-load", data=dict(request_id="r1", input=dict(x=1)))
@@ -274,6 +364,38 @@ class RetainedResult(Project):
             request_id="beam-finish-9", input=dict(x=3), stage_ref=dict(earlier, authorization_event_id=event)))
         self.assertIn("route superseded", job.get("reason") or job["gap"])
         self.assertEqual(self.reuse(self.execute("beam-finish", 2)), "beam-finish-1")
+
+    def test_a_result_of_another_identity_is_no_source(self):
+        self.ready(run=False)
+        first = self.execute("beam-finish", 1)
+        self.execute("beam-load", 1)
+        for field in ("session", "actor", "project"):
+            with self.subTest(field):
+                with self.store.transaction() as state:
+                    job = state["jobs"]["beam-finish-1"]
+                    kept, job[field] = job[field], "f" * 64
+                self.revise(self.stages())
+                self.execute("beam-load", field)
+                self.assertIn("beam-finish", self.view("beam-load-" + field)[2]["rerun"])
+                job = self.execute("beam-finish", field)
+                self.assertEqual((job["status"], self.reuse(job)), ("VERIFIED", None))
+                self.assertNotEqual(job["result"]["mark"], first["result"]["mark"])
+                with self.store.transaction() as state:
+                    state["jobs"]["beam-finish-1"][field] = kept
+                    del state["jobs"]["beam-finish-" + field]
+        self.revise(self.stages())
+        self.assertEqual(self.reuse(self.execute("beam-finish", 2)), "beam-finish-1")
+
+    def test_a_result_with_a_withdrawn_authorization_is_no_source(self):
+        self.ready(run=False)
+        for number, name in enumerate(("beam-load", "beam-finish")):
+            job = self.execute(name, 1)
+            if number:
+                self.event(name, "withdraw", authorization_event_id=job["stage_ref"]["authorization_event_id"])
+        with self.store.transaction() as state:
+            self.assertIsNone(operations.carry_refusal(self.store, state, state["jobs"]["beam-load-1"]))
+            self.assertEqual(operations.carry_refusal(self.store, state, state["jobs"]["beam-finish-1"]),
+                             "authorization withdrawn, stopped or replaced")
 
     def test_a_difference_runs_the_program(self):
         self.ready(run=False)

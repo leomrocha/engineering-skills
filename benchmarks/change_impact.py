@@ -116,8 +116,10 @@ def changed_input(subject, project):
     same = [name for name in project.names if after[name].get("result") == before[name]["result"]]
     source = after[side].get("calculation_record", {}).get("reused_from", {})
     values = [after[name].get("result", {}).get("value") for name in project.names]
+    failed = "".join(f", {name} {row.get('status')}: {row.get('reason') or row.get('gap')}"
+                     for name, row in after.items() if "result" not in row)
     yield (f"{subject}: the stages of the new route revision",
-           f"values {values}, same result {same}, source {source.get('request_id')} of route revision {source.get('route_revision')}",
+           f"values {values}, same result {same}, source {source.get('request_id')} of route revision {source.get('route_revision')}{failed}",
            (values, same, source.get("route_revision")) == ([10, 10, 6, 10], [side], 1), 1, len(same))
 
 
