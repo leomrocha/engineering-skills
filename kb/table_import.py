@@ -80,8 +80,8 @@ absent value sets the column resolution of the row. Values of gap_id:
                          give their records.
   columns_without_rule   the columns of a table with a value and without a column of the map, with their counts.
   parent_without_relation  a parent column without propertyUrl.
-  entity_without_kind    the entities without a kind: no kb:kind in the map, or no subject_type or object_type that
-                         ENTITY_KINDS holds. The column kb_entity.kind takes no empty value: a stored entity keeps
+  entity_without_kind    the entities without a kind: a .tabs source, no kb:kind in the map, or no subject_type or
+                         object_type that ENTITY_KINDS holds. The column kb_entity.kind takes no empty value: a stored entity keeps
                          its kind, and a new entity gets the column value class.
   annotation_of_repeated_title  annotation columns whose title the table repeats. No fact takes their values, because
                          the table states no column that each of them describes.
@@ -379,7 +379,7 @@ def annotation_key(name):
     return name[3:] if name.startswith('kb:') and name[3:] in PUBLIC_ANNOTATIONS else name
 
 
-def _record(entity, kind='class', iri=None):
+def _record(entity, kind, iri=None):
     """kind: None when the source states no kind of the entity."""
     return dict(entity=entity, iri=iri, kind=kind, labels=[], definitions=[], examples=[], facts=[],
                 annotations={}, extra=[], errors=[])
@@ -452,7 +452,7 @@ def claml_record(rules, row, columns):
         return None
     if keys.get('code') is None:
         raise RowError('no code in the row locator')
-    record = _record(entity)
+    record = _record(entity, 'class')
     preferred = []
     for column, value in row['columns']:
         if column == 'SuperClass':
@@ -491,7 +491,7 @@ def tabs_record(rules, row, columns):
     code = values.get(extract.TABS_CODE_COLUMN)
     if not code:
         raise RowError(f'no value of the column {extract.TABS_CODE_COLUMN}')
-    record = _record(rules.code_entity(code))
+    record = _record(rules.code_entity(code), None)
     for column, value in row['columns']:
         if column == extract.TABS_CODE_COLUMN:
             continue
@@ -1177,6 +1177,7 @@ def _import(db_path, out, entry, language, domain_id, records, review_sha256, ta
                            "k.entity_id=import_entity.entity_id),'class') WHERE kind IS NULL")
         if unknown:
             cause = (f"the map states no kb:kind for {', '.join(tables_without_kind)}" if tables_without_kind else
+                     'a .tabs source states no kind' if Path(entry['file']).suffix.lower() == '.tabs' else
                      'the source states no subject_type or object_type that gives a kind')
             gap('entity_without_kind', 'kb_entity.kind',
                 f'this source gives no kind for {len(unknown)} entities, for example {unknown[0]}: {cause}. The column '

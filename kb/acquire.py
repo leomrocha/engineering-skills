@@ -825,6 +825,19 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
                 _atomic_write_source_bytes(policy, (json.dumps(manifest, ensure_ascii=False) + '\n').encode())
 
 
+def _check_svn_receipt(old, download_url, svn_revision, digest=False):
+    """ValueError when a call for download_url and svn_revision cannot replace the stored entry old: one of the two is an SVN
+    retrieval and the other is another retrieval, or digest (of the present file, False: not read) differs."""
+    if svn_revision is None:
+        if old.get('svn_revision') is not None:
+            raise ValueError('use a separate source ID for an alternative download')
+    elif old.get('sha256'):
+        if (old.get('svn_revision'), old.get('download_url')) != (svn_revision, download_url):
+            raise ValueError('use a separate source ID and destination for another SVN revision or URL')
+        if digest is not False and digest != old['sha256']:
+            raise ValueError('SVN file does not match the recorded digest; preserve the earlier record')
+
+
 def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
           licence=None, language=None, svn_revision=None, *, guard=None, max_unpacked_bytes=None, encoding=None):
     """Download download_url to path when no file exists at path, then add or update the entry entry_id.
@@ -843,12 +856,11 @@ def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, 
     old = existing.get(entry_id, {})
     if svn_revision is not None or download_url.lower().startswith('svn:'):
         check_svn_request(download_url, svn_revision)
-        if old.get('sha256') and (old.get('svn_revision'), old.get('download_url')) != (svn_revision, download_url):
-            raise ValueError('use a separate source ID and destination for another SVN revision or URL')
+        _check_svn_receipt(old, download_url, svn_revision)
         if not downloaded and not old.get('sha256'):
             raise ValueError('existing file lacks a matching SVN retrieval record')
-    elif old.get('svn_revision') is not None:
-        raise ValueError('use a separate source ID for an alternative download')
+    else:
+        _check_svn_receipt(old, download_url, svn_revision)
     status = reason = digest = None
     if downloaded:
         try:
@@ -868,83 +880,94 @@ def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, 
                 digest = sha256_file(destination)
         except OSError as error:
             status, reason = INVALID_SOURCE, f'read failed: {error.strerror or error}'
-    if svn_revision and old.get('sha256') and digest != old['sha256']:
-        raise ValueError('SVN file does not match the recorded digest; preserve the earlier record')
-    stored = stored_path(destination, list_file)
-    given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence, language=language,
-                 encoding=encoding)
-    notice, addresses, stored_url = None, list(old.get('other_addresses') or []), old.get('download_url')
-    if not downloaded and digest and digest == old.get('sha256') and stored_url and stored_url != download_url:
-        # The bytes come from the stored address: the entry keeps the address and the edition of these bytes.
-        address = dict({key: value for key, value in dict(download_url=download_url, **given).items()
-                        if value is not None}, observed=False)
-        if address not in addresses:
-            addresses.append(address)
-        notice = (f"The file {destination.name} exists, and its bytes come from {stored_url} (edition "
-                  f"{old.get('edition') or 'not stated'}). The command did not read {download_url} (edition "
-                  f"{edition or 'not stated'}). The equality of the two files is unknown. The entry {entry_id} keeps its "
-                  'address and its edition, and other_addresses lists the other address. A file of another address has '
-                  'its own --path and --id.')
-        others = [f"{key} {value!r} (entry: {old.get(key) or 'not stated'})" for key, value in given.items()
-                  if key not in ('url', 'edition') and value is not None and value != old.get(key)]
-        if others:
-            notice += (f" The call gives these values with the other address, and the entry does not take them: "
-                       f"{', '.join(others)}.")
-        download_url, given = stored_url, dict.fromkeys(given)
-    addresses = [address for address in addresses if address['download_url'] != download_url]
-    entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=digest, status=status, reason=reason)
-    if addresses:
-        entry['other_addresses'] = addresses
-    if svn_revision:
-        entry['svn_revision'] = svn_revision
-        if status is None:
-            entry['svn_retrieved'] = (datetime.datetime.now(datetime.timezone.utc).isoformat()
-                                      if downloaded else old.get('svn_retrieved'))
-        failures = list(old.get('acquisition_failures', []))
-        if old.get('status') == INVALID_SOURCE:
-            failure = {key: old[key] for key in ('download_url', 'svn_revision', 'reason') if key in old}
-            if failure not in failures:
-                failures.append(failure)
-        if failures:
-            entry['acquisition_failures'] = failures
-    entry['extraction'] = old.get('extraction')
-    for key, value in given.items():
-        entry[key] = value if value is not None else old.get(key)
-    if entry['url'] is None:
-        entry['url'] = download_url
-    members, refused, missing = [], [], []
+    _check_svn_receipt(old, download_url, svn_revision, digest)
+    unpacked = unpack_error = None
     if status is None and archive_suffix(destination):
         try:
-            folder, files, refused, gaps = unpack(destination, guard=guard, max_bytes=max_unpacked_bytes)
+            unpacked = unpack(destination, guard=guard, max_bytes=max_unpacked_bytes)
         except UnpackFailed as error:
-            entry.update(status=INVALID_SOURCE, reason=f'unpack failed: {error}')
-        else:
-            entry['unpacked'] = stored_path(folder, list_file)
-            entry['unpack_gaps'] = gaps or None
-            ids = member_ids(entry_id, [item['member'] for item in files], existing.values())
-            for item in files:
-                new_id = ids[item['member']]
-                other = existing.get(new_id, {})
-                if other and other.get('archive') != entry_id:
-                    refused.append(dict(member=item['member'], reason=f'id {new_id} belongs to another entry'))
-                    continue
-                members.append(dict(
-                    id=new_id, path=stored_path(item['path'], list_file), title=entry['title'],
-                    publisher=entry['publisher'], edition=entry['edition'], url=entry['url'],
-                    download_url=download_url, licence=entry['licence'], sha256=item['sha256'],
-                    extraction=other.get('extraction'), archive=entry_id, member=item['member'],
-                    language=entry['language'], encoding=entry['encoding'], written=item['written'], differs=item['differs'],
-                    status=INVALID_SOURCE if 'reason' in item else None,
-                    reason=f"unpack failed: {item['reason']}" if 'reason' in item else None))
-    # A member entry of an earlier unpack that this call does not give again gets the invalid source mark.
-    given_ids = {m['id'] for m in members}
-    refusals = {item['member']: item['reason'] for item in refused}
-    for old_member in existing.values():
-        if old_member.get('archive') == entry_id and old_member['id'] not in given_ids:
-            reason = ('archive is an invalid source' if entry.get('status') else
-                      refusals.get(old_member.get('member'), 'member absent from the archive'))
-            missing.append(dict(old_member, status=INVALID_SOURCE, reason=reason))
-    actions = upsert_entries(list_file, [entry] + members + missing, guard=guard)
+            unpack_error = error
+    listing = Path(list_file).absolute()
+    listing.parent.mkdir(parents=True, exist_ok=True)
+    with source_list_lock(listing):
+        # Another call can change the source list during the download: the new entries start from its present content.
+        existing = {e['id']: e for e in read_source_list(listing)}
+        old = existing.get(entry_id, {})
+        _check_svn_receipt(old, download_url, svn_revision, digest)
+        stored = stored_path(destination, list_file)
+        given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence, language=language,
+                     encoding=encoding)
+        notice, addresses, stored_url = None, list(old.get('other_addresses') or []), old.get('download_url')
+        if not downloaded and digest and digest == old.get('sha256') and stored_url and stored_url != download_url:
+            # The bytes come from the stored address: the entry keeps the address and the edition of these bytes.
+            address = dict({key: value for key, value in dict(download_url=download_url, **given).items()
+                            if value is not None}, observed=False)
+            if address not in addresses:
+                addresses.append(address)
+            notice = (f"The file {destination.name} exists, and its bytes come from {stored_url} (edition "
+                      f"{old.get('edition') or 'not stated'}). The command did not read {download_url} (edition "
+                      f"{edition or 'not stated'}). The equality of the two files is unknown. The entry {entry_id} keeps its "
+                      'address and its edition, and other_addresses lists the other address. A file of another address has '
+                      'its own --path and --id.')
+            others = [f"{key} {value!r} (entry: {old.get(key) or 'not stated'})" for key, value in given.items()
+                      if key not in ('url', 'edition') and value is not None and value != old.get(key)]
+            if others:
+                notice += (f" The call gives these values with the other address, and the entry does not take them: "
+                           f"{', '.join(others)}.")
+            download_url, given = stored_url, dict.fromkeys(given)
+        addresses = [address for address in addresses if address['download_url'] != download_url]
+        entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=digest, status=status, reason=reason)
+        if addresses:
+            entry['other_addresses'] = addresses
+        if svn_revision:
+            entry['svn_revision'] = svn_revision
+            if status is None:
+                entry['svn_retrieved'] = (datetime.datetime.now(datetime.timezone.utc).isoformat()
+                                          if downloaded else old.get('svn_retrieved'))
+            failures = list(old.get('acquisition_failures', []))
+            if old.get('status') == INVALID_SOURCE:
+                failure = {key: old[key] for key in ('download_url', 'svn_revision', 'reason') if key in old}
+                if failure not in failures:
+                    failures.append(failure)
+            if failures:
+                entry['acquisition_failures'] = failures
+        entry['extraction'] = old.get('extraction')
+        for key, value in given.items():
+            entry[key] = value if value is not None else old.get(key)
+        if entry['url'] is None:
+            entry['url'] = download_url
+        members, refused, missing = [], [], []
+        if status is None and archive_suffix(destination):
+            if unpack_error:
+                entry.update(status=INVALID_SOURCE, reason=f'unpack failed: {unpack_error}')
+            else:
+                folder, files, refused, gaps = unpacked
+                entry['unpacked'] = stored_path(folder, list_file)
+                entry['unpack_gaps'] = gaps or None
+                ids = member_ids(entry_id, [item['member'] for item in files], existing.values())
+                for item in files:
+                    new_id = ids[item['member']]
+                    other = existing.get(new_id, {})
+                    if other and other.get('archive') != entry_id:
+                        refused.append(dict(member=item['member'], reason=f'id {new_id} belongs to another entry'))
+                        continue
+                    members.append(dict(
+                        id=new_id, path=stored_path(item['path'], list_file), title=entry['title'],
+                        publisher=entry['publisher'], edition=entry['edition'], url=entry['url'],
+                        download_url=download_url, licence=entry['licence'], sha256=item['sha256'],
+                        extraction=other.get('extraction'), archive=entry_id, member=item['member'],
+                        language=entry['language'], encoding=entry['encoding'], written=item['written'], differs=item['differs'],
+                        status=INVALID_SOURCE if 'reason' in item else None,
+                        reason=f"unpack failed: {item['reason']}" if 'reason' in item else None))
+        # A member entry of an earlier unpack that this call does not give again gets the invalid source mark.
+        given_ids = {m['id'] for m in members}
+        refusals = {item['member']: item['reason'] for item in refused}
+        for old_member in existing.values():
+            if old_member.get('archive') == entry_id and old_member['id'] not in given_ids:
+                reason = ('archive is an invalid source' if entry.get('status') else
+                          refusals.get(old_member.get('member'), 'member absent from the archive'))
+                missing.append(dict(old_member, status=INVALID_SOURCE, reason=reason))
+        actions = _upsert_entries(listing, [entry] + members + missing, guard)
     result = dict(action=actions[0], downloaded=downloaded, entry=entry_record(entry))
     if 'unpacked' in entry:
         result['members'] = [dict(id=m['id'], action=action, written=m['written'], differs=m['differs'])

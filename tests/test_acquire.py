@@ -382,6 +382,49 @@ class Unpack(unittest.TestCase):
         self.fetch(archive)
         self.assertEqual(self.listing.read_text(), before)
 
+    def test_a_change_of_the_source_list_during_the_download_stays(self):
+        archive = self.work / 'bundle.zip'
+        make_archive(archive, [('checks.json', b'{}'), ('old.json', b'{}')])
+        self.fetch(archive)
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, 'w') as bundle:
+            bundle.writestr('checks.json', '{"a": 1}')
+        archive.unlink()
+        shutil.rmtree(self.work / 'bundle')
+
+        def download(url, save, **_):
+            # Another call changes the entries of the archive between the first read and the write of the source list.
+            entries = {e['id']: e for e in acquire.read_source_list(self.listing)}
+            acquire.upsert_entries(self.listing, [
+                dict(entries['A1'], extraction='extraction-a', language='fr'),
+                dict(entries['A1--checks.json'], extraction='extraction-b'),
+                dict(entries['A1--old.json'], id='A1--late.json', path='bundle/late.json', member='late.json')])
+            Path(save).write_bytes(data.getvalue())
+        with mock.patch.object(acquire, 'acquire', side_effect=download):
+            result = self.fetch(archive)
+        entries = {e['id']: e for e in acquire.read_source_list(self.listing)}
+        self.assertEqual((entries['A1'].get('extraction'), entries['A1'].get('language')), ('extraction-a', 'fr'))
+        self.assertEqual(entries['A1--checks.json'].get('extraction'), 'extraction-b')
+        self.assertEqual(entries['A1--checks.json']['sha256'], hashlib.sha256(b'{"a": 1}').hexdigest())
+        # The archive holds neither member: the reply names both, also the member that the other call added.
+        self.assertEqual(sorted(result['marked_members']), ['A1--late.json', 'A1--old.json'])
+        for name in result['marked_members']:
+            self.assertEqual((entries[name]['status'], entries[name]['reason']),
+                             (acquire.INVALID_SOURCE, 'member absent from the archive'))
+
+    def test_a_retrieval_of_another_kind_during_the_download_keeps_its_receipt(self):
+        path = self.work / 'a.txt'
+        receipt = dict(id='A', path='a.txt', download_url='svn://host/a', svn_revision=3, sha256='0' * 64)
+
+        def download(url, save, **_):
+            acquire.upsert_entry(self.listing, receipt)
+            Path(save).write_bytes(b'text')
+        with mock.patch.object(acquire, 'acquire', side_effect=download), \
+                self.assertRaisesRegex(ValueError, 'separate source ID'):
+            acquire.fetch('https://host/a.txt', path, self.listing, 'A')
+        [entry] = acquire.read_source_list(self.listing)
+        self.assertEqual((entry['svn_revision'], entry['sha256']), (3, '0' * 64))
+
     def test_unsafe_members_are_refused(self):
         archive = self.work / 'bundle.tar.gz'
         data = self.members['checks.json']

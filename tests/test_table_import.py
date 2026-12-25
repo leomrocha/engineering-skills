@@ -430,6 +430,16 @@ class FixedSchemaTest(unittest.TestCase):
         self.assertEqual((schema, result['rows'], result['failed']), ('tabs', 4, 0))
         self.assertIn(('t:K1', 'Kappa one', 'und', 'canonical'), forms)
         self.assertIn(('t:K1', 'kb:tabs_oid', '1.2.3.1', None), facts)
+        # The source states no kind: the import names the entities, and a kind that another source gave stays.
+        self.assertEqual(result['gaps'], 1)
+        with closing(ontology.open_db(self.db, 'update')) as db:
+            [(finding,)] = db.execute('SELECT finding_json FROM src_review_gap').fetchall()
+            ontology.load(db, dict(entities=[dict(entity_id='t:K1', kind='individual')]))
+        self.assertIn('this source gives no kind for', finding)
+        self.assertIn('a .tabs source states no kind.', finding)
+        self.run_import('q.tabs', TABS)
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            self.assertEqual(db.execute("SELECT kind FROM kb_entity WHERE entity_id='t:K1'").fetchone(), ('individual',))
 
     def test_sssom_rows_give_one_fact_per_mapping_with_the_other_slots_as_annotations(self):
         schema, result, facts, forms = self.run_import('m.tsv', SSSOM)
