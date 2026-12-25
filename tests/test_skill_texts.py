@@ -71,7 +71,7 @@ class SkillTextTests(unittest.TestCase):
                 self.assertIn('uv run python -B "PROJECT/.engineering-skills/run.py"', text)
                 self.assertRegex(text, r"RUN kb/(?:ontology|passages)\.py ")
         skill = (ROOT / "skills/knowledge-curation/SKILL.md").read_text(encoding="utf-8")
-        for field in ("`command`", "`runtime`", "`prompt_file`"):
+        for field in ("`command` is the start of each command", "`runtime` is the package folder"):
             self.assertIn(field, skill)
 
     def test_each_diagnosis_path_names_the_consultation_of_the_rules(self):

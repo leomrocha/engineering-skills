@@ -37,7 +37,7 @@ The coordinator gives these values:
 
 ## Commands
 
-`RUN` is the start of each command: the value of the input `command`. When the step gives no input `command`, `RUN` is `uv run python -B` with the repository root as the current folder. In a project with a bound runtime, `RUN` is then `uv run python -B "PROJECT/.engineering-skills/run.py"`, with `PROJECT` as the path of the project folder. The paths `kb/...` and `skills/...` of this file belong to the package folder: the value of the input `runtime`, else the repository root, or the folder `runtime_path` of `PROJECT/.engineering-skills/binding.json`. `PACKAGE` is the path of the package folder.
+`RUN` is the start of each command: the value of the input `command`. When the step gives no input `command`, `RUN` is `uv run python -B` with the repository root as the current folder. In a project with a bound runtime, `RUN` is then `uv run python -B "PROJECT/.engineering-skills/run.py"`, with `PROJECT` as the path of the project folder. The paths `kb/...` and `skills/...` of this file belong to the package folder: the value of the input `runtime` (in a bound project, a path that starts in the project folder), else the repository root, or the folder `runtime_path` of `PROJECT/.engineering-skills/binding.json`. `PACKAGE` is the path of the package folder.
 
 Command READ gives the text files, the span keys and the text of each occurrence of a string, with 160 characters of the span on each side. Replace `OUT` with `out`, `DOCUMENT_ID` with the value `document_id` of one entry of `sources`, and `WRITTEN_FORM` with the value of `written_form`:
 
