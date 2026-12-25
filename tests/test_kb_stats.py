@@ -121,6 +121,30 @@ class Counts(Case):
         self.assertEqual(self.value(store, 'orphan_references'), {})
         self.assertEqual(store['ratios']['fact_evidence_coverage']['value'], 0.75)
 
+    def test_without_a_date_the_result_counts_the_recorded_dates_only(self):
+        path = filled_store(self.folder / 'a.sqlite3')
+        execute(path, "UPDATE kb_fact SET valid_from='2025-01-01' WHERE fact_id IN ('k1','k2')")
+        result = kb_stats.collect(paths=[path], mode='exact')
+        store = result['stores']['store-1']
+        self.assertEqual((result['as_of'], result['state']), (None, 'complete'))
+        dates = {'facts_with_start_date': 2, 'facts_with_end_date': 1, 'facts_without_dates': 2}
+        self.assertEqual({name: self.value(store, name) for name in dates}, dates)
+        for name in ('facts_by_validity', 'stale_facts'):
+            self.assertEqual({key: store['metrics'][name][key] for key in ('value', 'status', 'reason')},
+                             {'value': None, 'status': 'unavailable', 'reason': 'no_date'})
+        text = kb_stats.markdown(result)
+        self.assertIn('As-of date: none.', text)
+        self.assertIn('The request gives no date, so the result counts no valid, future or ended facts. path-1: 2 facts have a '
+                      'start date, 1 have an end date, 2 have no date.', text)
+        self.assertIn('Unavailable, the request gives no date (--as-of), and this count needs one: facts_by_validity, stale_facts.', text)
+        dated = kb_stats.collect(paths=[path], mode='exact', as_of=DAY)
+        self.assertEqual({name: self.value(dated['stores']['store-1'], name) for name in dates}, dates)
+        self.assertNotIn('The request gives no date', kb_stats.markdown(dated))
+        self.assertIn('The as-of dates differ (none and 2026-06-01)', kb_stats.markdown(kb_stats.compare(result, dated)))
+        self.assertIn('these counts belong to --mode exact', kb_stats.markdown(kb_stats.collect(paths=[path])))
+        with self.assertRaises(ValueError):
+            kb_stats.collect(paths=[path], as_of='')
+
     def test_every_count_has_its_definition_and_state(self):
         store, _ = self.one(filled_store(self.folder / 'a.sqlite3'))
         definitions = readers.definitions()

@@ -53,6 +53,7 @@ REASONS = {
     'unknown_schema': 'no reader knows the schema',
     'no_relation': 'the store has no table or column for this count',
     'needs_exact': 'fast mode reads row counts only; exact mode gives this count',
+    'no_date': 'the request gives no date (--as-of), and this count needs one',
     'budget': 'the time budget ended; run the store again with a larger --seconds or without it',
     'interrupted': 'the operator stopped the observation',
     'no_record': 'the store holds no record that gives this value',
@@ -75,7 +76,6 @@ def metric(id, group, definition, relation, where='', key='', *, distinct=False,
     METRICS.append(Metric(id, group, definition, relation, where, key, distinct, by, value))
 
 
-CURRENT = '(valid_from IS NULL OR valid_from<=:as_of) AND (valid_until IS NULL OR valid_until>:as_of)'
 LIFECYCLE = ("CASE WHEN valid_until<=:as_of THEN 'ended' WHEN valid_from>:as_of THEN 'future' ELSE 'current' END")
 PASSAGE_EDITION = '{src_source_passage} p JOIN {document_section} s USING(section_id)'
 
@@ -225,6 +225,12 @@ metric('facts_by_validity', 'quality', 'Facts for each state of their validity d
        key='fact_id', by=LIFECYCLE)
 metric('stale_facts', 'quality', 'Facts whose validity ended on or before the as-of date.', '{kb_fact}',
        'valid_until<=:as_of', 'fact_id')
+metric('facts_with_start_date', 'quality', 'Facts with a recorded start date of their validity.', '{kb_fact}',
+       "coalesce(valid_from,'')<>''", 'fact_id')
+metric('facts_with_end_date', 'quality', 'Facts with a recorded end date of their validity.', '{kb_fact}',
+       "coalesce(valid_until,'')<>''", 'fact_id')
+metric('facts_without_dates', 'quality', 'Facts without a start date and without an end date.', '{kb_fact}',
+       "coalesce(valid_from,'')='' AND coalesce(valid_until,'')=''", 'fact_id')
 metric('superseded_editions', 'quality', 'Editions with a recorded successor.', '{edition_successor}',
        key='previous_edition_id', distinct=True)
 metric('withdrawals_by_table', 'quality', 'Removed records that the history table keeps, for each table.',
@@ -642,6 +648,8 @@ def read_metric(reader, item, mode, approximate):
             found[row[0]] = found.get(row[0], 0) + 1
         return dict(rows=[dict(key=key, value=found[key]) for key in sorted(found)], status='exact')
     relation, where = reader.expand(item.relation), reader.expand(item.where)
+    if reader.as_of is None and ':as_of' in item.where + (item.by or ''):
+        raise StoreError('no_date')
     if plain(item):
         return row_count(reader, relation.strip('"').replace('""', '"'), approximate and mode == 'fast')
     if mode != 'exact':
