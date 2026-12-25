@@ -60,7 +60,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
       "counterexamples":[{"input":{"gap":{"value":-1,"unit":"mm"}},"reason":"a gap is not negative"}],
       "interface":{"revision":1,"supports":[1]}}}
    ```
-   For a contract with `calculation`, name `purpose` in `inputs` when the result depends on the purpose of the request. Without this name, the launcher gives the program no purpose, and one result serves each purpose: see [the harness reference](harness.md).
+   For a contract with `calculation`, name `purpose` in `inputs` when the result depends on the purpose of the request. Without this name, and when no file of the procedure names `purpose`, the launcher gives the program no purpose, and one result serves each purpose: see [the harness reference](harness.md).
 
    `name` is a dot path in the input or in the result. `type` is `number`, `text`, `boolean`, `object` or `list`. Only a number has a `unit`. An input is required when `required` is absent, and `show` gives the input as the owner stated it. A text stays on one line, in any script, and holds no control character. `supports` lists the interface revisions that a caller can use, with the own revision. A step can also have `entry`, `inputs`, `needs` and `outputs`: see "Run a procedure in steps".
 

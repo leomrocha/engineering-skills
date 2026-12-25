@@ -176,6 +176,8 @@ The tools `statements`, `passages`, `facts`, `meanings` and `private_records` gi
 
 `record_sha256` stands in each search match, in each compact reference and in each exact read that names `source_revision`. It is the digest of the stored content of the record with its section and edition. A copy of the file, another file time and a change of another record leave it equal. `source_revision` is a token of the file state and changes with each of them.
 
+`record_state` stands beside `record_sha256` when other rows of the file state something on the validity of the record. `superseded_by` gives the statements that supersede its statement. `replaced_by_editions` gives the IDs of the later editions of its source. `edition_applicable_from` and `edition_applicable_until` give the dates of its edition. A record without such a row has no `record_state`. `record_sha256` does not cover these rows.
+
 `passage_source` reads the table `source_passage` for an ID that `src_source_passage` does not hold, and names it in `stored_in`. The rules of an earlier builder cite this table. In the forms of an entity object, `evidence` is null for a form without a source of its own. `meaning_evidence` then gives the passage of the meaning, which can hold another written form.
 
 A statement, a passage or a fact of an edition with a row in `edition_successor` has `replaced_by_editions`: the ID, the name and the known publication date of each later edition. A successor is no end date. `valid_until` stays empty when the source gives none.

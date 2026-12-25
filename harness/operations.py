@@ -395,7 +395,7 @@ def read_provision(call, hit, spec, source_revision):
             "exact read lacks the matching source revision")
     record = reply["result"]
     source = record
-    record_digests = [reply.get("record_sha256")]
+    record_digests, states = [reply.get("record_sha256")], [reply.get("record_state")]
     expected_identity = args.get("source_id", ident)
     observed_identity = record.get(PROVISION_FIELDS[kind])
     if kind == "discovery" and not observed_identity:
@@ -428,6 +428,7 @@ def read_provision(call, hit, spec, source_revision):
         reply = call(None, "statement_source", dict(kb=kb, id=statement, source_revision=source_revision))
         linked = reply["result"]
         record_digests.append(reply.get("record_sha256"))
+        states.append(reply.get("record_state"))
         require(reply.get("kb", kb) == kb and reply.get("source_revision") == source_revision
                 and linked.get("statement_id") == statement and linked.get("edition_id") == record.get("edition_id"),
                 "linked statement lacks the exact passage source identity or revision")
@@ -488,6 +489,8 @@ def read_provision(call, hit, spec, source_revision):
     if all(record_digests):
         # A linked statement gives the text of a passage, so its record belongs to the provision.
         result["record_sha256"] = record_digests[0] if len(record_digests) == 1 else digest(record_digests)
+    if any(states):
+        result["record_state"] = states[0] if len(states) == 1 else states
     publication = {key: primary[key] for key in ("document_id", "title", "issuer") if primary.get(key)}
     if publication:
         result["publication"] = publication
@@ -1094,9 +1097,12 @@ def catalogue_evidence(call, contract, data, result, optional=False):
         listed_source = next((row for row in aliases if row["kb"] == pin["kb"]), {})
         if listed_source.get("revision"):
             args["source_revision"] = listed_source["revision"]
-        resource = call(None, "get", args)["result"]
+        reply = call(None, "get", args)
+        resource = reply["result"]
         scope = data.get("scope", pin.get("scope", resource["scope"]))
         result["resource"] = resource
+        if reply.get("record_state"):
+            result["resource_state"] = reply["record_state"]
         if retrieval or contract.get("citation_pin"):
             result["resource_source"] = call(None, "source", args)["result"]
         if citation_pin := contract.get("citation_pin"):
@@ -1441,7 +1447,8 @@ def catalogue_method(call, hit, scope, data):
     args = dict(kb=hit["kb"], id=hit["id"], rev=hit["revision"])
     if hit.get("source_revision"):
         args["source_revision"] = hit["source_revision"]
-    resource = call(None, "get", args)["result"]
+    reply = call(None, "get", args)
+    resource = reply["result"]
     searched = hit.get("metadata") or hit["record"]
     if (
         any(
@@ -1468,7 +1475,8 @@ def catalogue_method(call, hit, scope, data):
         "procedure source lacks edition or locator",
     )
     return dict(
-        source, steps=resource.get("steps", []), checklist=resource.get("checklist", [])
+        source, steps=resource.get("steps", []), checklist=resource.get("checklist", []),
+        **({"record_state": reply["record_state"]} if reply.get("record_state") else {}),
     ), decision["evaluation"]
 
 
@@ -1707,6 +1715,13 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
 FILE_STATE = {"source_revision", "revisions", "search_snapshot", "cache_identity", "page_offset"}
 
 
+def without(value, name):
+    """Return a copy without one field at each depth."""
+    if isinstance(value, dict):
+        return {key: without(item, name) for key, item in value.items() if key != name}
+    return [without(item, name) for item in value] if isinstance(value, (list, tuple)) else value
+
+
 def content_pins(value):
     """Remove the state of a knowledge file from pins. The content, the identity and the revision of each record stay."""
     if isinstance(value, dict):
@@ -1722,16 +1737,32 @@ def unordered(rows):
 
 
 def match_pin(row):
-    """Pin a match by the digest of its record. Without this digest, only the revision of its file shows a change."""
-    return ([row["kb"], row["kind"], row["id"], row.get("revision"), row["record_sha256"]]
-            if row.get("record_sha256") else row)
+    """Pin a match by the digest and the state of its record. Without the digest, only the file revision shows a change."""
+    if not row.get("record_sha256"):
+        return row
+    return [row["kb"], row["kind"], row["id"], row.get("revision"), row["record_sha256"],
+            *([row["record_state"]] if row.get("record_state") else [])]
 
 
 def provision_pin(row):
-    pin = {key: row[key] for key in ("pin", "provision_pin", "content_sha256", "record_sha256") if key in row}
+    pin = {key: row[key] for key in ("pin", "provision_pin", "content_sha256", "record_sha256", "record_state") if key in row}
     if "record_sha256" not in row:
         pin.update({key: row[key] for key in ("claim", "unit") if key in row})
     return content_pins(pin)
+
+
+def named_provisions(contract, item):
+    """Return the provisions that a requirement depends on.
+
+    A requirement with `record_id` depends on this record. The lookup compares each other match with it, and a
+    contradiction changes the status of the requirement. The claims of an investigation use each provision.
+    """
+    rows = item.get("provisions", ())
+    specifications = contract.get("evidence_requirements")
+    spec = specifications.get(item["id"]) if isinstance(specifications, dict) else None
+    if contract.get("investigation") or not isinstance(spec, dict) or not spec.get("record_id"):
+        return rows
+    return [row for row in rows if row["pin"]["id"] == spec["record_id"]] or rows
 
 
 def evidence_pins(contract, result, form=2):
@@ -1741,6 +1772,8 @@ def evidence_pins(contract, result, form=2):
     version, and no new job uses it.
     """
     pins = {}
+    if form == 1:
+        result = without(result, "record_state")  # The earlier version did not read this field.
     require(not result.get("functional_question_gaps"),
             "functional question coverage has unresolved scoped checks")
     if obligations_needed(contract):
@@ -1766,7 +1799,7 @@ def evidence_pins(contract, result, form=2):
             require(result.get("evidence_status") == "PASS", "required evidence did not pass")
         pins["obligations"] = [{
             "id": item["id"],
-            "provisions": unordered(map(provision_pin, item["provisions"])) if form == 2 else [
+            "provisions": unordered(map(provision_pin, named_provisions(contract, item))) if form == 2 else [
                 {key: row[key] for key in ("pin", "provision_pin", "content_sha256") if key in row}
                 for row in item["provisions"]],
         } for item in result["required_evidence"]]
@@ -1782,6 +1815,8 @@ def evidence_pins(contract, result, form=2):
             )
         found = {key: result[key] for key in ("resource", "criteria", "evaluation")}
         pins.update(content_pins(found) if form == 2 else found)
+        if form == 2 and result.get("resource_state"):
+            pins["resource_state"] = result["resource_state"]
     if contract.get("require_search"):
         search = result["search"]
         require(
@@ -1844,38 +1879,56 @@ def required_pins(contract, result, form=2):
     return digest(evidence_pins(contract, result, form))
 
 
-def evidence_records(contract, result):
-    """Return {(kind, ID, source): [content]} for each record that a result depends on."""
+def evidence_records(contract, result, *, every=False):
+    """Return {(kind, ID, source): [[text, record digest, state]]} for each record that a result depends on.
+
+    `every` adds the provisions that a requirement only compares with its named record.
+    """
     rows = {}
 
-    def add(kind, ident, source, content):
-        rows.setdefault((kind, ident, source), []).append(digest(content))
+    def add(kind, ident, source, content, state=None, record=None):
+        rows.setdefault((kind, ident, source), []).append([digest(without(content, "record_state")), record, digest(state)])
 
     if contract.get("require_search"):
         for row in result.get("search", {}).get("matches") or ():
             if {"kind", "id", "kb"} <= row.keys():
-                add(row["kind"], row["id"], row["kb"], match_pin(row))
+                state = row.get("record_state")
+                add(row["kind"], row["id"], row["kb"], match_pin(without(row, "record_state")), state)
     if obligations_needed(contract):
         for item in result.get("required_evidence") or ():
-            for row in item.get("provisions", ()):
-                add(row["pin"]["kind"], row["pin"]["id"], row["pin"]["kb"], provision_pin(row))
+            for row in item.get("provisions", ()) if every else named_provisions(contract, item):
+                add(row["pin"]["kind"], row["pin"]["id"], row["pin"]["kb"], provision_pin(without(row, "record_sha256")),
+                    row.get("record_state"), row.get("record_sha256"))
     if contract.get("retrieval"):
         for row in result.get("relevance", {}).get("records", ()):
             if row["source"] == "catalogue":
-                add("resource", row["id"], row["kb"], content_pins(row))
+                add("resource", row["id"], row["kb"], content_pins(row), (row.get("procedure_source") or {}).get("record_state"))
         for row in result.get("project_documents") or ():
             add("project document", row["path"], None, row)
     if contract.get("resource") and result.get("resource"):
         add("resource", contract["resource"]["id"], contract["resource"]["kb"], content_pins(
-            [result["resource"], result.get("evaluation"), result.get("resource_source")]))
-    return {key: sorted(set(values)) for key, values in rows.items()}
+            [result["resource"], result.get("evaluation"), result.get("resource_source")]), result.get("resource_state"))
+    return {key: sorted(values, key=digest) for key, values in rows.items()}
 
 
-def evidence_changes(contract, earlier, current):
-    """Name each record whose content changed, that the lookup no longer finds, or that is a new match."""
+def record_change(before, after):
+    """Name what differs between the stored and the present rows of one record."""
+    def part(rows, *places):
+        return sorted({digest([row[place] for place in places]) for row in rows})
+
+    if part(before, 0) == part(after, 0):
+        if part(before, 0, 1) == part(after, 0, 1):
+            return "source state"
+        if all(row[1] is None for row in before):
+            return "the earlier receipt holds no digest of the record"
+    return "content"
+
+
+def evidence_changes(contract, earlier, current, *, every=False):
+    """Name each record that changed, whose source has another state, that the lookup no longer finds, or that is new."""
     if not earlier:
         return []
-    before, after = evidence_records(contract, earlier), evidence_records(contract, current)
+    before, after = (evidence_records(contract, row, every=every) for row in (earlier, current))
     read = {row.get("kb") for row in current.get("aliases", ()) if isinstance(row, dict)
             and row.get("availability", "available") == "available"}
     if contract.get("require_search") and current.get("search", {}).get("outcome") != "complete":
@@ -1894,28 +1947,27 @@ def evidence_changes(contract, earlier, current):
             continue
         if key in before and key not in after and key not in rejected and source is not None and source not in read:
             continue
-        cause = ("content" if key in before and key in after or key in rejected else
-                 "no longer found" if key in before else "new match")
+        cause = (record_change(before[key], after[key]) if key in before and key in after else
+                 "content" if key in rejected else "no longer found" if key in before else "new match")
         changes.append(f"{kind} {ident}" + (f" of {source}" if source else "") + f": {cause}")
-    return changes
+    # A record beside the named one can end the requirement. It has no place in the pins, so name it here.
+    return changes or ([] if every else evidence_changes(contract, earlier, current, every=True))
 
 
 def earlier_receipt(job, contract, current):
-    """True when the stored evidence of an earlier version is the digested one and has the content of the current one."""
+    """True when the stored evidence of an earlier version is the digested one and has the content of the current one.
+
+    An earlier version stored the text of a provision and no digest of its record. Only the same file revision then
+    shows that the scope, the limits, the kind and the edition of the record are equal.
+    """
     stored = job.get("evidence")
     if job.get("evidence_pins") or not stored:
         return False
     try:
         if required_pins(contract, current, 1) == job["evidence_digest"]:
             return True
-        if required_pins(contract, stored, 1) != job["evidence_digest"]:
-            return False
-        if not any("record_sha256" in row for item in stored.get("required_evidence") or () for row in item["provisions"]):
-            # The earlier version stored the digest of the text and no digest of the record.
-            current = dict(current, required_evidence=[dict(item, provisions=[
-                {key: value for key, value in row.items() if key != "record_sha256"} for row in item["provisions"]])
-                for item in current.get("required_evidence") or ()])
-        return required_pins(contract, stored) == required_pins(contract, current)
+        return (required_pins(contract, stored, 1) == job["evidence_digest"]
+                and required_pins(contract, stored) == required_pins(contract, current))
     except (KeyError, TypeError, ValueError):
         return False
 
@@ -3473,9 +3525,9 @@ def execution_key(job, snapshot):
 
 
 def request_purpose(job):
-    """The purpose of a request: the decision that uses its result. The conditions come before the input."""
+    """The purpose of a request: the decision that uses its result. The input comes before the conditions."""
     request = job["request"]
-    return next((part["purpose"] for part in (request.get("conditions"), request.get("input"))
+    return next((part["purpose"] for part in (request.get("input"), request.get("conditions"))
                  if isinstance(part, dict) and part.get("purpose") is not None), None)
 
 
@@ -6937,11 +6989,11 @@ def check(store, state, job, *, dispatch=True, observations=None):
     )
     require(digest(job["request"]["input"]) == job["input_digest"], "input changed")
     components.require_reader(store, state, job["operation"], reviewed=bool(snapshot["contract"].get("cad_reader")))
-    require(
-        job.get("route_digest", digest(job.get("route")))
-        == digest(route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state)),
-        "route changed",
-    )
+    current = digest(route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state))
+    prepared = job.get("route_digest", digest(job.get("route")))
+    # The route guides the preparation of a request. No procedure reads it, so a verified result does not depend on it.
+    require(prepared == current or job["status"] == "VERIFIED" and digest(job_route(state, job)) == prepared,
+            "route changed")
     if job.get("execution_key"):
         require(job["execution_key"] == execution_key(job, snapshot), "prepared comparison or evidence pins changed")
     return snapshot

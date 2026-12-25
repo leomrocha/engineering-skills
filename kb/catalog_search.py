@@ -294,7 +294,7 @@ def reference_row(hit, versions=None):
         reference['metadata'] = metadata
     if versions is not None:
         reference['source_revision'] = versions.get(hit['kb'])
-    for name in ('record_sha256', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
+    for name in ('record_sha256', 'record_state', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
                  'path_incomplete', 'valid_until_passed', 'valid_from', 'valid_until'):
         if name in hit:
             reference[name] = hit[name]
@@ -565,6 +565,10 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
                                            method='reading order of the text rules', source_rank=place, **note))
                for (place, alias, rule), note in zip(ranked[offset:offset + size], notes)]
     more = offset + len(matches) < len(ranked)
+    for row in matches:
+        validity = record_state(databases[row['kb']], 'rule', row['id'], row['revision'])
+        if validity:
+            row['record_state'] = validity
     dates = dated_fields([dict(row['record'], id=row['id']) for row in matches])
     for state in states:
         state['has_more'] = more and any(alias == state['kb'] for _, alias, _ in ranked[offset + size:])
@@ -705,21 +709,81 @@ DIGEST_FIELDS = {
 }
 
 
+def stored_rows(db, table, key, columns, value, version=None):
+    """The rows of a table with one key value. A table or a column that an earlier database does not have counts as empty."""
+    known = file_value(db, 'columns of ' + table, lambda source: frozenset(
+        row[1] for row in source.execute(f'PRAGMA table_info({table})')))
+    if key not in known:
+        return []
+    fields = ','.join(name if name in known else 'NULL' for name in columns.split())
+    sql, params = f'SELECT {fields} FROM {table} WHERE {key}=?', [value]
+    if version is not None:
+        sql, params = sql + ' AND ' + version[0] + '=?', [*params, version[1]]
+    return [dict(zip(columns.split(), row)) for row in db.execute(sql, params)]
+
+
+# The columns that lead from a record to its statement, its passage, its section or its edition.
+STATE_LINKS = {
+    'statement': ('source_statement', 'statement_id', 'statement_id section_id'),
+    'passage': ('src_source_passage', 'passage_id', 'statement_id section_id'),
+    'resource': ('resource_revision', 'resource_id', 'statement_id'),
+    'fact': ('kb_fact', 'fact_id', 'passage_id'),
+    'rule': ('kb_inference_rule', 'rule_id', 'passage_id'),
+    'media': ('media_reference', 'media_reference_id', 'source_statement_id passage_id'),
+    'discovery': ('discovery_record', 'discovery_id', 'edition_id'),
+}
+
+
+def record_state(db, kind, ident, revision=None):
+    """What other rows of the file state on the validity of one record. An empty object: they state nothing.
+
+    superseded_by: the statements that supersede its statement. replaced_by_editions: the later editions of its source.
+    edition_applicable_from and edition_applicable_until: the dates of its edition. record_digest covers none of these."""
+    def first(table, key, columns, value, version=None):
+        return next(iter(stored_rows(db, table, key, columns, value, version)), {}) if value else {}
+
+    superseded, editions = file_value(db, 'record states', _record_states)
+    if kind not in STATE_LINKS or not superseded and not editions:
+        return {}
+    version = {'resource': ('revision', revision), 'rule': ('version', revision)}.get(kind)
+    row = first(*STATE_LINKS[kind], ident, version)
+    if not row and kind == 'passage':
+        row = first('source_passage', *STATE_LINKS[kind][1:], ident)
+    if row.get('passage_id'):
+        row = {**row, **(first(*STATE_LINKS['passage'], row['passage_id'])
+                         or first('source_passage', *STATE_LINKS['passage'][1:], row['passage_id']))}
+    statement = row.get('statement_id') or row.get('source_statement_id')
+    section = row.get('section_id') or first('source_statement', 'statement_id', 'section_id', statement).get('section_id')
+    edition = row.get('edition_id') or first('document_section', 'section_id', 'edition_id', section).get('edition_id')
+    later = superseded.get(statement)
+    return {**({'superseded_by': later} if later else {}), **editions.get(edition, {})}
+
+
+def _record_states(db):
+    """The statements that supersede each statement, and the later editions and the dates of each edition."""
+    superseded, editions = {}, {}
+    for row in stored_rows(db, 'statement_relationship', 'predicate', 'subject_id object_id', 'supersedes'):
+        superseded.setdefault(row['object_id'], set()).add(row['subject_id'])
+    def holds(table, *names):
+        return set(names) <= {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+
+    if holds('edition_successor', 'previous_edition_id', 'next_edition_id'):
+        for edition, later in db.execute('SELECT previous_edition_id,next_edition_id FROM edition_successor ORDER BY 1,2'):
+            editions.setdefault(edition, {}).setdefault('replaced_by_editions', []).append(later)
+    if holds('edition_timing', 'edition_id', 'applicable_from', 'applicable_until'):
+        for edition, *dates in db.execute('SELECT edition_id,applicable_from,applicable_until FROM edition_timing'):
+            for name, value in zip(('edition_applicable_from', 'edition_applicable_until'), dates):
+                if value:
+                    editions.setdefault(edition, {})[name] = value
+    return {key: sorted(later) for key, later in superseded.items() if key}, {key: row for key, row in editions.items() if key}
+
+
 def record_digest(db, kind, ident, revision=None):
     """The SHA-256 of the stored content of one record, or None for an absent record.
 
     A copy of the file, a change of another record and another query leave it equal."""
     def rows(table, key, columns, value, version=None):
-        known = file_value(db, 'columns of ' + table, lambda source: frozenset(
-            row[1] for row in source.execute(f'PRAGMA table_info({table})')))
-        if key not in known:
-            return []
-        # A column that an earlier database does not have counts as empty.
-        fields = ','.join(name if name in known else 'NULL' for name in columns.split())
-        sql, params = f'SELECT {fields} FROM {table} WHERE {key}=?', [value]
-        if version is not None:
-            sql, params = sql + ' AND ' + version[0] + '=?', [*params, version[1]]
-        return [dict(zip(columns.split(), row)) for row in db.execute(sql, params)]
+        return stored_rows(db, table, key, columns, value, version)
 
     if kind == 'resource':
         found = rows('resource_revision', 'resource_id', 'content_sha256', ident, ('revision', revision))
@@ -1781,6 +1845,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 if kind=='discovery' and record.get('added_forms'):
                     item['match_explanation']['added_forms']=record['added_forms']
                 item['record_sha256']=record_digest(databases[alias],kind,ident,revision)
+                validity=record_state(databases[alias],kind,ident,revision)
+                if validity:
+                    item['record_state']=validity
                 matches.append(item);known[key]=record
             except ERRORS as exc:
                 hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,reason=str(exc)))

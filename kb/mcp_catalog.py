@@ -183,7 +183,8 @@ ARGUMENTS.update({
     'aliases': 'Exact aliases for compact inventory. Omit to inventory the configured selection. '
                'Example: ["engineering"].',
     'source_revision': 'Token of the file state of the source (device, inode, size and times), returned with a compact '
-                       'reference. It is no digest of the content; record_sha256 of a reply is the digest of the record. '
+                       'reference. It is no digest of the content; record_sha256 of a reply is the digest of the record, and '
+                       'record_state names a superseding statement, a later edition or an applicability date. '
                        'Example: "c606f9db31175aedbe82e3e6e443a11c69f937e5d15e5a840129de545a2a9596".',
     'record_id': 'Discovery record ID from a search_kbs discovery match, exact match. '
                  'Example: "disc:000077ee7021dc3bb3a6a8f31f9a044e385f9999fecc0fb292d8441c757e58e9".',
@@ -1112,7 +1113,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             raise ValueError('unsupported inventory detail')
         pin = args.get('source_revision')
         if pin is not None:
-            from catalog_search import catalog_revision, record_digest
+            from catalog_search import catalog_revision, record_digest, record_state
             alias = args['kb']
             if (not re.fullmatch(r'[0-9a-f]{64}', pin) or alias not in databases
                     or catalog_revision(databases[alias], catalog[alias])[0] != pin):
@@ -1124,6 +1125,9 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             record = exact_record(name, args, result.get('result'))
             if record:
                 reply['record_sha256'] = record_digest(databases[alias], *record)
+                state = record_state(databases[alias], *record)
+                if state:
+                    reply['record_state'] = state
             return reply
         return execute(databases, name, args)
 
