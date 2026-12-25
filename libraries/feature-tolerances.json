@@ -1,0 +1,33 @@
+{
+  "format_version": 1,
+  "id": "feature-tolerances",
+  "version": "1",
+  "title": "Records of the tolerances of features and interfaces",
+  "subjects": [
+    "mechanical engineering"
+  ],
+  "members": [
+    {
+      "id": "feature-tolerances",
+      "kind": "skill",
+      "path": "skills/feature-tolerances/SKILL.md",
+      "phase": "use"
+    },
+    {
+      "id": "assess",
+      "kind": "check",
+      "path": "skills/feature-tolerances/scripts/assess.py",
+      "phase": "use"
+    }
+  ],
+  "files": {
+    "LICENSE": "0fdb775e00e6fdde23984b4f1184cd13c34135caac1e714ad489141c239704bc",
+    "skills/feature-tolerances/SKILL.md": "364c12afe4b23661f0639cd865d935bad252143c388870f34cbc35dc09b277f7",
+    "skills/feature-tolerances/scripts/assess.py": "2270ab377791280ba50d0e737a94f7ad241affac81bf93b2b03a568fd11d292c"
+  },
+  "requires": [],
+  "rights": {
+    "license": "MIT",
+    "path": "LICENSE"
+  }
+}

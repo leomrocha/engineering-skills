@@ -1,0 +1,30 @@
+{
+  "format_version": 1,
+  "id": "software-engineering-knowledge",
+  "version": "1",
+  "title": "Sample of the software engineering knowledge base",
+  "subjects": [
+    "software engineering"
+  ],
+  "members": [
+    {
+      "id": "knowledge",
+      "kind": "knowledge",
+      "path": "kb/software-engineering/mini-ontology.sqlite3",
+      "phase": "use"
+    },
+    {
+      "id": "rules",
+      "kind": "rule",
+      "path": "kb/software-engineering/mini-ontology.sqlite3",
+      "phase": "use"
+    }
+  ],
+  "files": {
+    "kb/software-engineering/mini-ontology.sqlite3": "bd3d668319e5dc247df298956ddff6da63b307fe1a92632a16f07bc054262386"
+  },
+  "requires": [],
+  "rights": {
+    "statement": "The table src_edition_evidence of the database states the rights of each edition."
+  }
+}

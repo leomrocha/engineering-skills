@@ -1,0 +1,67 @@
+{
+  "operation": "convert-unit",
+  "cases": [
+    {
+      "input": {
+        "value": 1,
+        "unit": "bar",
+        "target": "kPa"
+      },
+      "expected": {
+        "value": 100,
+        "unit": "kPa"
+      }
+    },
+    {
+      "input": {
+        "value": 2,
+        "unit": "h",
+        "target": "s"
+      },
+      "expected": {
+        "value": 7200,
+        "unit": "s"
+      }
+    },
+    {
+      "input": {
+        "value": 1,
+        "unit": "KiB",
+        "target": "B"
+      },
+      "expected": {
+        "value": 1024,
+        "unit": "B"
+      }
+    },
+    {
+      "input": {
+        "value": 250,
+        "unit": "mA",
+        "target": "A"
+      },
+      "expected": {
+        "value": 0.25,
+        "unit": "A"
+      }
+    }
+  ],
+  "refused": [
+    {
+      "input": {
+        "value": 1,
+        "unit": "N.m",
+        "target": "J"
+      },
+      "reason": "a torque is no energy"
+    },
+    {
+      "input": {
+        "value": 1,
+        "unit": "MW",
+        "target": "mA"
+      },
+      "reason": "a power is no current"
+    }
+  ]
+}

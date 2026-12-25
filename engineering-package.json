@@ -6,8 +6,25 @@
     "path": "contracts/route-sections.json",
     "sha256": "e06e13237f47059247ded15d0b3376cdc2e4f82c442dc2b499bb0b716627570b"
   },
+  "libraries": [
+    "libraries/controlled-language-grammars.json",
+    "libraries/feature-tolerances.json",
+    "libraries/software-engineering-knowledge.json",
+    "libraries/unit-conversion.json"
+  ],
   "files": [
     ".env.example",
+    "docs/libraries.md",
+    "harness/library.py",
+    "tests/test_library.py",
+    "benchmarks/library_manifest.py",
+    "libraries/controlled-language-grammars.json",
+    "libraries/feature-tolerances.json",
+    "libraries/software-engineering-knowledge.json",
+    "libraries/unit-conversion.json",
+    "libraries/unit-conversion/cases.json",
+    "libraries/unit-conversion/contract.json",
+    "libraries/unit-conversion/convert.py",
     "LICENSE",
     "MANUAL-VALIDATION.md",
     "README.md",

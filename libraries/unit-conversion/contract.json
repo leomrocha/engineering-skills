@@ -1,0 +1,109 @@
+{
+  "operation": "convert-unit",
+  "role": "mechanical-engineer",
+  "entry": "libraries/unit-conversion/convert.py",
+  "dependencies": [
+    "kb/units.py"
+  ],
+  "term": "unit conversion",
+  "source": "kb/units.py, SOURCES",
+  "owner": "engineering-skills",
+  "conditions": {},
+  "checks": [
+    "value",
+    "unit",
+    "exact"
+  ],
+  "cases": [
+    {
+      "input": {
+        "value": 1,
+        "unit": "inch",
+        "target": "mm"
+      },
+      "expected": {
+        "value": 25.4,
+        "unit": "mm",
+        "exact": "127/5"
+      }
+    },
+    {
+      "input": {
+        "value": 20,
+        "unit": "degC",
+        "target": "K"
+      },
+      "expected": {
+        "value": 293.15,
+        "unit": "K"
+      }
+    },
+    {
+      "input": {
+        "value": 10,
+        "unit": "K",
+        "target": "degF",
+        "difference": true
+      },
+      "expected": {
+        "value": 18,
+        "unit": "degF"
+      }
+    }
+  ],
+  "definition": {
+    "goal": "Convert a value to another unit of the same quantity",
+    "effects": [],
+    "prerequisites": [],
+    "method": "exact fractions of the definitions of the units",
+    "inputs": [
+      {
+        "name": "value",
+        "type": "number"
+      },
+      {
+        "name": "unit",
+        "type": "text"
+      },
+      {
+        "name": "target",
+        "type": "text"
+      },
+      {
+        "name": "difference",
+        "type": "boolean",
+        "required": false
+      }
+    ],
+    "outputs": [
+      {
+        "name": "value",
+        "type": "number"
+      },
+      {
+        "name": "unit",
+        "type": "text"
+      },
+      {
+        "name": "exact",
+        "type": "text"
+      }
+    ],
+    "counterexamples": [
+      {
+        "input": {
+          "value": 1,
+          "unit": "mm",
+          "target": "s"
+        },
+        "reason": "a length is no time"
+      }
+    ],
+    "interface": {
+      "revision": 1,
+      "supports": [
+        1
+      ]
+    }
+  }
+}

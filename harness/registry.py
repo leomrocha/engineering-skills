@@ -84,14 +84,15 @@ def host():
 
 
 def relative(name, purpose="dependency", suffixes=(".json", ".py")):
-    """Return a path inside the project. A refusal names the purpose, the value and the rule."""
+    """Return a path inside the project. A refusal names the purpose, the value and the rule. None accepts each suffix."""
     path = Path(text(name, strict=True))
     for broken, rule in (
             (path.is_absolute(), "the path is absolute, and the launcher reads paths relative to the project"),
             (".." in path.parts, "the path leaves the project with .."),
             (any(part.startswith(".") and part != ".." for part in path.parts), "a part of the path is hidden"),
             (path.as_posix() != name, f"the direct form of the path is {path.as_posix()}"),
-            (path.suffix not in suffixes, f"the launcher accepts {' and '.join(suffixes)} files only")):
+            (suffixes is not None and path.suffix not in suffixes,
+             f"the launcher accepts {' and '.join(suffixes or ())} files only")):
         require(not broken, f"{purpose} {name}: {rule}")
     return path
 
