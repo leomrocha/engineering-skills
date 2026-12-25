@@ -124,7 +124,7 @@ The hook reads the kind of work and the permissions from the English and French 
 
 The hook shows only the stated permissions. When the texts do not fit in the reply of 4,096 bytes, the hook first removes the texts of the general obligations, then the copied words of the request, then the texts of the conditions. It keeps the kinds, the states and the IDs. An owner rule, a conflict, an exclusion of an earlier task and one reference of each named object come before the texts. `more` then gives the `eng_sk recall` command for the texts. A route always gives each ID in `obligation_ids`. In a reply without a route, the IDs give way only to an owner rule, a conflict or the recall command; `obligation_total` then gives their number.
 
-The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
+Each item of a list is a part of the request. The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
 
 ### Follow compact prompt routes
 
@@ -333,17 +333,25 @@ printf '%s' '{"request": "Review the wiring of panel E4. Do not edit any file.",
 ```
 
 1. **Send `assignment` to the receiver.** It holds the task, the request, the [instructions for the kind of work](#read-the-instructions-for-the-kind-of-work), the exclusions, the project rules, the paths of the instruction files, the decisions, the failures, the earlier work, the inputs, the outputs and the fields of the return in `returns`. It holds no digest of an instruction file or an input: the receiver computes them from the bytes that it reads.
-2. **Keep `receipt`.** It holds the expected digests. Do not send it to the receiver.
-3. **Read `status`.** `CONFLICT` (exit code 1) states that the task asks for more than the request permits, for example an edit in a review. `conflicts` names each permission. Change the task, or ask the owner. `gaps` names each absent input and each fact that the request does not state.
+2. **Keep `receipt`.** It holds the expected digests, also of each present file of a folder in `outputs`, and the identity of each owner rule. The command reads each file of such a folder: name the smallest folder. `.git` and links stay out. Do not send it to the receiver.
+3. **Read `status`, then `gaps`.** `CONFLICT` (exit code 1) states that the words of the task or an output contradict the request. `conflicts` names each permission and the text that refuses it. Change the task, or ask the owner. `READY` states that the command found no contradiction. It does not prove that the task stays inside the request.
+   - `CONFLICT` on `edit`: the task changes an object, and the request asks for no change or refuses it.
+   - `CONFLICT` on `edit`, and `outputs` leaves the output out: the output is a refused file, a file of a refused folder, a file whose name holds each word of a refused object, or a new file after `Do not write any file` or `Do not create any file`.
+   - `CONFLICT` on `cancellation`: the task continues work that a stop order of the request names.
+   - A gap for an output folder with files, when the request does not permit a change of them. The receiver can write new files only.
+   - A gap `work.kinds` with the part of the task that starts with a verb of no known kind, such as `polish the terminal block`.
+   - A gap for an absent input, for an existing output that the words of the request do not name, and for a task without an output.
+
+   `request` and `task` can have several lines. Another control character stops the command, and the error names the field.
 4. **Check the return.** Send `{"receipt": ..., "result": ...}` to `eng_sk delegate --check`.
 
 The return holds `assignment_digest`, `read` (path and SHA-256), `obligations` (`id`, `state`, `evidence`, `reason`), `written` and `retained`. The check gives one of three results:
 
-- `PASS` (exit code 0): the receiver read each file, each obligation has evidence that agrees with a project file, and each effect is permitted.
-- `UNKNOWN` (exit code 1): a needed fact is absent. `missing` names an obligation without a row or evidence, a file that the receiver did not read, or an instruction file that changed after the assignment.
-- `FAIL` (exit code 1): a fact contradicts the assignment, for example a digest that differs, a changed input, a file out of `outputs`, or a kept fact without a request to remember. `contradictions` names each one.
+- `PASS` (exit code 0): the receiver read each file, each output exists, each obligation has evidence that agrees with a project file, and the check found no named or pinned effect that the words of the request refuse. An unchanged instruction or input is no evidence.
+- `UNKNOWN` (exit code 1): a needed fact is absent. `missing` names an obligation without a row or evidence, a file that the receiver did not read, an absent output, a changed or new file in `outputs` that `written` does not name, a kept text without an object of the request, or an instruction file or owner rule that changed after the assignment.
+- `FAIL` (exit code 1): a fact contradicts the assignment, for example a digest that differs, a changed input, a change of a present file without permission, a file out of `outputs`, or a kept fact without a request to remember. `contradictions` names each one.
 
-A malformed object gives exit code 2. The check does not prove that the work is correct. It finds no write and no kept fact that the receiver does not name, except a change of a file that the receipt pins.
+A malformed object gives exit code 2. The check does not prove that the work is correct. It finds no write and no kept fact that the receiver does not name, except a change of a file that the receipt pins and a new file in `outputs`. The words decide, in English and French: a synonym of a refused object stays unknown to both commands.
 
 Run the demonstration from a source checkout. It uses invented records in a disposable project:
 

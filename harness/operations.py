@@ -2318,13 +2318,28 @@ def request_parts(prompt):
                     " ,;:.()-\u2013\u2014"))
 
 
+# "- fix valve V3", "2) fix valve V3", "- [ ] fix valve V3": the mark of a list item is no word of the request.
+ITEM_MARK = re.compile(r"\s*(?:(?:[-*+\u2022\u2023\u25aa\u2013\u2014]|\d{1,3}[.)]|[a-z]\)|\[[ xX]?\])\s+)+")
+EMPHASIS = re.compile(r"(?<![\w*/])(\*{1,3})(?=\w)[^*\n]*(?<=[\w.,:;!?)])(\*{1,3})(?![\w*])")
+# "Cancel my last request" stops the earlier request. The words after it are a request of their own.
+CANCELLED_REQUEST = re.compile(
+    r"(?:please\s+)?(?:cancel|withdraw|drop|annule[rz]?)\s+(?:my|the|that|this|your|ma|mon|la|le|cette)\s+(?:(?:last|previous|earlier|derni[èe]re?)\s+)?"
+    r"(?:requests?|instructions?|questions?|messages?|prompts?|demandes?)(?:\s+pr[ée]c[ée]dente?)?(?=\s*(?:$|[,.;!]|(?:and|then|et|puis)\s))", re.I)
+
+
 def request_work(prompt, parts=None):
     """Return the kinds of work and the permissions that a request states. It selects no route and grants no permission."""
     from .requests import work
 
     def pair(value):
         value = re.sub(r"\s{2,}", " ", value)  # a pattern reads a long run of spaces again from each space
-        return INACTIVE_TEXT.sub(lambda found: "\ufff0" * len(found[0]), value), value
+        value = value[found.end():] if (found := ITEM_MARK.match(value)) else value
+        masked = INACTIVE_TEXT.sub(lambda found: "\ufff0" * len(found[0]), value)
+        marks = [found.span(group) for found in EMPHASIS.finditer(masked) for group in (1, 2)]
+        if marks:
+            kept = list(zip([0, *(end for _, end in marks)], [*(start for start, _ in marks), len(value)]))
+            masked, value = ("".join(source[start:end] for start, end in kept) for source in (masked, value))
+        return masked, value
 
     goals, limits = request_parts(prompt) if parts is None else parts
     stops, clauses = [], []
@@ -2334,6 +2349,12 @@ def request_work(prompt, parts=None):
             if STOP_ALONE.fullmatch(masked.strip()):
                 stops.append((masked, part))
                 continue
+            if cancelled := CANCELLED_REQUEST.match(masked):
+                stops.append((masked[:cancelled.end()], part[:cancelled.end()]))
+                rest = re.compile(r"[\s,.;!]*(?:(?:and|then|et|puis)\s+)*", re.I).match(masked, cancelled.end()).end()
+                masked, part = masked[rest:], part[rest:]
+                if not masked:
+                    continue
             if stop_request(masked):
                 following = STOP_THEN.search(masked)
                 end = following.start() if following else len(part)
