@@ -35,7 +35,8 @@ class RoundCheckTest(unittest.TestCase):
         self.rdir = self.root / 'tmp' / 'rounds'
         self.write_round_file(ROUND_FILE)
         self.builds, self.benchmarks, self.build_status, self.failures = [], [], 'complete', 0
-        self.outcomes = None
+        self.outcomes, self.scorers = None, []
+        self.out = self.root / 'tmp' / 'loop'
         for name, stub in (('run_probe_build', self.stub_build), ('run_probe_benchmark', self.stub_benchmark),
                            ('test_measures', self.stub_tests)):
             patcher = mock.patch.object(improve, name, stub)
@@ -59,7 +60,8 @@ class RoundCheckTest(unittest.TestCase):
         self.builds.append((entry['side'], quality))
         return 0
 
-    def stub_benchmark(self, root, profile, out, db):
+    def stub_benchmark(self, root, profile, out, db, scorer=None):
+        self.scorers.append(str(scorer))
         value = float(Path(db).read_text(encoding='utf-8'))
         run_dir = Path(out) / 'probe-a' / 'r1'
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -87,16 +89,36 @@ class RoundCheckTest(unittest.TestCase):
         code, out, err = test_improve.call(self.repo, argv, None)
         return code, (json.loads(out.splitlines()[-1]) if out.strip() else None), err
 
-    def commit(self, name, text, message):
+    def record_change(self, commit, name, message):
+        """The records of step builder-change for the commit: changes/K.result.json, changes/K.json, briefs/K.json."""
+        folder = self.out / 'iteration-1' / 'builder-change'
+        number = len(list(folder.glob('changes/*.result.json'))) + 1
+        finding = dict(check='tests.failure', item=f'test_{number}.T.test_a', cause='builder')
+        for path, value in ((f'changes/{number}.result.json', dict(number=number, status='applied', commit=commit,
+                                                                   finding=finding)),
+                            (f'changes/{number}.json', dict(finding=[['tests.failure', f'test_{number}']],
+                                                            tests=[f'test_{number}'], evidence=['e'], cause='the cause',
+                                                            reason=message)),
+                            (f'briefs/{number}.json', dict(kb='kb/demo', iteration=1, target_name='alpha',
+                                                           finding=finding))):
+            improve.write_json(folder / path, value)
+
+    def commit(self, name, text, message, own=True):
+        """Commit the file name. own: a record of step builder-change names the commit."""
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8')
         self.git('add', '--', name)
         self.git('commit', '-q', '-m', message, '--', name)
-        return self.git('rev-parse', 'HEAD')
+        commit = self.git('rev-parse', 'HEAD')
+        if own:
+            self.record_change(commit, name, message)
+        return commit
 
     def close_positions(self):
         self.assertEqual(self.round('--skip', 'no iteration in this test')['next'], 'round-check')
+        path = sorted(self.rdir.glob('round-*/progress.jsonl'))[-1]
+        improve.write_jsonl(path, [dict(line, out=str(self.out)) for line in improve.read_jsonl(path)])
 
     def record(self, number=1):
         return json.loads((self.rdir / f'round-{number}' / 'round.json').read_text(encoding='utf-8'))
@@ -255,15 +277,130 @@ class RoundCheckTest(unittest.TestCase):
         self.write_round_file(dict(ROUND_FILE, probes=[PROBE, dict(PROBE, name='probe-b')]))
         real = self.stub_benchmark
 
-        def stub(root, profile, out, db):
+        def stub(root, profile, out, db, scorer=None):
             if 'probe-b' in str(out):
                 return dict(command=[], returncode=2, output='out.txt')
-            return real(root, profile, out, db)
+            return real(root, profile, out, db, scorer)
         with mock.patch.object(improve, 'run_probe_benchmark', stub):
             value, head, review = self.check_with(dict(a='passed'), dict(a='passed'))
         self.assertEqual((value['status'], self.git('rev-parse', 'HEAD')), ('unavailable', head))
         self.assertIn('probe set probe-b: before: kb/benchmark.py run exit code 2', review)
         self.assertIn('probe-a passed, probe-b unavailable', review)
+
+    def test_commit_without_a_record_stays_and_the_report_names_it(self):
+        self.round()
+        early = self.commit('lib/early.txt', 'early\n', 'feat(lib): early', own=False)
+        self.commit('lib/quality.txt', '2\n', 'feat(lib): lower the quality')
+        late = self.commit('lib/late.txt', 'late\n', 'feat(lib): late', own=False)
+        self.close_positions()
+        value = self.check()[1]
+        self.assertEqual([check['status'] for check in value['checks']], ['failed', 'passed'])
+        self.assertEqual([change['commit'] for change in value['foreign_changes']], [early, late])
+        self.assertTrue((self.root / 'lib/early.txt').is_file() and (self.root / 'lib/late.txt').is_file())
+        self.assertEqual((self.root / 'lib/quality.txt').read_text(encoding='utf-8'), '1\n')
+        review = (self.rdir / 'round-1' / 'to-review.md').read_text(encoding='utf-8')
+        self.assertIn('generic commits without a record of the loop', review)
+        self.assertIn('feat(lib): late (lib/late.txt)', review)
+        self.assertIn(late, (self.rdir / 'round-1' / 'report.md').read_text(encoding='utf-8'))
+
+    def test_failed_check_with_commits_of_others_only_runs_one_check_and_reverts_nothing(self):
+        self.round()
+        head = self.commit('lib/quality.txt', '2\n', 'feat(lib): lower the quality', own=False)
+        self.close_positions()
+        value = self.check()[1]
+        self.assertEqual((value['status'], len(value['checks']), value['reverted'], self.git('rev-parse', 'HEAD')),
+                         ('failed', 1, [], head))
+        self.assertIn('A commit without a record of the loop can be the cause',
+                      (self.rdir / 'round-1' / 'to-review.md').read_text(encoding='utf-8'))
+
+    def test_applied_proposals_of_each_round_are_changes_of_the_loop(self):
+        self.write_round_file(dict(ROUND_FILE, rounds=3))
+        for number, folder in enumerate((self.rdir / 'round-1' / 'proposals', self.out / 'iteration-1' / 'proposals')):
+            with self.subTest(folder=folder.name, number=number):
+                self.round()
+                if number == 0:
+                    self.close_positions()
+                    self.check()
+                    self.round()
+                commit = self.commit('lib/quality.txt', f'{number + 2}\n', 'feat(lib): lower the quality', own=False)
+                improve.write_json(folder / 'P-1.json', dict(finding_keys=[dict(check='c')], tests=['t'], iteration=1))
+                improve.write_json(folder / 'P-1.apply.json', dict(status='applied', commit=commit, findings=['f'],
+                                                                   proposal=str(folder / 'P-1.json')))
+                self.close_positions()
+                value = self.check()[1]
+                self.assertEqual([record['commit'] for record in value['reverted']], [commit])
+                proposal = json.loads(Path(value['proposals'][-1]).read_text(encoding='utf-8'))
+                self.assertEqual((proposal['finding_keys'], proposal['tests'], proposal['findings_files']),
+                                 ([dict(check='c')], ['t'], ['f']))
+
+    def test_check_of_an_earlier_version_reads_the_records_again(self):
+        self.round()
+        foreign = self.commit('lib/late.txt', 'late\n', 'feat(lib): late', own=False)
+        own = self.commit('lib/quality.txt', '2\n', 'feat(lib): lower the quality')
+        self.close_positions()
+        self.build_status = 'waiting'
+        self.assertEqual(self.check()[0], improve.ROUND_CHECK_WAIT)
+        path = self.rdir / 'round-1' / 'generalization' / 'generalization.json'
+        state = json.loads(path.read_text(encoding='utf-8'))
+        blank = dict(reverted=False, revert_commit=None, proposal=None, revert_error=None)
+        state['generic_changes'] = [dict(blank, **{key: change[key] for key in ('commit', 'subject', 'files',
+                                                                              'generic_files')})
+                                    for change in state.pop('foreign_changes') + state['generic_changes']]
+        path.write_text(json.dumps(state), encoding='utf-8')
+        self.check()
+        state = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual(([change['commit'] for change in state['generic_changes']],
+                          [change['commit'] for change in state['foreign_changes']]), ([own], [foreign]))
+
+    def test_proposal_of_a_revert_holds_the_evidence_and_applies_again(self):
+        self.round()
+        (self.root / 'tests').mkdir(exist_ok=True)
+        self.commit('tests/test_1.py', 'import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n'
+                    '        pass\n', 'test(tests): one', own=False)
+        self.commit('lib/quality.txt', '2\n', 'feat(lib): lower the quality')
+        lines = [dict(check='tests.failure', item='test_1.T.test_a', kb='kb/demo', cause='builder', status='open',
+                      targets=['alpha', 'beta'])]
+        improve.write_jsonl(self.out / 'findings.jsonl', lines)
+        self.close_positions()
+        self.check()
+        path = self.rdir / 'round-1' / 'proposals' / 'P-1.json'
+        proposal = json.loads(path.read_text(encoding='utf-8'))
+        self.assertEqual((proposal['finding_keys'], proposal['tests'], proposal['iteration'], proposal['cause'],
+                          proposal['target_name']),
+                         ([dict(kb='kb/demo', check='tests.failure', item='test_1.T.test_a', cause='builder')], ['test_1'], 1,
+                          'the cause', 'alpha'))
+        def apply():
+            return test_improve.call(self.repo, ['apply', '--proposal', str(path)], None)
+        (self.out / 'findings.jsonl').rename(self.out / 'moved.jsonl')
+        code, _, err = apply()
+        self.assertEqual(code, 1)
+        self.assertIn(f'the proposal names the findings file {self.out / "findings.jsonl"}, which is absent', err)
+        (self.out / 'moved.jsonl').rename(self.out / 'findings.jsonl')
+        code, _, err = apply()
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.root / 'lib/quality.txt').read_text(encoding='utf-8'), '2\n')
+
+    def test_both_sides_use_the_measure_code_of_the_round_start(self):
+        (self.root / 'kb' / 'other.py').write_text('', encoding='utf-8')
+        self.commit('kb/benchmark.py', 'import other, runpy, sys\nsys.argv[0] = ' + repr(str(improve.BENCHMARK)) +
+                    "\nsys.path.insert(0, " + repr(str(improve.BENCHMARK.parent)) + ")\n"
+                    "runpy.run_path(sys.argv[0], run_name='__main__')\n", 'feat(kb): measure code', own=False)
+        self.commit('kb/other.py', '', 'feat(kb): module', own=False)
+        self.round()
+        self.commit('lib/helper.txt', 'helper\n', 'feat(lib): helper')
+        with (self.root / 'kb' / 'other.py').open('a', encoding='utf-8') as file:
+            file.write('VALUE = 1\n')
+        self.commit('kb/other.py', 'VALUE = 1\n', 'feat(kb): change of the measure code')
+        self.close_positions()
+        value = self.check()[1]
+        expected = str(self.rdir / 'round-1' / 'generalization' / 'scorer' / 'kb' / 'benchmark.py')
+        self.assertEqual(self.scorers, [expected, expected])
+        self.assertEqual((value['status'], value['checks'][0]['scorer_changed'], value['checks'][0]['scorer_files']),
+                         ('passed', True, ['kb/other.py']))
+        self.assertIn(self.git('rev-parse', 'HEAD~2'), value['scorer'])
+        self.assertFalse(Path(expected).exists())
+        self.assertIn('does not measure the changed measure code',
+                      (self.rdir / 'round-1' / 'to-review.md').read_text(encoding='utf-8'))
 
     def test_failed_check_1_and_passed_check_2_revert_only_the_newest_generic_commit(self):
         self.round()

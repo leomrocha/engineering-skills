@@ -87,7 +87,7 @@ stops with the exit code ROUND_CHECK_WAIT (3) and names the waiting builds. The 
 agents, runs each build again and calls the command again. With end-wait.json, a probe set without 2
 complete builds gets the status unavailable. Measures: for each probe set and side, the command writes the profile file
 G/check-K/SIDE/NAME/profile.json (name, targets, domain, db, agents false, and the key maps when the map index of the
-build folder exists) and runs kb/benchmark.py run of the repository root with --no-agents and --out
+build folder exists) and runs kb/benchmark.py run of the commit of the round start (round_scorer) with --no-agents and --out
 G/check-K/SIDE/NAME/benchmark (run_probe_benchmark), then kb/benchmark.py compare --tolerance (compare_runs). Test
 comparison (round_test_counts, benchmark.compare_tests): before, the test record of the round start
 (RDIR/round-N/start-tests.json); after, the full suite on the working tree. A count of failures or errors that moves up
@@ -105,7 +105,8 @@ after which no generic change stands also starts check K+1. The key reverts_done
 revert step. A new call after a stop of the process runs the open revert step of the last failed check first, ends the
 command after a check with the status passed or unavailable, and prepares no check above ROUND_CHECKS. A revert that
 fails goes into to-review.md, and the command goes on with the next change. End (finish_round_check): the command removes the folders trees, writes G/generalization.json (status, checks
-with their sides, fingerprints, probe results and test counts, the generic changes, the reverted changes, the
+with their sides, fingerprints, probe results and test counts, the generic changes of the loop (own_commits), the
+commits without a record of the loop (foreign_changes, never reverted), the reverted changes, the
 proposals), sets the keys check and end of the round in rounds.jsonl and round.json and writes the report of the round
 (round_report, section "Generalization check"). A call after the end prints the stored result. An iteration of a round
 takes no key generalization; the key generalization of a run outside a round stays.
@@ -297,8 +298,8 @@ commit --only) under the commit lock of the process (COMMIT_LOCK), with the mess
 (SCOPE: the first part of the path of the first file; CHANGE: the first line of the reason). The command writes the
 result of each change into changes/K.result.json and the summary into
 DIR/iteration-N/builder-change/builder-change.json. A resume takes the stored result of a change; a result with the
-status applying (an interruption during the apply) gives the status applied when the last commit holds the message of
-the change.
+status applying (an interruption during the apply) gives the status applied when a commit since the tag holds the change
+(commit_of_patch: the message, the files and the tree of the patch).
 
 Scope of a change (scope_check): kb_folders gives the folders of the files kb.json that Git tracks or does not ignore
 (git ls-files -co --exclude-standard). path_scope gives the folder name NAME of a knowledge base for a file in its
@@ -339,8 +340,9 @@ HEAD into OUT/trees/before and OUT/trees/after (copy_tracked), runs python -B kb
 of a side, the command moves an earlier folder OUT/SIDE aside to OUT/moved-aside/SIDE-STAMP: the run then builds
 OUT/SIDE/kb.sqlite3 anew with the code steps of kb/build.py of the copy (kb/benchmark.py, build of the targets); the
 build stops before the first agent step and starts no agent. The command writes the
-test counts (ran, failures, errors) of step measure into OUT/before/tests.json and of step measure-after into
-OUT/after/tests.json, then runs python -B kb/benchmark.py compare OUT/before OUT/after. The check fails when a
+test record of step measure into OUT/before/score/tests.json and of step measure-after into
+OUT/after/score/tests.json. The kb/benchmark.py of the tag scores both databases into OUT/SIDE/score (score_side) and
+compares both folders (keys scorer, scorer_changed, scorer_files). The check fails when a
 measure of M1 to M5 or a test count moves in its bad direction. Else a measure of M1 to M5 with a value in one of
 the run folders only, or no measure of M1 to M5 with a value in both run folders, gives the status unavailable. A
 measure without entry in both run folders (move not measured: no run had its inputs) or without value in both run
@@ -447,6 +449,7 @@ size: M." (prompt_task_values). Step report sets the result of each task without
 agent configuration and an origin other than code.
 """
 import argparse
+import ast
 from collections import Counter
 import contextlib
 import contextvars
@@ -3351,16 +3354,35 @@ def message_parts(files, reason):
     return scope, title
 
 
-def commit_message(iteration, files, reason):
+def commit_message(iteration, files, reason, round_number=None):
     """The commit message TYPE(SCOPE): CHANGE of a change: type fix, the scope and the title of message_parts and the
-    iteration."""
+    iteration, or the round of a proposal of a round check that names no iteration."""
     scope, title = message_parts(files, reason)
-    return f'fix({scope}): iteration {iteration}, {title}'
+    origin = f'round {round_number}' if iteration is None and round_number is not None else f'iteration {iteration}'
+    return f'fix({scope}): {origin}, {title}'
 
 
-def last_subject(root):
-    result = git(root, 'log', '-1', '--format=%s')
-    return result.stdout.strip() if result.returncode == 0 else None
+def commit_of_patch(root, patch, files, subject, tag, excluded=()):
+    """The commit of the range TAG..HEAD (HEAD without tag) that holds the change of the file patch, else None: its
+    subject equals subject, its files equal files, no other record names it (excluded), and the patch on the tree of its
+    parent gives the tree of the commit. A later commit of another writer and an equal subject change no result."""
+    log = git(root, 'log', '--format=%H %s', f'{tag}..HEAD' if tag else 'HEAD')
+    if log.returncode != 0:
+        raise ValueError(f'git log: {log.stderr.strip()}')
+    for line in log.stdout.splitlines():
+        commit, _, text = line.partition(' ')
+        if text != subject or commit in excluded or commit_files(root, commit) != sorted(files):
+            continue
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(os.environ, GIT_INDEX_FILE=str(Path(folder) / 'index'))
+            for args in (['read-tree', f'{commit}^'], ['apply', '--cached', str(Path(patch).resolve())],
+                         ['write-tree']):
+                done = subprocess.run(['git', '-C', str(root), *args], env=env, capture_output=True, text=True)
+                if done.returncode != 0:
+                    break
+        if done.returncode == 0 and done.stdout.strip() == git(root, 'rev-parse', f'{commit}^{{tree}}').stdout.strip():
+            return commit
+    return None
 
 
 def change_errors(change):
@@ -3461,7 +3483,9 @@ def scope_check(root, files, finding_keys, findings_files):
     if scope == 'generic':
         found = ', '.join(targets) or 'no target'
         if not finding_keys:
-            errors.append(f'scope generic: the change names no finding key (targets found: {found}); {GENERIC_RULE}')
+            errors.append(f'scope generic: the change names no finding key (targets found: {found}): the key '
+                          f'finding_keys is empty. An entry of this key holds kb, check, item and cause of a line of a '
+                          f'findings file; {GENERIC_RULE}')
         elif len(targets) < MIN_GENERIC_TARGETS:
             errors.append(f'scope generic: code found the targets {found}; {GENERIC_RULE}')
     else:
@@ -3574,8 +3598,12 @@ def process_change(context, number, finding, target_files):
         return failed('; '.join(errors))
     message = commit_message(iteration, files, change['reason'])
     if earlier and earlier.get('status') == 'applying':
-        if last_subject(root) == message:
-            result.update(earlier, status='applied', commit=git(root, 'rev-parse', 'HEAD').stdout.strip())
+        others = {(stored_value(path) or {}).get('commit') for path in result_file.parent.glob('*.result.json')
+                  if path != result_file}
+        tag = (context['outputs'].get('start') or {}).get('tag')
+        commit = commit_of_patch(root, patch, files, message, tag, others)
+        if commit:
+            result.update(earlier, status='applied', commit=commit)
             write_json(result_file, result)
             return result
         if undo_interrupted_apply(root, patch, files):
@@ -3761,15 +3789,24 @@ def apply_proposal(root, path, findings=()):
         raise Refusal([str(error)]) from error
     if own.is_file() and own not in findings_files:
         findings_files.append(own)
+    absent = []
+    for name in proposal.get('findings_files') or []:
+        name = paths.local(name).resolve()
+        if name.is_file() and name not in findings_files:
+            findings_files.append(name)
+        elif not name.is_file():
+            absent.append(str(name))
     scope = scope_check(root, files, keys, findings_files)
     folder = path.parent / f'{path.stem}.apply'
     result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now(),
                   scope=scope['scope'], kb=scope['kb'], targets=scope['targets'],
-                  findings=[str(name) for name in findings_files], evidence=scope['lines'])
+                  findings=[str(name) for name in findings_files], absent_findings_files=absent,
+                  evidence=scope['lines'])
     check = git(root, 'apply', '--check', str(patch))
     dirty = dirty_error(root, files)
     if scope['errors']:
-        result.update(status='refused', cause='; '.join(scope['errors']))
+        result.update(status='refused', cause='; '.join(scope['errors'] + [
+            f'the proposal names the findings file {name}, which is absent' for name in absent]))
     elif check.returncode != 0:
         result.update(status='refused', cause=f'git apply --check: {check.stderr.strip()}')
     elif dirty:
@@ -3784,7 +3821,8 @@ def apply_proposal(root, path, findings=()):
         else:
             try:
                 result.update(status='applied', commit=apply_to_repo(
-                    root, patch, files, commit_message(proposal['iteration'], files, proposal['reason'])))
+                    root, patch, files, commit_message(proposal['iteration'], files, proposal['reason'],
+                                                             proposal.get('round'))))
             except ValueError as error:
                 result.update(status='refused', cause=str(error))
     write_json(path.parent / f'{path.stem}.apply.json', result)
@@ -3892,6 +3930,53 @@ NOT_MEASURED = 'not measured'
 ABSENT = 'absent'
 
 
+def scorer_files(tree):
+    """The files of the measure code in the folder tree: kb/benchmark.py and each module of kb/ that it imports,
+    directly or through another module."""
+    folder, found, names = Path(tree) / 'kb', [], ['benchmark']
+    while names:
+        path = folder / f'{names.pop()}.py'
+        name = f'kb/{path.name}'
+        if name in found or not path.is_file():
+            continue
+        found.append(name)
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Import):
+                names += [alias.name.split('.')[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names.append(node.module.split('.')[0])
+    return sorted(found)
+
+
+def scorer_change(root, tree, before, after):
+    """The files of the measure code of tree (scorer_files) that differ between the commits before and after."""
+    files = scorer_files(tree)
+    if not files or not before or not after:
+        return []
+    listed = git(root, 'diff', '--name-only', before, after, '--', *files)
+    if listed.returncode != 0:
+        raise ValueError(f'git diff {before} {after}: {listed.stderr.strip()}')
+    return listed.stdout.split()
+
+
+def scorer_text(files):
+    """The review text of a change of the measure code."""
+    return (f'the change touches the measure code {", ".join(files)}. The measure code of the start commit gives the '
+            f'values of both sides; this check does not measure the changed measure code')
+
+
+def score_side(root, folder, side, targets, scorer):
+    """Score the database OUT/SIDE/kb.sqlite3 of the generalization check of one iteration with the measure code
+    scorer into OUT/SIDE/score. Result: the record of run_probe_benchmark."""
+    folder = Path(folder) / side
+    profile = dict(name='check', targets=targets, db=str(folder / 'kb.sqlite3'), agents=False)
+    index = folder / 'build' / 'spans' / 'maps' / '_index.json'
+    if index.is_file():
+        profile['maps'] = dict(index=str(index), source_dir=str(folder / 'build'))
+    write_json(folder / PROBE_PROFILE, profile)
+    return run_probe_benchmark(root, folder / PROBE_PROFILE, folder / 'score', folder / 'kb.sqlite3', scorer)
+
+
 def benchmark_command(tree, targets, folder):
     """The command kb/benchmark.py run of the folder tree on the targets, with --out folder, --db folder/kb.sqlite3 and
     --no-agents: the check reads only the measures M1 to M5 that code computes, and the run starts no agent outside the
@@ -3925,11 +4010,11 @@ def run_benchmark(tree, targets, folder):
     return dict(command=command, returncode=done.returncode, output=str(folder / 'benchmark.txt'))
 
 
-def compare_runs(before, after, tolerance=0):
-    """Run kb/benchmark.py compare --tolerance TOLERANCE before after (BENCHMARK). Result: the JSON result of the
+def compare_runs(before, after, tolerance=0, scorer=None):
+    """Run kb/benchmark.py compare --tolerance TOLERANCE before after (the file scorer, else BENCHMARK). Result: the JSON result of the
     command. ValueError for an exit code other than 0 (check passed), 1 (check failed) and COMPARE_NO_RESULT (check
     without result: passed null) or for an output without JSON."""
-    done = run_child([sys.executable, '-B', str(BENCHMARK), 'compare', '--tolerance', str(tolerance), str(before),
+    done = run_child([sys.executable, '-B', str(scorer or BENCHMARK), 'compare', '--tolerance', str(tolerance), str(before),
                       str(after)], kind='benchmark')
     if done.returncode not in (0, 1, COMPARE_NO_RESULT):
         raise ValueError(f'kb/benchmark.py compare: exit code {done.returncode}: {done.stderr.strip()}')
@@ -4054,11 +4139,13 @@ def revert_applied_changes(context, folder):
 def generalization_check(context, outputs):
     """The generalization check of the key generalization (targets, out) of the iteration file. The command copies the
     tracked files of the tag of step start and of HEAD (copy_tracked) into OUT/trees/before and OUT/trees/after, moves
-    an earlier folder OUT/SIDE aside (move_side_aside), runs kb/benchmark.py run of each copy on the targets with --out
-    OUT/before or OUT/after and --db OUT/SIDE/kb.sqlite3 (run_benchmark: the run builds the database from the targets)
-    and removes the copies. The command writes the test counts of step measure into
-    OUT/before/tests.json and of step measure-after into OUT/after/tests.json, then runs kb/benchmark.py compare
-    OUT/before OUT/after (compare_runs). A failed check turns each applied change of the iteration into a proposal
+    an earlier folder OUT/SIDE aside (move_side_aside), and runs kb/benchmark.py run of each copy on the targets with
+    --out OUT/before or OUT/after and --db OUT/SIDE/kb.sqlite3 (run_benchmark: the run builds the database from the
+    targets). Then one measure code scores both databases into OUT/SIDE/score (score_side): kb/benchmark.py of the tag
+    (key scorer; the running code when the tag holds no such file). The keys scorer_changed and scorer_files name a
+    change of this code between the two commits. The command writes the test record of step measure into
+    OUT/before/score/tests.json and of step measure-after into OUT/after/score/tests.json, runs kb/benchmark.py compare
+    on both score folders (compare_runs) and removes the copies. A failed check turns each applied change of the iteration into a proposal
     (revert_applied_changes). A run or a compare that fails, or a compare without result (passed null: a measure of M1
     to M5 without value in one run folder, or no measure of M1 to M5 with a value in both), gives the status
     unavailable. The key not_measured lists the measures with the move not measured (no entry in both run folders): a
@@ -4076,7 +4163,8 @@ def generalization_check(context, outputs):
             and earlier.get('tag') == tag):
         return revert_failed_check(context, folder, earlier)
     check = dict(iteration=iteration, targets=targets, out=str(folder), tag=tag, head=None, runs={}, test_counts={},
-                 compare=None, status=None, worse=[], unavailable=[], not_measured=[], reverted=[], errors=[],
+                 scorer=None, scorer_changed=None, scorer_files=[], compare=None, status=None, worse=[], unavailable=[],
+                 not_measured=[], reverted=[], errors=[],
                  file=str(folder / GENERALIZATION_FILE))
     head = git(root, 'rev-parse', 'HEAD')
     if head.returncode == 0:
@@ -4103,18 +4191,28 @@ def generalization_check(context, outputs):
                                        f'{run_result["output"]})')
         except Exception as error:
             check['errors'].append(f'{side}: {type(error).__name__}: {error}')
-        finally:
-            if tree.exists():
-                shutil.rmtree(tree)
-    for side, measures_file in (('before', (context['outputs'].get('measure') or {}).get('measures')),
-                                ('after', outputs.get('measures'))):
-        written = write_test_counts(measures_file, folder / side)
-        check['test_counts'][side] = str(written) if written else None
-    if not check['errors']:
-        try:
-            check['compare'] = compare_runs(folder / 'before', folder / 'after')
-        except Exception as error:
-            check['errors'].append(f'compare: {type(error).__name__}: {error}')
+    tree = folder / 'trees' / 'before'
+    scorer = tree / 'kb' / 'benchmark.py'
+    scorer = scorer if scorer.is_file() else None
+    try:
+        if not check['errors']:
+            check['scorer'] = f'kb/benchmark.py of {tag}' if scorer else 'kb/benchmark.py of the running code'
+            check['scorer_files'] = scorer_change(root, tree, tag, check['head'])
+            check['scorer_changed'] = bool(check['scorer_files'])
+            if check['scorer_changed']:
+                append_review(review_file(context), 'Step measure-after: the change touches the measure code',
+                              f'Iteration {iteration}: {scorer_text(check["scorer_files"])}. File: `{check["file"]}`.')
+        for side in ('before', 'after') if not check['errors'] else ():
+            scored = score_side(root, folder, side, targets, scorer)
+            check['runs'][side]['score'] = scored
+            if scored['returncode'] != 0:
+                check['errors'].append(f'{side}: the measure code gave the exit code {scored["returncode"]} (output '
+                                       f'{scored["output"]})')
+        compare_generalization(context, check, folder, outputs, scorer)
+    except Exception as error:
+        check['errors'].append(f'score: {type(error).__name__}: {error}')
+    finally:
+        shutil.rmtree(folder / 'trees', ignore_errors=True)
     if not check['errors']:
         check['worse'] = check['compare'].get('worse', [])
         check['unavailable'] = check['compare'].get('unavailable', [])
@@ -4136,6 +4234,19 @@ def generalization_check(context, outputs):
                       f'The command turns each applied change into a proposal. File: `{check["file"]}`.')
         return revert_failed_check(context, folder, check)
     return check
+
+
+def compare_generalization(context, check, folder, outputs, scorer):
+    """Write the test records of both sides beside their scores and compare the two scores (compare_runs)."""
+    for side, measures_file in (('before', (context['outputs'].get('measure') or {}).get('measures')),
+                                ('after', outputs.get('measures'))):
+        written = write_test_counts(measures_file, folder / side / 'score')
+        check['test_counts'][side] = str(written) if written else None
+    if not check['errors']:
+        try:
+            check['compare'] = compare_runs(folder / 'before' / 'score', folder / 'after' / 'score', scorer=scorer)
+        except Exception as error:
+            check['errors'].append(f'compare: {type(error).__name__}: {error}')
 
 
 def revert_failed_check(context, folder, check):
@@ -4883,7 +4994,8 @@ def round_report(root, rdir, number):
         lines += ['- `status`: no record of the command round-check', '']
     else:
         lines += [f'- `{key}`: {report_value(summary[key])}' for key in ('status', 'file', 'tolerance',
-                                                                          'generic_changes', 'reverted', 'proposals')]
+                                                                          'generic_changes', 'foreign_changes',
+                                                                          'scorer', 'reverted', 'proposals')]
         lines.append('')
         for check in summary['checks']:
             lines += [f'### Check {check["check"]}', '']
@@ -4913,12 +5025,14 @@ def generalization_summary(path):
     checks = [dict(check=check.get('check'), status=check.get('status'), sides=check.get('sides'),
                    probes={name: result.get('status') for name, result in (check.get('probe_results') or {}).items()},
                    tests=report_tests(check.get('tests')), without_result=check.get('without_result', []),
+                   scorer_changed=check.get('scorer_files', []),
                    reverted=check.get('reverted'))
               for check in state.get('checks') or []]
     return dict(status=state.get('status'), file=str(path), tolerance=state.get('tolerance'),
                 generic_changes=[dict(commit=change['commit'], subject=change['subject'],
                                       reverted=change.get('reverted'))
                                  for change in state.get('generic_changes') or []],
+                foreign_changes=state.get('foreign_changes', []), scorer=state.get('scorer'),
                 reverted=state.get('reverted'), proposals=state.get('proposals'), checks=checks)
 
 
@@ -5112,6 +5226,48 @@ def commit_files(root, commit):
     if listed.returncode != 0:
         raise ValueError(f'git diff-tree {commit}: {listed.stderr.strip()}')
     return sorted(name for name in listed.stdout.split('\0') if name)
+
+
+def own_commits(rdir):
+    """The commits of the loop in the records of each round of RDIR: changes/K.result.json of step builder-change and
+    P-K.apply.json of the command apply, with the status applied, in the folders DIR of the progress files (key out),
+    and P-K.apply.json in the proposal folders of the rounds. Result: (commit to the path of its record, the commits of
+    changes that the check of one iteration took back, with their revert commits)."""
+    records, withdrawn, files = {}, set(), []
+    for folder in sorted(Path(rdir).glob('round-*')):
+        files += sorted((folder / 'proposals').glob('*.apply.json'))
+        for line in read_records(folder / PROGRESS_FILE, 'progress file'):
+            if line.get('out'):
+                out = paths.local(line['out'])
+                files += sorted(out.glob('iteration-*/builder-change/changes/*.result.json'))
+                files += sorted(out.glob('iteration-*/proposals/*.apply.json'))
+    for path in files:
+        value = stored_value(path) or {}
+        if value.get('status') == 'applied' and value.get('commit'):
+            records.setdefault(value['commit'], str(path))
+        elif value.get('commit') and value.get('revert_commit'):
+            withdrawn |= {value['commit'], value['revert_commit']}
+    return records, withdrawn
+
+
+def split_changes(changes, rdir):
+    """The lists (own, foreign) of generic changes: a change that a record of own_commits names gets the key record;
+    each other change is foreign, and the command reverts no foreign change."""
+    records, withdrawn = own_commits(rdir)
+    own, foreign = [], []
+    for change in changes:
+        if change['commit'] in records:
+            own.append(dict(change, record=records[change['commit']]))
+        elif change.get('reverted'):
+            own.append(change)
+        elif change['commit'] not in withdrawn:
+            foreign.append({key: change[key] for key in ('commit', 'subject', 'files', 'generic_files')})
+    return own, foreign
+
+
+def foreign_text(state):
+    return ', '.join(f'`{change["commit"][:12]}` {change["subject"]} ({", ".join(change["files"])})'
+                     for change in state['foreign_changes'])
 
 
 def generic_changes(root, start, number):
@@ -5320,18 +5476,34 @@ def probe_profile(root, entry, probe, path):
     return path
 
 
-def run_probe_benchmark(root, profile, out, db):
-    """Run kb/benchmark.py run of the repository root (BENCHMARK) with --profile profile, --db db, --out out and
+def run_probe_benchmark(root, profile, out, db, scorer=None):
+    """Run kb/benchmark.py run (the file scorer, else BENCHMARK of the repository root) with --profile profile, --db db, --out out and
     --no-agents, and write its output into OUT/benchmark.txt. Result: command, returncode, output."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
-    command = [sys.executable, '-B', str(BENCHMARK), 'run', '--profile', str(profile), '--db', str(db), '--out',
+    command = [sys.executable, '-B', str(scorer or BENCHMARK), 'run', '--profile', str(profile), '--db', str(db), '--out',
                str(out), '--no-agents']
     done = run_child(command, root, output=out / 'benchmark.txt', kind='benchmark')
     return dict(command=command, returncode=done.returncode, output=str(out / 'benchmark.txt'))
 
 
-def probe_result(root, check, probe, tolerance):
+def round_scorer(root, state):
+    """The measure code of a round check: kb/benchmark.py in G/scorer, a copy of the tracked files of the commit of the
+    round start (copy_tracked). The key scorer of the state follows the complete copy, so a call after a stop makes the
+    copy again. A start commit without this file gives BENCHMARK. Result: the path."""
+    folder = Path(state['folder']) / 'scorer'
+    if not state.get('scorer'):
+        if folder.exists():
+            shutil.rmtree(folder)
+        copy_tracked(root, folder, state['start'])
+        state['scorer'] = f'kb/benchmark.py of the commit {state["start"]}' \
+            if (folder / 'kb' / 'benchmark.py').is_file() else 'kb/benchmark.py of the running code'
+        write_json(state['file'], state)
+    path = folder / 'kb' / 'benchmark.py'
+    return path if path.is_file() else BENCHMARK
+
+
+def probe_result(root, check, probe, tolerance, scorer=None):
     """The result of one probe set in the check: status unavailable without 2 complete builds, for a failed benchmark
     run or for a compare without result; else passed or failed from kb/benchmark.py compare --tolerance."""
     entries = {entry['side']: entry for entry in read_builds(check['builds'])['builds']
@@ -5346,7 +5518,7 @@ def probe_result(root, check, probe, tolerance):
         folder.mkdir(parents=True, exist_ok=True)
         profile = probe_profile(root, entries[side], probe, folder / PROBE_PROFILE)
         try:
-            run = run_probe_benchmark(root, profile, folder / 'benchmark', entries[side]['db'])
+            run = run_probe_benchmark(root, profile, folder / 'benchmark', entries[side]['db'], scorer)
         except Exception as error:
             run = dict(returncode=None, output=None, error=f'{type(error).__name__}: {error}')
         result['runs'][side] = run
@@ -5355,7 +5527,7 @@ def probe_result(root, check, probe, tolerance):
             return result
         folders[side] = folder / 'benchmark'
     try:
-        result['compare'] = compare_runs(folders['before'], folders['after'], tolerance)
+        result['compare'] = compare_runs(folders['before'], folders['after'], tolerance, scorer)
     except Exception as error:
         result['error'] = f'compare: {type(error).__name__}: {error}'
         return result
@@ -5397,11 +5569,36 @@ def round_test_counts(root, rdir, state, check):
     return record
 
 
+def original_change(record):
+    """The keys of the change that a record of own_commits applied: finding, finding_keys, tests, cause, evidence,
+    target_name, iteration and findings_files (the findings files of the original apply). A record of step
+    builder-change gives them from changes/K.json and briefs/K.json, a record P-K.apply.json from its proposal. A file
+    that no longer exists gives no key."""
+    record = Path(record)
+    value = stored_value(record) or {}
+    if record.name.endswith('.result.json'):
+        number, folder = record.name.split('.')[0], record.parents[1]
+        change = stored_value(record.with_name(f'{number}.json')) or {}
+        brief = stored_value(folder / 'briefs' / f'{number}.json') or {}
+        finding = brief.get('finding') or value.get('finding') or {}
+        found = {key: change[key] for key in ('finding', 'tests', 'cause', 'evidence') if key in change}
+        if brief.get('kb') and finding.get('check'):
+            found['finding_keys'] = [dict(kb=brief['kb'], check=finding['check'], item=finding.get('item'),
+                                          cause=finding.get('cause'))]
+        return dict(found, target_name=brief.get('target_name'), iteration=brief.get('iteration'),
+                    findings_files=[str(folder.parents[1] / 'findings.jsonl')])
+    proposal = stored_value(paths.local(value['proposal'])) or {} if value.get('proposal') else {}
+    found = {key: proposal[key] for key in ('finding', 'finding_keys', 'tests', 'cause', 'evidence', 'target_name',
+                                            'iteration') if key in proposal}
+    return dict(found, findings_files=value.get('findings') or [])
+
+
 def revert_generic_change(root, rdir, state, change, check_number):
     """Revert the generic change change: the reverse diff of its commit (revert_patch on a failure), a commit under
     COMMIT_LOCK with an explicit path list and the message revert(SCOPE): round N, the generalization check failed,
     SUBJECT (apply_to_repo). Then write the proposal RDIR/round-N/proposals/P-K.json with P-K.patch (the diff of the
-    commit, write_proposal: the subject as the reason, the test modules of its files in the key tests, the scope keys).
+    commit, write_proposal: the subject as the reason, the keys of original_change, the tests of the original change and
+    the test modules of its files in the key tests, the scope keys).
     Result: the change with the keys reverted, revert_commit and proposal."""
     number, commit, files = state['round'], change['commit'], change['files']
     scope, title = message_parts(files, change['subject'])
@@ -5416,11 +5613,15 @@ def revert_generic_change(root, rdir, state, change, check_number):
     revert = apply_to_repo(root, patch, files, message)
     proposals = round_folder(rdir, number) / 'proposals'
     proposal_number = len(list(proposals.glob('P-*.json'))) + 1 if proposals.is_dir() else 1
-    record = dict(finding=[], tests=[], reason=change['subject'], evidence=[state['file']], cause=None)
-    path = write_proposal(proposals, proposal_number, None, record, files, forward.stdout, None, root, None, [])
+    original = original_change(change['record']) if change.get('record') else {}
+    record = dict(finding=original.get('finding') or [], tests=original.get('tests') or [], reason=change['subject'],
+                  evidence=[*(original.get('evidence') or []), state['file']], cause=original.get('cause'))
+    path = write_proposal(proposals, proposal_number, original.get('iteration'), record, files, forward.stdout, None,
+                          root, original.get('target_name'), original.get('finding_keys') or [])
     proposal = read_json(path, 'proposal')
-    proposal.update(tests=change_tests(root, files, []), round=number, check=check_number, commit=commit,
-                    revert_commit=revert, generic_files=change['generic_files'])
+    proposal.update(tests=change_tests(root, files, record['tests']), round=number, check=check_number, commit=commit,
+                    revert_commit=revert, generic_files=change['generic_files'], record=change.get('record'),
+                    findings_files=original.get('findings_files') or [])
     write_json(path, proposal)
     change.update(reverted=True, revert_commit=revert, proposal=str(path), revert_error=None)
     return change
@@ -5453,7 +5654,7 @@ def revert_standing(root, rdir, state, check, count=None):
 def finish_round_check(root, rdir, rounds, state, status):
     """End of the command round-check: remove the folders trees, write G/generalization.json with the status, set the
     keys check and end of the round in rounds.jsonl and round.json and write the report of the round."""
-    for tree in Path(state['folder']).glob('check-*/trees'):
+    for tree in [*Path(state['folder']).glob('check-*/trees'), *Path(state['folder']).glob('scorer')]:
         shutil.rmtree(tree)
     state.update(status=status, end=now())
     write_json(state['file'], state)
@@ -5467,7 +5668,10 @@ def finish_round_check(root, rdir, rounds, state, status):
 
 def result_cause(compared):
     """The cause of a compare result without a value for passed."""
-    return '; '.join((compared or {}).get('causes') or ['no measure of M1 to M5 has a value on both sides'])
+    compared = compared or {}
+    lost = f'no value on one side: {", ".join(compared["unavailable"])}' if compared.get('unavailable') \
+        else 'no measure of M1 to M5 has a value on both sides'
+    return '; '.join(compared.get('causes') or [lost])
 
 
 def round_check(root, rdir, data):
@@ -5486,15 +5690,25 @@ def round_check(root, rdir, data):
     state = read_json_file(folder / GENERALIZATION_FILE)
     if not isinstance(state, dict) or state.get('round') != number:
         probes = data.get('probes') or []
+        own, foreign = split_changes(generic_changes(root, last.get('commit'), number), rdir)
         state = dict(round=number, status=None, start=last.get('commit'), fingerprint=last.get('fingerprint'),
                      start_tests=last.get('start_tests'), probes=probes, probes_sha=hash_text(json.dumps(probes, sort_keys=True, ensure_ascii=False)),
-                     tolerance=data.get('tolerance', 0), generic_changes=generic_changes(root, last.get('commit'),
-                                                                                         number),
+                     tolerance=data.get('tolerance', 0), generic_changes=own, foreign_changes=foreign,
                      checks=[], reverted=[], proposals=[], folder=str(folder),
                      file=str(folder / GENERALIZATION_FILE), start_at=now(), end=None)
         write_json(state['file'], state)
     review = round_folder(rdir, number) / ROUND_REVIEW
-    if not state['generic_changes']:
+    if 'foreign_changes' not in state:
+        # A check of an earlier version: its list holds the commits of each writer.
+        state['generic_changes'], state['foreign_changes'] = split_changes(state['generic_changes'], rdir)
+        write_json(state['file'], state)
+    if state['foreign_changes'] and not state.get('foreign_reported'):
+        append_review(review, 'Command round-check: generic commits without a record of the loop',
+                      f'Round {number}: no record of a builder change and no applied proposal names these commits: '
+                      f'{foreign_text(state)}. The command reverts none of them. File: `{state["file"]}`.')
+        state['foreign_reported'] = True
+        write_json(state['file'], state)
+    if not state['generic_changes'] and not state['foreign_changes']:
         return 0, finish_round_check(root, rdir, rounds, state, NO_GENERIC_CHANGE)
     if not state['probes']:
         append_review(review, 'Command round-check: no probe set',
@@ -5510,7 +5724,13 @@ def round_check(root, rdir, data):
                 revert_standing(root, rdir, state, check, count)
                 check['reverts_done'] = True
                 write_json(state['file'], state)
-            if check['check'] >= ROUND_CHECKS:
+            if check['check'] >= ROUND_CHECKS or not check['reverted']:
+                # Without a revert, a further check has the same input.
+                if state['foreign_changes'] and not any(not change['reverted'] for change in state['generic_changes']):
+                    append_review(review, f'Command round-check: check {check["check"]} failed with commits of others',
+                                  f'Round {number}: no change of the loop stands, and the check failed. A commit '
+                                  f'without a record of the loop can be the cause: {foreign_text(state)}. The command '
+                                  f'reverts none of them. File: `{state["file"]}`.')
                 return 0, finish_round_check(root, rdir, rounds, state, 'failed')
             check = None
         elif check is not None and check['status'] is not None:
@@ -5529,7 +5749,20 @@ def round_check(root, rdir, data):
         if waiting and not (Path(check['folder']) / END_WAIT_FILE).exists():
             return ROUND_CHECK_WAIT, dict(round=number, check=check['check'], waiting=waiting, builds=check['builds'],
                                           end_wait=str(Path(check['folder']) / END_WAIT_FILE))
-        check['probe_results'] = {probe['name']: probe_result(root, check, probe, state['tolerance'])
+        try:
+            scorer = round_scorer(root, state)
+            check['scorer_files'] = scorer_change(root, Path(state['folder']) / 'scorer', state['start'],
+                                                  check['sides']['after']['commit'])
+        except Exception as error:
+            append_review(review, 'Command round-check: no measure code of the round start',
+                          f'Round {number}, check {check["check"]}: {type(error).__name__}: {error}. The command '
+                          f'reverts no change. File: `{state["file"]}`.')
+            return 0, finish_round_check(root, rdir, rounds, state, UNAVAILABLE)
+        check['scorer_changed'] = bool(check['scorer_files'])
+        if check['scorer_changed']:
+            append_review(review, f'Command round-check: check {check["check"]}, the round touches the measure code',
+                          f'Round {number}: {scorer_text(check["scorer_files"])}. File: `{state["file"]}`.')
+        check['probe_results'] = {probe['name']: probe_result(root, check, probe, state['tolerance'], scorer)
                                   for probe in state['probes']}
         check['tests'] = round_test_counts(root, rdir, state, check)
         statuses = [result['status'] for result in check['probe_results'].values()]

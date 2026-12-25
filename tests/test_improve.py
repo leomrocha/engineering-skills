@@ -2496,6 +2496,16 @@ def benchmark_stub(values, seen, returncodes=None):
     return run
 
 
+def score_stub(root, profile, out, db, scorer=None):
+    """Stub of the measure code: the values of benchmark_stub in the folder of the side."""
+    side = Path(db).parent
+    for path in side.glob('*/*/result.json'):
+        target = Path(out) / path.relative_to(side)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    return dict(command=[], returncode=0, output=None)
+
+
 class GeneralizationCheckTest(MeasureRepoTestCase):
     """Generalization check of step measure-after: an applied change, then kb/benchmark.py compare of the run folders
     before and after (stub of the benchmark runs, real compare command)."""
@@ -2520,7 +2530,8 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         self.assertEqual(code, 3, err)
         self.deliver(demo_patch('self.assertTrue(number)'))
         seen = {}
-        with mock.patch.object(improve, 'run_benchmark', benchmark_stub(values, seen, returncodes)):
+        with mock.patch.object(improve, 'run_benchmark', benchmark_stub(values, seen, returncodes)), \
+                mock.patch.object(improve, 'run_probe_benchmark', score_stub):
             code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=options,
                                          generalization=GENERALIZATION)
         self.assertEqual(code, 0 if last_step == 'report' else 3, err)
@@ -2538,7 +2549,7 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         self.assertEqual(seen['before-targets'], [str(self.repo.root / 'kb/demo/sources.jsonl')])
         self.assertFalse((self.repo.root / 'tmp/loop/generalization/trees/before').exists())
         self.assertFalse((self.repo.root / 'tmp/loop/generalization/trees/after').exists())
-        counts = {side: self.repo.read(f'tmp/loop/generalization/{side}/tests.json') for side in ('before', 'after')}
+        counts = {side: self.repo.read(f'tmp/loop/generalization/{side}/score/tests.json') for side in ('before', 'after')}
         self.assertEqual(counts['after']['failures'], 0)
         self.assertGreater(counts['before']['failures'], 0)
         head = self.git('rev-parse', 'HEAD')
@@ -2620,7 +2631,8 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
                                      generalization=GENERALIZATION)
         self.assertEqual(code, 3, err)
         self.deliver(demo_patch('self.assertTrue(number)'))
-        with mock.patch.object(improve, 'run_benchmark', run):
+        with mock.patch.object(improve, 'run_benchmark', run), \
+                mock.patch.object(improve, 'run_probe_benchmark', score_stub):
             code, _, err = self.repo.run(FILES_TARGET, SOURCE_INPUT, steps=steps, options=options,
                                          generalization=GENERALIZATION)
         self.assertEqual(code, 3, err)
@@ -2652,6 +2664,7 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         self.assertEqual(check['errors'], [])
         self.assertIn(check['status'], ('passed', 'failed'))
         self.assertEqual((check['status'], check['worse'], check['unavailable']), ('passed', [], []))
+        self.assertEqual((check['scorer'], check['scorer_changed']), ('kb/benchmark.py of iteration/demo-1', False))
         for side in ('before', 'after'):
             self.assertEqual(check['runs'][side]['returncode'], 0)
             self.assertTrue((self.repo.root / 'tmp/loop/generalization' / side / 'kb.sqlite3').is_file())
@@ -2661,6 +2674,27 @@ class GeneralizationCheckTest(MeasureRepoTestCase):
         self.assertEqual([change['status'] for change in
                           self.repo.read('tmp/loop/iteration-1/builder-change/builder-change.json')['changes']],
                          ['applied'])
+
+    def test_scorer_files_hold_the_imports_of_the_measure_code(self):
+        files = improve.scorer_files(ROOT)
+        self.assertTrue({'kb/benchmark.py', 'kb/ontology.py', 'kb/passages.py', 'kb/owl2rl.py'} <= set(files))
+        self.assertNotIn('kb/improve.py', files)
+
+    def test_commit_of_patch_separates_equal_subjects(self):
+        def commit(number):
+            text = (self.repo.root / DEMO_FILE).read_text(encoding='utf-8')
+            return self.commit_demo(number, text + f'# {number}\n', 'equal subject')
+        first, second = commit(1), commit(2)
+        subject, patches = improve.commit_message(1, [DEMO_FILE], 'equal subject'), self.folder / 'changes'
+
+        def found(number, excluded=()):
+            return improve.commit_of_patch(self.repo.root, patches / f'{number}.patch', [DEMO_FILE], subject,
+                                           self.repo.head, excluded)
+        self.git('commit', '-q', '--allow-empty', '-m', 'commit of another writer')
+        self.assertEqual((found(1), found(2)), (first['commit'], second['commit']))
+        self.assertIsNone(found(2, {second['commit']}))
+        self.git('reset', '-q', '--hard', first['commit'])
+        self.assertIsNone(found(2))
 
     def test_benchmark_command_of_the_check(self):
         command = improve.benchmark_command('/t', ['/a.pdf', '/b.pdf'], Path('/o/after'))
