@@ -215,14 +215,18 @@ Step verify-extraction. The text file of an edition is the DoclingDocument file,
 text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_store (RDF/XML, N-Triples or Turtle).
 An RDF/XML file and an N-Triples file stream into a TripleStore; a Turtle file loads whole into one rdflib Graph. For
 an RDF/XML source file, the text file is the source file. For a Turtle source file and an N-Triples source file,
-rdf_text writes the RDF/XML copy OUT/terms-input/ID.rdf, because kb/passages.py format rdf reads RDF/XML only: rdflib
+rdf_text writes the RDF/XML copy OUT/terms-input/ID.DIGEST.rdf (DIGEST: the first 16 characters of the SHA-256 of the
+source file), because kb/passages.py format rdf reads RDF/XML only: rdflib
 writes the copy of a Turtle file, and kb/rdfimport.py write_rdfxml writes the copy of an N-Triples file one subject at
 a time. rdf_text writes the
-copy only when the copy does not exist: the order of the triples in an rdflib serialization changes from one process
-to the next, and a new copy gets a new SHA-256. The extraction record of an edition
+copy only when no copy of the present source file exists: the order of the triples in an rdflib serialization changes
+from one process to the next, and a new copy gets a new SHA-256. A changed source file gets a new copy, and rdf_text
+removes the earlier copies of the ID. The extraction record of an edition
 holds the tool kb/passages.py, the tool version `sha256 DIGEST` (DIGEST: the SHA-256 of kb/passages.py), the arguments
 `cut --format docling` or `cut --format rdf`, the heading null, text_sha256 (the SHA-256 of the text file) and
-extracted_on (the date of the step). kb/ontology.py load in mode load keeps an existing record with the same key. Then
+extracted_on (the date of the step). kb/ontology.py load in mode load keeps an existing record with the same key. The
+record of an RDF source with another text_sha256 belongs to an earlier text of the source: the step gives it the values
+of the present text, and the result of the edition names the replaced digest in the key earlier_text_sha256. Then
 verify_extraction counts the spans of the text file and sets span_count and verified_on. The step checks each edition,
 also after the failure of another edition. An RDF file that read_store cannot read is an error of its edition.
 The record of the step holds, for each edition, verified (the result of verify_extraction) or error. The key
@@ -1008,21 +1012,28 @@ def run_reasoner(db):
 
 def rdf_text(out, source_id, source):
     """The RDF/XML text file of one structured source (module text, Step verify-extraction): the source file when
-    read_store reads it as RDF/XML, else the copy OUT/terms-input/ID.rdf. The function writes the copy only when it
-    does not exist. Result: (format of the source file, text file). ValueError when read_store cannot read the source
-    file."""
+    read_store reads it as RDF/XML, else the copy OUT/terms-input/ID.DIGEST.rdf. DIGEST is the start of the SHA-256 of
+    the source file, so a changed source file gets a new copy. The function writes the copy only when it does not exist,
+    and then removes the earlier copies of the ID. Result: (format of the source file, text file). ValueError when
+    read_store cannot read the source file."""
     graph, fmt = rdfimport.read_store(source, lines=False)
     try:
         if fmt == 'xml':
             return fmt, Path(source)
         folder = Path(out) / TERMS_INPUT_DIR
         folder.mkdir(parents=True, exist_ok=True)
-        text = folder / f'{source_id}.rdf'
+        text = folder / f'{source_id}.{acquire.sha256_file(source)[:16]}.rdf'
         if not text.exists():
             if isinstance(graph, rdfimport.TripleStore):
                 rdfimport.write_rdfxml(graph, text)
             else:
-                text.write_text(graph.serialize(format='xml'), encoding='utf-8')
+                partial = text.with_name(text.name + '.partial')
+                partial.write_text(graph.serialize(format='xml'), encoding='utf-8')
+                partial.replace(text)
+            earlier = re.compile(re.escape(source_id) + r'(\.[0-9a-f]{16})?\.rdf')
+            for path in folder.iterdir():
+                if path != text and earlier.fullmatch(path.name):
+                    path.unlink()
         return fmt, text
     finally:
         if isinstance(graph, rdfimport.TripleStore):
@@ -1073,12 +1084,22 @@ def verify_extractions(db, out, source_list, on=None):
                     digest = acquire.sha256_file(path)
                 if not connection.execute('SELECT 1 FROM document_edition WHERE edition_id=?', (edition,)).fetchone():
                     raise ValueError(f'no document_edition {edition}: run step load first')
+                key = (edition, 'kb/passages.py', arguments)
+                stored = connection.execute('SELECT text_sha256 FROM src_extraction_record WHERE edition_id=? AND tool=? '
+                                            'AND arguments=?', key).fetchone()
+                earlier = stored[0] if stored and fmt == 'rdf' and stored[0] != digest else None
                 with connection:
-                    ontology.load(connection, {'extractions': [dict(
-                        edition_id=edition, tool='kb/passages.py', tool_version=version, arguments=arguments,
-                        heading=None, text_sha256=digest, extracted_on=on)]})
+                    if earlier:
+                        row_write.write(connection, 'src_extraction_record', params=key,
+                                        where='edition_id=? AND tool=? AND arguments=?',
+                                        changes=dict(tool_version=version, text_sha256=digest, extracted_on=on,
+                                                     span_count=None, verified_on=None))
+                    else:
+                        ontology.load(connection, {'extractions': [dict(
+                            edition_id=edition, tool='kb/passages.py', tool_version=version, arguments=arguments,
+                            heading=None, text_sha256=digest, extracted_on=on)]})
                     result = ontology.verify_extraction(connection, path, fmt, edition, on)
-                editions[edition] = dict(verified=result['verified'])
+                editions[edition] = dict(verified=result['verified'], **(dict(earlier_text_sha256=earlier) if earlier else {}))
             except (OSError, ValueError, sqlite3.Error) as error:
                 editions[edition] = dict(error=str(error))
                 error_document.append(out, 'verify-extraction', entry['id'], [(None, f'{edition}: {error}')])

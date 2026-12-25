@@ -124,7 +124,7 @@ class BuildTest(unittest.TestCase):
             digest = acquire.sha256_file(self.out / 'docling' / f'{source}.json')
             self.assertEqual(records[f'ed:{source}'], ('kb/passages.py', 'cut --format docling', digest,
                                                        index[source]['span_count'], today))
-        copy = self.out / 'terms-input' / 'c.rdf'
+        [copy] = (self.out / 'terms-input').glob('c.*.rdf')
         spans = len(passages.spans(copy, 'rdf')[1])
         self.assertGreater(spans, 0)
         self.assertEqual(records['ed:c'], ('kb/passages.py', 'cut --format rdf', acquire.sha256_file(copy), spans,
@@ -210,7 +210,7 @@ class BuildTest(unittest.TestCase):
         acquire.write_source_list(self.listing, entries)
         state = self.build()
         source = self.tmp / 'src' / 'e.rdf'
-        self.assertFalse((self.out / 'terms-input' / 'e.rdf').exists())
+        self.assertEqual(list((self.out / 'terms-input').glob('e.*')), [])
         self.assertEqual(len(passages.spans(source, 'rdf')[1]), 2)
         self.assertEqual(self.extraction_records()['ed:e'], ('kb/passages.py', 'cut --format rdf',
                                                              acquire.sha256_file(source), 2, date.today().isoformat()))
@@ -221,11 +221,34 @@ class BuildTest(unittest.TestCase):
 
     def test_verify_extraction_keeps_the_rdf_xml_copy_of_a_turtle_edition(self):
         self.build()
-        copy = self.out / 'terms-input' / 'c.rdf'
+        [copy] = (self.out / 'terms-input').glob('c.*.rdf')
         digest = acquire.sha256_file(copy)
         build.verify_extractions(self.db, self.out, self.listing, '2026-01-04')
         self.assertEqual(acquire.sha256_file(copy), digest)
         self.assertEqual(self.extraction_records()['ed:c'][4], '2026-01-04')
+
+    def test_a_changed_rdf_source_passes_the_check_and_gets_a_new_import(self):
+        (self.tmp / 'src' / 'e.rdf').write_text(RDF_XML, encoding='utf-8')
+        acquire.write_source_list(self.listing, acquire.read_source_list(self.listing) + [
+            dict(id='e', path='src/e.rdf', language='en')])
+        self.build()
+        before = self.extraction_records()
+        (self.tmp / 'src' / 'c.ttl').write_text(TURTLE + 'ex:Added a owl:Class ; rdfs:label "Added part" .\n', encoding='utf-8')
+        xml = RDF_XML.replace('</rdf:RDF>', '<rdf:Description rdf:about="http://e.example/New"><rdf:type rdf:resource='
+                              '"http://www.w3.org/2002/07/owl#Class"/></rdf:Description></rdf:RDF>')
+        self.assertNotEqual(xml, RDF_XML)
+        (self.tmp / 'src' / 'e.rdf').write_text(xml, encoding='utf-8')
+        state = build.build(self.db, self.listing, self.out, 3, rerun='extract')
+        editions = state['records']['verify-extraction']['editions']
+        for edition in ('ed:c', 'ed:e'):
+            self.assertEqual(editions[edition].get('earlier_text_sha256'), before[edition][2], editions[edition])
+            self.assertTrue(editions[edition]['verified'])
+            self.assertNotEqual(self.extraction_records()[edition][2], before[edition][2])
+        self.assertNotIn('earlier_text_sha256', editions['ed:a'])
+        self.assertEqual(sorted(state['records']['import']['files']), ['c', 'e'])
+        self.assertEqual([line for line in error_document.read(self.out) if line['step'] == 'verify-extraction'], [])
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_lexical_form WHERE written_form='Added part'").fetchone(), (1,))
 
     def test_verify_extraction_logs_an_unreadable_structured_file(self):
         self.build()
