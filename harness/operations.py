@@ -221,10 +221,12 @@ def safe_failure(error, *, operation=None, request_id=None, source=None):
     reason = str(error).strip()
     if isinstance(error, KeyError) and reason:
         reason = f"{fallback.rstrip('.')}: {reason.strip(chr(39))}."
-    # A long run of characters with a digit or an upper-case letter can be a key. A name of readable parts is none.
+    # A long run of characters with a digit or an upper-case letter can be a key. A name of readable parts is none, and the
+    # digest of an output file is none.
     shown = (operation, request_id, getattr(error, "handoff_id", None))
     opaque = any(re.search(r"[A-Z0-9]", word) and word not in shown and not readable_name(word)
-                 for word in re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9_+/=-]{24,}(?![A-Za-z0-9])", reason))
+                 for word in re.findall(r"(?<![A-Za-z0-9])(?!(?<=previous_digest )[0-9a-f]{64}(?![A-Za-z0-9_+/=-]))"
+                                        r"[A-Za-z0-9_+/=-]{24,}(?![A-Za-z0-9])", reason))
     reason = reason if reason and not UNSAFE_REASON.search(reason) and not ACCESS_VALUE.search(reason) and not opaque else fallback
     # Keep a known revision-change diagnosis when a surrounding locator or
     # source detail makes the full exception unsuitable for display.
@@ -3517,6 +3519,25 @@ def target(store, name):
 def output_state(store, request):
     path = target(store, request["output_path"])
     return path, digest(path.read_bytes()) if path.exists() else None
+
+
+def stale_output(store, request):
+    """Return the refusal of a write whose target differs from the state that the request names, or None."""
+    _, current = output_state(store, request)
+    given, name = request.get("previous_digest"), request["output_path"]
+    if current == given:
+        return None
+    found = ("does not exist, and the request names a previous_digest" if current is None else
+             "exists, and the request names no previous_digest" if given is None else
+             "holds other content than the previous_digest of the request names")
+    action = (f"To replace this content, send a new request ID with previous_digest {current}" if current else
+              "To write a new file, send a new request ID without previous_digest")
+    return f"stale output approval: output_path {name} {found}. The launcher started no run and changed no file. {action}"
+
+
+def require_output(store, request):
+    if stale := stale_output(store, request):
+        raise ValueError(stale)
 
 
 def output_authority(store, request, authority, *, dispatch=False):
@@ -7145,9 +7166,8 @@ def prepare(store, op, request):
                 if projection:
                     job["receipt_conflict"] = projection
             elif "output_path" in request:
-                _, current = output_state(store, request)
-                if current != request.get("previous_digest"):
-                    job.update(status="BLOCKED", gap="stale output approval")
+                if stale := stale_output(store, request):
+                    job.update(status="BLOCKED", gap=stale)
         if job["status"] == "PENDING" and authority:
             stage_ready(state, job)
         old = state["jobs"].get(ident)
@@ -8399,11 +8419,7 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
 
 
 PROCEDURE_RECORD = ("procedure_messages", "duplicate_fields", "rejected_output", "steps", "failed_step",
-                    "calculation_input")
-
-
-class RunStopped(RuntimeError):
-    """A cancellation or another claim ended this run between two steps. The failure says nothing about the procedure."""
+                    "calculation_input", "denied", "isolation")
 
 
 class AuthorityEnded(RuntimeError):
@@ -8569,6 +8585,12 @@ def reused_steps(source):
 def effect_unpublished(job):
     """A local worker writes no project file. Without a recorded publication, a run that ended changed nothing."""
     return bool(job.get("runner", "local") == "local" and job.get("effect_handoff") and not job.get("publication"))
+
+
+def open_effect(state, ident):
+    """True while another program can hold an effect of this request."""
+    return any(row["request_id"] == ident and row["status"] == "HANDED_OFF" for row in state["stage_handoffs"].values()) or any(
+        row["request_id"] == ident and row["status"] in {"SENT", "RESULT"} for row in state["attempts"].values())
 
 
 def drop_candidate(store, job):
@@ -8770,8 +8792,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                          prior_calculation["result"], prior_calculation["checks"])
             return job
         if "output_path" in job["request"]:
-            _, current = output_state(store, job["request"])
-            require(current == job["request"].get("previous_digest"), "stale output approval")
+            require_output(store, job["request"])
         require(
             kept or not job.get("effect_handoff"),
             "effect already handed off; reconcile the original request",
@@ -8796,11 +8817,29 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 job["steps"] = registry.step_rows(store.key, snapshot, job["request"]["input"], stored, ident)
     request = job["request"]
 
+    def ended(active):
+        return active["status"] != "CLAIMED" or active["claim"] != job["claim"] or bool(active.get("cancel_requested"))
+
+    read = None
+
+    def stopped():
+        """Tell that a cancellation or another claim ended this run. An unchanged journal is not read again."""
+        nonlocal read
+        try:
+            info = os.stat(store.base / "state.json")
+            if read == (found := (info.st_ino, info.st_mtime_ns)):
+                return False
+            active = store.snapshot()["jobs"][ident]
+        except (OSError, ValueError, KeyError):
+            return False  # The next transaction of this run reports a journal that no process can read.
+        read = found
+        return ended(active)
+
     def keep_steps(rows):
         with store.transaction() as state:
             active = state["jobs"][ident]
-            if active["status"] != "CLAIMED" or active["claim"] != job["claim"] or active.get("cancel_requested"):
-                raise RunStopped("job cancelled")
+            if ended(active):
+                raise registry.RunStopped("job cancelled")
             # The next step needs the same authority as the start of the run and the use of its result.
             try:
                 require_goal_guard(state, goal_guard, ident)
@@ -8836,8 +8875,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             if via_mcp:
                 require(components.effective(store, state, "mcp", components.ACTIONS), "engineering-actions MCP is disabled")
             if "output_path" in request:
-                _, current = output_state(store, request)
-                require(current == request.get("previous_digest"), "stale output approval")
+                require_output(store, request)
             if not kept and job.get("steps"):
                 # A resume can start with completed steps and lose authority in the first new step.
                 record_step_authorizations(active, job["steps"])
@@ -8848,7 +8886,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
         worker_started = True
         output = job["result"] if kept else registry.invoke(
             dict(snapshot, record=record, without_purpose="calculation_input" in record, project=store.key, request_id=ident,
-                 stored=stored, keep=keep_steps), request["input"])
+                 stored=stored, keep=keep_steps, stopped=stopped), request["input"])
         checks = registry.check_output(snapshot["contract"], output)
         if snapshot["contract"].get("calculation") is not None and not kept:
             missed = (calculation_result or {}).get("not_reused")
@@ -8941,6 +8979,10 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 active.update(record)
                 if active.get("publication", {}).get("status") == "PREPARED" and isinstance(exc, OSError):
                     active.update(status="INTERRUPTED", gap=str(exc))
+                elif isinstance(exc, registry.RunStopped) and effect_unpublished(active) and not open_effect(state, ident):
+                    # The procedure ended, and a local procedure writes no project file.
+                    active.update(status="CANCELLED", gap="The cancellation ended the procedure. It changed no project file.")
+                    active.pop("effect_handoff")
                 elif isinstance(exc, AuthorityEnded):
                     active.update(status=exc.status, gap=str(exc))
                     if exc.status == "INTERRUPTED":
@@ -12123,10 +12165,7 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
             # A local process that ended writes nothing more. Another program can still hold an effect.
             local = job.get("runner", "local") == "local"
             ended = local and (job["status"] != "CLAIMED" or store.claim_state(job) == "ENDED")
-            open_effect = any(row["request_id"] == ident and row["status"] == "HANDED_OFF"
-                              for row in state["stage_handoffs"].values()) or any(
-                row["request_id"] == ident and row["status"] in {"SENT", "RESULT"} for row in state["attempts"].values())
-            if open_effect or not ended and (job.get("effect_handoff") or job["status"] == "HANDED_OFF"):
+            if open_effect(state, ident) or not ended and (job.get("effect_handoff") or job["status"] == "HANDED_OFF"):
                 job["cancel_requested"] = True
                 for effect in state["stage_handoffs"].values():
                     if (

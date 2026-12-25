@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -440,6 +441,65 @@ class TestSandbox(unittest.TestCase):
             result = improve.run_tests(self.tree, [self.test_id], self.output)
         self.assertEqual((result['passed'], result['isolation']), (False, Path(backend).name))
         self.assertFalse(self.marker.exists())
+
+    def test_the_end_of_the_launcher_ends_the_test_and_its_detached_child(self):
+        if self.host_runtime() != str(sandbox.SEATBELT):
+            self.skipTest('Bubblewrap ends the process namespace with --die-with-parent')
+        child = "import time\nfor i in range(300):\n    time.sleep(.1)\n    open('detached', 'a').write('.')\n"
+        (self.tree / 'tests/test_sample.py').write_text(
+            'import subprocess, sys, time, unittest\nclass Marker(unittest.TestCase):\n    def test_example(self):\n'
+            f'        subprocess.Popen([sys.executable, "-c", {child!r}], start_new_session=True)\n'
+            '        for i in range(300):\n            time.sleep(.1)\n            open("written", "a").write(".")\n')
+        scratch = self.root / 'scratch'
+        scratch.mkdir()
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import loop_sandbox; '
+                'loop_sandbox.run(sys.argv[2], [sys.argv[3]])')
+        bystander = subprocess.Popen(['/bin/sleep', '300'], start_new_session=True)
+        self.addCleanup(bystander.wait)
+        self.addCleanup(bystander.kill)
+        for number in (signal.SIGKILL, signal.SIGTERM):
+            with self.subTest(signal=number.name):
+                for name in ('written', 'detached'):
+                    (self.tree / name).unlink(missing_ok=True)
+                launcher = subprocess.Popen([sys.executable, '-B', '-c', code, str(KB), str(self.tree), self.test_id],
+                                            env=dict(PATH='/usr/bin:/bin', TMPDIR=str(scratch)))
+                limit = time.monotonic() + 30
+                while not all((self.tree / name).exists() for name in ('written', 'detached')) and time.monotonic() < limit:
+                    time.sleep(0.05)
+                self.assertIsNone(launcher.poll())
+                launcher.send_signal(number)
+                launcher.wait()
+                limit = time.monotonic() + 15
+                while any(scratch.iterdir()) and time.monotonic() < limit:
+                    time.sleep(0.05)
+                self.assertEqual(list(scratch.iterdir()), [])
+                sizes = [(self.tree / name).stat().st_size for name in ('written', 'detached')]
+                time.sleep(1)
+                self.assertEqual([(self.tree / name).stat().st_size for name in ('written', 'detached')], sizes)
+                self.assertTrue((self.tree / 'tests/test_sample.py').exists())
+                self.assertIsNone(bystander.poll())
+
+    def test_the_guard_removes_each_named_folder_and_a_normal_end_leaves_it_idle(self):
+        if sys.platform != 'darwin':
+            self.skipTest('the guard runs on macOS only')
+        folders = [self.root / name for name in ('one', 'two')]
+        for folder in folders:
+            folder.mkdir()
+        with sandbox.guarded() as keep:
+            for folder in folders:
+                keep(folder)
+        time.sleep(0.5)
+        self.assertTrue(all(folder.is_dir() for folder in folders))
+        with mock.patch.object(sandbox, 'stop_sandboxed') as stop, mock.patch.object(sandbox.time, 'sleep'):
+            sandbox.guard_run([])
+            stop.assert_not_called()
+            sandbox.guard_run([json.dumps(str(folder)) + '\n' for folder in folders] + ['"/cut'])
+        self.assertEqual({call.args for call in stop.call_args_list}, {(folders[0],)})
+        self.assertFalse(any(folder.exists() for folder in folders))
+        with mock.patch.object(sandbox.subprocess, 'Popen', side_effect=OSError('no process')), self.assertRaisesRegex(
+                sandbox.SandboxUnavailable, 'the guard of the test run did not start'):
+            with sandbox.guarded():
+                pass
 
     def test_time_limit_of_a_trial_keeps_the_output_and_names_the_limit(self):
         self.host_runtime()

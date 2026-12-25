@@ -900,7 +900,9 @@
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"},
         {"when": "the request belongs to another session", "reason": "different session"},
-        {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"}
+        {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"},
+        {"when": "the output file has another state than previous_digest names", "reason": "stale output approval, with the file, its state and the previous_digest of a new request"},
+        {"when": "the sandbox denies an effect of the procedure", "reason": "the reply holds the status FAILED, and denied names the resource, the rule and the action"}
       ],
       "reads": ["journal", "policy", "procedure registry", "capability registry", "project files", "knowledge bases"],
       "interfaces": {

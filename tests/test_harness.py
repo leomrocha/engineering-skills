@@ -14,7 +14,6 @@ import sqlite3
 import tempfile
 import threading
 import time
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -115,7 +114,7 @@ class ProcedureSandbox(unittest.TestCase):
         self.assertIn("the start of the text", kept["left_out"])
         silent = dict(self.snapshot('print("{}")'), record={})
         registry.invoke(silent, {})
-        self.assertEqual(silent["record"], {})
+        self.assertEqual(silent["record"], dict(isolation=Path(SANDBOX).name))
 
     @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
     def test_a_failure_of_the_host_and_a_failure_of_the_procedure_have_different_errors(self):
@@ -139,10 +138,10 @@ class ProcedureSandbox(unittest.TestCase):
         for contract, limit in (({}, 600), ({"timeout_s": None}, None), ({"timeout_s": 7200}, 7200)):
             snapshot = self.snapshot("")
             snapshot["contract"].update(contract)
-            done = SimpleNamespace(returncode=0, stdout=b"{}", stderr=worker.STARTED.encode())
-            with patch.object(registry.subprocess, "run", return_value=done) as run:
-                registry.invoke(snapshot, {})
-            self.assertEqual(run.call_args.kwargs["timeout"], limit)
+            with patch.object(registry, "wait_for", side_effect=registry.ProcedureNotRun("fixture")) as wait:
+                with self.assertRaisesRegex(registry.ProcedureNotRun, "fixture"):
+                    registry.invoke(snapshot, {})
+            self.assertEqual(wait.call_args.args[2], limit)
 
     @unittest.skipUnless(SANDBOX and os.path.exists(SANDBOX), "no procedure sandbox on this host")
     def test_two_values_for_one_field_give_no_result_and_both_stay_visible(self):
@@ -155,8 +154,8 @@ class ProcedureSandbox(unittest.TestCase):
 
     def test_unsupported_host_runs_no_procedure(self):
         snapshot = self.snapshot("print('{}')")
-        with patch.object(sys, "platform", "freebsd14"), patch.object(registry.subprocess, "run") as run:
-            with self.assertRaisesRegex(OSError, "no supported procedure sandbox on freebsd14"):
+        with patch.object(sys, "platform", "freebsd14"), patch.object(registry.subprocess, "Popen") as run:
+            with self.assertRaisesRegex(registry.ProcedureNotRun, "no supported procedure sandbox on freebsd14"):
                 registry.invoke(snapshot, {})
         run.assert_not_called()
 

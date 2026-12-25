@@ -20,6 +20,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import time
 
 from loop_custody import local_path, validate_test_id
 
@@ -232,6 +233,51 @@ def stop_sandboxed(scratch):
             os.kill(pid, signal.SIGKILL)
 
 
+@contextmanager
+def guarded():
+    """macOS: start a process that ends the run when this launcher ends for any cause, also with SIGKILL. The function that
+    the context gives takes each temporary folder of the run, the folder of the test process first. The guard holds one end
+    of a pipe. When the pipe closes, the guard stops the processes of the run and removes these folders. Linux ends the
+    processes with --die-with-parent, and the folders stay there."""
+    if sys.platform != 'darwin':
+        yield lambda folder: None
+        return
+    try:
+        guard = subprocess.Popen([sys.executable, '-E', '-s', '-S', '-B', str(Path(__file__).resolve()), 'guard'], cwd='/',
+                                 env=CLEAN_ENV, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
+    except OSError as error:
+        raise SandboxUnavailable(f'the guard of the test run did not start: {error}') from error
+
+    def keep(folder):
+        try:
+            guard.stdin.write(json.dumps(str(Path(folder).resolve())).encode() + b'\n')
+            guard.stdin.flush()
+        except OSError as error:
+            raise SandboxUnavailable(f'the guard of the test run ended: {error}') from error
+
+    try:
+        yield keep
+    finally:
+        guard.kill()  # Before the end of the pipe: the guard acts after that end only.
+        guard.wait()
+        with suppress(OSError):
+            guard.stdin.close()
+
+
+def guard_run(lines):
+    """Wait for the end of the launcher, then stop the processes of its run and remove the folders that it named."""
+    folders = [json.loads(line) for line in lines if line.endswith('\n')]
+    try:
+        for pause in (0.3, 1, 0) if folders else ():
+            # A process that starts at the end of the launcher gets its profile some milliseconds later.
+            stop_sandboxed(Path(folders[0]))
+            time.sleep(pause)
+    finally:
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def invoke_group(argv, timeout):
     """Run argv in its own session. At the end, stop the process group and each process that left it and keeps the
     profile: macOS has no --die-with-parent. The output goes to files, so a child process cannot hold the caller."""
@@ -346,13 +392,15 @@ def has_private_name(path):
 
 
 @contextmanager
-def current_tree(root):
-    """Snapshot tracked working files and new loop/test code. Exclude all ignored private state."""
+def current_tree(root, keep=lambda folder: None):
+    """Snapshot tracked working files and new loop/test code. Exclude all ignored private state. keep receives the folder
+    before the copy (guarded)."""
     root = Path(root).resolve()
     tracked = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z'])
     extra = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z', '-o', '--exclude-standard',
                                      '--', 'tests', 'tools/improvement-loop', 'kb'])
     with tempfile.TemporaryDirectory(prefix='loop-selected-tests-') as temp:
+        keep(temp)
         tree = Path(temp).resolve()
         for files, new in ((tracked, False), (extra, True)):
             for raw in filter(None, files.split(b'\0')):
@@ -408,9 +456,10 @@ def run(tree, ids, *, verbose=False, snapshot=False, timeout=...):
         return result
 
     # Linux mounts an empty temporary folder. macOS gives the test process a new folder of the host.
-    with tempfile.TemporaryDirectory(prefix='loop-test-scratch-') as scratch:
+    with guarded() as keep, tempfile.TemporaryDirectory(prefix='loop-test-scratch-') as scratch:
+        keep(scratch)
         if snapshot:
-            with current_tree(tree) as copy:
+            with current_tree(tree, keep) as copy:
                 return finish(command(args, copy, ids, verbose, scratch=scratch, token=token))
         # improve.trial builds an independent Git repository using checkout-index.
         tree = Path(tree)
@@ -427,3 +476,7 @@ def run(tree, ids, *, verbose=False, snapshot=False, timeout=...):
             index = argv.index('--chdir')
             argv = argv[:index] + masks + argv[index:]
         return finish(argv)
+
+
+if __name__ == '__main__' and sys.argv[1:] == ['guard']:
+    guard_run(sys.stdin)
