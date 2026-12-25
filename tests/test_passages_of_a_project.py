@@ -469,6 +469,24 @@ export default function () { return 2; }
             "web/old.cjs": [(1, "trimSail")]})
         self.assertEqual((index.unread, index.languages), ([], ["JavaScript"]))
 
+    def test_the_functions_of_one_line_have_their_own_words_and_ids(self):
+        self.put("dist/app.js", "/* \u00e9 */ function sealValve(a){return a} function readGauge(b){return b};var c=1,turnShaft=function(d){return d},"
+                 "liftBeam=(e)=>e;const f={paintHull(){return 1}}\nfunction washDeck(){}\n")
+        for question, ident in (("seal valve", "dist/app.js#L1"), ("read gauge", "dist/app.js#L1C41"), ("turn shaft", "dist/app.js#L1C81"),
+                                ("wash deck", "dist/app.js#L2")):
+            with self.subTest(question=question):
+                self.assertEqual(self.ids(question, source="helpers"), [ident])
+        [row] = self.ask("lift beam", source="helpers")["references"]
+        self.assertEqual((row["labels"], row["finding"]), (["liftBeam"], "liftBeam=(e)=>"))
+
+    def test_a_file_with_one_long_line_needs_linear_storage(self):
+        def size(count):
+            source = "".join(f"function f{number}(a,b){{var c=a+b*{number};return c.value(d{number})}};" for number in range(count))
+            rows, _, _ = passages.script_passages("v.min.js", source + "var z=0" + "".join(f",g{number}=function(a){{return a}}" for number in range(count)))
+            self.assertEqual((len(rows), len({(row[0], row[6]) for row in rows})), (2 * count, 2 * count))
+            return len(json.dumps(rows))
+        self.assertLess(size(400), 5 * size(100))
+
     def test_the_reply_names_each_program_without_a_reader(self):
         self.put("own/w.py", "def weld_seam():\n    '''Weld the seam.'''\n")
         self.put("cmd/main.go", "func weldSeam() {}\n")

@@ -461,13 +461,22 @@ class PolicyInputs(unittest.TestCase):
     def test_a_sentence_of_the_user_gives_one_vpn_setting(self):
         for setting, sentences in {
                 "on": ("Connect the VPN before web access.", "Always use the VPN.", "Never turn the VPN off.", "VPN: on",
-                       "Ask for the VPN before each download.", "Le VPN est obligatoire."),
-                "off": ("Work without the VPN.", "No VPN needed.", "Turn the VPN off.", "I don't need the VPN.", "VPN: off", "Pas besoin de VPN."),
+                       "Ask for the VPN before each download.", "Le VPN est obligatoire.", "You must use the VPN.", "Don't turn off the VPN.",
+                       "Don't work without the VPN.", "You must not turn the VPN off.", "I want you to use the VPN.", "Active le VPN.",
+                       "Ne coupe pas le VPN.", "N'\u00e9teins pas le VPN.", "No VPN, no web access.",
+                       "The VPN is required for the archive portal and its pages.", "Each download needs the VPN."),
+                "off": ("Work without the VPN.", "No VPN needed.", "Turn the VPN off.", "I don't need the VPN.", "VPN: off", "Pas besoin de VPN.",
+                        "OK, no VPN needed, start the download.", "The VPN is not needed for this work.", "Ne pas utiliser de VPN.", "You must not use the VPN."),
                 "confirmed": ("I am on the VPN.", "The VPN is connected.", "OK, I am already on the VPN, start the download.",
                               "Je suis sur le VPN."),
                 None: ("Is the VPN connected?", "If I am on the VPN, start.", "Design a site where the VPN is required for remote access.",
                        "Add a rule: the VPN is mandatory.", "Turn off the VPN of the test bench.", "Write a test: the VPN is connected.",
-                       "The VPN client must be updated.", "Check the VPN.", "The VPN was connected yesterday.")}.items():
+                       "The VPN client must be updated.", "Check the VPN.", "The VPN was connected yesterday.",
+                       "The old design had no VPN.", "The pump station needs no VPN.", "Change the text to VPN is not needed.",
+                       "The old design is simple, no VPN needed.", "The note states that no VPN is needed.", "I am probably on the VPN.",
+                       "I think I am on the VPN.", "Maybe turn the VPN off.", "The VPN is running, review its firewall load.",
+                       "The remote operators must use the VPN.", "The plant needs a VPN.", "Never expose the controller without a VPN.",
+                       "Enable the VPN in the installer.")}.items():
             for sentence in sentences:
                 with self.subTest(sentence=sentence):
                     self.assertEqual(policy.vpn_setting(sentence), setting)

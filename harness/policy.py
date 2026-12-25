@@ -50,7 +50,7 @@ CONDITION = (r"(?:if|when|whenever|unless|while|where|until|except|because|since
 # An exception reverses a sentence without a requirement: "no VPN unless the site is external".
 EXCEPTION = re.compile(r"\b(?:unless|except|until|only|sauf|à moins|jusqu'|uniquement|seulement|hors)\b")
 VPN_VERB = (r"(?:(?:re)?connect(?: to)?|use|enable|activate|confirm|check|verify|start|turn on|switch on|open|join|establish|"
-            r"require|ensure|make sure|ask(?: \w+){0,2}? for|(?:re)?connecte[zr]?(?:-vous)?|utilise[zr]?|active[zr]|confirme[zr]?|vérifie[zr]?|"
+            r"require|ensure|make sure|ask(?: \w+){0,2}? for|(?:re)?connecte[zr]?(?:-vous)?|utilise[zr]?|active(?:[zr]|(?= (?:le|mon|ton|votre|un) vpn))|confirme[zr]?|vérifie[zr]?|"
             r"lance[zr]?|démarre[zr]?|allume[zr]?|établi(?:r|ssez)|assure[zr]?(?:-vous)?)")
 VPN_OFF = (r"(?:off|down|disconnected|disabled|inactive|unavailable|(?:not|n't|not yet) (?:on|up|connected|active|enabled|running)|"
            r"éteint|coupé|déconnecté|désactivé|inactif|pas (?:connecté|actif|activé))")
@@ -59,8 +59,8 @@ VPN_STATE_OFF = re.compile(rf"\bvpns?\b(?: \S+){{0,3}}? {VPN_OFF}\b|\bvpn isn't 
 VPN_KEPT = re.compile(
     r"\b(?:no|not|never|nothing|cannot|ne|pas|jamais|aucune?|interdite?s?|forbidden|prohibited|refuse)\b.*"
     r"\b(?:without|unless|until|before|except|sans|avant|sauf|tant que)\b.*\bvpn"
-    r"|\b(?:not|never|ne|jamais)\b.{0,24}\b(?:forget|omit|skip|bypass|disable|disconnect|turn off|oubli\w+|désactiv\w+|"
-    r"déconnect\w+|contourn\w+)\b.*\bvpn"
+    r"|(?:\b(?:not|never|ne|jamais)\b|\bn').{0,24}\b(?:forget|omit|skip|bypass|disable|disconnect|(?:turn|switch) off|oubli\w+|désactiv\w+|"
+    r"déconnect\w+|contourn\w+|coup(?:e[zr]?|ons)|étei\w+|quitte[zr]?)\b.*\bvpn"
     r"|\b(?:not|never)\b.{0,16}\b(?:turn|switch) (?:\S+ ){0,2}?vpn off\b|\bn'oubli\w+\b.*\bvpn"
     r"|\bvpn\b.*\b(?:not optional|never optional|pas (?:facultatif|optionnel)|non facultatif)\b"
     r"|\bvpn\b.*\b(?:not|never|ne|jamais)\b.{0,16}\b(?:(?:be|stay|remain) (?:off|disabled|disconnected|skipped|bypassed|turned off)|"
@@ -340,6 +340,7 @@ def vpn_rule(sentence):
     connection, a heading or a description. Each other sentence gives None. The words are English and French.
     """
     line = " ".join(sentence.casefold().replace("\u2019", "'").replace("*", " ").replace("`", " ").replace("_", " ").split())
+    line = re.sub(r"\b(do|does|did|must|should|need)n't\b", r"\1 not", line)
     heading = line.startswith("#")
     line = re.sub(r"^(?:[-+#>|\s]+|\d+[.)]\s+)+", "", line)
     if not VPN.search(line):
@@ -373,8 +374,8 @@ def vpn_rule(sentence):
     return None if None in found and not (heading and len(line.split()) < 5) else False
 
 
-def vpn_sentences(source):
-    """The sentences of an instruction file that name a VPN. A line break inside a paragraph ends no sentence."""
+def split_sentences(source):
+    """The sentences of a text. A line break inside a paragraph ends no sentence."""
     blocks, open_block = [], False
     for line in source.splitlines():
         start = re.match(r"\s*(?:[-*+>|#]|\d+[.)]\s)", line)
@@ -385,66 +386,139 @@ def vpn_sentences(source):
         else:
             blocks.append(line.strip())
             open_block = not re.match(r"\s*[#|]", line)
-    return [sentence for block in blocks for sentence in re.split(r"(?<=[.!?;])\s+", block)
-            if VPN.search(sentence.casefold())]
+    return [sentence for block in blocks for sentence in re.split(r"(?<=[.!?;])\s+", block)]
+
+
+def vpn_sentences(source):
+    """The sentences of an instruction file that name a VPN."""
+    return [sentence for sentence in split_sentences(source) if VPN.search(sentence.casefold())]
 
 
 # A complete statement of the present: "yes, I am on the VPN now". A condition or a further word gives no confirmation.
+VPN_NOW = r"(?: (?:now|already|just|finally|currently|definitely))?"
+VPN_OPENER = r"(?:(?:yes|ok|okay|fine|done|now|and|so|please|oui|voilà|veuillez) )*"
 VPN_PRESENT = re.compile(
-    r"(?:(?:yes|ok|okay|fine|done|now|and|oui|voilà) )*"
-    r"(?:(?:i am|i'm|we are|we're)(?: \w+ly| now| already)? (?:on|behind|connected to|using) (?:the |a |my |our )?(?:\w+ )?vpn"
+    VPN_OPENER + rf"(?:(?P<user>(?:i am|i'm|we are|we're){VPN_NOW} (?:on|behind|connected to|using) (?:the |a |my |our )?(?:\w+ )?vpn"
     r"|(?:i|we)(?: have|'ve)?(?: just| already| now)? (?:connected(?: to)?|activated|started|enabled|confirm|turned on|switched on) (?:the |my |our )?vpn"
     r"|(?:i|we)(?: have|'ve)?(?: just| already| now)? (?:turned|switched) (?:the |my |our )?vpn on"
-    r"|(?:the |my |our )?vpn(?: is|'s)(?: \w+ly| now| already)? (?:on|up|connected|active|enabled|running|confirmed)"
+    r"|je suis(?: déjà| bien)? (?:sur le|connectée? au|derrière le) vpn|j'ai(?: déjà| bien)? (?:connecté|activé|lancé|démarré) (?:le |mon )?vpn)"
+    rf"|(?:the |my |our )?vpn(?: is|'s){VPN_NOW} (?:on|up|connected|active|enabled|running|confirmed)"
     r"|(?:the )?vpn (?:connected|confirmed)"
-    r"|je suis(?: déjà| bien)? (?:sur le|connectée? au|derrière le) vpn|j'ai(?: déjà| bien)? (?:connecté|activé|lancé|démarré) (?:le |mon )?vpn"
     r"|(?:le |mon )?vpn est(?: déjà| bien)? (?:connecté|actif|activé|allumé|en marche|confirmé))"
     r"(?: (?:now|already|again|today|here|on this machine|maintenant|déjà))*")
 VPN_WITHOUT = re.compile(
     r"(?:(?:please|now|just|i|we|will|you can|we can|let us|let's) )*(?:work|go(?: on| ahead)?|continue|proceed|search|browse|run|start|do it|travaille[zr]?|"
     r"continue[zr]?|cherche[zr]?)(?: \w+){0,3}? (?:without|sans) (?:the |a |any |le )?vpn(?: check)?")
+# A complete order or statement that ends the check: "no VPN needed", "I don't need the VPN today", "turn the VPN off".
+VPN_ENDED = re.compile(
+    VPN_OPENER + r"(?:no vpn(?: check)?(?:(?: is)? (?:needed|required|necessary))?|(?:there is )?no need (?:for|of|to use|to connect(?: to)?) (?:the |a |any )?vpn"
+    r"|(?:the |a |my |our )?vpn(?: check)? is (?:(?:not|no longer) (?:needed|required|necessary|mandatory|obligatory)|optional|unnecessary)"
+    r"|(?:the |a )?vpn need not be (?:used|on)"
+    r"|(?:(?:i|we|you) )?(?:do not|no longer) (?:need|require|want|use|(?:have|need) to use|connect(?: to)?)(?: to use)? (?:the |a |any |my |our )?vpn"
+    r"|(?:(?:turn|switch) off|disconnect(?: from)?|disable|deactivate|stop|close|leave|exit|quit) (?:the |my |our )?vpn(?: check)?"
+    r"|(?:turn|switch|put|keep|leave) (?:the |my |our )?vpn (?:check )?off"
+    r"|pas (?:besoin )?de vpn|aucun vpn(?: n'est)? (?:nécessaire|requis)|(?:le )?vpn n'est (?:pas|plus) (?:nécessaire|obligatoire|requis|utile)"
+    r"|(?:le )?vpn est (?:facultatif|inutile)|(?:je n'ai|nous n'avons|tu n'as|vous n'avez|on n'a) (?:pas|plus) besoin (?:du|de|d'un) vpn"
+    r"|(?:n'utilise[zr]?|n'active[zr]?|ne connecte[zr]?) (?:pas|plus) (?:le |de |mon )?vpn"
+    r"|ne (?:pas|plus) (?:utiliser|activer|connecter) (?:le |de |mon )?vpn"
+    r"|(?:éteins|éteignez|éteindre|coupe[zr]?|désactive[zr]?|déconnecte[zr]?|quitte[zr]?) (?:le |mon |ton |votre )?vpn)"
+    r"(?: (?:now|today|here|again|any ?more|any longer|at the moment|for now|please|maintenant|ici|aujourd'hui"
+    r"|(?:for|in) (?:this|it|(?:this|the|my|our) (?:work|task|job|project|session|search(?:es)?|downloads?|requests?|discussion))"
+    r"|pour (?:ce travail|cette tâche|ce projet)))*")
 VPN_ASKED = re.compile(r"(?:is|are|was|does|do (?:i|we|you)|did|should|can|could|would|what|which|who|why|how|where|when|qui|quel\w*|"
                        r"pourquoi|comment|est-ce|faut-il|dois-je)\b"
                        # One check of the connection is a task, and it sets nothing.
                        r"|(?:please )?(?:check|verify|vérifie[zr]?) (?:the |le |my )?vpn\b")
-# An order on a VPN as the object of the work: "connect the VPN of the plant to the router".
-VPN_OBJECT_OF_WORK = re.compile(r"\bvpns? (?:to|of|between|from|du|des|de la|entre|vers)\b")
+# An order on a VPN as the object of the work: "connect the VPN of the plant to the router", "enable the VPN in the installer".
+VPN_OBJECT_OF_WORK = re.compile(r"\bvpns? (?:(?:to|of|between|from|du|des|de la|entre|vers)\b|(?:tunnels?|topolog\w+|gateways?|services?|throughput)\b"
+                                r"|(?:in|on) (?:the|a|an|router) (?!background\b|session\b|project\b))")
+# A doubt, or a sentence that gives the words of another text or person. None of them states what the user sets.
+VPN_DOUBT = re.compile(
+    r"\b(?:probably|possibly|maybe|perhaps|likely|presumably|supposedly|apparently|normally|almost|nearly|seems?|unsure|(?:not|never) (?:sure|certain)"
+    r"|(?:i|we) (?:think|guess|believe|hope|suppose|assume)|might|peut-être|probablement|normalement|presque|sans doute|semble|je (?:crois|pense|suppose)"
+    r"|j'espère|pas sûre?)\b")
+VPN_REPORTED = re.compile(
+    r"\b(?:says?|said|stat(?:es|ed)|claims?|writes?|wrote|text|sentence|title|label|heading|wording|replace|rename|rewrite|translate|quote|"
+    r"specif(?:y|ies|ied|ication)|requirement|dit|écri\w+|texte|phrase|titre|remplace\w*|tradui\w+)\b")
+# The words after a statement on "the VPN" take it as an object: "the VPN is running, review its firewall load".
+VPN_ITS = re.compile(r"[\s,;.!:-]*(?:(?:and|then|please|et|puis) )*(?!(?:and|or|et|ou)\b)[\w-]+ (?:its|son|sa|ses)\b")
+VPN_PERSON_DUTY = re.compile(
+    r"^(?:please )?(?:(?:you|we|i|(?:all |the |each |every |my |your )?agents?|everyone|tu|vous|nous|je|on)(?: all| always| also)? (?:must|shall|should|"
+    r"have to|has to|need to|needs to|dois|doit|devez|devons)(?: always| also| toujours)?|(?:i|we) want (?:you|the agents|all agents) to) ")
+# Web work beside a duty: "each download needs the VPN", "no web search without VPN". "Each technician" names a person.
+VPN_USE = rf"(?:{VPN_GENERAL.pattern}|\b(?:access|downloads?|uploads?|requests?|work)\b)"
+VPN_STATEMENT = re.compile(
+    r"(?:(?:the|a|le|un) )?vpn\b"
+    rf"|(?:(?:never|always|do not|toujours|jamais|ne)\b|n').*(?:{WEB_WORK.pattern}|{VPN_KEEP_UP.pattern}|\b(?:skip|bypass|forget|omit|oubli\w*)\b)"
+    rf"|(?:web|internet|online|network|no|pas|each|every|any|all)\b.*{VPN_USE}"
+    r"|[\w ]*\b(?:over|through|via|by|par) (?:the |le )?vpn only")
 
 
-def vpn_setting(sentence):
+def _spoken(sentence):
+    """Return one sentence of a prompt in the form that the patterns of the live discussion read."""
+    line = " ".join(sentence.casefold().replace("\u2019", "'").replace("*", " ").replace("_", " ").split()).rstrip(" .!;")
+    line = re.sub(r"^(?:[-+#>|\s]+|\d+[.)]\s+)+", "", line)
+    line = re.sub(r"\b(do|does|did|must|should|need|is)n't\b", r"\1 not", line)
+    if duty := VPN_PERSON_DUTY.match(line):
+        line = re.sub(r"^(?:not|pas) ", "do not ", line[duty.end():])
+    return line
+
+
+def vpn_setting(sentence, after=""):
     """Read one sentence of the user in the live discussion: `on`, `off`, `confirmed`, or None for each other sentence.
 
-    `vpn_rule` decides if a sentence orders the VPN. A question, a description and a VPN as an object of the work set nothing.
+    `vpn_rule` decides if a sentence orders the VPN. `off` and `confirmed` need a complete known statement, because a wrong one
+    ends a check. A question, a doubt, a description, a text to write and a VPN as an object of the work set nothing. `after` holds
+    the words after the sentence.
     """
-    line = " ".join(sentence.casefold().replace("\u2019", "'").replace("*", " ").replace("_", " ").split()).rstrip(" .!")
-    line = re.sub(r"^(?:[-+#>|\s]+|\d+[.)]\s+)+", "", line)
-    if not VPN.search(line) or line.endswith("?") or VPN_ASKED.match(line) or VPN_OBJECT_OF_WORK.search(line):
+    line = _spoken(sentence)
+    if not VPN.search(line) or line.endswith("?") or VPN_ASKED.match(line) or VPN_OBJECT_OF_WORK.search(line) or VPN_DOUBT.search(line):
         return None
-    if value := re.fullmatch(r"vpn ?[:=|] ?(\w+)", line):
-        return "on" if value[1] in VPN_YES else "off" if value[1] in VPN_NO else None
+    if value := re.fullmatch(r"vpn ?[:=|]? ?(\w+)", line):
+        return "on" if value[1] in VPN_YES else "off" if value[1] in VPN_NO else "confirmed" if VPN_PRESENT.fullmatch(line) else None
     if re.search(r":.*\bvpn", line):
         return None  # "Write a test: the VPN is connected" gives a text and states nothing.
-    conditional = re.search(rf"\b{CONDITION}\b", line)
     parts = [part.strip() for part in re.split(r"[,;:]| (?:and|but|so|et|mais|donc|–|—|-) ", line)]
     named = [part for part in parts if VPN.search(part)]
-    if not conditional and len(named) == 1:
-        if VPN_PRESENT.fullmatch(named[0]):
-            return "confirmed"
-        if VPN_WITHOUT.fullmatch(named[0]):
-            return "off"
-    rule = vpn_rule(sentence)
-    if rule is False and not conditional and not VPN_THING.search(line) and not VPN_DESCRIBED.search(line) and any(
-            re.search(r"\bvpn\b(?: (?:is|n'est|off|check|here|now|today|not|no longer|needed|required|necessary|mandatory|pas|obligatoire|"
-                      r"nécessaire|requis|est|needs?|use[ds]?|today|optional|facultatif|be|to))*$", part)
-            and (VPN_NONE.search(part) or VPN_FREE.search(part) or VPN_END.search(part)) for part in named):
-        return "off"
-    if rule is not True:
+    if VPN_REPORTED.search(line[:VPN.search(line).start()]):
         return None
-    order = VPN_ORDER.search(line) or VPN_SET.search(line)
-    statement = re.match(r"(?:(?:the|a|le|un) )?vpn\b|(?:web|internet|online|network|each|every|any|all|no|never|always|do not|don't|toujours|"
-                         r"jamais|pas|ne|n')\b|\w+ (?:\w+ )?(?:requires?|needs?) (?:the |a )?vpn|[\w ]*\b(?:over|through|via|by|par) (?:the |le )?vpn only", line)
+    required, conditional = vpn_rule(line) is True, re.search(rf"\b{CONDITION}\b", line)
+    if not conditional and len(named) == 1:
+        present = VPN_PRESENT.fullmatch(named[0])
+        if present and present["user"]:
+            return "confirmed"
+        # "The old design is simple, no VPN needed": the sentence starts with another subject.
+        subject = named[0] != parts[0] and re.match(r"(?:the|this|that|these|those|an?|each|every|its|le|la|les|une?|ce|cette)\b", parts[0])
+        rest = line[line.index(named[0]) + len(named[0]):] + " " + " ".join(after.casefold().split())
+        ended = not required and (VPN_WITHOUT.fullmatch(named[0]) or VPN_ENDED.fullmatch(named[0]))
+        if present or ended:
+            return None if subject or VPN_ITS.match(rest) else "confirmed" if present else "off"
+    if not required:
+        return None
     before = re.search(rf"\b{CONDITION}\b", line[:VPN.search(line).start()])
-    return "on" if order or statement and not before else None
+    return "on" if VPN_ORDER.search(line) or VPN_SET.search(line) or VPN_STATEMENT.match(line) and not before else None
+
+
+def vpn_settings(source):
+    """Read the text of a prompt: the settings of its sentences, and the sentences on the use of a VPN that set nothing.
+
+    The second list holds an order that the code cannot give to the user, and a doubt on the connection.
+    """
+    found, unread, sentences = [], [], split_sentences(source)
+    for number, sentence in enumerate(sentences):
+        if not VPN.search(sentence.casefold()):
+            continue
+        if setting := vpn_setting(sentence, " ".join(sentences[number + 1:number + 2])):
+            found.append(setting)
+            continue
+        line = _spoken(sentence)
+        if line.endswith("?") or ":" in line or VPN_ASKED.match(line) or VPN_OBJECT_OF_WORK.search(line) or VPN_REPORTED.search(line):
+            continue
+        # "The VPN is running, review its firewall load" can state the connection of the user or describe an object.
+        doubt = VPN_PRESENT.match(line) or VPN_DOUBT.search(line) and re.search(r"\b(?:on|up|connected|behind|using|sur|connectée?)\b", line)
+        if doubt or vpn_rule(line) is True and not re.search(rf"\b{CONDITION}\b", line[:VPN.search(line).start()]):
+            unread.append(sentence)
+    return found, unread
 
 
 def resolve(store, state):
