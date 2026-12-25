@@ -374,8 +374,101 @@ def lifecycle(store, data, observed, calls):
 IMAGE_BYTES = {".png": b"\x89PNG\r\n\x1a\nsynthetic", ".jpg": b"\xff\xd8\xff\xe0synthetic"}
 
 
+def recovered(store, action, request, operation, calls, die):
+    """Stop the run of one request with `die`, then finish the same request. Return its job and the ended claim."""
+    ident = request["request_id"]
+    calls.append(f"eng_sk.{action}")
+    with die:
+        try:
+            invoke(store, action, request, operation=operation)
+        except KeyboardInterrupt:
+            pass
+    calls.append("eng_sk.status")
+    stopped = invoke(store, "status", None, request_id=ident, detail=None, since=None, reference=None)
+    calls.append("eng_sk.recover")
+    invoke(store, "recover", None, request_id=ident, force=False)
+    calls.append("eng_sk.resume")
+    return invoke(store, "resume", None, request_id=ident), stopped
+
+
+def worker_reconciled(store, ident, stopped):
+    """True when the stopped request finished under its ID with a new claim, and no second result or live run exists."""
+    state = store.snapshot()
+    job = state["jobs"][ident]
+    return (stopped.get("claim_state") == "ENDED" and job["status"] == "VERIFIED" and job["claim"] != stopped["claim"]
+            and [row["status"] for row in job.get("failed_attempts", ())] == ["INTERRUPTED"] and not state["quarantine"]
+            and all(store.claim_state(row) != "RUNNING" for row in state["jobs"].values() if row.get("claim")))
+
+
+SNAPSHOT_STEP = """import hashlib, json, os, sys
+given = json.load(open(sys.argv[1]))
+used = given.get("steps", {{}})
+read = {{name: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+        for name, value in used.items()}}
+print(json.dumps(dict(count={count}, read=json.dumps(read, sort_keys=True), mark=os.urandom(8).hex())))
+"""
+
+
+def snapshot_steps(store, data, calls):
+    """Run a synthetic procedure of three steps, stop it after one step, finish it, and then change one input.
+
+    Return the labels that the journal shows. `verify.consumed-input`: each step states the digest of each result that
+    it read, and the journal holds this digest for the needed step. `invalidate.dependents-only`: the changed step and
+    its dependents ran again, and the independent step kept its result.
+    """
+    object_keys(data, ("given", "change"))
+    formulas = {"failure": "given['failure']", "recovery": "given['recovery']",
+                "added": "used['recovery']['count'] - given['base']"}
+    for name, formula in formulas.items():
+        (store.project / f"{name}.py").write_text(SNAPSHOT_STEP.format(count=formula), encoding="utf-8")
+    step = lambda name, inputs, needs: dict(id=name, action=f"Count the {name} records.", entry=f"{name}.py", inputs=inputs,
+                                            needs=needs, outputs=[dict(name="count", type="number")])
+    given = data["given"]
+    contract = dict(
+        operation="snapshot-count", role="software-engineer", owner="operator", entry="added.py",
+        dependencies=["failure.py", "recovery.py"], checks=["count"], term="snapshot", source="synthetic fixture",
+        conditions={"unit": "occurrences"}, cases=[dict(input=given, expected={"count": given["recovery"] - given["base"]})],
+        definition=dict(goal="Count the records of a snapshot", effects=[], outputs=[dict(name="count", type="number")],
+                        inputs=[dict(name=name, type="number") for name in ("failure", "recovery", "base")],
+                        steps=[step("failure", ["failure"], []), step("recovery", ["recovery"], []),
+                               step("added", ["base"], ["recovery"])]))
+    calls.extend(("eng_sk.stage", "eng_sk.activate"))
+    revision = invoke(store, "stage", contract)["revision"]
+    invoke(store, "activate", None, operation="snapshot-count", revision=revision, previous=None, reviewer="reviewer")
+
+    def after_first_step(snapshot, inputs, original=registry.invoke):
+        def keep(rows):
+            snapshot["keep"](rows)
+            raise KeyboardInterrupt
+        return original(dict(snapshot, keep=keep), inputs)
+
+    request = lambda ident, values: dict(request_id=ident, conditions={"unit": "occurrences"}, input=values)
+    first, stopped = recovered(store, "execute", request("snapshot-1", given), "snapshot-count", calls,
+                               patch.object(registry, "invoke", side_effect=after_first_step))
+    calls.append("eng_sk.execute")
+    second = invoke(store, "execute", request("snapshot-2", {**given, **data["change"]}), operation="snapshot-count")
+    found = set()
+    jobs = [store.snapshot()["jobs"][job["request_id"]] for job in (first, second)]
+    if not worker_reconciled(store, "snapshot-1", stopped) or any(job["status"] != "VERIFIED" for job in jobs):
+        return found
+    rows = [{row["id"]: row for row in job["steps"]} for job in jobs]
+    needs = {"failure": [], "recovery": [], "added": ["recovery"]}
+    if all(json.loads(steps[name]["result"]["read"]) == {need: steps[need]["result_digest"] for need in needs[name]}
+           for steps in rows for name in needs):
+        found.add("verify.consumed-input")
+    ran = {name for name in needs if rows[1][name]["result"]["mark"] != rows[0][name]["result"]["mark"]}
+    changed = {name for name in ("failure", "recovery") if name in data["change"]}
+    if (ran == changed | {name for name in needs if changed & set(needs[name])}
+            and {name for name in needs if rows[1][name]["state"] == "reused"} == set(needs) - ran):
+        found.add("invalidate.dependents-only")
+    return found
+
+
 def shared_calculation(store, data, calls):
     """Send one synthetic calculation for each purpose. Return a line for each receipt, and a check of the journal.
+
+    A request with `stopped` loses its process after the claim, and the same request then finishes. The check names
+    `reconcile.worker` when this request has one result under its ID and no run is left.
 
     The check names `reuse.success` when each later receipt names the first one as its source and ran no program. It
     names `preserve.order` when the journal completed the receipts in this order and the first one did not change.
@@ -394,12 +487,17 @@ def shared_calculation(store, data, calls):
     calls.append("eng_sk.activate")
     invoke(store, "activate", None, operation="height-difference", revision=receipt["revision"], previous=None,
            reviewer="reviewer")
-    lines, jobs, first = {}, [], None
+    lines, jobs, first, ended = {}, [], None, {}
     for row in data["requests"]:
-        object_keys(row, ("request_id", "purpose"))
-        calls.append("eng_sk.execute")
-        job = invoke(store, "execute", {"request_id": identifier(row["request_id"]), "conditions": {"unit": "px"},
-                                        "input": {**data["given"], "purpose": string(row["purpose"])}}, operation="height-difference")
+        object_keys(row, ("request_id", "purpose"), ("stopped",))
+        request = {"request_id": identifier(row["request_id"]), "conditions": {"unit": "px"},
+                   "input": {**data["given"], "purpose": string(row["purpose"])}}
+        if row.get("stopped"):
+            job, ended[row["request_id"]] = recovered(store, "execute", request, "height-difference", calls,
+                                                      patch.object(registry, "invoke", side_effect=KeyboardInterrupt))
+        else:
+            calls.append("eng_sk.execute")
+            job = invoke(store, "execute", request, operation="height-difference")
         require(job["status"] == "VERIFIED", "synthetic calculation did not pass")
         jobs.append(job["request_id"])
         first = first or digest(store.snapshot()["jobs"][job["request_id"]])
@@ -412,6 +510,8 @@ def shared_calculation(store, data, calls):
         stored = store.snapshot()["jobs"]
         source, later = stored[jobs[0]], [stored[ident] for ident in jobs[1:]]
         found = set()
+        if ended and all(worker_reconciled(store, ident, stopped) for ident, stopped in ended.items()):
+            found.add("reconcile.worker")
         if later and all(job["calculation_record"]["invocation_count"] == 0 and job["output_digest"] == source["output_digest"]
                          and job["calculation_record"]["reused_from"]["receipt_digest"] == digest(source) for job in later):
             found.add("reuse.success")
@@ -425,14 +525,16 @@ def shared_calculation(store, data, calls):
 
 def render_report(store, data, observed, calls):
     """Write the synthetic records and images of a case, then let the public command read those that its sections name."""
-    object_keys(data, ("request_id", "original_request", "sections"), ("role", "records", "image_files", "calculation"))
+    object_keys(data, ("request_id", "original_request", "sections"), ("role", "records", "image_files", "calculation", "steps"))
     require(isinstance(data["sections"], list) and len(data["sections"]) <= 64, "invalid report sections")
-    request = {key: value for key, value in data.items() if key not in ("records", "image_files", "calculation")}
+    request = {key: value for key, value in data.items() if key not in ("records", "image_files", "calculation", "steps")}
     records, check = dict(data.get("records", {})), None
     if "calculation" in data:
         lines, check = shared_calculation(store, data["calculation"], calls)
         name = data["calculation"]["record"]
         records[name] = {**records[name], "terms": {**records[name]["terms"], **lines}}
+    if "steps" in data:
+        observed["obligations"].update(snapshot_steps(store, data["steps"], calls))
     for name in data.get("image_files", ()):
         path = Path(identifier(name))
         require(path.suffix in IMAGE_BYTES and not path.is_absolute() and ".." not in path.parts, "invalid image name")

@@ -632,7 +632,7 @@ def invoke(store, args):
         job = operations.prepare(store, args.operation, data)
         if action == "execute":
             if job.get("request_id") and job.get("status") in {
-                    "PENDING", "BLOCKED", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED", "CLAIMED"}:
+                    "PENDING", "BLOCKED", "VERIFIED", "FAILED", "INTERRUPTED", "CONFLICT", "QUARANTINED", "CLAIMED", "HANDED_OFF"}:
                 return operations.continue_goal(store, job["request_id"], prepared_reply=job)
             if job["status"] == "AVAILABLE":
                 handlers = {
@@ -711,6 +711,7 @@ def exit_code(action, value):
     if action == "recover" and status == "INTERRUPTED":
         return 0  # The command reached its goal.
     return int(operations.lacks_result(value) or value.get("claim_state") == "ENDED"
+               or (status == "HANDED_OFF" or value.get("open_effects")) and action in {"execute", "resume"}
                or status == "CANCELLED" and action in {"execute", "resume", "dispatch"})
 
 

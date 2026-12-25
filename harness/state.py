@@ -75,7 +75,7 @@ def private(path):
 
 
 def save(path, data):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as f:
         tmp = Path(f.name)
         try:
             f.write(data)
@@ -89,6 +89,17 @@ def save(path, data):
                 os.close(fd)
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def remove_stopped_writes(path):
+    """Remove each temporary file that `save` left for this path. The caller holds the lock of the path, so its writer ended."""
+    for left in path.parent.glob(f".{path.name}.*.tmp"):
+        try:
+            info = left.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1:
+                left.unlink()
+        except OSError:
+            continue  # The file stays. It has no effect on the journal.
 
 
 def candidate_name(claim):
@@ -311,6 +322,21 @@ class Store:
         finally:
             os.close(fd)
 
+    def remove_ended_claims(self):
+        """Remove each lock file that no process holds. A run takes its lock inside a transaction, so none is half made."""
+        for path in (self.base / "claims").glob("*.lock"):
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                try:
+                    info = os.fstat(fd)
+                    if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1:
+                        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                        path.unlink()
+                finally:
+                    os.close(fd)
+            except OSError:
+                continue  # A process holds the lock, or the file is no lock file of this user.
+
     @contextmanager
     def transaction(self):
         private(self.base)
@@ -320,6 +346,8 @@ class Store:
         with os.fdopen(fd, "r+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             path = self.base / "state.json"
+            remove_stopped_writes(path)
+            self.remove_ended_claims()
             state = self.read_state()
             before = digest(state)
             for key in STAGE_JOURNAL:

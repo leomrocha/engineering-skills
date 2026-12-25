@@ -105,7 +105,7 @@ def serve(store):
                 result = dict(
                     content=[dict(type="text", text=text_payload)],
                     structuredContent=value,
-                    isError=operations.lacks_result(value),
+                    isError=operations.lacks_result(value) or action in ("execute", "resume") and bool(value.get("open_effects")),
                 )
             else:
                 raise ValueError("unknown method")

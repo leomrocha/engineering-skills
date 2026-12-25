@@ -117,6 +117,7 @@
     "tests/test_partial_reuse.py",
     "tests/test_session_recovery.py",
     "tests/test_result_reuse.py",
+    "tests/test_interruption_recovery.py",
     "tests/test_change_impact.py",
     "installers/codex-cli/CANDIDATE.json",
     "installers/codex-cli/DESIGN-CONTRACT.md",

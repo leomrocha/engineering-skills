@@ -223,15 +223,18 @@ def safe_failure(error, *, operation=None, request_id=None, source=None):
     if isinstance(error, KeyError) and reason:
         reason = f"{fallback.rstrip('.')}: {reason.strip(chr(39))}."
     # A long run of characters with a digit or an upper-case letter can be a key. A name of readable parts is none.
-    opaque = any(re.search(r"[A-Z0-9]", word) and word not in (operation, request_id) and not readable_name(word)
+    shown = (operation, request_id, getattr(error, "handoff_id", None))
+    opaque = any(re.search(r"[A-Z0-9]", word) and word not in shown and not readable_name(word)
                  for word in re.findall(r"(?<![A-Za-z0-9])[A-Za-z0-9_+/=-]{24,}(?![A-Za-z0-9])", reason))
     reason = reason if reason and not UNSAFE_REASON.search(reason) and not ACCESS_VALUE.search(reason) and not opaque else fallback
     # Keep a known revision-change diagnosis when a surrounding locator or
     # source detail makes the full exception unsuitable for display.
-    known = re.search(r"(?i)\binput revision changed\b|^required knowledge changed\b", str(error))
+    known = re.search(r"(?i)\binput revision changed\b|^required knowledge changed\b|^request ID conflict\b", str(error))
     if reason == fallback and known:
-        reason = known.group().lower()
+        reason = known.group() if known.group().startswith("request") else known.group().lower()
     result = dict(status="BLOCKED", failure_code=failure_code, reason=reason)
+    if getattr(error, "open_effects", None):
+        result["open_effects"] = error.open_effects
     locator = {}
     if operation:
         locator["operation"] = operation
@@ -5648,6 +5651,70 @@ def validate_target(target):
         text(target["output_target"], strict=True)
 
 
+def effect_outcome(row):
+    """The recorded outcome of a handed-off effect, or None before its first receipt."""
+    if "receipt" not in row:
+        return None
+    return (row.get("effect_check") or {}).get("status", row["receipt"].get("software_status"))
+
+
+def effect_open(row):
+    """True while no answer and no reading of the target states the outcome. A cancellation reads no target."""
+    return effect_outcome(row) in {None, "UNKNOWN"}
+
+
+def declared_effect(state, row):
+    """The declaration of a handed-off effect in its authorization, also after the end of that authorization."""
+    event = state["decision_events"].get(row["stage_ref"]["authorization_event_id"], {})
+    return next((item for item in event.get("record", {}).get("effects", ()) if item["effect_id"] == row["effect_id"]), {})
+
+
+def open_effects(store, state, rows):
+    """Describe each open effect: its target, the expected value, and the fact that no record gives."""
+    found = []
+    for row in rows:
+        if not effect_open(row):
+            continue
+        since, shown = row.get("handed_off"), json.dumps(row["target"], ensure_ascii=False)
+        other = row.get("session") != store.session
+        command = shlex.join(["eng_sk", *(["--session", row["session"]] if other and row.get("session") else []), "stage-result"])
+        found.append(dict(
+            request_id=row["request_id"], handoff_id=row["handoff_id"], effect_id=row["effect_id"], target=row["target"],
+            payload_digest=row["payload_digest"],
+            since=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(since)) if since else None,
+            answer=effect_outcome(row), expected=declared_effect(state, row).get("expected_effect"),
+            missing=f"the state of {shown} after the handoff of the effect {row['effect_id']}",
+            **(dict(session=row.get("session")) if other else {}),
+            next=f"Read {shown}. Then send the reading with: {command}"))
+    return found
+
+
+def request_effects(store, state, ident):
+    """The open effects of one request: a handoff to another program, or a model call without a receipt."""
+    found = open_effects(store, state, [
+        row for row in state.get("stage_handoffs", {}).values() if row["request_id"] == ident])
+    for row in state.get("attempts", {}).values():
+        if row.get("request_id") == ident and row.get("stage_ref") and row.get("status") in {"SENT", "UNKNOWN"}:
+            found.append(dict(request_id=ident, attempt_id=row["attempt_id"],
+                              answer="UNKNOWN" if row["status"] == "UNKNOWN" else None,
+                              missing=f"the receipt of the provider for the attempt {row['attempt_id']}",
+                              next="Read the receipt of the provider. Then send it with: eng_sk reconcile"))
+    return found
+
+
+def effects_gap(rows):
+    return "The outcome of an effect is unknown. Missing: " + "; ".join(row["missing"] for row in rows) + "."
+
+
+def with_open_effects(store, state, value):
+    """Add the open effects of a request to its reply. They replace the instruction to run the operation."""
+    rows = request_effects(store, state, value["request_id"])
+    if not rows:
+        return value
+    return dict(value, open_effects=rows, gap=value.get("gap") or effects_gap(rows),
+                next=" ".join(dict.fromkeys(row["next"] for row in rows)))
+
+
 def stage_check(store, request):
     require(
         type(request) is dict
@@ -5736,7 +5803,21 @@ def stage_check(store, request):
         else:
             require(parent_id is None, "unexpected parent handoff")
         handoff_id = digest([store.key, job["request_id"], effect_id])
-        require(handoff_id not in state["stage_handoffs"], "effect already handed off")
+        if earlier := state["stage_handoffs"].get(handoff_id):
+            rows = open_effects(store, state, [earlier])
+            error = ValueError(f"effect already handed off: handoff {handoff_id}. " + (
+                "Its outcome is unknown. Read the target, then send the reading with eng_sk stage-result" if rows else
+                f"Its recorded outcome is {effect_outcome(earlier)}"))
+            error.handoff_id, error.open_effects = handoff_id, rows
+            raise error
+        same = open_effects(store, state, [
+            row for row in state["stage_handoffs"].values()
+            if row["request_id"] != job["request_id"] and row["payload_digest"] == request["payload_digest"]
+            and encode(row["target"]) == encode(request["target"])])
+        if same:
+            return dict(status="BLOCKED", request_id=job["request_id"], effect_id=effect_id,
+                        gap="An earlier handoff of the same effect is open. " + effects_gap(same), open_effects=same,
+                        next=" ".join(dict.fromkeys(row["next"] for row in same)))
         state["stage_handoffs"][handoff_id] = dict(
             request,
             status="HANDED_OFF",
@@ -5773,13 +5854,49 @@ def recorded_verdicts(related):
 
 def failed_effects(related):
     """The outcome of each effect whose recorded receipt reports a failure."""
-    found = {}
-    for name, row in related.items():
-        if row["status"] == "RECORDED":
-            outcome = (row.get("effect_check") or {}).get("status", row["receipt"]["software_status"])
-            if outcome not in RESULT_PASS:
-                found[name] = outcome
-    return found
+    return {name: effect_outcome(row) for name, row in related.items()
+            if row["status"] == "RECORDED" and effect_outcome(row) not in RESULT_PASS}
+
+
+def receipt_content(receipt):
+    return encode({key: value for key, value in receipt.items() if key not in RESULT_BINDING_FIELDS})
+
+
+def check_receipt(expected, request, provided, *, reading=False):
+    """Compare the observation of a receipt with the declared effect. None: the receipt or the declaration states no value."""
+    status, observed = request["software_status"], request.get("observed_effect")
+    if not expected or status not in RESULT_PASS and not (reading and observed is not None):
+        return None
+    require(provided, "checked effects require a complete result binding")
+    if observed is not None:
+        require(digest(observed) == request["result_digest"], "observed effect digest differs")
+    check = check_effect(expected, observed)
+    require(status in RESULT_PASS or status == "UNKNOWN" or check["status"] != "VERIFIED",
+            f"the observation shows the requested value, and software_status is {status}")
+    return check
+
+
+def replace_receipt(job, row, related):
+    """Keep the receipt without an outcome beside the row, and remove the cause that it gave to the job."""
+    name, outcome = row["effect_id"], effect_outcome(row)
+    row.setdefault("earlier_receipts", []).append(
+        {key: row[key] for key in ("receipt", "effect_check") if key in row})
+    row.pop("effect_check", None)
+    if row["status"] != "RECORDED" or job["status"] not in {"FAILED", "HANDED_OFF"}:
+        return
+    gaps = job.get("effect_gaps", {})
+    gaps.pop(name, None)
+    if not gaps:
+        job.pop("effect_gaps", None)
+    others = failed_effects({key: value for key, value in related.items() if key != name})
+    if not others or job.get("gap") == f"{name}: {outcome}":
+        job.pop("gap", None)
+        job.pop("effect_check", None)
+        for other, found in list(others.items())[:1]:
+            job["gap"] = f"{other}: {found}"
+            if "effect_check" in related[other]:
+                job["effect_check"] = related[other]["effect_check"]
+    job.pop("engineering_verdict", None)
 
 
 RESULT_BINDING_FIELDS = {"target", "payload_digest", "effect_id"}
@@ -5865,16 +5982,20 @@ def stage_result(store, request):
         related = effect_receipts(state, row["stage_ref"], row["request_id"])
         # The failure of one effect holds the job in FAILED. The receipt of another effect stays usable.
         failed = {"FAILED"} if failed_effects(related) else set()
-        if "receipt" in row:
-            submitted = {
-                k: v for k, v in request.items() if k not in RESULT_BINDING_FIELDS
-            }
-            recorded = {
-                k: v
-                for k, v in row["receipt"].items()
-                if k not in RESULT_BINDING_FIELDS
-            }
-            require(encode(recorded) == encode(submitted), "result receipt conflict")
+        known = receipt_content(request) in [receipt_content(item["receipt"]) for item in (row, *row.get("earlier_receipts", ()))
+                                             if "receipt" in item]
+        expected = declared_effect(state, row).get("expected_effect")
+        reading = "receipt" in row and not known
+        if reading:
+            # An answer without an outcome is no reading. A reading of the target can replace it.
+            require(effect_open(row), "result receipt conflict")
+            require(provided, "a reading after an unknown outcome requires target, payload_digest and effect_id")
+            require(not expected or request["software_status"] == "UNKNOWN" or request.get("observed_effect") is not None,
+                    "a reading after an unknown outcome requires observed_effect")
+            require(expected or "observed_effect" not in request,
+                    "effect observation lacks a predeclared requirement")
+            check_receipt(expected, request, provided, reading=True)
+        if known:
             if row["status"] == "QUARANTINED":
                 return dict(
                     reply, status="QUARANTINED", current=False, reason=row["gap"]
@@ -5910,24 +6031,33 @@ def stage_result(store, request):
         except (ValueError, KeyError, TypeError, OSError) as exc:
             if str(exc) == "delegated effects are unresolved":
                 raise
-            row.update(status="QUARANTINED", receipt=request, gap=str(exc))
+            # The authority ended. The reading still states what the target holds, and the job gains no result.
+            reason = row["gap"] if row["status"] == "QUARANTINED" else str(exc)
+            if reading:
+                replace_receipt(job, row, related)
+                reply.pop("effect_check", None)
+            observed = request.get("observed_effect")
+            usable = provided and (observed is None or digest(observed) == request["result_digest"])
+            if expected and (reading or request["software_status"] in RESULT_PASS) and (
+                    check := check_receipt(expected, request, provided, reading=reading) if usable else check_effect(expected, None)):
+                row["effect_check"] = reply["effect_check"] = check
+            row.update(status="QUARANTINED", receipt=request, gap=reason)
             state["quarantine"].append(
-                dict(handoff_id=row["handoff_id"], receipt=request, reason=str(exc))
+                dict(handoff_id=row["handoff_id"], receipt=request, reason=reason)
             )
-            job.setdefault("effect_gaps", {})[row["effect_id"]] = str(exc)
-            job.update(status="QUARANTINED", gap=job["gap"] if failed and job.get("gap") else str(exc))
+            job.setdefault("effect_gaps", {})[row["effect_id"]] = reason
+            if not reading or job["status"] not in {"CANCELLED", "QUARANTINED"}:
+                job.update(status="QUARANTINED", gap=job["gap"] if failed and job.get("gap") else reason)
         else:
-            declared = next(item for item in authority["effects"] if item["effect_id"] == row["effect_id"])
-            expected = declared.get("expected_effect")
             require(expected or "observed_effect" not in request,
                     "effect observation lacks a predeclared requirement")
+            check = check_receipt(expected, request, provided, reading=reading)
+            if reading:
+                replace_receipt(job, row, related)
+                reply.pop("effect_check", None)
+                failed = failed and "gap" in job
             outcome = request["software_status"]
-            if expected and outcome in RESULT_PASS:
-                require(provided, "checked effects require a complete result binding")
-                observed = request.get("observed_effect")
-                if observed is not None:
-                    require(digest(observed) == request["result_digest"], "observed effect digest differs")
-                check = check_effect(expected, observed)
+            if check:
                 row["effect_check"] = reply["effect_check"] = check
                 outcome = check["status"]
             row.update(status="RECORDED", receipt=request)
@@ -5959,6 +6089,8 @@ def stage_result(store, request):
                 record_stage_result(
                     state, row["stage_ref"], request["result_digest"], verdict, unstated,
                 )
+            elif reading:
+                job["status"] = "HANDED_OFF"
         if row["status"] == "QUARANTINED":
             operation_incident(
                 store, job, "QUARANTINED", attempt_id=row["handoff_id"],
@@ -6407,6 +6539,24 @@ def registered_command_input(store, state, op, data):
     return (), {}
 
 
+def require_same_request(store, job, op, request):
+    """Refuse a request ID with other content. The text names each different field and gives no value."""
+    if job["fingerprint"] == digest([store.key, store.session, op, request]):
+        return
+    if job.get("session") != store.session:
+        names = ["session"]
+    else:
+        names = [] if job.get("operation") == op else ["operation"]
+        for path in _different_paths(job.get("request") or {}, request, ""):
+            # A key of the input can hold a private value. The text then names the field above it.
+            while path and safe_failure(ValueError(path))["reason"] != path:
+                path = path.rpartition(".")[0]
+            if path and path not in names:
+                names.append(path)
+    require(False, "request ID conflict: the stored request differs"
+            + (f" in {', '.join(names)}" if names else "") + ". Send a new request ID")
+
+
 def execute_next(op):
     return (f"Run eng_sk execute {op} with this request in the trusted local terminal. "
             "This reply queues no job for the request ID.")
@@ -6443,7 +6593,7 @@ def prepare(store, op, request):
         require(policy["harness"], "harness off")
         fingerprint = digest([store.key, store.session, op, request])
         if ident in state["jobs"]:
-            require(state["jobs"][ident]["fingerprint"] == fingerprint, "request ID conflict")
+            require_same_request(store, state["jobs"][ident], op, request)
         current_job = verified_prepare_job(store, state, ident, fingerprint)
         runner = (
             policy.get("stage_control", {})
@@ -6500,7 +6650,7 @@ def prepare(store, op, request):
         recall["other_sessions"] = other_sessions(other_session_tasks(store, state, lambda name: name == scope["object"]))
         if ident in state["jobs"]:
             previous = state["jobs"][ident]
-            require(previous["fingerprint"] == fingerprint, "request ID conflict")
+            require_same_request(store, previous, op, request)
             comparison = compare_reuse_candidates(store, state, previous)
             projection = conflict_projection(store, state, previous, comparison, write=True)
             if projection and projection["decision_required"] and not request.get("recheck"):
@@ -6926,7 +7076,7 @@ def prepare(store, op, request):
             stage_ready(state, job)
         old = state["jobs"].get(ident)
         if old is not None:
-            require(old["fingerprint"] == fingerprint, "request ID conflict")
+            require_same_request(store, old, op, request)
             if old["status"] != "BLOCKED":
                 old["functional_context"] = functional
                 return prepare_recall_reply(old, recall)
@@ -7544,9 +7694,23 @@ def rejected_control(job):
                 reason="The recorded engineering verdict is FAIL.")
 
 
+def output_control(job):
+    """The next action for a prepared output whose file is in no state that a resume can finish."""
+    ident, reading = job["request_id"], job["output_reading"]
+    return dict(action="read the output file. Then give it one content that the request knows, or cancel the request",
+                reason=reading["reason"], output_reading=reading,
+                available_commands=[shlex.join(["eng_sk", "cancel", ident]), shlex.join(["eng_sk", "resume", ident])],
+                next=output_next(job))
+
+
 def recorded_task_control(job):
     """Describe recovery from recorded evidence without performing a lookup."""
     status = job.get("status")
+    if job.get("open_effects"):
+        return dict(action="read the target of each open effect, then send the reading",
+                    reason=effects_gap(job["open_effects"]), open_effects=job["open_effects"],
+                    next=" ".join(dict.fromkeys(row["next"] for row in job["open_effects"])),
+                    available_commands=[shlex.join(["eng_sk", "cancel", job["request_id"]])] if status == "HANDED_OFF" else [])
     guard = job.get("guard")
     if guard:
         return dict(command="eng_sk decide", action="resolve the recorded authority or decision gap",
@@ -7567,6 +7731,9 @@ def recorded_task_control(job):
         return dict(command=f'eng_sk resume {job["request_id"]}', action="finish the kept result after the owner decision",
                     reason=job.get("gap") or "The result waits for a decision of the owner.",
                     open_subjects=job.get("level_hold") or [])
+    if status in {"INTERRUPTED", "FAILED"} and prepared_output(job) and (
+            job.get("output_reading") or {}).get("state") in OUTPUT_HELD:
+        return output_control(job)
     if status == "INTERRUPTED" or status == "QUARANTINED" and can_resume(job):
         return dict(command=f'eng_sk resume {job["request_id"]}', action="reconcile prepared request")
 
@@ -7668,6 +7835,9 @@ def task_control(store, state, job, *, observations=None):
     status = job.get("status")
     if status == "VERIFIED":
         return rejected_control(job) or stage_next(store, state, job, observations=observations)
+    if opened := request_effects(store, state, job["request_id"]):
+        return recorded_task_control(dict(job, open_effects=opened))
+    job = with_output_reading(store, job)
     if status == "CLAIMED" and job.get("runner", "local") == "local":
         claimed = claim_reply(store, job)
         return dict(action="the state of the process that claimed the request", reason=claimed["gap"],
@@ -7767,7 +7937,84 @@ def finish_local(store, state, job, snapshot, output, checks):
     remember_verified_result(store, state, job)
 
 
-def reconcile_local_publication(store, state, job, snapshot):
+OUTPUT_HELD = {"CHANGED", "ABSENT", "UNKNOWN"}
+
+
+def prepared_output(job):
+    """True for a request whose journal holds an output that no record calls published."""
+    return (job.get("publication") or {}).get("status") == "PREPARED"
+
+
+def output_candidate(path, receipt):
+    """The prepared file of a publication when it is intact, or None."""
+    try:
+        candidate = path.with_name(receipt["candidate"])
+        return candidate if publication_matches(candidate, receipt) else None
+    except (KeyError, OSError):
+        return None
+
+
+def output_reading(store, job):
+    """Compare the output file with the prepared publication. It writes nothing and names the fact that is absent."""
+    receipt = job["publication"]
+    name, expected, previous = receipt["target"], receipt["digest"], receipt.get("previous_digest")
+    shown = dict(target=name, state="UNKNOWN", expected_digest=expected, previous_digest=previous, found_digest=None)
+    try:
+        path = target(store, name)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            found = None
+        else:
+            try:
+                require(stat.S_ISREG(os.fstat(fd).st_mode), "the path is no regular file")
+                with os.fdopen(fd, "rb", closefd=False) as stream:
+                    found = digest(stream.read())
+            finally:
+                os.close(fd)
+    except (OSError, ValueError) as error:
+        cause = type(error).__name__ if isinstance(error, OSError) else str(error)
+        return dict(shown, reason=f"The launcher cannot read the file {name}: {cause}. Its content is unknown.")
+    candidate = output_candidate(path, receipt)
+    shown["prepared_file"] = "COMPLETE" if candidate else "ABSENT"
+    if found == expected:
+        return dict(shown, state="PUBLISHED", found_digest=found, reason=f"The file {name} holds the output of this request.")
+    if candidate and found == previous:
+        return dict(shown, state="READY", found_digest=found,
+                    reason=f"The file {name} has its earlier state, and the prepared output is complete.")
+    published = ("This request did not publish its output." if candidate else
+                 "No record states that this request published its output before the change.")
+    if found is None:
+        return dict(shown, state="ABSENT", reason=f"The file {name} does not exist. {published}")
+    return dict(shown, state="CHANGED", found_digest=found,
+                reason=f"The file {name} does not hold the output of this request. {published}")
+
+
+def output_next(job):
+    """The two ways out of a prepared output that a resume cannot finish."""
+    ident, reading = job["request_id"], job["output_reading"]
+    earlier = "" if reading.get("prepared_file") != "COMPLETE" else (
+        " or of previous_digest" if reading["previous_digest"] else ", and when the file does not exist")
+    return (f"Read {reading['target']}. eng_sk resume {ident} finishes the request when the file holds the content of "
+            f"expected_digest{earlier}. eng_sk cancel {ident} ends the request. A new request then needs the digest of the present "
+            "file as previous_digest.")
+
+
+def hold_output(job, reading):
+    """Keep a prepared output whose target is in another state. The launcher writes nothing and runs nothing."""
+    job.update(status="INTERRUPTED", output_reading=reading, gap=reading["reason"])
+    for name in ("technical_status", "level_hold"):
+        job.pop(name, None)
+    return dict(job, next=output_next(job))
+
+
+def with_output_reading(store, job):
+    """Add the present state of the output file to a request with a prepared output."""
+    return dict(job, output_reading=output_reading(store, job)) if prepared_output(job) else job
+
+
+def reconcile_local_publication(store, state, job, snapshot, *, resumed=False):
+    """Publish the prepared output. A resumed request reads its target first and writes only on the state READY."""
     require_goal_request_guard(store, state, job)
     receipt = job["publication"]
     if "output" in receipt and hold_result(store, state, job, snapshot, receipt["output"], receipt["checks"]):
@@ -7795,11 +8042,21 @@ def reconcile_local_publication(store, state, job, snapshot):
             and receipt["digest"] == digest(receipt["output"])
             and receipt["previous_digest"] == request.get("previous_digest"),
             "prepared publication identity changed")
+    reading = output_reading(store, job) if resumed else {}
+    if reading.get("state") in OUTPUT_HELD:
+        return hold_output(job, reading)
     path, current = output_state(store, request)
-    if not publication_matches(path, receipt):
+    if reading.get("state") == "PUBLISHED" and not publication_matches(path, receipt):
+        # Another file with equal bytes stands at the target. The launcher did not create it.
+        require(current == receipt["digest"], "output changed after preparation")
+        receipt["disposition"] = "MATCHED_EXISTING"
+        if candidate := output_candidate(path, receipt):
+            candidate.unlink()
+    elif not publication_matches(path, receipt):
         require(current == receipt["previous_digest"], "output changed after preparation")
         publish_candidate(path, receipt)
-    require(publication_matches(path, receipt), "published output identity or digest differs")
+    require(receipt.get("disposition") or publication_matches(path, receipt), "published output identity or digest differs")
+    job.pop("output_reading", None)
     output, checks = receipt.pop("output"), receipt.pop("checks")
     finish_local(store, state, job, snapshot, output, checks)
     return job
@@ -8204,9 +8461,17 @@ def claim_reply(store, job):
            "ENDED": f"The process {process.get('pid')} that ran this request since {since} ended without a result.",
            "UNKNOWN": f"A run claimed this request at {since or 'a time that the record does not give'}. The record names no "
                       "process, so its state is unknown."}[state]
+    then = f"eng_sk resume {ident} then runs it again."
+    if prepared_output(job) and state != "RUNNING":
+        job = with_output_reading(store, job)
+        if state == "ENDED":
+            gap = (f"The process {process.get('pid')} that ran this request since {since} ended after it prepared the output. "
+                   + job["output_reading"]["reason"])
+        then = (f"eng_sk resume {ident} then finishes the prepared output without a second run."
+                if job["output_reading"]["state"] not in OUTPUT_HELD else output_next(job))
     commands = [shlex.join(["eng_sk", "cancel", ident])] if state != "ENDED" else []
     return dict(job, claim_state=state, gap=gap, available_commands=[*([recover] if state != "RUNNING" else []), *commands],
-                **({"next": f"{recover} sets the request to INTERRUPTED. eng_sk resume {ident} then runs it again."}
+                **({"next": f"{recover} sets the request to INTERRUPTED. {then}"}
                    if state != "RUNNING" else {}))
 
 
@@ -8222,6 +8487,8 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
         require_goal_request_guard(store, state, job, goal_guard=goal_guard)
         if via_mcp:
             require(components.effective(store, state, "mcp", components.ACTIONS), "engineering-actions MCP is disabled")
+        if job["status"] != "VERIFIED" and request_effects(store, state, ident):
+            return with_open_effects(store, state, job)
         comparison = compare_reuse_candidates(store, state, job)
         projection = (None if job.get("cancel_requested")
                       else conflict_projection(store, state, job, comparison, write=True))
@@ -8264,7 +8531,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 snapshot = check(store, state, job)
                 revalidate(job, snapshot["contract"], project=store.project, store=store)
                 job["status"] = "CLAIMED"
-                return reconcile_local_publication(store, state, job, snapshot)
+                return reconcile_local_publication(store, state, job, snapshot, resumed=True)
             if kept:
                 # The value exists. The run repeats each check and finishes the kept result without a second worker call.
                 if conflict_is_provisional(projection) or job.get("provisional_dependencies"):
@@ -8301,9 +8568,13 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 )
             return job
         if resume and job.get("publication", {}).get("status") == "PREPARED" and job["status"] in {"CLAIMED", "INTERRUPTED", "FAILED"}:
+            if job["status"] == "CLAIMED" and store.claim_state(job) == "RUNNING":
+                return claim_reply(store, job)
+            if (reading := output_reading(store, job))["state"] == "UNKNOWN":
+                return hold_output(job, reading)
             snapshot = check(store, state, job)
             revalidate(job, snapshot["contract"], project=store.project, store=store)
-            return reconcile_local_publication(store, state, job, snapshot)
+            return reconcile_local_publication(store, state, job, snapshot, resumed=True)
         if job["status"] == "CLAIMED":
             return claim_reply(store, job)
         if job["status"] == "BLOCKED":
@@ -8692,6 +8963,8 @@ def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_re
     job = state["jobs"].get(request_id)
     if isinstance(value, dict) and value.get("status") == "CLAIMED" and "claim_state" not in value:
         value = claim_reply(store, value)
+    if job and isinstance(value, dict) and value.get("request_id") == request_id and value.get("status") != "VERIFIED":
+        value = with_open_effects(store, state, value)
     if job and isinstance(value, dict) and not _request_goals(store, state, request_id):
         record_owner_level(store, state, job, value)
     return with_level(store, state, job, value) if job and isinstance(value, dict) and "level" not in value else value
@@ -9256,7 +9529,7 @@ def _continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_r
                                 route_revision=stage_ref.get("route_revision"),
                                 stages={row["id"]: row for row in route_stages},
                                 actual=condition_actual, expected=expected, issue=condition_issue))
-            if result.get("status") in {"BLOCKED", "CONFLICT", "FAILED", "INTERRUPTED", "QUARANTINED"}:
+            if result.get("open_effects") or result.get("status") in {"BLOCKED", "CONFLICT", "FAILED", "INTERRUPTED", "QUARANTINED"}:
                 blockers.append(dict(request_id=key, reason=result.get("gap", result.get("status"))))
         except (KeyError, OSError, TypeError, ValueError) as error:
             blockers.append(dict(request_id=key, reason=str(error)))
@@ -9496,7 +9769,7 @@ def compact_job(job, *, control=None):
     if result_waits(job):
         summary["technical_status"] = job["technical_status"]
     for name in ("evidence_check", "verdict_missing", "effects_without_value_check", "open_subjects", "level", "level_set_by", "blockers", "open_points", "claim_state", "published_output",
-                 "removed_candidate", *PROCEDURE_RECORD):
+                 "removed_candidate", "open_effects", "output_reading", *PROCEDURE_RECORD):
         if job.get(name):
             summary[name] = job[name]
     if job.get("steps"):
@@ -11329,23 +11602,25 @@ def cancel_publication(store, job):
     if receipt.get("status") != "PREPARED" or "candidate" not in receipt:
         drop_candidate(store, job)
         return
+    reading = job["output_reading"] = output_reading(store, job)
     shown = {key: receipt.get(key) for key in ("target", "digest", "previous_digest")}
     try:
-        path = target(store, receipt["target"])
-        if publication_matches(path, receipt):
-            receipt["status"] = "PUBLISHED_BEFORE_CANCEL"
-            job.update(published_output=dict(shown, state="PUBLISHED"),
-                       gap=f"The file {receipt['target']} holds the output of this request. The cancellation restores no "
-                           "earlier content.")
-            return
-        candidate = path.with_name(receipt["candidate"])
-        if publication_matches(candidate, receipt):
+        if candidate := output_candidate(target(store, receipt["target"]), receipt):
             candidate.unlink()
             job["removed_candidate"] = receipt["candidate"]
-        receipt["status"] = "CANCELLED"
-    except OSError as error:
-        job.update(published_output=dict(shown, state="UNKNOWN", reason=type(error).__name__),
-                   gap=f"The launcher cannot read the file {receipt['target']}, so its content is unknown.")
+    except (OSError, ValueError):
+        pass  # The reading names the folder or the file that the launcher cannot use.
+    if reading["state"] == "UNKNOWN" and "removed_candidate" not in job:
+        job.update(published_output=dict(shown, state="UNKNOWN", reason=reading["reason"]), gap=reading["reason"])
+        return
+    if reading["state"] == "PUBLISHED":
+        receipt["status"] = "PUBLISHED_BEFORE_CANCEL"
+        job.update(published_output=dict(shown, state="PUBLISHED"),
+                   gap=f"{reading['reason']} The cancellation restores no earlier content.")
+        return
+    receipt["status"] = "CANCELLED"
+    if reading["state"] != "READY":
+        job["gap"] = reading["reason"]
 
 
 def job_action(store, action, ident, *, detail=None, since=None, reference=None, via_mcp=False, force=False):
@@ -11367,11 +11642,16 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
                 value["receipt_conflict"] = conflict
                 value["conflict_notice"] = conflict_notice(conflict, job)
                 value["conflict_decision_history"] = conflict_history(state, conflict["id"])
-            return with_level(store, state, job, claim_reply(store, value) if value["status"] == "CLAIMED" else value)
+            value = claim_reply(store, value) if value["status"] == "CLAIMED" else with_output_reading(store, value)
+            return with_level(store, state, job, with_open_effects(store, state, value))
         require(job.get("project", store.key) == store.key and job.get("actor", store.actor) == store.actor,
                 "different project or state owner")
         task = recall_task(store, state, job, since=since, reference=reference)
         task["decisions"] = dict(total=chain(store, state, ident, PRIVATE_TEXT)["total"], command=status_command(store, ident))
+        if opened := request_effects(store, state, ident):
+            task["open_effects"] = opened
+        if prepared_output(job):
+            task["output_reading"] = output_reading(store, job)
         if conflict:
             task["receipt_conflict"] = conflict
             task["conflict_notice"] = conflict_notice(conflict, job)
@@ -11430,10 +11710,17 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
                 shown = claim_reply(store, job)
                 return dict(shown, next=f"eng_sk recover {ident} --force ends the claim of a process that does not answer.")
             job["status"] = "INTERRUPTED"
+            prepared = prepared_output(job)
             job["gap"] = ("A recovery ended the claim of a running process." if running else
+                          "The process that ran this request ended after it prepared the output." if prepared else
                           "The process that ran this request ended without a result.")
             keep_failed_attempt(job, "INTERRUPTED")
             drop_candidate(store, job)
+            if prepared:
+                shown = with_output_reading(store, job)
+                held = shown["output_reading"]["state"] in OUTPUT_HELD
+                return dict(shown, next=output_next(shown) if held else
+                            f"eng_sk resume {ident} finishes the prepared output without a second run.")
         return job
 
 
