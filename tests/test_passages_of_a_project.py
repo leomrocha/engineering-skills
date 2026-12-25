@@ -100,6 +100,19 @@ class DocumentTests(PassageProject):
         page = self.ask("Why is the bearing of mixer M-20 loud?")
         self.assertEqual([row["reference"]["id"].partition("#")[2] for row in page["references"]], ["L1", "L3", "L8"])
         self.assertNotIn("M-21", json.dumps(page["references"]))
+        self.put("docs/bays.md", "Measure the bays 1 to 5 today.\n")
+        page = self.ask("Measure bay 3 and rack 9")
+        self.assertEqual(([row["reference"]["id"] for row in page["references"]], self.state(page, "documents")["absent_words"]),
+                         (["docs/bays.md#L1"], ["rack", "9"]))
+        self.put("docs/bays.md", "Bay 5 is empty.\n\nBay 9 is full.\n\nBay 04 is wet.\n")
+        self.assertEqual(self.ids("Measure the bays 4 to 6"), ["docs/bays.md#L1", "docs/bays.md#L5"])
+
+    def test_a_similar_spelling_stands_after_the_exact_name(self):
+        self.put("docs/a.md", "The mixr M-20 stops.\n")
+        self.put("docs/b.md", "The mixer M-20 starts.\n")
+        page = self.ask("mixer 20")
+        self.assertEqual([row["reference"]["id"] for row in page["references"]], ["docs/b.md#L1", "docs/a.md#L1"])
+        self.assertEqual(self.ids("mixer M-20"), ["docs/b.md#L1", "docs/a.md#L1"])
 
     def test_a_long_passage_gives_the_part_with_the_answer(self):
         filler = "The yard has a gate and a fence. " * 40

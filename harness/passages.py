@@ -353,8 +353,9 @@ class Hit:
         self.pin, self.exclusion = index.files[name]["sha256"], None
 
     def order(self):
-        return (not self.named, self.name in self.index.tests, self.match["rank"] if self.named else 0, -self.score, self.name,
-                self.first)
+        # "stable 2" is similar to "table 2": a line that agrees by spelling only stands after the exact names.
+        rank = self.match["rank"] + 3 * ("similar spelling only" in self.match["reason"]) if self.named else 0
+        return not self.named, self.name in self.index.tests, rank, -self.score, self.name, self.first
 
     def passage(self):
         """Return the text of the passage from its file."""
@@ -390,9 +391,21 @@ def search(index, ask):
         return min((match for text in texts if (match := ask(text)) and match["rank"] <= 2), key=lambda match: match["rank"], default=None)
 
     if request.identifiers:
-        codes = set().union(*(index.agreeing(row.word)[0] | {row.word} for row in request.identifiers))
+        codes = {row.word for row in request.identifiers}
+        codes |= set().union(*(index.agreeing(word)[0] for word in codes),
+                             (other for other in index.vocabulary if any(_one_edit(word, other) for word in codes)))
+        numbers = {row.number for row in request.identifiers}
+        wide = not all(map(str.isdecimal, numbers))
+
+        def possible(row):
+            """True when a passage holds the word and the number, or two numbers that can give a range or a list."""
+            if not codes & row[2].keys():
+                return False
+            given = {word for word in row[2] if word.isdecimal()}
+            return bool(given & numbers) or len(given) > 1 or wide and bool(given)
+
         for name in list(index.files):
-            rows = [row for row in index.files[name]["passages"] if codes & row[2].keys() and any(map(str.isdecimal, row[2]))]
+            rows = [row for row in index.files[name]["passages"] if possible(row)]
             if index.source == "helpers":
                 for row in rows:
                     if match := compare([row[4], row[5]]):
@@ -401,7 +414,7 @@ def search(index, ask):
             elif rows:
                 lines = index.read(name)
                 for row in index.files[name]["passages"]:
-                    if codes & row[2].keys():
+                    if possible(row):
                         for number in range(row[0], min(row[1], len(lines)) + 1):
                             if match := compare([lines[number - 1]]):
                                 hits.append(Hit(index, name, number, number, match, named=True, text=lines[number - 1]))
@@ -469,7 +482,9 @@ def search(index, ask):
             continue
         hits.append(hit)
     hits.sort(key=Hit.order)
-    return hits, [word for word in words if not agreed[word][0] or agreed[word][1]]
+    # A range such as "bays 1 to 5" names bay 3 and does not hold the word 3. The reason of its hit gives this number.
+    named = {word for hit in hits if hit.named for word in text_words(hit.match["reason"])}
+    return hits, [word for word in words if (not agreed[word][0] or agreed[word][1]) and word not in named]
 
 
 def names_in(hit, name):
