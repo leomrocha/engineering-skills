@@ -1,4 +1,5 @@
 """Example benchmark profile of the ontology KB: kb/ontology-engineering/example.json. Agent calls go to a stub."""
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -10,7 +11,16 @@ sys.path.insert(0, str(ROOT / 'kb'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
 import benchmark  # noqa: E402
-from test_benchmark import AS_OF, P3, Base, question, write_docling  # noqa: E402
+
+# The generic module has the file name of this one, so it is loaded by its path under another name.
+_spec = importlib.util.spec_from_file_location('generic_test_benchmark', ROOT / 'tests' / 'test_benchmark.py')
+_generic = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_generic)
+AS_OF = _generic.AS_OF
+P3 = _generic.P3
+Base = _generic.Base
+question = _generic.question
+write_docling = _generic.write_docling
 
 
 class ExampleProfileTests(Base):
