@@ -8,6 +8,7 @@ import re
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import unquote
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -180,7 +181,7 @@ def runtime_state():
                 'The project binding holds no digests of its code files. A changed runtime file stays unknown.'}
     changed = json.loads(os.environ.get('ENGINEERING_SKILLS_RUNTIME_CHANGED', '[]'))
     return {'runtime_state': state, 'runtime_changed_files': changed, 'runtime_message':
-            f'{len(changed)} files of this runtime differ from the installed bytes. This reply uses the present files.'}
+            f'{len(changed)} files of this runtime differ from the installed package. This reply uses the present files.'}
 
 
 def intake(record_path):
@@ -592,8 +593,12 @@ def broken_links(names, read_text):
         if not name.endswith('.md'):
             continue
         text = re.sub(r'```.*?```|`[^`\n]*`', '', read_text(name), flags=re.S)
-        for link in re.findall(r'\]\(([^)\s]+)', text) + re.findall(r'(?:src|href)="([^"]+)"', text):
-            target = link.split('#')[0]
+        # Three forms: [text](target), a line [name]: target, and an HTML attribute. <> can enclose a target with spaces.
+        for link in (re.findall(r'\]\((?=[^\s<])([^)\s]+)', text) + re.findall(r'\]\(<([^>\n]+)>', text)
+                     + re.findall(r'^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?=[^\s<])(\S+)', text, flags=re.M)
+                     + re.findall(r'^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*<([^>\n]+)>', text, flags=re.M)
+                     + [value for _, value in re.findall(r'''(?:src|href)=(["'])(.+?)\1''', text)]):
+            target = unquote(link.split('#')[0])
             if (target and not re.match(r'[\w+.-]+:', target)
                     and posixpath.normpath(posixpath.join(posixpath.dirname(name), target)) not in present):
                 rows.append({'file': name, 'link': link})

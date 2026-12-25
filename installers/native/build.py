@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 import shlex
 import shutil
 import sys
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'engineering-skills'
 LAUNCH = ROOT / 'installers/native/launch.py'
 ROUTER = 'skills/engineering-router/SKILL.md'
+COMMAND_LINK = re.compile(rb'\[([^\]\n]+)\]\((?:\.\./)*(skills/[^)\s]+)\)')
 PLUGIN_JSON_SCHEMAS = {'skills/knowledge-curation/agents/docling-items.json'}
 PLUGIN_REFERENCE_DOCS = {'kb/SOURCE-BATCHES.md'}
 PLUGIN_RUNTIME = {'skills/feature-tolerances/scripts/assess.py'}
@@ -100,6 +102,12 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
             target = plugin / path
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT/path, target)
+            if packaged and path.suffix == '.md':
+                # A page names a command skill that this plugin leaves out, without a link to its absent file.
+                text = target.read_bytes()
+                named = COMMAND_LINK.sub(lambda m: m[1] if m[2].decode() in generated else m[0], text)
+                if named != text:
+                    target.write_bytes(named)
         if not (plugin / ROUTER).is_file():
             raise ValueError(f'router skill missing from the package files: {ROUTER}')
         links = {}

@@ -129,6 +129,10 @@ class PackageDocumentTests(unittest.TestCase):
                  'README.md': ''}
         self.assertEqual(package['broken_links'](pages, pages.get), {'count': 2, 'items': [
             {'file': 'docs/a.md', 'link': 'gone.md'}, {'file': 'docs/a.md', 'link': 'gone.svg'}]})
+        pages = {'a.md': "[r]: gone.md\n[s]: <b c.md> 'Title'\n[w]: https://x.y/z.md\n[t](b%20c.md) [u](<b c.md>) "
+                         "[v](lost%20c.md) <a href='lost.html'>x</a>\n", 'b c.md': ''}
+        self.assertEqual({row['link'] for row in package['broken_links'](pages, pages.get)['items']},
+                         {'gone.md', 'lost%20c.md', 'lost.html'})
 
 
 class PackageTests(unittest.TestCase):

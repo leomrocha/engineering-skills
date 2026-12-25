@@ -76,9 +76,11 @@ class ClaudePlugin(unittest.TestCase):
         self.assertEqual(present - own, set(manifest['files']))
         self.assertFalse([name for name in present if Path(name).name in ('.env', '.env.local')
                           or name.endswith(('.sqlite3', '.db'))])
-        for row in self.reply['broken_links']['items']:
-            # The plugin leaves out the command skills of the other client; the reply names these links.
-            self.assertRegex(row['link'], r'/skills/eng_sk_\w+/SKILL\.md$')
+        self.assertEqual(self.reply['broken_links'], {'count': 0, 'items': []})
+        # The plugin leaves out the command skills of the other client: a page names them without a link.
+        page = (self.plugin / 'reference/technical.md').read_text()
+        for name in re.findall(r'\[(eng_sk_\w+)\]\(', (ROOT / 'reference/technical.md').read_text()):
+            self.assertIn(f'- {name}\n', page)
 
     def test_skill_scripts_start_from_the_plugin_folder(self):
         skills = self.plugin / 'skills'
