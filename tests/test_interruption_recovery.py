@@ -228,10 +228,13 @@ class LocalOutput(Project):
                     self.assertEqual(self.store.snapshot(), before)
         base = self.request("same")
         key = "Zx9" * 20
-        for hidden in ({"password": "open sesame"}, {key: 1}, {"api token=hunter2": 1}):
+        for hidden in ({"password": "open sesame"}, {key: 1}, {"api token=hunter2": 1}, {"/Users/some.one/x": 1}, {"A. Person 1961": 1},
+                       {"A. Person 1961": {"force": 1}}):
             code, reply = self.call("execute", "torque", data=dict(base, input=dict(base["input"], **hidden)))
             self.assertEqual((code, reply["reason"]), (
                 2, "request ID conflict: the stored request differs in input. Send a new request ID"))
+        code, reply = self.call("execute", "torque", data=dict(base, input={"force": 5, "arm": 3, "A. Person 1961": 1, "\u6e29\u5ea6": 1}))
+        self.assertIn("differs in input, input.force, input.\u6e29\u5ea6. Send", reply["reason"])
         with self.assertRaisesRegex(ValueError, "differs in operation"):
             operations.prepare(self.store, "inventory", base)
         self.assertEqual(self.call("--session", "other", "execute", "torque", data=base)[1]["reason"],
@@ -294,10 +297,10 @@ class OpenEffects(Project):
         path.write_text(json.dumps(value))
         path.chmod(0o600)
 
-    def effect(self, effect_id, *, revision=3, payload="insert bracket 4", checked=True, **more):
+    def effect(self, effect_id, *, document="editor-a", revision=3, payload="insert bracket 4", checked=True, **more):
         expected = dict(target="bracket-4", artifact_revision="R1", checks={"inserted": True})
-        return dict(effect_id=effect_id, target=dict(document_id="editor-a", revision=revision), payload_digest=digest(payload),
-                    **(dict(expected_effect=expected) if checked else {}), **more)
+        return dict(dict(effect_id=effect_id, target=dict(document_id=document, revision=revision), payload_digest=digest(payload),
+                         **(dict(expected_effect=expected) if checked else {})), **more)
 
     def start(self, ident, *effects, store=None, checked=True, **changes):
         """Authorize and prepare one request. Return the handoff requests of its effects."""
@@ -362,8 +365,8 @@ class OpenEffects(Project):
                 ("UNKNOWN", None, False), ("PASS", None, False), ("PASS", True, True), ("PASS", False, True), ("NO_EFFECT", None, True),
                 ("FAILED", None, True))):
             with self.subTest(status=status, inserted=inserted):
-                first = self.start(f"first-{number}", revision=number)
-                second = self.start(f"second-{number}", revision=number)
+                first = self.start(f"first-{number}", document=f"editor-{number}")
+                second = self.start(f"second-{number}", document=f"editor-{number}")
                 ident = self.check(first)["handoff_id"]
                 self.send(first, ident, status, inserted)
                 self.assertEqual(self.check(second)["status"], "AUTHORIZED" if closed else "BLOCKED")
@@ -374,15 +377,62 @@ class OpenEffects(Project):
     def test_another_target_or_payload_proceeds_and_each_session_is_covered(self):
         first = self.start("insert")
         ident = self.check(first)["handoff_id"]
-        self.assertEqual(self.check(self.start("target", revision=4))["status"], "AUTHORIZED")
+        self.assertEqual(self.check(self.start("target", document="editor-b"))["status"], "AUTHORIZED")
         self.assertEqual(self.check(self.start("payload", payload="insert bracket 5"))["status"], "AUTHORIZED")
         other = Store(self.project, "review")
         reply = self.check(self.start("session", store=other), store=other)
         row = reply["open_effects"][0]
         self.assertEqual((reply["status"], row["handoff_id"], row["session"]), ("BLOCKED", ident, None))
-        mine = self.start("mine", store=other, revision=9)
+        mine = self.start("mine", store=other, document="editor-c")
         self.check(mine, store=other)
-        self.assertIn("eng_sk --session review stage-result", self.check(self.start("theirs", revision=9))["open_effects"][0]["next"])
+        self.assertIn("eng_sk --session review stage-result", self.check(self.start("theirs", document="editor-c"))["open_effects"][0]["next"])
+
+    def test_another_revision_or_source_of_the_same_target_waits_for_the_reading(self):
+        def batch(ident, source, output):
+            return self.start(ident, self.effect(ident, target=dict(source_digest=digest(source), output_target=output)))
+
+        document = "Plaque-\u00e9"
+        for name, first, same, other in (
+                ("a raised revision", self.start("one", document=document), self.start("two", document=document, revision=4),
+                 self.start("three", document="Plaque-e", revision=4)),
+                ("a decomposed name", self.start("four", document=document + "2"), self.start("five", document="Plaque-e\u03012"),
+                 self.start("six", document="plaque-\u00e92")),
+                ("another source", batch("seven", "source 1", "out.step"), batch("eight", "source 2", "out.step"),
+                 batch("nine", "source 1", "other.step")),
+                ("another spelling of the file", batch("ten", "source 1", "cut/a.step"), batch("eleven", "source 2", "./cut/a.step"),
+                 batch("twelve", "source 2", "cut/b.step"))):
+            with self.subTest(name=name):
+                ident = self.check(first)["handoff_id"]
+                code, reply = self.call("stage-check", data=same)
+                self.assertEqual((code, reply["status"], [row["handoff_id"] for row in reply["open_effects"]]), (1, "BLOCKED", [ident]))
+                self.assertEqual(self.job(same["request_id"])["status"], "PENDING")
+                self.assertEqual(self.check(other)["status"], "AUTHORIZED")
+                self.send(first, ident, "NO_EFFECT", False)
+                self.assertEqual(self.check(same)["status"], "AUTHORIZED")
+
+    def test_a_request_after_its_handoff_gives_no_instruction_to_run(self):
+        self.start("waiting", document="editor-w")
+        self.assertIn("run this operation", self.job("waiting")["next"])
+        self.assertNotIn("next", self.call("cancel", "waiting")[1])
+        for end in ("none", "cancel", "withdraw"):
+            for earlier in (False, True):
+                with self.subTest(end=end, earlier_version=earlier):
+                    name = f"{end}-{earlier}"
+                    first = self.start(name, document=name)
+                    text = self.job(name)["next"]
+                    ident = self.check(first)["handoff_id"]
+                    if end == "cancel":
+                        self.assertNotIn("next", self.call("cancel", name)[1])
+                    if end == "withdraw":
+                        operations.decide(self.store, dict(self.ref, disposition="withdraw", event_id="withdraw-" + name, scope=SCOPE,
+                                                           authorization_event_id="auth-" + name))
+                    self.send(first, ident, "PASS", True)
+                    if earlier:
+                        with self.store.transaction() as state:
+                            state["jobs"][name]["next"] = text
+                    code, reply = self.call("status", name)
+                    self.assertEqual((code, reply["status"]), (0, "VERIFIED") if end == "none" else (1, "QUARANTINED"))
+                    self.assertNotIn("run this operation", json.dumps(reply))
 
     def test_effects_of_one_request_and_a_delegated_effect_do_not_hold_each_other(self):
         twins = self.start("twins", self.effect("one"), self.effect("two"))
@@ -395,8 +445,8 @@ class OpenEffects(Project):
         self.assertEqual((job["status"], job["gap"], job["effect_gaps"]), ("FAILED", "two: UNKNOWN", {"two": "UNKNOWN"}))
         self.send(twins[1], rows[1], "PASS", True)
         self.assertEqual(self.job("twins")["status"], "VERIFIED")
-        parent, child = self.start("family", self.effect("parent", revision=7),
-                                   self.effect("child", revision=7, parent_effect_id="parent"))
+        parent, child = self.start("family", self.effect("parent", document="editor-b"),
+                                   self.effect("child", document="editor-b", parent_effect_id="parent"))
         above = self.check(parent)["handoff_id"]
         below = self.check(child, parent_handoff_id=above)["handoff_id"]
         self.send(child, below, "UNKNOWN")
@@ -448,7 +498,7 @@ class OpenEffects(Project):
         for number, end in enumerate(("cancel", "withdraw", "cancel after an answer")):
             with self.subTest(end=end):
                 name = f"ended-{number}"
-                first, second = self.start(name, revision=20 + number), self.start(f"next-{number}", revision=20 + number)
+                first, second = (self.start(ident, document=f"editor-{number}") for ident in (name, f"next-{number}"))
                 ident = self.check(first)["handoff_id"]
                 if end == "cancel after an answer":
                     self.send(first, ident, "UNKNOWN")
@@ -469,12 +519,12 @@ class OpenEffects(Project):
                 self.assertEqual(self.check(second)["status"], "AUTHORIZED")
 
     def test_a_state_of_an_earlier_version_is_read(self):
-        lost, unknown = self.start("lost"), self.start("unknown", revision=5)
+        lost, unknown = self.start("lost"), self.start("unknown", document="editor-b")
         idents = [self.check(row)["handoff_id"] for row in (lost, unknown)]
         self.send(unknown, idents[1], "UNKNOWN")
         with self.store.transaction() as state:
             state["stage_handoffs"][idents[0]].pop("handed_off")
-        rows = [self.check(self.start(f"later-{number}", revision=number))["open_effects"] for number in (3, 5)]
+        rows = [self.check(self.start(f"later-{name}", document=name))["open_effects"] for name in ("editor-a", "editor-b")]
         self.assertEqual([(row[0]["answer"], row[0]["since"] is None) for row in rows], [(None, True), ("UNKNOWN", False)])
         self.send(lost, idents[0], "PASS", True)
         self.send(unknown, idents[1], "PASS", True)

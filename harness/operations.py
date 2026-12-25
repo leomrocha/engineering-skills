@@ -5207,9 +5207,18 @@ def open_prerequisites(dependencies):
     return rows
 
 
+RUN_STAGE = "run this operation under its recorded stage authorization"
+
+
+def end_run_instruction(job):
+    """Remove the instruction to run a stage request that was handed off or that ended."""
+    if job.get("next") == RUN_STAGE:
+        del job["next"]
+
+
 def stage_ready(state, job):
     """Mark a prepared stage request, with each prerequisite whose verdict is open."""
-    job.update(stage_readiness="READY", next="run this operation under its recorded stage authorization")
+    job.update(stage_readiness="READY", next=RUN_STAGE)
     event = state["decision_events"].get(job["stage_ref"]["authorization_event_id"], {})
     if found := open_prerequisites(event.get("dependency_pins")):
         job["open_subjects"] = found
@@ -5720,6 +5729,10 @@ def with_open_effects(store, state, value):
     """Add the open effects of a request to its reply. They replace the instruction to run the operation."""
     rows = request_effects(store, state, value["request_id"])
     if not rows:
+        # A state of an earlier version keeps the instruction after the handoff.
+        if value.get("runner") == "cad" and value.get("status") != "PENDING":
+            value = dict(value)
+            end_run_instruction(value)
         return value
     return dict(value, open_effects=rows, gap=value.get("gap") or effects_gap(rows),
                 next=" ".join(dict.fromkeys(row["next"] for row in rows)))
@@ -5823,7 +5836,7 @@ def stage_check(store, request):
         same = open_effects(store, state, [
             row for row in state["stage_handoffs"].values()
             if row["request_id"] != job["request_id"] and row["payload_digest"] == request["payload_digest"]
-            and encode(row["target"]) == encode(request["target"])])
+            and effect_open(row) and goal_protection.same_effect_target(store, row["target"], request["target"])])
         if same:
             return dict(status="BLOCKED", request_id=job["request_id"], effect_id=effect_id,
                         gap="An earlier handoff of the same effect is open. " + effects_gap(same), open_effects=same,
@@ -5838,6 +5851,7 @@ def stage_check(store, request):
             handed_off=time.time(),
         )
         job["status"] = "HANDED_OFF"
+        end_run_instruction(job)
         return dict(status="AUTHORIZED", handoff_id=handoff_id, effect_id=effect_id)
 
 
@@ -6549,6 +6563,17 @@ def registered_command_input(store, state, op, data):
     return (), {}
 
 
+def named_fields(value):
+    """Keep each input key that has the form of a field name. One digest stands for all other keys, under an empty name."""
+    if type(value) is list:
+        return [named_fields(item) for item in value]
+    if type(value) is not dict:
+        return value
+    named = {key: named_fields(item) for key, item in value.items() if re.fullmatch(r"[\w-]+", str(key))}
+    other = {key: item for key, item in value.items() if key not in named}
+    return dict(named, **{"": digest(other)}) if other else named
+
+
 def require_same_request(store, job, op, request):
     """Refuse a request ID with other content. The text names each different field and gives no value."""
     if job["fingerprint"] == digest([store.key, store.session, op, request]):
@@ -6557,7 +6582,8 @@ def require_same_request(store, job, op, request):
         names = ["session"]
     else:
         names = [] if job.get("operation") == op else ["operation"]
-        for path in _different_paths(job.get("request") or {}, request, ""):
+        for path in _different_paths(named_fields(job.get("request") or {}), named_fields(request), ""):
+            path = path.rstrip(".")
             # A key of the input can hold a private value. The text then names the field above it.
             while path and safe_failure(ValueError(path))["reason"] != path:
                 path = path.rpartition(".")[0]
@@ -11790,6 +11816,7 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
                     OLD_WAITING_STATUS),
                 f"the request has the final status {job['status']}",
             )
+            end_run_instruction(job)
             # A local process that ended writes nothing more. Another program can still hold an effect.
             local = job.get("runner", "local") == "local"
             ended = local and (job["status"] != "CLAIMED" or store.claim_state(job) == "ENDED")

@@ -41,6 +41,18 @@ def _same_target(store, protected, target):
         return False  # A text that names no readable place is no spelling of the protected file.
 
 
+def same_effect_target(store, first, second):
+    """Tell that two effect targets name one document or one output file.
+
+    The document revision and the source digest do not count: an effect can change both.
+    """
+    for key in ("document_id", "output_target"):
+        if key in first and key in second:
+            return (unicodedata.normalize("NFC", first[key]) == unicodedata.normalize("NFC", second[key])
+                    or key == "output_target" and _same_target(store, first[key], second[key]))
+    return False
+
+
 def pending_write(state, job, effect=None):
     """Return the target and the known digest of the local output of a job, or the target of one declared effect."""
     if effect is not None:

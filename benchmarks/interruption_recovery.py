@@ -146,8 +146,8 @@ def effects(project):
                                      plan_digest=plan["digest"], route_digest=plan["alternatives"][0]["digest"]))
     brackets = []
 
-    def request(ident, target="plate-a"):
-        effect = dict(effect_id=ident, target=dict(document_id=target, revision=3), payload_digest=digest("bracket 4"))
+    def request(ident, target="plate-a", revision=3):
+        effect = dict(effect_id=ident, target=dict(document_id=target, revision=revision), payload_digest=digest("bracket 4"))
         expected = dict(target="bracket-4", artifact_revision="R1", checks={"brackets": 1})
         project.call("decide", data=dict(ref, disposition="authorize", event_id="auth-" + ident, scope=scope, request_id=ident,
                                          operation="editor-insert", input_digest=digest(sample), effects=[dict(effect, expected_effect=expected)]))
@@ -172,6 +172,9 @@ def effects(project):
     ident = insert(first)[1]["handoff_id"]
     code, reply = insert(second)
     yield ("the same effect after a lost response", f"exit {code}, brackets on the plate {brackets.count('plate-a')}",
+           (code, brackets.count("plate-a")) == (1, 1))
+    code, reply = insert(request("raised", revision=4))
+    yield ("the same effect on the next revision of the document", f"exit {code}, brackets on the plate {brackets.count('plate-a')}",
            (code, brackets.count("plate-a")) == (1, 1))
     code, reply = project.call("status", "first")
     row = (reply.get("open_effects") or [{}])[0]

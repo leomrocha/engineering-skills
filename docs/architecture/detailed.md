@@ -125,7 +125,7 @@ sequenceDiagram
     end
 ```
 
-The diagram shows a local output. For an effect of another program the launcher records a handoff, and `stage-result` records the outcome. After a lost response the effect stays open: the operator reads the target and sends the reading before another request can hand off the same effect. A resumed local request compares its output file with the prepared publication before it writes. [Procedure](../harness.md#verify-the-requested-effect).
+The diagram shows a local output. For an effect of another program the launcher records a handoff, and `stage-result` records the outcome. After a lost response the effect stays open: the operator reads the target and sends the reading before another request can hand off the same effect, also on another revision of the document. A resumed local request compares its output file with the prepared publication before it writes. [Procedure](../harness.md#verify-the-requested-effect).
 
 A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue. The same write check applies to the handoff of an effect to another program: the launcher refuses the handoff when a goal protects its target file. Each decision of the launcher enters the journal before its effect, and no later step changes the record. The open points of an earlier request stay in each later record and in the report.
 
