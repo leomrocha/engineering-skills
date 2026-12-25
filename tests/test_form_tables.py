@@ -159,6 +159,102 @@ class FormTables(Case):
         # The incomplete result is not kept: the next call reads the forms.
         self.assertEqual(len(self.call()['matches']), 3)
 
+    def many_forms(self, count=3000):
+        """More forms than one short time limit reads, when each comparison form takes half a millisecond."""
+        def add(db):
+            db.executemany("INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES(?,?,'en',?)",
+                           ((f'x{number}', f'part {number}', f'part {number}') for number in range(count)))
+        self.write(add)
+
+    def test_repeated_searches_with_a_short_time_limit_read_all_forms(self):
+        self.many_forms()
+        plain = self.search()
+        words = discovery._words
+        for name, index in (('no index', False), ('stale index', True)):
+            with self.subTest(name):
+                if index:
+                    search_index.build_index(self.path)
+                    time.sleep(.01)
+                    self.write(lambda db: db.execute("INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) "
+                                                     "VALUES('new','new word','en','new word')"))
+                file_cache._VALUES.clear()
+
+                def slow(text):
+                    time.sleep(.0005)
+                    return words(text)
+                states, reasons = [], []
+                with patch.object(discovery, '_words', slow):
+                    for _ in range(30):
+                        rows, state = self.search(deadline=time.monotonic() + 1.5)
+                        states.append(state['outcome'])
+                        if state['outcome'] == 'complete':
+                            break
+                        self.assertEqual([row['discovery_id'] for row in rows], ['typed'])
+                        reasons.append(state['reason'])
+                self.assertGreater(len(states), 1)
+                self.assertEqual((states[-1], rows), ('complete', plain[0]))
+                for reason in reasons:
+                    self.assertIn('continues this reading', reason)
+
+    def part(self, rows):
+        """Read the forms, interrupt the database after some rows, and return True when the reading ended."""
+        db, words, left = self.connect(), discovery._words, iter(range(rows - 1, -1, -1))
+
+        def count(text):
+            if next(left, None) == 0:
+                db.interrupt()
+            return words(text)
+        with patch.object(discovery, '_words', count):
+            try:
+                discovery.form_meanings(db, ['compass'])
+                return True
+            except sqlite3.OperationalError as error:
+                self.assertIn('interrupted', str(error))
+                return False
+
+    def test_the_parts_of_a_reading_give_each_row_one_time(self):
+        self.many_forms(500)
+        whole = discovery._grouped(discovery.form_rows(self.connect()))
+        file_cache._VALUES.clear()
+        parts = 1
+        while not self.part(100):
+            parts += 1
+            self.assertLess(parts, 20)
+        self.assertEqual(parts, 6)       # 507 forms
+        self.assertEqual(discovery.form_meanings(self.connect(), whole), {key: sorted(set(ids)) for key, ids in whole.items()})
+        forms = discovery._table_values(self.connect(), 'kb_lexical_form', 'written_form', 'form_id', discovery._words)
+        self.assertEqual(sum(map(len, forms.values())), self.connect().execute('SELECT count(*) FROM kb_lexical_form').fetchone()[0])
+
+    def test_a_file_that_changes_between_two_parts_is_read_again(self):
+        self.write(lambda db: db.execute('PRAGMA journal_mode=WAL'))
+        self.many_forms(500)
+        self.assertFalse(self.part(100))
+        self.write(lambda db: self.forms(db, 'part', ('gear', 'canonical')))
+        self.assertEqual(discovery.form_meanings(self.connect(), ['gear']), {'gear': ['m-part']})
+        # A change during the second part starts the reading again too.
+        file_cache._VALUES.clear()
+        self.assertFalse(self.part(100))
+        words, changes = discovery._words, [lambda db: self.forms(db, 'late', ('late word', 'canonical'))]
+
+        def change(text):
+            if changes:
+                self.write(changes.pop())
+            return words(text)
+        with patch.object(discovery, '_words', change):
+            self.assertEqual(discovery.form_meanings(self.connect(), ['late word']), {'late word': ['m-late']})
+
+    def test_tables_without_row_numbers_give_the_same_forms(self):
+        plain = self.search()
+        self.write(lambda db: db.executescript("""
+            PRAGMA legacy_alter_table=ON;
+            ALTER TABLE kb_lexical_form RENAME TO stored_form;
+            CREATE VIEW kb_lexical_form AS SELECT * FROM stored_form;
+            CREATE TABLE link(meaning_id TEXT,form_id TEXT,form_type TEXT,PRIMARY KEY(meaning_id,form_id,form_type)) WITHOUT ROWID;
+            INSERT INTO link SELECT meaning_id,form_id,form_type FROM kb_meaning_form;
+            DROP TABLE kb_meaning_form;
+            ALTER TABLE link RENAME TO kb_meaning_form;"""))
+        self.assertEqual(self.search(), plain)
+
     def test_a_cancelled_search_stays_cancelled(self):
         event = threading.Event()
 

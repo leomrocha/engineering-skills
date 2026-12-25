@@ -1893,28 +1893,63 @@ def _grouped(rows):
     return result
 
 
-def form_meanings(db):
-    """Return the meaning IDs of the stored written forms for each word sequence."""
-    return _grouped(form_rows(db))
+def _table_values(db, table, key, value, change=str):
+    """Return the values of one column for each key: change(text of the other column).
+
+    The table is read one time for each process and each state of the file. A time limit can stop the reading. The rows that
+    it gave stay, and the next call for the same state of the file continues after them.
+    """
+    name, new = f'{table} by {key}', lambda _: {}
+    kept = file_value(db, name, new)        # 'complete': the values, 'open': the values and the last row that was read
+    if 'complete' in kept:
+        return kept['complete']
+    # A view and a table without row numbers give no place to continue at.
+    numbered = db.execute("SELECT 1 FROM sqlite_schema WHERE name=? AND type='table' AND sql NOT LIKE '%WITHOUT%ROWID%'",
+                          (table,)).fetchone()
+    number, order = ('rowid', ' ORDER BY rowid') if numbered else ('NULL', '')
+    known, last = first = kept.pop('open', None) or ({}, None)      # no other call has this part now
+    try:
+        for row, text, item in db.execute(f'SELECT {number},{key},{value} FROM {table}'
+                                          + (' WHERE rowid>?' if last is not None else '') + order,
+                                          () if last is None else (last,)):
+            if text is not None and item is not None and (text := change(text)):
+                known.setdefault(text, []).append(item)
+            last = row
+    except sqlite3.OperationalError:
+        if last is not None:
+            other = kept.get('open')
+            if other is None or other[1] < last:
+                kept['open'] = known, last
+        raise
+    if first[1] is not None and file_value(db, name, new) is not kept:
+        return _table_values(db, table, key, value, change)     # the file changed between the two parts
+    kept['complete'] = known
+    return known
 
 
-def entity_meanings(db):
-    """Return the meaning IDs of each entity. The table has no index on entity_id."""
-    return _grouped(entity_rows(db))
+def form_meanings(db, keys):
+    """Return the meaning IDs of the word sequences that are stored written forms. The ID is '' for a form without a meaning."""
+    forms = _table_values(db, 'kb_lexical_form', 'written_form', 'form_id', _words)
+    # The table has no index on form_id.
+    meanings = _table_values(db, 'kb_meaning_form', 'form_id', 'meaning_id')
+    return {key: sorted({meaning for form in forms[key] for meaning in meanings.get(form, ('',))})
+            for key in keys if key in forms}
+
+
+def entity_meanings(db, keys=None):
+    """Return the meaning IDs of the entities, or of each entity without keys. The table has no index on entity_id."""
+    known = _table_values(db, 'kb_meaning', 'entity_id', 'meaning_id')
+    return {key: sorted(known[key]) for key in (known if keys is None else keys) if key in known}
 
 
 def stored_meanings(db, read, keys):
     """Return the meaning IDs of the keys that are stored. read is form_meanings or entity_meanings.
 
-    The word index holds the same rows with an index on the key. Without them, read() reads the complete source table one
-    time for each process and each state of the file.
+    The word index holds the same rows with an index on the key. Without them, read(db, keys) uses the source tables.
     """
     from search_index import name_rows
     found = name_rows(db, read.__name__, keys)
-    if found is not None:
-        return _grouped(found)
-    known = file_value(db, read.__name__, read)
-    return {key: known[key] for key in keys if key in known}
+    return read(db, keys) if found is None else _grouped(found)
 
 
 def expand_query(db, query, tables, as_of=None):
@@ -2322,7 +2357,8 @@ def match_discoveries(db, args, deadline=None, *, catalog_order=False):
         if unread:
             state.update(outcome='incomplete', reason=(
                 'the time limit ended the reading of the stored written forms, so this result holds no page that has only '
-                f'another written form of "{unread[0]}"; the word index of this source has no current table of these forms'))
+                f'another written form of "{unread[0]}"; the word index of this source has no current table of these forms; '
+                'the next search of the same process continues this reading while the file of the source stays the same'))
         return dict(rows=rows, groups=groups, question=question, query=query, rules=rules), state
 
     try:
