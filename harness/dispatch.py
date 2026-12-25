@@ -28,8 +28,8 @@ TASKS = {
 def select(state, policy, request):
     require(request["task"] in TASKS, "unsupported task")
     for key in ("request_id", "purpose", "output", "data_class"):
-        text(request[key])
-    deployment = text(request.get("deployment"))
+        text(request[key], strict=True)
+    deployment = text(request.get("deployment"), strict=True)
     require(deployment in state["models"], "unknown deployment")
     route = providers.eligibility(state, policy, deployment, request)
     require(
@@ -184,7 +184,7 @@ def model_exception(request, authority):
         text(value)
     require(
         authority.get("dispatch_exception") == exception
-        and authority.get("cad_request_id") == text(request["cad_request_id"]),
+        and authority.get("cad_request_id") == text(request["cad_request_id"], strict=True),
         "dispatch exception differs from the authorized input scope",
     )
     operations.sha256(request["evidence_digest"])
@@ -246,6 +246,7 @@ def reserve(store, request, resume=False):
                 return old, False
             require(not old.get("effect_handoff"), "model effect already handed off")
         require(policy["harness"], "harness off")
+        require_level(store, state, request)
         components.require_skills(store, state, components.ROUTER)
         route = select(state, policy, request)
         model, service = route["model"], route["service"]
@@ -297,7 +298,44 @@ def reserve(store, request, resume=False):
         return row, True
 
 
+class LevelHold(ValueError):
+    """A level of the owner holds a model request."""
+
+    def __init__(self, blockers):
+        super().__init__("the request waits: " + "; ".join(
+            f"{row['goal_id']}: {row['reason']}" if row.get("goal_id") else row["reason"] for row in blockers))
+        self.blockers = blockers
+
+
+def requested_job(state, request):
+    """The prepared job of a model request, or its identity without one."""
+    job = state["jobs"].get(request["request_id"])
+    if job and job.get("runner") == "model":
+        return job
+    scope = request["input"] if type(request.get("input")) is dict else {}
+    return dict(request_id=request["request_id"], operation=request["task"], input_digest=digest(request["input"]),
+                request=dict(input=scope, conditions=request.get("conditions") or {}), stage_ref=request.get("stage_ref") or {})
+
+
+def require_level(store, state, request):
+    if blockers := operations.effect_blockers(store, state, requested_job(state, request)):
+        raise LevelHold(blockers)
+
+
 def dispatch(store, request, resume=False, notify=disclose):
+    """Send one model request. A level of the owner that holds it gives a reply with the level and starts no call."""
+    try:
+        return _dispatch(store, request, resume, notify)
+    except LevelHold as held:
+        state = store.snapshot()
+        job = requested_job(state, request)
+        reply = dict(status="BLOCKED", request_id=request["request_id"], task=request["task"], gap=str(held),
+                     blockers=held.blockers)
+        operations.record_owner_level(store, state, job, reply)
+        return operations.with_level(store, state, job, reply)
+
+
+def _dispatch(store, request, resume, notify):
     row, owned = reserve(store, request, resume)
     if not owned:
         return row
@@ -314,6 +352,7 @@ def dispatch(store, request, resume=False, notify=disclose):
                 active.update(status="HELD", reservation=0)
                 return active
             require(policy["harness"], "harness off")
+            require_level(store, state, request)
             components.require_skills(store, state, components.ROUTER)
             route = select(state, policy, dict(request, deployment=row["deployment"]))
             require(

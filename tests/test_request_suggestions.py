@@ -85,12 +85,12 @@ class SuggestionTests(unittest.TestCase):
             project = Path(work).resolve() / "project"
             project.mkdir()
             store = Store(project)
-            for prompt in ("Det\u00e9n todo el trabajo ahora mismo", "Pare tudo", "H\u00f6r auf", "Ferma subito tutto il lavoro"):
+            for prompt in ("Det\u00e9n todo el trabajo ahora mismo", "Pare tudo", "H\u00f6r auf", "Ferma subito tutto il lavoro", "Interrompi il lavoro"):
                 with self.subTest(prompt=prompt):
                     self.assertEqual(operations.request_suggestion(store, prompt), operations.LANGUAGE_NOTICE)
                     self.assertEqual(operations.prompt_route(store, prompt)["hookSpecificOutput"]["additionalContext"],
                                      operations.LANGUAGE_NOTICE)
-            for prompt in ("Go ahead", "Commit changes", "Bon travail", "Tr\u00e8s bien", "Undo", "harness/cli.py", "Merci beaucoup", "ok", "42"):
+            for prompt in ("Go ahead", "Commit changes", "Bon travail", "Tr\u00e8s bien", "Undo", "harness/cli.py", "Merci beaucoup", "ok", "42", "Continuez", "Il pleut"):
                 with self.subTest(prompt=prompt):
                     self.assertIsNone(operations.request_suggestion(store, prompt))
             cli.control(store, "/eng_sk_hook off")

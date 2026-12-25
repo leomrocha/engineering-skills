@@ -105,7 +105,7 @@ def serve(store):
                 result = dict(
                     content=[dict(type="text", text=text_payload)],
                     structuredContent=value,
-                    isError=value.get("status") in {"FAILED", "BLOCKED", "CONFLICT", "QUARANTINED"},
+                    isError=operations.lacks_result(value),
                 )
             else:
                 raise ValueError("unknown method")

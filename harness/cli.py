@@ -443,7 +443,7 @@ def render_report(store, payload):
         report_request = payload.get("report_request")
         require(type(readback) is dict and readback.get("status") == "completed",
                 "report delivery requires a completed readback")
-        operation_id = text(readback.get("operation_id"))
+        operation_id = text(readback.get("operation_id"), strict=True)
         require("operation_id" not in payload or payload["operation_id"] == operation_id,
                 "report delivery readback operation ID differs")
         require(type(report_request) is dict and report_request.get("request_id") == operation_id,
@@ -705,7 +705,7 @@ def exit_code(action, value):
     status = value.get("status")
     if action == "recover" and status == "INTERRUPTED":
         return 0  # The command reached its goal.
-    return int(status in operations.OPEN_STATUSES or value.get("claim_state") == "ENDED"
+    return int(operations.lacks_result(value) or value.get("claim_state") == "ENDED"
                or status == "CANCELLED" and action in {"execute", "resume", "dispatch"})
 
 

@@ -288,13 +288,18 @@ class Phase1Intent(unittest.TestCase):
         for prompt in ("Terminate the cable at the panel with a gland", "Suspend the beam from two cables: is the load case safe?",
                        "Discontinue the weld at the stiffener", "Interrupt the feeder at 400 A, which breaker?",
                        "Stop the motor when the door opens: how do we wire that?", "Terminate the cable at the test point",
-                       "Arr\u00eate le moteur d\u00e8s que la porte s'ouvre : quel relais choisir ?"):
+                       "Arr\u00eate le moteur d\u00e8s que la porte s'ouvre : quel relais choisir ?",
+                       "Terminate the pipe run at the wall", "Suspend the server cabinet from the ceiling",
+                       "Suspend the container from the crane", "Terminate the test lead at the terminal block"):
             with self.subTest(prompt=prompt):
                 self.assertNotEqual((operations.classify_prompt(prompt) or {}).get("intent"), "stop")
         for prompt, subject in (("Terminate the export job", "the export job"), ("Suspend the migration", "the migration"),
                                 ("Interrupt the solver", "the solver"), ("Veuillez interrompre la t\u00e2che", "la t\u00e2che"),
                                 ("Stop the motor", "the motor"), ("Stop the migration: how much is done?", "the migration: how much is done"),
-                                ("Terminate everything", "all work")):
+                                ("Terminate everything", "all work"), ("Terminate the training", "the training"),
+                                ("Terminate the rendering", "the rendering"), ("Suspend writing the report", "writing the report"),
+                                ("Interromps l'entra\u00eenement", "l'entra\u00eenement"),
+                                ("Stop writing to the database: are the backups fine?", "writing to the database: are the backups fine")):
             with self.subTest(prompt=prompt):
                 route = operations.classify_prompt(prompt)
                 self.assertEqual((route["intent"], route["subject"]), ("stop", subject))
@@ -304,10 +309,13 @@ class Phase1Intent(unittest.TestCase):
         english = operations.classify_prompt("Check the bearing clearance on the drawing")
         fields = ("intent", "operation", "mode", "owner_profile", "readers", "skills", "evidence_obligation")
         self.assertEqual([french[key] for key in fields], [english[key] for key in fields])
+        self.assertEqual(operations.classify_prompt("Compare le jeu du roulement avec la norme")["operation"], "compare bearing clearance")
         software = operations.classify_prompt("Relis l'architecture logicielle")
         self.assertEqual((software["intent"], software["owner_profile"]), ("audit", "software-engineer"))
         self.assertEqual(operations.classify_prompt("Contr\u00f4le le cas de charge")["operation"], "check load case")
-        for prompt in ("Ne v\u00e9rifie pas le plan", "Compare les prix des h\u00f4tels", "V\u00e9rifie le plan du projet"):
+        for prompt in ("Ne v\u00e9rifie pas le plan", "Compare les prix des h\u00f4tels", "V\u00e9rifie le plan du projet",
+                       "Compare Python and Rust for this", "Compare the soil report with the foundation design",
+                       "Compare the beam deflection with the limit", "Examine the soil report"):
             self.assertIsNone(operations.classify_prompt(prompt), prompt)
 
     def test_prompt_hook_classifies_before_one_shared_state_read(self):

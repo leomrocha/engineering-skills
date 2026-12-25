@@ -219,6 +219,8 @@ class Work(unittest.TestCase):
         self.assertEqual([cli.exit_code(action, dict(status="CANCELLED")) for action in ("cancel", "status", "resume", "execute")],
                          [0, 0, 1, 1])
         self.assertEqual([cli.exit_code(action, dict(status="INTERRUPTED")) for action in ("recover", "status", "resume")], [0, 1, 1])
+        waiting = dict(status="INTERRUPTED", technical_status="VERIFIED")
+        self.assertEqual([cli.exit_code("execute", waiting), cli.exit_code("status", dict(waiting, status="CONFLICT"))], [0, 1])
         with self.store.transaction() as state:
             state["jobs"]["two-receipts"] = dict(request_id="two-receipts", operation="fixture", status="CONFLICT", request={},
                                                  project=self.store.key, actor=self.store.actor, session=None)
@@ -250,8 +252,15 @@ class Work(unittest.TestCase):
         for text in ("ineligible deployment: additional calls off, location restricted", "read docs/a/b.md, line 3",
                      "valeur refus\u00e9e: 5 % / 3", "see /eng_sk_status"):
             self.assertEqual(operations.safe_failure(ValueError(text))["reason"], text)
-        ident = "tension-review-2026-revision-b"
+        ident = "Tension2026ReviewRevisionBX"
         self.assertEqual(operations.safe_failure(ValueError(f"task {ident} waits"), request_id=ident)["reason"], f"task {ident} waits")
+        for text in ("stage calculate-bearing-L10-life-v2: stale revision", "evidence changed: load-case_2026-table-04a",
+                     "gearbox-shaft-stage-2-bearing-A waits", "weld pass = 3", "absent required fields: name, credential_ref"):
+            self.assertEqual(operations.safe_failure(ValueError(text))["reason"], text)
+        for text in ("invalid api_key=sk-abc123def", "passwd=hunter2 refused", "access_token=abc123 refused", "pwd=hunter2, retry",
+                     "apikey=abcd1234", "client_secret=abc", '{"accessToken": "abc"}', "Authorization: Basic dXNlcjpwYXNz",
+                     "3f2a9c1d-12ab-4cde-9f00-aabbccddeeff", "ABCD-EFGH-IJKL-MNOP-QRST-UVWX2"):
+            self.assertEqual(operations.safe_failure(ValueError(text))["reason"], "Eligibility or validation check failed.", text)
         for text in ("cannot read /private/a", "key=/abc", "C:/Users/x", "mail a@b.c", "run https://x.y/z", "a token here",
                      "AbCdefghijklmnopqrstuvwx1234", "aGVsbG8gd29ybGQgaGVsbG8+/w==", f"task {ident} waits", "two\nlines"):
             self.assertEqual(operations.safe_failure(ValueError(text))["reason"], "Eligibility or validation check failed.")
@@ -1654,10 +1663,10 @@ class ModelCalls(unittest.TestCase):
             control(self.store, f"/eng_sk_{group} enable {record['id']}")
         control(self.store, "/eng_sk_llm on")
 
-    def call(self, key="a"):
+    def call(self, key="a", notify=lambda _: None):
         return dispatch.dispatch(self.store, dict(
             request_id=key, deployment="d", input="text", task="review", data_class="public", purpose="p", output="o",
-        ), notify=lambda _: None)
+        ), notify=notify)
 
     def stop_after(self, seconds):
         timer = threading.Timer(seconds, control, (self.store, "/eng_sk_llm stop"))
@@ -1666,6 +1675,31 @@ class ModelCalls(unittest.TestCase):
 
     def enabled(self):
         return self.store.snapshot()["models"]["d"]["enabled"]
+
+    def test_a_level_of_the_owner_holds_a_model_request(self):
+        self.register()
+        for level, reason in (("stop", "the owner stopped this item"), ("ask", "the owner reserved this item for a decision"),
+                              ("draft", "the level draft starts no effect outside the launcher")):
+            with self.subTest(level=level):
+                for preference in (level, "to_goal"):
+                    operations.record_conflict_decision(self.store, dict(
+                        event_id=f"{level}-{preference}", action="preference", preference=preference, scope=dict(request_id=level)))
+                    self.calls.clear()
+                    reply = self.call(level)
+                    state = self.store.snapshot()
+                    if preference == level:
+                        self.assertEqual((reply["status"], reply["level"], reply["gap"]), ("BLOCKED", level, "the request waits: " + reason))
+                        self.assertEqual((self.calls, [row for row in state["attempts"].values() if row["request_id"] == level]), ([], []))
+                        record, = [row for row in state["decision_records"].values() if row["request_id"] == level]
+                        self.assertEqual((record["level"], record["reason"]), (level, reason))
+                self.assertEqual((reply["status"], len(self.calls)), ("RESULT", 1))
+
+    def test_a_level_that_changes_after_the_disclosure_sends_nothing(self):
+        self.register()
+        reply = self.call("late", notify=lambda row: operations.record_conflict_decision(self.store, dict(
+            event_id="late", action="preference", preference="stop", scope=dict(request_id="late"))))
+        self.assertEqual((reply["status"], reply["level"], self.calls), ("BLOCKED", "stop", []))
+        self.assertEqual([row["status"] for row in self.store.snapshot()["attempts"].values()], ["HELD"])
 
     def test_attempt_states_the_end_of_the_answer(self):
         self.register()

@@ -370,9 +370,29 @@ class LevelTests(unittest.TestCase):
                          ("BLOCKED", "ask", dict(by="user", reference="hold"), None))
         self.assertEqual(reply["gap"], "the request waits: the owner reserved this item for a decision")
         self.assertEqual((direct["isError"], direct["structuredContent"]["level"], self.job("alone")["status"]), (True, "ask", "PENDING"))
+        record, = self.store.snapshot()["decision_records"].values()  # two equal decisions give one record
+        self.assertEqual([record[key] for key in ("request_id", "goal_id", "action", "choice", "level", "level_set_by", "reason")],
+                         ["alone", None, "ask", "wait", "ask", dict(by="user", reference="hold"),
+                          "the owner reserved this item for a decision"])
         self.prefer("release", "to_goal", request_id="alone")
         reply = operations.continue_goal(self.store, "alone")
         self.assertEqual((reply["status"], reply["level"]), ("VERIFIED", "to_goal"))
+
+    def test_a_draft_without_a_goal_is_a_result_with_an_open_point_and_a_record(self):
+        from harness import cli
+
+        self.tools.conversion("draft-alone")
+        self.prefer("draft", "draft", request_id="draft-alone")
+        reply = operations.continue_goal(self.store, "draft-alone")
+        self.assertEqual((reply["status"], reply["technical_status"], reply["result"], cli.exit_code("execute", reply)),
+                         ("INTERRUPTED", "VERIFIED", {"result": 2}, 0))
+        direct = self.tools.mcp("eng_sk_execute", "draft-alone")["result"]
+        self.assertFalse(direct["isError"])
+        compact = operations.compact_job(reply)
+        self.assertEqual(compact["technical_status"], "VERIFIED")
+        self.assertIn("The level draft keeps this result as a draft.", " ".join(compact["missing_evidence"]))
+        record, = self.store.snapshot()["decision_records"].values()
+        self.assertEqual((record["level"], record["reason"]), ("draft", reply["gap"]))
 
     def test_a_request_without_a_record_names_the_default_level(self):
         self.tools.conversion("plain")

@@ -460,6 +460,26 @@ class StageDecisions(unittest.TestCase):
                 self.assertEqual(operations.compact_job(job)["open_subjects"][0]["missing"], ["e2"])
                 self.assertIn("The receipt of the effect e2 states no verdict.", job["open_subjects"][0]["reason"])
 
+    def test_a_stage_without_any_verdict_names_each_effect(self):
+        self.dependent_route(False)
+        _, handoffs = self.start_effects("none", [self.effect("e1"), self.effect("e2")])
+        self.report("none", handoffs["e1"], None)
+        self.report("none", handoffs["e2"], None)
+        self.assertIsNone(self.stored_verdict())
+        compact = operations.compact_job(operations.job_action(self.store, "status", "none"))
+        self.assertEqual((compact["engineering_verdict"], compact["verdict_missing"]), ("OPEN", ["e1", "e2"]))
+        self.assertIn("The receipt of the effect e1, e2 states no engineering verdict.", compact["missing_evidence"])
+        self.start_cad("entrance", "cad-entrance", "door")
+        row, = operations.job_action(self.store, "status", "door")["open_subjects"]
+        self.assertEqual((row["stage"], row["engineering_verdict"], row["missing"]), ("fixing", None, ["e1", "e2"]))
+        self.assertIn("The result of the prerequisite stage fixing states no engineering verdict.", row["reason"])
+        with self.store.transaction() as state:  # a record of an earlier version names no effect
+            for result in state["stage_results"].values():
+                result.pop("verdict_missing", None)
+            found = operations.open_prerequisites({"fixing": dict(result=next(iter(state["stage_results"].values())))})
+        self.assertEqual((found[0]["missing"], found[0]["reason"]),
+                         ([], "The result of the prerequisite stage fixing states no engineering verdict."))
+
     def test_a_cad_job_of_an_earlier_version_gives_the_verdict_of_its_receipts(self):
         _, handoffs = self.start_effects("old", [self.effect("e1")])
         self.report("old", handoffs["e1"], "FAIL")
