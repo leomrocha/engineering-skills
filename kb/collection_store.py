@@ -822,7 +822,7 @@ class Storage:
             server.close()
             raise StoreFault(difference[0], f'the server of profile {name} answers, but {difference[1]}. The command storage accept takes the present server')
         known = state.collection(route.collection)
-        ended = state.answered(route.collection, server.identity, server.revision)
+        ended = state.answered(route.collection, server.identity, server.revision, denied=server.denied)
         earlier_answer = _WITHOUT_SERVER.pop((state.path, route.collection), None)
         since = ended['since'] if ended else earlier_answer or profile.get('returned')
         if since:
@@ -879,7 +879,7 @@ class Storage:
         server.close()
         before = state.collection(route.collection).get('revision')
         if save:
-            state.answered(route.collection, server.identity, server.revision, accept=True, ends=False, copy=self.later_copy(route, server.revision))
+            state.answered(route.collection, server.identity, server.revision, accept=True, ends=False, denied=server.denied, copy=self.later_copy(route, server.revision))
             state.test_now()
             if not state.stored:
                 raise ValueError('the state folder of the user refuses a write, so no server is known')

@@ -115,7 +115,7 @@ def note_access(target, profile, refused):
         state.denied(target.collection, 'permission' if refused and fault.cause == 'outage' else fault.cause)
         return
     server.close()
-    state.answered(target.collection, server.identity, server.revision, ends=False)
+    state.answered(target.collection, server.identity, server.revision, ends=False, denied=server.denied)
 
 
 def qualified(session, name):

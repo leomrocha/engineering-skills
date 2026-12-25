@@ -508,6 +508,25 @@ class Outage(OutageCase):
                 word.write_text(self.server.word)
                 self.read()
 
+    def test_a_denied_search_table_closes_the_copy_and_keeps_the_exact_read(self):
+        schema = self.schema()
+        self.as_reader()
+        self.sql(f'REVOKE SELECT ON {schema}.kb_search_text FROM {self.reader}')
+        for _ in range(2):          # the second answer of the server keeps the denial
+            self.assertEqual(self.read()['result']['statement_id'], 'st-pool')
+            state, = self.call('search_kbs', term='pool', sources=[KB])['sources']
+            self.assertEqual((state['outcome'], state['cause']), ('incomplete', 'permission'))
+        self.assertEqual(self.command('status', '--profile', 'readers', code=2)['cause'], 'permission')
+        self.door.shut()
+        reply = self.call('search_kbs', term='pool', sources=[KB])
+        self.assertEqual(([row['copy']['cause'] for row in reply['sources']], reply['matches']), (['permission'], []))
+        self.assertIn('no offline copy answers', self.read())
+        self.door.open()
+        self.sql(f'GRANT SELECT ON {schema}.kb_search_text TO {self.reader}')
+        self.assertTrue(self.call('search_kbs', term='pool', sources=[KB])['matches'])
+        self.door.shut()
+        self.assertTrue(self.call('search_kbs', term='pool', sources=[KB])['matches'])
+
     def test_a_command_that_the_server_accepts_ends_a_denial(self):
         schema = self.schema()
         self.as_reader()

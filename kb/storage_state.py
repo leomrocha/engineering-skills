@@ -194,21 +194,24 @@ class ProfileState:
             return 'revision', f'its revision {revision} is earlier than the revision {copy} of the offline copy'
         return None
 
-    def answered(self, collection, identity, revision, *, accept=False, ends=True, copy=None):
+    def answered(self, collection, identity, revision, *, accept=False, ends=True, copy=None, denied=None):
         """Record an answer of the server for a collection. Return the outage that this answer ended, or None.
 
         accept takes a server with a difference as the known one, also beside an offline copy with the revision copy. Without
-        accept, the known values of such a server stay."""
+        accept, the known values of such a server stay. denied: the cause when the server refused a part of the collection."""
         ended = []
         def note(row):
             held = row['collections'].get(collection) or {}
             known = held.get('revision')
             other = identity and held.get('identity') and identity != held['identity']
+            refused = (held.get('denied') or dict(cause=denied, at=text_of(now()))) if denied else None
             if accept or not other and not earlier(revision, known):
-                entry = dict(identity=identity or (None if accept else held.get('identity')), revision=revision, denied=None,
+                entry = dict(identity=identity or (None if accept else held.get('identity')), revision=revision, denied=refused,
                              accepted_copy=copy if accept else held.get('accepted_copy'))
                 if any(held.get(name, 0) != value for name, value in entry.items()):
                     row['collections'][collection] = dict(entry, seen_at=text_of(now()))
+            elif refused:
+                row['collections'][collection] = dict(held, denied=refused)
             row['denied'] = None
             if ends and row['outage']:
                 ended.append(row['outage'])
