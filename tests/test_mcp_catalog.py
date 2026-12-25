@@ -649,6 +649,7 @@ class ChangedPackage(unittest.TestCase):
         self.assertTrue(failed)
         self.assertIn('package files of this server changed after its start: contracts/', text)
         self.assertIn('Start the server again', text)
+        self.assertIn('the package file kb/mcp-catalog.json is absent. ', text)
         self.assertNotIn(str(self.root), text)
         (self.root / 'moved').rename(self.package)
         self.assertFalse(server.call('list_kbs', detail='references')[0])
@@ -658,7 +659,39 @@ class ChangedPackage(unittest.TestCase):
         (self.package / 'kb/mcp-catalog.json').write_text('{"engineering": ')
         failed, text = server.call('list_kbs')
         self.assertTrue(failed)
-        self.assertIn(' 1 package files of this server changed after its start: kb/mcp-catalog.json.', text)
+        self.assertIn('the package file kb/mcp-catalog.json holds invalid JSON at line 1, column 17. '
+                      '1 package files of this server changed after its start: kb/mcp-catalog.json.', text)
+
+    def test_a_package_file_that_is_absent_or_damaged_from_the_start_is_named(self):
+        for name, content, tail in (('kb/mcp-catalog.json', None, 'is absent'),
+                                    ('kb/mcp-catalog.json', b'{broken', 'holds invalid JSON at line 1, column 2'),
+                                    ('kb/mcp-catalog.json', b'\xff{}', 'holds no UTF-8 text')):
+            file = self.package / name
+            before = file.read_bytes()
+            file.write_bytes(content) if content else file.unlink()
+            server = Exchange(self, self.package)
+            for detail in ('full', 'references'):
+                with self.subTest(name=name, content=content, detail=detail):
+                    self.assertEqual(server.call('list_kbs', detail=detail), (True, f'the package file {name} {tail}. Install the package again, and start the server again.'))
+            file.write_bytes(before)
+
+    def test_a_catalogue_file_of_the_caller_is_named_without_its_folder(self):
+        config = self.root / 'my-catalog.json'
+        server = Exchange(self, self.package, '--config', str(config))
+        failed, text = server.call('list_kbs')
+        self.assertTrue(failed)
+        self.assertRegex(text, r'^the catalogue file my-catalog.json is absent\. The option --config .* key catalog of .* MCP_CATALOG of \.env\.local names it$')
+        for content, reason in (('{"a": ', ' holds invalid JSON at line 1, column 7'), ('[]', ': MCP config requires an object of KB aliases and files'),
+                                ('{"a": "x", "a": "y"}', ': duplicate JSON field: a')):
+            config.write_text(content)
+            with self.subTest(content=content):
+                self.assertEqual(server.call('list_kbs'), (True, 'the catalogue file my-catalog.json' + reason))
+
+    def test_a_damaged_project_file_is_named(self):
+        folder = self.root / 'project/.engineering-skills'
+        folder.mkdir()
+        (folder / 'data.json').write_text('{"inputs": ]')
+        self.assertEqual(Exchange(self, self.package).call('list_kbs'), (True, 'project data.json holds invalid JSON at line 1, column 12'))
 
     def test_a_module_that_does_not_load_refuses_only_its_calls(self):
         (self.package / 'kb/catalog_search.py').write_text('def broken(:\n')
@@ -680,15 +713,25 @@ class ChangedPackage(unittest.TestCase):
 
     def test_a_refusal_keeps_its_text_after_a_package_change(self):
         files = resource_mcp.PackageFiles(self.package)
-        unchanged = [ValueError('unknown KB alias'), KeyError('kb'), FileNotFoundError(2, 'absent', '/data/other.json'),
-                     sqlite3.OperationalError('database is locked')]
-        for error in unchanged:
+        unchanged = {ValueError('unknown KB alias'): 'unknown KB alias', sqlite3.OperationalError('database is locked'): 'database is locked',
+                     FileNotFoundError(2, 'No such file', '/data/other.json'): 'the file other.json is absent',
+                     PermissionError(13, 'Permission denied', '/data/other.json'): 'the file other.json gives no content: Permission denied'}
+        for error, text in unchanged.items():
             with self.subTest(error=error):
-                self.assertEqual(files.reason(error, 'facts'), str(error))
+                self.assertEqual(files.reason(error, 'facts'), text)
+        files.project = Path('/data').resolve()
+        self.assertEqual(files.reason(FileNotFoundError(2, 'No such file', '/data/x/other.json'), 'facts'), 'the project file x/other.json is absent')
+        files.project = None
+        for error in (KeyError('triple'), TypeError("'<' not supported between instances of 'int' and 'str'")):
+            with self.subTest(error=error), redirect_stderr(io.StringIO()) as log:
+                text = files.reason(error, 'facts')
+                self.assertRegex(text, '^The server could not answer facts: an unexpected value in the arguments or in the stored records ended the call')
+                self.assertNotIn(str(error), text)
+                self.assertIn(type(error).__name__, log.getvalue())
         (self.package / 'kb/settings.py').write_text('later = True\n')
-        for error in unchanged:
+        for error, text in unchanged.items():
             with self.subTest(error=error, changed=True):
-                self.assertEqual(files.reason(error, 'facts') == str(error), not isinstance(error, KeyError))
+                self.assertEqual(files.reason(error, 'facts'), text)
         with redirect_stderr(io.StringIO()) as log:
             text = files.reason(ImportError(f'cannot import name x from settings ({self.package}/kb/settings.py)'), 'facts')
         self.assertIn('(ImportError: cannot import name x from settings (kb/settings.py)). 1 package files', text)

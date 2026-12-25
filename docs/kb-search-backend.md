@@ -58,6 +58,8 @@ The server raises the thresholds of the Python collector for cycles (`COLLECTOR_
 
 `kb/resources.py mcp` loads the modules of its calls (`CALL_MODULES` in `kb/mcp_catalog.py`) before it reads the first request. A later change of a module file changes no running server. A module that does not load refuses only the calls that need it, with the error.
 
+A refusal names the argument with its value, or the file. A package file has its path relative to the package, and a project file its path relative to the project. Another file has its name only. The text holds no host path. After a `KeyError` or a `TypeError` the reply names the tool, and the error output of the server holds the exception and its place.
+
 `PackageFiles` in `kb/resource_mcp.py` keeps the size and the change time of the package files at the start. When a call fails and package files changed, the error text names their count, the first names relative to the package, and the next step: start the server again, or connect the client again. The comparison runs after a failure only, so it refuses no call that works. A stated refusal, for example an unknown alias, keeps its text. Each other error of a call gives an error reply with its type and its text, and the connection stays open. A request with too many nested lists, and a line that is no UTF-8 text, get the JSON-RPC error `-32700`. A request can hold one half of a surrogate pair as a JSON escape. A reply that repeats this text writes each character outside ASCII as a JSON escape, because the half has no UTF-8 form. The traceback goes to stderr.
 
 `uv run --offline --no-sync python -B benchmarks/knowledge_replies.py` shows these replies with invented records in a disposable folder.

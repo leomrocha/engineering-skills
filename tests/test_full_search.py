@@ -243,5 +243,21 @@ class SampleFile(FileCase):
         self.assertEqual(state['subset'], mcp_catalog.SAMPLE.format(file='mini-shared.sqlite3'))
 
 
+class NamedArguments(FileCase):
+    def test_a_refused_value_gets_its_argument_the_value_and_the_accepted_values(self):
+        kinds = 'statement, passage, fact, resource, private, media, discovery, rule \\(alone\\)'
+        cases = ((dict(kinds=['pump', 'fact']), f"^unsupported search kind: kinds holds 'pump'; accepted values: {kinds}$"),
+                 (dict(kind='pump'), f"^unsupported search kind: kind holds 'pump'; accepted values: {kinds}$"),
+                 (dict(mode='fuzzy'), "^unsupported search mode: mode holds 'fuzzy'; accepted values: auto, exact, .*typo, semantic, hybrid$"),
+                 (dict(media_types=['song']), "^unsupported media type filter: media_types holds 'song'; accepted values: image, .*, other$"),
+                 (dict(annotation_filters={'x': 1, 'unit': 'mm'}), '^unsupported annotation filter: annotation_filters holds the unknown key x$'),
+                 (dict(annotation_filters={'unit': ''}), '^annotation text filters must be nonempty strings$'))
+        with self.server() as (call, _):
+            for args, text in cases:
+                for detail in ('full', 'references'):
+                    with self.subTest(args=args, detail=detail), self.assertRaisesRegex(ValueError, text):
+                        call('search_kbs', term='fuse', sources=['bench'], detail=detail, **args)
+
+
 if __name__ == '__main__':
     unittest.main()

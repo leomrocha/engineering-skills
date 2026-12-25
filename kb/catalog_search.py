@@ -925,6 +925,41 @@ def record_digest(db, kind, ident, revision=None, rows=None):
     return _token(content)
 
 
+def unsupported(text, argument, values, accepted):
+    """The refusal of a value of an argument: the text, the argument, the value and the accepted values."""
+    return ValueError(f"{text}: {argument} holds {', '.join(map(repr, values))}; accepted values: {', '.join(accepted)}")
+
+
+SEARCH_KINDS = ('statement', 'passage', 'fact', 'resource', 'private', 'media', 'discovery')
+SEARCH_MODES = ('auto', 'exact', 'phrase', 'prefix', 'substring', 'wildcard', 'typo', 'semantic', 'hybrid')
+MEDIA_TYPES = ('image', 'audio', 'video', 'document', 'drawing', 'transcript', 'other')
+
+
+def checked_media_types(value):
+    if not isinstance(value, list):
+        raise ValueError('unsupported media type filter: media_types must be a list')
+    wrong = [item for item in value if item not in MEDIA_TYPES]
+    if wrong:
+        raise unsupported('unsupported media type filter', 'media_types', wrong, MEDIA_TYPES)
+
+
+def checked_annotation_filters(value):
+    """validate_annotation_filters of kb/search_index.py. The refusal of an unknown key names the argument and the key."""
+    from search_index import validate_annotation_filters
+
+    def unknown(key):
+        try:
+            validate_annotation_filters({key: None})
+        except ValueError as error:
+            return str(error) == 'unsupported annotation filter'
+
+    try:
+        return validate_annotation_filters(value)
+    except ValueError as error:
+        names = [str(key) for key in value if unknown(key)] if isinstance(value, dict) else []
+        raise ValueError(f"{error}: annotation_filters holds the unknown key {', '.join(names)}" if names else str(error)) from None
+
+
 def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
     """Return the media records that hold a text, in the order of the title. limit=None gives all of them."""
     if not isinstance(term,str):
@@ -932,9 +967,8 @@ def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
     limit=count_limit(limit)
     if type(offset) is not int or offset<0:
         raise ValueError('media result offset must be a nonnegative integer')
-    if media_types is not None and (not isinstance(media_types,list) or any(t not in
-            {'image','audio','video','document','drawing','transcript','other'} for t in media_types)):
-        raise ValueError('unsupported media type filter')
+    if media_types is not None:
+        checked_media_types(media_types)
     if language is not None and (not isinstance(language,str) or len(language)>63 or
             not re.fullmatch(LANGUAGE_TAG,language)):
         raise ValueError('language must be a BCP 47 language tag')
@@ -1496,7 +1530,7 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Order every match, then read the records and the links of one page only."""
     from discovery import describe_discoveries, match_discoveries
-    from search_index import bounded_fallback, match_keys, read_changes, validate_annotation_filters
+    from search_index import bounded_fallback, match_keys, read_changes
 
     page_size=args['page_size'];offset=args.get('offset',0);link_offset=args.get('link_offset',0)
     count=min(args.get('_rows',2**63),page_size or 2**63)       # matches of this reply; page_size 0 asks for each one
@@ -1507,12 +1541,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     if not isinstance(term,str):
         raise ValueError('term must be a string')
     mode=args.get('mode') or 'auto'       # default_mode gives the mode of each source for a query without a mode
-    if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','semantic','hybrid'}:
-        raise ValueError('unsupported search mode')
+    if mode not in SEARCH_MODES:
+        raise unsupported('unsupported search mode','mode',[mode],SEARCH_MODES)
     requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
-    if requested_kinds and any(kind not in {'statement','passage','fact','resource','private','media','discovery'} for kind in requested_kinds):
-        raise ValueError('unsupported search kind')
-    annotation_filters=validate_annotation_filters(args.get('annotation_filters',{}))
+    wrong=[kind for kind in requested_kinds or () if kind not in SEARCH_KINDS]
+    if wrong:
+        raise unsupported('unsupported search kind','kinds' if args.get('kinds') else 'kind',wrong,(*SEARCH_KINDS,'rule (alone)'))
+    annotation_filters=checked_annotation_filters(args.get('annotation_filters',{}))
     if annotation_filters and requested_kinds and 'fact' not in requested_kinds:
         raise ValueError('structured annotation filters require fact records')
     language=args.get('language')
@@ -1535,8 +1570,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         except ValueError:
             raise ValueError('role_text must be 0 for no limit or a positive integer') from None
     media_types=args.get('media_types') or []
-    if not isinstance(media_types,list) or any(t not in {'image','audio','video','document','drawing','transcript','other'} for t in media_types):
-        raise ValueError('unsupported media type filter')
+    checked_media_types(media_types)
     requested=args.get('_requested',list(args.get('sources') or []))
     selected=list(args.get('sources') or catalog)
     seconds=args.get('_seconds',SEARCH_SECONDS)

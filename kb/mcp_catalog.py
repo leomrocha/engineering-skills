@@ -21,12 +21,15 @@ from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNO
 from file_cache import file_value, store, stored_path
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
-from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
+from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, DamagedFile, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
                           validate_arguments)
-from resource_store import BASE_TABLES, parse_json, public_only, verify_common
+from resource_store import BASE_TABLES, public_only, read_json, verify_common
 import rule_search
 from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
+
+PACKAGE = Path(__file__).resolve().parents[1]
+CANONICAL_FILE = PACKAGE / 'kb/mcp-catalog.json'
 
 STATEMENTS = """
 SELECT t.statement_id, t.statement_text, t.statement_kind, t.status, t.scope, t.limits,
@@ -673,8 +676,35 @@ def related_to(db, alias, name, rows, args):
     return {'related_rules': rule_search.related_reply([(alias, part)], args)}
 
 
+def catalog_file(config):
+    """The name of a catalogue file for a refusal: the path in the package, or the file name without a host path."""
+    return ('the package file ' + config.relative_to(PACKAGE).as_posix() if config.is_relative_to(PACKAGE) else 'the catalogue file ' + config.name)
+
+
+def catalog_entries(config):
+    """The JSON value of a catalogue file. A refusal names the file and the setting that selects it."""
+    own = config == CANONICAL_FILE
+    try:
+        return read_json(config, catalog_file(config))
+    except OSError as error:
+        if own:
+            raise
+        raise ValueError(f"{catalog_file(config)} {'is absent' if isinstance(error, FileNotFoundError) else 'gives no content'}. The option "
+                         '--config of the server, the key catalog of .engineering-skills/data.json or the key MCP_CATALOG of '
+                         '.env.local names it') from None
+    except ValueError as error:
+        raise (DamagedFile if own else ValueError)(str(error)) from None
+
+
 def read_config(config):
-    entries = parse_json(config.read_text(encoding='utf-8'))
+    try:
+        return config_paths(catalog_entries(config))
+    except ValueError as error:
+        name = catalog_file(config)
+        raise type(error)(str(error) if str(error).startswith(name) else f'{name}: {error}') from None
+
+
+def config_paths(entries):
     if not isinstance(entries, dict) or not entries:
         raise ValueError('MCP config requires an object of KB aliases and files')
     if len({name.casefold() for name in entries}) != len(entries):
@@ -712,12 +742,11 @@ def _validate_annotation_extensions(extensions, alias):
 def read_annotation_extensions(config):
     if not config:
         return {}
-    entries = parse_json(config.read_text(encoding='utf-8'))
+    entries = catalog_entries(config)
     return {alias: value.get('annotation_extensions', {}) for alias, value in entries.items()
             if isinstance(value, dict)}
 
 
-CANONICAL_FILE = Path(__file__).with_name('mcp-catalog.json')
 SUBSET = ('{file} is a subset of the complete knowledge base, which this checkout does not have. An empty result does '
           'not show that the complete knowledge base has no record.')
 SAMPLE = ('{file} is a sample file: it holds a part of the records of a complete knowledge base. An empty result does not show '
@@ -1803,6 +1832,8 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
     from harness.state import Store
 
     store = Store(session=session)
+    if package is not None:
+        package.project = store.project
     handler = None
     with ExitStack() as reader:
         def enabled():
