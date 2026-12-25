@@ -39,21 +39,24 @@ SCHEMAS={
 
 # Tools of a knowledge base with rules (case_tables). The server of one resource file does not offer them.
 CASE_TOOLS = {
-    'answer_goal': ('Say why one statement holds, is contested or does not hold in the selected KB at one date, for the '
+    'answer_goal': ('Say why one statement holds, is contested or does not hold in the selected KB, for the '
                     'active assertions and the optional observations of one task. The call runs the rules again and never '
                     'reads a stored conclusion. why and facts give every derivation down to the assertions with rule and '
                     'passage. why_not gives for each rule the absent facts, the broken condition or the exception. ended '
                     'names a statement or a rule whose validity is over, and inactive_rules names a rule that did not run: '
-                    'neither is evidence. outside_dates gives the dates of the statement itself when it is not valid at '
-                    'the date. claims holds the values that disagree. Continue with page.next_offset and '
+                    'neither is evidence. Without as_of each stored record counts, dated lists the used records with a start or '
+                    'an end date, and note says that the question names no date. outside_dates gives the dates of the '
+                    'statement itself when it is not valid at the date. claims holds the values that disagree. Continue with page.next_offset and '
                     'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
                     'decides. Call facts for the exact terms of a statement; call consult_case for all conclusions of a task.',
                     'triple observations as_of limit offset snapshot', 'triple'),
-    'consult_case': ('Apply the rules of the selected KB to the observations of one task at one date. Return the '
+    'consult_case': ('Apply the rules of the selected KB to the observations of one task. Return the '
                      'conclusions with rule, passage and observations, the checks, the questions that would complete a '
                      'rule, the contradictions, and the stored conclusions that no longer hold (withdrawn). ended names '
-                     'each statement or rule in use whose validity is over today, with the conclusions that use it '
-                     '(used_by): it is no current evidence. The call runs the rules again and never reads a stored '
+                     'each statement or rule in use whose validity is over today, for a call with as_of, with the conclusions '
+                     'that use it (used_by): it is no current evidence. Without as_of each stored record counts, dated lists the '
+                     'used records with a start or an end date, and note says that the question names no date. '
+                     'The call runs the rules again and never reads a stored '
                      'conclusion. Continue with page.next_offset and '
                      'page.snapshot until has_more is false; totals counts all rows. Nothing is stored, and the owner '
                      'decides. Call answer_goal for the reasons of one statement.',
@@ -107,7 +110,8 @@ ARGUMENTS = {
                     '"origin": "log", "evidence_id": "log-1"}].',
 }
 CASE_PAGE = {
-    'as_of': 'Date in the form YYYY-MM-DD. Default: the current date. Example: "2026-12-20".',
+    'as_of': 'Date in the form YYYY-MM-DD: only the records that are valid on it count. Without a date each record counts, and '
+             'dated gives the start and end dates. Example: "2026-12-20".',
     'limit': f'Count of rows of the long lists per page, from 1 with no upper limit. Default {CASE_LIMIT}. '
              'A limit of page.total gives every row in one page. Example: 5000.',
     'offset': 'Row offset of the page; take it from page.next_offset. Example: 1000.',
@@ -204,14 +208,15 @@ def case_query(db, name, args, revision, today=None):
     """Answer one call of CASE_TOOLS for the file of the connection db. revision() gives the revision of this file.
 
     The rules need temporary tables, and the connection of the server refuses them. The function opens the file a second
-    time in the read-only mode of SQLite, which refuses each write to the file and permits temporary tables."""
+    time in the read-only mode of SQLite, which refuses each write to the file and permits temporary tables.
+    A call without a date has no date of the question. today is the date for the key ended of a call with one."""
     from catalog_search import _token
     from passages import valid_as_of
     import consult
     import explain
 
     today = today or date.today().isoformat()
-    day = valid_as_of(args.get('as_of', today))
+    day = valid_as_of(args['as_of']) if 'as_of' in args else None
     limit, offset = args.get('limit', CASE_LIMIT), args.get('offset', 0)
     if limit < 1 or offset < 0:
         raise ValueError('limit must be positive and offset must be nonnegative')
@@ -219,7 +224,7 @@ def case_query(db, name, args, revision, today=None):
     if before is None or not file:
         raise ValueError('database revision unavailable, repeat the call')
     request = {key: value for key, value in args.items() if key not in ('limit', 'offset', 'snapshot')}
-    snapshot = _token([name, dict(request, as_of=day), today, before])
+    snapshot = _token([name, dict(request, as_of=day), today if day else None, before])      # ended compares with today
     if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
         raise ValueError(f'missing or stale {name} snapshot, restart at offset 0 without snapshot')
     with closing(dbopen(file)) as own:

@@ -222,7 +222,7 @@ A hand-written SELECT gives the proof that it selects, for example the OWL 2 RL 
 2. **`observed`.** For each observation of a fact: `id`, `origin` and `evidence_id`.
 3. **`original_documents`.** The count of the publications behind `documents`. Two records of one publication, and two editions that `edition_successor` connects, count once (`kb/lineage.py`). `source_documents` counts the document records. The premises and the rule of one derivation support the goal together, so neither count is a count of independent proofs.
 
-The MCP tools `answer_goal` and `consult_case` give the same results for the current date ([knowledge reader](RESOURCES.md)).
+The MCP tools `answer_goal` and `consult_case` give the same results, with a date and without one ([knowledge reader](RESOURCES.md)).
 
 ### Proofs that end in assertions
 
