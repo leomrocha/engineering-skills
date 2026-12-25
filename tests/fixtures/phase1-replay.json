@@ -224,6 +224,7 @@
       "input": {
         "request_id": "G06",
         "original_request": "Check whether two scoped measurements are comparable.",
+        "calculation": {"record": "prior.receipts.json", "given": {"left": 27, "right": 3}, "requests": [{"request_id": "difference-1", "purpose": "select the reference view"}, {"request_id": "difference-2", "purpose": "report the residual"}]},
         "records": {
           "comparison.conditions.json": {"left": {"input": "inclined-rim", "operation": "Compare height", "format": "raster", "stage": "neighbor check", "property": "height residual", "unit": "px", "conditions": "same camera", "tool": "Tool A", "owner": "Fixture A", "locator": "View 1", "value": 3}, "right": {"input": "inclined-rim", "operation": "Compare height", "format": "raster", "stage": "different stage", "property": "height residual", "unit": "px", "conditions": "same camera", "tool": "Tool B", "owner": "Fixture B", "locator": "View 2", "value": 27}, "consequence": "Compare only an identical stage."},
           "limit.record.json": {"terms": {"Physical limit": "UNDEFINED"}},

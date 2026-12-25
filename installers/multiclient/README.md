@@ -102,6 +102,8 @@ uv run python installers/multiclient/adapter/project_upgrade.py apply \
   --stage-dir /path/to/transition-stage --approval PLAN_ID --retain-legacy-data
 ```
 
+Read `transition.canonical_files` in the preview. Each alias shows `present`, `subset` or `missing`. The preview lists unavailable lookups in `transition.database_errors`. Missing databases allow the code upgrade to continue, even when no canonical database exists. Restore the missing files to recover those lookups. If availability changes between preview and application, repeat the preview to review the new selection.
+
 The transition keeps the old runtime and DB at their existing paths. It preserves the project catalog setting. A conflicting owner data root, modified managed skill, unsafe path or unfamiliar legacy layout requires separate review. A disabled project retains its disabled state. The transition manages local code, binding and instructions. It leaves client MCP registration with the owner.
 
 Keep the stage for `rollback` or `recover`. Rollback restores the previous binding, launcher and owner configuration. The previous launcher again uses its prior data selection. If the retained runtime or a managed path changes after preview, the adapter stops before applying or rolling back that plan. Separate reconciliation requires a decision about the old records and their permitted destination.

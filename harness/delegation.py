@@ -1,14 +1,16 @@
 """Prepare a part of a request for another agent, and check the return of that agent. No function writes or starts work."""
 
+from fnmatch import fnmatch
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 
 from .flags import flags
-from .operations import BASE_OBLIGATIONS, project_file, recall_page, request_parts, request_work, shortened
+from .operations import BASE_OBLIGATIONS, PREPOSITION, project_file, recall_page, request_parts, request_work, shortened
 from .policy import resolve
-from .requests import PERMISSIONS, condition_obligations, names_action, obligation_rows, permission_state
-from .state import FUNCTION_WORDS, digest, object_terms, require, text
+from .requests import (NEW_FILE, PERMISSIONS, condition_obligations, named_kinds, names_action, names_change, obligation_rows, permission_state,
+                       restriction_body)
+from .state import FUNCTION_WORDS, digest, object_terms, printable, require
 
 VERSION = 1
 SHA256 = re.compile("[0-9a-f]{64}")
@@ -16,15 +18,29 @@ RETURNS = dict(
     assignment_digest="The field `digest` of this assignment.",
     read="One entry for each path of `instructions` and `inputs`: the path and the SHA-256 that you compute from the bytes that you read.",
     obligations="One row for each item of `work.obligations`: `id`, `state` (`used` or `could_not_apply`), `evidence` (a list of "
-                "`path` and `sha256` of project files that show the use) and `reason`.",
+                "`path` and `sha256` of project files that show the use) and `reason`. An unchanged file of `instructions` or `inputs` shows no use.",
     written="The project-relative path of each file that you wrote. Give an empty list when you wrote none.",
     retained="Each text that you keep in memory after the work. Give an empty list when you keep none.",
 )
 SCOPE = ("The check compares the named files, digests and evidence with the assignment. It does not prove that the work is correct. "
-         "It finds no write and no kept text that the receiver does not name, except a changed file of the receipt.")
+         "It finds no write and no kept text that the receiver does not name, except a change of a file of the receipt and a new file in `outputs`.")
 # Words that name no object of a restriction: "any file" concerns each file.
-_GENERAL = {"anything", "nothing", "something", "everything", "file", "files", "fichier", "fichiers", "aucun", "aucune", "rien", "content",
-            "contents", "without", "sans", "unchanged", "untouched", "leave", "keep", "no", "never", "avoid", "must"}
+_GENERAL = {"anything", "nothing", "something", "everything", "file", "fichier", "aucun", "aucune", "rien", "content",
+            "without", "sans", "unchanged", "untouched", "leave", "keep", "no", "never", "avoid", "must", "folder", "directory",
+            "directorie", "dossier", "repertoire", "other", "s", "request", "task", "job", "work", "last", "allowed", "permitted", "forbidden"}
+_EXCEPTION = re.compile(r"\b(?:except(?:\s+for)?|other\s+than|apart\s+from|aside\s+from|sauf|hormis|[àa]\s+part)\b", re.I)
+_LIST = re.compile(r"\s*,\s*(?:(?:or|and|nor|et|ou|ni)\s+)?|\s+(?:or|and|nor|et|ou|ni)\s+", re.I)
+_CHANGE_OF = re.compile(r"(?:(?:any|an?|the|no|further|more|de|des)\s+)*(?:changes?|corrections?|fix(?:es)?|repairs?|updates?|modifications?|edits?)\s+(?:to|of|in|on)\s+", re.I)
+_LIGHT = re.compile(r"(?:mak|do|perform|apply|execut|carry)\w*$", re.I)
+_PATH = re.compile(r"[\w.*?~-]*(?:/[\w.*?-]*)+")
+_CODE = re.compile(r"[^\W\d_]+[ -]?\d+")
+_PART = re.compile(r"\s*[,;:]\s*(?:(?:and|then|but|et|puis|mais)\s+)*|\s+(?:(?:and|then|but|et|puis|mais)\s+)+", re.I)
+_VERB = re.compile(r"(?:please\s+)?([^\W\d_]{2,})(?:\s+(?:up|out|down|off))?\s+(?:the|an?|it|them|these|those|all|any|each|every|its|their|our|le|la|les|un|une|ces|ses|leurs?)\b", re.I)
+# These words open a part of a task that changes nothing, or a part without a verb.
+_READING = FUNCTION_WORDS | PREPOSITION | frozenset("""
+report list describe summarise summarize state name return give tell note collect count calculate estimate assess evaluate analyse analyze
+because while where whose between inside outside near without behind above below during per via toward towards against along across around
+through beside beyond including only not d\u00e9cris liste donne calcule analyse r\u00e9sume pendant chez vers contre selon""".split())
 
 
 def _fields(value, required, optional, name):
@@ -44,6 +60,14 @@ def _clean(name):
     return None if path.is_absolute() or ".." in path.parts or not path.parts or "\0" in name else str(path)
 
 
+def _request_text(value, name):
+    """Return a request or a task. It can have several lines; another control character stops the command."""
+    require(type(value) is str and value.strip(), f"delegate.{name}: expected text")
+    require(all(printable(line.replace("\t", " ")) for line in re.split(r"\r\n|\r|\n", value)),
+            f"delegate.{name}: the text holds a control character")
+    return value
+
+
 def _file_digest(store, name):
     """Return the SHA-256 of a direct project file, or None for an absent file, a link and a path out of the project."""
     try:
@@ -52,25 +76,97 @@ def _file_digest(store, name):
         return None
 
 
+def _direct_output(store, name):
+    """Check the location again on return. A folder or its parent may now be a link."""
+    try:
+        path = store.project / name
+        return _clean(name) == name and ".git" not in path.relative_to(store.project).parts and path.resolve() == path
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _output_files(store, place):
+    """Return the present files of one output: the file itself, or each file below a folder. A link and `.git` stay out."""
+    path = store.project / place
+    if path.is_file():
+        return [place]
+    found = []
+    for folder, names, files in os.walk(path):
+        names[:] = sorted(name for name in names if name != ".git")
+        found += [(Path(folder) / name).relative_to(store.project).as_posix() for name in sorted(files)
+                  if name != ".git" and not (Path(folder) / name).is_symlink()]
+    return found
+
+
+def _rules(rows):
+    """Return the identity of each owner rule, so that the check finds a rule that is new, changed or withdrawn."""
+    return {f"{row['reference']['id']} revision {row['reference']['revision']}": digest([row["reference"], row["eligibility"]])
+            for row in rows if row.get("reference", {}).get("kind") == "decision-rule"}
+
+
+def _fold(word):
+    """Give a plural and its singular one form."""
+    return word[:-3] + "y" if len(word) > 4 and word.endswith("ies") else word[:-1] if len(word) > 3 and word.endswith("s") and word[-2] != "s" else word
+
+
 def _words(value):
-    return {term.text for term in object_terms(value)} - FUNCTION_WORDS - _GENERAL
+    return {_fold(term.text) for term in object_terms(value) if term.text == "plan" or term.text not in FUNCTION_WORDS} - _GENERAL  # a plan is an object here
 
 
-def _refused_object(refused, asked):
-    """Return the first refused text whose object the other text names. The verb of a restriction names no object."""
+def _subjects(value):
+    """Return the words and the names with a number that can identify an object. A number alone identifies none."""
+    return {word for word in _words(value) if len(word) > 2 and not word.isnumeric()} | {
+        re.sub(r"[ -]", "", found).casefold() for found in _CODE.findall(value)}
+
+
+def _objects(limit):
+    """Return the words of each object that a restriction names. Its verb names no object."""
+    found = []
+    for item in _LIST.split(_EXCEPTION.split(limit, maxsplit=1)[0]):
+        body = restriction_body(item.strip())
+        first = re.match(r"[\w-]+", body)
+        if first and (names_action(first[0]) or _LIGHT.match(first[0])):
+            body = body[first.end():].lstrip()
+            body = _CHANGE_OF.sub("", body, count=1) if _CHANGE_OF.match(body) else body
+        elif body == item.strip():  # "The drawing must not be edited"
+            body = " ".join(word for word in body.split() if not (re.search(r"(?:ed|\u00e9e?s?)$", word) and names_action(word)))
+        if words := _words(body):
+            found.append(words)
+    return found
+
+
+def _refused_object(refused, asked, ignored=frozenset()):
+    """Return the first refused text with an object that the other text names. A plural and its singular agree."""
+    words = _words(asked)
+    return next((limit for limit in refused if any(named - ignored and named - ignored <= words for named in _objects(limit))), None)
+
+
+def _names_file(value, name, project, new):
+    """True when a text names a file by its path, a folder of its path, its name or its name without the extension."""
+    path, value = PurePosixPath(name.casefold()), value.replace(f"{project}/", "").casefold()
+    for mention in _PATH.findall(value):
+        item = re.sub(r"^(?:\./)+", "", mention).rstrip("/.")
+        if item and (f"/{item}/" in f"/{path}/" or "*" in item and (fnmatch(str(path), item) or fnmatch(str(path), item + "/*"))):
+            return True
+    names = {*path.parts[:-1], *([path.name] if path.suffix or not new else []), *([path.stem] if len(path.stem) > 2 and not new else [])}
+    rest = _PATH.sub(" ", value)
+    return any(re.search(r"(?<![\w-])" + re.escape(item) + r"(?![\w-])", rest) for item in names)
+
+
+def _refused_file(refused, name, project, new=False):
+    """Return the refused text that protects a file: by its path, by a folder that holds it, or by the words of its name.
+
+    A new file is refused by its folder, by its own name, or by a restriction on new files.
+    """
+    path = PurePosixPath(name)
+    words = _words(str(path.parent if new else path))
     for limit in refused:
-        named = {word for word in _words(limit) if not names_action(word)}
-        if named and named <= _words(asked):
+        head, *exception = _EXCEPTION.split(limit, maxsplit=1)
+        if exception and _names_file(exception[0], name, project, new):
+            continue
+        if _names_file(head, name, project, new) or any(named <= words for named in _objects(_PATH.sub(" ", head))) or new and NEW_FILE.search(head):
             return limit
     return None
-
-
-def _refused_file(refused, name):
-    """Return the refused text that names a file by its path, its name or its name without the extension."""
-    path = PurePosixPath(name)
-    names = {str(path), path.name, *([path.stem] if len(path.stem) > 2 else [])}
-    return next((limit for limit in refused if any(
-        re.search(r"(?<![\w-])" + re.escape(item) + r"(?![\w-])", limit, re.I) for item in names)), None)
 
 
 def _permissions(asked, task):
@@ -90,13 +186,47 @@ def _permissions(asked, task):
     return joined, conflicts
 
 
+def _stopped(asked, part, task):
+    """Return the stop order of the request that the task continues, and True when the words decide it."""
+    if part["permissions"]["cancellation"]["requested"] or not (part["kinds"] or re.search(r"\b(?:continu|resum|finish|poursui|reprend)", task, re.I)):
+        return None, True
+    kinds, other, words = set(part["kinds"]), set(asked["kinds"]), _words(task)
+    for order in asked["permissions"]["cancellation"]["requested"]:
+        stopped = named_kinds(order)
+        objects = {word for word in _words(re.sub(r"^\W*(?:please\s+)?[\w'\u2019]+", "", restriction_body(order)))
+                   if not named_kinds(word) and not re.match(r"continu|resum|poursui", word)}
+        if stopped and kinds and not stopped & kinds or not objects <= words:
+            continue
+        # Without an object or a kind in the order, other work of the request can ask for the task.
+        if kinds and kinds <= other and not (objects and stopped):
+            if objects:
+                return order, False
+            continue
+        return order, True
+    return None, True
+
+
+def _unread_parts(task):
+    """Return each part of a task that starts with a verb without a known kind, and each changing action in its -ing form."""
+    found = []
+    for goal in request_parts(task)[0]:
+        for part in _PART.split(goal):
+            verb, work = _VERB.match(part), request_work(part)
+            unknown = verb and verb[1].casefold() not in _READING and not work["kinds"] and all(
+                row["state"] == "not_stated" for row in work["permissions"].values())
+            if unknown or "execution" not in work["kinds"] and any(names_change(word) for word in re.findall(r"\b\w+ing\b", part)):
+                found.append(part.strip())
+    return list(dict.fromkeys(found))
+
+
 def delegate(store, value):
     """Return the assignment for the receiver and the receipt for the caller. The digests of the files stay in the receipt."""
     _fields(value, ("request", "task"), ("inputs", "outputs"), "delegate")
-    request, task = text(value["request"]), text(value["task"])
+    request, task = (_request_text(value[name], name) for name in ("request", "task"))
     inputs, outputs = (_paths(value.get(name, []), name) for name in ("inputs", "outputs"))
     state = store.snapshot()
-    context = recall_page(store, state, request)["context"]
+    page = recall_page(store, state, request)
+    context = page["context"]
     asked, part = request_work(request), request_work(task)
     part["execution"] = [task] if "execution" in part["kinds"] else []
     permissions, conflicts = _permissions(asked, part)
@@ -104,6 +234,15 @@ def delegate(store, value):
     if not part["kinds"]:
         gaps.append({"field": "work.kinds", "reason": "the English and French words of the task name no kind of work; read the task",
                      "from": "task"})
+    else:
+        gaps += [{"field": "work.kinds", "reason": f"the words of a part of the task name no known kind of work; compare it with the request: {row}",
+                  "from": "task"} for row in _unread_parts(task)]
+    order, decided = _stopped(asked, part, task)
+    if order and decided:
+        conflicts.append(dict(permission="cancellation", request_state=asked["permissions"]["cancellation"]["state"], task=task, refused=order))
+    elif order:
+        gaps.append({"field": "work.permissions.cancellation", "from": "task",
+                     "reason": f"the task names the object of a stop order and the request also asks for work of this kind: {order}"})
     for name in ("cancellation", "advice", "audit"):
         if part["permissions"][name]["state"] == "requested" and asked["permissions"][name]["state"] == "not_stated":
             gaps.append({"field": f"work.permissions.{name}", "reason": f"the task asks for {name} and the request does not state it",
@@ -125,26 +264,44 @@ def delegate(store, value):
     for name in outputs:
         clean = _clean(name)
         path = clean and store.project / clean
-        try:
-            direct = bool(path) and path.resolve() == path
-        except (OSError, RuntimeError):
-            direct = False
-        if not direct:
+        if not clean or not _direct_output(store, clean):
             gaps.append({"field": "outputs", "path": name, "from": "task",
                          "reason": "the output is a link or out of the project; the assignment does not name it"})
             continue
-        if path.is_file():
-            if permissions["edit"]["state"] == "refused" or _refused_file(permissions["edit"]["refused"], clean):
-                # The assignment names no output that the request refuses.
-                conflicts.append(dict(permission="edit", request_state=asked["permissions"]["edit"]["state"],
-                                      task=f"write the existing file {clean}"))
-                continue
-            existing[clean] = _file_digest(store, clean)
-            if permissions["edit"]["state"] == "not_stated":
-                gaps.append({"field": "outputs", "path": clean, "from": "task",
-                             "reason": "the file exists and the request states no permission to change it"})
+        edit, folder = permissions["edit"], path.is_dir()
+        old = path.is_file()
+        limit = _refused_file(edit["refused"], f"{clean}/file" if folder else clean, store.project, new=not old)
+        # New files can enter a folder that holds refused files. "Do not create any file" leaves the present files of a permitted edit.
+        if old and edit["state"] == "refused" or limit and not (
+                folder and edit["state"] == "limited" and not _refused_file([row for row in edit["refused"] if not NEW_FILE.search(row)],
+                                                                         f"{clean}/file", store.project, new=True)):
+            # The assignment names no output that the request refuses.
+            conflicts.append(dict(permission="edit", request_state=asked["permissions"]["edit"]["state"],
+                                  task=f"write the {'existing file' if old else 'folder' if folder else 'new file'} {clean}",
+                                  **({"refused": limit} if limit else {})))
+            continue
+        present = _output_files(store, clean) if old or folder else []
+        for item in present:
+            if pin := _file_digest(store, item):
+                existing[item] = pin
+            else:
+                gaps.append({"field": "outputs", "path": item, "from": "task", "reason": "the file is unreadable; the check finds no change of it"})
+        if present and edit["state"] == "not_stated":
+            gaps.append({"field": "outputs", "path": clean, "from": "task",
+                         "reason": "the file exists and the request states no permission to change it" if old else
+                         f"the folder holds {len(present)} files and the request states no permission to change them; new files only"})
+        elif present and folder and edit["state"] == "refused":
+            gaps.append({"field": "outputs", "path": clean, "from": "task",
+                         "reason": f"the folder holds {len(present)} files and the request refuses a change of them; new files only"})
+        elif old and not _words(clean) & _words(". ".join(edit["requested"])):
+            gaps.append({"field": "outputs", "path": clean, "from": "task",
+                         "reason": "the request asks for a change and its words do not name this file; compare the file with the request"})
         if clean not in places:
             places.append(clean)
+
+    if not outputs:
+        gaps.append({"field": "outputs", "from": "task",
+                     "reason": "the assignment names no output; the check needs a file that shows the use of each obligation"})
 
     rows = []
     for row in context["instructions"]["items"]:
@@ -163,13 +320,14 @@ def delegate(store, value):
         **{name: context[name] for name in ("decisions", "failures", "earlier_work")},
         inputs=given, outputs=places, returns=RETURNS)
     assignment["digest"] = digest(assignment)
-    receipt = dict(version=VERSION, project=store.key, assignment=assignment, files=known, existing_outputs=existing)
+    receipt = dict(version=VERSION, project=store.key, assignment=assignment, files=known, existing_outputs=existing,
+                   rules=_rules(page["required"]))
     return dict(status="CONFLICT" if conflicts else "READY", assignment=assignment, receipt=receipt, conflicts=conflicts, gaps=gaps,
                 authority="NONE")
 
 
 def _receipt(store, value):
-    _fields(value, ("version", "project", "assignment", "files", "existing_outputs"), (), "receipt")
+    _fields(value, ("version", "project", "assignment", "files", "existing_outputs"), ("rules",), "receipt")
     assignment = value["assignment"]
     require(value["version"] == VERSION, "receipt: unknown version")
     require(value["project"] == store.key, "receipt: it belongs to another project")
@@ -178,6 +336,7 @@ def _receipt(store, value):
     for name in ("files", "existing_outputs"):
         require(type(value[name]) is dict and all(type(pin) is str and SHA256.fullmatch(pin) for pin in value[name].values()),
                 f"receipt.{name}: expected a SHA-256 for each path")
+    require(type(value.get("rules", {})) is dict, "receipt.rules: expected an object")
     return assignment
 
 
@@ -209,7 +368,8 @@ def _result(value):
 def check_delegation(store, value):
     """Compare the return of a receiver with the receipt and the present files. PASS says nothing about the work itself."""
     _fields(value, ("receipt", "result"), (), "delegate --check")
-    effective = resolve(store, store.snapshot())
+    state = store.snapshot()
+    effective = resolve(store, state)
     require(effective["harness"], "harness off")
     receipt, result = value["receipt"], value["result"]
     assignment = _receipt(store, receipt)
@@ -230,6 +390,14 @@ def check_delegation(store, value):
     policy = {os.path.relpath(path, store.project): pin for path, pin in effective["rule_files"].items()}
     present = {name: policy.get(name) if name not in assignment["inputs"] else _file_digest(store, name) for name in receipt["files"]}
 
+    direct = []
+    for place in outputs:
+        if _direct_output(store, place):
+            direct.append(place)
+        else:
+            absent("outputs", "the output is no longer a direct project path", id=place)
+    outputs = direct
+
     def in_outputs(name):
         return any(name == place or name.startswith(place + "/") and (store.project / place).is_dir() for place in outputs)
 
@@ -239,7 +407,7 @@ def check_delegation(store, value):
             return "the assignment does not name the file in `outputs`"
         if permissions["edit"]["state"] not in ("requested", "limited"):
             return f"the state of the permission edit is {permissions['edit']['state']}"
-        limit = _refused_file(permissions["edit"]["refused"], name)
+        limit = _refused_file(permissions["edit"]["refused"], name, store.project)
         return f"the request refuses it: {limit}" if limit else None
 
     effects = []
@@ -251,7 +419,10 @@ def check_delegation(store, value):
 
     earlier = {**receipt["existing_outputs"], **{name: receipt["files"][name] for name in assignment["inputs"]}}
     changed = [name for name, pin in earlier.items() if _file_digest(store, name) != pin]
-    for name in dict.fromkeys([*changed, *(written or ())]):
+    named = {_clean(name) for name in written or ()}
+    # The result needs each new file of an output too. A receiver can leave it out.
+    added = [name for place in outputs for name in _output_files(store, place) if name not in earlier and name not in receipt["files"]]
+    for name in dict.fromkeys([*changed, *(written or ()), *(name for name in added if name not in named)]):
         clean = _clean(name)
         if clean is None:
             effect(name, "edit", "the path is out of the project", "")
@@ -261,22 +432,35 @@ def check_delegation(store, value):
         elif not in_outputs(clean):
             effect(clean, "edit", "the assignment does not name the file in `outputs`", "")
         else:
-            effect(clean, None, None, "a new file that the assignment names in `outputs`")
+            limit = _refused_file(permissions["edit"]["refused"], clean, store.project, new=True)
+            effect(clean, None, f"the request refuses it: {limit}" if limit else None, "a new file that the assignment names in `outputs`")
             if _file_digest(store, clean) is None:
                 absent("written", "the effects; the file is absent, a link or out of the project", id=clean)
     if written is None:
         absent("written", "the effects; the result does not name the written files")
     else:
-        names = {_clean(name) for name in written}
-        missing += [dict(field="written", id=name, affects="the effects; the file changed and the result does not name it")
-                    for name in changed if name not in names]
-    missing += [dict(field="outputs", id=name, affects="the outputs; the file is absent") for name in outputs
-                if not (store.project / name).exists()]
+        for name in dict.fromkeys([*changed, *added]):
+            if name not in named:
+                absent("written", f"the effects; the file {'changed' if name in earlier else 'is new'} and the result does not name it", id=name)
+    for name in outputs:
+        if not (store.project / name).exists():
+            absent("outputs", "the outputs; the file is absent", id=name)
     if retained is None:
         absent("retained", "the effects; the result does not name the texts that stay in memory")
     memory = permissions["memory"]["state"]
+    asked = request_parts(assignment["request"])[0]
+    wanted = _words(". ".join(permissions["memory"]["requested"]))
     for kept in retained or ():
-        limit = _refused_object(permissions["memory"]["refused"], kept) if memory == "limited" else None
+        limits = permissions["memory"]["refused"] if memory == "limited" else []
+        limit = _refused_object(limits, kept, frozenset({"memory", "memoire"}))
+        words, near = _words(kept), {word for row in limits for named in _objects(row) for word in named}
+        if memory in ("requested", "limited") and not limit and (
+                words & near - wanted - _words(". ".join(asked)) or not _subjects(kept) & _subjects(". ".join(asked))):
+            # The words connect the text with no object of the request, or with a part of a refused object.
+            effects.append(dict(path=None, permission="memory", state="not_verified", text=kept,
+                                reason="the words of the text do not show that the request asks to keep it"))
+            absent("retained", "the effects; the text names no object of the request, or a part of a refused one", id=shortened(kept, 200))
+            continue
         effect(None, "memory", f"the request refuses it: {limit}" if limit else None if memory in ("requested", "limited") else
                f"the state of the permission memory is {memory}", "the request asks to keep a fact", text=kept)
     refused = {row["path"] for row in effects if row["state"] == "refused"}
@@ -301,6 +485,16 @@ def check_delegation(store, value):
         instructions.append(dict(path=name, state="changed", reason="the instruction file is new after the assignment"))
         absent("read", "the instructions; the instruction file is new after the assignment", id=name)
 
+    before = receipt.get("rules")
+    before = _rules(assignment["instructions"]["items"]) if before is None else before
+    now = _rules(recall_page(store, state, assignment["request"])["required"])
+    for name in sorted({*before, *now}):
+        if before.get(name) != now.get(name):
+            reason = ("the owner rule is new after the assignment" if name not in before else
+                      "the owner rule is withdrawn or replaced after the assignment" if name not in now else "the owner rule changed after the assignment")
+            instructions.append(dict(rule=name, state="changed", reason=reason))
+            absent("rules", f"the instructions; {reason}", id=name)
+
     obligations = []
     for item in assignment["work"]["obligations"]:
         ident, row = item["id"], stated.get(item["id"])
@@ -313,8 +507,10 @@ def check_delegation(store, value):
         else:
             pins = [(proof["path"], proof["sha256"], _file_digest(store, proof["path"])) for proof in row["evidence"]]
             differs, unread = [name for name, pin, now in pins if now and now != pin], [name for name, _, now in pins if now is None]
+            given = [name for name, pin, now in pins if receipt["files"].get(_clean(name) or name) == now]
             answer = ("not_verified", f"the digest differs for {', '.join(differs)}") if differs else (
                 "not_verified", f"absent, a link or out of the project: {', '.join(unread)}") if unread else (
+                "not_verified", "the evidence names only unchanged instructions or inputs; they show no use") if len(given) == len(pins) else (
                 "verified", "the project holds each named file with the stated digest")
             if differs:
                 failed.append(f"{ident}: {answer[1]}")

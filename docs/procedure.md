@@ -60,6 +60,8 @@ The [operator launcher](harness.md) looks up a project operation when a request 
       "counterexamples":[{"input":{"gap":{"value":-1,"unit":"mm"}},"reason":"a gap is not negative"}],
       "interface":{"revision":1,"supports":[1]}}}
    ```
+   For a contract with `calculation`, name `purpose` in `inputs` when the result depends on the purpose of the request. Check the staging result. Only `purpose: "shared"` allows reuse across decisions. A case that requires the purpose keeps it as an input. See [the harness reference](harness.md).
+
    `name` is a dot path in the input or in the result. `type` is `number`, `text`, `boolean`, `object` or `list`. Only a number has a `unit`. An input is required when `required` is absent, and `show` gives the input as the owner stated it. A text stays on one line, in any script, and holds no control character. `supports` lists the interface revisions that a caller can use, with the own revision. A step can also have `entry`, `inputs`, `needs` and `outputs`: see "Run a procedure in steps".
 
    `stage` refuses an invalid definition, names the field and stores nothing. The reply lists each field that nothing states in `absent`. `stage` also runs each counterexample. Without `expected`, the procedure must refuse the input: the type check stops it, or the entry ends with an exit code other than 0. An entry that ends with exit code 0 and prints no valid result stops the stage. A unit that `kb/units.py` does not hold, for example `kn` for `kN`, also stops the stage when the table holds the declared unit. With `expected`, the result must hold these values. `counterexamples` in the reply gives the outcome and the message of each refusal. Read the message: an error with another cause also counts as a refusal. `effects`, `prerequisites`, `selection`, `method` and `steps` without `entry` are statements of the owner. The code does not prove them.
@@ -177,7 +179,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
    A step reads its declared inputs, the results in `needs`, its own file and each dependency that is no entry of another step. The file does not receive another input. A direct read of it, for example `given["width"]`, and an import of the file of another step fail in this step. A read with a default value, for example `given.get("width", 1)`, does not fail and gives the default. The launcher cannot see this read: list each input that the file reads. Put shared code in a dependency without a step. A step with `entry` states that equal inputs give an equal result. Leave `entry` out for a calculation that reads the time or a random value.
 
-   A request value that `definition.inputs` does not state gives `BLOCKED`, and `gap` names the value. The launcher itself reads each field of `require_input` and the fields `facts`, `input_versions`, `purpose` and `scope`. A request can hold them, and a step does not receive them until `definition.inputs` states them.
+   A request value that `definition.inputs` does not state gives `BLOCKED`, and `gap` names the value. The launcher itself reads each field of `require_input` and the fields `facts`, `input_versions`, `purpose`, `scope`, `object`, `input_revision`, `function`, `occurrence` and `interface`. A request can hold them, and a step does not receive them until `definition.inputs` states them.
 
    `eng_sk execute`, `eng_sk resume` and `eng_sk status` give `steps` with one row for each step. `state` is one of these values:
 

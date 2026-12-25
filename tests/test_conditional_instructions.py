@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from harness import operations, requests
+from harness import delegation, operations, requests
 from harness.state import digest
 import test_phase1_recall
 
@@ -408,6 +408,208 @@ class DelegatedWork(test_phase1_recall.RecallProject):
         self.cli("control", "/eng_sk_harness off")
         self.assertIsNone(self.cli("delegate", event=dict(request="Review E4.", task="Review E4."), success=False))
         self.assertIsNone(self.cli("delegate", "--check", event=dict(receipt=reply["receipt"], result={}), success=False))
+
+
+class RequestForms(unittest.TestCase):
+    """List items, emphasis, more verbs of a change, and other forms of a refusal and of a stop order."""
+    kinds, permissions = RequestWork.kinds, RequestWork.permissions
+
+    def test_each_list_item_is_a_part_of_the_request(self):
+        for prompt, kinds, wanted in (
+                ("Tasks:\n- review pump P9\n- fix valve V3\n- remember the setting of V3", ["review", "execution"],
+                 {"audit": "requested", "edit": "requested", "memory": "requested"}),
+                ("Review the pump P9.\n- do not edit files\n- propose fixes", ["review"],
+                 {"advice": "requested", "audit": "requested", "edit": "refused"}),
+                ("Review the pump P9.\n2) Fix valve V3", ["review", "execution"], {"audit": "requested", "edit": "requested"}),
+                ("**Review** pump P9.", ["review"], {"audit": "requested"}),
+                ("* [ ] measure the ripple of S1\n* [x] *stop* the export of T4", ["measurement"], {"cancellation": "requested"})):
+            with self.subTest(prompt=prompt):
+                work = operations.request_work(prompt)
+                self.assertEqual((work["kinds"], states(work)), (kinds, wanted))
+        self.assertEqual(operations.request_work("- fix `a*b*c` and tests/*.py")["permissions"]["edit"]["requested"], ["fix `a*b*c` and tests/*.py"])
+
+    def test_more_verbs_of_a_change(self):
+        for part in ("move the terminal block", "adjust the terminal to 48 V", "patch wiring.md", "tidy up the note",
+                     "write the corrections into wiring.md", "d\u00e9place le bornier"):
+            with self.subTest(part=part):
+                self.assertEqual(states(operations.request_work(f"Review panel E4 and {part}.")), {"audit": "requested", "edit": "requested"})
+        self.kinds((("Commit and push the parser.", ["execution"]), ("Commit to memory that panel E4 uses 24 V.", []),
+                    ("Move on to the next panel.", []), ("Review panel E4 and write the corrections into the report.", ["review"]),
+                    ("Stop the tests and audit valve V3.", ["review"])))
+
+    def test_other_forms_of_a_refusal_and_of_a_stop_order(self):
+        for form in ("You are not allowed to edit files.", "Edits are not permitted.", "No writes.", "Don't you dare modify it.",
+                     "Hands off the code.", "Do not create any file.", "Changing the model is forbidden."):
+            with self.subTest(form=form):
+                self.assertEqual(states(operations.request_work("Review the parser. " + form)), {"audit": "requested", "edit": "refused"})
+        self.permissions((("Hands off.", {"cancellation": "requested"}),
+                          ("Cancel my last request and audit valve V3.", {"cancellation": "requested", "audit": "requested"}),
+                          ("Review panel E4. You may edit wiring.md.", {"audit": "requested", "edit": "requested"})))
+
+
+class DelegationLimits(test_phase1_recall.RecallProject):
+    """The assignment and the check protect each object that the request refuses."""
+
+    FILES = {"AGENTS.md": "Rule.\n", "parser.py": "a", "docs/a.md": "a", "tests/test_a.py": "a", "src/a.md": "a", "B7-drawing.dxf": "a"}
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.store.empty())
+        for name, value in self.FILES.items():
+            self.put(name, value)
+
+    def put(self, name, value):
+        (self.project / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.project / name).write_text(value)
+
+    def delegate(self, request, task, *outputs):
+        return delegation.delegate(self.store, dict(request=request, task=task, outputs=list(outputs)))
+
+    def check(self, reply, written=(), retained=(), proof=None):
+        proof = proof or next(iter(written), "AGENTS.md")
+        rows = [dict(path=proof, sha256=digest((self.project / proof).read_bytes()))]
+        return delegation.check_delegation(self.store, dict(receipt=reply["receipt"], result=dict(
+            assignment_digest=reply["assignment"]["digest"], read=reply["receipt"]["files"], written=list(written), retained=list(retained),
+            obligations=[dict(id=row["id"], state="used", evidence=rows) for row in reply["assignment"]["work"]["obligations"]])))
+
+    def test_a_restriction_protects_the_files_of_its_object(self):
+        for limit, output in (("Do not change docs/.", "docs/a.md"), ("Do not change the docs folder.", "docs/a.md"),
+                              ("Do not change the tests.", "tests/test_a.py"), ("Do not change tests/*.py.", "tests/test_a.py"),
+                              ("Do not change the drawing.", "B7-drawing.dxf"), ("Do not change docs/.", "docs/new.md"),
+                              ("Do not change docs/.", "docs")):
+            with self.subTest(limit=limit, output=output):
+                reply = self.delegate("Fix the parser. " + limit, "Fix the parser.", "parser.py", output)
+                self.assertEqual((reply["status"], reply["assignment"]["outputs"]), ("CONFLICT", ["parser.py"]))
+                self.assertEqual(reply["conflicts"][0]["refused"], limit.rstrip("."))
+        self.put("docs/a.md", "b")
+        self.assertEqual(self.check(reply, ["docs/a.md"])["result"], "FAIL")
+
+    def test_a_restriction_on_another_object_stops_nothing(self):
+        for request, output in (("Fix src/a.md. Do not change docs/a.md.", "src/a.md"), ("Fix the parser. Do not change docs/.", "parser.py"),
+                                ("Fix the notes. Do not change docs/ except docs/a.md.", "docs/a.md"),
+                                ("Fix the parser. Do not change the drawing.", "drawing-review.md")):
+            with self.subTest(request=request):
+                self.assertEqual(self.delegate(request, request, output)["status"], "READY")
+
+    def test_the_public_command_refuses_a_file_of_a_refused_folder(self):
+        event = dict(request="Fix the parser. Do not change docs/.", task="Fix the parser.", outputs=["parser.py", "docs/a.md"])
+        reply = self.cli("delegate", event=event, success=False)
+        self.assertEqual((reply["status"], reply["assignment"]["outputs"]), ("CONFLICT", ["parser.py"]))
+
+    def test_a_folder_output_shows_the_change_of_a_present_file(self):
+        reply = self.delegate("Review panel E4. Do not edit any file.", "Review panel E4.", "docs")
+        self.assertIn("docs", [row.get("path") for row in reply["gaps"]])
+        self.put("docs/new.md", "report")
+        self.assertEqual(self.check(reply, ["docs/new.md"])["result"], "PASS")
+        found = self.check(reply)
+        self.assertEqual((found["result"], [row["id"] for row in found["missing"] if row["field"] == "written"]), ("UNKNOWN", ["docs/new.md"]))
+        self.put("docs/a.md", "b")
+        for written in (["docs/new.md"], ["docs/new.md", "docs/a.md"]):
+            found = self.check(reply, written)
+            self.assertEqual((found["result"], [row["path"] for row in found["effects"] if row["state"] == "refused"]), ("FAIL", ["docs/a.md"]))
+
+    def test_return_skips_replaced_output_paths_and_checks_independent_files(self):
+        for folder, place, target in (("first", "first", "docs"), ("second", "second/src", "."),
+                                      ("third", "third", "absent"), ("fourth", "fourth", "parser.py")):
+            with self.subTest(place):
+                reply = self.delegate("Fix the parser.", "Fix the parser.", "parser.py", place)
+                (self.project / folder).symlink_to(self.project / target)
+                self.put("parser.py", folder)
+                with patch.object(delegation.os, "walk", wraps=delegation.os.walk) as walk:
+                    found = self.check(reply, ["parser.py"])
+                self.assertNotIn((self.project / place,), [call.args for call in walk.call_args_list])
+                self.assertEqual(found["result"], "UNKNOWN")
+                self.assertIn(place, [row["id"] for row in found["missing"] if row["field"] == "outputs"])
+                self.assertEqual([row["path"] for row in found["effects"]], ["parser.py"])
+
+    def test_a_folder_output_of_a_permitted_edit(self):
+        reply = self.delegate("Fix the docs. Do not create any file.", "Fix the docs.", "docs")
+        self.put("docs/a.md", "b")
+        self.assertEqual(self.check(reply, ["docs/a.md"])["result"], "PASS")
+        self.put("docs/new.md", "b")
+        self.assertEqual(self.check(reply, ["docs/a.md", "docs/new.md"])["result"], "FAIL")
+
+    def test_a_request_of_several_lines(self):
+        reply = self.cli("delegate", event=dict(request="Review pump P9.\nDo not edit any file.", task="Review pump P9.\r\n\tWrite a report."))
+        self.assertEqual((reply["status"], reply["assignment"]["work"]["permissions"]["edit"]["state"]), ("READY", "refused"))
+        for name in ("request", "task"):
+            with self.assertRaisesRegex(ValueError, f"delegate.{name}: .*control character"):
+                delegation.delegate(self.store, {**dict(request="Review E4.", task="Review E4."), name: "Review\x07 E4."})
+
+    def test_a_wider_task_gives_a_conflict_or_a_gap(self):
+        review = "Review the wiring of panel E4. Do not edit any file."
+        for request, task in ((review, "Review the wiring and move the terminal block."), (review, "Review panel E4 and patch wiring.md."),
+                              (review, "Review panel E4 and write the corrections into wiring.md."), (review, "Review panel E4. You may edit wiring.md."),
+                              (review, "Review panel E4, then commit and push wiring.md."), ("Fix the parser. Do not change the tests.", "Fix the test suite."),
+                              ("Corrige la pompe P9. Ne modifie pas le plan.", "Corrige le plan de la pompe P9.")):
+            with self.subTest(task=task):
+                reply = self.delegate(request, task)
+                self.assertEqual((reply["status"], reply["conflicts"][0]["permission"]), ("CONFLICT", "edit"))
+        for task, part in (("Review the wiring and polish the terminal block.", "polish the terminal block"),
+                           ("Review the wiring of panel E4 after fixing wiring.md.", "after fixing wiring.md")):
+            with self.subTest(task=task):
+                gaps = [row["reason"] for row in self.delegate(review, task)["gaps"] if row["from"] == "task" and row["field"] == "work.kinds"]
+                self.assertTrue(len(gaps) == 1 and part in gaps[0], gaps)
+        quiet = self.delegate(review, "Review the wiring and the cable of panel E4, list the defects and report the result with the source.")
+        self.assertEqual([row["field"] for row in quiet["gaps"] if row["from"] == "task"], ["outputs"])
+
+    def test_a_task_that_continues_stopped_work(self):
+        stop = "Stop the review of panel E4"
+        for request, task, status in (
+                (stop + ".", "Review panel E4.", "CONFLICT"), (stop + " and review valve V3.", "Review panel E4.", "CONFLICT"),
+                (stop + ".", "Continue the review of panel E4.", "CONFLICT"), ("Stop.", "Review panel E4.", "CONFLICT"),
+                (stop + " and review valve V3.", "Review valve V3.", "READY"), ("Stop. Review valve V3.", "Review valve V3.", "READY"),
+                (stop + " and measure the voltage of panel E4.", "Measure the voltage of panel E4.", "READY"), (stop + ".", stop + ".", "READY")):
+            with self.subTest(request=request, task=task):
+                reply = self.delegate(request, task)
+                self.assertEqual((reply["status"], [row["permission"] for row in reply["conflicts"]]),
+                                 (status, ["cancellation"] if status == "CONFLICT" else []))
+
+    def test_an_owner_rule_after_the_assignment(self):
+        request = "Review the wiring of panel E4."
+        reply = self.delegate(request, request, "report.md")
+        self.put("report.md", "24 V")
+        self.assertEqual(self.check(reply, ["report.md"])["result"], "PASS")
+        operations.record_conflict_decision(self.store, dict(event_id="approve-1", action="rule_approve", rule_id="r1", rule=dict(
+            project=self.store.key, domain="engineering", operation="audit", field="result.x", purpose="unspecified", conditions={}, exclusions=[],
+            source_priority=["original"], continuation_limit="draft", revision=1, expiry=4102444800, rationale="Write no new file.", owner="operator")))
+        found = self.check(reply, ["report.md"])
+        self.assertEqual((found["result"], [row["field"] for row in found["missing"]]), ("UNKNOWN", ["rules"]))
+        old = dict(reply, receipt={key: value for key, value in reply["receipt"].items() if key != "rules"})
+        self.assertEqual(self.check(old, ["report.md"])["result"], "UNKNOWN")
+        (self.project / "report.md").unlink()
+        again = self.delegate(request, request, "report.md")
+        self.put("report.md", "24 V")
+        self.assertEqual(self.check(again, ["report.md"])["result"], "PASS")
+
+    def test_a_pass_needs_the_output_and_its_own_evidence(self):
+        reply = self.delegate("Review panel E4.", "Review panel E4 and write a report.", "report.md")
+        found = self.check(reply)
+        self.assertEqual((found["result"], {row["state"] for row in found["obligations"]}), ("UNKNOWN", {"not_verified"}))
+        self.assertIn(("outputs", "report.md"), [(row["field"], row.get("id")) for row in found["missing"]])
+        self.put("report.md", "24 V")
+        self.assertEqual(self.check(reply, ["report.md"], proof="AGENTS.md")["result"], "UNKNOWN")
+        self.assertEqual(self.check(reply, ["report.md"])["result"], "PASS")
+
+    def test_a_kept_text(self):
+        limited = "Audit panel E4. Do not store the name in memory, but remember the panel number E4."
+        names = "Audit panel E4. Do not keep supplier names in memory, but remember the panel number E4."
+        for request, kept, result in (
+                (limited, "The name is X.", "FAIL"), (names, "The supplier name is X.", "FAIL"), (names, "The supplier is X, panel E4.", "UNKNOWN"),
+                (limited, "Panel number E4", "PASS"), ("Fix panel E4 and remember its voltage.", "The password of the server is x", "UNKNOWN"),
+                ("Fix panel E4 and remember its voltage.", "E4: 24 V", "PASS")):
+            with self.subTest(kept=kept):
+                reply = self.delegate(request, "Audit panel E4.", "report.md")
+                self.put("report.md", "24 V")
+                self.assertEqual(self.check(reply, ["report.md"], [kept])["result"], result)
+                (self.project / "report.md").unlink()
+
+    def test_a_refusal_of_new_files(self):
+        for limit in ("Do not write any file.", "Do not create any file.", "No new files."):
+            with self.subTest(limit=limit):
+                reply = self.delegate("Review the pump P9. " + limit, "Review the pump P9.", "report.md")
+                self.assertEqual((reply["status"], reply["assignment"]["outputs"]), ("CONFLICT", []))
+        self.assertEqual(self.delegate("Review the pump P9. Do not write any file except report.md.", "Review the pump P9.", "report.md")["status"], "READY")
 
 
 class ReportProse(test_phase1_recall.RecallProject):

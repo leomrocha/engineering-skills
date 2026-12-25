@@ -366,6 +366,11 @@ class Runs(unittest.TestCase):
         item = levels.tables([row('alone', 1, 0, True), refused])[1]['differences'][0]
         self.assertEqual((item['pairs'], item['correct'], item['readable_pairs'], item['false']), (1, -1, 0, 0))
         self.assertIn('not measurable', text)
+        notice = 'example: missing full file, using subset'
+        subset = dict(row('skills', 1, 0, True), database_notices=[notice])
+        text, data = levels.tables([subset])
+        self.assertIn(notice, text)
+        self.assertEqual(data['database_notices'], [notice])
 
 
     def test_a_partial_last_line_of_an_ended_process_loses_no_later_call(self):
@@ -390,6 +395,37 @@ class Runs(unittest.TestCase):
 
 
 class KnowledgeBase(unittest.TestCase):
+    def test_bundled_database_errors_leave_other_indexes_available(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / 'kb').mkdir()
+            catalog = root / 'kb/mcp-catalog.json'
+            aliases = ('whole', 'part', 'absent', 'broken', 'linked', 'damaged', 'other')
+            catalog.write_text(json.dumps({alias: f'kb/{alias}.sqlite3' for alias in aliases}))
+            for name in ('whole', 'mini-whole', 'mini-part', 'mini-broken', 'damaged', 'other'):
+                (root / f'kb/{name}.sqlite3').touch()
+            (root / 'kb/broken.sqlite3').symlink_to('absent.sqlite3')
+            (root / 'kb/linked.sqlite3').symlink_to('whole.sqlite3')
+            selected = list(levels.bundled_files(root))
+            calls, messages = [], []
+            runner = levels.Runner(root, progress=messages.append)
+
+            def index(path):
+                if path.name == 'damaged.sqlite3':
+                    raise ValueError('index failed')
+                calls.append(path.name)
+
+            with mock.patch.object(levels, 'ROOT', root), mock.patch.object(levels, 'bundled_files', return_value=selected), \
+                    mock.patch.object(runner, 'index', index):
+                runner.index_bundled()
+            self.assertEqual(calls, ['whole.sqlite3', 'mini-part.sqlite3', 'other.sqlite3'])
+            self.assertEqual(messages, runner.database_notices)
+            self.assertEqual([msg.split(':')[0] for msg in messages], ['part', 'absent', 'broken', 'linked', 'damaged'])
+            self.assertIn('mini-part.sqlite3', messages[0])
+            self.assertIn('index error', messages[-1])
+            catalog.unlink()
+            self.assertIn('error', next(levels.bundled_files(root))[2])
+
     def test_the_knowledge_base_holds_each_section_of_the_documents(self):
         with tempfile.TemporaryDirectory() as folder:
             for name in ('release-approval', 'joint-method', 'change-trace'):

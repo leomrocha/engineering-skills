@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.008",
+  "version": "0.6.009",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "53bf64260d12c7c4f8b30fd0f2e5caca4830509ea822001f5402a71616b8ac1f"
+    "sha256": "a48159b1a98a4b73900e9a9379cfe443650c704176fe30853573522080736915"
   },
   "files": [
     ".env.example",
@@ -115,6 +115,7 @@
     "tests/test_procedure_catalogue.py",
     "tests/test_method_selection.py",
     "tests/test_partial_reuse.py",
+    "tests/test_result_reuse.py",
     "installers/codex-cli/CANDIDATE.json",
     "installers/codex-cli/DESIGN-CONTRACT.md",
     "installers/codex-cli/README.md",

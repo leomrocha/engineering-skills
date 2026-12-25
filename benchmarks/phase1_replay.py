@@ -374,17 +374,71 @@ def lifecycle(store, data, observed, calls):
 IMAGE_BYTES = {".png": b"\x89PNG\r\n\x1a\nsynthetic", ".jpg": b"\xff\xd8\xff\xe0synthetic"}
 
 
+def shared_calculation(store, data, calls):
+    """Send one synthetic calculation for each purpose. Return a line for each receipt, and a check of the journal.
+
+    The check names `reuse.success` when each later receipt names the first one as its source and ran no program. It
+    names `preserve.order` when the journal completed the receipts in this order and the first one did not change.
+    """
+    object_keys(data, ("record", "given", "requests"))
+    (store.project / "difference.py").write_text(
+        "import json, os, sys\ngiven = json.load(open(sys.argv[1]))\n"
+        "print(json.dumps({'difference': given['left'] - given['right'], 'mark': os.urandom(8).hex()}))\n", encoding="utf-8")
+    calls.append("eng_sk.stage")
+    receipt = invoke(store, "stage", {
+        "operation": "height-difference", "role": "mechanical-engineer", "owner": "operator", "entry": "difference.py",
+        "checks": ["difference"], "term": "height", "source": "synthetic fixture", "conditions": {"unit": "px"}, "aliases": [],
+        "cases": [{"input": {"left": 3, "right": 1}, "expected": {"difference": 2}}],
+        "calculation": {"access": "read-only", "deterministic": True, "inputs": ["left", "right"], "assumptions": {},
+                        "formula": "difference = left - right", "result_reference": "difference"}})
+    calls.append("eng_sk.activate")
+    invoke(store, "activate", None, operation="height-difference", revision=receipt["revision"], previous=None,
+           reviewer="reviewer")
+    lines, jobs, first = {}, [], None
+    for row in data["requests"]:
+        object_keys(row, ("request_id", "purpose"))
+        calls.append("eng_sk.execute")
+        job = invoke(store, "execute", {"request_id": identifier(row["request_id"]), "conditions": {"unit": "px"},
+                                        "input": {**data["given"], "purpose": string(row["purpose"])}}, operation="height-difference")
+        require(job["status"] == "VERIFIED", "synthetic calculation did not pass")
+        jobs.append(job["request_id"])
+        first = first or digest(store.snapshot()["jobs"][job["request_id"]])
+        source = job["calculation_record"].get("reused_from", {}).get("request_id")
+        lines[f"Receipt {job['request_id']}"] = (
+            f"The difference is {job['result']['difference']} px for the purpose: {row['purpose']}. "
+            + (f"The program did not run. The result comes from {source}." if source else "The program ran."))
+
+    def check(markdown):
+        stored = store.snapshot()["jobs"]
+        source, later = stored[jobs[0]], [stored[ident] for ident in jobs[1:]]
+        found = set()
+        if later and all(job["calculation_record"]["invocation_count"] == 0 and job["output_digest"] == source["output_digest"]
+                         and job["calculation_record"]["reused_from"]["receipt_digest"] == digest(source) for job in later):
+            found.add("reuse.success")
+        places = [markdown.find(f"Receipt {ident}") for ident in sorted(jobs, key=lambda ident: stored[ident]["completed"])]
+        if digest(source) == first and -1 not in places and places == sorted(places):
+            found.add("preserve.order")
+        return found
+
+    return lines, check
+
+
 def render_report(store, data, observed, calls):
     """Write the synthetic records and images of a case, then let the public command read those that its sections name."""
-    object_keys(data, ("request_id", "original_request", "sections"), ("role", "records", "image_files"))
+    object_keys(data, ("request_id", "original_request", "sections"), ("role", "records", "image_files", "calculation"))
     require(isinstance(data["sections"], list) and len(data["sections"]) <= 64, "invalid report sections")
-    request = {key: value for key, value in data.items() if key not in ("records", "image_files")}
+    request = {key: value for key, value in data.items() if key not in ("records", "image_files", "calculation")}
+    records, check = dict(data.get("records", {})), None
+    if "calculation" in data:
+        lines, check = shared_calculation(store, data["calculation"], calls)
+        name = data["calculation"]["record"]
+        records[name] = {**records[name], "terms": {**records[name]["terms"], **lines}}
     for name in data.get("image_files", ()):
         path = Path(identifier(name))
         require(path.suffix in IMAGE_BYTES and not path.is_absolute() and ".." not in path.parts, "invalid image name")
         (store.project / path).parent.mkdir(parents=True, exist_ok=True)
         (store.project / path).write_bytes(IMAGE_BYTES[path.suffix])
-    for name, value in data.get("records", {}).items():
+    for name, value in records.items():
         require(name.endswith(".json") and "/" not in identifier(name), "invalid record name")
         (store.project / name).write_bytes(encode(value))
     calls.append("eng_sk.report")
@@ -397,6 +451,8 @@ def render_report(store, data, observed, calls):
 
     with observe_read_only(store, observed), patch.object(operations, "project_file", project_file):
         result = invoke(store, "report", request)
+    if check:
+        observed["obligations"].update(check(result.get("markdown", "")))
     for row in result.get("evidence", ()):
         # The reply names the file, the command opened it, and its digest is the digest of the bytes on disk.
         path = store.project / row["path"]

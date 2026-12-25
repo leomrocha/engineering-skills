@@ -290,11 +290,16 @@ _KIND_VERBS = dict(
             r"|reli(?:s|sez|re)|inspecte[rsz]?|examine[rsz]|audite[rsz]?"),
     writing=r"write(?!\s+down\b)|draft|document|prepare|[ée]cri(?:s|vez|re)|r[ée]dige[rsz]?|documente[rsz]?|pr[ée]pare[rsz]?",
     execution=(r"(?:re-?)?(?:execute|implement|run(?!\s+time\b)|build)|install|deploy|ex[ée]cute[rsz]?|lance[rsz]?|construi(?:s|sez|re)"
-               r"|installe[rsz]?|d[ée]ploie[rsz]?"),
+               r"|installe[rsz]?|d[ée]ploie[rsz]?|commit(?![^\n]*\bmemory\b)|push|merge"),
 )
 _EDIT_VERBS = (r"change[rsz]?|fix|repair|correct|implement|(?:re-?)?update|modify|edit|delete|remove|rename|replace|rewrite|refactor|overwrite"
                r"|corrige[rsz]?|r[ée]pare[rsz]?|modifie[rsz]?|supprime[rsz]?|remplace[rsz]?|renomme[rsz]?|impl[ée]mente[rsz]?"
-               r"|met(?:s|tez|tre)\s+[àa]\s+jour|add(?=\s[^\n]*\s(?:to|into)\s)|ajoute[rsz]?(?=\s[^\n]*\s(?:[àa]|aux?|dans)\s)")
+               r"|met(?:s|tez|tre)\s+[àa]\s+jour|add(?=\s[^\n]*\s(?:to|into)\s)"
+               r"|move(?!\s+(?:on|ahead|forward)\b)|relocate|adjust|patch|resize|tidy(?:\s+up)?|clean\s+up|set(?!\s+up\b)(?=\s[^\n]*\sto\s)"
+               r"|d[ée]place[rsz]?|ajuste[rsz]?|nettoie[rsz]?"
+               # "write the corrections into wiring.md" changes a file; "write the corrections into the report" writes a document.
+               r"|(?:write|put|enter|insert)(?=\s+(?:(?:the|your|each|all|any)\s+)*(?:\w+\s+)?(?:corrections?|fix(?:es)?|changes?|updates?|modifications?|edits?)"
+               r"\s+(?:in)?to\s+(?!(?:(?:an?|the|your)\s+)?(?:\w+\s+)?reports?\b))|ajoute[rsz]?(?=\s[^\n]*\s(?:[àa]|aux?|dans)\s)")
 _ADVICE_VERBS = r"recommend|propose[rsz]?|suggest|advise|recommande[rsz]?|conseille[rsz]?|sugg[èée]re[rsz]?"
 _MEMORY_VERBS = (r"remember|memori[sz]e|retain|keep|save|store|record|put|commit|add|note|souviens-toi|souvenez-vous|rappelle-toi|rappelez-vous"
                  r"|reten(?:ez|ir)|retiens|m[ée]morise[rsz]?|garde[rsz]?|enregistre[rsz]?|conserve[rsz]?|leave|laisse[rz]?")
@@ -336,11 +341,12 @@ _EVERYDAY = re.compile(
     r"|jeu|vis|arbre|bois|m[ée]tal|surfaces?|conclusions?|evidence|preuves?|claims?|chiffres|calculs?|qualification|validation|commit|index|cache|export|import"
     r"|services?|sessions?|versions?|functions?|fonctions?|spaces|espaces|upstairs|layout|sketch|drawings?|dessins?|installer|stair\w*|escaliers?|floors?|ceiling|walls?|murs?", re.I)
 _DETERMINER = (r"(?:the|a|an|this|that|these|those|it|them|its|their|our|my|your|his|her|each|every|all|any|both|one|some|for|if|whether|which|what|why|how"
+               r"|[\w-]+\s+(?-i:[A-Z]+)-?\d\S*|[\w./-]+\.[a-z]\w{0,4}"  # "valve V3" and "wiring.md"
                r"|le|la|les|l['’]\S+|un|une|des|du|ce|cet|cette|ces|son|sa|ses|leurs?|notre|nos|votre|vos|mon|ma|mes|ton|tes|chaque|tous|toutes|si|que|pourquoi"
                r"|nothing|rien|\S*\d\S*)(?![\w-])")
-# These verbs are also nouns or adjectives. Inside a clause they ask for work only before a determiner or a name with a number.
+# These verbs are also nouns or adjectives. Inside a clause they ask for work only before a determiner, a name with a number or a file name.
 _AMBIGUOUS = re.compile(
-    r"(?:re-?|double-|cross-)?(?:measure|benchmark|profile|time|review|audit|check|draft|document|run|build|change|repair|correct|update|edit|record|note|store|"
+    r"(?:re-?|double-|cross-)?(?:measure|benchmark|profile|time|review|audit|check|draft|document|run|build|change|repair|correct|update|edit|record|note|store|patch|push|"
     r"mesure|contr[ôo]le|enqu[êe]te|lance|do|make|start|put|commit|give|finish)", re.I)
 _NO_REQUEST = re.compile(  # "The build failed", "Update: ...", "Correct, ...": no request for the action
     r"\s+(?:is|are|was|were|has|had|have|failed|fails|passed|passes|completed?|done|finished|found|shows?|says?|a\s+[ée]chou[ée]|est|sont)\b|\s*[:=]", re.I)
@@ -348,7 +354,7 @@ _SUBJECT = re.compile(r"(?:\s+[\w-]+){1,3}\s+(?:is|are|was|were|has|have|failed|
 _LEAD = re.compile(
     r"(?:(?:please|now|then|also|so|ok(?:ay)?|first|next|finally|again|just|only|and|but|kindly|yes|hello|hi|hey"
     r"|(?:can|could|would|will)\s+you|(?:i|we)\s+(?:want|need|would\s+like|['’]d\s+like)(?:\s+you)?\s+to|(?:i|we)['’]d\s+like(?:\s+you)?\s+to|let['’]?s|let\s+us"
-    r"|(?:you|we)\s+(?:should|must|need\s+to|have\s+to)|(?:try|go|remember|make\s+sure|be\s+sure)\s+(?:to|and|you)|go\s+ahead\s+and|help\s+(?:me|us)(?:\s+to)?"
+    r"|(?:you|we)\s+(?:should|must|need\s+to|have\s+to)|you\s+(?:may|can)|(?:try|go|remember|make\s+sure|be\s+sure)\s+(?:to|and|you)|go\s+ahead\s+and|help\s+(?:me|us)(?:\s+to)?"
     r"|(?:your|the)\s+(?:task|job|goal)\s+is\s+to"
     r"|(?:peux|pourrais|pouvez|pourriez)[- ](?:tu|vous)|tu\s+peux|vous\s+pouvez|merci\s+de|veuillez|il\s+faut|je\s+(?:veux|voudrais)|s['’]il\s+(?:te|vous)\s+pla[îi]t"
     r"|d['’]abord|ensuite|puis|maintenant|bonjour|et|mais)(?![\w-])[,\s]*)+", re.I)
@@ -365,21 +371,27 @@ _WHY = re.compile(
 _ADVICE_QUESTION = re.compile(
     r"\b(?:(?:do|would|what)\s+you\s+(?:recommend|suggest|propose|advise)|should\s+(?:we|i)|(?:i|we)\s+(?:only\s+)?(?:need|want)\s+(?:an?\s+|your\s+|some\s+)?(?:advice|recommendations?|proposals?)|(?:recommand|conseill|propos)(?:es-tu|ez-vous)"
     r"|(?:tu|vous)\s+(?:recommandes?z?|conseille[sz]|propose[sz])|que\s+(?:recommandes|conseilles|proposes|sugg[èe]res)|devrait-on|faut-il|devons-nous|doit-on)\b", re.I)
+_NOT_ALLOWED = r"you(?:\s+are|['’]re)\s+not\s+(?:allowed|permitted|authori[sz]ed)\s+to\b"
 _NEGATION = re.compile(
     r"(?:please\s+)?(?:(?:i|we)\s+(?:do\s+not|don['’]?t)\s+(?:want|need)\s+(?:you\s+)?to|you\s+(?:must|should|may|can|shall)\s*(?:not|n['’]?t)|you\s+cannot"
-    r"|do\s+not\b|don['’]?t\b|never\b|avoid\b|no\b|without\b|not\s+to\b|not(?=\s+(?:an?|the)\s)|ne\b|n['’]|sans\b|[ée]vite[rz]?(?:\s+de)?)\s*(?:(?:ever|even|pas|jamais|rien|\w+ly)\s+)?", re.I)
+    r"|" + _NOT_ALLOWED + r"|don['’]?t\s+you\s+dare\b(?:\s+to\b)?|do\s+not\b|don['’]?t\b|never\b|avoid\b|no\b|without\b|not\s+to\b|not(?=\s+(?:an?|the)\s)|ne\b|n['’]|sans\b|[ée]vite[rz]?(?:\s+de)?)\s*(?:(?:ever|even|pas|jamais|rien|\w+ly)\s+)?", re.I)
 _INLINE_NEGATION = re.compile(
-    r"(?:(?:^|[,:(]\s*|\s+(?:and|but|et|mais)\s+)(?=(?:(?:i|we)\s+(?:do\s+not|don['’]?t)\s+(?:want|need)|you\s+(?:must|should|may|can|shall)\s*(?:not|n['’]?t)\b|you\s+cannot\b|do\s+not\b|don['’]?t\b|never\b"
+    r"(?:(?:^|[,:(]\s*|\s+(?:and|but|et|mais)\s+)(?=(?:(?:i|we)\s+(?:do\s+not|don['’]?t)\s+(?:want|need)|you\s+(?:must|should|may|can|shall)\s*(?:not|n['’]?t)\b|you\s+cannot\b|" + _NOT_ALLOWED + r"|do\s+not\b|don['’]?t\b|never\b"
     r"|no\s|not\s+(?:to|an?|the)\s|ne\s+\w|n['’]\w|[ée]vite|avoid\b))|\s+(?=(?:without|sans)\s))", re.I)
 _LIMIT_END = re.compile(r",\s*(?!(?:or|nor|ni|ou)\b)|\s+(?:but|then|mais|puis)\s+|[()]", re.I)
 _CHANGE_NOUN = r"(?:corrections?|fix(?:es)?|repairs?|changes?|updates?|modifications?|edits?|patch(?:es)?|changements?)\b"
+# "Do not write any file", "no new files": the restriction also concerns a file that does not exist yet.
+_NEW_FILE = (r"(?:(?:creat|add|generat|produc|writ|sav|mak|cr[ée]|g[ée]n[ée]r|[ée]cri)\w*\s+(?:(?:any|an?|the|no|more|other|further|project|new|pas|aucun|un|le|les|de"
+             r"|nouveaux?)\s+)*(?:files?|fichiers?)|(?:new|nouveaux?)\s+(?:files?|fichiers?))\b(?!\s+(?:in|into|to|under|dans)\b)")
+NEW_FILE = re.compile(r"\b" + _NEW_FILE, re.I)
 _REFUSED = dict(
     cancellation=r"(?:stop|cancel|interrupt|abort|paus|halt|arr[êe]t|annul)\w*",
     advice=r"(?:recommend|propos|suggest|advis|recommand|conseill|sugg[ée]r)\w*|giv\w+\s+(?:me\s+)?(?:any\s+|a\s+)?(?:advice|recommendations?|proposals?|suggestions?)|advice\b",
     audit=r"(?:(?:re|double-|cross-)?(?:review|audit|check|inspect)|verif|v[ée]rifi|contr[ôo]l|examin)\w*",
     edit=(r"(?:alter|chang|delet|edit|modif|mov|overwrit|remov|renam|replac|touch|supprim|d[ée]plac|fix|repair|correct|implement|updat|rewrit|refactor"
           r"|corrig|r[ée]par|impl[ée]ment|remplac|renomm)\w*|(?:write|writing|[ée]cri\w+)\s+(?:(?:in)?to|in|on|dans|sur|(?:(?:any|the|a|to)\s+)*(?:project\s+)?(?:files?|model|drawings?))\b"
-          r"|(?:mak|do|execut|appl|perform|carry\w*\s+out|start|fai|appliqu|ex[ée]cut)\w*\s+(?:(?!to\b|of\b)[\w-]+\s+){0,3}?" + _CHANGE_NOUN + r"|met(?:s|tez|tre)\s+[àa]\s+jour"),
+          r"|(?:mak|do|execut|appl|perform|carry\w*\s+out|start|fai|appliqu|ex[ée]cut)\w*\s+(?:(?!to\b|of\b)[\w-]+\s+){0,3}?" + _CHANGE_NOUN + r"|met(?:s|tez|tre)\s+[àa]\s+jour|"
+          + _NEW_FILE + r"|writes?\s*(?:$|[,;])"),
     memory=(r"(?:remember|memori[sz]|retain|reten|m[ée]moris)\w*|(?:keep|sav|stor|record|put|commit|add|not|writ|leav|gard|enregistr|conserv|cr[ée]e?|updat|us)\w*\s+[^\n]*?"
             r"(?:\bmemory\b|\bmemories\b|\bm[ée]moire\b)|(?:keep|tak)\w*\s+(?:any\s+)?notes?\b|memory\b"),
 )
@@ -395,7 +407,9 @@ _READ_ONLY = re.compile(r"(?:(?:this\s+is|keep\s+(?:it|this))\s+)?(?:a\s+|strict
                         r"|only\s+read\b.*", re.I | re.S)
 _PASSIVE = re.compile(  # "Nothing must be changed", "the drawing must not be edited", "the model must stay unchanged"
     r"\b(?:(?:nothing\s+(?:must|should|may|can|shall)|(?:must|should|may|shall)\s+not)\s+be\s+(?:altered|changed|deleted|edited|modified|moved|removed|touched|repaired|fixed|updated)"
-    r"|(?:must|should|shall)\s+(?:stay|remain|be\s+left)\s+(?:unchanged|untouched|as\s+(?:it\s+)?is))\b", re.I)
+    r"|(?:must|should|shall)\s+(?:stay|remain|be\s+left)\s+(?:unchanged|untouched|as\s+(?:it\s+)?is)"
+    r"|(?:edits?|edit\w+|chang\w+|modif\w+|writes|writing|corrections?|fixes)(?:\s+[\w-]+){0,3}\s+(?:is|are)\s+(?:not\s+(?:allowed|permitted|authori[sz]ed)|forbidden|prohibited))\b", re.I)
+_HANDS_OFF = re.compile(r"hands\s+off\s+(?!(?:now|please|thanks|here|there|for)\b)\w", re.I)
 _READ_ONLY_WORK = re.compile(r"(?:this\s+is\s+)?(?:an?\s+)?(?:strictly\s+)?read[- ]only\s+(?=(?:review|audit|check|inspection|verification)\b)", re.I)
 _IN_MEMORY = re.compile(r"\b(?:in|to|into|en|dans)\s+(?:(?:your|the|this|project|long-term|persistent|agent|my|la|ta|votre)\s+)*(?:memory|m[ée]moire)\b(?!\s+(?:of|de|du)\b)", re.I)
 _REMEMBER = re.compile(r"(?:remember|memori[sz]e|souviens-toi|souvenez-vous|rappelle-toi|rappelez-vous|reten(?:ez|ir)|retiens|m[ée]morise[rsz]?)\b", re.I)
@@ -452,9 +466,33 @@ def obligation_rows(idents):
     return [dict(id=ident, text=OBLIGATIONS[ident][1], applies=OBLIGATIONS[ident][0]) for ident in dict.fromkeys(idents)]
 
 
+_KEEPING = re.compile(r"(?:(?:remember|memori[sz]|retain|reten|m[ée]moris|keep|sav|stor|record|commit|gard|enregistr|conserv)\w*|put|add|note|write)$", re.I)
+_WORK_WORDS = dict(
+    measurement=r"(?:measur|benchmark|mesur)\w*", investigation=r"(?:investigat|diagnos|troubleshoot|enqu[êe]t)\w*",
+    review=r"(?:(?:re-?|double-|cross-)?(?:review|audit|check|inspect)|verif|v[ée]rifi|contr[ôo]l|examin|relectur)\w*|revues?",
+    writing=r"(?:writ|draft|[ée]cri|r[ée]dig)\w*",
+    execution=r"(?:execut|install|deploy|build|ex[ée]cut|d[ée]ploi|migrat)\w*|" + _REFUSED["edit"].pattern)
+_WORK_WORDS = {name: re.compile(pattern, re.I) for name, pattern in _WORK_WORDS.items()}
+
+
+def names_change(word):
+    return bool(_REFUSED["edit"].match(word))
+
+
 def names_action(word):
     """True for a word that names a change or an act of memory."""
-    return bool(_REFUSED["edit"].match(word) or _REFUSED["memory"].match(word))
+    return names_change(word) or bool(_KEEPING.match(word))
+
+
+def named_kinds(value):
+    """Return the kinds of work that the words of a stop order name, in each form of the word."""
+    return {name for word in re.findall(r"[^\W\d_][\w-]*", value) for name, pattern in _WORK_WORDS.items() if pattern.fullmatch(word)}
+
+
+def restriction_body(value):
+    """Return a restriction without its negation. The first word of the result is the verb of most restrictions."""
+    found = _NEGATION.match(value)
+    return _OBJECT_PRONOUN.sub("", value[found.end():]) if found else value
 
 
 def permission_state(requested, refused):
@@ -560,6 +598,9 @@ def work(clauses, limits, stops):
         if following:
             clauses.append((masked[following.end():], source[following.end():]))
             source = source[:following.start()]
+        if _HANDS_OFF.match(source):  # "Hands off the code" protects an object and stops no work
+            add("edit", "refused", source.strip(" ,;.()"))
+            continue
         add("cancellation", "requested", source.strip(" ,;.()"))
     for masked, source in limits:
         # "Do not edit the drawing, measure the ripple": a request follows the restriction. "Do not edit, move or delete" is one list.

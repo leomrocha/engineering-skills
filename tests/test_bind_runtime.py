@@ -152,6 +152,21 @@ class BindRuntime(unittest.TestCase):
                           'kb/second.sqlite3 (second).', reply.stderr)
             self.assertNotIn('absent', reply.stderr)
 
+    def test_the_reply_names_the_subset_only_when_the_complete_database_is_absent(self):
+        self.bind('--runtime', self.package)
+        checkout = self.work / 'checkout'
+        (checkout / 'kb').mkdir(parents=True)
+        (checkout / '.git').mkdir()
+        (self.project / '.engineering-skills/data.json').write_text(json.dumps(dict(data_root=str(checkout))))
+        (checkout / 'kb/mini-first.sqlite3').write_bytes(b'SQLite format 3\0fixture')
+        reply = self.bind('--runtime', self.package)
+        self.assertEqual(json.loads(reply.stdout)['data']['readable'], ['first'])
+        self.assertIn('These files are subsets of the complete database: kb/mini-first.sqlite3 (first).', reply.stderr)
+        (checkout / 'kb/first.sqlite3').write_bytes(b'junk')
+        reply = self.bind('--runtime', self.package)
+        self.assertEqual(json.loads(reply.stdout)['data']['readable'], [])
+        self.assertNotIn('subset', reply.stderr)
+
     def test_missing_manifest_file_writes_nothing(self):
         (self.package / 'kb/hello.py').unlink()
         run = self.bind('--runtime', self.package)

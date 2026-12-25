@@ -25,7 +25,15 @@ COMPLETE = ROOT/'kb/software-engineering/ontology.sqlite3'
 QUESTIONS = ROOT/'tests/software-engineering'
 SIZE_LIMIT = 50_000_000
 ENGLISH_WORD = re.compile(r'\b(the|a|an|of|to|is|are|must|should|shall|may|and|in|for|with|not|or|be|that|this|by|on|as|it)\b', re.I)
-MARKS = {'definition_missing', 'definition_not_english', 'name_translated', 'rule_reworded'}
+# Words that carry the grammar of other languages. An English text holds more English words than words of this list.
+OTHER_WORD = re.compile(r"\b(les?|la|des|du|une?|est|sont|doit|doivent|dans|pour|avec|qui|que|der|die|das|dem|den|und|ist|sind|muss|"
+                        r"müssen|soll|sollten?|nicht|werden|wird|eine?[rnms]?|mit|von|el|els|los|las|para|por|una|del|gli|della|il|"
+                        r"och|att|som|een|het|voor|niet|worden|kell|egy|hogy|duhet|dhe|trebuie|este|ja|tai|tulee|han)\b", re.I)
+OTHER_SCRIPT = re.compile(r'[\u0400-\u06ff\u0900-\u0dff\u0e00-\u0e7f\u10a0-\u10ff\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]')
+ACCENTED = re.compile(r'\b\w*[àâçèêëîïôùûœäöüßñãõéóíá]\w*\b', re.I)
+WEB_ADDRESS = re.compile(r'https?://[^\s"<>]+', re.I)
+LOCAL_PATH = re.compile(r'(?<![\w.])/(users|home|private)/\w|\bfile:/', re.I)
+MARKS = {'definition_damaged', 'definition_missing', 'definition_not_english', 'name_translated', 'rule_reworded'}
 
 
 def reader(path):
@@ -47,6 +55,12 @@ def answer(task):
     with closing(ontology.open_db(path, 'read')) as db:
         ontology.use_as_of(db, json.loads((MINI.parent/'checks.json').read_text())['as_of'])
         return block.split()[2], 'PASS' if ontology.query(db, sql) == expect else 'FAIL'
+
+
+def other_language(text):
+    """The text is in another language than English: another script, or no more English words than words of OTHER_WORD."""
+    other, english = len(OTHER_WORD.findall(text)), len(ENGLISH_WORD.findall(text))
+    return bool(OTHER_SCRIPT.search(text)) or 1 < other >= english or bool(ACCENTED.search(text)) and other >= english
 
 
 def competency(path):
@@ -81,9 +95,9 @@ class MiniOntology(unittest.TestCase):
         for name in tables:
             for column in [row[1] for row in self.db.execute(f'PRAGMA table_info("{name}")')]:
                 with self.subTest(table=name, column=column):
-                    self.none(f"""SELECT "{column}" FROM "{name}" WHERE "{column}" GLOB '*[^a-z]/Users/*'
-                      OR "{column}" GLOB '/Users/*' OR "{column}" GLOB '*/home/[a-z]*/*' AND "{column}" NOT GLOB '*http*'
-                      OR "{column}" GLOB '*/private/tmp/*' OR "{column}" LIKE 'file:%'""")
+                    rows = self.db.execute(f"""SELECT "{column}" FROM "{name}" WHERE "{column}" LIKE '%/users/%'
+                      OR "{column}" LIKE '%/home/%' OR "{column}" LIKE '%/private/%' OR "{column}" LIKE '%file:%'""")
+                    self.assertEqual([value for (value,) in rows if LOCAL_PATH.search(WEB_ADDRESS.sub('', value))][:5], [])
 
     def test_each_fact_rule_and_definition_names_its_source(self):
         for table, where in (('kb_fact', "origin='asserted'"), ('kb_inference_rule', "kind='case'"),
@@ -93,14 +107,31 @@ class MiniOntology(unittest.TestCase):
                   LEFT JOIN document_section s USING(section_id) LEFT JOIN document_edition e USING(edition_id)
                   LEFT JOIN source_document d USING(document_id)
                   WHERE {where} AND (coalesce(p.locator,'')='' OR coalesce(d.title,'')='' OR coalesce(e.url,'')='')""")
-        self.none("""SELECT edition_id FROM src_edition_evidence WHERE coalesce(json_extract(rights_json,'$.licence'),'')=''""")
+        self.none("""SELECT edition_id FROM document_edition LEFT JOIN src_edition_evidence USING(edition_id)
+          WHERE coalesce(json_extract(rights_json,'$.licence'),'')=''""")
 
     def test_the_text_is_english(self):
         self.none("SELECT written_form,language FROM kb_lexical_form WHERE lower(language) NOT LIKE 'en%' AND language NOT IN ('und','zxx')")
         self.none("""SELECT m.meaning_id,j.value FROM kb_meaning m,json_each(m.definitions) j
           WHERE lower(json_extract(j.value,'$."@language"')) NOT LIKE 'en%' AND json_extract(j.value,'$."@language"') NOT IN ('und','zxx')""")
         rules = self.db.execute("SELECT rule_id,condition,action FROM kb_inference_rule WHERE kind='case'")
-        self.assertEqual([row for row in rules if not ENGLISH_WORD.search(row[1]+' '+row[2])], [])
+        self.assertEqual([row for row in rules if other_language(row[1]+' '+row[2]) or not ENGLISH_WORD.search(row[1]+' '+row[2])], [])
+        for sql in ("SELECT meaning_id,definition FROM kb_meaning WHERE definition<>''",
+                    "SELECT passage_id,summary FROM src_source_passage WHERE summary<>''",
+                    'SELECT rule_id,description FROM kb_rule_exception'):
+            with self.subTest(sql=sql):
+                self.assertEqual([row for row in self.db.execute(sql) if other_language(row[1])], [])
+
+    def test_the_language_check_finds_text_of_other_languages(self):
+        for text in ('Die SBOM muss den Ersteller angeben.', 'Le compteur ne doit pas changer dans la boucle.', '团队不能发布该条目。',
+                     'A Scrum Teamnek meg kell valósítania a célt, hogy egy terméket adjon.'):
+            self.assertTrue(other_language(text), text)
+        self.assertFalse(other_language('The team must not release the item.'))
+
+    def test_the_path_check_ignores_case_and_reads_no_web_address(self):
+        for text in ('/Users/name/file', 'see /users/name/file', 'FILE:/tmp/x', '"/Home/name"'):
+            self.assertTrue(LOCAL_PATH.search(WEB_ADDRESS.sub('', text)), text)
+        self.assertFalse(LOCAL_PATH.search(WEB_ADDRESS.sub('', 'https://www.cs.example.edu/users/name/x.PDF')))
 
     def test_each_entity_has_a_name(self):
         self.none("""SELECT entity_id FROM kb_entity WHERE entity_id NOT IN
@@ -133,9 +164,10 @@ class CompleteOntology(unittest.TestCase):
     def test_each_definition_of_the_subset_is_word_for_word_the_definition_of_the_complete_file(self):
         complete = {}
         for ident, text, items in self.rows(COMPLETE, "SELECT meaning_id,definition,definitions FROM kb_meaning WHERE definition<>''"):
-            complete[short('m-', ident)] = {text, *(item['@value'] for item in json.loads(items))}
+            # The subset joins a word that a line break of the source page divides, for example "Sys- tems".
+            complete[short('m-', ident)] = {value.replace('- ', '') for value in (text, *(item['@value'] for item in json.loads(items)))}
         subset = self.rows(MINI, "SELECT meaning_id,definition FROM kb_meaning WHERE definition<>''")
-        self.assertEqual([row for row in subset if row[1] not in complete.get(row[0], ())][:5], [])
+        self.assertEqual([row for row in subset if row[1].replace('- ', '') not in complete.get(row[0], ())][:5], [])
 
     def test_each_rule_is_equal_or_marked_and_names_an_earlier_version(self):
         sql = 'SELECT rule_id,version,passage_id,condition,action FROM kb_inference_rule'
@@ -182,7 +214,7 @@ class CatalogChoice(unittest.TestCase):
         path, info = self.alias()
         self.assertEqual(path, self.mini)
         self.assertNotIn('error', info)
-        self.assertEqual(info['subset'], mcp_catalog.SUBSET)
+        self.assertEqual(info['subset'], mcp_catalog.SUBSET.format(file=MINI.relative_to(ROOT).as_posix()))
 
     def test_the_complete_file_answers_when_both_exist(self):
         for path in (self.mini, self.complete):
@@ -208,7 +240,7 @@ class CatalogChoice(unittest.TestCase):
         self.assertIn('error', info)
 
     def test_the_repository_holds_the_file_of_the_alias(self):
-        self.assertIn(mcp_catalog.installed_file(COMPLETE), (MINI, COMPLETE))
+        self.assertTrue(mcp_catalog.installed_file(COMPLETE).is_file())
         self.assertEqual(mcp_catalog.mini_file(COMPLETE), MINI)
 
 

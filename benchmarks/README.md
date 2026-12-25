@@ -80,6 +80,8 @@ Run the command of `reproduce.md` with `--role outside`, or with `--role indepen
 
 This command makes model calls on the account of the user. `--list` and `--table` make none.
 
+For `skills` and `feature`, the benchmark follows the [catalogue rules](../kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server). If the full database has no directory entry, the benchmark names the available subset. A missing database, a linked path or a failed index produces a notice for that source. The benchmark continues with the other sources. Read the notices below the tables or in `database_notices` in JSON. Restore the affected source and repeat the command to measure full coverage. A change in the selected database, file size or modification time starts new calls for the levels that use the database.
+
 ```sh
 eng_sk benchmark --levels --list
 eng_sk benchmark --levels --models NAME NAME --repetitions 3

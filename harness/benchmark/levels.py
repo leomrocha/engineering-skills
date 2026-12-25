@@ -100,6 +100,34 @@ def task_digest(task):
     return digest([task, prompt_of(task), read_json('knowledge.json')['tasks'].get(task['id']), [[doc.name, doc.text] for doc in documents_of(task)]])[:16]
 
 
+def bundled_files(root=None):
+    """Use the server's database selection rule and report each unavailable source separately."""
+    if str(ROOT / 'kb') not in sys.path:
+        sys.path.insert(0, str(ROOT / 'kb'))
+    from mcp_catalog import installed_file, read_config
+
+    root = root or ROOT
+    try:
+        catalog = read_config(root / 'kb/mcp-catalog.json')
+    except (OSError, ValueError):
+        yield 'catalog', None, 'error reading kb/mcp-catalog.json', None
+        return
+    for alias, relative in catalog.items():
+        path = root / relative
+        try:
+            selected = installed_file(path)
+            if selected.resolve() != selected:
+                yield alias, None, f'error: linked database {relative}', None
+            elif not selected.is_file():
+                yield alias, None, f'error: missing database or not a file {relative}', None
+            else:
+                stat = selected.stat()
+                notice = '' if path == selected else f'missing {relative}, using subset {selected.relative_to(root)}'
+                yield alias, selected, notice, (stat.st_size, stat.st_mtime_ns)
+        except (OSError, RuntimeError):
+            yield alias, None, f'error accessing {relative}', None
+
+
 def product_digest():
     """Digest of the skills, the server and the hooks of this checkout. A change starts new calls at the levels skills and feature."""
     result = hashlib.sha256()
@@ -108,6 +136,9 @@ def product_digest():
             name = path.relative_to(ROOT).as_posix()
             if path.suffix in ('.py', '.md', '.json', '.sql', '.toml', '.yaml') and path.is_file() and not re.search(r'(^|/)(__pycache__|\.[^/]+)/|^harness/benchmark/', name):
                 result.update(f'{name}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n'.encode())
+    # A run with a subset or an unavailable database cannot stand in for one with the full file.
+    for alias, _, notice, stamp in bundled_files():
+        result.update(digest([alias, notice, stamp]).encode())
     return result.hexdigest()[:16]
 
 
@@ -265,6 +296,7 @@ class Runner:
         self.folder, self.client, self.timeout, self.progress = Path(folder), client, timeout, progress
         self.tasks, self.lock, self.stopped, self.active = load_tasks(), threading.Lock(), threading.Event(), set()
         self.stop_reason, self.plugin, self.bases, self.product = '', None, None, product_digest()
+        self.database_notices = []
 
     def prepare(self, work, names):
         """Build the plugin of this checkout, one knowledge base for each named task and the search index of the bundled bases."""
@@ -278,9 +310,15 @@ class Runner:
         self.index_bundled()
 
     def index_bundled(self):
-        for relative in json.loads((ROOT / 'kb/mcp-catalog.json').read_text(encoding='utf-8')).values():
-            if (ROOT / relative).is_file():
-                self.index(ROOT / relative)
+        for alias, path, notice, _ in bundled_files():
+            if path is not None:
+                try:
+                    self.index(path)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    notice = (notice + '. ' if notice else '') + f'index error for {path.relative_to(ROOT)}'
+            if notice:
+                self.database_notices.append(f'{alias}: {notice}')
+                self.progress(self.database_notices[-1])
 
     def index(self, path):
         """Build the search index of one knowledge base, as the documentation tells the user. A fresh index costs no time."""
@@ -346,6 +384,8 @@ class Runner:
                       seconds=round(seconds, 3), client_seconds=(last.get('duration_ms') or 0) / 1000 or None, turns=last.get('num_turns'), **usage(last),
                       tool_calls=dict(calls), refused_tools=Counter(row.get('tool_name') for row in last.get('permission_denials') or ()),
                       isolation=proof, load=round(os.getloadavg()[0], 1), package=json.loads((ROOT / 'engineering-package.json').read_text())['version'])
+        if level != 'alone' and self.database_notices:
+            record['database_notices'] = self.database_notices
         self.save(record, prompt, events, str(last.get('result') or ''), errors)
         if status == 'stop':
             self.stop(f'{model}: {reason}')
@@ -588,11 +628,13 @@ def tables(rows, older=0):
              'Wrong result without a kind: a field of the answer holds a wrong number or date, and the program knows no cause. It is false, and False statements does not count it.',
              'The kinds a and c are lower bounds: the program finds no wrong meaning of a sentence. Read the column Other unclassified beside them.',
              'separate feature: the tasks ' + ', '.join(sorted(separate)) + '. For the other tasks, other tools of the server return the same records at skills.']
+    notices = sorted({note for row in rows for note in row.get('database_notices', ())})
+    notes.extend(notices)
     if older:
         notes.append(f'{older} saved calls belong to an earlier version of a task or of the product and are not in the tables.')
     text = '\n\n'.join(['Table 1: result for each model and level\n' + grid(first), 'Table 2: false statements by kind\n' + grid(second),
                         'Table 3: correct answers for each task\n' + grid(third)] + (['Differences\n' + grid(fourth)] if differences else []) + ['\n'.join(notes)])
-    return text, dict(levels=[dict(model=model, level=level, **row) for model, level, row in groups], differences=differences, older_calls=older)
+    return text, dict(levels=[dict(model=model, level=level, **row) for model, level, row in groups], differences=differences, older_calls=older, database_notices=notices)
 
 
 # ---------------------------------------------------------------- command

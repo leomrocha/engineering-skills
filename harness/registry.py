@@ -4,6 +4,7 @@ import base64
 import copy
 import json
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -290,8 +291,9 @@ def covered(keys, names):
     return any(keys[:len(parts)] == parts for parts in (name.split(".") for name in names))
 
 
-# The launcher reads these request fields for the evidence, the purpose and the revision comparison.
-LAUNCHER_INPUTS = ("facts", "input_versions", "purpose", "scope")
+# The launcher reads these request fields for the evidence, the purpose, the revision comparison and the scope of a result.
+SCOPE_PARTS = ("object", "input_revision", "function", "occurrence", "interface")
+LAUNCHER_INPUTS = ("facts", "input_versions", "purpose", "scope", *SCOPE_PARTS)
 
 
 def unread_fields(contract, data):
@@ -405,12 +407,52 @@ def check_input(contract, data):
     return data
 
 
+WITHOUT_PURPOSE = "without_purpose"
+
+
+def purpose_shared(state, revision):
+    """True when the stage of this revision passed without the purpose, so the launcher gives the procedure none."""
+    return state.get("calculation_inputs", {}).get(revision) == WITHOUT_PURPOSE
+
+
+def purpose_declared(contract):
+    """True when the contract names the purpose as an input. The result of the calculation then depends on it."""
+    names = [*contract["calculation"]["inputs"], *contract.get("require_input", {}),
+             *(row["name"] for row in definition(contract).get("inputs", []))]
+    return any(re.search(r"\bpurpose\b", name if isinstance(name, str) else encode(name).decode()) for name in names)
+
+
+def calculation_input(data):
+    """Return the input of a calculation without the purpose. The purpose states the decision that uses the result."""
+    return {key: value for key, value in data.items() if key != "purpose"} if isinstance(data, dict) else data
+
+
+def basis_input(contract, data):
+    """Return the input that the procedure reads, with the exact base value of each declared quantity."""
+    from . import operations  # noqa: F401  This import gives the path of kb.
+    import units
+
+    try:
+        data = check_input(contract, data)
+    except Mismatch:
+        return data
+    for row in definition(contract).get("inputs", []):
+        parent, name = locate(data, row["name"])
+        if parent is not None and row["type"] == "number":
+            value = parent[name] if "unit" in row else dict(value=parent[name])
+            dimension, exact = units.base(value["value"], row.get("unit"))
+            parent[name] = dict(value, value=str(exact), unit=dimension)
+    return data
+
+
 def invoke(snapshot, data):
     """Run one procedure in the sandbox. `snapshot["record"]`, a dictionary of the caller, receives its messages."""
     contract = snapshot["contract"]
     require(
         snapshot["host"] == host(), "host changed, stage and check this procedure again"
     )
+    if snapshot.get("without_purpose"):
+        data = calculation_input(data)
     data = check_input(contract, data)
     if bound_steps(contract):
         return run_steps(snapshot, data)
@@ -882,34 +924,57 @@ def stage(store, contract, *, bundle=None):
         files[name] = base64.b64encode(path.read_bytes()).decode()
     snapshot = dict(files=files, contract=contract, host=host())
     revision = digest(snapshot)
-    receipts = []
-    for index, case in enumerate(contract["cases"]):
-        require_stage_skills(store.snapshot())
-        try:
-            record = {}
-            output = invoke(dict(snapshot, record=record), case["input"])
-            check_output(contract, output)
-        except (Mismatch, StepOutput) as error:
-            place = f"cases[{index}]"
-            raise ValueError(reported(f"{place}: {error}", f"{place}: {error.place}")) from error
-        require(case["expected"], "missing regression criteria")
-        compare_expected(output, case["expected"])
-        receipts.append(
-            dict(input_digest=digest(case["input"]), output_digest=digest(output),
-                 **({"messages": record["procedure_messages"]} if "procedure_messages" in record else {}))
-        )
-    refusals = [check_counterexample(snapshot, index, row)
-                for index, row in enumerate(stated.get("counterexamples", []))]
+
+    def checked(without_purpose):
+        receipts, form = [], dict(snapshot, without_purpose=without_purpose)
+        for index, case in enumerate(contract["cases"]):
+            require_stage_skills(store.snapshot())
+            try:
+                record = {}
+                output = invoke(dict(form, record=record), case["input"])
+                check_output(contract, output)
+            except (Mismatch, StepOutput) as error:
+                place = f"cases[{index}]"
+                raise ValueError(reported(f"{place}: {error}", f"{place}: {error.place}")) from error
+            require(case["expected"], "missing regression criteria")
+            compare_expected(output, case["expected"])
+            receipts.append(
+                dict(input_digest=digest(case["input"]), output_digest=digest(output),
+                     **({"messages": record["procedure_messages"]} if "procedure_messages" in record else {}))
+            )
+        return receipts, [check_counterexample(form, index, row)
+                          for index, row in enumerate(stated.get("counterexamples", []))]
+
+    shared = calculation is not None and "cad_reader" not in contract and not purpose_declared(contract)
+    try:
+        receipts, refusals = checked(shared)
+    except (ValueError, KeyError, TypeError):
+        inputs = [row["input"] for row in (*contract["cases"], *stated.get("counterexamples", []))]
+        if not shared or not any("purpose" in row for row in inputs):
+            raise
+        # A case can need the purpose. Each check then runs with the complete input.
+        shared = False
+        receipts, refusals = checked(shared)
     with store.transaction() as state:
         require(policy == resolve(store, state), "policy changed during stage")
         require_stage_skills(state)
         state["stages"][revision] = snapshot
+        if shared:
+            state.setdefault("calculation_inputs", {})[revision] = WITHOUT_PURPOSE
+        elif "calculation_inputs" in state:
+            state["calculation_inputs"].pop(revision, None)
     receipt = dict(
         revision=revision,
         cases=receipts,
         files={k: digest(base64.b64decode(v)) for k, v in files.items()},
         host=snapshot["host"],
     )
+    if calculation is not None:
+        receipt["purpose"] = "shared" if shared else "input"
+        named = [name for name, blob in files.items() if re.search(rb"\bpurpose\b", base64.b64decode(blob))]
+        if shared and named:
+            receipt["purpose_note"] = (f"{' and '.join(named)} names purpose, and the contract does not. The launcher gives "
+                                       "the procedure no purpose. Add purpose to calculation.inputs when the result depends on it.")
     if "definition" in contract:
         from .procedure import statement
 

@@ -223,8 +223,9 @@ def safe_failure(error, *, operation=None, request_id=None, source=None):
     reason = reason if reason and not UNSAFE_REASON.search(reason) and not ACCESS_VALUE.search(reason) and not opaque else fallback
     # Keep a known revision-change diagnosis when a surrounding locator or
     # source detail makes the full exception unsuitable for display.
-    if reason == fallback and re.search(r"(?i)\binput revision changed\b", str(error)):
-        reason = "input revision changed"
+    known = re.search(r"(?i)\binput revision changed\b|^required knowledge changed\b", str(error))
+    if reason == fallback and known:
+        reason = known.group().lower()
     result = dict(status="BLOCKED", failure_code=failure_code, reason=reason)
     locator = {}
     if operation:
@@ -389,6 +390,7 @@ def read_provision(call, hit, spec, source_revision):
             "exact read lacks the matching source revision")
     record = reply["result"]
     source = record
+    record_digests = [reply.get("record_sha256")]
     expected_identity = args.get("source_id", ident)
     observed_identity = record.get(PROVISION_FIELDS[kind])
     if kind == "discovery" and not observed_identity:
@@ -420,6 +422,7 @@ def read_provision(call, hit, spec, source_revision):
         require(statement, "exact passage lacks a linked statement provision")
         reply = call(None, "statement_source", dict(kb=kb, id=statement, source_revision=source_revision))
         linked = reply["result"]
+        record_digests.append(reply.get("record_sha256"))
         require(reply.get("kb", kb) == kb and reply.get("source_revision") == source_revision
                 and linked.get("statement_id") == statement and linked.get("edition_id") == record.get("edition_id"),
                 "linked statement lacks the exact passage source identity or revision")
@@ -477,6 +480,9 @@ def read_provision(call, hit, spec, source_revision):
     result = dict(pin=dict(kb=kb, kind=kind, id=ident, revision=hit["revision"],
                            source_revision=source_revision, edition_id=edition, locator=locator),
                   content=content, content_sha256=digest(content), content_field=content_field)
+    if all(record_digests):
+        # A linked statement gives the text of a passage, so its record belongs to the provision.
+        result["record_sha256"] = record_digests[0] if len(record_digests) == 1 else digest(record_digests)
     publication = {key: primary[key] for key in ("document_id", "title", "issuer") if primary.get(key)}
     if publication:
         result["publication"] = publication
@@ -584,7 +590,8 @@ def recall_required_item(call, identity, spec, aliases, prior=(), shared_call=No
         if (item["obligation"] != identity or pin["source_revision"] != allowed["revision"]
                 or pin.get("kb") != kb or pin.get("kind") != spec["kind"]):
             continue
-        if spec.get("record_id") and pin["id"] != spec["record_id"]:
+        # The search of this function also accepts another record. A provision of the same request then stays.
+        if spec.get("record_id") and pin["id"] != spec["record_id"] and not item.get("same_request"):
             continue
         try:
             hit = dict(pin, metadata=recall_metadata(pin, ("edition_id", "locator")))
@@ -1690,7 +1697,42 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
     return result
 
 
-def required_pins(contract, result):
+FILE_STATE = {"source_revision", "revisions", "search_snapshot", "cache_identity", "page_offset"}
+
+
+def content_pins(value):
+    """Remove the state of a knowledge file from pins. The content, the identity and the revision of each record stay."""
+    if isinstance(value, dict):
+        return {key: content_pins(item) for key, item in value.items() if not (
+            key in FILE_STATE or key == "page" and isinstance(item, dict)
+            or key == "snapshot" and isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item))}
+    return [content_pins(item) for item in value] if isinstance(value, (list, tuple)) else value
+
+
+def unordered(rows):
+    """Another record of the file changes the rank of a match and no content."""
+    return sorted(rows, key=digest)
+
+
+def match_pin(row):
+    """Pin a match by the digest of its record. Without this digest, only the revision of its file shows a change."""
+    return ([row["kb"], row["kind"], row["id"], row.get("revision"), row["record_sha256"]]
+            if row.get("record_sha256") else row)
+
+
+def provision_pin(row):
+    pin = {key: row[key] for key in ("pin", "provision_pin", "content_sha256", "record_sha256") if key in row}
+    if "record_sha256" not in row:
+        pin.update({key: row[key] for key in ("claim", "unit") if key in row})
+    return content_pins(pin)
+
+
+def evidence_pins(contract, result, form=2):
+    """Return the evidence that a result depends on, or refuse evidence that does not meet the contract.
+
+    Form 2 pins the content of each record. Form 1 also pins the state of each file. It reads the jobs of an earlier
+    version, and no new job uses it.
+    """
     pins = {}
     require(not result.get("functional_question_gaps"),
             "functional question coverage has unresolved scoped checks")
@@ -1708,12 +1750,18 @@ def required_pins(contract, result):
                 claims=investigation["claims"],
                 disposition=investigation["disposition"],
             )
+            if form == 2:
+                # The ID of a claim holds its rank, and the disposition follows from the claims.
+                pins["investigation"].update(disposition="PASS", claims=unordered(
+                    content_pins({key: item for key, item in claim.items() if key != "id"})
+                    for claim in investigation["claims"]))
         else:
             require(result.get("evidence_status") == "PASS", "required evidence did not pass")
         pins["obligations"] = [{
             "id": item["id"],
-            "provisions": [{key: row[key] for key in ("pin", "provision_pin", "content_sha256") if key in row}
-                           for row in item["provisions"]],
+            "provisions": unordered(map(provision_pin, item["provisions"])) if form == 2 else [
+                {key: row[key] for key in ("pin", "provision_pin", "content_sha256") if key in row}
+                for row in item["provisions"]],
         } for item in result["required_evidence"]]
     if contract.get("resource"):
         require(
@@ -1725,9 +1773,8 @@ def required_pins(contract, result):
                 digest(result["resource"]) == contract["resource_sha256"],
                 "source or procedure changed since compilation",
             )
-        pins["resource"] = result["resource"]
-        pins["criteria"] = result["criteria"]
-        pins["evaluation"] = result["evaluation"]
+        found = {key: result[key] for key in ("resource", "criteria", "evaluation")}
+        pins.update(content_pins(found) if form == 2 else found)
     if contract.get("require_search"):
         search = result["search"]
         require(
@@ -1739,13 +1786,20 @@ def required_pins(contract, result):
             all(sources.get(alias) for alias in result["lookup"]["sources"]),
             "missing required source revision",
         )
-        pins["search"] = dict(
-            lookup=result["lookup"],
-            revisions=sources,
-            matches=search["matches"],
-            linked=search.get("linked"),
-            page=search.get("page"),
-        )
+        if form == 2:
+            pins["search"] = dict(
+                term=result["lookup"].get("term"), sources=result["lookup"]["sources"],
+                matches=unordered(map(match_pin, search["matches"])),
+                revisions=sources if any(not row.get("record_sha256") for row in search["matches"]) else {},
+            )
+        else:
+            pins["search"] = dict(
+                lookup=result["lookup"],
+                revisions=sources,
+                matches=search["matches"],
+                linked=search.get("linked"),
+                page=search.get("page"),
+            )
     retrieval = contract.get("retrieval")
     if retrieval or contract.get("require_method"):
         require(retrieval, "method requirements need a subject and scope")
@@ -1760,16 +1814,103 @@ def required_pins(contract, result):
                 result["coverage_complete"],
                 "retrieval coverage is incomplete",
             )
-        pins["retrieval"] = dict(
+        found = dict(
             relevance=relevance,
-            coverage=coverage,
+            coverage=coverage if form == 1 else [
+                dict(term=row["query"].get("term"), sources=row["query"].get("sources"), complete=row["complete"],
+                     gap=row.get("gap")) for row in coverage],
             project_documents=result["project_documents"],
             project_gaps=result["project_gaps"],
             catalog_gaps=result["catalog_gaps"],
         )
         if result.get("resource_source"):
-            pins["retrieval"]["resource_source"] = result["resource_source"]
-    return digest(pins)
+            found["resource_source"] = result["resource_source"]
+        if form == 2:
+            found["relevance"] = dict(relevance, records=unordered(map(content_pins, relevance["records"])),
+                                      decisions=unordered(map(content_pins, relevance["decisions"])))
+            found = content_pins(found)
+        pins["retrieval"] = found
+    return pins
+
+
+def required_pins(contract, result, form=2):
+    return digest(evidence_pins(contract, result, form))
+
+
+def evidence_records(contract, result):
+    """Return {(kind, ID, source): [content]} for each record that a result depends on."""
+    rows = {}
+
+    def add(kind, ident, source, content):
+        rows.setdefault((kind, ident, source), []).append(digest(content))
+
+    if contract.get("require_search"):
+        for row in result.get("search", {}).get("matches") or ():
+            if {"kind", "id", "kb"} <= row.keys():
+                add(row["kind"], row["id"], row["kb"], match_pin(row))
+    if obligations_needed(contract):
+        for item in result.get("required_evidence") or ():
+            for row in item.get("provisions", ()):
+                add(row["pin"]["kind"], row["pin"]["id"], row["pin"]["kb"], provision_pin(row))
+    if contract.get("retrieval"):
+        for row in result.get("relevance", {}).get("records", ()):
+            if row["source"] == "catalogue":
+                add("resource", row["id"], row["kb"], content_pins(row))
+        for row in result.get("project_documents") or ():
+            add("project document", row["path"], None, row)
+    if contract.get("resource") and result.get("resource"):
+        add("resource", contract["resource"]["id"], contract["resource"]["kb"], content_pins(
+            [result["resource"], result.get("evaluation"), result.get("resource_source")]))
+    return {key: sorted(set(values)) for key, values in rows.items()}
+
+
+def evidence_changes(contract, earlier, current):
+    """Name each record whose content changed, that the lookup no longer finds, or that is a new match."""
+    if not earlier:
+        return []
+    before, after = evidence_records(contract, earlier), evidence_records(contract, current)
+    read = {row.get("kb") for row in current.get("aliases", ()) if isinstance(row, dict)
+            and row.get("availability", "available") == "available"}
+    if contract.get("require_search") and current.get("search", {}).get("outcome") != "complete":
+        read = set()
+    rejected = set()
+    for row in current.get("required_evidence") or ():
+        rejected.update((item["identity"][1], item["identity"][2], item["identity"][0]) for item in row.get("rejected", ()))
+        if row["status"] == "UNKNOWN" and obligations_needed(contract):
+            read = set()  # An incomplete lookup does not show that a record is absent.
+    if contract.get("retrieval") and not current.get("coverage_complete"):
+        read = set()
+    changes = []
+    for key in sorted(before.keys() | after.keys(), key=str):
+        kind, ident, source = key
+        if before.get(key) == after.get(key):
+            continue
+        if key in before and key not in after and key not in rejected and source is not None and source not in read:
+            continue
+        cause = ("content" if key in before and key in after or key in rejected else
+                 "no longer found" if key in before else "new match")
+        changes.append(f"{kind} {ident}" + (f" of {source}" if source else "") + f": {cause}")
+    return changes
+
+
+def earlier_receipt(job, contract, current):
+    """True when the stored evidence of an earlier version is the digested one and has the content of the current one."""
+    stored = job.get("evidence")
+    if job.get("evidence_pins") or not stored:
+        return False
+    try:
+        if required_pins(contract, current, 1) == job["evidence_digest"]:
+            return True
+        if required_pins(contract, stored, 1) != job["evidence_digest"]:
+            return False
+        if not any("record_sha256" in row for item in stored.get("required_evidence") or () for row in item["provisions"]):
+            # The earlier version stored the digest of the text and no digest of the record.
+            current = dict(current, required_evidence=[dict(item, provisions=[
+                {key: value for key, value in row.items() if key != "record_sha256"} for row in item["provisions"]])
+                for item in current.get("required_evidence") or ()])
+        return required_pins(contract, stored) == required_pins(contract, current)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def capability_evidence_pins(result):
@@ -1821,14 +1962,23 @@ def search_contract(operation, data, contract):
 
 
 def revalidate(job, contract, *, project=None, store=None):
-    if evidence_needed(contract):
-        prepared = list(prior_evidence(job))
-        current = evidence(dict(contract, prior_evidence=prepared), job["request"]["input"],
-                           project=project, store=store, procedure_revision=job.get("revision"))
-        require(
-            required_pins(contract, current) == job["evidence_digest"],
-            "required knowledge changed",
-        )
+    if not evidence_needed(contract):
+        return
+    prepared = [dict(row, same_request=True) for row in prior_evidence(job)]
+    current = evidence(dict(contract, prior_evidence=prepared), job["request"]["input"],
+                       project=project, store=store, procedure_revision=job.get("revision"))
+    changed = "required knowledge changed"
+    try:
+        pins = evidence_pins(contract, current)
+    except ValueError as error:
+        changes = evidence_changes(contract, job.get("evidence"), current)
+        if not changes:
+            raise
+        raise ValueError(f"{changed}: " + ". ".join(changes)) from error
+    if digest(pins) == job["evidence_digest"] or earlier_receipt(job, contract, current):
+        return
+    changes = evidence_changes(contract, job.get("evidence"), current)
+    raise ValueError(changed + (": " + ". ".join(changes) if changes else ""))
 
 
 def recorded_evidence(state, job, reply):
@@ -2339,13 +2489,28 @@ def request_parts(prompt):
                     " ,;:.()-\u2013\u2014"))
 
 
+# "- fix valve V3", "2) fix valve V3", "- [ ] fix valve V3": the mark of a list item is no word of the request.
+ITEM_MARK = re.compile(r"\s*(?:(?:[-*+\u2022\u2023\u25aa\u2013\u2014]|\d{1,3}[.)]|[a-z]\)|\[[ xX]?\])\s+)+")
+EMPHASIS = re.compile(r"(?<![\w*/])(\*{1,3})(?=\w)[^*\n]*(?<=[\w.,:;!?)])(\*{1,3})(?![\w*])")
+# "Cancel my last request" stops the earlier request. The words after it are a request of their own.
+CANCELLED_REQUEST = re.compile(
+    r"(?:please\s+)?(?:cancel|withdraw|drop|annule[rz]?)\s+(?:my|the|that|this|your|ma|mon|la|le|cette)\s+(?:(?:last|previous|earlier|derni[èe]re?)\s+)?"
+    r"(?:requests?|instructions?|questions?|messages?|prompts?|demandes?)(?:\s+pr[ée]c[ée]dente?)?(?=\s*(?:$|[,.;!]|(?:and|then|et|puis)\s))", re.I)
+
+
 def request_work(prompt, parts=None):
     """Return the kinds of work and the permissions that a request states. It selects no route and grants no permission."""
     from .requests import work
 
     def pair(value):
         value = re.sub(r"\s{2,}", " ", value)  # a pattern reads a long run of spaces again from each space
-        return INACTIVE_TEXT.sub(lambda found: "\ufff0" * len(found[0]), value), value
+        value = value[found.end():] if (found := ITEM_MARK.match(value)) else value
+        masked = INACTIVE_TEXT.sub(lambda found: "\ufff0" * len(found[0]), value)
+        marks = [found.span(group) for found in EMPHASIS.finditer(masked) for group in (1, 2)]
+        if marks:
+            kept = list(zip([0, *(end for _, end in marks)], [*(start for start, _ in marks), len(value)]))
+            masked, value = ("".join(source[start:end] for start, end in kept) for source in (masked, value))
+        return masked, value
 
     goals, limits = request_parts(prompt) if parts is None else parts
     stops, clauses = [], []
@@ -2355,6 +2520,12 @@ def request_work(prompt, parts=None):
             if STOP_ALONE.fullmatch(masked.strip()):
                 stops.append((masked, part))
                 continue
+            if cancelled := CANCELLED_REQUEST.match(masked):
+                stops.append((masked[:cancelled.end()], part[:cancelled.end()]))
+                rest = re.compile(r"[\s,.;!]*(?:(?:and|then|et|puis)\s+)*", re.I).match(masked, cancelled.end()).end()
+                masked, part = masked[rest:], part[rest:]
+                if not masked:
+                    continue
             if stop_request(masked):
                 following = STOP_THEN.search(masked)
                 end = following.start() if following else len(part)
@@ -3234,84 +3405,125 @@ def execution_key(job, snapshot):
     ])
 
 
-def calculation_key(job, snapshot, state):
-    """Fingerprint an explicitly declared read-only calculation across stage occurrences."""
-    calculation = snapshot["contract"].get("calculation")
-    if not calculation or job["request"].get("output_path") is not None:
-        return None
-    scope = dict(job_recall_scope(job))
-    # Stage identity names an occurrence. All other scoped values remain exact.
-    scope.pop("stage", None)
-    ref = job.get("stage_ref") or {}
+def request_purpose(job):
+    """The purpose of a request: the decision that uses its result. The conditions come before the input."""
+    request = job["request"]
+    return next((part["purpose"] for part in (request.get("conditions"), request.get("input"))
+                 if isinstance(part, dict) and part.get("purpose") is not None), None)
+
+
+def purpose_text(job):
+    purpose = request_purpose(job)
+    return purpose if isinstance(purpose, str) and purpose.strip() else None
+
+
+def calculation_basis(state, job, contract, shared):
+    """Return each part that decides the result of a declared calculation, by its name.
+
+    With `shared`, the input is the one that the procedure reads: without the purpose, and with exact quantities. The
+    stage names an occurrence and is no part.
+    """
+    data, ref = job["request"]["input"], job.get("stage_ref") or {}
+    scope = job_recall_scope(dict(job, input_digest=None))
     authorization = state.get("decision_events", {}).get(ref.get("authorization_event_id"), {})
-    return digest([
-        job["project"], job["actor"], job["session"], job["operation"], scope,
-        job["input_digest"], job["evidence_digest"], job["revision"], snapshot["host"],
-        job["policy_revision"], job["request"].get("conditions", {}), calculation,
-        {key: ref.get(key) for key in ("route_id", "route_revision", "artifact_revision")},
-        authorization.get("dependency_pins"),
-    ])
+    return dict(
+        input=registry.basis_input(contract, registry.calculation_input(data)) if shared else data,
+        **{name: scope.get(name) for name in registry.SCOPE_PARTS},
+        conditions=job["request"].get("conditions", {}), evidence=job.get("evidence_digest"),
+        procedure=job.get("revision"), policy=job.get("policy_revision"),
+        route=[ref.get("route_id"), ref.get("route_revision")], artifact_revision=ref.get("artifact_revision"),
+        prerequisites=authorization.get("dependency_pins"),
+    )
+
+
+def basis_differences(state, contract, current, earlier):
+    """Name the parts that differ. A part of the scope has its own name and not the one of its input field."""
+    names = [name for name in current if name != "input" and digest(current[name]) != digest(earlier[name])]
+    if "procedure" in names:
+        first, second = (state["stages"].get(row["procedure"]) or {} for row in (current, earlier))
+        if first.get("host") != second.get("host"):
+            names.append("host")
+            if all(first.get(key) == second.get(key) for key in ("files", "contract")):
+                names.remove("procedure")
+    if digest(current["input"]) != digest(earlier["input"]):
+        declared = [f"input.{row['name']}" for row in registry.definition(contract).get("inputs", [])]
+        paths = _different_paths(current["input"], earlier["input"], "input") or ["input"]
+        paths = [next((name for name in declared if path.startswith((name + ".", name + "["))), path) for path in paths]
+        names.extend(path for path in dict.fromkeys(paths) if path.removeprefix("input.") not in names)
+    return names
+
+
+def calculation_refusal(store, state, job, *, observations=None):
+    """Return the reason why a verified result with the same basis does not serve, or None."""
+    try:
+        check(store, state, job, observations=observations)
+        seen = set()
+        while True:
+            if rejected_result(job, state):
+                return "result rejected"
+            verify_result(store, job)
+            source = job.get("calculation_record", {}).get("reused_from")
+            if source is None:
+                return None
+            seen.add(job["request_id"])
+            job = state["jobs"][source["request_id"]]
+            require(job["request_id"] not in seen and job.get("output_digest") == source["result_digest"],
+                    "the source of a reused result changed")
+    except (KeyError, OSError, TypeError, ValueError):
+        return "receipt unavailable"
 
 
 def calculation_source(store, state, job, snapshot, *, observations=None):
-    """Return one checked calculation receipt with an identical declared basis."""
-    key = calculation_key(job, snapshot, state)
-    if key is None:
+    """Return a checked calculation receipt with the same basis, or what differs from the nearest earlier one."""
+    contract = snapshot["contract"]
+    if not contract.get("calculation") or job["request"].get("output_path") is not None:
         return None
-    scope = dict(job_recall_scope(job))
-    scope.pop("stage", None)
-    ref = job.get("stage_ref") or {}
-    authorization = state.get("decision_events", {}).get(ref.get("authorization_event_id"), {})
-    basis = (
-        job.get("project"), job.get("actor"), job.get("session"), job.get("operation"),
-        scope, job.get("input_digest"), job.get("evidence_digest"), job.get("revision"),
-        job.get("policy_revision"), job.get("request", {}).get("conditions", {}),
-        {name: ref.get(name) for name in ("route_id", "route_revision", "artifact_revision")},
-        authorization.get("dependency_pins"),
-    )
-    candidates = []
+    marked = registry.purpose_shared(state, job["revision"])
+    purpose, current = request_purpose(job), {}
+    candidates, refused = [], []
     for prior in state["jobs"].values():
         if (prior.get("request_id") == job.get("request_id")
                 or prior.get("status") != "VERIFIED"
                 or prior.get("runner", "local") != "local"
                 or prior.get("reuse") or prior.get("provisional_dependencies")
-                or prior.get("effect_handoff")
+                or prior.get("effect_handoff") or not prior.get("revision")
                 or prior.get("request", {}).get("output_path") is not None
-                or prior.get("project") != job.get("project")
-                or prior.get("actor") != job.get("actor")
-                or prior.get("session") != job.get("session")
-                or prior.get("operation") != job.get("operation")
-                or prior.get("revision") != job.get("revision")
-                or rejected_result(prior, state)):
+                or any(prior.get(key) != job.get(key) for key in ("project", "actor", "session", "operation"))):
             continue
-        prior_scope = dict(job_recall_scope(prior))
-        prior_scope.pop("stage", None)
-        prior_ref = prior.get("stage_ref") or {}
-        prior_authorization = state.get("decision_events", {}).get(
-            prior_ref.get("authorization_event_id"), {})
-        prior_basis = (
-            prior.get("project"), prior.get("actor"), prior.get("session"), prior.get("operation"),
-            prior_scope, prior.get("input_digest"), prior.get("evidence_digest"), prior.get("revision"),
-            prior.get("policy_revision"), prior.get("request", {}).get("conditions", {}),
-            {name: prior_ref.get(name) for name in ("route_id", "route_revision", "artifact_revision")},
-            prior_authorization.get("dependency_pins"),
-        )
-        if digest(prior_basis) != digest(basis):
-            continue
+        hidden = prior.get("calculation_input") == registry.WITHOUT_PURPOSE
+        shared = marked and hidden
+        if shared not in current:
+            current[shared] = calculation_basis(state, job, contract, shared)
         try:
-            prior_snapshot = check(store, state, prior, observations=observations)
-            if calculation_key(prior, prior_snapshot, state) != key:
-                continue
-            verify_result(store, prior)
-        except (KeyError, OSError, TypeError, ValueError):
-            continue
-        candidates.append(prior)
-    candidates.sort(key=lambda row: row["request_id"])
-    digests = {row.get("output_digest") for row in candidates}
-    if len(digests) > 1:
-        return {"conflict": True, "candidates": candidates}
-    return {"conflict": False, "candidates": candidates,
-            "source": candidates[0] if candidates else None}
+            names = basis_differences(state, contract, current[shared], calculation_basis(state, prior, contract, shared))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            continue  # A malformed record of an earlier version gives no basis.
+        if shared and purpose_text(job) is None and digest(purpose) != digest(request_purpose(prior)) \
+                or hidden and not marked and "purpose" in job["request"]["input"] and "input.purpose" not in names:
+            names.append("input.purpose")
+        reason = (calculation_refusal(store, state, prior, observations=observations) if not names
+                  else "result rejected" if rejected_result(prior, state) else None)
+        if reason:
+            names.append(reason)
+        if names:
+            refused.append((len(names), -(prior.get("started") or prior.get("prepared_at") or 0), prior["request_id"], names))
+        else:
+            candidates.append(prior)
+    # A program that got the purpose can give another result. This is no conflict with a result without the purpose.
+    candidates = [row for row in candidates if row.get("calculation_input") == registry.WITHOUT_PURPOSE] or candidates
+    # The result of a run comes before a receipt that reuses it.
+    candidates.sort(key=lambda row: ("reused_from" in row.get("calculation_record", {}), row["request_id"]))
+    nearest = None if candidates or not refused else min(refused)
+    return dict(conflict=len({row.get("output_digest") for row in candidates}) > 1, candidates=candidates,
+                source=candidates[0] if candidates else None,
+                not_reused=nearest and dict(request_id=nearest[2], differs=nearest[3]))
+
+
+def calculation_record(contract, job, invocation_count, **reuse):
+    calculation = contract["calculation"]
+    return dict(inputs=calculation["inputs"], assumptions=calculation["assumptions"], formula=calculation["formula"],
+                result_reference=calculation["result_reference"], purpose=purpose_text(job),
+                invocation_count=invocation_count, **reuse)
 
 
 def check_identity(store, job):
@@ -6293,7 +6505,7 @@ def prepare(store, op, request):
                 and retry_receipt.get("fingerprint") == fingerprint
             )
             if retry_valid:
-                pins.extend(list(prior_evidence(retry_receipt)))
+                pins.extend(dict(row, same_request=True) for row in prior_evidence(retry_receipt))
                 # Keep the last valid receipt available if inventory or another
                 # evidence read fails before evidence() returns a replacement.
                 job["evidence"] = retry_receipt.get("evidence", {})
@@ -6402,7 +6614,7 @@ def prepare(store, op, request):
             raise ValueError(
                 f"{op}: register or extend a reviewed helper before creating another"
             )
-        job["evidence_digest"] = required_pins(contract, job["evidence"])
+        job.update(evidence_digest=required_pins(contract, job["evidence"]), evidence_pins=2)
         require(
             encode(contract["conditions"]) == encode(effective_conditions),
             "check units, frames and source applicability",
@@ -7421,7 +7633,8 @@ def run(store, ident, resume=False, via_mcp=False, goal_guard=None):
     return reply
 
 
-PROCEDURE_RECORD = ("procedure_messages", "duplicate_fields", "rejected_output", "steps", "failed_step")
+PROCEDURE_RECORD = ("procedure_messages", "duplicate_fields", "rejected_output", "steps", "failed_step",
+                    "calculation_input")
 
 
 class RunStopped(RuntimeError):
@@ -7718,17 +7931,18 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             return job
         prior_calculation = calculation_result and calculation_result["source"]
         if prior_calculation is not None:
-            calculation = snapshot["contract"]["calculation"]
             revalidate(job, snapshot["contract"], project=store.project, store=store)
             job["started"] = time.time()
-            job["calculation_record"] = dict(
-                inputs=calculation["inputs"], assumptions=calculation["assumptions"],
-                formula=calculation["formula"], result_reference=calculation["result_reference"],
-                invocation_count=0,
+            job["calculation_record"] = calculation_record(
+                snapshot["contract"], job, 0,
                 reused_from=dict(request_id=prior_calculation["request_id"],
                                  receipt_digest=digest(prior_calculation),
-                                 result_digest=prior_calculation["output_digest"]),
+                                 result_digest=prior_calculation["output_digest"],
+                                 purpose=purpose_text(prior_calculation)),
             )
+            job.pop("calculation_input", None)
+            if "calculation_input" in prior_calculation:
+                job["calculation_input"] = prior_calculation["calculation_input"]
             if "procedure_messages" in prior_calculation:
                 job["procedure_messages"] = prior_calculation["procedure_messages"]
             job.pop("failed_step", None)
@@ -7753,7 +7967,10 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
         )
         take_claim(job["claim"])
         stored = None
+        record = {}
         if not kept:
+            if registry.purpose_shared(state, job["revision"]):
+                record["calculation_input"] = registry.WITHOUT_PURPOSE
             bound = registry.bound_steps(snapshot["contract"])
             stored = step_source(store, state, job) if bound else None
             job.pop("step_authorizations", None)
@@ -7789,7 +8006,6 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
     observations = {}
     worker_started = False
     staged = None
-    record = {}
     try:
         revalidate(job, snapshot["contract"], project=store.project, store=store)
         with store.transaction() as state:
@@ -7815,15 +8031,15 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 )
         worker_started = True
         output = job["result"] if kept else registry.invoke(
-            dict(snapshot, record=record, project=store.key, request_id=ident, stored=stored, keep=keep_steps), request["input"])
+            dict(snapshot, record=record, without_purpose="calculation_input" in record, project=store.key, request_id=ident,
+                 stored=stored, keep=keep_steps), request["input"])
         checks = registry.check_output(snapshot["contract"], output)
         if snapshot["contract"].get("calculation") is not None and not kept:
-            calculation = snapshot["contract"]["calculation"]
-            job["calculation_record"] = dict(
-                inputs=calculation["inputs"], assumptions=calculation["assumptions"],
-                formula=calculation["formula"], result_reference=calculation["result_reference"],
-                invocation_count=int(any(row["state"] != "reused" for row in record.get("steps", [dict(state="run")]))),
-            )
+            missed = (calculation_result or {}).get("not_reused")
+            job["calculation_record"] = calculation_record(
+                snapshot["contract"], job,
+                int(any(row["state"] != "reused" for row in record.get("steps", [dict(state="run")]))),
+                **(dict(not_reused=missed) if missed else {}))
         if "output_path" in request:
             revalidate(job, snapshot["contract"], project=store.project, store=store)
         with store.transaction() as state:

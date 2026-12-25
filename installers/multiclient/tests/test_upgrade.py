@@ -432,6 +432,30 @@ class LegacyTransition(unittest.TestCase):
         self.assertEqual(before, [p.read_bytes() for p in (self.binding, self.config)])
         self.assertEqual((st.st_ino, st.st_ctime_ns), (self.local.stat().st_ino, self.local.stat().st_ctime_ns))
 
+    def test_missing_databases_do_not_block_the_code_transition(self):
+        (self.data/'kb/engineering/engineering.sqlite3').unlink()
+        transition = json.loads(self.preview().stdout)['transition']
+        self.assertEqual(set(transition['canonical_files'].values()), {'missing'})
+        self.assertEqual(set(transition['database_errors']), set(transition['canonical_files']))
+        self.apply('apply', '--retain-legacy-data')
+        self.assertTrue(self.local.is_file())
+        self.assertEqual(json.loads(self.config.read_text())['data_root'], str(self.data))
+        self.apply('rollback')
+        self.assertTrue(self.local.is_file())
+
+    def test_upgrade_distinguishes_the_subset_from_a_full_database(self):
+        subset = self.data/'kb/software-engineering/mini-ontology.sqlite3'
+        subset.parent.mkdir()
+        subset.touch()
+        transition = json.loads(self.preview().stdout)['transition']
+        self.assertEqual(transition['canonical_files']['software-engineering'], 'subset')
+        self.assertEqual(transition['canonical_files']['engineering'], 'present')
+        self.assertNotIn('software-engineering', transition['database_errors'])
+        self.assertIn('controlled-language', transition['database_errors'])
+        subset.with_name('ontology.sqlite3').touch()
+        self.apply('apply', '--retain-legacy-data', error='changed availability')
+        self.assertTrue(self.local.is_file())
+
     def test_disabled_missing_db_and_stale_data_selection(self):
         self.local.unlink()
         stage = self.root/'disable'

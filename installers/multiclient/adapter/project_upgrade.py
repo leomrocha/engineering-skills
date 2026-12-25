@@ -99,16 +99,16 @@ def transition_root(raw, retained):
         raise ValueError('select a direct absolute data checkout outside installed runtime directories')
     paths = json.loads((setup.ROOT.parents[1] / 'kb/mcp-catalog.json').read_text())
     status = {}
-    for alias, name in paths.items():
+    for alias, relative in paths.items():
+        name = setup.installed_name(root, relative)
         setup.ensure_no_symlink_ancestors(root, Path(name))
         target = root / name
         if target.exists() and not target.is_file():
             raise ValueError(f'canonical target is not a regular file: {alias}')
         if target.is_file() and retained.is_file() and target.samefile(retained):
             raise ValueError(f'canonical target shares the retained legacy file: {alias}')
-        status[alias] = 'present' if target.is_file() else 'missing'
-    if 'present' not in status.values():
-        raise ValueError('designated checkout has none of the canonical KB files')
+        status[alias] = 'missing' if not target.is_file() else 'subset' if name != relative else 'present'
+    # Missing knowledge limits lookup. The code transition retains the previous data independently.
     return status
 
 
@@ -428,6 +428,8 @@ def stage_upgrade(args):
     }
     if transition:
         plan['transition'] = {'data_root': args.data_root, 'canonical_files': canonical_status,
+                              'database_errors': {alias: 'missing database and subset, lookup unavailable'
+                                                  for alias, status in canonical_status.items() if status == 'missing'},
                               'retained_path': str(old_runtime / LEGACY_DB),
                               'legacy_data': ('possible owner-only records; retain for separate reconciliation'
                                               if (project / old_runtime / LEGACY_DB).exists()
