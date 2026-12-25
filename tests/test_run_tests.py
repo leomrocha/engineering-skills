@@ -73,6 +73,11 @@ class RunnerTests(unittest.TestCase):
                                                               '        self.assertEqual(VALUE, 1)\n')
         self.assertIn('2 modules, 2 tests, 0 problems', self.run_suite(code=0))
 
+    def test_a_module_imports_from_the_repository_root(self):
+        self.module('root', '    def test_a(self):\n        import scripts.package, harness.policy\n'
+                            '        self.assertNotIn(str(Path(scripts.package.__file__).parent), sys.path)\n')
+        self.run_suite(code=0)
+
     def test_no_test_and_an_absent_path_are_no_success(self):
         self.assertIn('No test ran', self.run_suite(code=1))
         self.assertIn('no test file or folder', self.run_suite(code=2, paths=[self.folder / 'gone']))

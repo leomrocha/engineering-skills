@@ -45,6 +45,7 @@ def run_module(path, report):
     top = path.parent
     while (top / '__init__.py').is_file() and top.name.isidentifier():
         top = top.parent  # A module of a package can import its neighbours with a relative name.
+    sys.path[0] = str(ROOT)  # As in python -m unittest from the repository root, not the folder of this script.
     sys.path.insert(0, str(path.parent))
     suite = unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name, top_level_dir=str(top))
     result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
