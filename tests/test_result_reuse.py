@@ -257,6 +257,42 @@ class Purposes(Project):
             with self.assertRaisesRegex(ValueError, "route changed"):
                 operations.run(self.store, "one")
 
+    def refusal(self, ident, **changes):
+        """The text that `eng_sk execute` and the action service give for a prepared request after a change of the route."""
+        present = operations.route
+
+        def changed(*args, **more):
+            result = copy.deepcopy(present(*args, **more))
+            for name, value in changes.items():
+                result[name] = result[name] | value if type(value) is dict else value
+            return result
+
+        with patch.object(operations, "route", changed), self.assertRaises(ValueError) as caught:
+            operations.run(self.store, ident)
+        return operations.safe_failure(caught.exception)["reason"]
+
+    def test_a_changed_route_names_its_files_and_the_next_call(self):
+        self.ready()
+        operations.prepare(self.store, FLOW[0], self.request("waiting"))
+        end = ". Send the same request with a new request ID"
+        manifest = operations.package.manifest()
+        for role in ("mechanical-engineer", "software-engineer"):
+            for name in operations.route(role, "local-retrieval")["skill_digests"]:
+                self.assertEqual(self.refusal("waiting", skill_digests={name: "0"}),
+                                 f"route changed: skills/{name}/SKILL.md differs from the preparation" + end)
+        profile = next(row["path"] for row in manifest["components"] if row["id"] == FLOW[1])
+        self.assertEqual(self.refusal("waiting", route=dict(profile="other")), f"route changed: {profile} differs from the preparation" + end)
+        self.assertEqual(self.refusal("waiting", route=dict(profile="other"), skill_digests={"knowledge-search": "0"}),
+                         f"route changed: skills/knowledge-search/SKILL.md, {profile} differ from the preparation" + end)
+        self.assertEqual(self.refusal("waiting", version="next"), "route changed: the preparation used package version "
+                         f"{manifest['version']}, and the present version is next" + end)
+        self.assertEqual(self.refusal("waiting", route=dict(mode="other")), "route changed: the route field mode differs from the preparation" + end)
+        self.change_state(lambda state: state["route_texts"].clear())
+        self.assertEqual(self.refusal("waiting", version="next"), "route changed: the journal holds no route text of the preparation, "
+                         "so the changed file is unknown" + end)
+        self.assertEqual(self.run_job("waiting")["status"], "VERIFIED")
+        self.assertEqual(self.run_job("next")["status"], "VERIFIED")
+
     def test_a_state_of_an_earlier_version_keeps_its_rule_until_the_next_stage(self):
         spec = self.contract()
         revision = self.activate(spec)["revision"]

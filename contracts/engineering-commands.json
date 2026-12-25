@@ -900,6 +900,7 @@
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"},
         {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "a skill or a profile file changed after the preparation", "reason": "route changed, with the path of each changed file: send the same request with a new request ID"},
         {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"},
         {"when": "the output file has another state than previous_digest names", "reason": "stale output approval, with the file, its state and the previous_digest of a new request"},
         {"when": "the sandbox denies an effect of the procedure", "reason": "the reply holds the status FAILED, and denied names the resource, the rule and the action"}
@@ -942,7 +943,7 @@
       "authorization": "The local user who owns the project state. The harness must be on. A match gives no permission.",
       "inputs": [
         {"name": "text", "type": "text", "required": false, "argument": true, "help": "request text, or - for standard input. Without it, the reply gives each task"},
-        {"name": "source", "type": "list", "required": false, "option": "--source", "default": [], "choices": ["tasks", "documents", "helpers", "procedures", "preferences", "knowledge", "all"], "help": "source to search; repeat the option for several. The default is tasks. documents holds the Markdown files, helpers the functions of the Python files", "repeat": true},
+        {"name": "source", "type": "list", "required": false, "option": "--source", "default": [], "choices": ["tasks", "documents", "helpers", "procedures", "preferences", "knowledge", "all"], "help": "source to search; repeat the option for several. The default is tasks. documents holds the Markdown files, helpers the functions of the Python, TypeScript and JavaScript files", "repeat": true},
         {"name": "operation", "type": "text", "required": false, "option": "--operation", "help": "operation of the request, for the owner rules"},
         {"name": "task", "type": "text", "required": false, "option": "--task", "help": "request ID of the current task"},
         {"name": "limit", "type": "count", "required": false, "option": "--limit", "help": "number of references of one page, or all. The default is 40 for the documents, 40 for the helpers and 200 for the other sources"},
@@ -1034,6 +1035,7 @@
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"},
         {"when": "the request belongs to another session", "reason": "different session"},
+        {"when": "a skill or a profile file changed after the preparation", "reason": "route changed, with the path of each changed file: send the same request with a new request ID"},
         {"when": "no prepared request has this ID", "reason": "the reply holds the status BLOCKED and the gap prepared job unavailable"},
         {"when": "the state permits no run", "reason": "the request cannot run in its current state STATUS: CAUSE"}
       ],

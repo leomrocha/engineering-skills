@@ -7199,6 +7199,24 @@ def job_route(state, job):
     return job.get("route") or state.get("route_texts", {}).get(job.get("route_digest")) or {}
 
 
+def route_difference(job, old, new):
+    """Name each file and each value that differs between the route of a preparation and the present route."""
+    if digest(old) != job.get("route_digest", digest(job.get("route"))) or not old:
+        return "the journal holds no route text of the preparation, so the changed file is unknown"
+    paths = {row["id"]: row["path"] for row in package.manifest()["components"] if "path" in row}
+    before, after = old.get("skill_digests", {}), new["skill_digests"]
+    rows = [paths.get(name, name) for name in {**before, **after} if before.get(name) != after.get(name)]
+    texts = old.get("route", {}), new["route"]
+    if texts[0].get("profile") != texts[1].get("profile"):
+        rows.append(paths.get(new["route"]["role"], "the profile"))
+    if rows:
+        return f"{', '.join(rows)} {'differ' if len(rows) > 1 else 'differs'} from the preparation"
+    if old.get("version") != new["version"]:
+        return f"the preparation used package version {old.get('version', '(not stated)')}, and the present version is {new['version']}"
+    names = [name for name in {**texts[0], **texts[1]} if texts[0].get(name) != texts[1].get(name)]
+    return f"the route field {', '.join(names)} differs from the preparation" if names else "the changed part of the route is unknown"
+
+
 def check(store, state, job, *, dispatch=True, observations=None):
     check_identity(store, job)
     policy = resolve(store, state)
@@ -7235,11 +7253,12 @@ def check(store, state, job, *, dispatch=True, observations=None):
     )
     require(digest(job["request"]["input"]) == job["input_digest"], "input changed")
     components.require_reader(store, state, job["operation"], reviewed=bool(snapshot["contract"].get("cad_reader")))
-    current = digest(route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state))
-    prepared = job.get("route_digest", digest(job.get("route")))
+    current = route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state)
+    prepared, old = job.get("route_digest", digest(job.get("route"))), job_route(state, job)
     # The route guides the preparation of a request. No procedure reads it, so a verified result does not depend on it.
-    require(prepared == current or job["status"] == "VERIFIED" and digest(job_route(state, job)) == prepared,
-            "route changed")
+    if prepared != digest(current) and not (job["status"] == "VERIFIED" and digest(old) == prepared):
+        raise ValueError(f"route changed: {route_difference(job, old, current)}. "
+                         "Send the same request with a new request ID")
     if job.get("execution_key"):
         require(job["execution_key"] == execution_key(job, snapshot), "prepared comparison or evidence pins changed")
     return snapshot
