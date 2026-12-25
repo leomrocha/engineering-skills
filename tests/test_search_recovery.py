@@ -8,10 +8,11 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'benchmarks'), str(ROOT / 'kb')]
-from empty_search import CASES, WORKSHOP, Server, build  # noqa: E402  benchmarks/empty_search.py
+from empty_search import CASES, DIGEST, WORKSHOP, Server, build  # noqa: E402  benchmarks/empty_search.py
 import search_recovery  # noqa: E402
 
 
@@ -214,6 +215,118 @@ class IndexTests(Fixture):
         self.assertIn(('long', 'written forms'), steps(found))
 
 
+class FilterAndSizeTests(Fixture):
+    """Records behind another form and a filter, the pages of links, and small replies."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        build(cls.folder / 'relay.sqlite3', entities=[
+            ('ex:Relay', [('Schutzrelais', 'de'), ('protective relay', 'en')]), ('ex:Fuse', [('предохранитель', 'ru'), ('fuse link', 'en')]),
+            ('ex:Parser', [('Zerteiler', 'de'), ('parser', 'en')]), ('ex:Lexer', [('Abtaster', 'de')])],
+            facts=[('scan', 'ex:Lexer', 'skos:related', 'ex:Parser')],
+            statements=[('trip', 'Test the protective relay each year.'), ('melt', 'Replace a fuse link after a fault.'), ('tree', 'The parser gives a tree.')])
+        cls.links = 60
+        build(cls.folder / 'links.sqlite3', entities=[('ex:Top', [('Maschinenelement', 'de')]), ('ex:Alone', [('Einzelteil', 'de')])]
+              + [(f'ex:C{n}', [(f'part{n}', 'en')]) for n in range(cls.links)],
+              facts=[*((f'f{n}', f'ex:C{n}', 'skos:broader', 'ex:Top') for n in range(cls.links)), ('one', 'ex:Alone', 'skos:broader', 'ex:C1'),
+                     ('two', 'ex:Alone', 'ex:uses', 'ex:C2')],
+              statements=[('clean', 'Clean part7 daily.')],
+              documents=[(f'd{n:02}', f'Scan {n}', DIGEST, 'ready', 'no_native_text', 'pending') for n in range(50)])
+        cls.server = cls.serve(dict(relay='relay.sqlite3', links='links.sqlite3'))
+
+    def search(self, term, source='relay', **more):
+        return self.server.call('search_kbs', **{'term': term, 'sources': [source], 'page_size': 20, **more})
+
+    def test_a_record_behind_another_form_and_a_filter_is_found(self):
+        for term, record, form, more, names in (
+                ('Schutzrelais', 'trip', 'protective relay', dict(language='de'), 'language'),
+                ('предохранитель', 'melt', 'fuse link', dict(kinds=['fact']), 'kinds'),
+                ('Zerteiler', 'tree', 'parser', dict(kinds=['media']), 'kinds'),
+                ('Zerteiler', 'tree', 'parser', dict(source_id='absent', language='de'), 'language, source_id')):
+            with self.subTest(term=term, **more):
+                reply = self.search(term, **more)
+                row = next(row for row in reply['recovery']['records'] if row['id'] == record)
+                self.assertIn(f'"{form}"', row['basis'])
+                self.assertIn(f'without {names} of the request', row['basis'])
+                self.assertIn('ranking-miss', causes(reply))
+                self.assertNotIn('insufficient-evidence', causes(reply))
+
+    def test_a_record_of_a_linked_concept_behind_a_filter_is_found(self):
+        for more in (dict(language='de'), dict(kinds=['media']), dict(kinds=['passage'], language='fr')):
+            with self.subTest(**more):
+                row = next(row for row in self.search('Abtaster', **more)['recovery']['records'] if row['id'] == 'tree')
+                self.assertEqual((row['step'], row['link']['fact_id']), ('linked concepts', 'scan'))
+                self.assertIn('No stored record extends it', row['limit'])
+                self.assertIn('of the request', row['basis'])
+
+    def test_a_record_that_passes_the_filters_names_no_removed_filter(self):
+        rows = self.search('Schutzrelais', kinds=['statement'])['recovery']['records']
+        self.assertEqual([(row['step'], 'without' in row['basis']) for row in rows if row['id'] == 'trip'], [('written forms', False)])
+        self.assertEqual(len({(row['kind'], row['id']) for row in rows}), len(rows))
+
+    def test_a_list_tool_finds_a_record_of_another_kind_behind_another_form(self):
+        reply = self.server.call('passages', kb='relay', term='Schutzrelais')
+        self.assertIn(('trip', 'other filters'), steps(reply))
+
+    def test_a_filter_without_a_stored_record_still_gives_insufficient_evidence(self):
+        self.assertEqual(causes(self.search('planet carrier', language='de')), {'insufficient-evidence'})
+
+    def test_each_page_of_links_has_the_recovery(self):
+        for more in (dict(), dict(offset=40), dict(page_size=1), dict(page_size=self.links), dict(page_size=0), dict(detail='references')):
+            with self.subTest(**more):
+                reply = self.search('Maschinenelement', 'links', **more)
+                self.assertEqual(reply['page']['total'], self.links)
+                self.assertIn(('clean', 'linked concepts'), steps(reply))
+                self.assertFalse([row for row in reply['recovery']['records'] if row['id'].startswith('f')])
+
+    def test_one_match_that_is_no_link_on_another_page_gives_no_recovery(self):
+        whole = self.search('Einzelteil', 'links')
+        self.assertEqual({row['id'] for row in whole['matches']}, {'one', 'two'})
+        for offset in (0, 1):
+            self.assertNotIn('recovery', self.search('Einzelteil', 'links', page_size=1, offset=offset))
+
+    def test_a_small_compact_reply_keeps_its_states(self):
+        from resource_mcp import result_bytes
+        full = self.search('zzqq', 'links', detail='references')
+        without = result_bytes({name: value for name, value in full.items() if name != 'recovery'})
+        # The reply gives its own size limit in query, in two representations.
+        for size in range(without + 60, without + 6000, 250):
+            with self.subTest(size=size):
+                reply = self.search('zzqq', 'links', detail='references', reply_bytes=size)
+                self.assertLessEqual(result_bytes(reply), size)
+                self.assertEqual((reply['outcome'], [row['kb'] for row in reply['sources']]), ('complete', ['links']))
+                found = reply.get('recovery', {})
+                for row in found.get('causes', ()):
+                    self.assertTrue(row.get('documents') or 'reply_bytes 0' in found['shortened'])
+                    self.assertNotEqual(row.get('next_offset'), 0)
+                self.assertTrue('causes' in found or 'reply_bytes 0' in found.get('shortened', 'reply_bytes 0'))
+
+    def test_the_search_texts_become_fewer_with_their_count(self):
+        reply = self.search('Maschinenelement', 'links', kinds=['statement'], detail='references', reply_bytes=7000)
+        row = next(row for row in reply['recovery']['steps'] if row['step'] == 'linked concepts')
+        self.assertEqual(row['terms_total'], self.links)
+        self.assertLess(len(row['terms']), self.links)
+        whole = self.search('Maschinenelement', 'links', kinds=['statement'], detail='references', reply_bytes=0)
+        self.assertEqual([len(row['terms']) for row in whole['recovery']['steps'] if row['step'] == 'linked concepts'], [self.links])
+        self.assertNotIn('shortened', whole['recovery'])
+
+    def test_a_list_without_a_place_has_no_next_offset(self):
+        recovery = dict(causes=[dict(kb='x', cause='extraction-failed', reason='r', total=2, documents=[{}, {}])], records=[{}, {}, {}], text='t',
+                        steps=[dict(kb='x', step='written forms', terms=['a', 'b'], total=3)], page=dict(total=3, offset=0, limit=10))
+        for count, following, shortened in ((0, (None, None), True), (1, (1, 1), True), (2, (2, None), False), (3, (None, None), False)):
+            with self.subTest(count=count):
+                page = search_recovery.recovery_page(dict(recovery), count)
+                self.assertEqual((page['page']['next_offset'], page['causes'][0].get('next_offset')), following)
+                self.assertEqual((page['page']['has_more'], 'shortened' in page), (count < 3, shortened))
+
+    def test_a_live_reply_after_a_shortened_recovery(self):
+        page = dict(causes=[dict(kb='dbpedia', cause='catalogue-unavailable', reason='r')], records=[], steps=[], text='t', page=dict(total=0, offset=0, limit=10))
+        for form in search_recovery.short_forms(page):
+            after = search_recovery.with_live_states(form, [dict(kb='dbpedia', outcome='complete_no_match')])
+            self.assertEqual([row['cause'] for row in after.get('causes', ())], ['insufficient-evidence'] if 'causes' in form else [])
+
+
 class StopTests(unittest.TestCase):
     """The stop of a request and a fault of one source, on the function of the server."""
 
@@ -247,6 +360,42 @@ class StopTests(unittest.TestCase):
         again = self.search(term='継手', kinds=['statement'], time_limit=0)
         self.assertIn(('align', 'written forms'), steps(again))
         self.assertFalse([step for step in again['recovery']['steps'] if 'reason' in step])
+
+    def test_a_concept_with_many_links_leaves_time_for_the_other_steps(self):
+        count, term = 40, 'Maschinenelement'
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES('ex:Top','class')")
+            for number in range(count):
+                db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES(?,'class')", (f'ex:P{number}',))
+                db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                           "VALUES(?,?,'skos:broader','ex:Top','entity','asserted','P0')", (f'p{number}', f'ex:P{number}'))
+                db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) VALUES(?,?,'g','x','domain_passage','P0')",
+                           (f'mp{number}', f'ex:P{number}'))
+            db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) VALUES('top','ex:Top','g','x','domain_passage','P0')")
+            for meaning, form in (('top', term), *((f'mp{number}', f'part {number}') for number in range(count))):
+                db.execute("INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES(?,?,'en',?)", (form, form, form.casefold()))
+                db.execute("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type) VALUES(?,?,'canonical')", (meaning, form))
+        find = search_recovery._Search.find
+
+        def slow(self, alias, text, mode, filters):
+            if text.startswith('part'):
+                time.sleep(0.2)
+            return find(self, alias, text, mode, filters)
+
+        with patch.object(search_recovery._Search, 'find', slow):
+            reply = self.search(term=term, kinds=['statement'], time_limit=4)
+        rows = {row['step']: row for row in reply['recovery']['steps']}
+        self.assertEqual([name for name, row in rows.items() if 'reason' in row], ['linked concepts'])
+        self.assertEqual(rows['linked concepts']['terms_total'], count)
+        self.assertIn(('P0', 'original passages'), steps(reply))
+        self.assertIn('extraction-failed', causes(reply))
+
+    def test_a_step_leaves_half_of_the_time(self):
+        search = search_recovery._Search({}, {}, {}, None, None, time.monotonic() + 100, lambda: False, ())
+        end = search.deadline
+        with search.part():
+            self.assertAlmostEqual(end - search.deadline, 50, delta=1)
+        self.assertEqual(search.deadline, end)
 
     def test_a_damaged_table_stops_its_step_only(self):
         self.db.execute('DROP TABLE src_entity_occurrence')

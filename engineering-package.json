@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.005",
+  "version": "0.6.006",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "7983d9aaab71025792046a79f6d4e11c6a61f2f1cff8736eee8cb0db50dbcd49"
+    "sha256": "e78a62b60a556a7e38a55fd2cd0155e82c68dac8d8a3bf4030353da1171b4c9e"
   },
   "files": [
     ".env.example",

@@ -410,17 +410,31 @@ def compact_related(result, rows, related, wire_limit, dates):
     return dict(reply, related_rules=part(least))
 
 
-def compact_recovery(result, rows, recovery, wire_limit, dates):
-    """As many records and documents of the recovery as the size of the compact reply leaves place for beside the references."""
+def compact_recovery(result, rows, recovery, wire_limit, dates, related=None):
+    """As much of the recovery as the size of the compact reply leaves place for beside the references, or None without a place.
+
+    The search texts, the records and the documents become fewer first. Then the reasons and the steps go, and the causes last.
+    The page keeps place for one related rule."""
     from resource_mcp import result_bytes
-    from search_recovery import largest, recovery_page
+    from rule_search import related_page
+    from search_recovery import largest, recovery_page, short_forms
     part = lambda count: recovery_page(recovery, count)
-    size = lambda count: result_bytes(compact_page(dict(result, recovery=part(count)), rows, 'matches', wire_limit=None, dates=dates))
-    least, most = 0, largest(recovery) + 1
-    while most - least > 1:
-        middle = (least + most) // 2
-        least, most = (middle, most) if wire_limit is None or size(middle) <= wire_limit else (least, middle)
-    return part(least)
+    first = [dict(result, related_rules=related_page(related['rules'][:1], {
+        name: value for name, value in related['page'].items() if name not in ('has_more', 'next_offset')}, related.get('gaps', [])))] if related else []
+    for base in (*first, result):
+        for place, form in enumerate((part(1), part(0), *short_forms(recovery))):
+            reply = compact_page(dict(base, recovery=form), rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs', dates=dates)
+            if 'recovery' not in reply:
+                continue
+            if place:
+                return form
+            least, most = 1, largest(recovery) + 1
+            while most - least > 1:
+                middle = (least + most) // 2
+                fits = wire_limit is None or result_bytes(dict(reply, recovery=part(middle))) <= wire_limit
+                least, most = (middle, most) if fits else (least, middle)
+            return part(least)
+    return None
 
 
 def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
@@ -434,7 +448,9 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
     related, recovery, dates = result.pop('related_rules', None), result.pop('recovery', None), shown_dates(result, rows)
     if recovery:
-        result['recovery'] = compact_recovery(result, rows, recovery, wire_limit, dates)
+        recovery = compact_recovery(result, rows, recovery, wire_limit, dates, related)
+        if recovery:
+            result['recovery'] = recovery
     if related:
         return compact_related(result, rows, related, wire_limit, dates)
     return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs',
@@ -605,12 +621,23 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                 catalog = {**catalog, alias: {'error': str(exc)}}
     rules, started = 'rule' in kinds_of(args), time.monotonic()
     result = (search_rules if rules else search_bounded)(databases, catalog, args, dispatch, records, providers, observe)
-    if not rules and search_recovery.needed(args.get('term'), result['matches'], result['page']['total']):
+    # Only local facts can be concept links. Provider records have no catalog ID.
+    known = [(row['kb'], row['kind'], row['id'], row.get('revision'))
+             for row in result['matches'] if row['kind'] == 'fact']
+
+    def only_links():
+        """Read the identities of the matches on every page. A reply of a provider has no identity here."""
+        nonlocal known
+        left = args['_seconds'] and max(0, args['_seconds'] - (time.monotonic() - started))
+        known = search_bounded(databases, catalog, {**args, '_identities': True, '_seconds': left}, dispatch, records, None, None)['identities']
+        return len(known) == result['page']['total'] and search_recovery.all_links(databases, known)
+
+    if not rules and search_recovery.needed(args.get('term'), result['matches'], result['page']['total'], only_links):
         # The steps get the time that the request has left. A request without a time limit gets LINK_SECONDS, and
         # time_limit sets another time or no limit.
         left = LINK_SECONDS if args['_seconds'] is None else max(0, args['_seconds'] - (time.monotonic() - started))
         left = math.inf if seconds == 0 else left if seconds else min(left, LINK_SECONDS)
-        result['recovery'] = recover_search(databases, catalog, args, dispatch, records, result['sources'], result['matches'], left)
+        result['recovery'] = recover_search(databases, catalog, args, dispatch, records, result['sources'], known, left)
     if not args['_requested'] and 'sources' not in args:
         result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
@@ -618,12 +645,12 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     return compact_search_result(result, wire_limit) if compact else result
 
 
-def recover_search(databases, catalog, args, dispatch, records, states, matches, seconds, tool=None):
+def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):
     """The key recovery of a reply without a match: kb/search_recovery.py with the present search."""
     cancel_event = args.get('_cancel_event')
     base = dict(page_size=0, _identities=True, _cancel_event=cancel_event)
     return search_recovery.recover(
-        databases, catalog, args, states, matches,
+        databases, catalog, args, states, known,
         lambda more: search_bounded(databases, catalog, {**base, **more}, dispatch, records, None, None),
         lambda key: resolve(key, databases, dispatch, records), seconds=seconds, tool=tool,
         cancelled=lambda: cancel_event is not None and cancel_event.is_set())

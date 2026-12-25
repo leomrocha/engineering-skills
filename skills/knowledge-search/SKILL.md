@@ -57,6 +57,8 @@ For discovery evidence, add `kinds: ["discovery"]` to the compact `search_kbs` r
 
 Call `search_kbs` with a search term and optional array of source names. Give every source name the user selected. With an empty array or no array, the catalog searches each available local source and reports any unavailable source. A call without `page_size` returns 1,000 matches with their links, and `page` gives the total and the way to the rest. `page_size` 0 returns each match. The matches include historical resource revisions. With no source list, the catalog stops the search of one source after 6 s, the search of all sources after 30 s in total and the link search after 10 s more. `time_limit` sets other seconds, and 0 means no limit. A source that reaches the limit has the outcome `incomplete` and a gap with a reason that starts with `time limit of`, or a state with the reason of the bounded fallback. For the full records of that source, call `search_kbs` again with that source name in the array. It reports matches, linked records, link outcomes and per-source outcomes separately.
 
+`related_rules` gives the stored rules, requirements, recommendations and definitions that relate to the found records and stand outside the matches. `reason` names the relation. A relation does not show that the rule applies. `related_limit: 0` gives each one. `replaced_by_editions` names the recorded later editions of the source of a record, and it is no end date.
+
 The tool retains result identities and citations in both its MCP text and structured response. A failed source or unresolved link leaves the combined result incomplete. Request current records explicitly when that scope is needed. Review host delivery separately from the catalog’s result.
 
 For a media query, pass `kinds: ["media"]` or a `media_types` filter such as `["image", "video"]` to `search_kbs`. The result identifies the KB alias and media reference ID. Call `media_record` with that alias and ID to read its source provenance, local path, locator, and timed or page-based text segments. Media search matches indexed metadata and segment text. A media result does not provide the source bytes; use only the authorized file or source URI recorded by the KB.
@@ -81,6 +83,8 @@ Read declared project Markdown indexes independently. Resolve local links relati
 A stage that requires a method uses an applicable record. A claim of full search coverage needs every selected query and index traversal to complete. Recheck pinned evidence before reuse.
 
 ## Continue after a search without a match
+
+For a compact search with no direct evidence, check `recovery.shortened`. If the reply omits recovery details or shows more records without a next offset, repeat the same lookup with a larger `reply_bytes` before drawing a conclusion. Check `basis` for any filter the search dropped. A record in another language, source or category may answer a different question. See [search recovery](../../docs/kb-search-backend.md#result-without-a-match).
 
 1. Read `recovery.causes`. `extraction-failed` and `original-absent` name documents that the search did not read. `unsupported-argument` names the argument to remove, and `catalogue-unavailable` the source to repair.
 2. Open the records of `recovery.records` with their `expand` call. Each one is no match: compare it with the question. For a record with `link`, state that it is about the linked concept.
