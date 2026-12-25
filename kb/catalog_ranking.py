@@ -322,25 +322,6 @@ def fragments(term):
     return list(dict.fromkeys(term.casefold().split()))
 
 
-def candidates(db, kind, term):
-    """Supplement the existing readers. Match all fragments, irrespective of order."""
-    parts = fragments(term)
-    if not parts or kind not in PROJECTIONS:
-        return
-    if kind == 'resource':
-        sql = 'SELECT resource_id,revision,title,goal,scope,source_text,detail FROM resource_fts'
-    else:
-        # Legacy SQL already searches each of these fields for a single literal.
-        if len(parts) == 1 and term.isascii():
-            return
-        table, fields, _ = PROJECTIONS[kind]
-        sql = f'SELECT {fields} FROM {table}'
-    for row in db.execute(sql):
-        text = ' '.join(str(x) for x in (row[0],*row[2:]) if x is not None).casefold()
-        if all(part in text for part in parts):
-            yield row[0], row[1]
-
-
 def rank(matches, term):
     """One direct-hit corpus per query across sources. No per-index score mixing. Exact quantities of the term come first."""
     parts = fragments(term)

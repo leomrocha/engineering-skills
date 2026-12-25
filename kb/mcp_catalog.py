@@ -85,21 +85,21 @@ SEARCH_DESCRIPTIONS = {
 CATALOG_TOOLS = {
     'list_kbs': ('Return each configured KB alias with its availability, layers, supported tools and error. Call it '
                  'first and pass one returned alias as kb or in sources. Use detail references for a bounded inventory.',
-                 'detail aliases limit offset snapshot', ''),
+                 'detail aliases limit offset snapshot reply_bytes', ''),
     'search_kbs': ('Return ranked matches from the selected local aliases, one state per source in sources before '
                    'matches, the linked records and the outcome. Call it for a question with no known record ID. '
-                   'Add page_size for indexed search with pages; omit it for exhaustive compatibility search. page.total '
+                   'A reply holds 1000 matches by default; page_size sets another count, and 0 gives every match. page.total '
                    'counts all matches, and page.next_offset with page.snapshot leads to every one of them. Read index, reason and action of each '
                    'source state. words of a source state gives each word rule that ran with its count of records: all typed words, '
                    'all subject words, word beginnings, any subject word, and the rules of the pages. '
                    'subject_words_omitted names the words to search one by one when records with only some of '
                    'them exist. A language also takes its regions (en finds en-US); language_unknown counts the matches '
-                   'without a recorded language, which the language und selects. kinds ["rule"] with page_size gives every active text rule in the reading order for term; '
+                   'without a recorded language, which the language und selects. kinds ["rule"] gives every active text rule in the reading order for term; '
                    'rules in a source state counts the rules that another search leaves out. A page match (kind discovery) gives source_id, title, page_number, locator, excerpt and '
                    'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
                    'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term. '
                             'Continue with page.next_offset and page.snapshot.',
@@ -144,7 +144,7 @@ CATALOG_TOOLS = {
                'depth limits the levels. Continue with page.next_offset and page.snapshot until has_more is false; '
                'total counts all dependents. Call it after a change of a record. Call '
                'search_kbs to find the record ID first.',
-               'kb kind id rev relations depth limit offset snapshot detail as_of', 'kb kind id'),
+               'kb kind id rev relations depth limit offset snapshot detail reply_bytes as_of', 'kb kind id'),
 }
 # The impact tool takes a list of link names and an integer depth.
 FIELD_TYPES.setdefault('relations', ('array', list))
@@ -176,14 +176,19 @@ ARGUMENTS.update({
                     'Example: "ball bearing".',
     'dbpedia_resource': 'Public DBpedia resource name; requires access live and dbpedia in sources. '
                         'Example: "Ball_bearing".',
-    'page_size': 'Count of matches per page, with no upper limit; selects indexed bounded search. '
-                 'Example: 10.',
+    'page_size': 'Count of matches per page, with no upper limit; 0 gives every match. Default 1000, or 100 with detail '
+                 'references. Example: 10.',
+    'time_limit': 'Seconds for the search of the sources; 0 means no limit. Default 30. A state with the reason '
+                  '"search deadline reached" can have more matches than the reply counts. Example: 120.',
+    'reply_bytes': 'Size limit of a compact reply in bytes; 0 means no limit. A larger page ends earlier and '
+                   'page.next_offset leads on. Example: 500000.',
     'mode': 'Search mode: auto, exact, phrase, prefix, substring, wildcard, typo, hybrid or semantic. Leave it out for a question. Example: "auto".',
-    'kinds': 'Record kinds: statement, passage, fact, resource, private, media or discovery; or rule alone, with page_size. '
+    'kinds': 'Record kinds: statement, passage, fact, resource, private, media or discovery; or rule alone. '
              'Example: ["passage"].',
-    'language': 'BCP 47 language tag. Example: "en".',
+    'language': 'BCP 47 language tag; it also takes the regions of the language, and "und" takes the records without a '
+                'recorded language. Example: "en".',
     'media_types': 'Media types: image, audio, video, document, drawing, transcript or other. Example: ["drawing"].',
-    'annotation_filters': 'Filters on public fact annotations; requires page_size. '
+    'annotation_filters': 'Filters on public fact annotations. '
                           'Example: {"quantity_name": "width", "unit": "mm", "minimum": 25}.',
     'source_id': 'Discovery source ID. Example: "doc:OC-S024".',
     'edition_id': 'Edition ID of the discovery source. Example: "ed-77c03d3f587b97b31348706e".',
@@ -199,7 +204,8 @@ TOOL_ARGUMENTS.update({
     'search_kbs': {
         'term': 'Search text; an empty text with annotation_filters selects by filter only. Example: "reuse".',
         'kind': 'One record kind: statement, passage, fact, resource, private, media, discovery or rule. Example: "passage".',
-        'offset': 'Match offset of the page, from 0 with no upper limit; take it from page.next_offset. Example: 10.',
+        'offset': 'Match offset of the page, from 0 with no upper limit; take it from page.next_offset, with '
+                  'page.snapshot in snapshot. Example: 10.',
         'link_offset': 'Link offset for the linked records of the same page; take it from link_page.next_offset. '
                        'Example: 200.',
         'snapshot': 'Search snapshot token from page.snapshot of the earlier page; a 64-character hexadecimal text. '
@@ -208,7 +214,7 @@ TOOL_ARGUMENTS.update({
     },
     'search_autocomplete': {
         'term': 'Partial term of at least 2 characters. Example: "bea".',
-        'limit': 'Count of suggestions per page, with no upper limit. Example: 10.',
+        'limit': 'Count of suggestions per page; 0 gives every one. Default 100. Example: 10.',
         'offset': 'Suggestion offset of the page; take it from page.next_offset. Example: 10.',
         'snapshot': 'Token from page.snapshot of the earlier page. A changed source refuses it. '
                     'Example: the page.snapshot value of the first page.',
@@ -238,7 +244,7 @@ TOOL_ARGUMENTS.update({
         'kind': 'Record kind: statement, passage, fact, resource or media. Example: "resource".',
         'id': 'Record ID. Example: "R-SEH-CHANGE-IMPACT".',
         'rev': 'Resource revision. Example: 1.',
-        'limit': 'Count of dependents per page, with no upper limit. Example: 80.',
+        'limit': 'Count of dependents per page; 0 gives every one. Default 80, or 100 with detail references. Example: 80.',
         'snapshot': 'Continuation from page.snapshot. Example: "92ce...".',
         'offset': 'Dependent offset of the page; take it from page.next_offset. Example: 80.',
     },
@@ -840,11 +846,9 @@ def catalog_file_stamp(path):
     return stamps
 
 def compact_inventory_selection(args, names, stamp):
-    from catalog_search import COMPACT_ALIAS_LIMIT, _token
+    from catalog_search import INVENTORY_DEFAULT, _token
 
-    limit, offset = args.get('limit', COMPACT_ALIAS_LIMIT), args.get('offset', 0)
-    if type(limit) is not int or not 1 <= limit <= COMPACT_ALIAS_LIMIT:
-        raise ValueError(f'compact inventory limit must be from 1 to {COMPACT_ALIAS_LIMIT}')
+    limit, offset = settings.count_limit(args.get('limit'), INVENTORY_DEFAULT), args.get('offset', 0)
     if type(offset) is not int or not 0 <= offset:
         raise ValueError('compact inventory offset must be a nonnegative integer')
     aliases = args.get('aliases', [])
@@ -857,14 +861,27 @@ def compact_inventory_selection(args, names, stamp):
         raise ValueError('inventory snapshot mismatch, restart at offset 0 without snapshot')
     if offset > len(selected):
         raise ValueError('inventory offset exceeds the authorized selection')
-    return selected[offset:offset + limit], len(selected), dict(
-        offset=offset, limit=limit, snapshot=snapshot, has_more=offset + limit < len(selected),
+    end = len(selected) if limit is None else offset + limit
+    return selected[offset:end], len(selected), dict(
+        offset=offset, limit=limit or 0, snapshot=snapshot, has_more=end < len(selected),
         next_offset=None,
     )
 
 
-def compact_inventory_result(catalog, databases, aliases, total, page):
-    from catalog_search import INVENTORY_WIRE_LIMIT, TOOLS, catalog_revision, compact_page, impact_kinds
+def unavailable_action(reason):
+    """The next step for the cause that a configured source gives."""
+    text = reason.casefold()
+    for causes, action in ((('locked', 'busy'), 'repeat the call after the writer of the file ends'),
+                           (('malformed', 'not a database', 'integrity', 'encrypted'), 'restore the file from its source: its content is damaged'),
+                           (('schema', 'no such table', 'no such column'), 'load the file again with the present builder: its tables differ'),
+                           (('missing file', 'cannot access', 'unable to open', 'data root'), 'restore the configured local file')):
+        if any(cause in text for cause in causes):
+            return action
+    return 'correct the cause that reason names'
+
+
+def compact_inventory_result(catalog, databases, aliases, total, page, wire_limit=None):
+    from catalog_search import TOOLS, catalog_revision, compact_page, impact_kinds
 
     rows = []
     for alias in aliases:
@@ -883,14 +900,15 @@ def compact_inventory_result(catalog, databases, aliases, total, page):
                              revision=revision, impact_kinds=impact_kinds(info)))
         else:
             status = 'absent' if info is None else info.get('_availability', 'unavailable')
+            reason = 'unknown KB alias' if info is None else info.get('error', 'the source is unavailable')
             action = {'absent': 'check the exact alias', 'denied': 'obtain current project authorization',
-                      'unavailable': 'restore the configured local source'}[status]
-            rows.append(dict(kb=alias, availability=status, kinds=[], tools=[], revision=None, action=action))
+                      'unavailable': unavailable_action(reason)}[status]
+            rows.append(dict(kb=alias, availability=status, kinds=[], tools=[], revision=None, reason=reason, action=action))
     base = dict(detail='references', outcome='complete', page=page, coverage=dict(
         requested=total, probed=len(aliases), available=sum(row['availability']=='available' for row in rows),
         opened=sum(bool(catalog.get(alias, {}).get('_opened', alias in databases)) for alias in aliases),
     ))
-    return compact_page(base, rows, 'aliases', wire_limit=INVENTORY_WIRE_LIMIT, diagnostic_tool='list_kbs')
+    return compact_page(base, rows, 'aliases', wire_limit=wire_limit, diagnostic_tool='list_kbs')
 
 
 def launch_paths(config, data_root):
@@ -952,7 +970,8 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             stamp = [(alias, str(catalog[alias].get('_identity')), catalog[alias].get('error'),
                       catalog[alias].get('tools')) for alias in sorted(catalog)]
             aliases, total, page = compact_inventory_selection(args, catalog, stamp)
-            return compact_inventory_result(catalog, databases, aliases, total, page)
+            from catalog_search import INVENTORY_WIRE_LIMIT, reply_bytes
+            return compact_inventory_result(catalog, databases, aliases, total, page, reply_bytes(args, INVENTORY_WIRE_LIMIT))
         if name == 'list_kbs' and set(args) - {'detail'}:
             raise ValueError('inventory paging requires detail=references')
         if name == 'list_kbs' and args.get('detail', 'full') != 'full':
@@ -981,11 +1000,11 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             return search_kbs(databases, catalog, args, dispatch, read_records, providers, observe)
         if name == 'search_autocomplete':
             from search_index import autocomplete
-            if args.get('limit',10)<1 or args.get('offset',0)<0:
-                raise ValueError('limit must be positive and offset must be nonnegative')
+            limit,offset=settings.count_limit(args.get('limit'),100),args.get('offset',0)
+            if offset<0:
+                raise ValueError('offset must be nonnegative')
             names=args.get('sources') or [a for a in catalog if a in databases]
             terms={};states=[]
-            limit,offset=args.get('limit',10),args.get('offset',0)
             deadline=time.monotonic()+2
             from catalog_search import SNAPSHOT_MISMATCH, _token, catalog_revision
             versions=lambda: [(kb,*(catalog_revision(databases[kb],catalog.get(kb,{}),cache=True) if kb in databases
@@ -1005,7 +1024,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 except (OSError,ValueError,sqlite3.Error) as exc:
                     states.append(dict(kb=kb,outcome='incomplete',reason=str(exc)))
             ordered=sorted(terms.items(),key=lambda row:(-row[1],row[0]))
-            following=offset+limit
+            following=len(ordered) if limit is None else offset+limit
             # A limit of time gives another list in another call, so its pages have no snapshot.
             stable=all('reason' not in row or row['outcome']=='unavailable' for row in states)
             snapshot=(_token(['autocomplete',args['term'],names,before,states])
@@ -1013,7 +1032,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             if 'snapshot' in args and (not snapshot or args['snapshot']!=snapshot):
                 raise ValueError(SNAPSHOT_MISMATCH)
             return dict(suggestions=[dict(term=term,documents=count) for term,count in ordered[offset:following]],
-                        sources=states,page=dict(offset=offset,limit=limit,total=len(ordered),snapshot=snapshot,
+                        sources=states,page=dict(offset=offset,limit=limit or 0,total=len(ordered),snapshot=snapshot,
                                                  has_more=following<len(ordered),
                                                  next_offset=following if following<len(ordered) else None))
         alias = args['kb']
@@ -1198,7 +1217,9 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                     inventory_snapshots[page['snapshot']] = dict(metadata=metadata_pin, observed={**seen, **opening})
                     if len(inventory_snapshots) > 16:
                         del inventory_snapshots[next(iter(inventory_snapshots))]
-                    return compact_inventory_result(scoped_catalog, scoped_readers, selected, total, page)
+                    from catalog_search import INVENTORY_WIRE_LIMIT, reply_bytes
+                    return compact_inventory_result(scoped_catalog, scoped_readers, selected, total, page,
+                                                    reply_bytes(args, INVENTORY_WIRE_LIMIT))
                 if name == 'search_kbs':
                     for alias in selected:
                         if alias not in scoped_catalog:
@@ -1315,6 +1336,7 @@ def complete_external(result, live, phrase, resource, observe=None, term=None):
         reason = (str(exc) if type(exc) is ValueError
                   else 'shared outbound call policy is unavailable or invalid')
     quota = SharedQuota(policy, directory) if policy is not None else None
+    local = result['sources']
     for alias in live:
         if observe:
             observe('Provider lookup', kb=alias)
@@ -1327,6 +1349,7 @@ def complete_external(result, live, phrase, resource, observe=None, term=None):
         if observe:
             observe('Provider outcome', **state)
         result['sources'] = [state if item['kb'] == alias else item for item in result['sources']]
+        result['page']['total'] += len(rows) - next((item.get('match_count', 0) for item in local if item['kb'] == alias), 0)
         result['matches'] = [row for row in result['matches'] if row['kb'] != alias]
         result['matches'].extend(dict(kb=alias, kind='provider_record', record=row,
                                       source_url=state.get('used_endpoint'), retrieved_at=state.get('retrieved_at')) for row in rows)

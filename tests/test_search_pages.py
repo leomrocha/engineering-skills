@@ -158,7 +158,7 @@ class Pages(Case):
             with self.subTest(offset=offset):
                 page = self.call('bearing', offset=offset)
                 self.assertEqual((len(page['matches']), page['page']['total'], page['page']['has_more']), (count, 3, False))
-        for name, value in (('offset', -1), ('offset', True), ('page_size', 0), ('page_size', '101'), ('link_offset', -1)):
+        for name, value in (('offset', -1), ('offset', True), ('page_size', -1), ('page_size', '101'), ('link_offset', -1)):
             with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, name):
                 self.call('bearing', **{name: value})
 
@@ -469,8 +469,10 @@ class Suggestions(Case):
         self.assertEqual((len(seen), page['page']['total']), (40, 40))
         counts = {row['term']: row['documents'] for row in seen}
         self.assertEqual((counts['number3'], counts['number35']), (2, 1))
-        for args in (dict(limit=0), dict(limit=-3), dict(offset=-1)):
-            with self.subTest(**args), self.assertRaisesRegex(ValueError, 'limit'):
+        whole = self.dispatch(self.databases, 'search_autocomplete', dict(term='number', limit=0))
+        self.assertEqual((len(whole['suggestions']), whole['page']['has_more']), (40, False))
+        for args, name in ((dict(limit=-3), 'limit'), (dict(offset=-1), 'offset')):
+            with self.subTest(**args), self.assertRaisesRegex(ValueError, name):
                 self.dispatch(self.databases, 'search_autocomplete', dict(term='number', **args))
 
 
@@ -526,25 +528,12 @@ class Coverage(Case):
         self.assertEqual([(len(page['records']), page['total'], page['next_offset']) for page in pages],
                          [(3, 3, None), (2, 3, 2), (1, 3, None)])
 
-    def test_more_than_eight_sources_give_the_next_calls(self):
+    def test_each_source_of_a_long_list_gets_a_state(self):
         names = [f'base{n}' for n in range(19)]
         self.add('base0', facts=1, pages=1)
-        reply, seen = self.call('bearing', sources=names, detail='references', page_size=5), []
-        self.assertEqual((reply['diagnostic'], reply['outcome'], reply['requested_count']),
-                         ('more-than-eight-sources', 'incomplete', 19))
-        while 'remaining_sources' in reply:
-            following = reply['next_lookup']
-            self.assertEqual((following['tool'], following['arguments']['term'], following['arguments']['page_size']),
-                             ('search_kbs', 'bearing', 5))
-            seen += following['arguments']['sources']
-            found = self.dispatch(self.databases, 'search_kbs', following['arguments'])
-            self.assertEqual([row['kb'] for row in found['sources']], following['arguments']['sources'])
-            rest = reply['remaining_sources']
-            reply = self.call('bearing', sources=rest, detail='references', page_size=5)
-        self.assertEqual(seen + rest, names)
-        many = [f'base{n}' for n in range(90)]
-        reply = self.call('bearing', sources=many, detail='references', page_size=5)
-        self.assertEqual(reply['next_lookup']['arguments']['sources'] + reply['remaining_sources'], many)
+        reply = self.call('bearing', sources=names, detail='references', page_size=5)
+        self.assertEqual([row['kb'] for row in reply['sources']], names)
+        self.assertTrue(reply['matches'])
         for sources in (['base0', 'base0'], [], ['bad name'], [*names, 'base0']):
             with self.subTest(sources=sources):
                 reply = self.call('bearing', sources=sources, detail='references', page_size=5)
@@ -599,12 +588,13 @@ class Coverage(Case):
         self.write('two', "UPDATE kb_inference_rule SET status='withdrawn' WHERE rule_id='two-01'")
         with self.assertRaisesRegex(ValueError, 'snapshot'):
             self.call('The motor gets hot.', kind='rule', page_size=2, offset=2, snapshot=snapshot)
-        for args in (dict(kinds=['rule', 'fact']), dict(kinds=['rule'], language='en'), dict(kinds=['rule'], page_size=0),
+        for args in (dict(kinds=['rule', 'fact']), dict(kinds=['rule'], language='en'), dict(kinds=['rule'], page_size=-1),
                      dict(kinds=['rule'], offset=-1)):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 self.call('motor', **args)
-        with self.assertRaisesRegex(ValueError, 'page_size'):
-            self.dispatch(self.databases, 'search_kbs', dict(term='motor', kinds=['rule'], sources=['one']))
+        for form in ({}, dict(page_size=0)):
+            whole = self.dispatch(self.databases, 'search_kbs', dict(term='motor', kinds=['rule'], sources=['one'], **form))
+            self.assertEqual((len(whole['matches']), whole['page']['total']), (25, 25))
 
     def test_a_changed_source_refuses_the_next_suggestions(self):
         self.add('one', facts=40, pages=2)

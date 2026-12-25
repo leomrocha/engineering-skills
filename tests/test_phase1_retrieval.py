@@ -28,7 +28,7 @@ from resources import query
 from search_index import build_index
 
 INVENTORY_LIMIT = 8192
-SEARCH_LIMIT = 16384
+SEARCH_LIMIT = 16384     # reply_bytes of the tests that fill one reply
 STATEMENT = "INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) VALUES(?,?,'definition',?,?,'','active','fixture')"
 
 
@@ -218,24 +218,26 @@ class Phase1Retrieval(unittest.TestCase):
             ("list_kbs", {"detail": "references", "aliases": ["fixture"]}),
             ("search_kbs", dict(scope, page_size=10)),
             ("search_kbs", dict(scope, detail="references")),
-            ("search_kbs", dict(scope, detail="references", page_size=20)),
-            ("search_kbs", dict(scope, detail="references", page_size=0)),
-            ("search_kbs", dict(scope, detail="references", page_size=1000)),
+            ("search_kbs", dict(scope, detail="references", page_size=20, reply_bytes=SEARCH_LIMIT)),
+            ("search_kbs", dict(scope, detail="references", page_size=-1)),
+            ("search_kbs", dict(scope, detail="references", page_size=1000, reply_bytes=SEARCH_LIMIT)),
             ("list_kbs", {"detail": "invalid"}),
             ("list_kbs", {"detail": "references", "aliases": "fixture"}),
-            ("list_kbs", {"detail": "references", "limit": 9}),
+            ("list_kbs", {"detail": "references", "limit": -1}),
+            ("search_kbs", scope),
         ]
         before = self.state()
-        legacy, inventory, full, default, maximum, below, large, wrong, wrong_type, too_many = self.public(
+        legacy, inventory, full, default, maximum, below, large, wrong, wrong_type, negative, whole = self.public(
             requests, errors=(6, 8, 9, 10))
         self.assertIsInstance(legacy[0], list)
         self.assertLessEqual(inventory[1], INVENTORY_LIMIT)
-        self.assertLess(default[1], full[1])
+        self.assertLess(default[1], whole[1])
         self.assertLessEqual(maximum[1], SEARCH_LIMIT)
-        self.assertEqual(default[0]["page"]["page_size"], 10)
+        self.assertEqual(default[0]["page"]["page_size"], 100)
         self.assertEqual(maximum[0]["page"]["page_size"], 20)
         self.assertEqual(identities(default[0]["matches"]),
-                         identities(full[0]["matches"])[:len(default[0]["matches"])])
+                         identities(whole[0]["matches"]))
+        self.assertEqual(identities(full[0]["matches"]), identities(whole[0]["matches"])[:10])
         self.assertTrue(all("record" in row for row in full[0]["matches"]))
         self.assertTrue(all("record" not in row and "expand" in row for row in default[0]["matches"]))
         self.assertIn("positive", below[0])
@@ -243,7 +245,7 @@ class Phase1Retrieval(unittest.TestCase):
         self.assertEqual((large[0]["page"]["total"], large[0]["page"]["next_offset"]), (25, len(large[0]["matches"])))
         self.assertIn("detail", wrong[0])
         self.assertIn("aliases", wrong_type[0])
-        self.assertIn("8", too_many[0])
+        self.assertIn("0 for no limit", negative[0])
         self.assertEqual(self.state(), before)
         hook = subprocess.run(
             [sys.executable, "-B", ROOT / "scripts/eng_sk.py", "hook"], cwd=self.project,
@@ -251,8 +253,8 @@ class Phase1Retrieval(unittest.TestCase):
             capture_output=True, timeout=15, check=True,
         ).stdout
         self.assertLessEqual(len(hook), 4096)
-        self.assertLessEqual(inventory[1] + default[1], 24576)
-        self.assertLessEqual(inventory[1] + default[1] + len(hook), 28672)
+        self.assertLessEqual(inventory[1] + maximum[1], 24576)
+        self.assertLessEqual(inventory[1] + maximum[1] + len(hook), 28672)
 
     def test_lazy_inventory_and_exact_alias_independent_of_growth(self):
         records = {f"alias-{n:03}": self.database(f"alias-{n:03}") for n in range(127)}
@@ -263,7 +265,7 @@ class Phase1Retrieval(unittest.TestCase):
                 self.catalog({alias: records[alias] for alias in reversed(chosen)})
                 with patch.object(mcp_catalog, "dbopen", wraps=mcp_catalog.dbopen) as opened, self.coordinator() as call:
                     self.assertEqual(opened.call_count, 0)
-                    page_options = {"detail": "references", "aliases": list(reversed(chosen))}
+                    page_options = {"detail": "references", "aliases": list(reversed(chosen)), "limit": 8}
                     page = call("list_kbs", **page_options)
                     self.assertEqual(opened.call_count, min(8, size))
                     self.assertEqual([r["kb"] for r in page["aliases"]], sorted(chosen)[:8])
@@ -278,6 +280,9 @@ class Phase1Retrieval(unittest.TestCase):
                         self.assertEqual(opened.call_count, min(8, size - offset))
                         seen.extend(r["kb"] for r in page["aliases"])
                     self.assertEqual(seen, sorted(chosen))
+                    whole = call("list_kbs", detail="references", limit=0, reply_bytes=0)
+                    self.assertLessEqual(set(chosen), {r["kb"] for r in whole["aliases"]})
+                    self.assertFalse(whole["page"]["has_more"])
                     opened.reset_mock()
                     with patch.object(mcp_catalog, "catalog_file_stamp", wraps=mcp_catalog.catalog_file_stamp) as stamped:
                         exact = call("list_kbs", detail="references", aliases=["target-final"])
@@ -384,17 +389,14 @@ class Phase1Retrieval(unittest.TestCase):
         aliases = [f"alias-{n}" for n in range(9)]
         self.catalog({alias: self.database(alias) for alias in aliases})
         with patch.object(mcp_catalog, "dbopen", wraps=mcp_catalog.dbopen) as opened, self.coordinator() as call:
-            for selection in (None, [], aliases, [aliases[0], aliases[0]]):
+            for selection in (None, [], [aliases[0], aliases[0]]):
                 with self.subTest(selection=selection):
                     args = {"sources": selection} if selection is not None else {}
                     result = call("search_kbs", detail="references", term="needle", **args)
-                    many = selection is aliases
-                    self.assertEqual(result["diagnostic"], "more-than-eight-sources" if many else
-                                     "explicit-local-alias-selection-required")
-                    self.assertEqual(result["next_lookup"]["tool"], "search_kbs" if many else "list_kbs")
-                    self.assertEqual(result.get("remaining_sources"), aliases[8:] if many else None)
+                    self.assertEqual(result["diagnostic"], "explicit-local-alias-selection-required")
+                    self.assertEqual(result["next_lookup"]["tool"], "list_kbs")
                     self.assertEqual(opened.call_count, 0)
-            for selection in (aliases[:1], aliases[:8]):
+            for selection in (aliases[:1], aliases):
                 with self.subTest(selection=selection):
                     opened.reset_mock()
                     result = call("search_kbs", detail="references", term="needle", sources=selection)
@@ -430,10 +432,10 @@ class Phase1Retrieval(unittest.TestCase):
         before = self.state()
         with self.coordinator() as call:
             full, _ = self.search_pages(call, args)
-            compact, _ = self.search_pages(call, dict(args, detail="references"))
+            compact, _ = self.search_pages(call, dict(args, detail="references", reply_bytes=SEARCH_LIMIT))
             self.assertEqual(len(full), len(locators))
             self.assertEqual(identities(full), identities(compact))
-            first = call("search_kbs", **dict(args, detail="references"))
+            first = call("search_kbs", **dict(args, detail="references", reply_bytes=SEARCH_LIMIT))
             self.assertLess(len(first["matches"]), 20)
             self.assertEqual(first["page"]["page_size"], 20)
             following = call("search_kbs", **dict(args, detail="references", offset=len(first["matches"]),
@@ -454,7 +456,11 @@ class Phase1Retrieval(unittest.TestCase):
             partial = call("search_kbs", **(dict(args, detail="references") | {"sources": ["fixture", "lost"]}))
             self.assertEqual(partial["outcome"], "incomplete")
             self.assertIsNone(partial["page"]["snapshot"])
-            self.assertIsNone(partial["page"]["next_offset"])
+            self.assertEqual(partial["page"]["next_offset"], len(partial["matches"]))
+            rest = call("search_kbs", **(dict(args, detail="references") | {
+                "sources": ["fixture", "lost"], "offset": partial["page"]["next_offset"]}))
+            self.assertEqual(rest["page"]["order"], "not checked")
+            self.assertEqual(identities(partial["matches"] + rest["matches"]), identities(full)[:40])
             self.assertTrue(partial["matches"])
             self.assertEqual(self.state(), before)
             expansion = compact[-1]["expand"]
@@ -471,7 +477,7 @@ class Phase1Retrieval(unittest.TestCase):
             self.assertEqual(identities(replay), identities(compact))
             recovered = replay[-1]["expand"]
             self.assertIn("updated", call(recovered["tool"], **recovered["arguments"])["result"]["statement_text"])
-        ((_, result_bytes),) = self.public([("search_kbs", dict(args, detail="references"))])
+        ((_, result_bytes),) = self.public([("search_kbs", dict(args, detail="references", reply_bytes=SEARCH_LIMIT))])
         self.assertLessEqual(result_bytes, SEARCH_LIMIT)
 
     def test_projection_expands_the_exact_passage_fact_media_and_discovery_page(self):
@@ -536,7 +542,8 @@ class Phase1Retrieval(unittest.TestCase):
         huge = self.database("huge", locator='棚"\\' * 7000)
         boundary = self.database("many", count=432)
         self.catalog({"huge": huge, "many": boundary})
-        request = dict(detail="references", sources=["huge"], term="item-000", mode="exact", kinds=["statement"])
+        request = dict(detail="references", sources=["huge"], term="item-000", mode="exact", kinds=["statement"],
+                       reply_bytes=SEARCH_LIMIT)
         ((result, size),) = self.public([("search_kbs", request)])
         self.assertLessEqual(size, SEARCH_LIMIT)
         self.assertEqual(result["diagnostic"], "reference-envelope-limit")
@@ -569,7 +576,8 @@ class Phase1Retrieval(unittest.TestCase):
             db.commit()
         self.catalog({"fixture": fixture})
         options = dict(kb="fixture", kind="statement", id="item-000", relations=["depends_on"], as_of="2026-01-01")
-        full, compact = self.public([("impact", options), ("impact", dict(options, detail="references"))])
+        full, compact = self.public([("impact", options), ("impact", dict(options, detail="references", limit=10,
+                                                                                reply_bytes=SEARCH_LIMIT))])
         self.assertLessEqual(compact[1], SEARCH_LIMIT)
         self.assertLess(compact[1], full[1])
         self.assertEqual(compact[0]["kb"], "fixture")
@@ -586,9 +594,10 @@ class Phase1Retrieval(unittest.TestCase):
                 self.assertEqual(offset, len(all_rows))
                 snapshot = page["page"]["snapshot"]
                 with self.assertRaisesRegex(ValueError, "snapshot|restart"):
-                    call("impact", **dict(options, detail="references", as_of="2026-01-02",
+                    call("impact", **dict(options, detail="references", limit=10, as_of="2026-01-02",
                                           offset=offset, snapshot=snapshot))
-                page = call("impact", **dict(options, detail="references", offset=offset, snapshot=snapshot))["result"]
+                page = call("impact", **dict(options, detail="references", limit=10, reply_bytes=SEARCH_LIMIT,
+                                                offset=offset, snapshot=snapshot))["result"]
         self.assertEqual(identities(full[0]["result"]["dependents"]), identities(all_rows))
         self.assertEqual(wire([row["path"] for row in full[0]["result"]["dependents"]]),
                          wire([row["path"] for row in all_rows]))
@@ -680,7 +689,7 @@ class Phase1Retrieval(unittest.TestCase):
             db.commit()
         self.catalog({"fixture": path})
         arguments = dict(kb="fixture", kind="statement", id="item-000", relations=["depends_on"],
-                         detail="references")
+                         detail="references", reply_bytes=SEARCH_LIMIT)
         with self.coordinator() as call:
             normal = call("impact", **arguments)
         self.assertEqual(len(normal["result"]["dependents"]), 1)

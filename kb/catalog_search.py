@@ -7,6 +7,7 @@ from decimal import Decimal
 from heapq import heappop, heappush
 import json
 import hashlib
+import math
 from pathlib import Path
 import sqlite3
 import sys
@@ -16,20 +17,20 @@ import re
 import secrets
 import unicodedata
 
-from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, candidates as partial_candidates, explain, joined_points,
-                             rank, unit_spellings)
+from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, explain, joined_points, rank, unit_spellings)
 from external_sources import PROVIDERS, query_edition
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
+from settings import count_limit
 
 ERRORS = (OSError, ValueError, KeyError, sqlite3.Error)
 TOOLS = {'statements':'statement','passages':'passage','facts':'fact','discover':'resource','private_records':'private'}
 ID = {'statement':'statement_id','passage':'passage_id','fact':'fact_id','resource':'id','private':'record_id',
       'media':'media_reference_id'}
-# A search_kbs call with no source list gives the source search SEARCH_SECONDS in total. Each local source gets an
-# equal part of the time that remains, and at most SOURCE_SECONDS when the call selects several sources, so that one
-# source without a search index leaves time for the records and links of the others. The link search then gets
-# LINK_SECONDS. A call with a source list and no page size has no limit.
+# A search_kbs call has SEARCH_SECONDS for the source search, or the seconds of its argument time_limit. When the call
+# selects several sources, each one gets SOURCE_SECONDS, so that one source without a search index leaves time for the
+# others. The records and the links of the page then get LINK_SECONDS. A call with a source list and without page_size,
+# and a call with time_limit 0, have no limit.
 SEARCH_SECONDS = 30
 SOURCE_SECONDS = 6
 LINK_SECONDS = 10
@@ -176,20 +177,29 @@ def _page_receipt(result, databases, catalog, args, before):
     term = query.get('term')
     # The order of these requests depends on the source text, so a page of an earlier order does not continue.
     order = [EXACT_ORDER] if isinstance(term, str) and exact_first(term) else []
-    snapshot = _token([query, versions, *order]) if stable and versions else None
+    asked_for = {key: value for key, value in query.items() if key not in ('reply_bytes', 'time_limit')}
+    snapshot = _token([asked_for, versions, *order]) if stable and versions else None
     if 'snapshot' in args and (not snapshot or args['snapshot'] != snapshot):
         raise ValueError(SNAPSHOT_MISMATCH)
     result['page']['snapshot'] = snapshot
+    if args.get('offset'):
+        result['page'].update(order='checked') if 'snapshot' in args else result['page'].update(
+            order='not checked', order_reason='The request has an offset and no snapshot. A change of a source after the '
+                                              'earlier page can repeat or leave out a match.')
     result['query'] = {**query, 'offset': result['page']['offset']}
     if args.get('link_offset'):
         result['query']['link_offset'] = args['link_offset']
     return result
 
 
-REFERENCE_DEFAULT = 10
-SEARCH_WIRE_LIMIT = 16_384
-INVENTORY_WIRE_LIMIT = 8_192
-COMPACT_ALIAS_LIMIT = 8
+# Default counts and sizes of a reply. A caller can ask for any other value, and 0 gives everything.
+SEARCH_DEFAULT = 1_000          # matches of a full reply
+REFERENCE_DEFAULT = 100         # matches of a compact reply
+INVENTORY_DEFAULT = 80          # aliases of a compact inventory
+SEARCH_WIRE_LIMIT = 163_840     # bytes of a compact reply
+INVENTORY_WIRE_LIMIT = 81_920
+# A serialized reference has more bytes than this in the two representations of a reply.
+SMALLEST_REFERENCE = 300
 EXACT_REFERENCE_TOOLS = {
     'resource': 'get', 'statement': 'statement_source', 'passage': 'passage_source',
     'media': 'media_record', 'discovery': 'discovery_record', 'private': 'private_record_exact',
@@ -204,14 +214,14 @@ REFERENCE_FIELDS = (
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
-    'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors',
+    'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
 
 def compact_search_sources(args):
     aliases = args.get('sources')
-    if (type(aliases) is not list or not 1 <= len(aliases) <= COMPACT_ALIAS_LIMIT
+    if (type(aliases) is not list or not aliases
             or any(not isinstance(alias, str) or not ALIAS.fullmatch(alias) for alias in aliases)
             or len(aliases) != len(set(aliases))):
         return None
@@ -226,12 +236,6 @@ def compact_search_scope_gap(args):
                  ) if isinstance(aliases, list) else []
     following = dict(diagnostic='explicit-local-alias-selection-required',
                      next_lookup=dict(tool='list_kbs', arguments=dict(detail='references', aliases=exact)))
-    first = dict({key: value for key, value in args.items() if key not in {'offset', 'snapshot'} and not key.startswith('_')},
-                 sources=exact[:COMPACT_ALIAS_LIMIT])
-    if len(exact) > COMPACT_ALIAS_LIMIT and len(exact) == len(aliases) and compact_search_sources(first):
-        # One call names at most eight sources. The caller repeats the search for the remaining sources.
-        following = dict(diagnostic='more-than-eight-sources', next_lookup=dict(tool='search_kbs', arguments=first),
-                         remaining_sources=exact[COMPACT_ALIAS_LIMIT:])
     return dict(detail='references', outcome='incomplete', sources=[], matches=[], selected=[],
                 requested_count=len(aliases) if isinstance(aliases, list) else 0, **following,
                 page=dict(offset=args.get('offset', 0), page_size=args.get('page_size', REFERENCE_DEFAULT),
@@ -287,14 +291,12 @@ def reference_row(hit, versions=None):
 
 def reference_state(state):
     row = {name: state[name] for name in SOURCE_STATE_FIELDS if name in state}
-    if state.get('reason') and not state.get('outcome', '').startswith('complete'):
-        row['reason'] = state.get('availability', 'source-read-incomplete')
     if state.get('semantic'):
         row['semantic'] = state['semantic']['index']
     return row
 
 
-def compact_page(base, rows, key, *, wire_limit, allow_continue=True, diagnostic_tool=None, wrap=None):
+def compact_page(base, rows, key, *, wire_limit, diagnostic_tool=None, wrap=None):
     """Emit the longest entire prefix permitted by the final serialized tool result."""
     from resource_mcp import result_bytes
 
@@ -303,20 +305,23 @@ def compact_page(base, rows, key, *, wire_limit, allow_continue=True, diagnostic
 
     prior = base['page']
     offset = prior['offset']
-    for count in range(len(rows), -1, -1):
+    def reply(count):
         more = count < len(rows) or prior.get('has_more', False)
-        after = offset + count
-        response = dict(base, **{key: rows[:count]})
-        response['page'] = dict(prior, has_more=more, next_offset=(
-            after if count and more and allow_continue else None
-        ))
-        if more and not allow_continue:
-            response['next_lookup'] = dict(action='restart at offset 0 after repairing source coverage',
-                                           tool=diagnostic_tool)
-        if count == 0 and rows:
-            break
-        if measured(response) <= wire_limit:
-            return response
+        return dict(base, **{key: rows[:count]},
+                    page=dict(prior, has_more=more, next_offset=offset + count if count and more else None))
+
+    def fits(count):
+        return wire_limit is None or measured(reply(count)) <= wire_limit
+
+    if fits(len(rows)):
+        return reply(len(rows))
+    # The size grows with the count, so halving finds the longest prefix.
+    least, most = 0, len(rows)
+    while most - least > 1:
+        middle = (least + most) // 2
+        least, most = (middle, most) if fits(middle) else (least, middle)
+    if least:
+        return reply(least)
     item = rows[0] if rows else {}
     if measured(dict(base, **{key: []})) > wire_limit and base.get('root'):
         item = base['root']
@@ -325,7 +330,7 @@ def compact_page(base, rows, key, *, wire_limit, allow_continue=True, diagnostic
     diagnostic = dict(detail='references', outcome='incomplete', diagnostic='reference-envelope-limit',
                       blocked_reference=locator, next_lookup=lookup, **{key: []},
                       page=dict(prior, has_more=False, next_offset=None, snapshot=None))
-    if rows and allow_continue and prior.get('snapshot') and (len(rows) > 1 or prior.get('has_more')):
+    if rows and prior.get('snapshot') and (len(rows) > 1 or prior.get('has_more')):
         # The blocked reference has its own lookup. The page continues with the reference after it.
         diagnostic['page'] = dict(prior, has_more=True, next_offset=offset + 1)
     if measured(diagnostic) <= wire_limit:
@@ -335,18 +340,24 @@ def compact_page(base, rows, key, *, wire_limit, allow_continue=True, diagnostic
     return diagnostic
 
 
-def compact_search_result(result):
+def reply_bytes(args, default):
+    """The size limit of a compact reply that a request asks for, or None for no limit."""
+    try:
+        return count_limit(args.get('reply_bytes'), default)
+    except ValueError:
+        raise ValueError('reply_bytes must be 0 for no limit or a positive integer') from None
+
+
+def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
     states = result['sources']
     versions = {row['kb']: row.get('revision') for row in states}
     rows = [reference_row(hit, versions) for hit in result['matches']]
-    clean = result['page'].get('snapshot') is not None
     result.update(detail='references', sources=[reference_state(row) for row in states],
                   linked=[], links=[], link_expansion='deferred')
     result.pop('link_page', None)
     if result.get('gaps'):
-        result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id') if k in row} for row in result['gaps']]
-    return compact_page(result, rows, 'matches', wire_limit=SEARCH_WIRE_LIMIT,
-                        allow_continue=clean, diagnostic_tool='search_kbs')
+        result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
+    return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs')
 
 
 def kinds_of(args):
@@ -400,13 +411,12 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
                       'source_kind', 'discovery_status', 'text_status', 'link_offset'} & {key for key in args if args[key]})
     if filters:
         raise ValueError('kind rule does not support ' + ', '.join(filters))
-    size, offset, term = args['page_size'], args.get('offset', 0), args.get('term', '')
-    if type(size) is not int or size < 1:
-        raise ValueError('page_size must be a positive integer')
+    offset, term = args.get('offset', 0), args.get('term', '')
     if type(offset) is not int or offset < 0:
         raise ValueError('offset must be a nonnegative integer')
     if not isinstance(term, str):
         raise ValueError('term must be a string')
+    size = args['page_size'] or 2**63
     day, states, ranked = time.strftime('%Y-%m-%d', time.gmtime()), [], []
     selected = args.get('sources') or list(catalog)
     for alias in selected:
@@ -445,94 +455,88 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     more = offset + len(matches) < len(ranked)
     for state in states:
         state['has_more'] = more and any(alias == state['kb'] for _, alias, _ in ranked[offset + size:])
-    return dict(requested=list(args.get('sources', [])), selected=selected, sources=states, matches=matches, linked=[], links=[],
+    return dict(requested=args['_requested'], selected=selected, sources=states, matches=matches, linked=[], links=[],
                 link_page=dict(offset=0, limit=LINK_PAGE, has_more=False, next_offset=None), skipped=[],
                 outcome='complete' if all(row['outcome'].startswith('complete') for row in states) else 'incomplete',
-                page=dict(offset=offset, page_size=size, total=len(ranked), has_more=more,
+                page=dict(offset=offset, page_size=args['page_size'], total=len(ranked), has_more=more,
                           next_offset=offset + len(matches) if more else None))
 
 
 def search_kbs(databases, catalog, args, dispatch, records, providers=None, observe=None):
     """Search the selected sources, or every catalog source and provider when the request names no source.
 
-    With no source list, a SQLite progress handler stops a query after the time limit. The source state then holds
-    a gap with the reason of the time limit, and search_kbs returns the reply with the outcome incomplete.
-    A call with a source list runs every query to the end.
+    A request without page_size reads SEARCH_DEFAULT matches and all their links, and page gives the total and the way to
+    the rest. page_size 0 reads every match. A SQLite progress handler stops a source at its time limit, and the state of
+    the source then names the found matches. A request with a source list and without page_size has no time limit.
     """
     compact = args.get('detail') == 'references'
     if args.get('detail', 'full') not in {'full', 'references'}:
         raise ValueError('unsupported search detail')
+    paged = 'page_size' in args
+    try:
+        size = count_limit(args.get('page_size'), REFERENCE_DEFAULT if compact else SEARCH_DEFAULT)
+    except ValueError:
+        raise ValueError('page_size must be 0 for every match or a positive integer') from None
+    seconds = args.get('time_limit')
+    if seconds is not None and (type(seconds) not in {int, float} or not 0 <= seconds < math.inf):
+        raise ValueError('time_limit must be 0 for no limit or a count of seconds')
+    wire_limit = reply_bytes(args, SEARCH_WIRE_LIMIT)
+    if compact and compact_search_sources(args) is None:
+        return compact_search_scope_gap(args)
+    args = dict(args, page_size=size or 0, _requested=list(args.get('sources') or []))
+    if seconds is None:
+        args['_seconds'] = SEARCH_SECONDS if paged or compact or not args['_requested'] else None
+    else:
+        args['_seconds'] = seconds or None
+    args['_all_links'] = not paged or not size
     if compact:
-        if compact_search_sources(args) is None:
-            return compact_search_scope_gap(args)
-        args = dict(args, page_size=args.get('page_size', REFERENCE_DEFAULT))
-        if type(args['page_size']) is not int or args['page_size'] < 1:
-            raise ValueError('compact page_size must be a positive integer')
-        if args.get('offset') and 'snapshot' not in args:
-            raise ValueError('compact continuation requires a search snapshot, restart at offset 0')
         providers = None
-    deadline = [None]
-
-    def expired():
-        return deadline[0] is not None and time.monotonic() > deadline[0]
-
-    if 'page_size' in args:
-        selected = args.get('sources') or list(catalog)
-        before = {}
-        for alias in selected:
-            if alias not in databases:
-                continue
+        if wire_limit is not None:
+            # The size limit leaves no place for more references, so the server reads no further record.
+            args['_rows'] = min(size or 2**63, wire_limit // SMALLEST_REFERENCE + 1)
+    providers = providers or {}
+    if providers and not paged and not args['_requested']:
+        # A continuation names page_size, so the request names the sources that this reply searched.
+        args['sources'] = [*catalog, *(name for name in providers if name not in catalog)]
+    selected = args.get('sources') or list(catalog)
+    before = {}
+    for alias in selected:
+        if alias in PROVIDERS and alias not in catalog:
+            try:
+                before[alias] = _token(_file_revision(providers[alias]['path'])), None
+            except (KeyError, OSError):
+                pass
+        elif alias in databases:
             try:
                 before[alias] = catalog_revision(databases[alias], catalog.get(alias, {}), cache=True)
             except ValueError as exc:
                 # A reader still refers to the previous file. Keep independent aliases available.
                 databases = {name: db for name, db in databases.items() if name != alias}
                 catalog = {**catalog, alias: {'error': str(exc)}}
-        search = search_rules if 'rule' in kinds_of(args) else search_bounded
-        result = search(databases,catalog,args,dispatch,records,providers,observe)
-        result = _page_receipt(result, databases, catalog, args, before)
-        return compact_search_result(result) if compact else result
-    if 'rule' in kinds_of(args):
-        raise ValueError('kind rule requires page_size')
-    if 'snapshot' in args:
-        raise ValueError('search snapshot requires page_size')
-    if 'link_offset' in args:
-        raise ValueError('link_offset requires page_size')
-    if args.get('annotation_filters'):
-        raise ValueError('structured annotation filters require page_size')
-    if args.get('mode') in {'semantic','hybrid'}:
-        raise ValueError('semantic and hybrid modes require page_size')
-    if args.get('sources'):
-        result=search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
-        return add_media_matches(result,databases,catalog,args)
-    connections = list({id(db): db for db in databases.values()}.values())
-    for db in connections:
-        db.set_progress_handler(expired, 1000)
-    try:
-        result=search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired)
-    finally:
-        for db in connections:
-            db.set_progress_handler(None, 0)
-    return add_media_matches(result,databases,catalog,args)
+    search = search_rules if 'rule' in kinds_of(args) else search_bounded
+    result = search(databases, catalog, args, dispatch, records, providers, observe)
+    if not args['_requested'] and 'sources' not in args:
+        result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
+                                                  'aliases; sources names a provider') for name in providers if name not in catalog]
+    result = _page_receipt(result, databases, catalog, args, before)
+    return compact_search_result(result, wire_limit) if compact else result
 
 
-def add_media_matches(result,databases,catalog,args):
-    """Append indexed reference-only media metadata to ordinary local search results."""
-    if args.get('annotation_filters'):
-        return result
-    selected=set(args.get('sources') or catalog)
-    requested=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
-    if requested is not None and 'media' not in requested:
-        return result
-    media_types=args.get('media_types')
-    for alias in selected:
-        if alias not in databases or 'media_record' not in catalog.get(alias,{}).get('tools',[]):
-            continue
-        for record in search_media(databases[alias],args.get('term',''),media_types,args.get('language')):
-            shaped_row={'kb':alias,'kind':'media','id':record['media_reference_id'],'revision':None,'record':record}
-            result['matches'].append(shaped_row)
-    rank(result.get('matches',[]),args.get('term',''))
-    return result
+def provider_matches(alias, item, args, observe, stopped):
+    """Read the registered edition of one provider. Return its state and its matches."""
+    if args.get('access') == 'live':
+        return dict(kb=alias, outcome='unavailable', match_count=0), []     # complete_external reads the live provider
+    if observe:
+        observe('Local edition lookup', kb=alias)
+    cancel_event = args.get('_cancel_event')
+    state, rows = query_edition(alias, item, args.get('term', ''), lambda: (
+        'search cancelled' if cancel_event is not None and cancel_event.is_set() else
+        'search deadline reached' if stopped() else None))
+    if observe:
+        observe('Local edition outcome', **state)
+    matches = [dict(kb=alias, kind='provider_record', record=row, edition=state['edition']) for row in rows]
+    rank(matches, args.get('term', ''))
+    return dict(state, _repeatable=state['outcome'].startswith('complete')), matches
 
 
 def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
@@ -589,8 +593,7 @@ INDEX_BUILD = ('uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering
 INDEX_ACTIONS = {
     'cancelled': 'Repeat the same query.',
     'exact-order-incomplete': 'Repeat the query with one alias in sources and with one record kind in kinds.',
-    'deadline-exceeded': ('Repeat the query with one alias in sources and with one record kind in kinds. The matches of '
-                          'this source are incomplete.'),
+    'deadline-exceeded': None,          # search_bounded names the found matches and the query without a time limit
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'semantic-off': 'The operator runs "eng_sk /eng_sk_vectors on". Until then, repeat the query with mode auto.',
@@ -599,6 +602,7 @@ INDEX_ACTIONS = {
                          'Until then, repeat the query with mode auto.'),
     'semantic-filter-unsupported': 'Repeat the query with no language, subject and annotation filter, or with mode auto.',
     'private-semantic-unsupported': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
+    'discovery-filter-unsupported': 'Repeat the query with no subject to read page records.',
     'unsupported-mode': 'Repeat the discovery query with mode auto, exact, phrase, substring or prefix.',
     'annotation-filter-unsupported': 'Repeat the query with kinds ["fact"] for annotation_filters.',
     'media-annotation-filter-unsupported': 'Repeat the query with kinds ["fact"] for annotation_filters.',
@@ -820,7 +824,7 @@ def exact_matches(db, term, exact, lexical, match, vectors):
 # The rank of a match gives 1/(RANK_BASE+rank) points, so lists with values of different scales join.
 RANK_BASE = 60
 # States of a source that repeat for the same query and the same files.
-REPEATABLE = {'unsupported-mode', 'discovery-unavailable', 'annotation-filter-unsupported',
+REPEATABLE = {'unsupported-mode', 'discovery-unavailable', 'discovery-filter-unsupported', 'annotation-filter-unsupported',
               'media-annotation-filter-unsupported', 'private-annotation-filter-unsupported', 'private-filter-unsupported',
               'private-semantic-unsupported', 'semantic-off', 'semantic-missing', 'semantic-filter-unsupported', 'missing'}
 
@@ -953,8 +957,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     from search_index import bounded_fallback, match_keys, read_changes, validate_annotation_filters
 
     page_size=args['page_size'];offset=args.get('offset',0);link_offset=args.get('link_offset',0)
-    if type(page_size) is not int or page_size<1:
-        raise ValueError('page_size must be a positive integer')
+    count=min(args.get('_rows',2**63),page_size or 2**63)       # matches of this reply; page_size 0 asks for each one
     for name,value in (('offset',offset),('link_offset',link_offset)):
         if type(value) is not int or value<0:
             raise ValueError(name+' must be a nonnegative integer')
@@ -979,9 +982,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     media_types=args.get('media_types') or []
     if not isinstance(media_types,list) or any(t not in {'image','audio','video','document','drawing','transcript','other'} for t in media_types):
         raise ValueError('unsupported media type filter')
-    requested=list(args.get('sources',[]))
-    selected=requested or list(catalog)
-    deadline=time.monotonic()+SEARCH_SECONDS
+    requested=args.get('_requested',list(args.get('sources') or []))
+    selected=list(args.get('sources') or catalog)
+    seconds=args.get('_seconds',SEARCH_SECONDS)
+    deadline=math.inf if seconds is None else time.monotonic()+seconds
     cancel_event=args.get('_cancel_event')
     def cancelled():
         return cancel_event is not None and cancel_event.is_set()
@@ -1048,6 +1052,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         elif pages_known and wants('discovery') and annotation_filters:
             discovery_state=dict(index='annotation-filter-unsupported',outcome='incomplete',count=0,
                                  reason='structured annotation filters apply to fact records')
+        elif pages_known and wants('discovery') and args.get('subject'):
+            discovery_state=dict(index='discovery-filter-unsupported',outcome='incomplete',count=0,
+                                 reason='page records hold no subject, so the subject filter leaves them out')
         elif pages_known and wants('discovery') and mode!='semantic':
             query=term.strip();page_mode='auto' if mode=='hybrid' else mode
             if mode=='prefix' and query and not query.endswith('*'):
@@ -1176,27 +1183,44 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                      _repeatable=all(outcome=='complete' or name in REPEATABLE for name,outcome in parts))
         return ranking,state
 
-    rankings={};states=[]
-    for alias in selected:
+    def report(name,state):
+        if observe:
+            observe(name,**{key:state[key] for key in ('kb','access','attempted','queried','match_count','outcome','index','words',
+                                                       'reason') if key in state})
+    rankings={};states=[];provider_rows=[]
+    for place,alias in enumerate(selected):
         info=catalog.get(alias,{})
+        if deadline<math.inf and len(selected)>1:
+            left=deadline-time.monotonic()
+            source_deadline[0]=min(deadline,time.monotonic()+(SOURCE_SECONDS if args.get('time_limit') is None else
+                                                              max(SOURCE_SECONDS,left/(len(selected)-place))))
+        if alias in PROVIDERS and alias not in catalog:
+            state,found=provider_matches(alias,(providers or {}).get(alias),args,observe,source_stopped)
+            states.append(state);provider_rows+=found
+            continue
         if alias not in databases:
             state = dict(kb=alias, outcome='unavailable', match_count=0,
                          reason=info.get('error', 'unknown KB alias'))
             if args.get('detail') == 'references':
                 state['availability'] = info.get('_availability', 'unavailable' if info else 'absent')
             states.append(state)
+            report('Catalog unavailable',state)
             continue
+        if observe:
+            observe('Catalog search',kb=alias)
         db=databases[alias]
         if stopped():
             states.append(dict(kb=alias,outcome='incomplete',match_count=0,
                                reason='search cancelled' if cancelled() else 'search deadline reached',
                                index='cancelled' if cancelled() else 'deadline-exceeded'))
+            report('Catalog outcome',states[-1])
             continue
-        if not requested and len(selected)>1:
+        if len(selected)>1:
             # The first query after a change of a file reads the changed records. The next queries reuse them, so the
             # time limit of one source starts after this step.
+            share=source_deadline[0]-time.monotonic()
             read_changes(db)
-            source_deadline[0]=min(deadline,time.monotonic()+SOURCE_SECONDS)
+            source_deadline[0]=min(deadline,time.monotonic()+share)
         try:
             key=None
             private_source='private_records' in info.get('tools',[])
@@ -1207,10 +1231,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                             sidecar,
                             _vector_stamp(db) if mode in {'semantic','hybrid'} else None,
                             {name:value for name,value in args.items() if not name.startswith('_') and name not in
-                             ('page_size','offset','link_offset','snapshot','detail','sources')}])
+                             ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes')}])
             ranking,state=_known_ranking(key) or search_source(db,alias,info)
             with limited([db],source_stopped):
-                ranking.advance(db,offset+page_size)
+                ranking.advance(db,min(len(ranking),offset+count))
             if key is not None and state['_repeatable'] and (state.get('semantic') or {}).get('index') not in {
                     'semantic-loading','semantic-unavailable'}:
                 _keep_ranking(key,(ranking,state))
@@ -1220,10 +1244,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             states.append(dict(kb=alias,access='local',attempted=True,queried=True,match_count=0,outcome='incomplete',
                                index=('cancelled' if cancelled() else 'deadline-exceeded') if late else 'unavailable',
                                reason=('search cancelled' if cancelled() else 'search deadline reached') if late else str(exc)))
+        report('Catalog outcome',states[-1])
+    if deadline<math.inf:
+        deadline=time.monotonic()+LINK_SECONDS          # the records and the links of the page have their own time
     # The place in each source gives the order across the sources. The scores of two sources have no common scale.
-    total=sum(map(len,rankings.values()))
+    local=sum(map(len,rankings.values()));total=local+len(provider_rows)       # the provider records stand last
     # The matches with an exact quantity of all sources come before the other matches of all sources.
-    end=min(total,offset+page_size)
+    end=min(local,offset+count)
     page=[];seen=0;read=dict.fromkeys(rankings,0)
     for limits in ({alias:ranking.first for alias,ranking in rankings.items()},{alias:len(ranking) for alias,ranking in rankings.items()}):
         while seen<end:
@@ -1234,7 +1261,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 if number>=offset:page.append((item[1],item[5],item[6]))
                 read[item[1]]=item[6]
             seen+=len(row)
-    has_more=total>offset+len(page)
+    provider_page=provider_rows[max(0,offset-local):max(0,offset+count-local)]
+    shown=len(page)+len(provider_page)
+    has_more=total>offset+shown
     texts={};rows={}
     connections=list({id(db):db for db in databases.values()}.values())
     known={};matches=[];hydrate_gaps=[];wanted=asked(term)
@@ -1305,15 +1334,17 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 matches.append(item);known[key]=record
             except ERRORS as exc:
                 hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,reason=str(exc)))
+    matches+=provider_page
     resource_sources=[alias for alias,info in catalog.items() if alias in databases and 'get' in info.get('tools',[])]
-    link_page=dict(offset=link_offset,limit=LINK_PAGE,has_more=False,next_offset=None)
+    link_count=None if args.get('_all_links') else LINK_PAGE
+    link_page=dict(offset=link_offset,limit=link_count,has_more=False,next_offset=None)
     if cancelled():
         linked,links=[],[dict(outcome='incomplete',reason='search cancelled')]
     elif args.get('detail') == 'references':
         linked, links = [], []
     else:
         linked,links,link_page=expand(databases,dispatch,records,resource_sources,known,observe,start=link_offset,
-                                      limit=LINK_PAGE,deadline=deadline,cancel_event=cancel_event)
+                                      limit=link_count,deadline=deadline,cancel_event=cancel_event)
     interrupted_page=stopped() and bool(hydrate_gaps)
     complete=not cancelled() and all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
         edge['outcome']=='resolved' for edge in links)
@@ -1323,6 +1354,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if interrupted_page:
                 state['_repeatable']=False
         action=index_action(state)
+        if state.get('index')=='deadline-exceeded' or 'search deadline reached' in (state.get('reason'),state.get('fallback_reason')):
+            action=' '.join(filter(None,(action,f"The time limit ended the search of this source after {state.get('match_count',0)} "
+                                                f"matches. The same query with sources [\"{state['kb']}\"] and time_limit 0 has no "
+                                                'time limit.')))
         if state.get('subject_words_omitted'):
             action=' '.join(filter(None,(action,'Records that hold only some of the subject words are outside this result. '
                                                 'A call for each word of subject_words_omitted finds them.')))
@@ -1334,115 +1369,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     result=dict(requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
                 link_page=link_page,skipped=[],outcome='complete' if complete else 'incomplete',
                 page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
-                          next_offset=offset+len(page) if has_more else None))
+                          next_offset=offset+shown if has_more else None))
     if hydrate_gaps: result['gaps']=hydrate_gaps
     return result
 
 
 def interrupted(error):
     return isinstance(error, sqlite3.OperationalError) and str(error) == 'interrupted'
-
-
-def search_within_limit(databases, catalog, args, dispatch, records, providers, observe, deadline, expired):
-    requested = list(args.get('sources', []))
-    limited = not requested
-    providers = providers or {}
-    selected = requested or [*catalog, *providers]
-    term = args.get('term','')
-    limit_reason = f'time limit of {SEARCH_SECONDS} s reached'
-    search_end = time.monotonic() + SEARCH_SECONDS
-    remaining = [alias for alias in selected if alias not in PROVIDERS and alias in databases]
-    known, matches, states = {}, [], []
-    resource_sources = [alias for alias, info in catalog.items() if alias in databases and 'get' in info['tools']]
-    for alias in selected:
-        if alias in PROVIDERS:
-            if args.get('access') == 'live':
-                states.append(dict(kb=alias, outcome='unavailable', match_count=0))
-                continue
-            if observe:
-                observe('Local edition lookup', kb=alias)
-            state, rows = query_edition(alias, providers.get(alias), term)
-            states.append(state)
-            if observe:
-                observe('Local edition outcome', **state)
-            for row in rows:
-                matches.append(dict(kb=alias, kind='provider_record', record=row, edition=state['edition']))
-            continue
-        state = dict(kb=alias,access='local',attempted=True,queried=False,limits={},match_count=0)
-        states.append(state)
-        info = catalog.get(alias, {})
-        if alias not in databases:
-            state.update(outcome='unavailable',reason=info.get('error','unknown KB alias'))
-            if observe:
-                observe('Catalog unavailable', **state)
-            continue
-        if observe:
-            observe('Catalog search', kb=alias)
-        if limited:
-            now = time.monotonic()
-            share = max(0, search_end - now) / max(1, len(remaining))
-            limit_reason = f'time limit of {SEARCH_SECONDS} s reached'
-            if len(selected) > 1 and share > SOURCE_SECONDS:
-                share = SOURCE_SECONDS
-                limit_reason = f'time limit of {SOURCE_SECONDS} s for one of several sources reached'
-            deadline[0] = now + share
-            remaining.remove(alias)
-        gaps = []
-        for op, kind in TOOLS.items():
-            if op not in info['tools']:
-                continue
-            state['queried'] = True
-            try:
-                params = dict(kb=alias,term=term)
-                if kind=='resource':
-                    params['history'] = True
-                candidates = dispatch(databases,op,params)['result']
-                if kind=='resource' and term:
-                    exact = dispatch(databases,op,{**params,'method':'exact'})['result']
-                    candidates = list({(row['id'],row['rev']):row for row in candidates+exact}.values())
-                for candidate in candidates:
-                    key = node(alias,kind,candidate)
-                    if kind=='resource':
-                        candidate = resolve(key,databases,dispatch,records)
-                    matches.append(shaped(key,candidate))
-                    state['match_count'] += 1
-                    if key not in known:
-                        known[key] = candidate
-                # Preserve all legacy hits even when an optional projection fails.
-                if term and kind != 'private':
-                    seen = {node(alias,kind,c) for c in candidates}
-                    for ident, rev in partial_candidates(databases[alias],kind,term):
-                        key = alias,kind,ident,rev
-                        if key in seen:
-                            continue
-                        try:
-                            candidate = resolve(key,databases,dispatch,records)
-                        except ERRORS as problem:
-                            gaps.append(dict(record_type=kind,reason=limit_reason if interrupted(problem) else str(problem)))
-                            continue
-                        matches.append(shaped(key,candidate))
-                        state['match_count'] += 1
-                        if key not in known:
-                            known[key] = candidate
-            except ERRORS as error:
-                gaps.append(dict(record_type=kind,reason=limit_reason if interrupted(error) else str(error)))
-        state['outcome'] = 'incomplete' if gaps else 'complete_with_results' if state['match_count'] else 'complete_no_match'
-        if gaps:
-            state['gaps'] = gaps
-        if observe:
-            observe('Catalog outcome', **state)
-    rank(matches, term)
-    if limited:
-        deadline[0] = time.monotonic() + LINK_SECONDS
-    expanded, links, _ = expand(databases,dispatch,records,resource_sources,known,observe)
-    if limited:
-        for link in links:
-            if link.get('reason') == 'interrupted':
-                link['reason'] = f'time limit of {LINK_SECONDS} s reached'
-    complete = (all(s['outcome'].startswith('complete') for s in states)
-                and all(link['outcome']=='resolved' for link in links))
-    return dict(requested=requested, selected=selected, sources=states, matches=matches, linked=expanded, links=links,
-                skipped=[], outcome='complete' if complete else 'incomplete')
 
 
 def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,limit=None,deadline=None,cancel_event=None):
@@ -1532,9 +1465,8 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     direction = args.get('direction', 'both')
     if direction not in {'both', 'incoming', 'outgoing'}:
         raise ValueError('direction must be both, incoming or outgoing')
-    limit = args.get('limit', 80)
-    if type(limit) is not int or limit < 1:
-        raise ValueError('limit must be a positive integer')
+    limit = count_limit(args.get('limit'), 80)
+    limit = 2**63 if limit is None else limit
     offset = args.get('offset', 0)
     if type(offset) is not int or offset < 0:
         raise ValueError('offset must be a nonnegative integer')
@@ -1648,7 +1580,7 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
     else:
         reason=None
     return dict(root=shaped(key, root), neighbors=nodes, links=links,
-                page=dict(offset=offset,limit=limit,next_offset=next_offset if has_more else None,
+                page=dict(offset=offset,limit=0 if limit==2**63 else limit,next_offset=next_offset if has_more else None,
                           has_more=has_more,total=len(unique)),
                 outcome='complete' if complete else 'incomplete', **({'reason':reason} if reason else {}))
 
@@ -1886,9 +1818,8 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
     if depth is not None and (type(depth) is not int or depth < 1):
         raise ValueError('depth must be a positive integer')
     compact = args.get('detail') == 'references'
-    limit = args.get('limit', REFERENCE_DEFAULT if compact else 80)
-    if type(limit) is not int or limit < 1:
-        raise ValueError('limit must be a positive integer')
+    limit = count_limit(args.get('limit'), REFERENCE_DEFAULT if compact else 80) or 0       # 0: every dependent
+    wire_limit = reply_bytes(args, SEARCH_WIRE_LIMIT)
     if compact and kind == 'resource' and 'rev' not in args:
         raise ValueError('compact resource impact requires the exact root revision')
     if compact:
@@ -1912,7 +1843,7 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
         versions = {alias: before}
         rows = [reference_row(row, versions) for row in result['dependents']]
         result.update(detail='references', root=reference_row(result['root'], versions), dependents=[])
-        return compact_page(result, rows, 'dependents', wire_limit=SEARCH_WIRE_LIMIT,
+        return compact_page(result, rows, 'dependents', wire_limit=wire_limit,
                             diagnostic_tool='impact', wrap=wrap)
     return result
 
@@ -1970,7 +1901,8 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
                 following.append(source)
         current = following
     page = []
-    for source, level, end in dependents[offset:offset + limit]:
+    last = offset + limit if limit else len(dependents)
+    for source, level, end in dependents[offset:last]:
         path = visited[source]
         try:
             entry = dict(shaped(source, reader.record(source)), depth=level, path=path)
@@ -1992,7 +1924,7 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
         page.append(entry)
     if unavailable:
         reasons.append('unavailable dependent records')
-    more = len(dependents) > offset + limit
+    more = len(dependents) > last
     if more:
         reasons.append('more dependents remain; request the next offset')
     root_entry = shaped(root, root_record)
@@ -2001,7 +1933,7 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
         root_entry['incomplete'] = root_marks
     if reader.failures:
         reasons.append('completeness check failed')
-    request = {k:v for k,v in args.items() if k not in ('snapshot', 'offset')}
+    request = {k:v for k,v in args.items() if k not in ('snapshot', 'offset', 'reply_bytes')}
     if kind == 'resource':
         request['rev'] = root[3]
     revision, _ = catalog_revision(db, {})

@@ -60,6 +60,7 @@ CASE_LIMIT = 1000  # the default count of rows in a page; a caller can ask for a
 
 
 FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
+               'reply_bytes': ('integer', int), 'time_limit': ('number', (int, float)),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
                'sources': ('array', list), 'aliases': ('array', list), 'kinds': ('array', list), 'media_types': ('array', list),
@@ -150,7 +151,7 @@ def validate_arguments(name, args, schemas):
         raise ValueError('missing or unknown query input for ' + name + ': ' + '; '.join(found) + '; ' + accepted)
     for key, value in args.items():
         expected = FIELD_TYPES.get(key, TEXT)[1]
-        if type(value) is not expected:
+        if type(value) not in (expected if isinstance(expected, tuple) else (expected,)):
             raise ValueError('invalid type for ' + key)
         if key in {'sources','aliases','kinds'} and any(type(item) is not str or not item.strip() for item in value):
             raise ValueError(key+' must contain nonempty strings')

@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kb'))
 
-from catalog_search import add_media_matches,graph_neighbors,media_record,search_media
+from catalog_search import graph_neighbors,media_record,search_media
 from catalog_ranking import browse
 from media_access import byte_range,open_scoped_media
 from mcp_catalog import capabilities,catalog_dispatch
@@ -237,9 +237,8 @@ class MediaReferenceTests(unittest.TestCase):
         layers,tools=capabilities(self.db)
         self.assertIn('media',layers);self.assertIn('media_record',tools)
         match=search_media(self.db,'bridge',['image'])
-        envelope={'matches':[],'links':[],'sources':[],'outcome':'complete'}
-        appended=add_media_matches(envelope,{'fixture':self.db},catalog,{'term':'bridge'})
-        self.assertEqual(appended['matches'][0]['kind'],'media')
+        found=catalog_dispatch(catalog,None)({'fixture':self.db},'search_kbs',{'term':'bridge','sources':['fixture']})
+        self.assertIn('media',[row['kind'] for row in found['matches']])
         self.assertFalse(self.db.in_transaction)
         dispatch=catalog_dispatch(catalog,None)
         graph=graph_neighbors({'fixture':self.db},catalog,dispatch,None,

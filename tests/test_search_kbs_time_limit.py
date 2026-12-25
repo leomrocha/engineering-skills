@@ -10,38 +10,54 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 import catalog_search
+import search_index
 from catalog_search import search_kbs
 from mcp_catalog import catalog_dispatch, open_catalog, records
 from resources import query
 
-ENDLESS = 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT count(*) FROM c'
 FINITE = 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<200000) SELECT count(*) FROM c'
 
 
+def found(alias, outcome='complete', **state):
+    """The rows and the state of a scan that found one statement."""
+    row = dict(kind='statement', id='s-1', revision=None, score=1., matches=['bounded-scan'], fields={})
+    return [row], dict(kb=alias, index='bounded-readonly-fallback', outcome=outcome, count=1, has_more=False, **state)
+
+
 class SearchTimeLimitTests(unittest.TestCase):
-    def test_slow_source_gives_a_gap_and_the_other_source_answers(self):
+    def scan(self, fallback):
+        for patcher in (mock.patch.object(search_index, 'bounded_fallback', fallback),
+                        mock.patch.object(catalog_search, 'exact_first', lambda *_: None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def dispatch(dbs, name, args):
+        return {'result': dict(statement_id='s-1', statement_text='match')}
+
+    def test_slow_source_gives_its_state_and_the_other_source_answers(self):
         with closing(sqlite3.connect(':memory:')) as slow, closing(sqlite3.connect(':memory:')) as fast:
             catalog = {'slow': {'tools': ['statements']}, 'fast': {'tools': ['statements']}}
-            databases = {'slow': slow, 'fast': fast}
 
-            def dispatch(dbs, name, args):
-                if args['kb'] == 'slow':
-                    dbs['slow'].execute(ENDLESS).fetchone()
-                return {'result': [dict(statement_id='s-1', statement_text='match')]}
+            def fallback(db, alias, args, deadline, cap=None):
+                if alias == 'slow':
+                    time.sleep(max(0, deadline - time.monotonic()))
+                    return found(alias, 'incomplete', reason='search deadline reached')
+                return found(alias)
 
-            with mock.patch.object(catalog_search, 'SEARCH_SECONDS', 1):
+            self.scan(fallback)
+            with mock.patch.object(catalog_search, 'SOURCE_SECONDS', 1):
                 start = time.monotonic()
-                result = search_kbs(databases, catalog, {'term': 'match'}, dispatch, records)
+                result = search_kbs({'slow': slow, 'fast': fast}, catalog, {'term': 'match'}, self.dispatch, records)
                 elapsed = time.monotonic() - start
             self.assertLess(elapsed, 10)
             self.assertEqual(result['requested'], [])
             self.assertEqual(result['selected'], ['slow', 'fast'])
             states = {state['kb']: state for state in result['sources']}
-            self.assertEqual(states['slow']['outcome'], 'incomplete')
-            self.assertEqual(states['slow']['gaps'],
-                             [dict(record_type='statement', reason='time limit of 1 s reached')])
+            self.assertEqual((states['slow']['outcome'], states['slow']['fallback_reason']),
+                             ('incomplete', 'search deadline reached'))
             self.assertEqual(states['fast']['outcome'], 'complete_with_results')
-            self.assertEqual([(m['kb'], m['id']) for m in result['matches']], [('fast', 's-1')])
+            self.assertEqual({(m['kb'], m['id']) for m in result['matches']}, {('fast', 's-1'), ('slow', 's-1')})
             self.assertEqual(result['outcome'], 'incomplete')
             # search_kbs removes its progress handler: a later query on the same connection runs to the end.
             self.assertEqual(slow.execute(FINITE).fetchone()[0], 200000)
@@ -58,7 +74,6 @@ class SearchTimeLimitTests(unittest.TestCase):
                 return [], dict(kb=alias, index='bounded-readonly-fallback', outcome='complete', count=0, has_more=False)
 
             catalog = {'slow': {'tools': ['statements']}, 'fast': {'tools': ['statements']}}
-            import search_index
             with mock.patch.object(catalog_search, 'SOURCE_SECONDS', .5), \
                     mock.patch.object(search_index, 'bounded_fallback', fallback), \
                     mock.patch.object(search_index, 'search', lambda *_: ([], dict(index='missing'))):
@@ -76,18 +91,14 @@ class SearchTimeLimitTests(unittest.TestCase):
                        "SELECT x+1 FROM c) SELECT 'p' AS predicate, 'o' AS object_id, 's-1' AS subject_id "
                        'FROM c WHERE x = 0')
             catalog = {'one': {'tools': ['statements']}}
-
-            def dispatch(dbs, name, args):
-                return {'result': [dict(statement_id='s-1', statement_text='match')]}
-
+            self.scan(lambda db, alias, *_: found(alias))
             with mock.patch.object(catalog_search, 'LINK_SECONDS', 1):
                 start = time.monotonic()
-                result = search_kbs({'one': db}, catalog, {'term': 'match'}, dispatch, records)
+                result = search_kbs({'one': db}, catalog, {'term': 'match'}, self.dispatch, records)
                 elapsed = time.monotonic() - start
         self.assertLess(elapsed, 10)
         self.assertEqual(result['sources'][0]['outcome'], 'complete_with_results')
-        self.assertEqual(result['links'], [dict(source=('one', 'statement', 's-1', None), outcome='incomplete',
-                                                reason='time limit of 1 s reached')])
+        self.assertEqual([link['outcome'] for link in result['links']], ['incomplete'], result)
         self.assertEqual(result['outcome'], 'incomplete')
 
     def test_source_list_has_no_time_limit(self):
@@ -95,30 +106,32 @@ class SearchTimeLimitTests(unittest.TestCase):
             db.execute('CREATE TABLE statement_relationship (subject_id, predicate, object_id)')
             catalog = {'one': {'tools': ['statements']}}
 
-            def dispatch(dbs, name, args):
-                time.sleep(1.5)
-                count = dbs['one'].execute(FINITE).fetchone()[0]
-                return {'result': [dict(statement_id=f's-{count}', statement_text='match')]}
+            def fallback(db, alias, args, deadline, cap=None):
+                time.sleep(.5)
+                return found(alias) if time.monotonic() < deadline else found(alias, 'incomplete', reason='search deadline reached')
 
-            with mock.patch.object(catalog_search, 'SEARCH_SECONDS', 1):
-                result = search_kbs({'one': db}, catalog, {'term': 'match', 'sources': ['one']}, dispatch, records)
+            self.scan(fallback)
+            with mock.patch.object(catalog_search, 'SEARCH_SECONDS', .1):
+                result = search_kbs({'one': db}, catalog, {'term': 'match', 'sources': ['one']}, self.dispatch, records)
+                limited = search_kbs({'one': db}, catalog, {'term': 'match'}, self.dispatch, records)
+        self.assertEqual(limited['sources'][0]['outcome'], 'incomplete')
         self.assertEqual(result['requested'], ['one'])
         self.assertEqual(result['sources'][0]['outcome'], 'complete_with_results')
-        self.assertNotIn('gaps', result['sources'][0])
-        self.assertEqual([m['id'] for m in result['matches']], ['s-200000'])
+        self.assertEqual([m['id'] for m in result['matches']], ['s-1'])
         self.assertEqual(result['outcome'], 'complete')
 
     def test_error_after_the_deadline_keeps_its_text(self):
         with closing(sqlite3.connect(':memory:')) as db:
             catalog = {'one': {'tools': ['statements']}}
 
-            def dispatch(dbs, name, args):
-                time.sleep(1.5)
+            def fallback(*_):
+                time.sleep(.3)
                 raise ValueError('source error')
 
-            with mock.patch.object(catalog_search, 'SEARCH_SECONDS', 1):
-                result = search_kbs({'one': db}, catalog, {'term': 'match'}, dispatch, records)
-        self.assertEqual(result['sources'][0]['gaps'], [dict(record_type='statement', reason='source error')])
+            self.scan(fallback)
+            with mock.patch.object(catalog_search, 'SEARCH_SECONDS', .1):
+                result = search_kbs({'one': db}, catalog, {'term': 'match'}, self.dispatch, records)
+        self.assertEqual(result['sources'][0]['reason'], 'source error')
 
     def test_package_knowledge_bases_answer_with_no_source_list(self):
         # A run on the package knowledge bases with no source list took more than 600 s before the time limit.

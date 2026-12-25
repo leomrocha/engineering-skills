@@ -1219,7 +1219,7 @@ def bounded_fallback(source: sqlite3.Connection, alias: str, args: dict, deadlin
             if cap is not None and len(docs)>=cap: break
         return result('complete' if time.monotonic()<deadline else 'timed_out','index unavailable; bounded scan used')
     except sqlite3.OperationalError as exc:
-        return result('incomplete',str(exc))
+        return result('incomplete','search cancelled' if cancelled() else 'search deadline reached' if stopped() else str(exc))
     finally:
         source.set_progress_handler(None,0)
 

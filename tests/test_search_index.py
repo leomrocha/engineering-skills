@@ -322,8 +322,8 @@ class SearchIndexTests(unittest.TestCase):
         databases={'fixture':self.db}
         before=self.db.execute('SELECT count(*) FROM kb_fact').fetchone()[0]
 
-        with self.assertRaisesRegex(ValueError,'require page_size'):
-            search_kbs(databases,catalog,{'term':'','annotation_filters':{'verification_status':'verified'}},dispatch,records)
+        plain=search_kbs(databases,catalog,{'term':'','annotation_filters':{'verification_status':'verified'}},dispatch,records)
+        self.assertEqual([row['id'] for row in plain['matches']],['fact-filter'])
         filtered=search_kbs(databases,catalog,{'term':'','page_size':10,
             'annotation_filters':{'verification_status':'verified'}},dispatch,records)
         self.assertEqual([row['id'] for row in filtered['matches']],['fact-filter'])
