@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+import warnings
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +36,11 @@ if act == "copy": os.fork()
 if act == "signal": os.kill(int(target), 9)
 if act == "own": raise PermissionError("the load case needs the approval of the reviewer")
 if act == "refuse": raise ValueError("a negative load has no result")
+if act == "text": raise ValueError(target)
+if act == "name": socket.create_connection(("invented.invalid", 80), 2)
+if act == "database":
+    import sqlite3
+    sqlite3.connect(target).execute("create table a(b)")
 if act == "caught":
     try: open(target, "w").write("x")
     except OSError: pass
@@ -180,6 +186,32 @@ class Denials(Runs):
                       reply["reason"])
         accepted = self.call("stage", data=spec("act", definition=stated(act="refuse")))
         self.assertEqual(accepted["counterexamples"][0]["outcome"], "refused")
+
+    def test_a_denial_without_a_denial_number_is_named_and_is_no_refusal_of_a_counterexample(self):
+        self.install()
+        for act, target, access, resource in (("name", "", "network", "the network"),
+                                              ("database", "values.sqlite", "open", "a database file of SQLite")):
+            with self.subTest(act=act):
+                reply = self.execute("r-" + act, act=act, target=target)
+                self.assertEqual((reply["denied"]["access"], reply["denied"]["resource"]), (access, resource))
+                self.assertTrue(reply["gap"].startswith(f"procedure failed: the sandbox denied access to {resource}. Rule: "), reply["gap"])
+                stated = dict(goal="Give one", counterexamples=[dict(input=dict(act=act, target=target), reason="no result")])
+                staged = self.call("stage", data=spec("act", definition=stated))
+                self.assertEqual(staged["status"], "BLOCKED")
+                self.assertIn("the sandbox stopped the procedure, and the procedure did not refuse the input", staged["reason"])
+
+    def test_an_error_text_with_a_windows_path_stays_the_text_of_the_procedure(self):
+        self.install()
+        given = dict(act="text", target="no table: [Errno 13] Permission denied: 'C:\\Users\\load.csv'")
+        reply = self.execute("r-text", **given)
+        self.assertEqual((reply["status"], reply["stable_failure"]), ("FAILED", True))
+        self.assertIn("ValueError: " + given["target"], reply["gap"])
+        self.assertNotIn("denied", reply)
+        stated = dict(goal="Give one", counterexamples=[dict(input=given, reason="no table")])
+        self.assertEqual(self.call("stage", data=spec("act", definition=stated))["counterexamples"][0]["outcome"], "refused")
+        failed = self.call("stage", data=spec("act", cases=[dict(input=given, expected=dict(value=1))]))
+        self.assertEqual(failed["status"], "BLOCKED")
+        self.assertTrue(failed["reason"].startswith("cases[0]: "), failed["reason"])
 
     def test_a_denied_step_keeps_the_completed_steps_and_names_the_rule(self):
         (self.project / "first.py").write_text('print(\'{"half": 2}\')')
@@ -374,6 +406,75 @@ class OneProcess(unittest.TestCase):
                     self.assertEqual(found["enforced_by"], f"operating system ({Path(PROGRAM).name})")
                     self.assertNotIn(folder.name, caught.exception.general)
         self.assertEqual(outside.read_text(), "invented")
+
+    def denied(self, source):
+        """Run one source text and return (access, resource) of the denial, or None."""
+        snapshot = self.snapshot(source)
+        with self.assertRaises(registry.Refusal):
+            registry.invoke(snapshot, {})
+        found = snapshot["record"].get("denied")
+        return found and (found["access"], found["resource"])
+
+    def test_the_called_function_and_no_other_word_names_the_rule(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        files = [str(Path(folder.name).resolve() / name) for name in ("fork.csv", "socket.csv", "\u6e2c\u5b9a execv(.csv")]
+        for path in files:
+            Path(path).write_text("invented")
+        fork, plain, wide = files
+        for source, expected in (
+                (f"open({fork!r}).read()", ("open", fork)),
+                (f"fork = open({plain!r}).read()", ("open", plain)),
+                (f"\u6e2c = 1; fork = open({wide!r})", ("open", wide)),
+                (f"def fork(text): return text\nfork(open({plain!r}))", ("open", plain)),
+                (f"fork = open(\n    {plain!r},\n    'r')", ("open", plain)),
+                ("open('fork.json', 'w')", ("write", "fork.json")),
+                (f"import os\nsocket = {os.getpid()}\nos.kill(socket, 9)", ("unknown", None)),
+                ("import os\nos.execv('/bin/echo', ['echo'])", ("program", "another program")),
+                ("import os\nos.execvp('echo', ['echo'])", ("program", "another program")),
+                ("import os\nos.posix_spawn(\n    '/bin/echo', ['echo'], {})", ("program", "/bin/echo"))):
+            with self.subTest(source=source):
+                if "posix_spawn" in source and sys.platform != "darwin":
+                    continue  # posix_spawn of Linux can use the system call clone.
+                self.assertEqual(self.denied(source), expected)
+
+    def test_a_failed_name_lookup_and_a_database_file_are_denials(self):
+        with tempfile.TemporaryDirectory() as folder:
+            outside = str(Path(folder).resolve() / "values.sqlite")
+            for source, expected in (
+                    ("import socket; socket.gethostbyname('invented.invalid')", ("network", "the network")),
+                    ("import urllib.request as u; u.urlopen('http://invented.invalid/')", ("network", "the network")),
+                    ("import http.client as h; h.HTTPConnection('invented.invalid').request('GET', '/')", ("network", "the network")),
+                    (f"import sqlite3; sqlite3.connect({outside!r})", ("open", "a database file of SQLite")),
+                    (f"import sqlite3; sqlite3.connect(':memory:').execute(\"attach '{outside}' as x\")", ("open", outside)),
+                    ("import sqlite3; sqlite3.connect(':memory:').execute('select * from a')", None)):
+                with self.subTest(source=source):
+                    self.assertEqual(self.denied(source), expected)
+
+    def test_a_denial_that_the_procedure_states_as_the_cause_is_a_denial(self):
+        start = "try: open('half.json', 'w')\nexcept OSError as error: "
+        half = ("write", "half.json")
+        for source, expected in (
+                (start + "raise ValueError('the table is absent') from error", half),
+                (start + "raise ValueError(f'no table: {error}')", half),
+                (start + "raise ValueError('a negative load has no result')", None),
+                (start + "raise ValueError('a negative load has no result') from None", None),
+                (start + "\n    import sys, traceback; traceback.print_exc(); sys.exit('a negative load has no result')", None),
+                ("try: int('x')\nexcept ValueError as error: raise ValueError('no number') from error", None),
+                ("import os\ntry: os.execv('/bin/echo', ['echo'])\nexcept OSError as error: raise ValueError(f'no program: {error}')",
+                 ("program", "another program")),
+                ("import sqlite3\ntry: sqlite3.connect('a.sqlite')\nexcept sqlite3.Error as error: raise ValueError('no table') from error",
+                 ("open", "a database file of SQLite"))):
+            with self.subTest(source=source):
+                self.assertEqual(self.denied(source), expected)
+
+    def test_a_quoted_text_that_no_system_call_accepts_is_no_denial(self):
+        for path in ("'C:\\Users\\load.csv'", "'C:\\load.csv'", "'a\\x00b'", "'\\ud800'", "b'\\u00e9\u00e9'"):
+            for text in (f"ValueError: [Errno 13] Permission denied: {path}", f"PermissionError: [Errno 1] Operation not permitted: {path}"):
+                with self.subTest(text=text), warnings.catch_warnings(record=True) as shown:
+                    warnings.simplefilter("always")
+                    self.assertIsNone(registry.denial(text, Path("/invented"), "sandbox-exec"))
+                    self.assertEqual(shown, [])
 
     def test_a_text_that_is_no_denial_gives_none(self):
         for text in ("", "PermissionError: the reviewer has to approve", "ValueError: [Errno 2] No such file or directory: 'a'",

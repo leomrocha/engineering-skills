@@ -739,7 +739,14 @@ The contract field `timeout_s` sets the time limit of one run in seconds. The de
 | The tools `bash`, `edit` and `write` of Pi | nothing: they have the access of the user, also to the journal and to the commands of the operator | none |
 | Instructions in `AGENTS.md`, in a skill and in the context of the prompt hook | advice only | none |
 
-A denial of the sandbox gives `FAILED`. `gap` names the resource, the rule and the action, `denied` holds the same facts in `resource`, `access`, `rule`, `enforced_by` and `action`, and `procedure_messages` keeps the complete messages. `resource` is `null` when the messages do not name it. `access` is `write`, `open`, `network`, `program` or `unknown`. `open` stands for a file outside the files of the procedure: the messages do not tell a read from a write. An equal denial of the file system has the same error number and gets the same text. A procedure that catches the error itself ends normally, and the launcher does not see the denial.
+A denial of the sandbox gives `FAILED`. `gap` names the resource, the rule and the action, `denied` holds the same facts in `resource`, `access`, `rule`, `enforced_by` and `action`, and `procedure_messages` keeps the complete messages. `resource` is `null` when the messages do not name it. `access` is `write`, `open`, `network`, `program` or `unknown`. `open` stands for a file outside the files of the procedure: the messages do not tell a read from a write. An equal denial of the file system has the same error number and gets the same text. The launcher reads the denial from the last error of the messages. It also reads each failed lookup of a host name as a denial of the network, and the error `unable to open database file` of SQLite as a denial of a file. `resource` is then `the network` or `a database file of SQLite`. An error that the procedure raises with `raise ... from error`, or whose text holds the text of the denial, is the same denial.
+
+The launcher does not see a denial in these cases, and the failure or the result is then the one of the procedure:
+
+- The procedure catches the error and ends normally.
+- The procedure catches the error and raises an error without the denial in its text and without `from error`.
+- Another text follows the last error, for example a note of `add_note` or a text of `sys.exit` after a printed traceback.
+- A library gives an error without a denial, for example `os.system` with a return code, `asyncio` with an `AttributeError`, or SQLite with `attempt to write a readonly database`.
 
 A write refused with `stale output approval` ends this request only. `gap` names the file, its state and the `previous_digest` of a new request.
 

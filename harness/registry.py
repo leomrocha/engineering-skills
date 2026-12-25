@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import warnings
 from .policy import resolve
 from .state import digest, encode, require, text
 from .worker import STARTED, SYSTEM_LIBRARIES, WORKER, command
@@ -146,35 +147,119 @@ DENIALS = dict(
 SYSTEM_DENIAL = re.compile(r"""\[Errno\ (?:1|13)\]\ (?:Operation\ not\ permitted|Permission\ denied)
                            (?::\ (?P<path>b?'(?:\\.|[^'\\])*'|b?"(?:\\.|[^"\\])*"))?""", re.X)
 NO_SCRATCH = "No usable temporary directory found in"
-STARTS_PROGRAM = re.compile(r"\b(?:fork|forkpty|posix_spawnp?|exec[lv]p?e?)\b|_execute_child")
+# The sandbox denies the connection to the name service, and SQLite opens each file itself. Neither error has the number 1 or 13.
+NO_NAME = re.compile(r"(?:\w+\.)*(?:gaierror|herror): \[Errno -?\d+\]")
+NO_DATABASE = re.compile(r"(?:\w+\.)*OperationalError: unable to open database(?: file$|: (?P<path>.+))")
+PROGRAM_CALLS = {"fork", "forkpty", "fork_exec", "_fork_exec", "posix_spawn", "posix_spawnp", "execv", "execve"}
+NETWORK_CALLS = {"socket", "socketpair"}
+FRAME = re.compile(r'  File "(?P<file>.*)", line \d+(?:, in (?P<function>.+))?')
+CAUSE = "The above exception was the direct cause of the following exception:"
+CONTEXT = "During handling of the above exception, another exception occurred:"
+
+
+def error_chain(rows):
+    """Return the rows of the last exception after the rows of each exception that caused it, the first cause first.
+
+    `raise ... from` states a cause, and so does an error that holds the text of the error before it. Another error that the
+    procedure raises while it handles a denial is its own refusal."""
+    parts, links = [[]], []
+    for row in rows:
+        if row in (CAUSE, CONTEXT):
+            links.append(row)
+            parts.append([])
+        else:
+            parts[-1].append(row)
+    chain = [parts.pop()]
+    while links and parts[-1] and len(chain[0]) > 1 and chain[0][-2].startswith("  "):
+        said = parts[-1][-1].partition(": ")[2]
+        if links.pop() != CAUSE and not (said and said in chain[0][-1]):
+            break
+        chain.insert(0, parts.pop())
+    return chain
+
+
+def called(source, marks):
+    """Return the name of the function that a source row of a traceback calls. `marks` is the row of ^ and ~ below it."""
+    if marks:
+        start, end, column, kept = len(marks) - len(marks.lstrip()), len(marks.rstrip()), 0, ""
+        for character in source:
+            kept += character if start <= column < end else ""
+            column += 2 if unicodedata.east_asian_width(character) in "WF" else 1
+        source = kept
+    left = re.sub(r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\"""", "", source.strip()).removesuffix(")")
+    while (shorter := re.sub(r"\([^()]*\)", "", left)) != left:
+        left = shorter
+    found = re.search(r"(\w+)\s*\(", left)
+    return found[1] if found else None
+
+
+def last_call(rows):
+    """Return (called function, True when a frame stands in socket.py of Python) for the rows of one exception."""
+    library = Path(os.__file__).resolve().parent
+    frames = [(index, found["file"], found["function"]) for index, row in enumerate(rows) if (found := FRAME.fullmatch(row))]
+    if not frames:
+        return None, False
+    in_library = lambda file, name: Path(os.path.realpath(file)) == library / name
+    index, file, function = frames[-1]
+    if (function == "_execute_child" and in_library(file, "subprocess.py")
+            or function == "_execvpe" and (file == "<frozen os>" or in_library(file, "os.py"))):
+        name = "execve"
+    else:
+        source, marks = (*rows[index + 1:-1], "", "")[:2]
+        name = called(source, marks if marks.strip() and set(marks.strip()) <= set("^~") else "")
+    return name, any(in_library(file, "socket.py") for _, file, _ in frames)
+
+
+def denied_path(path, root):
+    """Return (access, resource) for a denied path. A text that is no path of a system call raises ValueError."""
+    full = Path(os.path.realpath(root / path))
+    system = SYSTEM_LIBRARIES.get("linux" if sys.platform.startswith("linux") else sys.platform, ())
+    inside = any(full.is_relative_to(os.path.realpath(folder)) for folder in (root, sys.prefix, sys.base_prefix, *system))
+    return "write" if inside else "open", str(full.relative_to(root)) if full.is_relative_to(root) else path
+
+
+def written_path(literal):
+    """Read the path of an error text. The system error writes a Python literal. Another text raises ValueError."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # An invalid escape shows a text of the procedure.
+            return os.fsdecode(ast.literal_eval(literal))
+    except SyntaxError as error:
+        raise ValueError("no Python literal") from error
+
+
+def denied_effect(rows, root):
+    """Return (access, resource) of the denial that the rows of one exception state, or None."""
+    last = rows[-1] if rows else ""
+    if NO_SCRATCH in last:
+        return "write", "a temporary file"
+    if NO_NAME.match(last):
+        return "network", "the network"
+    try:
+        if found := NO_DATABASE.match(last):
+            return denied_path(found["path"], root) if found["path"] else ("open", "a database file of SQLite")
+        if not (found := SYSTEM_DENIAL.search(last)):
+            return None
+        path = found["path"] and written_path(found["path"])
+        name, network = last_call(rows)
+        if name in PROGRAM_CALLS:
+            return "program", path or "another program"
+        if path:
+            return denied_path(path, root)
+    except ValueError:
+        return None  # The procedure wrote this text. No system call accepts such a path.
+    return ("network", "the network") if network or name in NETWORK_CALLS else ("unknown", None)
 
 
 def denial(text, root, program):
-    """Return the Denied error for messages whose last line is a denial of the operating system, or None.
+    """Return the Denied error for messages whose last error is a denial of the operating system or comes from one, or None.
 
-    The sandbox gives the procedure the error numbers 1 and 13. A PermissionError without them is a text of the procedure."""
-    rows = [row for row in text.splitlines() if row.strip()]
-    found, resource = SYSTEM_DENIAL.search(rows[-1]) if rows else None, None
-    if rows and NO_SCRATCH in rows[-1]:
-        access, resource = "write", "a temporary file"
-    elif not found:
+    A PermissionError without an error number is a text of the procedure."""
+    chain = error_chain([row for row in text.splitlines() if row.strip()])
+    found = next(filter(None, (denied_effect(rows, root) for rows in chain)), None)
+    if not found:
         return None
-    else:
-        frames = [index for index, row in enumerate(rows) if row.startswith('  File "')]
-        last = " ".join(rows[frames[-1]:-1]) if frames else ""
-        path = found["path"] and os.fsdecode(ast.literal_eval(found["path"]))
-        if STARTS_PROGRAM.search(last):
-            access, resource = "program", path or "another program"
-        elif path:
-            full = Path(os.path.realpath(root / path))
-            system = SYSTEM_LIBRARIES.get("linux" if sys.platform.startswith("linux") else sys.platform, ())
-            inside = any(full.is_relative_to(os.path.realpath(folder)) for folder in (root, sys.prefix, sys.base_prefix, *system))
-            access = "write" if inside else "open"
-            resource = str(full.relative_to(root)) if full.is_relative_to(root) else path
-        elif re.search(r"\bsocket\b", last) or any('socket.py"' in rows[index] for index in frames):
-            access, resource = "network", "the network"
-        else:
-            access = "unknown"
+    access, resource = found
     named, general, rule, action = DENIALS[access]
     condition = f"the sandbox denied {named.format(resource)}. Rule: {rule}. {action}."
     return Denied("procedure failed: " + condition, condition,
