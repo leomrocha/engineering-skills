@@ -113,7 +113,7 @@ OPEN = ('waiting', 'refused')
 READINGS = {'agent': 'agent reading of the page image', 'ocr': 'optical character recognition of the page image'}
 OCR_FIELDS = ('ocr_confidence', 'ocr_state', 'ocr_language', 'ocr_language_absent', 'ocr_text')
 PAGE_FIELDS = ('error', *OCR_FIELDS, 'docling_sha256', 'text_state', 'word_share', 'missing_words', 'added_lines',
-               'unit_candidates', 'page_layout')
+               'unit_candidates', 'page_layout', 'pdf_identity')
 CORRECTED = 'A corrected records file of the source replaced the record.'
 LIST_OF = {table: name for name, table in ontology.RECORD_LISTS.items() if table != 'src_review_gap'}
 
@@ -167,6 +167,8 @@ def is_table(line):
 def evidence_changes(old, line):
     """The evidence of a stored page after the fields of a line with the equal text. An absent field changes nothing."""
     new = {k: line[k] for k in ('page_kind', *PAGE_FIELDS) if line.get(k) is not None}
+    if 'page_reading' not in old and 'reading_sha256' not in old and not old.get('method') and line.get('method') and not is_scan(line):
+        new['method'] = line['method']      # an earlier line named no reader of this text
     if 'page_reading' in old:       # the fields of an image reading belong to the reading
         new['page_reading'] = {**old['page_reading'], **{k: new.pop(k) for k in PAGE_FIELDS if k in new}}
     elif is_reordered(line) and line.get('layout_text'):
@@ -524,7 +526,7 @@ class Loop:
                 if not meta:
                     raise ValueError(f'source {source_id} is in no source list and has no discovery_source row')
                 ontology.insert(db, 'source_document', (document, meta.get('publisher') or load_sources.UNKNOWN,
-                                                        meta.get('title') or source_id))
+                                                        meta.get('title') or load_sources.UNKNOWN))
                 ontology.insert(db, 'document_edition', (edition, document, meta.get('edition') or load_sources.UNKNOWN,
                                                          'unclassified', meta.get('download_url') or meta.get('url') or ''))
             for section in section_ids:
@@ -1094,13 +1096,16 @@ class Loop:
                                  ontology.fact_annotations(other))
 
         def rows():
-            return dict(kb_fact=self.stored_row('kb_fact', 'fact_id=?', (ident,)), **{
-                ontology.SUPPORT_TABLE: self.stored_row(ontology.SUPPORT_TABLE, 'fact_id=? AND passage_id=?', (ident, passage))})
+            # A passage can hold several statements of the fact, and each one has its row.
+            keys = [row[0] for row in self.db.execute(f'SELECT rowid FROM {ontology.SUPPORT_TABLE} WHERE fact_id=? AND passage_id=? '
+                                                      'ORDER BY rowid', (ident, passage))]
+            return {('kb_fact', None): self.stored_row('kb_fact', 'fact_id=?', (ident,)),
+                    **{(ontology.SUPPORT_TABLE, key): self.stored_row(ontology.SUPPORT_TABLE, 'rowid=?', (key,)) for key in keys}}
         earlier = rows()
         keeper = ontology.end_support(self.db, ident, passage, day)
-        for table, row in rows().items():
-            if earlier[table] and earlier[table] != row:
-                self.keep_history(table, earlier[table], day)
+        for place, row in rows().items():
+            if earlier.get(place) and earlier[place] != row:
+                self.keep_history(place[0], earlier[place], day)
         if keeper and fact_terms(corrected) == fact_terms(fact):
             yield 'replaced', 'the corrected passage takes the place of the earlier one'
         elif keeper:

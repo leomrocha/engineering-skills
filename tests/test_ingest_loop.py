@@ -414,6 +414,19 @@ class Loop(LoopCase):
         self.assertEqual([(e['method'], e.get('error')) for e in evidence], [
             ('pypdfium2 text layer', None), (None, None), ('pypdfium2 text layer', 'RuntimeError: broken page')])
 
+    def test_a_later_line_names_the_absent_reader_and_replaces_no_reader(self):
+        self.pages('S0', page('S0'), page('S0', 2, method='pypdfium2 text layer'))
+        self.run_loop()
+        self.pages('S0', page('S0', method='pdftotext'), page('S0', 2, method='pdftotext'))
+        self.run_loop()
+        self.assertEqual([self.evidence(n)['method'] for n in (1, 2)], ['pdftotext', 'pypdfium2 text layer'])
+
+    def test_a_source_without_a_title_names_no_title(self):
+        self.list.write_text(json.dumps(dict(id='S0', path='s0.pdf', publisher='Issuer', url='https://example.org/', sha256=SHA)) + '\n')
+        self.pages('S0')
+        self.run_loop()
+        self.assertEqual(self.rows('SELECT title FROM source_document'), [(ingest_loop.load_sources.UNKNOWN,)])
+
     def test_text_of_a_scan_fills_the_stored_page(self):
         self.pages('S0', page('S0', text=''))
         self.run_loop()
@@ -531,6 +544,21 @@ class Correction(LoopCase):
         with closing(ontology.open_db(self.db_path, 'load')) as db:
             ontology.use_as_of(db, ingest_loop.datetime.now(ingest_loop.timezone.utc).date().isoformat())
             self.assertEqual([row[0] for row in db.execute('SELECT object FROM current_fact')], ['6'])
+
+    def test_a_corrected_fact_keeps_the_history_of_each_statement_of_its_passage(self):
+        self.load(self.data(value='60'))
+        with closing(ontology.open_db(self.db_path, 'load')) as db:
+            ident, passage = db.execute("SELECT fact_id,passage_id FROM kb_fact WHERE object='60'").fetchone()
+            kept = db.execute("SELECT datatype FROM kb_fact WHERE object='60'").fetchone()[0]
+            for medium in ('water', 'oil'):
+                ontology.load(db, dict(facts=[dict(triple=['ex:Gear', 'ex:teeth', '60'], object_kind='literal', datatype=kept,
+                                                   passage_id=passage, annotations=dict(applicability=dict(medium=medium)))]))
+        statements = self.rows('SELECT count(*) FROM src_fact_passage')[0][0]
+        self.assertGreater(statements, 1)
+        self.load(self.data(value='6'))
+        ended = self.rows("SELECT count(*) FROM src_fact_passage WHERE status='withdrawn' OR valid_until IS NOT NULL")[0][0]
+        self.assertEqual((ended, self.rows("SELECT count(*) FROM hist_record_withdrawal WHERE table_name='src_fact_passage'")),
+                         (statements, [(statements,)]))
 
     def test_corrected_rule_gets_the_next_version_and_ends_the_earlier_rule(self):
         self.load(self.data(action='stop the gear'))
