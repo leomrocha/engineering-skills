@@ -577,14 +577,14 @@ A run stores its process in `runner_process` and holds a lock on its claim until
 - `recover ID` sets the claim of an ended process to `INTERRUPTED`, and `resume ID` then runs the request again. When the ended run prepared its output file, `resume ID` finishes this output without a second run. For a running process it changes nothing and names the process. `recover ID --force` ends that claim. The replaced run then returns `INTERRUPTED` with `current: false`, and its output goes to the quarantine list.
 - `cancel ID` ends a waiting, failed, interrupted, quarantined or conflicting request, and a claim whose process ended. For a running process it sets `cancel_requested`. When an ended run already replaced its output file, `published_output` names the file with both digests, and the file stays. `removed_candidate` names an unpublished output file that the command removed.
 
-For a request with a prepared output, `status`, `recover`, `resume` and `cancel` give `output_reading`: `target`, `state`, `expected_digest`, `previous_digest`, `found_digest` and `reason`. `resume` finishes the request in the states `PUBLISHED` and `READY`. In the other states it writes nothing and returns `INTERRUPTED` with the cause and exit code 1.
+For a request with a prepared output, `status`, `recover`, `resume` and `cancel` give `output_reading`: `target`, `state`, `expected_digest`, `previous_digest`, `found_digest`, `prepared_file` and `reason`. `resume` finishes the request in the states `PUBLISHED` and `READY`. In the other states it writes nothing and returns `INTERRUPTED` with the cause and exit code 1.
 
 - `PUBLISHED`: the file holds the output, also as a copy with equal bytes. The launcher never removes such a copy as an intermediate file.
 - `READY`: the file has its earlier state, and the prepared file is complete.
 - `CHANGED`: the file holds other content. `ABSENT`: the file does not exist. `reason` states if the request published its output, or that no record gives this fact.
 - `UNKNOWN`: the launcher cannot read the file. `reason` gives the cause.
 
-Give the file the content of `expected_digest` and run `resume`, or cancel the request and prepare a new one with the digest of the present file as `previous_digest`.
+Give the file the content of `expected_digest` and run `resume`, or cancel the request and prepare a new one with the digest of the present file as `previous_digest`. While `prepared_file` is `COMPLETE`, `resume` also accepts the earlier state of the file.
 
 The contract field `timeout_s` sets the time limit of one run in seconds. The default is 600, and `null` gives no limit. The job keeps the text that the procedure writes to standard error in `procedure_messages`, also after a verified result. The contract field `message_limit` sets its size in bytes. The default is 655,360, and `null` keeps the complete text. When the sandbox does not start, or a signal ends the procedure, the failure names the host and not the procedure, and a later request runs the procedure again. A change of `harness/worker.py` changes the execution host: `eng_sk stage` and `eng_sk activate` then register each project procedure again. An output with two values for one field gives `FAILED`, and `duplicate_fields` and `rejected_output` keep both values.
 
