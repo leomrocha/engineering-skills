@@ -111,4 +111,6 @@ uv run --offline --no-sync python -B benchmarks/kb_search.py \
   --out tmp/kb-search-benchmark/result-1m.json
 ```
 
+A fixture that holds another row count than the command names is still measured: the result has `row_count_match` false with both counts, and the exit code is 4. `precision_at_r` is 1 for a perfect result. A run at the time limit enters the percentiles with the limit as its value, and `_lower_bound` marks each value that such a run determines. A typo query reads 200,000 words of the vocabulary by default; `--vocabulary-limit 0` reads all words.
+
 Run it again with `--synthetic-rows 10000000` and a distinct database/output path for 10 million rows. The benchmark measures its own scan and FTS5 fixture. It does not exercise sidecar build, the `search_kbs` page API, source filters or result hydration.
