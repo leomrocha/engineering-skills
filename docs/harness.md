@@ -8,13 +8,30 @@ The local operator runs `scripts/eng_sk.py` from the package or the project bind
 
 ## Capture workflow evidence
 
-The operator can record selected host submissions, router outcomes, interaction signals and operation outcomes in one owner-private Markdown file under the project’s existing `_local/` directory. This capture is optional and disabled when the configuration is absent or invalid. Create `.engineering-skills/capture.json` with owner-only permissions and point it at an existing owner-private, single-link Markdown file:
+The operator can record host submissions, router outcomes, interaction signals, operation outcomes and each use of stored knowledge in one owner-private Markdown file below the `_local/` folder of the project. A second step turns the events into entries of the [project log](#installation-and-controls). The capture is off without a valid setting. Turn it on, read its state and turn it off with one command each:
 
-```json
-{"enabled":true,"path":"_local/workflow-evidence.md"}
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py capture on
+python -B .engineering-skills/run.py scripts/eng_sk.py capture status
+python -B .engineering-skills/run.py scripts/eng_sk.py capture off
 ```
 
-Set `enabled` to `false` to stop capture while retaining the file. The launcher appends complete framed events; it does not create the destination or store prompt text. Keep the configuration and destination private. Capture records identifiers and operational metadata, so review them before sharing.
+`capture on` creates each absent file with owner-only permissions: `.engineering-skills/capture.json`, `_local/workflow-evidence.md` and the project log `_local/project-log`. It keeps each existing file. `--log FOLDER` selects another project log below `_local/`. `capture off` keeps all files. `capture status` gives the count of `events`, the `log`, the events that `waiting` counts because no log entry step has read them, and the time of the `last_submission`. Without a submission, the prompt hook of the client sends no event.
+
+The setting `.engineering-skills/capture.json` holds four keys. `log` and `message_text` are optional:
+
+```json
+{"enabled":true,"path":"_local/workflow-evidence.md","log":"_local/project-log","message_text":false}
+```
+
+The capture stores no text of a prompt and no question. With `"message_text":true`, the owner lets the capture store the words of each message that gives a signal, and the words of the first place of each finding in a reply. A file that the owner writes by hand needs owner-only permissions and an existing single-link destination. Capture records identifiers and operational metadata, so review them before sharing.
+
+1. **Signals.** Fixed rules find a correction, a repeated order, missing work and an insult in the user's message, in English and in French. Quoted text, code and text that the client writes give no signal. A message in another language gives none.
+2. **Use.** Each call of `recall`, a procedure command and `status` gives one `use` event. The knowledge server writes no `use` event, so a search, a rule or an inference that a client requests from it is absent from the count. It holds the name, the outcome (`found`, `no match`, `incomplete` or `refused`), the total, the time in seconds, and the record IDs of the call and of the reply.
+3. **Reply check.** `capture check` reads a reply of the assistant from standard input and finds three cases: a sentence that says that a point waits for the owner without a direct `QUESTION:`, a point that a `decision` entry of the project log settles, and passive wording. The prompt hook checks the last reply before the prompt in the same way when the client names its transcript. The comparison with a decision uses shared words, so its entry has the outcome `not confirmed`.
+4. **Log entries.** `capture collect` adds one `interaction` entry for each message with a signal, one `failure` entry for each failed operation and each kind of finding, and one `correction` entry for a verified retry. A failure and its retries share one `case`. The prompt hook starts this step as a separate process after its reply. The project log stores the position of the last event with each entry, so a repeated or a stopped call adds no entry twice. The step starts the compaction of the project log when enough entries wait.
+
+A capture failure changes no reply of an operation. `capture collect` repeats a stopped step.
 
 Read aggregate evidence with the installed command:
 
@@ -24,7 +41,7 @@ python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --request-
 python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --goal-id GOAL_ID
 ```
 
-The command reads incident events and dispatch journal state. It makes no language-model request and performs no recovery. Filters are mutually exclusive. For the routes, `duration_ms` and `response_bytes` give a total only when each route event holds the value, and `UNKNOWN` in the other case. `observed_ms` and `observed_bytes` give the sum of the known values, and `timed` and `sized` give their count. `signal_languages` names the languages of the interaction signals: a message in another language gives no signal. The report names missing evidence coverage and log diagnostics; an absent category means its corresponding events were not captured or are unavailable, not that no such activity occurred. Event timestamps bound the capture interval, not host delivery time.
+The command reads incident events and dispatch journal state. It makes no language-model request and performs no recovery. Filters are mutually exclusive. For the routes, `duration_ms` and `response_bytes` give a total only when each route event holds the value, and `UNKNOWN` in the other case. `observed_ms` and `observed_bytes` give the sum of the known values, and `timed` and `sized` give their count. `signal_languages` names the languages of the interaction signals: a message in another language gives no signal. `uses` gives for each family the count of `calls`, the `outcomes`, and `used_later`: the calls with a record ID that a later event names. `not_observed` counts the other calls, and an agent can use a reply without such an event. The report names missing evidence coverage and log diagnostics; an absent category means its corresponding events were not captured or are unavailable, not that no such activity occurred. Event timestamps bound the capture interval, not host delivery time.
 
 The report links each captured operation event ID to a matching current-session job, available goal and procedure revision, expected and actual values, and compact evidence references. A missing or mismatched project, actor or session leaves job context unavailable. It groups repeated failure causes by operation, stage, procedure revision, input digest, cause and outcome while retaining every event ID and retry link. It marks identical verified operation inputs and outputs as suspected duplicate checks only when no retry link or reason appears. A reused calculation records `reused_from` and is not a duplicate check. A `VERIFIED` stage result records the caller's `reported_status` and no expected or actual value. The report marks each `VERIFIED` event without these values as `completion support unknown`. It reports completion mismatches and questions only when captured fields establish them; a question event can record `explicit_answer_available` and an evidence event ID without prompt text. Resource-use review reads a complete review record from `job.request.input.review_case` or from the input itself and calls the existing `scripts/package.py` `review_case` function in memory. Missing conditions or observed use remain `UNKNOWN`. The report does not inspect prompt text or infer absent events.
 
@@ -220,7 +237,7 @@ When the project decision rules do not all fit, `recall_rules_omitted` gives the
 
 The active `UserPromptSubmit` route limits its serialized response to `4,096` UTF-8 bytes and eight skill references. The route puts obligation IDs before optional guidance. When the compact index, reference count, or response-size limit prevents compact context, the route returns a reason and full-route fallback. When a required component is disabled, the route blocks the dependent operation and keeps unrelated exact controls available. Follow the stated fallback under current policy. A source verification failure blocks the dependent route until the source can be verified; do not treat it as permission to use unverified content.
 
-Keep the complete applicable project `AGENTS.md` read. The full verified Router delivered at each eligible `SessionStart` lifecycle event stays outside the compact prompt limit. Each receiving context loads every body required by current policy, including after resume, fork, compaction, version change, and delegation. Pass source references and mandatory obligation IDs to a delegate; the receiving context resolves its own required sections.
+Keep the complete applicable project `AGENTS.md` read. The full verified Router delivered at each eligible `SessionStart` lifecycle event stays outside the compact prompt limit. Each receiving context loads every body required by current policy, including after resume, fork, compaction of the client context, version change, and delegation. Pass source references and mandatory obligation IDs to a delegate; the receiving context resolves its own required sections.
 
 The adapters do not return a receipt that proves a recipient saw a rendered body. Do not treat prompt text, `task_context`, a digest string, or a prior hook response as delivery evidence. A renderer can deduplicate controlled text only within one render and only when its in-memory ledger records text that renderer appended to that output. Start every later render with an empty ledger. When a hook is unavailable or untrusted, do not use its route; run the full route through the trusted project CLI or read the full installed/bound skill files, then bypass compact deduplication. The host must still enforce trust and permissions.
 
@@ -914,7 +931,7 @@ The [Pi extension](../installers/multiclient/README.md#run-a-task-through-pi) gi
 
 `python installers/multiclient/adapter/pi_view.py SESSION_FILE` shows these states for each prompt, with the instructions, the models, the calls and the cost. Run it in the project folder. It reads the session file and the journal, starts no service, writes no file and calls no model. A digest and a length stand in place of each prompt, each text before a call and each error text. The same holds for a tool name that the session did not offer and for a request ID that the journal does not give. `withheld.fields` names the fields. `--with-text` adds these texts for the reader at the terminal: keep that output out of shared files.
 
-`calls[].purpose` holds the summary of the operation, and `calls[].reason` the text that the model gave before the call. `calls[].result` is `returned`, `refused` or `interrupted`. An interrupted call has an unknown effect: read the request before another call. `cost` holds the sums of the usage records of Pi, and `charge` uses the prices of its configuration. It is `null` without a record. `gaps` names each damaged line, each answer without a usage record, and the compactions and branch summaries of Pi: Pi stores no count and no usage of their model requests, and `models` and `cost` leave them out.
+`calls[].purpose` holds the summary of the operation, and `calls[].reason` the text that the model gave before the call. `calls[].result` is `returned`, `refused` or `interrupted`. An interrupted call has an unknown effect: read the request before another call. `cost` holds the sums of the usage records of Pi, and `charge` uses the prices of its configuration. It is `null` without a record. `gaps` names each damaged line, each answer without a usage record, and the context compactions and branch summaries of Pi: Pi stores no count and no usage of their model requests, and `models` and `cost` leave them out.
 
 ## Host limits
 

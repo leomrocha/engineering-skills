@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Review-gated project setup that copies the selected skill folders with Python for each client."""
 from __future__ import annotations
-import argparse, base64, contextlib, datetime, fcntl, hashlib, json, logging, os, re, shutil, sys
+import argparse, base64, contextlib, datetime, fcntl, hashlib, json, logging, os, re, shutil, subprocess, sys
 from pathlib import Path
 
 from bind_runtime import (read_manifest, stage_runtime, tree_hash, digest_files, sha_file, code_digests,
@@ -167,6 +167,42 @@ def add_command_skill_options(parser):
                         help='select the Codex project command skill layout')
     choice.add_argument('--no-command-skills', action='store_const', const=False, dest='command_skills',
                         help='omit project command skills for a separate client layout')
+
+
+CAPTURE_CONFIG = Path('.engineering-skills/capture.json')
+CAPTURE_PATHS = [CAPTURE_CONFIG.as_posix(), '_local/workflow-evidence.md', '_local/project-log']
+
+
+def add_capture_option(parser):
+    parser.add_argument('--capture', choices=('on', 'off'),
+                        help='answer of the user to the capture question of the plan; without it the setup changes no capture')
+
+
+def capture_plan(project: Path, answer: str | None) -> dict:
+    """Return the capture state of the project, the answer of the user, or the question for the user."""
+    ensure_no_symlink_ancestors(project, CAPTURE_CONFIG)
+    if (project / CAPTURE_CONFIG).exists():
+        return {'state': 'existing setting stays'}
+    if answer:
+        return {'state': answer}
+    return {'state': 'not asked',
+            'question': 'Does this project record its events (corrections, failures, use of the knowledge) in its own folder _local/, on or off?',
+            'command': 'python -B .engineering-skills/run.py scripts/eng_sk.py capture on'}
+
+
+def set_capture(project: Path, plan: dict) -> dict:
+    """Turn the capture on after the setup. A failure keeps the finished setup and names the command for a retry."""
+    capture = dict(plan.get('capture') or {})
+    if capture.get('state') != 'on':
+        return capture
+    env = {key: value for key, value in os.environ.items() if not key.startswith('ENGINEERING_SKILLS_')}
+    result = subprocess.run([sys.executable, '-B', str(project / '.engineering-skills/run.py'), 'scripts/eng_sk.py', 'capture', 'on'],
+                            cwd=project, env=env, text=True, capture_output=True)
+    if result.returncode:
+        message = (result.stderr or result.stdout).strip()
+        log_info(f'the setup is complete and the capture stays off: {message}')
+        return {'state': 'failed', 'message': message, 'command': 'python -B .engineering-skills/run.py scripts/eng_sk.py capture on'}
+    return {'state': 'on', 'reply': json.loads(result.stdout)}
 
 
 def installing(path: Path) -> Path:
@@ -435,6 +471,9 @@ def plan_stage(args) -> None:
         'planned_paths': [runtime_rel.as_posix(), '.engineering-skills/binding.json', '.engineering-skills/run.py', '.engineering-skills/registry.json', instruction_rel.as_posix(), 'skills-lock.json'] + [p.as_posix() for p in target_paths],
         'scope': 'project', 'telemetry': 'disabled', 'activation_note': 'Reopen or refresh the selected client; file installation alone does not prove skill activation.'
     }
+    plan['capture'] = capture_plan(project, getattr(args, 'capture', None))
+    if plan['capture']['state'] == 'on':
+        plan['planned_paths'] += CAPTURE_PATHS
     plan['plan_id'] = sha_bytes(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode())[:24]
     atomic_write(stage_dir / 'plan.json', (json.dumps(plan, indent=2) + '\n').encode())
     shutil.copy2(HERE / 'run.py', stage_dir / 'run.py')
@@ -596,9 +635,10 @@ def apply_stage(args) -> None:
 def report_applied(project: Path, plan: dict, data_project=None) -> None:
     """Print the result. data_project is the project of the owner when project is the preparation folder of an update."""
     data = data_root_state(Path(data_project or project), project / plan['runtime_relative'])
+    capture = set_capture(project, plan)
     print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
                       'command_skill_conflicts': plan.get('command_skill_conflicts', []),
-                      'instruction': plan['instruction_file'], 'activation': plan['activation_note'], 'data': data}, indent=2))
+                      'instruction': plan['instruction_file'], 'activation': plan['activation_note'], 'data': data, 'capture': capture}, indent=2))
     log_info(data['message'])
 
 def apply_or_resume(args) -> None:
@@ -806,7 +846,7 @@ def apply_disable(args) -> None:
 
 def main() -> int:
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest='cmd',required=True)
-    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage);add_command_skill_options(p)
+    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage);add_command_skill_options(p);add_capture_option(p)
     p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_or_resume)
     p=sub.add_parser('stage-disable');p.add_argument('--project',required=True);p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--stage-dir',required=True);p.set_defaults(fn=preview_disable)
     p=sub.add_parser('apply-disable');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_disable)

@@ -670,6 +670,8 @@ def invoke(store, args):
         given["data"] = read() if given.get("case") is None else None
     elif action == "recall":
         given["text"] = sys.stdin.read() if given.get("text") == "-" else given.get("text")
+    elif action == "capture":
+        given["reply"] = sys.stdin.read() if given["mode"] == "check" else None
     elif action == "record":
         given["data"] = read_exact()
     elif any(item["name"] == "data" for item in interface.offered(interface.find(action), "terminal")):

@@ -105,6 +105,45 @@ class MultiClientSetup(unittest.TestCase):
                 self.assertEqual(result['status'], 'APPLIED')
                 shutil.rmtree(project)
 
+    def capture_setup(self, project, name, *options):
+        stage = self.root / (name + '-stage')
+        plan = json.loads(run([sys.executable, str(SETUP), 'stage', '--client', 'claude-code', '--project', str(project), '--stage-dir', str(stage),
+                               '--runtime', str(RUNTIME), '--skill', 'engineering-writing', *options]).stdout)
+        reply = json.loads(run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage), '--approval', plan['plan_id']], cwd=project).stdout)
+        return plan, reply
+
+    def test_the_plan_asks_the_capture_question_and_the_setup_changes_no_capture(self):
+        project = self.project('capture-question')
+        plan, reply = self.capture_setup(project, 'question')
+        self.assertEqual((plan['capture']['state'], reply['capture']['state']), ('not asked', 'not asked'))
+        self.assertIn('?', plan['capture']['question'])
+        self.assertFalse((project / '.engineering-skills/capture.json').exists())
+        self.assertFalse((project / '_local').exists())
+
+    def test_the_answers_on_and_off_and_an_existing_setting(self):
+        project = self.project('capture-on')
+        plan, reply = self.capture_setup(project, 'on', '--capture', 'on')
+        self.assertIn('_local/project-log', plan['planned_paths'])
+        self.assertEqual((reply['status'], reply['capture']['state'], reply['capture']['reply']['capture']), ('APPLIED', 'on', 'on'))
+        self.assertTrue((project / '_local/project-log/state.json').is_file())
+        off = self.project('capture-off')
+        self.assertEqual(self.capture_setup(off, 'off', '--capture', 'off')[1]['capture'], {'state': 'off'})
+        self.assertFalse((off / '_local').exists())
+        kept = self.project('capture-kept')
+        (kept / '.engineering-skills').mkdir()
+        setting = kept / '.engineering-skills/capture.json'
+        setting.write_text('{"enabled":false,"path":"_local/mine.md"}')
+        self.assertEqual(self.capture_setup(kept, 'kept', '--capture', 'on')[1]['capture'], {'state': 'existing setting stays'})
+        self.assertEqual(setting.read_text(), '{"enabled":false,"path":"_local/mine.md"}')
+
+    def test_a_capture_failure_keeps_the_finished_setup(self):
+        project = self.project('capture-failure')
+        (project / '_local').write_text('a file of the owner')
+        _, reply = self.capture_setup(project, 'failure', '--capture', 'on')
+        self.assertEqual((reply['status'], reply['capture']['state']), ('APPLIED', 'failed'))
+        self.assertTrue((project / '.claude/skills/engineering-writing/SKILL.md').is_file())
+        self.assertEqual((project / '_local').read_text(), 'a file of the owner')
+
     def test_all_skills_install_and_existing_instruction_is_preserved(self):
         clean = self.project('all-skills-clean')
         clean_result, _ = self.install('codex-cli', clean, 'all-skills-clean')

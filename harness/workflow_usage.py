@@ -27,7 +27,7 @@ def report(store, state, *, request_id=None, goal_id=None):
                  if type(goal) is dict and goal.get("goal_id") == goal_id
                  and goal.get("session") == store.session
                  for ref in goal.get("request_refs", []) if type(ref) is dict}
-    selected = []
+    selected, used = [], []
     relevant_conflicts = set()
     for row in rows:
         if row.get("project") != store.key or row.get("session") != store.session:
@@ -45,7 +45,7 @@ def report(store, state, *, request_id=None, goal_id=None):
         if row.get("event_id") in conflicted_ids:
             relevant_conflicts.add(row["event_id"])
             continue
-        selected.append(row)
+        (used if row.get("kind") == "use" else selected).append(row)
 
     operations = [row for row in selected if row.get("kind") == "operation"]
     operations_by_request = defaultdict(list)
@@ -113,7 +113,7 @@ def report(store, state, *, request_id=None, goal_id=None):
                 if row.get("status") == "VERIFIED":
                     recoveries.append(row)
                     del failures[link]
-        if row.get("status") in {"FAILED", "BLOCKED", "INTERRUPTED", "QUARANTINED", "NO_EFFECT", "UNKNOWN"}:
+        if row.get("status") in incidents.FAILURES:
             failures[row["event_id"]] = row
     host_requests = {item.get("request_id") for item in host if item.get("request_id")}
     unmatched = [row["event_id"] for row in operations
@@ -217,9 +217,28 @@ def report(store, state, *, request_id=None, goal_id=None):
             "resource_conditions": "observed" if resource_reviews else "UNKNOWN",
             "duplicate_checks": "observed" if repeated_checks else "UNKNOWN",
         },
+        "uses": _uses(used, [row for row in rows if row.get("project") == store.key and row.get("session") == store.session]),
         "missing_coverage": missing,
         "conflicts": sorted(relevant_conflicts),
     }
+
+
+def _uses(calls, rows):
+    """Count the calls of each family. `used_later` needs a later event that names an ID of the reply."""
+    later, named = {}, set()
+    for row in reversed(rows):
+        if row.get("kind") == "use":
+            later[row["event_id"]] = any(ref in named for ref in row.get("refs") or ())
+        named.update(row.get("input_refs") or ())
+        named.update(row[key] for key in ("request_id", "reused_from") if isinstance(row.get(key), str))
+    result = {}
+    for row in calls:
+        family = result.setdefault(str(row.get("family")), dict(calls=0, outcomes={}, used_later=0, not_observed=0))
+        family["calls"] += 1
+        outcome = str(row.get("outcome"))
+        family["outcomes"][outcome] = family["outcomes"].get(outcome, 0) + 1
+        family["used_later" if later.get(row["event_id"]) else "not_observed"] += 1
+    return result
 
 
 def _known(values):

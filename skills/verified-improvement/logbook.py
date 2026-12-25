@@ -989,6 +989,11 @@ def compact(root):
                 os.close(fd)
 
 
+def compaction_due(store):
+    mark=store.state.get('compact_after')
+    return bool(mark) and store.waiting(store.pointer('compaction'))>=mark
+
+
 def groups_reply(store,state,after,limit):
     check(state is None or state in STATES,'unknown state; the states are '+', '.join(STATES))
     check(after>=0,'invalid --after')
@@ -1595,8 +1600,7 @@ def main():
         store=load(fd)
         result=action(store,args)
         if args.action=='append':
-            mark=store.state.get('compact_after')
-            start=bool(mark) and store.waiting(store.pointer('compaction'))>=mark
+            start=compaction_due(store)
         if args.action in ('compress','compress-closed'):
             store.finish_boundary()
             queue=[key for key,job in store.state['jobs'].items() if job['state']=='pending']
