@@ -31,7 +31,7 @@ class GoalInterleavings(unittest.TestCase):
 
     def test_shared_results_compare_each_typed_effect_without_claiming_goal_completion(self):
         for entry in self.entries:
-            for expected, outcome in ((2, "PASS"), (3, "PENDING"), (2.0, "PENDING")):
+            for expected, outcome in ((2, "PASS"), (3, "PENDING"), (2.0, "PASS"), ("2", "PENDING")):
                 with self.subTest(entry=entry, expected=expected), self.project_case() as case:
                     ref, request = case.request_ref("shared")
                     case.goal("A", [ref])

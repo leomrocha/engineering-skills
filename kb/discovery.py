@@ -7,6 +7,7 @@ Discovery rows preserve source evidence and never create ontology facts.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from contextlib import closing
 import fcntl
 import hashlib
@@ -42,6 +43,11 @@ SEARCH_LIMIT = 100
 EXCERPT_LIMIT = 600
 # A record with more characters is a file and no page: the search reads no page role from it. 0 reads each record.
 ROLE_TEXT = 1_000_000
+# A page of a text source holds at most this count of characters. A longer part of the source gives several pages.
+PAGE_TEXT = 20_000
+# A text file is a data table when this share of its lines has one count of separators or one length.
+TABLE_LINES, TABLE_SHARE, TABLE_WIDTH = 20, 0.9, 40
+TABLE_BYTES = 8_000_000     # the check reads this count of bytes from the start of the file
 # The search for the excerpt of a long text reads one part after the other. Two parts share PART_OVERLAP characters.
 EXCERPT_PART, PART_OVERLAP = 1_000_000, 10_000
 
@@ -851,6 +857,43 @@ def _parse_pages(value):
     return first, last
 
 
+def table_shape(path):
+    """Return the shape of a text file that holds a data table, or '' for reading text.
+
+    The lines of a table have the same count of one separator (at least two), or the same length without a separator.
+    """
+    with open(path, 'rb') as file:
+        data = file.read(TABLE_BYTES)
+        if file.read(1):        # the last line can be a part of a line
+            data = data[:data.rfind(b'\n') + 1]
+    lines = [line for line in data.splitlines() if line.strip()]
+    if len(lines) < TABLE_LINES:
+        return ''
+    for separator, name in ((b'\t', 'a tab'), (b'|', '"|"'), (b';', '";"')):
+        count, share = Counter(line.count(separator) for line in lines).most_common(1)[0]
+        if count >= 2 and share >= TABLE_SHARE * len(lines):
+            return f'{len(lines):,} lines read, with {count + 1} columns, separated by {name}'
+    # Two lengths of a table without separators differ when a text has characters of several bytes.
+    width, share = Counter(map(len, lines)).most_common(1)[0]
+    if width >= TABLE_WIDTH and share >= TABLE_SHARE * len(lines):
+        return f'{len(lines):,} lines read, with {width} bytes each'
+    return ''
+
+
+def page_parts(text, limit=PAGE_TEXT):
+    """Yield the parts of a text, each with at most limit characters, cut after a line, else after a space."""
+    start = 0
+    while len(text) - start > limit:
+        cut = max(text.rfind('\n', start, start + limit), -1) + 1
+        if cut <= start:
+            cut = text.rfind(' ', start, start + limit) + 1
+        if cut <= start:
+            cut = start + limit
+        yield text[start:cut]
+        start = cut
+    yield text[start:]
+
+
 def _extract_records(entry, source_list, batch, source_kind):
     """Reuse the installed extraction pipeline for text and structured sources; images stay metadata-only."""
     if source_kind == 'image':
@@ -881,6 +924,13 @@ def _extract_records(entry, source_list, batch, source_kind):
         return [{'locator': f'{member}:{number}', 'row_locator': f'{member}:{number}',
                  'content': line, 'text_status': 'extracted_text', 'evidence': evidence}
                 for number, line in enumerate(text.splitlines(), 1) if line.strip()], evidence
+    # The key "data_table": false of the source list says that the file is reading text.
+    if (entry.get('data_table') is not False and source_path.suffix.lower() in {'.txt', '.text', '.dat', '.tab', '.tabs'}
+            and (shape := table_shape(source_path))):
+        return None, {'method': 'table-shape', 'status': 'partial', 'source_sha256': _digest(source_path),
+                      'reason': f'this file is a data table ({shape}), so it gives no text page; load its rows with '
+                                'kb/table_import.py, or set "data_table": false in its line of the source list when it '
+                                'is reading text'}
     one_entry['path'] = str(source_path)
     one_entry.pop('extraction', None)
     _atomic_write(one_list, _json(one_entry) + '\n')
@@ -919,12 +969,17 @@ def _extract_records(entry, source_list, batch, source_kind):
             for span in spans:
                 page = span.get('page')
                 locator = f'PDF physical page {page}' if source_kind == 'pdf' and type(page) is int else span['locator']
-                page_rows.append({'locator': locator, 'page_number': page if type(page) is int else None,
-                                  'content': normalized[span['start']:span['end']],
-                                  'language': entry.get('language', ''),
-                                  'text_status': 'native_text_candidate' if source_kind == 'pdf' else 'extracted_text',
-                                  'ocr_status': 'pending' if source_kind == 'pdf' else 'not_applicable',
-                                  'evidence': {**evidence, 'span_sha256': span['span_sha256']}})
+                content = normalized[span['start']:span['end']]
+                # A physical page stays one record.
+                parts = [content] if type(page) is int else list(page_parts(content))
+                for number, part in enumerate(parts, 1):
+                    place = {'part': number, 'parts': len(parts)} if len(parts) > 1 else {}
+                    page_rows.append({'locator': f'{locator}, part {number}' if place else locator,
+                                      'page_number': page if type(page) is int else None,
+                                      'content': part, 'language': entry.get('language', ''),
+                                      'text_status': 'native_text_candidate' if source_kind == 'pdf' else 'extracted_text',
+                                      'ocr_status': 'pending' if source_kind == 'pdf' else 'not_applicable',
+                                      'evidence': {**evidence, 'span_sha256': span['span_sha256'], **place}})
             return page_rows, evidence
         return None, {**evidence, 'status': 'partial',
                       'reason': extracted.get('class_reason') or 'source reader produced metadata without searchable text'}
@@ -1811,9 +1866,27 @@ class _Folds(dict):
 FOLDS = _Folds()
 
 
+class _ByteFolds(dict):
+    """The same form for the UTF-8 bytes of a character outside ASCII."""
+    def __missing__(self, raw):
+        value = self[raw] = FOLDS[ord(raw.decode('utf-8', 'surrogatepass'))].encode('utf-8', 'surrogatepass')
+        return value
+
+
+BYTE_FOLDS = _ByteFolds()
+OUTSIDE_ASCII = re.compile(rb'[\xc2-\xf4][\x80-\xbf]+')
+FOLD_BYTES = 100_000    # characters; a longer text with few characters outside ASCII takes the form of its bytes
+
+
 def _fold(text):
     """Return the text in casefold without diacritics."""
-    return text.lower() if text.isascii() else text.translate(FOLDS)
+    if text.isascii():
+        return text.lower()
+    if len(text) > FOLD_BYTES:
+        raw = text.encode('utf-8', 'surrogatepass')
+        if len(raw) < 1.2 * len(text):
+            return OUTSIDE_ASCII.sub(lambda match: BYTE_FOLDS[match[0]], raw.lower()).decode('utf-8', 'surrogatepass')
+    return text.translate(FOLDS)
 
 
 def _folded(text):
@@ -2588,6 +2661,12 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
         value['content'] = content[text_offset:end]
         records.append(value)
     has_more = offset + len(records) < total
+    absent = {}
+    if not total and (record_id is not None or page is not None):
+        name = f'record {record_id}' if record_id is not None else f'page {page}'
+        absent = {'status': 'record-missing', 'reason': (
+            f'this edition of the source is present and holds no {name}; a new load can give other records, for example '
+            'the parts of a long text; the call without record_id and page lists the present records')}
     parts = {**shorten(selected, 'metadata'), **shorten(selected, 'evidence')}
     return {**parts,
             'source_id': source_id, 'edition_id': selected['edition_id'], 'source_sha256': selected['source_sha256'],
@@ -2595,7 +2674,7 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
             'text_status': selected['text_status'], 'ocr_status': selected['ocr_status'],
             'metadata': selected['metadata'], 'evidence': selected['evidence'], 'records': records,
             'status': selected['discovery_status'], 'has_more': has_more, 'total': total,
-            'next_offset': offset + len(records) if has_more else None}
+            'next_offset': offset + len(records) if has_more else None, **absent}
 
 
 def _evidence_object(value):

@@ -113,6 +113,131 @@ class CauseTests(Recovery):
         self.assertNotIn("somebody", json.dumps(page))
         self.assertEqual(page["diagnostics"], ["malformed attempt record of task absent", "malformed attempt record of task broken"])
 
+    def test_a_failure_code_is_no_cause(self):
+        for number, code in enumerate(("valueerror", "timeout", "permission-denied")):
+            self.add(f"t{number}", "VERIFIED", name=SUBJECTS[number], failed_attempts=[
+                dict(status="FAILED", failure_code=code, time=1), *self.attempts(RARE)])
+        self.add("no-attempt", failure_code="keyerror", name="Valve V-3 seat")
+        self.add("no-code", name="Valve V-4 seat")
+        self.add("private-code", failure_code="/home/x", name="Valve V-5 seat")
+        for name, ident, code, causes in (
+                *((SUBJECTS[number], f"t{number}", code, [None, RARE]) for number, code in enumerate(
+                    ("valueerror", "timeout", "permission-denied"))),
+                ("Valve V-3 seat", "no-attempt", "keyerror", [None]), ("Valve V-4 seat", "no-code", None, [None]),
+                ("Valve V-5 seat", "private-code", None, [None])):
+            with self.subTest(name=name):
+                context = self.context(name)
+                item, = context["failures"]["items"]
+                self.assertEqual([row["cause"] for row in item["causes"]], causes)
+                self.assertEqual(item["causes"][0]["failure_code"], code)
+                group = next(row for row in context["failures"]["groups"]["items"] if row["cause"] is None)
+                self.assertEqual(group["failure_codes"], [code] if code else [])
+                gap, = [row for row in context["gaps"] if row["field"] == "failures.cause"]
+                self.assertEqual((gap["task"], code is None or code in gap["reason"]), (ident, True))
+                self.assertNotIn("/home/x", json.dumps(context))
+
+    def test_two_codes_without_a_cause_give_two_rows_of_the_task(self):
+        self.add("one", "VERIFIED", failed_attempts=[dict(status="FAILED", failure_code=code) for code in ("a", "b", "a")])
+        failures = self.context()["failures"]
+        self.assertEqual([(row["failure_code"], row["attempts"]) for row in failures["items"][0]["causes"]], [("a", 2), ("b", 1)])
+        self.assertEqual([(row["cause"], row["failure_codes"], row["attempts"]) for row in failures["groups"]["items"]], [(None, ["a", "b"], 3)])
+        row = next(row for row in self.ask(f"Audit the {SUBJECTS[0]}.")["recall"] if "runs" in row)
+        self.assertEqual((row.get("cause"), row["failure_codes"]), (None, ["a", "b"]))
+
+
+class DefectiveRecordTests(Recovery):
+    """One defective field leaves the other records, and the other fields of its task, in each reply."""
+
+    def read(self, change, status="FAILED", fresh=False):
+        """Return the recall with and without a text, the hook reply and the start record beside one defective task.
+
+        `fresh` runs the recall commands in new processes.
+        """
+        self.state = self.store.empty()
+        self.add("good", gap=RARE)
+        self.add("bad", status, "the shaft turns", publication=dict(status="PUBLISHED"))
+        change(self.state)
+        self.write(self.state)
+        before = self.journal.read_bytes()
+        request = f"Audit the {SUBJECTS[0]}."
+        found = [self.cli("recall", request), self.cli("recall")] if fresh else [
+            operations.recall_page(self.store, self.store.snapshot(), text) for text in (request, None)]
+        found += [self.ask(request),
+                 json.loads(session_start.recorded_work(self.project).removeprefix(session_start.RECORDED).split("\n")[0])]
+        self.assertEqual(self.journal.read_bytes(), before)
+        for reply in found:
+            self.assertIn(RARE, json.dumps(reply))
+        self.assertGreaterEqual(found[3]["unreadable_records"], 1)
+        return found
+
+    def field(self, **fields):
+        return lambda state: state["jobs"]["bad"].update(fields)
+
+    def test_a_defective_session_belongs_to_no_session(self):
+        for value in (["x"], 5, {"name": "x"}):
+            with self.subTest(value=value):
+                for reply in self.read(self.field(session=value), fresh=True):
+                    self.assertNotIn("the shaft turns", json.dumps(reply))
+                    self.assertNotIn('"bad"', json.dumps(reply))
+                    self.assertNotIn("other_sessions_next", reply)
+
+    def test_a_defective_field_keeps_the_task_and_is_named(self):
+        for key, value, status in (
+                ("status", ["FAILED"], "FAILED"), ("status", None, "FAILED"), ("status", {"a": 1}, "FAILED"),
+                ("guard", "text", "FAILED"), ("guard", ["x"], "BLOCKED"), ("guard", 5, "VERIFIED"),
+                ("claim", "a\0b", "CLAIMED"), ("claim", ["x"], "CLAIMED"), ("claim", 5, "CLAIMED"),
+                ("operation", ["audit"], "VERIFIED"), ("evidence", "text", "BLOCKED"), ("publication", "text", "INTERRUPTED"),
+                ("open_effects", ["text"], "HANDED_OFF"), ("output_reading", "text", "INTERRUPTED")):
+            with self.subTest(key=key, value=value):
+                page, every, _, start = self.read(self.field(**{key: value}, runner_process={"pid": 1}), status)
+                for reply in (page, every):
+                    self.assertIn(f"malformed {key} of task bad", reply["diagnostics"])
+                    self.assertIn("bad", {row["task"] for row in reply["references"]})
+                self.assertEqual(start["total"], 2)
+
+    def test_a_defective_guard_or_status_gives_no_verified_result(self):
+        for key, value in (("guard", "text"), ("status", ["VERIFIED"])):
+            with self.subTest(key=key):
+                page, *_ = self.read(self.field(**{key: value}), "VERIFIED", fresh=True)
+                self.assertNotIn("ELIGIBLE", {row["eligibility"] for row in page["references"]})
+                self.assertEqual(page["context"]["earlier_work"]["items"], [])
+
+    def test_a_defective_effect_can_be_open(self):
+        for change in (self.field(publication="text"),
+                       lambda state: state["attempts"].update(a=dict(request_id="bad", status=["SENT"])),
+                       lambda state: state.update(stage_handoffs=dict(a=dict(request_id="bad", status=None)))):
+            page, *_ = self.read(change, "INTERRUPTED")
+            item, = page["context"]["unfinished"]["items"]
+            self.assertEqual((item["task"], item["effect"]["state"]), ("bad", "unknown"))
+
+    def test_a_defective_active_revision_and_defective_rows(self):
+        for change, text in ((lambda state: state["active"].update(audit=["m"]), "malformed active revision of the procedure audit"),
+                             (lambda state: state["active"].update(audit=5), "malformed active revision of the procedure audit"),
+                             (lambda state: state["attempts"].update(a="text"), "malformed record in attempts"),
+                             (self.field(failed_attempts=[5]), "malformed attempt record of task bad"),
+                             (self.field(completed=float("nan"), request=float("nan")), "malformed task record")):
+            with self.subTest(text=text):
+                page, *_ = self.read(change)
+                self.assertIn(text, page["diagnostics"])
+
+    def test_a_defective_task_of_another_session_has_no_name(self):
+        page, *_ = self.read(self.field(session="one", guard="text"))
+        self.assertEqual(page["diagnostics"], ["malformed guard of a task of another session"])
+
+    def test_the_reference_of_a_defective_task_keeps_its_digest(self):
+        page, *_ = self.read(self.field(guard="text"))
+        found = {row["reference"]["digest"] for row in page["references"] if row["reference"]["id"] == "bad"}
+        self.assertEqual(found, {operations.digest(self.state["jobs"]["bad"])})
+
+    def test_many_defective_records_leave_the_hook_reply(self):
+        def change(state):
+            for number in range(200):
+                state["jobs"][f"bad-{number}"] = dict(state["jobs"]["bad"], request_id=f"bad-{number}", guard="text")
+        page, _, hook, _ = self.read(change)
+        self.assertGreater(hook["recall_diagnostics_omitted"], 0)
+        self.assertEqual(len(hook.get("recall_diagnostics", ())) + hook["recall_diagnostics_omitted"], len(page["diagnostics"]))
+        self.assertIn("recall_next", hook)
+
 
 class CounterexampleTests(Recovery):
     def test_the_active_and_the_used_revision_give_their_counterexamples(self):
@@ -235,6 +360,16 @@ class PlainRecallTests(Recovery):
                 break
             page = self.cli(*shlex.split(page["next"])[1:])
         self.assertEqual((len(rows), len(set(rows))), (page["total"], page["total"]))
+
+    def test_the_command_for_a_session_name_with_a_hyphen(self):
+        for name in ("-x", "--limit", "-a b"):
+            with self.subTest(name=name):
+                self.state = self.store.empty()
+                self.add("one", gap="no unit", session=name)
+                for text in ([], [f"Audit the {SUBJECTS[0]}."]):
+                    row, = self.recall(*text)["other_sessions_next"]
+                    found = self.cli(*shlex.split(row["command"])[1:])
+                    self.assertEqual([item["task"] for item in found["context"]["failures"]["items"]], ["one"])
 
     def test_an_empty_journal_and_an_empty_text(self):
         self.assertEqual(self.recall()["status"], "EMPTY")
@@ -361,6 +496,21 @@ class SessionStartTests(Recovery):
         self.assertEqual(found["other_sessions_next"][0]["command"], "eng_sk --session one recall")
         self.assertNotIn("hidden cause", json.dumps(found))
         self.assertEqual(digest(self.journal.read_bytes()), before)
+
+    def test_a_private_object_is_withheld_and_counted(self):
+        for number, name in enumerate(("/Users/somebody/model.step", "password=hunter2", "C:\\parts\\a.step")):
+            self.add(f"open-{number}", "INTERRUPTED", f"cause {number}", name=name)
+        self.add("plain", gap=RARE)
+        self.add("code", failure_code="valueerror", name=SUBJECTS[1])
+        self.write(self.state)
+        found = self.block()
+        for text in ("somebody", "hunter2", "parts"):
+            self.assertNotIn(text, json.dumps(found))
+        self.assertEqual(found["withheld_objects"], 3)
+        self.assertEqual([(row["task"], row["object"]) for row in found["unfinished"]], [(f"open-{number}", None) for number in range(3)])
+        objects = {row["cause"]: row["object"] for row in found["failures"]}
+        self.assertEqual(objects, {"cause 0": None, "cause 1": None, "cause 2": None, RARE: SUBJECTS[0], None: SUBJECTS[1]})
+        self.assertEqual([row["failure_codes"] for row in found["failures"] if row["cause"] is None], [["valueerror"]])
 
     def test_a_long_list_leaves_room_for_a_rare_cause(self):
         for number in range(300):

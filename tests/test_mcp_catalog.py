@@ -1,7 +1,11 @@
 """Exercise the stdio catalog against shipped snapshots and operator-created KBs."""
-from contextlib import ExitStack, closing, contextmanager
+from concurrent.futures import Future
+from contextlib import ExitStack, closing, contextmanager, redirect_stderr
+import gc
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -9,11 +13,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 KB = Path(__file__).resolve().parents[1] / 'kb'
 sys.path.insert(0, str(KB))
 from mcp_catalog import (CATALOG_TOOLS, catalog_dispatch, has_subject_forms, open_catalog, read_annotation_extensions,
                          read_config, records)
+import mcp_catalog
+import resource_mcp
 
 
 def digest(path):
@@ -565,6 +572,245 @@ def statement_source(path, statements):
     reader.row_factory = sqlite3.Row
     reader.execute('PRAGMA query_only=ON')
     return reader
+
+
+class Exchange:
+    """One server process of a package folder, which a test can change while the process runs."""
+
+    def __init__(self, test, package, *args):
+        self.number, folder = 0, test.root
+        environment = dict(os.environ, HOME=str(folder), XDG_CACHE_HOME=str(folder / 'cache'), XDG_CONFIG_HOME=str(folder / 'settings'))
+        self.errors = open(folder / 'stderr', 'w+')
+        test.addCleanup(self.errors.close)
+        self.process = subprocess.Popen([sys.executable, '-B', package / 'kb/resources.py', 'mcp', *args], cwd=folder / 'project', text=True,
+                                        env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
+        test.addCleanup(self.close)
+        self.ask('initialize', protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='package-test', version='1'))
+        self.line(json.dumps(dict(jsonrpc='2.0', method='notifications/initialized', params={})))
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            self.process.wait(timeout=30)
+        self.process.stdout.close()
+
+    def line(self, text):
+        print(text, file=self.process.stdin, flush=True)
+
+    def reply(self):
+        line = self.process.stdout.readline()
+        if not line:
+            self.errors.seek(0)
+            raise AssertionError('the server closed the connection: ' + self.errors.read()[-800:])
+        return json.loads(line)
+
+    def ask(self, method, **params):
+        self.number += 1
+        self.line(json.dumps(dict(jsonrpc='2.0', id=self.number, method=method, params=params)))
+        return self.reply()
+
+    def call(self, name, **args):
+        result = self.ask('tools/call', name=name, arguments=args)['result']
+        return result['isError'], result['content'][0]['text']
+
+
+class ChangedPackage(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.package = self.root / 'package'
+        (self.root / 'project').mkdir()
+        source = KB.parent
+        for pattern in resource_mcp.PackageFiles.PATTERNS:
+            for path in source.glob(pattern):
+                target = self.package / path.relative_to(source)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(path, target)
+
+    def absent(self):
+        (self.package).rename(self.root / 'moved')
+
+    def test_a_changed_module_changes_no_running_server(self):
+        server = Exchange(self, self.package)
+        # A file of a later version meets the modules in memory: a name is absent, and a module does not compile.
+        (self.package / 'kb/settings.py').write_text('later = True\n')
+        for name in ('kb/catalog_search.py', 'harness/local_models.py', 'kb/consult.py'):
+            (self.package / name).write_text('def broken(:\n')
+        for _ in range(2):
+            failed, text = server.call('list_kbs', detail='references')
+            self.assertFalse(failed, text)
+        self.assertTrue(json.loads(text)['aliases'])
+
+    def test_an_absent_package_gives_its_reason_and_the_next_call_answers_again(self):
+        server = Exchange(self, self.package)
+        self.absent()
+        failed, text = server.call('list_kbs', detail='references')
+        self.assertTrue(failed)
+        self.assertIn('package files of this server changed after its start: contracts/', text)
+        self.assertIn('Start the server again', text)
+        self.assertNotIn(str(self.root), text)
+        (self.root / 'moved').rename(self.package)
+        self.assertFalse(server.call('list_kbs', detail='references')[0])
+
+    def test_a_changed_data_file_is_named(self):
+        server = Exchange(self, self.package)
+        (self.package / 'kb/mcp-catalog.json').write_text('{"engineering": ')
+        failed, text = server.call('list_kbs')
+        self.assertTrue(failed)
+        self.assertIn(' 1 package files of this server changed after its start: kb/mcp-catalog.json.', text)
+
+    def test_a_module_that_does_not_load_refuses_only_its_calls(self):
+        (self.package / 'kb/catalog_search.py').write_text('def broken(:\n')
+        server = Exchange(self, self.package)
+        failed, text = server.call('search_kbs', term='bearing', sources=['engineering'], detail='references')
+        self.assertTrue(failed)
+        self.assertIn('The server could not answer search_kbs (SyntaxError: ', text)
+        self.assertNotIn('changed after its start', text)
+        self.assertNotIn(str(self.root), text)
+        self.assertTrue(server.ask('tools/list')['result']['tools'])
+
+    def test_a_deep_request_gets_an_error_and_the_next_request_an_answer(self):
+        server = Exchange(self, self.package)
+        server.line('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":' + '[' * 60000 + ']' * 60000 + '}')
+        reply = server.reply()
+        self.assertEqual((reply['id'], reply['error']['code']), (None, -32700))
+        self.assertIn('nested', reply['error']['message'])
+        self.assertEqual(server.ask('ping')['result'], {})
+
+    def test_a_refusal_keeps_its_text_after_a_package_change(self):
+        files = resource_mcp.PackageFiles(self.package)
+        unchanged = [ValueError('unknown KB alias'), KeyError('kb'), FileNotFoundError(2, 'absent', '/data/other.json'),
+                     sqlite3.OperationalError('database is locked')]
+        for error in unchanged:
+            with self.subTest(error=error):
+                self.assertEqual(files.reason(error, 'facts'), str(error))
+        (self.package / 'kb/settings.py').write_text('later = True\n')
+        for error in unchanged:
+            with self.subTest(error=error, changed=True):
+                self.assertEqual(files.reason(error, 'facts') == str(error), not isinstance(error, KeyError))
+        with redirect_stderr(io.StringIO()) as log:
+            text = files.reason(ImportError(f'cannot import name x from settings ({self.package}/kb/settings.py)'), 'facts')
+        self.assertIn('(ImportError: cannot import name x from settings (kb/settings.py)). 1 package files', text)
+        self.assertIn('ImportError', log.getvalue())
+
+    def test_a_further_error_of_a_call_and_of_a_later_answer_gets_a_reply(self):
+        def query(db, name, args):
+            if args['id'] == 'now':
+                raise AttributeError('no such part')
+            late = Future()
+            late.set_exception(RuntimeError('provider ended'))
+            return late
+        messages = [dict(id=1, method='initialize', params=dict(protocolVersion='2025-06-18')), dict(method='notifications/initialized'),
+                    *(dict(id=number, method='tools/call', params=dict(name='get', arguments=dict(id=ident)))
+                      for number, ident in enumerate(('now', 'late'), 2)), dict(id=['bad'], method='ping'), dict(id=4, method='ping')]
+        out = io.StringIO()
+        with redirect_stderr(io.StringIO()):
+            resource_mcp.serve(None, query, io.StringIO(''.join(json.dumps(dict(jsonrpc='2.0', **row)) + '\n' for row in messages)), out)
+        replies = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual([row['id'] for row in replies], [1, 2, 3, None, 4])
+        self.assertEqual([row['result']['content'][0]['text'] for row in replies[1:3]], [
+            'The server could not answer get (AttributeError: no such part).', 'The server could not answer get (RuntimeError: provider ended).'])
+
+    def test_a_text_without_a_utf_8_form_gets_a_reply_and_the_connection_stays_open(self):
+        server = Exchange(self, self.package)
+        half = '\ud83d'         # the first half of a surrogate pair
+        for args in (dict(term=half, detail='references'), dict(term='a', sources=[half], detail='references'),
+                     dict(term=half), dict(term='a', sources=[half])):
+            with self.subTest(args=ascii(args)):
+                failed, text = server.call('search_kbs', **args)
+                self.assertFalse(failed, ascii(text))
+                self.assertEqual(json.loads(text)['outcome'], 'incomplete')
+        failed, text = server.call('list_kbs', **{half: 1})
+        self.assertTrue(failed)
+        self.assertIn('unknown argument: ' + half, text)
+        self.assertEqual(server.ask('ping')['result'], {})
+
+    def test_a_line_or_an_id_without_a_utf_8_form_gets_a_reply(self):
+        lines = (b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":"\xff"}}\n'
+                 b'{"jsonrpc":"2.0","id":"\\ud83d","method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n'
+                 b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n')
+        out = io.TextIOWrapper(io.BytesIO(), encoding='utf-8')
+        resource_mcp.serve(None, None, io.TextIOWrapper(io.BytesIO(lines), encoding='utf-8'), out)
+        replies = [json.loads(line) for line in out.buffer.getvalue().splitlines()]
+        self.assertEqual([row['id'] for row in replies], [None, '\ud83d', 2])
+        self.assertEqual(replies[0]['error']['code'], -32700)
+        self.assertEqual(replies[2]['result'], {})
+
+    def test_the_measured_size_of_a_reply_is_the_written_size(self):
+        for text in ('plain', 'é 仕事', 'é \ud83d'):
+            with self.subTest(text=ascii(text)):
+                result = resource_mcp.tool_result(dict(term=text))
+                self.assertEqual(resource_mcp.result_bytes(dict(term=text)), len(resource_mcp.wire_text(result).encode('utf-8')))
+                self.assertEqual(json.loads(resource_mcp.wire_text(result)), result)
+
+    def test_the_server_starts_the_collector_of_python_less_often(self):
+        before = gc.get_threshold()
+        self.addCleanup(gc.set_threshold, *before)
+        self.addCleanup(gc.unfreeze)
+        with patch.object(mcp_catalog, 'serve_knowledge') as serve:
+            mcp_catalog.serve_catalog(None, None)
+        serve.assert_called_once()
+        self.assertTrue(gc.isenabled())
+        self.assertEqual(gc.get_threshold(), mcp_catalog.COLLECTOR_THRESHOLDS)
+        self.assertGreater(gc.get_freeze_count(), 0)
+
+    def test_the_server_loads_the_modules_of_its_calls_before_the_first_request(self):
+        path = self.root / 'store.sqlite3'
+        with closing(sqlite3.connect(path)) as db:
+            for name in ('schema.sql', 'ontology.sql', 'discovery.sql'):
+                db.executescript((KB / name).read_text(encoding='utf-8'))
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('d','Fixture','Rules for tanks')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('e','d','1','fixture','urn:e')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('s','e','1')")
+            db.execute("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                       "VALUES('t','s','requirement','Each outlet valve closes.','','','active','fixture')")
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,statement_id,locator,summary) VALUES('p','s','t','1','An outlet valve.')")
+            db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,passage_id) VALUES('f','x:tank','x:hasPart','x:valve','asserted','p')")
+            db.execute("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) VALUES('r',1,'case','A valve leaks.','Close it.','p')")
+            db.commit()
+        config = self.root / 'catalog.json'
+        config.write_text(json.dumps({'store': path.name}))
+        fact = ['x:tank', 'x:hasPart', 'x:valve']
+        calls = [('list_kbs', {}), ('list_kbs', dict(detail='references')), *(('search_kbs', dict(term=term, sources=['store'], **extra)) for term in (
+            'valve', 'absent words') for extra in ({}, dict(detail='references'))), ('search_autocomplete', dict(term='val', sources=['store'])),
+            *((name, dict(kb='store', term='valve')) for name in ('statements', 'passages', 'facts')),
+            ('meanings', dict(kb='store', term='valve')), ('statement_source', dict(kb='store', id='t')), ('passage_source', dict(kb='store', id='p')),
+            ('fact_record', dict(kb='store', id='f')), ('impact', dict(kb='store', kind='fact', id='f')),
+            ('discovery_record', dict(kb='store', source_id='d')), ('find_rules', dict(kb='store', task='A valve leaks.')),
+            ('answer_goal', dict(kb='store', triple=fact)),
+            ('consult_case', dict(kb='store', observations=[
+                dict(id='o', triple=fact, origin='log', evidence_id='log-1'),
+                dict(id='n', triple=['x:tank', 'x:pressure', '4'], kind='literal', datatype='http://www.w3.org/2001/XMLSchema#decimal',
+                     origin='log', evidence_id='log-2')]))]
+        program = """
+import importlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sys.path[:0] = [str(root / 'kb'), str(root)]
+from resources import query
+import mcp_catalog
+own = lambda: {name for name, module in list(sys.modules.items()) if str(getattr(module, '__file__', None) or '').startswith((str(root / 'kb'), str(root / 'harness')))}
+from harness import components, policy
+from harness.state import Store
+for name in mcp_catalog.CALL_MODULES:
+    importlib.import_module(name)
+before, answered = own(), []
+with mcp_catalog.coordinator(Path(sys.argv[2]), query, project=Path(sys.argv[3])) as (call, _):
+    for name, args in json.loads(sys.argv[4]):
+        try:
+            call(None, name, args)
+            answered.append(name)
+        except (ValueError, KeyError) as error:
+            print(name, error, file=sys.stderr)
+print(json.dumps([sorted(own() - before), answered]))
+"""
+        result = subprocess.run([sys.executable, '-B', '-c', program, KB.parent, config, self.root / 'project', json.dumps(calls)],
+                                capture_output=True, text=True, env=dict(os.environ, XDG_CACHE_HOME=str(self.root / 'cache'), XDG_CONFIG_HOME=str(self.root / 'settings')))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loaded, answered = json.loads(result.stdout)
+        self.assertEqual(answered, [name for name, _ in calls], result.stderr)
+        self.assertEqual(loaded, [], 'a call loads these modules: add them to mcp_catalog.CALL_MODULES')
 
 
 class ToolTexts(unittest.TestCase):

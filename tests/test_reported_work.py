@@ -1,0 +1,429 @@
+"""Work that an agent did outside the launcher enters the records as REPORTED, and it verifies and permits nothing."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+from harness import operations, reported_work, session_start
+from test_session_recovery import Recovery
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKS = (
+    dict(id="winch", object="Harbor gate winch", goal="Stop the gate at 90 degrees", kind="correction", files=["src/winch.py"],
+         result="The gate stops.", checks=dict(passed=["winch 4 of 4"], failed=[], not_run=[]),
+         failures=[dict(failure="stop at 12 degrees", cause="the switch reads the raw count", correction="convert the count",
+                        code="E12", time="2031-02-03")],
+         decisions=[dict(decision="keep the switch", reason="no sensor below 5 degrees", alternatives=[])],
+         counterexamples=[dict(reason="a gate at 0 degrees does not move", input=0, expected=None)],
+         open_points=["no test with a load"], sources=["drawing 7"], commit="0a1b2c3", date="2031-02-03"),
+    dict(id="menu", object="Canteen menu import", result=dict(rows=12), failures=["two dishes have no price"], open_points=[]),
+    dict(id="sensor", object="Humidity sensor H7", checks=dict(failed=["calibration at 80 percent"]),
+         failures=[dict(cause="the table has no row above 75 percent")], counterexamples=["a dry sensor gives no value"]),
+)
+
+
+class Reported(Recovery):
+    def record(self, value=None, *options, **fields):
+        return self.cli(*options, "record", event=dict(value or {}, **fields) or None)
+
+    def raw(self, text, *options):
+        """Return the exit code, the reply and the error of one call with an exact input."""
+        done = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), *options, "record"], cwd=self.project,
+                              input=text.encode() if isinstance(text, str) else text, capture_output=True, timeout=30)
+        return done.returncode, json.loads(done.stdout or "{}"), json.loads(done.stderr or "{}")
+
+    def stored(self):
+        return json.loads(self.journal.read_text())["reported_work"]
+
+    def page(self, name=None, *options):
+        return self.cli("recall", *([f"Audit the {name}."] if name else []), *options)
+
+    def prompt(self, name):
+        reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=f"Audit the {name}."))
+        return reply["hookSpecificOutput"]["additionalContext"]
+
+    def handed(self, name):
+        return self.cli("delegate", event=dict(request=f"Audit the {name}.", task="Read it.", inputs=[], outputs=[]))["assignment"]
+
+    def replies(self, name):
+        """Return each reply that another agent or a later session receives."""
+        return dict(recall=json.dumps(self.page(name)), every=json.dumps(self.page()), hook=self.prompt(name),
+                    start=session_start.recorded_work(self.project), delegate=json.dumps(self.handed(name)))
+
+
+class RecordTests(Reported):
+    def test_each_reader_gives_the_record_with_its_word(self):
+        for work in WORKS:
+            self.record(work)
+        for work in WORKS:
+            with self.subTest(work["id"]):
+                ident, name = "reported:" + work["id"], work["object"]
+                context = self.page(name)["context"]
+                item, = context["reported_work"]["items"]
+                self.assertEqual((item["status"], item["task"], item["authority"]), ("REPORTED", ident, "NONE"))
+                self.assertEqual({key: item[key] for key in work if key != "id"},
+                                 {key: value for key, value in work.items() if key != "id"})
+                failure, = context["failures"]["items"]
+                self.assertEqual((failure["status"], failure["task"]), ("REPORTED", ident))
+                self.assertEqual([row["statuses"] for row in context["failures"]["groups"]["items"]], [{"REPORTED": 1}])
+                self.assertEqual(context["earlier_work"]["total"], 0)
+                for reader, text in self.replies(name).items():
+                    self.assertIn("REPORTED", text, reader)
+                    self.assertIn(ident, text, reader)
+                    self.assertNotIn("VERIFIED", text.replace("NOT_VERIFIED", ""), reader)
+        page = self.page()
+        self.assertEqual((page["searched"]["tasks"], page["context"]["reported_work"]["total"]), (3, 3))
+
+    def test_a_cause_comes_with_its_correction_and_a_failure_text_is_no_cause(self):
+        self.record(WORKS[0])
+        self.record(WORKS[1])
+        group, = self.page(WORKS[0]["object"])["context"]["failures"]["groups"]["items"]
+        self.assertEqual((group["cause"], group["corrections"], group["failures"], group["failure_codes"]),
+                         ("the switch reads the raw count", ["convert the count"], ["stop at 12 degrees"], ["E12"]))
+        self.assertEqual((group["first"], group["last"], group["retries"]), (None, None, 0))
+        context = self.page(WORKS[1]["object"])["context"]
+        group, = context["failures"]["groups"]["items"]
+        self.assertEqual((group["cause"], group["failures"]), (None, ["two dishes have no price"]))
+        self.assertIn("holds no cause", next(row["reason"] for row in context["gaps"] if row["field"] == "failures.cause"))
+        self.assertIn("two dishes have no price", self.prompt(WORKS[1]["object"]))
+
+    def test_each_absent_value_has_a_name_and_no_value_is_invented(self):
+        cases = (
+            ({}, set(reported_work.FIELDS)),
+            (dict(object="Door 3", files=[], failures=[], decisions=None), set(reported_work.FIELDS) - {"object", "files", "failures"}),
+            (dict(checks=dict(passed=[]), failures=["no light"], decisions=["use a lamp"], counterexamples=["a dark room"]),
+             set(reported_work.FIELDS) - {"checks", "failures", "decisions", "counterexamples"} | {
+                 "checks.failed", "checks.not_run", "failures[0].cause", "failures[0].correction", "failures[0].code", "failures[0].time",
+                 "decisions[0].reason", "decisions[0].alternatives", "counterexamples[0].input", "counterexamples[0].expected"}),
+        )
+        for value, expected in cases:
+            with self.subTest(value=value):
+                code, reply, _ = self.raw(json.dumps(value))
+                self.assertEqual((code, reply["status"], reply["state"], reply["revision"]), (0, "REPORTED", "RECORDED", 1))
+                self.assertEqual({row["field"] for row in reply["missing"]}, expected)
+                self.assertTrue(all(row["affects"] and "reason" not in row for row in reply["missing"]))
+                shown = self.cli("status", reply["id"])
+                self.assertEqual({key: shown[key] for key in reported_work.FIELDS if key in shown},
+                                 {key: item for key, item in value.items() if item is not None})
+                self.assertEqual(shown["missing"], reply["missing"])
+                self.assertEqual(self.stored()[reply["id"]]["revisions"][0]["given"], value)
+
+    def test_an_unusable_value_stays_and_has_a_reason(self):
+        value = dict(object=7, goal=" ", files="a.py", checks=["all"], open_points={}, failures=[3, dict(cause=["x"])], decisions="one",
+                     status="VERIFIED", authority="ALL", verified=True, continues="absent", extra=1)
+        reply = self.record(value, id="odd")
+        reasons = {row["field"]: row.get("reason") for row in reply["missing"]}
+        for name in ("object", "goal", "files", "checks", "open_points", "failures[0]", "failures[1].cause", "decisions", "continues"):
+            self.assertTrue(reasons[name], name)
+        self.assertEqual(set(reply["unknown_fields"]), {"status", "authority", "verified", "extra"})
+        self.assertEqual((reply["status"], reply["authority"]), ("REPORTED", "NONE"))
+        self.assertEqual(self.stored()["reported:odd"]["revisions"][0]["given"], value)
+        page = self.page()
+        self.assertEqual([row["status"] for row in page["context"]["reported_work"]["items"]], ["REPORTED"])
+        self.assertIn("REPORTED", session_start.recorded_work(self.project))
+
+    def test_a_correction_adds_a_revision_and_keeps_the_earlier_ones(self):
+        first = self.record(WORKS[0])
+        before = json.dumps(self.stored()["reported:winch"]["revisions"][0])
+        journal = self.journal.read_bytes()
+        self.assertEqual([self.record(WORKS[0])[key] for key in ("state", "revision")], ["UNCHANGED", 1])
+        self.assertEqual(self.record(id="reported:winch", goal=WORKS[0]["goal"])["state"], "UNCHANGED")
+        self.assertEqual(self.journal.read_bytes(), journal)
+        second = self.record(id="winch", result="The gate stops at 89 degrees.", corrects=1)
+        third = self.record(id="winch", commit=None, corrects=1)
+        self.assertEqual([(row["state"], row["revision"]) for row in (first, second, third)],
+                         [("RECORDED", 1), ("CORRECTED", 2), ("CORRECTED", 3)])
+        self.assertNotIn("later_revisions", second)
+        self.assertEqual(third["later_revisions"], [2])
+        self.assertIn("commit", [row["field"] for row in third["missing"]])
+        shown = self.cli("status", "reported:winch")
+        self.assertEqual((shown["result"], shown["goal"], "commit" in shown), ("The gate stops at 89 degrees.", WORKS[0]["goal"], False))
+        record, = self.cli("status", "reported:winch", "--detail", "record")["records"]
+        self.assertEqual(record["record"], self.stored()["reported:winch"])
+        self.assertEqual(json.dumps(record["record"]["revisions"][0]), before)
+        self.assertEqual(self.page(WORKS[0]["object"])["context"]["reported_work"]["items"][0]["revision"], 3)
+        self.assertEqual({row["field"]: row.get("reason") for row in self.record(id="winch", date="x", corrects=9)["missing"]}["corrects"],
+                         "the record had no revision with this number")
+
+    def test_a_repeated_call_without_an_id_cancels_no_correction(self):
+        value = dict(object="Door 3", result="open")
+        first = self.record(value)
+        self.record(id=first["id"], result="closed")
+        again = self.record(value)
+        self.assertEqual((again["id"], again["state"], again["revision"]), (first["id"], "UNCHANGED", 2))
+        self.assertEqual(self.cli("status", first["id"])["result"], "closed")
+
+    def test_each_refusal_leaves_the_journal(self):
+        self.record(WORKS[0])
+        before = self.journal.read_bytes()
+        for text in ("", "{", "[]", '"a"', '{"goal": "a", "goal": "b"}', '{"failures": [{"cause": "a", "cause": "b"}]}', '{"result": NaN}',
+                     '{"result": 1e999}', '{"result": "\\ud800"}', b"\xff", '{"id": ""}', '{"id": 4}', '{"id": "a\\nb"}', '{"id": "reported:"}',
+                     '{"id": "/Users/one/work"}', '{"id": "reported:/opt/work"}', '{"id": "../work"}', '{"id": "api key 7"}', "[" * 50000):
+            with self.subTest(text=text[:40]):
+                code, reply, error = self.raw(text)
+                self.assertEqual((code, reply, error["status"]), (2, {}, "BLOCKED"))
+                self.assertTrue(error["reason"])
+                self.assertNotIn("/Users/one", error["reason"])
+        code, _, error = self.raw(json.dumps(dict(id="winch", result="other")), "--session", "two")
+        self.assertEqual((code, "another session" in error["reason"]), (2, True))
+        self.assertEqual(self.journal.read_bytes(), before)
+        self.cli("control", "/eng_sk_harness off")
+        before = self.journal.read_bytes()
+        self.assertEqual(self.raw('{"id": "late"}')[0], 2)
+        self.assertEqual(self.journal.read_bytes(), before)
+
+
+class AuthorityTests(Reported):
+    def test_no_command_of_the_launcher_runs_or_reuses_a_record(self):
+        self.record(WORKS[0], status="VERIFIED", operation="audit", output_digest="0" * 64)
+        before = self.journal.read_bytes()
+        for arguments in (("resume",), ("recover",), ("cancel",), ("recall", "--task")):
+            with self.subTest(arguments=arguments):
+                done = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), *arguments, "reported:winch"],
+                                      cwd=self.project, capture_output=True, text=True, timeout=30)
+                self.assertEqual(done.returncode, 2)
+                self.assertIn("reported work", json.loads(done.stderr)["reason"])
+        self.assertEqual(self.journal.read_bytes(), before)
+        state = self.store.snapshot()
+        self.assertEqual(state["jobs"], {})
+        self.assertEqual(self.cli("inspect")["jobs"], {})
+        request = dict(request_id="new", input={"value": 1}, conditions=dict(object=WORKS[0]["object"]))
+        self.assertEqual(operations.prior_lookup_receipts(self.store, state, "audit", request, None, None), {})
+        scope = dict(object=WORKS[0]["object"])
+        self.assertEqual(operations.recall_projection(self.store, state, scope)["references"], [])
+
+    def test_the_launcher_refuses_a_request_id_of_a_record(self):
+        with self.assertRaisesRegex(ValueError, "choose another request ID"):
+            operations.prepare(self.store, "audit", dict(request_id="reported:winch", input={}))
+        with self.assertRaisesRegex(ValueError, "completed receipt|unavailable|unknown"):
+            self.record(WORKS[0])
+            operations.prepare(self.store, "audit", dict(request_id="next", input={}, recheck=dict(
+                reason="again", previous_request_id="reported:winch")))
+
+    def test_causes_of_the_launcher_and_of_a_record_stand_in_one_group(self):
+        cause = WORKS[0]["failures"][0]["cause"]
+        self.add("run", gap=cause, name=WORKS[0]["object"])
+        self.write(self.state)
+        self.record(WORKS[0])
+        self.record(id="later", object=WORKS[0]["object"], continues="winch", failures=[dict(cause=cause)])
+        related = operations.related_recall(self.store, self.store.snapshot(), f"Audit the {WORKS[0]['object']}.")
+        group, = related["causes"]
+        self.assertEqual((group["runs"], group["attempts"], group["retries"], group["statuses"]), (2, 3, 1, {"FAILED": 1, "REPORTED": 2}))
+        self.assertEqual(group["corrections"], ["convert the count"])
+        self.assertNotIn("continues", [row["field"] for row in self.cli("status", "reported:later")["missing"]])
+
+    def test_a_project_without_a_record_keeps_its_replies(self):
+        self.add("run", gap="no unit")
+        context = self.context()
+        self.assertEqual(context["reported_work"], dict(total=0, items=[]))
+        group, = context["failures"]["groups"]["items"]
+        self.assertFalse({"failures", "corrections"} & group.keys())
+        self.assertNotIn("reported", session_start.recorded_work(self.project))
+
+
+class PrivacyTests(Reported):
+    def test_no_reader_shows_a_path_or_an_access_value(self):
+        hidden = ("/Users/someone/ZEBRA", "api_key=ZEBRA", "the password is ZEBRA", "db_pass=ZEBRA")
+        for number, text in enumerate(hidden):
+            name = f"Valve V{number}"
+            value = dict(id=f"v{number}", object=name, goal=text, kind=text, files=["src/a.py", text], result=dict(out=[text]),
+                         checks=dict(passed=[text], failed=["seal"], not_run=[]), open_points=[text, "no gauge"], sources=[text],
+                         failures=[dict(failure=text, cause=text, correction=text, code=text, time=text)],
+                         decisions=[dict(decision=text, reason=text, alternatives=[text])],
+                         counterexamples=[dict(reason=text, input={"path": text}, expected=text)],
+                         commit=text, date=text, continues=text, other=text)
+            with self.subTest(text=text):
+                reply = self.record(value)
+                self.assertEqual(self.cli("status", reply["id"])["goal"], text)
+                for reader, shown in self.replies(name).items():
+                    self.assertNotIn("ZEBRA", shown, reader)
+                    self.assertIn("REPORTED", shown, reader)
+                context = self.page(name)["context"]
+                item = next(row for row in context["reported_work"]["items"] if row["task"] == reply["id"])
+                self.assertEqual((item["files"], item["open_points"], item["checks"]["failed"]), (["src/a.py"], ["no gauge"], ["seal"]))
+                named = {row["field"]: row for row in context["gaps"] if row.get("task") == reply["id"]}
+                self.assertIn("reported_work.goal", named)
+                self.assertIn("--detail record", named["reported_work.goal"]["search"])
+
+    def test_a_private_object_is_named_and_a_protected_word_alone_is_a_name(self):
+        reply = self.record(id="far", object="Drawing /Users/someone/ZEBRA")
+        self.assertIn("no recall shows it", next(row["reason"] for row in reply["missing"] if row["field"] == "object"))
+        for shown in (json.dumps(self.page()), session_start.recorded_work(self.project)):
+            self.assertNotIn("ZEBRA", shown)
+            self.assertIn("reported:far", shown)
+        self.record(id="reset", object="Token refresh service")
+        self.assertEqual(self.page("Token refresh service")["context"]["reported_work"]["total"], 1)
+
+    def test_a_file_out_of_the_project_stays_in_the_record(self):
+        self.record(id="files", object="Valve V9", files=["src/a.py", "../other/b.py", "/opt/c.py", "~/d.py"])
+        item, = self.page("Valve V9")["context"]["reported_work"]["items"]
+        self.assertEqual(item["files"], ["src/a.py"])
+
+    def test_each_path_out_of_the_project_stays_in_the_record(self):
+        paths = ("/opt/ZEBRA/x", "/Volumes/ZEBRA/x", "/srv/ZEBRA", "/data/ZEBRA/x", "D:/ZEBRA/x", "~/ZEBRA/x", "../ZEBRA/x", "~ZEBRA/x",
+                 "\\\\host\\ZEBRA")
+        names = ("Boiler burner", "Crane hook", "Lathe chuck", "Pump seal", "Door lock", "Kiln fan", "Tank gauge", "Belt motor", "Lamp relay")
+        texts = [form.format(path) for path in paths for form in ("log in {}", "{}", "first line\n{}", "日志{}", "run >{}")]
+        for number, place in enumerate(range(0, len(texts), 5)):
+            some, name = texts[place:place + 5], names[number]
+            with self.subTest(path=paths[number]):
+                for part, text in enumerate(some):
+                    self.record(id=f"v{number}-{part}", object=name, goal=text, result=dict(out=text) if part else text,
+                                sources=[text, "drawing 7"], open_points=[text], decisions=[dict(decision=text, reason=text)],
+                                failures=[dict(failure=text, cause=text, correction=text, code=text)],
+                                counterexamples=[dict(reason=text, input=text)])
+                for reader, shown in self.replies(name).items():
+                    self.assertNotIn("ZEBRA", shown, reader)
+                    if reader in ("recall", "every", "delegate"):  # The hook and the start text have a size limit.
+                        self.assertIn(f"reported:v{number}-0", shown, reader)
+                context = self.page(name)["context"]
+                self.assertEqual([row["sources"] for row in context["reported_work"]["items"]], [["drawing 7"]] * 5)
+                named = [row["task"] for row in context["gaps"] if row["field"] == "reported_work.goal"]
+                self.assertEqual(sorted(named), [f"reported:v{number}-{part}" for part in range(5)])
+        self.record(id="far", object="Drawing /opt/ZEBRA/thing")
+        for shown in (json.dumps(self.page()), session_start.recorded_work(self.project)):
+            self.assertNotIn("ZEBRA", shown)
+
+    def test_a_text_with_a_slash_and_no_path_out_of_the_project_stays_readable(self):
+        texts = ["GET /api/orders gives 200", "about ~3/4 of the rows", "read ./data/a.csv and src/data/b.csv", "https://example.org/data/x",
+                 "$(ROOT)/data/x and ${ROOT}/opt/x", "tests/*/data/a.json", "12 N/mm and/or 3 km/h", "wait ... / then go"]
+        self.record(id="open", object="Orders /api/orders", open_points=texts, sources=["https://example.org/opt/x"])
+        item, = self.page()["context"]["reported_work"]["items"]
+        self.assertEqual((item["object"], item["open_points"], item["sources"]), ("Orders /api/orders", texts, ["https://example.org/opt/x"]))
+
+    def test_a_source_with_an_absolute_path_stays_in_the_record(self):
+        self.record(id="sources", object="Valve V9", sources=["/work/ZEBRA/a.pdf", "drawing 7"])
+        self.assertEqual(self.page("Valve V9")["context"]["reported_work"]["items"][0]["sources"], ["drawing 7"])
+
+
+class SessionAndDefectTests(Reported):
+    def test_another_session_receives_a_count_and_no_text(self):
+        self.record(WORKS[0], "--session", "one")
+        page = self.page(WORKS[0]["object"])
+        self.assertEqual((page["context"]["reported_work"]["total"], page["other_sessions"]["statuses"]), (0, {"REPORTED": 1}))
+        self.assertNotIn("reported:winch", json.dumps(page))
+        self.assertIn("--session one recall", page["other_sessions_next"][0]["command"])
+        self.cli("status", "reported:winch", success=False)
+        self.assertEqual(self.record(dict(WORKS[0], id=None))["state"], "RECORDED")
+
+    def test_a_defective_record_leaves_the_others(self):
+        self.record(WORKS[1])
+        good = self.stored()
+        entry = good["reported:menu"]
+        own = {key: entry[key] for key in ("project", "actor", "session")}
+        for name, defect in dict(text="lost", empty=dict(own, revisions=[]), number=dict(own, revisions=[dict(revision=4, given={}, recorded_at=1)]),
+                                 given=dict(own, revisions=[dict(revision=1, given=[], recorded_at=1)]), owner=dict(entry, actor=None)).items():
+            with self.subTest(name):
+                state = json.loads(self.journal.read_text())
+                state["reported_work"] = {**good, "reported:bad": defect}
+                self.write(state)
+                for reader, shown in self.replies(WORKS[1]["object"]).items():
+                    self.assertIn("reported:menu", shown, reader)
+                self.assertTrue(any("malformed reported record" in row for row in self.page()["diagnostics"]))
+                self.assertEqual(self.raw('{"id": "bad", "goal": "x"}')[0], 2)
+        for defect in ([], "x", None):
+            with self.subTest(map=defect):
+                state["reported_work"] = defect
+                self.write(state)
+                self.assertIn("malformed map of the reported work", self.page()["diagnostics"])
+                self.assertEqual(self.raw("{}")[0], 2)
+
+    def test_a_deep_value_is_named_and_leaves_the_other_records(self):
+        self.record(WORKS[1])
+        for number, (levels, field) in enumerate(((1100, "result"), (9000, "result"), (3000, "decisions"), (1100, "checks"))):
+            with self.subTest(levels=levels, field=field):
+                name = f"Gate G{number}"
+                deep = "[" * levels + "]" * levels
+                code, reply, _ = self.raw(f'{{"id": "deep{number}", "object": "{name}", "goal": "close", "{field}": '
+                                          + (f'{{"passed": ["leaf 3 of 3", {deep}]}}}}' if field == "checks" else deep + "}"))
+                self.assertEqual((code, reply["status"]), (0, "REPORTED"))
+                for reader, shown in self.replies(name).items():
+                    self.assertIn(f"reported:deep{number}", shown, reader)
+                context = self.page(name)["context"]
+                item, = context["reported_work"]["items"]
+                self.assertEqual(item["goal"], "close")
+                if field == "checks":
+                    self.assertEqual(item["checks"]["passed"][0], "leaf 3 of 3")
+                gap, = [row for row in context["gaps"] if row["field"].startswith(f"reported_work.{field}")]
+                self.assertIn("more than 200", gap["reason"])
+                self.assertIn("--detail record", gap["search"])
+                self.assertIn("reported:menu", [row["task"] for row in self.page()["context"]["reported_work"]["items"]])
+
+    def test_the_depth_of_a_reply_has_one_boundary(self):
+        def nested(levels):
+            value = []
+            for _ in range(levels - 1):
+                value = [value]
+            return value
+
+        for levels, names in ((203, []), (204, ["result[0][0][0]"])):
+            with self.subTest(levels=levels):
+                shown, withheld, deep = reported_work.readable_parts(dict(result=nested(levels)), operations.PRIVATE_TEXT)
+                self.assertEqual((withheld, deep), ([], names))
+                self.assertEqual(shown["result"] == nested(levels), not names)
+
+    def test_a_journal_without_the_map_accepts_a_record(self):
+        self.add("run", gap="no unit")
+        del self.state["reported_work"]
+        self.write(self.state)
+        before = json.loads(self.journal.read_text())
+        self.record(WORKS[2])
+        after = json.loads(self.journal.read_text())
+        self.assertEqual({key: after[key] for key in before}, before)
+
+    def test_an_old_task_with_the_id_of_a_record_stays_visible(self):
+        self.record(WORKS[2])
+        state = json.loads(self.journal.read_text())
+        state["jobs"]["reported:sensor"] = dict(self.job("reported:sensor", scope=dict(object="Old pump"), status="FAILED"), gap="no oil")
+        self.write(state)
+        self.assertEqual(self.cli("status", "reported:sensor", success=False)["status"], "FAILED")
+        page = self.page("Old pump")
+        self.assertEqual(page["context"]["failures"]["items"][0]["cause"], "no oil")
+        self.assertTrue(any("has the ID of the reported record" in row for row in page["diagnostics"]))
+
+    def test_a_launcher_task_with_the_status_reported_is_no_record(self):
+        self.add("odd", "REPORTED")
+        self.write(self.state)
+        self.record(WORKS[2])
+        page = self.page()
+        self.assertEqual((page["searched"]["tasks"], page["context"]["reported_work"]["total"]), (2, 1))
+        self.assertIn("reported:sensor", session_start.recorded_work(self.project))
+
+    def test_many_records_give_their_count(self):
+        code = ("import sys; from harness import operations; from harness.state import Store\n"
+                "for number in range(60): operations.record_work(Store('.'), dict(id=f'n{number}', object='Lock L4', result='r' * 400, "
+                "failures=[dict(cause=f'cause {number} ' + 'c' * 200)]))")
+        subprocess.run([sys.executable, "-B", "-c", code], cwd=self.project, env=dict(os.environ, PYTHONPATH=str(ROOT)), check=True)
+        text = session_start.recorded_work(self.project)
+        self.assertLessEqual(len(text), session_start.SESSION_TEXT)
+        value = json.loads(text.split("\n")[0].removeprefix(session_start.RECORDED))
+        self.assertEqual(len(value["reported"]) + value["reported_omitted"], 60)
+        self.assertEqual(len(value["failures"]) + value["failures_omitted"], 60)
+        self.assertEqual(value["reported"][0]["task"], "reported:n59")
+        reported = self.page("Lock L4", "--limit", "5")["context"]["reported_work"]
+        self.assertEqual((reported["total"], len(reported["items"]), "--limit all" in reported["more"]), (60, 5, True))
+        self.assertIn("recall_next", self.prompt("Lock L4"))
+
+
+class ConcurrentTests(Reported):
+    def test_writers_at_the_same_time_lose_no_record_and_no_field(self):
+        self.record(id="shared", object="Lock L4")
+        code = ("import sys; from harness import operations; from harness.state import Store\nname = sys.argv[1]\n"
+                "for number in range(5):\n    operations.record_work(Store('.'), dict(id=f'{name}-{number}', object='Lock L4'))\n"
+                "    operations.record_work(Store('.'), dict(id='shared', corrects=1, **{name: f'{number}'}))\n")
+        running = [subprocess.Popen([sys.executable, "-B", "-c", code, name], cwd=self.project, env=dict(os.environ, PYTHONPATH=str(ROOT)))
+                   for name in ("goal", "commit", "date", "kind")]
+        self.assertEqual([process.wait(60) for process in running], [0] * 4)
+        stored = self.stored()
+        self.assertEqual(len(stored), 21)
+        rows = stored["reported:shared"]["revisions"]
+        self.assertEqual([row["revision"] for row in rows], list(range(1, 22)))
+        self.assertEqual({key: value for key, value in reported_work.present(stored["reported:shared"]).items() if key != "object"},
+                         dict.fromkeys(("goal", "commit", "date", "kind"), "4"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -188,7 +188,7 @@ class Purposes(Project):
         spec["cases"] = [dict(input=dict(speed=amount(3, "mm"), purpose="order"), expected=dict(flow=9)),
                          dict(input=dict(speed=amount(3, "mm"), purpose="size"), expected=dict(flow=6))]
         receipt = self.activate(spec)
-        self.assertEqual((receipt["purpose"], "purpose_note" in receipt), ("input", False))
+        self.assertEqual((receipt["purpose"], "purpose_note" in receipt), ("input", True))
         self.assertEqual(self.run_job("size", purpose="size")["result"]["flow"], 6)
         order = self.run_job("order", purpose="order")
         self.assertEqual((order["result"]["flow"], self.differs(order)), (9, ["input.purpose"]))
@@ -196,16 +196,66 @@ class Purposes(Project):
         with self.assertRaisesRegex(ValueError, "unexpected result at flow"):
             registry.stage(self.store, spec)
 
-    def test_a_program_gets_no_undeclared_purpose_and_the_stage_names_its_file(self):
+    def test_a_program_that_reads_an_undeclared_purpose_with_a_default_gets_it(self):
+        bodies = dict(get="flow=given['speed']['value'] * (3 if given.get('purpose') == 'order' else 2)",
+                      member="flow=given['speed']['value'] * (3 if 'order' in given.get('pur' 'pose', '') else 2)",
+                      unpacked="flow=(lambda speed, purpose=None, **rest: speed['value'] * (3 if purpose == 'order' else 2))(**given)")
+        for name, body in bodies.items():
+            with self.subTest(name):
+                known = ("flow-" + name, *FLOW[1:])
+                spec = self.contract(known)
+                (self.project / "flow.py").write_text(PROGRAM.format(body=body))
+                receipt = self.activate(spec)
+                self.assertEqual(receipt["purpose"], "input")
+                self.assertIn("flow.py names purpose, and the contract does not", receipt["purpose_note"])
+                first, second = self.run_job(name + "-1", known), self.run_job(name + "-2", known, purpose="order")
+                self.assertEqual((first["result"]["flow"], second["result"]["flow"]), (6, 9))
+                self.assertEqual(self.differs(second), ["input.purpose"])
+                self.assertEqual(self.run_job(name + "-3", known, object="part 1")["calculation_record"]["reused_from"]["request_id"],
+                                 name + "-1")
+
+    def test_a_stage_that_missed_the_purpose_of_the_program_shares_nothing_more(self):
         spec = self.contract()
         (self.project / "flow.py").write_text(PROGRAM.format(
-            body="flow=given['speed']['value'] * 2, seen=given.get('purpose', 'none'), names=sorted(given)"))
+            body="flow=given['speed']['value'] * (3 if given.get('purpose') == 'order' else 2)"))
+        with patch.object(registry, "purpose_readers", return_value=[]):
+            self.assertEqual(self.activate(spec)["purpose"], "shared")
+            self.assertEqual(self.run_job("one", purpose="order")["result"]["flow"], 6)
+        job = self.run_job("two", purpose="order", object="part 1")
+        self.assertEqual((job["result"]["flow"], self.differs(job)), (9, ["input.purpose"]))
+
+    def test_a_comment_and_a_description_do_not_read_the_purpose(self):
+        spec = self.contract()
+        (self.project / "flow.py").write_text('"""The purpose of this file: a flow."""\n# Each purpose has one flow.\n' + PROGRAM.format(
+            body="flow=given['speed']['value'] * 2, names=sorted(given)"))
         receipt = self.activate(spec)
-        self.assertEqual(receipt["purpose"], "shared")
-        self.assertIn("flow.py names purpose, and the contract does not", receipt["purpose_note"])
+        self.assertEqual((receipt["purpose"], "purpose_note" in receipt), ("shared", False))
         first, second = self.run_job("one"), self.run_job("two", purpose="order")
-        self.assertEqual((first["result"]["seen"], first["result"]["names"]), ("none", ["input_revision", "object", "speed"]))
+        self.assertEqual(first["result"]["names"], ["input_revision", "object", "speed"])
         self.assertEqual(second["result"], first["result"])
+
+    def test_the_purpose_of_the_input_comes_before_the_one_of_the_conditions(self):
+        conditions = dict(site="A", purpose="torque table")
+        self.ready(conditions=conditions)
+        first, second, third = (self.run_job(ident, conditions=conditions, purpose=purpose) for ident, purpose in (
+            ("one", "select the bolt"), ("two", "check the bearing"), ("three", None)))
+        self.assertEqual([job["calculation_record"]["purpose"] for job in (first, second, third)],
+                         ["select the bolt", "check the bearing", "torque table"])
+        self.assertEqual(second["calculation_record"]["reused_from"]["purpose"], "select the bolt")
+
+    def test_a_new_route_text_keeps_a_verified_result_and_stops_a_prepared_request(self):
+        self.ready()
+        first = self.run_job("one")
+        operations.prepare(self.store, FLOW[0], self.request("waiting", purpose="sell"))
+        present = operations.route
+        with patch.object(operations, "route", lambda *args, **more: dict(present(*args, **more), version="next")):
+            self.assertEqual(operations.run(self.store, "one")["result"], first["result"])
+            self.assertEqual(self.run_job("two", purpose="order")["calculation_record"]["reused_from"]["request_id"], "one")
+            with self.assertRaisesRegex(ValueError, "route changed"):
+                operations.run(self.store, "waiting")
+            self.change_state(lambda state: state["jobs"]["one"].update(route_digest="0" * 64))
+            with self.assertRaisesRegex(ValueError, "route changed"):
+                operations.run(self.store, "one")
 
     def test_a_state_of_an_earlier_version_keeps_its_rule_until_the_next_stage(self):
         spec = self.contract()
@@ -381,11 +431,12 @@ class Evidence(Project):
                 self.assertEqual(self.differs(self.send(kind, kind + "-2")), ["evidence"])
 
     def test_an_absent_record_and_a_new_match_have_names(self):
-        for kind in ("search", "provision"):
+        open_rule = {key: value for key, value in RULE.items() if key != "record_id"}
+        for kind, more in (("search", {}), ("provision", dict(evidence_requirements=dict(rule=open_rule)))):
             with self.subTest(kind):
                 self.shop.unlink(missing_ok=True)
                 self.change(fill)
-                self.activate(self.evidence_contract(kind))
+                self.activate(self.evidence_contract(kind, **more))
                 self.send(kind, kind)
                 self.change(lambda db: statement(db, "S2", "Fill the pump before the start."))
                 with self.assertRaisesRegex(ValueError, f"^required knowledge changed: statement S2 of {ALIAS}: new match$"):
@@ -404,6 +455,63 @@ class Evidence(Project):
         self.change(lambda db: db.execute("UPDATE source_statement SET limits='water only' WHERE statement_id='S1'"))
         with self.assertRaisesRegex(ValueError, f"statement S1 of {ALIAS}: content$"):
             self.send("provision", "one")
+
+    def test_a_requirement_for_one_record_depends_on_this_record(self):
+        self.activate(self.evidence_contract("provision"))
+        first = self.send("provision", "one")
+        self.change(lambda db: statement(db, "S2", "Fill the pump before the start."))
+        self.assertEqual(self.send("provision", "one")["result"], first["result"])
+        self.assertEqual(self.send("provision", "two", purpose="order")["calculation_record"]["reused_from"]["request_id"], "one")
+        self.change(lambda db: db.execute("UPDATE source_statement SET scope='pump of the hall' WHERE statement_id='S1'"))
+        with self.assertRaisesRegex(ValueError, f"^required knowledge changed: statement S1 of {ALIAS}: content$"):
+            self.send("provision", "one")
+        self.change(lambda db: db.execute("DELETE FROM source_statement WHERE statement_id='S1'"))
+        with self.assertRaisesRegex(ValueError, f"statement S1 of {ALIAS}: no longer found"):
+            self.send("provision", "one")
+
+    def test_a_contradiction_beside_the_named_record_ends_the_result(self):
+        self.activate(self.evidence_contract("provision", evidence_requirements=dict(rule=dict(RULE, claim_field="statement_text"))))
+        self.assertEqual(self.send("provision", "one")["status"], "VERIFIED")
+        self.change(lambda db: statement(db, "S2", "The flow of the pump is half of it."))
+        with self.assertRaisesRegex(ValueError, f"^required knowledge changed: statement S2 of {ALIAS}: new match$"):
+            self.send("provision", "one")
+
+    def test_another_state_of_the_used_source_refuses_the_result(self):
+        states = dict(
+            superseded="INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('N1','supersedes','{0}','x')",
+            successor="INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('E2','D','2','x','urn:y');"
+                      "INSERT INTO edition_successor(previous_edition_id,next_edition_id) VALUES('E','E2')",
+            ended="INSERT INTO edition_timing(edition_id,applicable_until) VALUES('E','2020-01-01')")
+        for kind in KINDS:
+            for name, script in states.items():
+                with self.subTest(kind=kind, state=name):
+                    self.shop.unlink(missing_ok=True)
+                    self.change(fill)
+                    self.change(lambda db: statement(db, "N1", "Count the doors.", "store"))
+                    self.activate(self.evidence_contract(kind))
+                    ident = f"{kind}-{name}"
+                    first = self.send(kind, ident)
+                    self.change(lambda db: db.executescript(script.format("S0" if kind in ("retrieval", "resource") else "S1")))
+                    record = "resource P1" if kind in ("retrieval", "resource") else "statement S1"
+                    with self.assertRaisesRegex(ValueError, f"^required knowledge changed: .*{record} of {ALIAS}: source state$"):
+                        self.send(kind, ident)
+                    later = self.send(kind, ident + "-next", purpose="order")
+                    self.assertEqual(self.differs(later), ["evidence"])
+                    self.assertNotEqual(later["result"]["mark"], first["result"]["mark"])
+                    os.utime(self.shop)
+                    self.assertEqual(self.send(kind, ident + "-next", purpose="order")["result"], later["result"])
+                    # The next kind uses a new file with the first content, so no result of this turn serves it.
+                    self.change_state(lambda state: state["jobs"].clear())
+
+    def test_a_state_of_another_record_keeps_the_result(self):
+        self.change(lambda db: (statement(db, "N1", "Count the doors.", "store"), statement(db, "N2", "Count the windows.", "store")))
+        for kind in ("search", "provision"):
+            self.activate(self.evidence_contract(kind))
+            first = self.send(kind, kind)
+            self.change(lambda db: db.executescript(
+                "INSERT OR IGNORE INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('N2','supersedes','N1','store');"
+                "INSERT OR IGNORE INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('S1','supersedes','N1','store')"))
+            self.assertEqual(self.send(kind, kind)["result"], first["result"])
 
     def test_a_second_record_of_the_first_lookup_stays_a_provision(self):
         self.change(lambda db: statement(db, "S2", "Fill the pump before the start."))
@@ -450,8 +558,13 @@ class Evidence(Project):
                 self.activate(self.evidence_contract(kind))
                 result = self.send(kind, kind)["result"]
                 stored = self.earlier(kind)
-                for action in (lambda: None, lambda: os.utime(self.shop)):
-                    action()
+                self.assertEqual(self.send(kind, kind)["result"], result)
+                os.utime(self.shop)
+                if kind == "provision":
+                    # This receipt holds the text of the record and no digest of its other fields.
+                    with self.assertRaisesRegex(ValueError, f"statement S1 of {ALIAS}: the earlier receipt holds no digest of the record$"):
+                        self.send(kind, kind)
+                else:
                     self.assertEqual(self.send(kind, kind)["result"], result)
                 self.assertEqual(self.store.snapshot()["jobs"][kind], stored)
                 self.assertEqual(self.differs(self.send(kind, kind + "-new")), ["evidence"])
@@ -467,6 +580,36 @@ class Evidence(Project):
                     "UPDATE protocol_step SET criterion='stable for one hour' WHERE resource_id='P1'"))
                 with self.assertRaisesRegex(ValueError, "required knowledge changed: .* of .*: content"):
                     self.send(kind, kind)
+
+    def test_a_receipt_of_the_earlier_version_refuses_a_changed_field_of_its_record(self):
+        changes = ("UPDATE source_statement SET limits='cold water only' WHERE statement_id='S1'",
+                   "UPDATE source_statement SET scope='pump below 1 m' WHERE statement_id='S1'",
+                   "UPDATE source_statement SET statement_kind='definition' WHERE statement_id='S1'",
+                   "UPDATE document_edition SET revision='2'")
+        self.activate(self.evidence_contract("provision"))
+        for number, change in enumerate(changes):
+            with self.subTest(change):
+                self.shop.unlink()
+                self.change(fill)
+                self.change_state(lambda state: state["jobs"].clear())
+                self.send("provision", f"job-{number}")
+                self.earlier(f"job-{number}")
+                self.change(lambda db: db.execute(change))
+                with self.assertRaisesRegex(ValueError, f"^required knowledge changed: statement S1 of {ALIAS}: "):
+                    self.send("provision", f"job-{number}")
+
+    def test_an_earlier_receipt_beside_a_stated_successor_stays_usable_in_the_same_file(self):
+        self.change(lambda db: db.executescript(
+            "INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('E2','D','2','x','urn:y');"
+            "INSERT INTO edition_successor(previous_edition_id,next_edition_id) VALUES('E','E2')"))
+        for kind in KINDS:
+            with self.subTest(kind):
+                self.activate(self.evidence_contract(kind))
+                result = self.send(kind, kind)["result"]
+                self.earlier(kind)
+                self.change_state(lambda state: state["jobs"][kind].update(
+                    evidence=operations.without(state["jobs"][kind]["evidence"], "record_state")))
+                self.assertEqual(self.send(kind, kind)["result"], result)
 
     def test_the_pins_of_an_investigation_hold_the_content_and_no_rank(self):
         matching = dict(scope="pump", quantity="flow", unit="m3/h", conditions="water")

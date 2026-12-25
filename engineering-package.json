@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.011",
+  "version": "0.6.012",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "a315be42a6d2d9a9fa3c042957b6d4e08395dfce1bcc2f3f0150371e474c6ebe"
+    "sha256": "c42a6a0f530fab8f0e8e1ac244d6bb3114fa8a39caa1f06b06841767883682b1"
   },
   "files": [
     ".env.example",
@@ -76,10 +76,12 @@
     "harness/dispatch.py",
     "harness/goal_protection.py",
     "harness/operations.py",
+    "harness/passages.py",
     "harness/planning.py",
     "harness/policy.py",
     "harness/providers.py",
     "harness/registry.py",
+    "harness/reported_work.py",
     "harness/reporting.py",
     "harness/requests.py",
     "harness/procedure.py",
@@ -94,6 +96,7 @@
     "tests/test_planning.py",
     "tests/test_stage_decisions.py",
     "tests/test_stage_integration.py",
+    "tests/test_reported_work.py",
     "tests/test_reporting.py",
     "tests/test_stage_context_reuse.py",
     "tests/test_goal_receipt_eligibility.py",
@@ -117,6 +120,8 @@
     "tests/test_partial_reuse.py",
     "tests/test_session_recovery.py",
     "tests/test_result_reuse.py",
+    "tests/test_interruption_recovery.py",
+    "tests/test_change_impact.py",
     "installers/codex-cli/CANDIDATE.json",
     "installers/codex-cli/DESIGN-CONTRACT.md",
     "installers/codex-cli/README.md",

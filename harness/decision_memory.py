@@ -10,7 +10,7 @@ import shlex
 import time
 
 from . import flags
-from .state import STAGE_JOURNAL, digest, recall_scope, require
+from .state import STAGE_JOURNAL, digest, recall_scope, require, session_option
 
 # The order goes from the most restrictive level to the least restrictive one.
 LEVELS = {"stop": 0, "ask": 1, "draft": 2, "through_stage": 3, "to_goal": 4}
@@ -33,7 +33,7 @@ IDENTITY = ("id", "open", "request_id", "goal_id", "previous", "project", "actor
 
 def status_command(store, ident, detail="decisions"):
     """The command that reads one ID: `decisions` gives its chain, `record` gives the stored record with each text."""
-    return shlex.join(["eng_sk", *(["--session", store.session] if store.session else []), "status", ident,
+    return shlex.join(["eng_sk", *session_option(store.session), "status", ident,
                        "--detail", detail])
 
 

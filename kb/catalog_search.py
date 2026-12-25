@@ -258,11 +258,77 @@ def compact_search_sources(args):
     return aliases
 
 
-def compact_search_scope_gap(args):
+PROVIDER_ARGUMENTS = ('access', 'public_query', 'dbpedia_resource')
+
+
+def compact_scope_reason(args):
+    """The causes for which compact_search_sources gives no source list."""
+    aliases, causes = args.get('sources'), []
+    if not aliases:
+        causes.append('detail references searches the named sources only, and this call names none; detail full searches '
+                      'every alias without a list')
+    elif not isinstance(aliases, list):
+        causes.append('sources must be a list of aliases')
+    else:
+        invalid = [alias for alias in aliases if not isinstance(alias, str) or not ALIAS.fullmatch(alias)]
+        repeated = [alias for alias in dict.fromkeys(map(str, aliases)) if aliases.count(alias) > 1]
+        if invalid:
+            causes.append('sources holds a text that is no alias: ' + ', '.join(map(str, invalid)))
+        if repeated:
+            causes.append('sources names an alias more than one time: ' + ', '.join(repeated))
+    if args.get('access', 'local') != 'local' or args.get('public_query') or args.get('dbpedia_resource'):
+        causes.append('detail references asks no external provider; a call with detail full and '
+                      + ', '.join(name for name in PROVIDER_ARGUMENTS if args.get(name)) + ' asks it')
+    return '; '.join(causes)
+
+
+def compact_search_scope_gap(args, names):
+    """The reply to a compact search without an exact list of local sources. names holds each alias of the catalog.
+
+    The reply opens no database: a compact call reads only the sources that its caller names. A reply above the size limit
+    shows the first aliases, aliases_total counts all of them, and next_lookup lists them. next_call then searches the first
+    aliases only, and reason states this."""
+    from resource_mcp import result_bytes
+
+    whole, wire_limit = _scope_gap(args, list(names)), reply_bytes(args, SEARCH_WIRE_LIMIT)
+    if wire_limit is None or result_bytes(whole) <= wire_limit:
+        return whole
+    low, high = 0, max(len(whole['aliases']), len(whole['next_call']['arguments']['sources'])) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if result_bytes(_scope_gap_part(whole, middle)) <= wire_limit else (low, middle - 1)
+    part = _scope_gap_part(whole, low)
+    if low < 1 or result_bytes(part) > wire_limit:
+        # The text of the request alone fills the reply, so the reply repeats no part of it.
+        part = _scope_gap_part(whole, 0)
+        part.pop('next_call')
+        part.update(reason=(
+            'the source list of the request is absent or invalid, and the size limit of this reply leaves no place for the '
+            'cause and the next call. The argument reply_bytes gives the limit, and reply_bytes 0 sets no limit'))
+    return part
+
+
+def _scope_gap_part(whole, count):
+    """The reply of _scope_gap with the first aliases only."""
+    searched, call = whole['next_call']['arguments']['sources'], whole['next_call']
+    return dict(whole, aliases=whole['aliases'][:count], aliases_total=len(whole['aliases']),
+                reason=whole['reason'] + (
+                    f". The size limit of this reply leaves place for {min(count, len(whole['aliases']))} of {len(whole['aliases'])} aliases, "
+                    f'and next_call searches {min(count, len(searched))} of {len(searched)}. next_lookup lists every alias, and '
+                    'reply_bytes 0 sets no limit'),
+                next_call=dict(call, arguments=dict(call['arguments'], sources=searched[:count])),
+                next_lookup=dict(tool='list_kbs', arguments=dict(detail='references')))
+
+
+def _scope_gap(args, names):
     aliases = args.get('sources')
     exact = list(dict.fromkeys(alias for alias in aliases if isinstance(alias, str) and ALIAS.fullmatch(alias))
                  ) if isinstance(aliases, list) else []
     following = dict(diagnostic='explicit-local-alias-selection-required',
+                     reason=compact_scope_reason(args), aliases=list(names),
+                     next_call=dict(tool='search_kbs', arguments={
+                         **{name: value for name, value in args.items()
+                            if name not in PROVIDER_ARGUMENTS and not name.startswith('_')}, 'sources': exact or list(names)}),
                      next_lookup=dict(tool='list_kbs', arguments=dict(detail='references', aliases=exact)))
     return dict(detail='references', outcome='incomplete', sources=[], matches=[], selected=[],
                 requested_count=len(aliases) if isinstance(aliases, list) else 0, **following,
@@ -294,7 +360,7 @@ def reference_row(hit, versions=None):
         reference['metadata'] = metadata
     if versions is not None:
         reference['source_revision'] = versions.get(hit['kb'])
-    for name in ('record_sha256', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
+    for name in ('record_sha256', 'record_state', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
                  'path_incomplete', 'valid_until_passed', 'valid_from', 'valid_until'):
         if name in hit:
             reference[name] = hit[name]
@@ -391,16 +457,22 @@ def reply_bytes(args, default):
         raise ValueError('reply_bytes must be 0 for no limit or a positive integer') from None
 
 
-def compact_related(result, rows, related, wire_limit, dates):
+def related_state(state, args, snapshot):
+    """The state for related_page of a part of the related rules, with the call that gives the rules after this part."""
+    return dict({name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, next_call=dict(
+        tool='search_kbs', arguments={**{name: value for name, value in args.items() if not name.startswith('_')},
+                                      **({'snapshot': snapshot} if snapshot else {}), 'related_limit': 0}))
+
+
+def compact_related(result, rows, related, wire_limit, dates, args):
     """The compact page with the references, and as many related rules as its size leaves place for beside them.
 
     The page keeps place for one rule, so that a caller reaches each rule by its offset. The references that this place takes
     stand on the next page. Without place for a rule, the text names the size limit."""
     from resource_mcp import result_bytes
     from rule_search import related_page
-    state = related['page']
-    part = lambda count: related_page(related['rules'][:count], {
-        name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, related.get('gaps', []))
+    state = related_state(related['page'], args, result['page'].get('snapshot'))
+    part = lambda count: related_page(related['rules'][:count], state, related.get('gaps', []))
     page = lambda base: compact_page(base, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs', dates=dates)
     first = min(1, len(related['rules']))
     for least in range(first, -1, -1):
@@ -417,7 +489,7 @@ def compact_related(result, rows, related, wire_limit, dates):
     return dict(reply, related_rules=part(least))
 
 
-def compact_recovery(result, rows, recovery, wire_limit, dates, related=None):
+def compact_recovery(result, rows, recovery, wire_limit, dates, related=None, args=None):
     """As much of the recovery as the size of the compact reply leaves place for beside the references, or None without a place.
 
     The search texts, the records and the documents become fewer first. Then the reasons and the steps go, and the causes last.
@@ -426,8 +498,8 @@ def compact_recovery(result, rows, recovery, wire_limit, dates, related=None):
     from rule_search import related_page
     from search_recovery import largest, recovery_page, short_forms
     part = lambda count: recovery_page(recovery, count)
-    first = [dict(result, related_rules=related_page(related['rules'][:1], {
-        name: value for name, value in related['page'].items() if name not in ('has_more', 'next_offset')}, related.get('gaps', [])))] if related else []
+    first = [dict(result, related_rules=related_page(
+        related['rules'][:1], related_state(related['page'], args or {}, result['page'].get('snapshot')), related.get('gaps', [])))] if related else []
     for base in (*first, result):
         for place, form in enumerate((part(1), part(0), *short_forms(recovery))):
             reply = compact_page(dict(base, recovery=form), rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs', dates=dates)
@@ -444,7 +516,8 @@ def compact_recovery(result, rows, recovery, wire_limit, dates, related=None):
     return None
 
 
-def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
+def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT, args=None):
+    """The compact form of a search result. args is the request of the caller, for the calls that continue the result."""
     states = result['sources']
     versions = {row['kb']: row.get('revision') for row in states}
     rows = [reference_row(hit, versions) for hit in result['matches']]
@@ -455,11 +528,11 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT):
         result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
     related, recovery, dates = result.pop('related_rules', None), result.pop('recovery', None), shown_dates(result, rows)
     if recovery:
-        recovery = compact_recovery(result, rows, recovery, wire_limit, dates, related)
+        recovery = compact_recovery(result, rows, recovery, wire_limit, dates, related, args)
         if recovery:
             result['recovery'] = recovery
     if related:
-        return compact_related(result, rows, related, wire_limit, dates)
+        return compact_related(result, rows, related, wire_limit, dates, args or {})
     return compact_page(result, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs',
                         dates=dates)
 
@@ -565,6 +638,10 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
                                            method='reading order of the text rules', source_rank=place, **note))
                for (place, alias, rule), note in zip(ranked[offset:offset + size], notes)]
     more = offset + len(matches) < len(ranked)
+    for row in matches:
+        validity = record_state(databases[row['kb']], 'rule', row['id'], row['revision'])
+        if validity:
+            row['record_state'] = validity
     dates = dated_fields([dict(row['record'], id=row['id']) for row in matches])
     for state in states:
         state['has_more'] = more and any(alias == state['kb'] for _, alias, _ in ranked[offset + size:])
@@ -593,10 +670,10 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     seconds = args.get('time_limit')
     if seconds is not None and (type(seconds) not in {int, float} or not 0 <= seconds < math.inf):
         raise ValueError('time_limit must be 0 for no limit or a count of seconds')
-    wire_limit = reply_bytes(args, SEARCH_WIRE_LIMIT)
+    wire_limit, asked = reply_bytes(args, SEARCH_WIRE_LIMIT), args
     search_recovery.page_of(args)
     if compact and compact_search_sources(args) is None:
-        return compact_search_scope_gap(args)
+        return compact_search_scope_gap(args, catalog)
     args = dict(args, page_size=size or 0, _requested=list(args.get('sources') or []))
     if seconds is None:
         args['_seconds'] = SEARCH_SECONDS if paged or compact or not args['_requested'] else None
@@ -650,7 +727,7 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
     result = _page_receipt(result, databases, catalog, args, before)
-    return compact_search_result(result, wire_limit) if compact else result
+    return compact_search_result(result, wire_limit, asked) if compact else result
 
 
 def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):
@@ -705,21 +782,81 @@ DIGEST_FIELDS = {
 }
 
 
+def stored_rows(db, table, key, columns, value, version=None):
+    """The rows of a table with one key value. A table or a column that an earlier database does not have counts as empty."""
+    known = file_value(db, 'columns of ' + table, lambda source: frozenset(
+        row[1] for row in source.execute(f'PRAGMA table_info({table})')))
+    if key not in known:
+        return []
+    fields = ','.join(name if name in known else 'NULL' for name in columns.split())
+    sql, params = f'SELECT {fields} FROM {table} WHERE {key}=?', [value]
+    if version is not None:
+        sql, params = sql + ' AND ' + version[0] + '=?', [*params, version[1]]
+    return [dict(zip(columns.split(), row)) for row in db.execute(sql, params)]
+
+
+# The columns that lead from a record to its statement, its passage, its section or its edition.
+STATE_LINKS = {
+    'statement': ('source_statement', 'statement_id', 'statement_id section_id'),
+    'passage': ('src_source_passage', 'passage_id', 'statement_id section_id'),
+    'resource': ('resource_revision', 'resource_id', 'statement_id'),
+    'fact': ('kb_fact', 'fact_id', 'passage_id'),
+    'rule': ('kb_inference_rule', 'rule_id', 'passage_id'),
+    'media': ('media_reference', 'media_reference_id', 'source_statement_id passage_id'),
+    'discovery': ('discovery_record', 'discovery_id', 'edition_id'),
+}
+
+
+def record_state(db, kind, ident, revision=None):
+    """What other rows of the file state on the validity of one record. An empty object: they state nothing.
+
+    superseded_by: the statements that supersede its statement. replaced_by_editions: the later editions of its source.
+    edition_applicable_from and edition_applicable_until: the dates of its edition. record_digest covers none of these."""
+    def first(table, key, columns, value, version=None):
+        return next(iter(stored_rows(db, table, key, columns, value, version)), {}) if value else {}
+
+    superseded, editions = file_value(db, 'record states', _record_states)
+    if kind not in STATE_LINKS or not superseded and not editions:
+        return {}
+    version = {'resource': ('revision', revision), 'rule': ('version', revision)}.get(kind)
+    row = first(*STATE_LINKS[kind], ident, version)
+    if not row and kind == 'passage':
+        row = first('source_passage', *STATE_LINKS[kind][1:], ident)
+    if row.get('passage_id'):
+        row = {**row, **(first(*STATE_LINKS['passage'], row['passage_id'])
+                         or first('source_passage', *STATE_LINKS['passage'][1:], row['passage_id']))}
+    statement = row.get('statement_id') or row.get('source_statement_id')
+    section = row.get('section_id') or first('source_statement', 'statement_id', 'section_id', statement).get('section_id')
+    edition = row.get('edition_id') or first('document_section', 'section_id', 'edition_id', section).get('edition_id')
+    later = superseded.get(statement)
+    return {**({'superseded_by': later} if later else {}), **editions.get(edition, {})}
+
+
+def _record_states(db):
+    """The statements that supersede each statement, and the later editions and the dates of each edition."""
+    superseded, editions = {}, {}
+    for row in stored_rows(db, 'statement_relationship', 'predicate', 'subject_id object_id', 'supersedes'):
+        superseded.setdefault(row['object_id'], set()).add(row['subject_id'])
+    def holds(table, *names):
+        return set(names) <= {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+
+    if holds('edition_successor', 'previous_edition_id', 'next_edition_id'):
+        for edition, later in db.execute('SELECT previous_edition_id,next_edition_id FROM edition_successor ORDER BY 1,2'):
+            editions.setdefault(edition, {}).setdefault('replaced_by_editions', []).append(later)
+    if holds('edition_timing', 'edition_id', 'applicable_from', 'applicable_until'):
+        for edition, *dates in db.execute('SELECT edition_id,applicable_from,applicable_until FROM edition_timing'):
+            for name, value in zip(('edition_applicable_from', 'edition_applicable_until'), dates):
+                if value:
+                    editions.setdefault(edition, {})[name] = value
+    return {key: sorted(later) for key, later in superseded.items() if key}, {key: row for key, row in editions.items() if key}
+
+
 def record_digest(db, kind, ident, revision=None):
     """The SHA-256 of the stored content of one record, or None for an absent record.
 
     A copy of the file, a change of another record and another query leave it equal."""
     def rows(table, key, columns, value, version=None):
-        known = file_value(db, 'columns of ' + table, lambda source: frozenset(
-            row[1] for row in source.execute(f'PRAGMA table_info({table})')))
-        if key not in known:
-            return []
-        # A column that an earlier database does not have counts as empty.
-        fields = ','.join(name if name in known else 'NULL' for name in columns.split())
-        sql, params = f'SELECT {fields} FROM {table} WHERE {key}=?', [value]
-        if version is not None:
-            sql, params = sql + ' AND ' + version[0] + '=?', [*params, version[1]]
-        return [dict(zip(columns.split(), row)) for row in db.execute(sql, params)]
+        return stored_rows(db, table, key, columns, value, version)
 
     if kind == 'resource':
         found = rows('resource_revision', 'resource_id', 'content_sha256', ident, ('revision', revision))
@@ -1146,9 +1283,12 @@ class Ranking:
 
     def __init__(self, points, pages, private=(), exact=None):
         self.explained = exact or {}
-        count = lambda key: self.explained.get(key, (0,))[0]
-        self.order = sorted(((-count(key), -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
-        self.first = sum(row[0][0] < 0 for row in self.order)       # the matches with an exact quantity
+        if self.explained:
+            count = lambda key: self.explained.get(key, (0,))[0]
+            self.order = sorted(((-count(key), -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
+        else:
+            self.order = sorted([((0, -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items()])
+        self.first = sum(row[0][0] < 0 for row in self.order) if self.explained else 0      # the matches with an exact quantity
         self.order += [((0, 0.0), 'private', str(key[1]), key[2] or 0, key) for key in private]
         self.pages = pages          # discovery ID -> (row number, score)
         self.position, self.later, self.final, self.roles = 0, [], [], {}
@@ -1277,7 +1417,6 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
     for label, value, _, rows in answers:
         similarity = {}
         for kind, ident, revision, near in rows:
-            key = record_key(kind, ident, revision)
             if kind == 'discovery':
                 page = known.get(ident)
                 if page is None:
@@ -1285,11 +1424,18 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
                 if page[2] is not None:
                     ident = copies.setdefault(page[2], ident)
                     key = kind, ident, None
-                pages.setdefault(ident, (known[ident][0], 0.0))
-            similarity.setdefault(key, round(near, 6))
+                    page = known[ident]
+                else:
+                    key = kind, ident, revision
+                if ident not in pages:
+                    pages[ident] = page[0], 0.0
+            else:
+                key = record_key(kind, ident, revision)
+            if key not in similarity:
+                similarity[key] = round(near, 6)
         shares = {kind: float(Fraction(value) / total) for kind, total in totals.items()}       # one answering model has the share 1
-        for place, key in enumerate(similarity):
-            points[key] = points.get(key, 0) + shares.get(key[0], 1) / (RANK_BASE + 1 + place)
+        for place, key in enumerate(similarity, RANK_BASE + 1):
+            points[key] = points.get(key, 0) + shares.get(key[0], 1) / place
         found.append((label, similarity))
     ranking = Ranking(points, pages, private, exact)
     ranking.words, ranking.word_places = words, places
@@ -1781,6 +1927,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 if kind=='discovery' and record.get('added_forms'):
                     item['match_explanation']['added_forms']=record['added_forms']
                 item['record_sha256']=record_digest(databases[alias],kind,ident,revision)
+                validity=record_state(databases[alias],kind,ident,revision)
+                if validity:
+                    item['record_state']=validity
                 matches.append(item);known[key]=record
             except ERRORS as exc:
                 hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,reason=str(exc)))

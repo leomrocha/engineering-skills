@@ -47,6 +47,10 @@ The tasks of the three levels have their [own description](cases/levels/README.m
 
 [Existing measures](existing-measures.md) lists the earlier measures of the project and their place in this benchmark.
 
+`uv run --offline --no-sync python -B benchmarks/knowledge_replies.py` shows the replies of the knowledge server outside a benchmark run: a compact search without sources, the general rules beside references, and a change of the package files while the server runs. It uses invented records, and gives exit code 0 when each case is correct. `--source DIRECTORY` runs the same cases on another source tree. [The search reference](../docs/kb-search-backend.md) states the rules.
+
+`uv run --offline --no-sync python -B benchmarks/result_reuse.py` shows the reuse of one verified calculation outside a benchmark run. It uses invented procedures and one invented knowledge base, and gives exit code 0 when each case is correct. `--source DIRECTORY` runs the same cases on another source tree. [The harness reference](../docs/harness.md) states the rules.
+
 ### Measurement
 
 - **Time**: `time.perf_counter` around `run`. Process start, preparation, setup, warm-up, scoring and cleanup have their own metrics.

@@ -317,7 +317,7 @@ def delegate(store, value):
                   obligations=obligation_rows([*BASE_OBLIGATIONS, *condition_obligations(part["kinds"], both)])),
         exclusions=dict(exclusions, total=exclusions["total"] + len(own), items=[*own, *exclusions["items"]]),
         instructions=dict(context["instructions"], items=rows),
-        **{name: context[name] for name in ("decisions", "failures", "counterexamples", "unfinished", "earlier_work")},
+        **{name: context[name] for name in ("decisions", "failures", "counterexamples", "unfinished", "earlier_work", "reported_work")},
         inputs=given, outputs=places, returns=RETURNS)
     assignment["digest"] = digest(assignment)
     receipt = dict(version=VERSION, project=store.key, assignment=assignment, files=known, existing_outputs=existing,

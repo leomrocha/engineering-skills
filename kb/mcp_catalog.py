@@ -1,7 +1,9 @@
 """Serve only the named SQLite files in the operator's MCP catalog."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, suppress
+import gc
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -15,10 +17,10 @@ from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
                                 public_annotations, validate_annotation_fields)
-from file_cache import file_value
+from file_cache import file_value, store, stored_path
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
-from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
+from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
                           validate_arguments)
 from resource_store import BASE_TABLES, dbopen, parse_json, public_only, verify_common
 import rule_search
@@ -183,7 +185,8 @@ ARGUMENTS.update({
     'aliases': 'Exact aliases for compact inventory. Omit to inventory the configured selection. '
                'Example: ["engineering"].',
     'source_revision': 'Token of the file state of the source (device, inode, size and times), returned with a compact '
-                       'reference. It is no digest of the content; record_sha256 of a reply is the digest of the record. '
+                       'reference. It is no digest of the content; record_sha256 of a reply is the digest of the record, and '
+                       'record_state names a superseding statement, a later edition or an applicability date. '
                        'Example: "c606f9db31175aedbe82e3e6e443a11c69f937e5d15e5a840129de545a2a9596".',
     'record_id': 'Discovery record ID from a search_kbs discovery match, exact match. '
                  'Example: "disc:000077ee7021dc3bb3a6a8f31f9a044e385f9999fecc0fb292d8441c757e58e9".',
@@ -205,7 +208,8 @@ ARGUMENTS.update({
     'vector_models': 'Further vector models beside the model of the knowledge base; the search joins their orders. ["all"] takes each '
                      'further model of the source, and a name takes this model. Without it the model of the knowledge base answers '
                      'alone. Example: ["all"].',
-    'related_limit': f'Count of the general rules in related_rules, with no upper limit; 0 gives each one. Default {rule_search.RELATED}. '
+    'related_limit': f'Count of the general rules in related_rules, with no upper limit; 0 gives each one. Default {rule_search.RELATED}, '
+                     f'or {rule_search.RELATED_REFERENCES} for search_kbs with detail references. '
                      'Example: 200.',
     'related_offset': 'Offset in the general rules of the same page; take it from related_rules.page.next_offset. Example: 50.',
     'recovery_limit': 'Count of the records, and of the documents of each cause, in recovery, with no upper limit; 0 gives each one. '
@@ -250,6 +254,9 @@ TOOL_ARGUMENTS.update({
         'snapshot': 'Search snapshot token from page.snapshot of the earlier page; a 64-character hexadecimal text. '
                     'Example: the page.snapshot value of the first page.',
         'subject': 'Subject name, at most 256 characters. Example: "Software engineering".',
+        'sources': 'KB aliases to search. With detail full, an empty or missing list selects every alias. Detail references '
+                   'searches the named aliases only, each one time: a call without a name searches nothing, and its reply gives '
+                   'every alias and the next call. Example: ["engineering"].',
     },
     'search_autocomplete': {
         'term': 'Partial term of at least 2 characters. Example: "bea".',
@@ -300,6 +307,7 @@ TOOL_ARGUMENTS.update({
 # ('passed', file path) -> stamp of the last file version that passed check_file.
 CHECKED_FILES = {}
 FILE_CHECK_VERSION = 1      # a change of check_file gets a new number
+SEAL_CHECK_VERSION = 1      # a change of verify_common, distribution_digest or their tables gets a new number
 
 
 def _table_names(db):
@@ -331,8 +339,9 @@ def check_file(db, *, foreign_keys=True):
         raise ValueError('SQLite integrity check failed')
 
 
-def capabilities(db, *, file_checked=False):
-    """Return the layers and the tools of a database. file_checked: this file already passed check_file."""
+def capabilities(db, *, file_checked=False, sealed=False):
+    """Return the layers and the tools of a database. file_checked: this file already passed check_file. sealed: this
+    file already passed verify_common."""
     tables = table_names(db)
     if not set(BASE_TABLES) <= tables:
         raise ValueError('unsupported schema: missing common statement tables')
@@ -359,7 +368,7 @@ def capabilities(db, *, file_checked=False):
     if {'resource_revision', 'snapshot_member', 'resource_snapshot'} & tables:
         if 'resource_revision' not in tables:
             raise ValueError('incomplete resource schema')
-        verify_common(db)
+        verify_common(db, sealed=sealed)
         db.execute('SELECT resource_id, revision FROM resource_fts LIMIT 0')
         db.execute('SELECT statement_id, locator FROM citation_path LIMIT 0')
         ops.extend(SCHEMAS)
@@ -750,24 +759,46 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False):
 
 def passed_check_file(path):
     """The file of the user cache that keeps the stamp of the last passed check_file of one database file."""
-    root = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'engineering-skills' / 'kb-checks'
-    return root / (hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:24] + '.json')
+    return stored_path(path, '.json')
 
 
-def read_passed_check(path):
+def passed_seal_file(path):
+    """The file beside passed_check_file for verify_common. Earlier servers compare the content of passed_check_file for
+    equality, so the seal has its own file."""
+    return stored_path(path, '.seal.json')
+
+
+def _stored_check(file):
     try:
-        return json.loads(passed_check_file(path).read_text(encoding='utf-8'))
+        return json.loads(file.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
 
 
-def passed_check(stamp):
+def read_passed_check(path):
+    return _stored_check(passed_check_file(path))
+
+
+def passed_check(stamp, version=FILE_CHECK_VERSION):
     # JSON keeps the tuples of a stamp as lists.
-    return dict(version=FILE_CHECK_VERSION, stamp=json.loads(json.dumps(stamp)))
+    return dict(version=version, stamp=json.loads(json.dumps(stamp)))
+
+
+def seal_passes(db):
+    """True for a file with reviewed resources whose content passes verify_common."""
+    if 'resource_revision' not in table_names(db):
+        return False
+    try:
+        verify_common(db)
+    except (ValueError, sqlite3.Error):
+        return False        # the call of the server gives the reason
+    return True
 
 
 def store_file_check(path):
     """Run check_file and keep the passed check for each later server process. Return True when the file stayed unchanged.
+
+    The call also keeps a passed seal check and the general rules of the file (rule_search.store_general_rules).
 
     kb/search_index.py build calls this function. A server only reads the result: an answer writes no file.
     """
@@ -775,13 +806,13 @@ def store_file_check(path):
     stamp = catalog_file_stamp(path)
     with closing(dbopen(path)) as db:
         check_file(db)
+        sealed = seal_passes(db)
+        rule_search.store_general_rules(db)
     if catalog_file_stamp(path) != stamp:
         return False
-    target = passed_check_file(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    part = target.with_name(f'{target.name}.{os.getpid()}.part')
-    part.write_text(json.dumps(passed_check(stamp)), encoding='utf-8')
-    os.replace(part, target)
+    if sealed:
+        store(passed_seal_file(path), json.dumps(passed_check(stamp, SEAL_CHECK_VERSION)).encode())
+    store(passed_check_file(path), json.dumps(passed_check(stamp)).encode())
     return True
 
 
@@ -855,7 +886,9 @@ def checked_capabilities(db, path):
     if read_passed_check(path) == passed_check(stamp):
         CHECKED_FILES['passed', name] = stamp
     earlier = known is not None and file_identity(known[0]) == file_identity(stamp) is not None
-    layers, ops = capabilities(db, file_checked=earlier or CHECKED_FILES.get(('passed', name)) == stamp)
+    # A changed file has another stamp, so its reviewed content gets the complete check in this call.
+    sealed = dict(sealed=True) if _stored_check(passed_seal_file(path)) == passed_check(stamp, SEAL_CHECK_VERSION) else {}
+    layers, ops = capabilities(db, file_checked=earlier or CHECKED_FILES.get(('passed', name)) == stamp, **sealed)
     if catalog_file_stamp(path) == stamp:
         CHECKED_FILES[name] = stamp, tuple(layers), tuple(ops)
         if not earlier:
@@ -1112,7 +1145,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             raise ValueError('unsupported inventory detail')
         pin = args.get('source_revision')
         if pin is not None:
-            from catalog_search import catalog_revision, record_digest
+            from catalog_search import catalog_revision, record_digest, record_state
             alias = args['kb']
             if (not re.fullmatch(r'[0-9a-f]{64}', pin) or alias not in databases
                     or catalog_revision(databases[alias], catalog[alias])[0] != pin):
@@ -1124,6 +1157,9 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             record = exact_record(name, args, result.get('result'))
             if record:
                 reply['record_sha256'] = record_digest(databases[alias], *record)
+                state = record_state(databases[alias], *record)
+                if state:
+                    reply['record_state'] = state
             return reply
         return execute(databases, name, args)
 
@@ -1212,7 +1248,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                                    params.get('text_offset', 0), params.get('evidence_offset'),
                                    params.get('evidence_limit', EVIDENCE_PART), params.get('record_limit', RECORD_PAGE))
             if 'record_id' in params and len(result['records']) != 1:
-                raise ValueError('exact discovery record unavailable or ambiguous for this source and page')
+                raise ValueError(result.get('reason') or 'exact discovery record unavailable or ambiguous for this source and page')
             return {'kb': alias, 'result': result}
         if name == 'private_records':
             project,path,identity = access[alias]
@@ -1330,9 +1366,9 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             validate_arguments(name, args, CATALOG_TOOLS)
             permitted = compact_permission()
             configured, official = launch_paths(config, data_root)
-            if name == 'search_kbs' and compact_search_sources(args) is None:
-                return compact_search_scope_gap(args)
             metadata = catalog_metadata(configured, official, project=project, compact=True)
+            if name == 'search_kbs' and compact_search_sources(args) is None:
+                return compact_search_scope_gap(args, metadata[1])
             _, paths, extensions, discoveries, settings_record = metadata
             if name == 'list_kbs':
                 from catalog_search import _token
@@ -1395,6 +1431,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 return compact_dispatch(name, args, observe)
             if catalog is None or name == 'list_kbs':
                 configured, official = launch_paths(config, data_root)
+                catalog, connections, access = None, None, None     # refresh closes the readers, also when it fails
                 catalog, connections, access = refresh(configured, official)
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
             operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
@@ -1449,7 +1486,15 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
         yield dispatch, proof
 
 
-def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None):
+# The modules that a call of the server loads. serve_catalog loads them before the first request, so that an update of the
+# package files changes no running server. A module that does not load refuses only the calls that need it: the call loads it
+# again, and its reply gives the error.
+CALL_MODULES = ('harness.local_models', 'harness.vector_models', 'harness.policy', 'harness.flags', 'catalog_search', 'catalog_ranking',
+                'search_recovery', 'discovery', 'passages', 'ingestion', 'scoped_union', 'consult', 'explain', 'reasoning', 'lineage',
+                'embedding', 'vector_index', 'ontology')
+
+
+def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=None):
     """Own a lazy reader on the serving thread for each permitted connection interval."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from harness import components
@@ -1472,17 +1517,30 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None):
                 handler = reader.enter_context(open_dispatch(store.project))
             return handler(db, name, args)
 
-        serve(None, dispatch, schemas=schemas, enabled=enabled)
+        serve(None, dispatch, schemas=schemas, enabled=enabled, package=package)
+
+
+# A search builds some 100,000 tuples and dicts that live until its reply. With the default thresholds the collector of Python
+# reads them again many times during one search. These thresholds keep the collection of cycles and start it less often.
+COLLECTOR_THRESHOLDS = 50_000, 20, 10
 
 
 def serve_catalog(config, resource_query, data_root=None, *, session=None):
+    package = PackageFiles()
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    for module in CALL_MODULES:
+        with suppress(Exception):
+            importlib.import_module(module)
+    gc.freeze()         # the loaded modules stay until the end of the process
+    gc.set_threshold(*COLLECTOR_THRESHOLDS)
+
     @contextmanager
     def open_dispatch(project):
         with coordinator(config, resource_query, data_root, project=project, session_id=session,
                          enforce_mcp=True) as (dispatch, _):
             yield dispatch
 
-    serve_knowledge(open_dispatch, schemas=CATALOG_TOOLS, session=session)
+    serve_knowledge(open_dispatch, schemas=CATALOG_TOOLS, session=session, package=package)
 
 
 def complete_external(result, live, phrase, resource, observe=None, term=None):

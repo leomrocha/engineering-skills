@@ -562,6 +562,13 @@ class Coverage(Case):
         self.assertEqual([(len(page['records']), page['total'], page['next_offset']) for page in pages],
                          [(3, 3, None), (2, 3, 2), (1, 3, None)])
 
+    def test_an_absent_page_record_gives_the_reason_of_its_source(self):
+        self.add('one', pages=3)
+        with self.assertRaisesRegex(ValueError, 'this edition of the source is present and holds no record d99999'):
+            self.dispatch(self.databases, 'discovery_record', dict(kb='one', source_id='manual', record_id='d99999'))
+        with self.assertRaisesRegex(ValueError, 'exact discovery record unavailable'):
+            self.dispatch(self.databases, 'discovery_record', dict(kb='one', source_id='absent', record_id='d00001'))
+
     def test_each_source_of_a_long_list_gets_a_state(self):
         names = [f'base{n}' for n in range(19)]
         self.add('base0', facts=1, pages=1)

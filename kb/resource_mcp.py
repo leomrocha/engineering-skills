@@ -3,9 +3,11 @@ from concurrent.futures import Future
 from contextlib import closing
 from datetime import date
 import json
+from pathlib import Path
 import sqlite3
 import sys
 from threading import Lock
+import traceback
 
 from resource_store import dbopen, parse_json
 
@@ -184,9 +186,20 @@ def tool_result(data):
     return result
 
 
+def wire_text(message):
+    """The line that the server writes for one message. A text with a half of a surrogate pair has no UTF-8 form, so the
+    line then holds JSON escapes in place of each character outside ASCII."""
+    text = json.dumps(message, ensure_ascii=False, allow_nan=False)
+    try:
+        text.encode('utf-8')
+    except UnicodeEncodeError:
+        text = json.dumps(message, allow_nan=False)
+    return text
+
+
 def result_bytes(data):
     """Measure the result exactly as the JSON-RPC writer serializes both representations."""
-    return len(json.dumps(tool_result(data), ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    return len(wire_text(tool_result(data)).encode('utf-8'))
 
 
 def tool_error(exc):
@@ -246,29 +259,86 @@ def case_query(db, name, args, revision, today=None):
     return case_page(name, result, limit, offset, snapshot)
 
 
-def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None):
+REFUSALS=(OSError,ValueError,TypeError,KeyError,OverflowError,sqlite3.Error)      # their text is the reason for the caller
+
+
+class PackageFiles:
+    """The size and the change time of each package file that the server reads, taken before the server loads its modules.
+
+    A running process keeps its loaded modules. After an update of the package, a module or a data file that it reads later
+    can disagree with them, and the comparison then names the changed files."""
+    PATTERNS=('kb/*.py','kb/*.json','kb/*.sql','harness/**/*.py','contracts/*.json')
+    SHOWN=5
+
+    def __init__(self,root=None):
+        self.root=Path(root or Path(__file__).parents[1]).resolve()
+        self.before=self.stamps()
+
+    def stamps(self):
+        result={}
+        for pattern in self.PATTERNS:
+            for path in self.root.glob(pattern):
+                try:
+                    row=path.stat()
+                except OSError:
+                    continue
+                result[path.relative_to(self.root).as_posix()]=row.st_size,row.st_mtime_ns
+        return result
+
+    def changed(self):
+        """The names of the files with a change after the start, or [] without one."""
+        now=self.stamps()
+        return sorted(name for name in self.before.keys()|now.keys() if self.before.get(name)!=now.get(name))
+
+    def reason(self,exc,tool=None):
+        """The text for a failed call. A refusal keeps its text. A changed package adds its files and the next step.
+
+        A plain ValueError and an error of a database state their own cause, so a changed package adds nothing to them."""
+        text=str(exc)
+        own=isinstance(exc,OSError) and exc.filename is not None and self.root in Path(str(exc.filename)).resolve().parents
+        if type(exc) is ValueError or isinstance(exc,sqlite3.Error) or (isinstance(exc,OSError) and not own):
+            return text
+        expected=isinstance(exc,REFUSALS)
+        if not expected:
+            traceback.print_exception(exc,file=sys.stderr)
+        changed=self.changed()
+        if expected and not changed:
+            return text
+        text=text.replace(str(self.root)+'/','')
+        if not expected:
+            text='The server could not answer'+(' '+tool if tool else '')+f' ({type(exc).__name__}: {text}).'
+        if not changed:
+            return text
+        rest=len(changed)-self.SHOWN
+        return (f"{text}{'' if text.endswith('.') else '.'} {len(changed)} package files of this server changed after its start: "+', '.join(changed[:self.SHOWN])
+                +(f' and {rest} more' if rest>0 else '')+'. The server still runs the earlier modules, which can be the cause. '
+                'Start the server again, or connect the client again, and repeat the call.')
+
+
+def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None):
+    package=package or PackageFiles()
     inp=instream or sys.stdin
     out=outstream or sys.stdout
     write_lock=Lock()
 
     def send(message):
         with write_lock:
-            print(json.dumps(message,ensure_ascii=False,allow_nan=False),file=out,flush=True)
+            print(wire_text(message),file=out,flush=True)
 
-    def send_future(future, ident):
+    def send_future(future, ident, tool):
         try:
             response = tool_result(future.result())
-        except (OSError, ValueError, TypeError, KeyError, OverflowError, sqlite3.Error) as exc:
-            response = tool_error(exc)
+        except Exception as exc:
+            response = tool_error(package.reason(exc, tool))
         send(dict(jsonrpc='2.0',id=ident,result=response))
 
     initialized=False
     ready=False
-    for line in inp:
+    for line in getattr(inp,'buffer',inp):      # the bytes, so that a line without a UTF-8 form gets an error reply
         request=None
         ident=None
         try:
-            request=parse_json(line)
+            request=parse_json(line if isinstance(line,str) else line.decode('utf-8'))
             if not isinstance(request,dict) or request.get('jsonrpc')!='2.0' or not isinstance(request.get('method'),str):
                 raise ValueError('invalid JSON-RPC request')
             method=request['method']
@@ -278,7 +348,10 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None):
                     ready=True
                 continue
             ident=request['id']
-            if (type(ident) not in (str,int)) or not isinstance(params,dict):
+            if type(ident) not in (str,int):
+                ident=None
+                raise ValueError('invalid id or parameters')
+            if not isinstance(params,dict):
                 raise ValueError('invalid id or parameters')
             if method=='initialize':
                 if initialized or not isinstance(params.get('protocolVersion'),str):
@@ -302,15 +375,18 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None):
                     validate_arguments(name,args,schemas)
                     data=query(db,name,args)
                     if isinstance(data, Future):
-                        data.add_done_callback(lambda finished, ident=ident: send_future(finished, ident))
+                        data.add_done_callback(lambda finished, ident=ident, name=name: send_future(finished, ident, name))
                         continue
                     response=tool_result(data)
-                except (OSError,ValueError,TypeError,KeyError,OverflowError,sqlite3.Error) as exc:
-                    response=tool_error(exc)
+                except Exception as exc:
+                    response=tool_error(package.reason(exc,name))
             else:
                 raise LookupError('method not found')
             msg=dict(jsonrpc='2.0',id=ident,result=response)
-        except (OSError,ValueError,KeyError,TypeError,LookupError) as exc:
-            code=-32700 if request is None else (-32601 if type(exc) is LookupError else -32602)
-            msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=str(exc)))
+        except Exception as exc:
+            code=-32700 if request is None else -32601 if type(exc) is LookupError else (
+                -32602 if isinstance(exc,(*REFUSALS,LookupError)) else -32603)
+            text=('the request has too many nested lists or objects to be read' if request is None and isinstance(exc,RecursionError)
+                  else str(exc) if isinstance(exc,LookupError) else package.reason(exc))
+            msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=text))
         send(msg)

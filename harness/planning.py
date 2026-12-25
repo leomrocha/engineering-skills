@@ -113,6 +113,19 @@ def comparison_identity(record):
     return {key: text(record[key]) for key in COMPARISON_FIELDS}
 
 
+def stated_conditions(record):
+    """The named conditions of a record. A value that is no object states none, and `unread_conditions` names it."""
+    value = record.get("conditions")
+    return value if isinstance(value, dict) else {}
+
+
+def unread_conditions(rows):
+    """Name each value of `conditions` that is no object. `rows` gives the source and its record."""
+    return [dict(field="conditions", source=source, reason="no object with named conditions", value=record["conditions"])
+            for source, record in rows if isinstance(record, dict) and record.get("conditions") is not None
+            and not isinstance(record["conditions"], dict)]
+
+
 def dependency_keys(pin):
     keys = set()
     if isinstance(pin.get("path"), str) and pin["path"]:
@@ -136,6 +149,61 @@ def common_observations(route):
     return set(route.get("source_refs", ())) - assigned
 
 
+def case_fields(request):
+    """Return the digest of each field of a case, and of each named condition."""
+    return {name: digest(value) for name, value in [
+        *((name, value) for name, value in request.items() if name != "conditions" or not isinstance(value, dict)),
+        *((f"conditions.{name}", value) for name, value in stated_conditions(request).items())]}
+
+
+def changed_names(earlier, current):
+    """Return the sorted names whose values differ in two records of digests."""
+    return sorted(name for name in earlier.keys() | current.keys() if earlier.get(name) != current.get(name))
+
+
+def stage_inputs(route, stage):
+    """The input versions of a stage: its own, and each version of the route that no stage owns."""
+    assigned = {name for row in route["stages"] for name in row.get("input_versions", {})}
+    return {**{name: value for name, value in route.get("input_versions", {}).items() if name not in assigned},
+            **stage.get("input_versions", {})}
+
+
+def stage_basis(record, stage):
+    """Return the digest of each part of a route record that decides one stage, by its name."""
+    route, evidence = record["route"], record["evidence"]
+    parts = {f"stage.{name}": value for name, value in stage.items() if name not in {"input_versions", "artifact_revision"}}
+    parts.update({f"input.{name}": value for name, value in stage_inputs(route, stage).items()})
+    parts.update({f"evidence.{name}": evidence.get(name)
+                  for name in common_observations(route) | set(stage.get("required_observations", ()))})
+    parts.update({name: route.get(name) for name in ("scope", "purpose", "artifact_revision")})
+    parts["conditions"] = route.get("conditions") or {}
+    return {name: digest(value) for name, value in parts.items()}
+
+
+def route_changes(state, earlier, current):
+    """Compare each stage of a route record with the current route of its family. An equal stage gives no change."""
+    known = {row["id"]: row for row in current["route"]["stages"]}
+    fields = [record.get("case_fields") for record in (earlier, current)]
+    conditions = [] if None in fields else [name for name in changed_names(*fields) if name.startswith("conditions")]
+    changes = []
+    for stage in earlier["route"]["stages"]:
+        change = dict(stage_id=stage["id"], observed_revision=current["route"]["revision"])
+        if stage["id"] not in known:
+            changes.append(dict(change, reason="stage absent from the current route revision"))
+            continue
+        parts = changed_names(stage_basis(earlier, stage), stage_basis(current, known[stage["id"]]))
+        snapshot = state["stages"].get(state["active"].get(stage.get("operation")))
+        if snapshot:
+            named = snapshot["contract"].get("conditions") or {}
+            parts += [name for name in conditions if name == "conditions" or name.partition(".")[2] in named]
+        if parts:
+            changes.append(dict(change, reason="stage differs in the current route revision", parts=parts))
+        elif conditions and not snapshot:
+            changes.append(dict(change, unknown=True, reason="no active procedure states which conditions this stage reads",
+                                parts=conditions))
+    return changes
+
+
 def affected_stages(route, evidence, changes, impacts=()):
     """Follow explicit dependency pins and propagate affected coverage through the route."""
     changed = set().union(*(dependency_keys(pin) for pin in changes))
@@ -146,6 +214,7 @@ def affected_stages(route, evidence, changes, impacts=()):
             "kb", "kind", "id", "revision", "source_revision", "input_name",
             "input_revision", "observed_revision", "stage_id", "sha256", "path", "failure_code", "failed_operation",
             "reason", "root_changed", "impact_coverage", "resource_key",
+            "method_revision", "observed_method", "case_fields", "parts",
         ) if key in pin}
         cause.setdefault("unknown", bool(pin.get("unknown")))
         for key in dependency_keys(pin):
@@ -335,11 +404,11 @@ def require_route(route, request):
             route["kind"] == request["required_route_kind"],
             "route uses a different method",
         )
-    expected = request.get("conditions", {})
+    expected = stated_conditions(request)
     require(
         all(
             same_condition(expected.get(key), value)
-            for key, value in route.get("conditions", {}).items()
+            for key, value in stated_conditions(route).items()
         ),
         "route operating conditions differ",
     )
@@ -552,8 +621,7 @@ def procedure_stage(ident, procedure, request):
         causes.append("Procedure needs an applicable source reference.")
     if not purpose_applies(procedure, request["purpose"], request["purpose"]):
         causes.append(f"Procedure purpose differs: {procedure['purpose']}")
-    context = procedure.get("conditions", {})
-    declared = dict(context) if isinstance(context, dict) else {}
+    declared = dict(stated_conditions(procedure))
     declared.update({key: procedure[key] for key in ("function", "occurrence", "interface")
                      if key in procedure})
     supplied = {**request.get("conditions", {}), **{key: request[key] for key in declared if key in request}}
@@ -652,7 +720,7 @@ def procedure_routes(request, evidence):
                 require(
                     all(
                         same_condition(request.get("conditions", {}).get(key), value)
-                        for key, value in source.get("conditions", {}).items()
+                        for key, value in stated_conditions(source).items()
                     ),
                     f"procedure {step['id']} uses different operating conditions",
                 )
@@ -889,7 +957,12 @@ def plan(request, *, store=None, state=None):
     mandatory = set(identifiers(request.get("mandatory_stages", [])))
     raw = records(request.get("routes", []))
     context_sources = []
-    requested_context = {**request.get("conditions", {}),
+    unread = unread_conditions([
+        ("request", request), *((f"routes.{ident}", row) for ident, row in raw.items()),
+        *((f"procedures.{ident}", row) for ident, row in records(request.get("procedures", [])).items()),
+        *((f"evidence.{ident}", pin) for ident, pin in evidence.items()),
+        *((f"evidence.{ident}.procedure", pin.get("procedure")) for ident, pin in evidence.items())])
+    requested_context = {**stated_conditions(request),
                          **{key: request[key] for key in ("function", "occurrence", "interface")
                             if key in request}}
     required_conditions, differing = set(), []
@@ -926,6 +999,8 @@ def plan(request, *, store=None, state=None):
         context_sources.append((f"evidence.{ident}", {"conditions": pin.get("conditions", {})}))
     functional = functional_context({"conditions": requested_context, "input": {}},
                                     context_sources, required_conditions, differing)
+    if unread:
+        functional["unread"] = [*functional.get("unread", ()), *unread]
     request["conditions"] = {**requested_context, **functional["conditions"]}
     generated, unavailable, procedures = procedure_routes(request, evidence)
     supplied = dict(raw)

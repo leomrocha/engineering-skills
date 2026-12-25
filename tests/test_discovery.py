@@ -335,6 +335,61 @@ class DiscoveryIndexTests(TestCase):
         self.assertEqual(sum(bool(row['content']) for row in rows), 2)
         self.assertTrue(all(row['row_locator'] for row in rows if row['locator'] != 'source metadata'))
 
+    def _prepared(self, name, text, **entry):
+        source = self.root / name
+        source.write_text(text, encoding='utf-8')
+        source_list = self.root / f'{name}.jsonl'
+        source_list.write_text(json.dumps({'id': 'src-text', 'path': source.name, 'title': 'Joinery text',
+                                           'sha256': discovery._digest(source), **entry}) + '\n', encoding='utf-8')
+        batch = Path(discovery.prepare_many(source_list, self.root / f'{name}-out', limit=1)['items'][0]['batch'])
+        return (json.loads((batch / 'discovery-batch.json').read_text(encoding='utf-8')),
+                [json.loads(line) for line in (batch / 'discovery-records.jsonl').read_text(encoding='utf-8').splitlines()])
+
+    def test_a_data_table_in_a_text_file_gives_no_page(self):
+        tables = {'tabs': 'code\tname\tuse\n' + ''.join(f'J{n}\tjoint {n}\tuse {n}\n' for n in range(60)),
+                  'bars': ''.join(f'J{n}|joint|{n * n}|post\n' for n in range(60)),
+                  'fixed': ''.join(f'J{n:<9}joint number {n:<9}post connection\n' for n in range(60))}
+        for name, text in tables.items():
+            with self.subTest(name):
+                manifest, rows = self._prepared(f'{name}.txt', text)
+                self.assertFalse([row for row in rows if row['locator'] != 'source metadata'])
+                self.assertIn('table_import.py', json.dumps(manifest))
+
+    def test_reading_text_is_no_table_and_a_long_text_gives_pages_without_loss(self):
+        lines = [f'The joint {n} holds' + ' a post and a beam' * (n % 7 + 1) + '.' for n in range(2000)]
+        text = '\n'.join(lines) + '\n' + 'x' * (discovery.PAGE_TEXT * 2 + 5) + '\n'
+        _, rows = self._prepared('long.txt', text)
+        pages = [row for row in rows if row['locator'] != 'source metadata']
+        self.assertGreater(len(pages), 3)
+        self.assertLessEqual(max(len(row['content']) for row in pages), discovery.PAGE_TEXT)
+        self.assertEqual(len({row['locator'] for row in pages}), len(pages))
+        pages.sort(key=lambda row: int(row['locator'].rsplit(' ', 1)[1]))
+        self.assertEqual(''.join(row['content'] for row in pages), text)
+        self.assertEqual(discovery.table_shape(self.root / 'long.txt'), '')
+
+    def test_the_source_list_can_say_that_a_file_is_reading_text(self):
+        text = ''.join(f'post | beam | brace of frame {n}\n' for n in range(60))
+        self.assertEqual(len(self._prepared('frame.txt', text)[1]), 1)
+        _, rows = self._prepared('frame-text.txt', text, data_table=False)
+        self.assertIn('brace of frame 59', ''.join(row['content'] for row in rows))
+
+    def test_an_absent_record_of_a_present_source_gives_a_reason(self):
+        discovery.import_batch(self.db_path, self._batch())
+        with sqlite3.connect(f'file:{self.db_path}?mode=ro', uri=True) as db:
+            db.row_factory = sqlite3.Row
+            known = discovery.get_discovery(db, 'src-one')
+            self.assertNotIn('reason', known)
+            for old in ({'record_id': 'disc:' + '0' * 64}, {'page': 9999}):
+                reply = discovery.get_discovery(db, 'src-one', **old)
+                self.assertEqual((reply['status'], reply['records']), ('record-missing', []))
+                self.assertIn('lists the present records', reply['reason'])
+
+    def test_the_form_of_a_long_text_equals_the_form_of_its_characters(self):
+        part = 'Écrou à œillet, Straße İzmir ½ Å ﬁn Σίσυφος Ꭰ ＡＢ 日本 ガ \ud800 x\u0301 '
+        text = (part + 'post and beam connection ' * 40) * 200
+        self.assertGreater(len(text), discovery.FOLD_BYTES)
+        self.assertEqual(discovery._fold(text), text.translate(discovery.FOLDS))
+
     def test_invalid_pattern_reports_incomplete_and_cancelled_query_stays_cancelled(self):
         batch = self._batch()
         discovery.import_batch(self.db_path, batch)

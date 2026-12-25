@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 from . import operations, registry
 from .policy import resolve
-from .state import FUNCTION_WORDS, GENERIC_WORDS, PassageMatch, digest, encode, names_object, object_terms, printable, require, text
+from .state import FUNCTION_WORDS, GENERIC_WORDS, PassageMatch, digest, encode, names_object, object_terms, printable, require, session_option, text
 
 # The isolated worker imports only the frozen evaluator. All resource content is data.
 RUNNER = b"""import json
@@ -881,7 +881,7 @@ def catalogue_rows(pairs):
 
 
 def command_line(session, *words):
-    return ["eng_sk_procedure", *(["--session", session] if session else []), *words]
+    return ["eng_sk_procedure", *session_option(session), *words]
 
 
 def page(count, revision, command, limit, after, *, option="--after", listed="the catalogue"):

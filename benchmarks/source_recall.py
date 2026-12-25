@@ -75,7 +75,23 @@ def main():
         (project.folder / "scripts/broken.py").write_text("def (")
         row = next((row for row in ask(*options).get("sources", ()) if row["source"] == "helpers"), {})
         check("a file that cannot be read makes its source incomplete", row.get("outcome") == "incomplete", row.get("reason"))
-        page = project.run("recall", "Why does the oven stop?", "--source", "documents")
+        (project.folder / "docs/oven.md").write_text("# Bakery\n\n| Bread | Heat |\n| --- | --- |\n| Rye | 230 degrees |\n\nLet the dough rest\n"
+                                                     "for one night in the cold room.\n")
+        (project.folder / "tests").mkdir()
+        (project.folder / "tests/check.py").write_text("pass\n")
+        (project.folder / "tests/dough.md").write_text("The dough rests one night in the cold room.\n")
+        (project.folder / "bakery.py").write_text("def proof_time(mass):\n    \"\"\"Return the hours that a dough needs before the oven.\"\"\"\n")
+        page = project.run("recall", "How long does the dough rest in the cold?", "--source", "documents")
+        rows = page.get("references", ())
+        found = [(row["reference"]["id"], row.get("locator"), row.get("origin")) for row in rows]
+        check("a question in other words finds the paragraph, and test data stands after it",
+              found == [("docs/oven.md#L7", "L7-L8", None), ("tests/dough.md#L1", "L1", "test data")], found)
+        page = project.run("recall", "the function that calculates the hours of a dough before the oven", "--source", "helpers")
+        found = [(row["reference"]["id"], row.get("finding")) for row in page.get("references", ())]
+        check("a description finds a function with its file and line", [ident for ident, _ in found] == ["bakery.py#L1"], found)
+        words = [row.get("absent_words") for row in page.get("sources", ()) if row["source"] == "helpers"]
+        check("the reply names the words that no function holds", words == [["function", "calculates"]], words)
+        page = project.run("recall", "Why does the kettle whistle?", "--source", "documents")
         check("another object gives no match", (page.get("status"), page.get("total")) == ("EMPTY", 0), page.get("status"))
     print(f"{sum(results)} of {len(results)} cases correct", file=sys.stderr)
     return 0 if all(results) else 1

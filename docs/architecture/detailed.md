@@ -125,7 +125,9 @@ sequenceDiagram
     end
 ```
 
-A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue. Each decision of the launcher enters the journal before its effect, and no later step changes the record. The open points of an earlier request stay in each later record and in the report.
+The diagram shows a local output. For an effect of another program the launcher records a handoff, and `stage-result` records the outcome. After a lost response the effect stays open: the operator reads the target and sends the reading before another request can hand off the same effect, also on another revision of the document. A resumed local request compares its output file with the prepared publication before it writes. [Procedure](../harness.md#verify-the-requested-effect).
+
+A shared request uses one execution receipt only when its exact references and current constraints agree. Each goal evaluates its own completion checks. A goal preference never grants another goal permission to continue. The same write check applies to the handoff of an effect to another program: the launcher refuses the handoff when a goal protects its target file. Each decision of the launcher enters the journal before its effect, and no later step changes the record. The open points of an earlier request stay in each later record and in the report.
 
 ## 4. Project memory and recall
 
@@ -136,10 +138,11 @@ flowchart TD
     id["Request ID"] --> recall["Task recall"]
     object["Object named in the request"] --> match["Compare with recorded objects"]
     match --> recall
-    sources["Project documents, scripts, procedures, preferences and knowledge collections"] -->|"--source"| recall
+    sources["Project documents, functions, procedures, preferences and knowledge collections"] -->|"--source"| recall
+    words["Stored words of the project files, in the user cache"] --> recall
     recall --> context["Context: subject, work and permissions, goal, exclusions, instructions, decisions, failures, earlier work, changed sources and gaps"]
     recall --> current["Working memory: task state"]
-    recall --> episodic["Episodic memory: verified cases, failures, stage results and private logs"]
+    recall --> episodic["Episodic memory: verified cases, failures, reported work, stage results and private logs"]
     recall --> pinned["Semantic memory: documents and pinned knowledge evidence"]
     recall --> procedural["Procedural memory: procedures and scripts"]
     recall --> decisions["Decision memory: owner rules, conflicts, routes, choices and preferences"]

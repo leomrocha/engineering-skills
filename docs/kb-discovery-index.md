@@ -43,6 +43,10 @@ uv run --offline --no-sync python -B kb/discovery.py import-batch \
   --db PATH_TO_CANONICAL_KB.sqlite3 --batch PATH_TO_PREPARED_BATCH
 ```
 
+A text file that holds a data table gives no page: a file whose lines have the same count of tabs, `|` or `;`, or one fixed length. Its batch has the status `partial`, and the reason names the shape and `kb/table_import.py`. Load the rows of such a file as structured data. For a reading text with this shape, set the key `"data_table": false` in its line of the source list. A part of a reading text with more than 20,000 characters gives several pages, cut at the end of a line, with the locators `LOCATOR, part 1`, `LOCATOR, part 2`. No text is lost.
+
+A knowledge base that already holds a page of such a table keeps it until `remove-source` removes the source.
+
 Import a bounded group from the `prepare-many` selection:
 
 ```sh

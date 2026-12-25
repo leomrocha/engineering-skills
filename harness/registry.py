@@ -1,5 +1,6 @@
 """Project-local procedure snapshots with compare-and-swap activation."""
 
+import ast
 import base64
 import copy
 import json
@@ -412,7 +413,36 @@ WITHOUT_PURPOSE = "without_purpose"
 
 def purpose_shared(state, revision):
     """True when the stage of this revision passed without the purpose, so the launcher gives the procedure none."""
-    return state.get("calculation_inputs", {}).get(revision) == WITHOUT_PURPOSE
+    return (state.get("calculation_inputs", {}).get(revision) == WITHOUT_PURPOSE
+            and not purpose_readers(state["stages"].get(revision) or {}))
+
+
+def names_purpose(name, blob):
+    """True when a file can read the field purpose. A comment and a description text of a Python file read nothing."""
+    word = re.compile(r"\bpurpose\b")
+    content = base64.b64decode(blob)
+    try:
+        nodes = list(ast.walk(ast.parse(content))) if name.endswith(".py") else None
+    except (SyntaxError, ValueError):
+        nodes = None
+    if nodes is None:
+        return word.search(content.decode("latin-1")) is not None
+    described = {id(node.value) for node in nodes if isinstance(node, ast.Expr)}
+    for node in nodes:
+        if isinstance(node, ast.Constant) and id(node) not in described:
+            value = node.value.decode("latin-1") if isinstance(node.value, bytes) else node.value
+            if isinstance(value, str) and word.search(value):
+                return True
+        if "purpose" in (getattr(node, "id", None), getattr(node, "attr", None), getattr(node, "arg", None)):
+            return True
+    return False
+
+
+def purpose_readers(snapshot):
+    """Return each file of a procedure that can read an undeclared purpose. A bound step gets declared inputs only."""
+    if not snapshot or bound_steps(snapshot["contract"]):
+        return []
+    return [name for name, blob in snapshot["files"].items() if names_purpose(name, blob)]
 
 
 def purpose_declared(contract):
@@ -945,7 +975,9 @@ def stage(store, contract, *, bundle=None):
         return receipts, [check_counterexample(form, index, row)
                           for index, row in enumerate(stated.get("counterexamples", []))]
 
-    shared = calculation is not None and "cad_reader" not in contract and not purpose_declared(contract)
+    undeclared = calculation is not None and "cad_reader" not in contract and not purpose_declared(contract)
+    readers = purpose_readers(snapshot) if undeclared else []
+    shared = undeclared and not readers
     try:
         receipts, refusals = checked(shared)
     except (ValueError, KeyError, TypeError):
@@ -971,10 +1003,10 @@ def stage(store, contract, *, bundle=None):
     )
     if calculation is not None:
         receipt["purpose"] = "shared" if shared else "input"
-        named = [name for name, blob in files.items() if re.search(rb"\bpurpose\b", base64.b64decode(blob))]
-        if shared and named:
-            receipt["purpose_note"] = (f"{' and '.join(named)} names purpose, and the contract does not. The launcher gives "
-                                       "the procedure no purpose. Add purpose to calculation.inputs when the result depends on it.")
+        if readers:
+            receipt["purpose_note"] = (f"{' and '.join(readers)} names purpose, and the contract does not. The result serves "
+                                       "requests with an equal purpose only. Add purpose to calculation.inputs when the result "
+                                       "depends on it. Remove it from the file when it does not.")
     if "definition" in contract:
         from .procedure import statement
 

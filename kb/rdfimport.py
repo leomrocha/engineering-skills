@@ -7,6 +7,12 @@ Commands (JSON output):
                                      document_section row that each passage of FILE cites; D is the
                                      kb_domain row of the meanings (kb/load_sources.py seed writes it);
                                      TAG is the language of the source (section Language)
+  add --db DB FILE SECTION --run RUN --domain D [--predicate IRI=TYPE]... [--language TAG] [--name-facts] [--dry-run]
+                                     add names (forms) or facts of chosen predicates of FILE to the entities that DB
+                                     holds; default predicates: skos:prefLabel, skos:altLabel, skos:hiddenLabel
+                                     (function add). write reads none of these predicates. --mappings writes one
+                                     fact per SSSOM mapping node without a mapping set, with the published predicate.
+  remove-added --db DB RUN           remove the records of one run of add
 
 rdflib reads the file into triples. Formats: RDF/XML (.owl, .rdf, .xml), N-Triples (.nt), Turtle (.ttl). A file that
 fails in the format of its suffix gets the other formats (read_store). An .nt file gets the format nt only: a fallback
@@ -92,6 +98,8 @@ from rdflib.plugins.parsers.rdfxml import create_parser
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ontology
 import passages
+import reasoning
+import row_write
 from relational import identity
 
 OBO = 'http://purl.obolibrary.org/obo/'
@@ -1121,6 +1129,309 @@ def _close_untagged_facts(db, facts, section_id, as_of, left_open=None):
     return count
 
 
+# ---------------------------------------------------------------- add: further predicates of a source that is loaded
+
+FORM_TYPES = ('canonical', 'synonym', 'abbreviation', 'acronym', 'inflection', 'variant', 'misspelling')
+SSSOM = 'https://w3id.org/sssom/'
+SSSOM_BASES = (SSSOM, 'http://w3id.org/sssom/')
+NAME_PREDICATES = ((str(SKOS.prefLabel), 'canonical'), (str(SKOS.altLabel), 'synonym'),
+                   (str(SKOS.hiddenLabel), 'misspelling'))
+
+
+def run_section(section_id, run):
+    """Section of the records of one run of add."""
+    return f'{section_id}#add:{run}'
+
+
+def _plain(text):
+    return ' '.join(str(text).split())
+
+
+def _predicate_values(store, path):
+    """(subject, object) of a predicate, or of a path of predicates: the object of one step is the subject of the next."""
+    for subject, obj in store.subject_objects(path[0]):
+        ends = [obj]
+        for predicate in path[1:]:
+            ends = [o for node in ends for o in store.objects(node, predicate)]
+        for end in ends:
+            yield subject, end
+
+
+def _facts_of_edition(db, subjects, edition_id):
+    """IDs of the facts of the subjects that a passage of the edition states. subjects: a JSON list."""
+    query = ('SELECT f.fact_id FROM kb_fact f {join} JOIN document_section s USING(section_id) '
+             'WHERE f.subject IN (SELECT value FROM json_each(?)) AND s.edition_id=?')
+    joins = ['JOIN src_source_passage p ON p.passage_id=f.passage_id']
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='src_fact_passage'").fetchone():
+        joins.append('JOIN src_fact_passage x ON x.fact_id=f.fact_id JOIN src_source_passage p ON p.passage_id=x.passage_id')
+    return {r[0] for join in joins for r in db.execute(query.format(join=join), (subjects, edition_id))}
+
+
+def _mappings(store):
+    """(subject, predicate, object, record, annotations) of each node with the SSSOM properties subject_id,
+    predicate_id and object_id, with or without a mapping set node. annotations: the other literal values of the node,
+    by the local name of the property."""
+    for base in SSSOM_BASES:
+        for record, subject in store.subject_objects(URIRef(base + 'subject_id')):
+            predicate = store.value(record, URIRef(base + 'predicate_id'))
+            obj = store.value(record, URIRef(base + 'object_id'))
+            if predicate is None or obj is None:
+                continue
+            annotations = {}
+            for p, o in store.predicate_objects(record):
+                if isinstance(o, Literal) and str(p) != str(RDFS.label):
+                    annotations[re.split(r'[#/]', str(p))[-1]] = str(o)
+            yield str(subject), str(predicate), str(obj), str(record), annotations
+
+
+def add(db_path, source_path, section_id, run, domain_id=ontology.GENERAL, predicates=None, base=None,
+        language=None, name_facts=False, dry_run=False, mappings=False):
+    """Add the values of chosen predicates of a source to the entities that the knowledge base holds. No other triple of
+    the file is read, and no existing row changes.
+
+    predicates: pairs (IRI, TYPE); IRI can be a path IRI/IRI written as a tuple. TYPE: a form type gives lexical forms
+    of the literal values on the current meanings of the subject (with name_facts also the facts); 'fact' gives facts
+    of the values (literal or IRI) and no form. A form type 'canonical' becomes 'synonym' when the meaning has a canonical
+    form of the language; 'synonym' becomes 'abbreviation' under the rule of ontology._form_type. A meaning that holds a
+    form with the same text (white space collapsed) and language takes no second form. A subject without a meaning gets
+    one with the definition ''. A subject without a kb_entity row is counted and gets nothing. A fact that another
+    edition states gets the passage of this source as a further support; a fact that this edition states takes no second
+    one. Two mapping nodes with the same triple give two supports, each with its annotations. All records cite a
+    passage of the section run_section(section_id, run), so remove_added(db_path, run) removes this run only.
+
+    The key beside of the result lists the new records that disagree with a present one, and both stay: a preferred name
+    of a meaning with another canonical form of the language, and a mapping of two entities with another mapping
+    predicate. The command value-conflicts of ontology.py lists the values of a property that disagree."""
+    predicates = list(predicates or (() if mappings else NAME_PREDICATES))
+    for _, kind in predicates:
+        if kind != 'fact' and kind not in FORM_TYPES:
+            raise ValueError(f'unknown type {kind!r}: use fact or one of {", ".join(FORM_TYPES)}')
+    language = language.lower() if language else None
+    db = ontology.open_db(db_path, 'read' if dry_run else 'load')
+    store = None
+    try:
+        row = db.execute('SELECT edition_id FROM document_section WHERE section_id=?', (section_id,)).fetchone()
+        if not row:
+            raise ValueError(f'no document_section {section_id}: load the source before add')
+        section = run_section(section_id, run)
+        prefixes = dict(PREFIXES, **dict(db.execute('SELECT prefix,iri FROM kb_namespace')))
+        store, _ = read_store(source_path, base)
+        lines = store.lines if isinstance(store, TripleStore) else turtle_lines(source_path, store)
+        name = Path(source_path).name
+        names, facts = defaultdict(set), []
+        for path, kind in predicates:
+            path = (path,) if isinstance(path, str) else tuple(path)
+            path = tuple(URIRef(p) for p in path)
+            predicate = compact(str(path[-1]), prefixes)
+            for s, o in _predicate_values(store, path):
+                if not isinstance(s, URIRef) or isinstance(o, BNode):
+                    continue
+                subject, line = compact(str(s), prefixes), lines.get(str(s))
+                if isinstance(o, Literal):
+                    tag = o.language or (language if o.datatype in (None, XSD.string) else None)
+                    if kind != 'fact' and _plain(o):
+                        names[subject].add((_plain(o), tag or ontology.UNDETERMINED, kind, line or 0))
+                    if kind == 'fact' or name_facts:
+                        facts.append((subject, predicate, str(o), 'literal',
+                                      compact(str(o.datatype), prefixes) if o.datatype else None, tag, line or 0))
+                elif kind == 'fact':
+                    facts.append((subject, predicate, compact(str(o), prefixes), 'entity', None, None, line or 0))
+        claims = []
+        if mappings:
+            for subject, predicate, obj, record, annotations in _mappings(store):
+                claims.append((compact(subject, prefixes), compact(predicate, prefixes), compact(obj, prefixes),
+                               annotations, lines.get(record) or 0))
+        wanted = json.dumps(sorted(set(names) | {f[0] for f in facts} | {c[0] for c in claims}))
+        present = {r[0] for r in db.execute(
+            'SELECT entity_id FROM kb_entity WHERE entity_id IN (SELECT value FROM json_each(?))', (wanted,))}
+        meanings = defaultdict(list)
+        for mid, entity, empty in db.execute(
+                "SELECT meaning_id,entity_id,json_array_length(definitions)=0 AND definition='' FROM kb_meaning "
+                'WHERE valid_until IS NULL AND domain_id=? AND entity_id IN (SELECT value FROM json_each(?)) '
+                'ORDER BY entity_id,meaning_id', (domain_id, json.dumps(sorted(names)))):
+            meanings[entity].append((mid, bool(empty)))
+        passages, data, beside = {}, dict(entities=[], meanings=[], forms=[], facts=[]), []
+
+        def passage(line):
+            loc = locator(name, line or None)
+            pid = identity('psg', section, loc)
+            passages.setdefault(pid, dict(passage_id=pid, section_id=section, ordinal=0, locator=loc))
+            return pid
+
+        counts = dict(names_in_file=sum(map(len, names.values())), names_held=0, names_of_absent_subjects=0,
+                      facts_held=0, facts_of_absent_subjects=0, absent_subjects=len(
+                          (set(names) | {f[0] for f in facts}) - present),
+                      mappings_in_file=len(claims), mappings_held=0, mapping_ends_without_entity=0)
+        for entity in sorted(names):
+            values = names[entity]
+            if entity not in present:
+                counts['names_of_absent_subjects'] += len(values)
+                continue
+            found = meanings.get(entity, [])
+            targets = [m for m, empty in found if not empty] or [m for m, _ in found]
+            if not targets:
+                mid = identity('mean', entity, domain_id, '')
+                data['meanings'].append(dict(meaning_id=mid, entity_id=entity, domain_id=domain_id, definition='',
+                                             definitions=[], authority='domain_passage',
+                                             passage_id=passage(min(v[3] for v in values))))
+                targets = [mid]
+            for mid in targets:
+                held, canonical = set(), {}
+                for text, tag, kind in db.execute(
+                        'SELECT f.written_form,f.language,mf.form_type FROM kb_meaning_form mf '
+                        'JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id=?', (mid,)):
+                    held.add((_plain(text), tag.lower()))
+                    if kind == 'canonical':
+                        canonical.setdefault(tag.lower(), text)
+                # A canonical name first, then the order of the text: the result does not depend on the read order.
+                for text, tag, kind, line in sorted(values, key=lambda v: (v[2] != 'canonical', v[1], v[0], v[3])):
+                    if (text, tag.lower()) in held:
+                        counts['names_held'] += 1
+                        continue
+                    held.add((text, tag.lower()))
+                    if kind == 'canonical' and tag.lower() in canonical:
+                        beside.append(dict(entity=entity, language=tag, present=canonical[tag.lower()], added=text))
+                        kind = 'synonym'
+                    if kind == 'synonym':
+                        kind = ontology._form_type(text, True)
+                    elif kind == 'canonical':
+                        canonical[tag.lower()] = text
+                    data['forms'].append(dict(meaning_id=mid, written_form=text, language=tag,
+                                              passage_id=passage(line), form_type=kind))
+        if facts:
+            stored, seen = _facts_of_edition(db, wanted, row[0]), set()
+            for subject, predicate, obj, kind, datatype, tag, line in sorted(facts, key=lambda f: (f[6], f[:3], str(f[4:6]))):
+                if subject not in present:
+                    counts['facts_of_absent_subjects'] += 1
+                    continue
+                fid = reasoning.fact_id(subject, predicate, obj, kind, datatype, tag)
+                if fid in stored or fid in seen:
+                    counts['facts_held'] += 1
+                    continue
+                seen.add(fid)
+                record = dict(triple=[subject, predicate, obj], passage_id=passage(line), object_kind=kind)
+                if datatype:
+                    record['datatype'] = datatype
+                if tag:
+                    record['language'] = tag
+                data['facts'].append(record)
+        if claims:
+            ends = json.dumps(sorted({c[0] for c in claims} | {c[2] for c in claims}))
+            known = {r[0] for r in db.execute(
+                'SELECT entity_id FROM kb_entity WHERE entity_id IN (SELECT value FROM json_each(?))', (ends,))}
+            stored, seen, pairs = _facts_of_edition(db, wanted, row[0]), set(), defaultdict(set)
+            used = {c[1] for c in claims}
+            for subject, predicate, obj in db.execute(
+                    "SELECT subject,predicate,object FROM kb_fact WHERE object_kind='entity' AND subject IN "
+                    '(SELECT value FROM json_each(?)) AND +object IN (SELECT value FROM json_each(?))', (wanted, ends)):
+                if predicate in used or re.fullmatch('skos:[a-z]+Match', predicate):
+                    pairs[subject, obj].add(predicate)
+            for subject, predicate, obj, annotations, line in sorted(claims, key=lambda c: (c[4], c[:3])):
+                counts['mapping_ends_without_entity'] += (subject not in known) + (obj not in known)
+                fid = reasoning.fact_id(subject, predicate, obj, 'entity', None, None)
+                statement = fid, line, json.dumps(annotations, sort_keys=True)
+                if fid in stored or statement in seen:
+                    counts['mappings_held'] += 1
+                    continue
+                seen.add(statement)
+                if others := pairs[subject, obj] - {predicate}:
+                    beside.append(dict(subject=subject, object=obj, present=sorted(others), added=predicate))
+                pairs[subject, obj].add(predicate)
+                record = dict(triple=[subject, predicate, obj], passage_id=passage(line))
+                if annotations:
+                    record['annotations'] = annotations
+                data['facts'].append(record)
+        new = {key: len(value) for key, value in data.items() if value}
+        result = dict(section=section, dry_run=dry_run, records=new, counts=counts, beside=beside)
+        if dry_run or not new:
+            return result
+        with db:
+            row_write.write(db, 'document_section', (section, row[0], f'add:{run}'), conflict='IGNORE')
+        data['passages'] = list(passages.values())
+        loaded = ontology.load(db, data)
+        return dict(result, inserted=loaded['inserted'])
+    finally:
+        if isinstance(store, TripleStore):
+            store.close()
+        db.close()
+
+
+def remove_added(db_path, run, as_of=None):
+    """Remove the records of one run of add: forms, facts, meanings, lexical forms without use, passages and sections.
+    Each removed row goes to hist_record_withdrawal. A fact that another passage states loses the support of the run and
+    stays; the key kept of the result names it. A form holds one passage: a name that a later source repeats goes with the
+    run that added it, and a new add of the later source writes it again. A record of another run or section that refers
+    to a removed record stops the command without a change."""
+    db = ontology.open_db(db_path, 'load')
+    reason, today = f'remove-added {run}', as_of or date.today().isoformat()
+    removed = {}
+    try:
+        # The child columns of the foreign keys on passages and forms have no index: the check of the engine at each
+        # deleted row would scan a child table once per row. The command checks the child tables once, before the commit.
+        db.execute('PRAGMA foreign_keys=OFF')
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            suffix = f'#add:{run}'
+            sections = [r[0] for r in db.execute('SELECT section_id FROM document_section WHERE locator=?',
+                                                 (f'add:{run}',)) if r[0].endswith(suffix)]
+            if not sections:
+                return dict(run=run, removed={}, kept=[])
+            chosen = json.dumps(sections)
+            db.execute('CREATE TEMP TABLE run_passage(passage_id TEXT PRIMARY KEY)')
+            db.execute('INSERT INTO run_passage SELECT passage_id FROM src_source_passage '
+                       'WHERE section_id IN (SELECT value FROM json_each(?))', (chosen,))
+            inside = 'passage_id IN (SELECT passage_id FROM run_passage)'
+            ontology.add_support_table(db)
+            supported = [r[0] for r in db.execute(f'SELECT DISTINCT fact_id FROM src_fact_passage WHERE {inside}')]
+            kept = []
+            db.execute('CREATE TEMP TABLE run_form(form_id TEXT PRIMARY KEY)')
+            db.execute(f'INSERT OR IGNORE INTO run_form SELECT form_id FROM kb_meaning_form WHERE {inside}')
+
+            def drop(table, where, params=()):
+                removed[table] = removed.get(table, 0) + ontology._withdraw_row(db, table, where, list(params), reason,
+                                                                                today)
+            drop('kb_meaning_form', inside)
+            within = {r[0] for r in db.execute('SELECT passage_id FROM run_passage')}
+            for fact in supported:
+                others = [s for s in reasoning.fact_supports(db, fact) if s['passage_id'] not in within]
+                if others:
+                    kept.append(fact)
+                    keeper = next((s for s in others if s['status'] == 'active'), others[0])
+                    row_write.write(db, 'kb_fact', changes={name: keeper[name] for name in (
+                        'passage_id', 'valid_from', 'valid_until', 'annotations')}, where='fact_id=?', params=(fact,))
+            drop('src_fact_passage', inside)
+            for fact in kept:
+                ontology.settle_fact(db, fact)
+            drop('kb_fact', inside)
+            drop('kb_meaning', inside)
+            for table in ('kb_meaning_form', 'src_entity_occurrence'):
+                db.execute(f'DELETE FROM run_form WHERE form_id IN (SELECT form_id FROM {table})')
+            drop('kb_lexical_form', 'form_id IN (SELECT form_id FROM run_form)')
+            drop('src_source_passage', inside)
+            drop('document_section', 'section_id IN (SELECT value FROM json_each(?))', (chosen,))
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            for table in ('kb_meaning', 'kb_meaning_form', 'kb_fact', 'src_fact_passage', 'src_entity_occurrence',
+                          'kb_fact_premise', 'kb_fact_trace', 'src_source_passage'):
+                if table in tables and db.execute(f'PRAGMA foreign_key_check({table})').fetchone():
+                    raise ValueError(f'{table} refers to a record of run {run}: nothing removed')
+            db.execute('DROP TABLE run_form')
+            db.execute('DROP TABLE run_passage')
+    finally:
+        db.close()
+    return dict(run=run, removed=removed, kept=kept)
+
+
+def parse_predicate(text, default='fact'):
+    """'IRI[/IRI...]=TYPE' of --predicate. Each IRI is a full IRI in angle brackets or without them; a path separates
+    IRIs in angle brackets with '/'. Without '=TYPE' the type is fact."""
+    iri, _, kind = text.rpartition('=') if '=' in text.rsplit('>', 1)[-1] else (text, '', default)
+    if iri.startswith('<'):
+        parts = tuple(part.strip('<>') for part in iri.split('>/<'))
+    else:
+        parts = (iri,)
+    return parts, kind
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -1135,9 +1446,31 @@ def main(argv=None):
     w.add_argument('--base', help='base IRI of a file without xml:base or @base (default file:///FILE)')
     w.add_argument('--language', metavar='TAG', help='language tag of the source: the tag of a label, a definition '
                                                       'or an example without a tag; without it, und')
+    a = sub.add_parser('add', help='add names or facts of chosen predicates to loaded entities')
+    a.add_argument('--db', required=True)
+    a.add_argument('file')
+    a.add_argument('section')
+    a.add_argument('--run', required=True, help='identifier of this run; remove-added takes it')
+    a.add_argument('--domain', required=True)
+    a.add_argument('--predicate', action='append', type=parse_predicate, metavar='IRI=TYPE',
+                   help='TYPE: a form type or fact; default: the SKOS label properties')
+    a.add_argument('--base')
+    a.add_argument('--language', metavar='TAG')
+    a.add_argument('--name-facts', action='store_true', help='write also a fact for each name')
+    a.add_argument('--dry-run', action='store_true', help='print the counts and write nothing')
+    a.add_argument('--mappings', action='store_true',
+                   help='one fact per node with sssom:subject_id, predicate_id and object_id, with its predicate')
+    r = sub.add_parser('remove-added', help='remove the records of one run of add')
+    r.add_argument('--db', required=True)
+    r.add_argument('run')
     args = parser.parse_args(argv)
     if args.command == 'count':
         out = [count(f) for f in args.files]
+    elif args.command == 'add':
+        out = add(args.db, args.file, args.section, args.run, args.domain, args.predicate, args.base, args.language,
+                  args.name_facts, args.dry_run, args.mappings)
+    elif args.command == 'remove-added':
+        out = remove_added(args.db, args.run)
     else:
         out = write(args.db, args.file, args.section, args.domain, args.base, args.update, args.language)
     print(json.dumps(out, indent=1, ensure_ascii=False))

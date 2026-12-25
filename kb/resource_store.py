@@ -40,8 +40,11 @@ def parse_json(raw):
     return json.loads(raw,object_pairs_hook=fields,parse_constant=invalid)
 
 
+CANONICAL=json.JSONEncoder(sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+
+
 def canonical(value):
-    return json.dumps(value,sort_keys=True,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode()
+    return CANONICAL.encode(value).encode()
 
 
 def digest(data):
@@ -149,9 +152,11 @@ def distribution_digest(db):
     return state.hexdigest()
 
 
-def verify_common(db):
+def verify_common(db,*,sealed=False):
+    """Check the tables, the reviewed content and the references. sealed: this version of the file already passed this check,
+    so the call checks the tables only."""
     public_only(db)
-    if db.execute("SELECT 1 FROM sqlite_schema WHERE name='resource_revision'").fetchone():
+    if not sealed and db.execute("SELECT 1 FROM sqlite_schema WHERE name='resource_revision'").fetchone():
         current = distribution_digest(db)
         old = db.execute('SELECT 1 FROM snapshot_export_seal JOIN resource_snapshot USING(snapshot_id) '
                          'WHERE canonical_rows_sha256=?',(current,)).fetchone()

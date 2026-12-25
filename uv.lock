@@ -812,7 +812,7 @@ wheels = [
 
 [[package]]
 name = "engineering-skills"
-version = "0.6.011"
+version = "0.6.012"
 source = { virtual = "." }
 dependencies = [
     { name = "docling" },

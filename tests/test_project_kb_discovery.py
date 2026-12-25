@@ -8,11 +8,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kb'))
 from mcp_catalog import catalog_dispatch, open_catalog
-from project_catalog import add_path
+from project_catalog import add_path, paths_under
 from resource_private import SCHEMA
 from resources import query
 
@@ -56,6 +57,17 @@ class DiscoveryTests(TestCase):
             with self.assertRaisesRegex(ValueError,'access has changed'):
                 dispatch(connections,'private_records',{'kb':private})
         self.assertEqual({p:p.read_bytes() for p in before},before)
+
+    def test_a_selection_by_name_looks_at_the_files_with_a_database_name_only(self):
+        for name in ('page.md', 'graph.ttl', 'UPPER.SQLITE3', 'two.sqlite3.txt', '.sqlite3'):
+            (self.local/name).write_bytes(b'text')
+        (self.local/'link.db').symlink_to(self.private)
+        looked = []
+        with patch.object(Path, 'is_symlink', autospec=True, side_effect=lambda path: looked.append(path.name) or os.path.islink(path)):
+            for group, expected in (('local', ['UPPER.SQLITE3', 'private.sqlite3']), ('downloaded', ['UPPER.SQLITE3', 'graph.ttl', 'private.sqlite3'])):
+                with self.subTest(group=group):
+                    self.assertEqual([path.name for path, _ in paths_under(self.local, group, inspect_headers=False)], expected)
+        self.assertEqual({'page.md', 'two.sqlite3.txt'} & set(looked), set())
 
     def test_command_registers_root_once_and_cross_project_private_query_fails(self):
         external = self.project/'references'

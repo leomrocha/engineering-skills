@@ -541,6 +541,7 @@ def reconcile(store, evidence):
                 "conflicting no-effect receipt",
             )
             row.update(status="HELD", reservation=0, calls=0, uncertain_sends=0)
+            row.pop("effect_handoff", None)
         else:
             require(
                 before

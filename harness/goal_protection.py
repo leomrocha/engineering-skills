@@ -1,6 +1,23 @@
 """Detect pending writes that would violate another active goal's exact artifact rule."""
 
-from pathlib import PurePosixPath
+import os
+from pathlib import Path, PurePosixPath
+import unicodedata
+
+
+def same_entry(first, second):
+    """Compare two paths as files. Two spellings name one file on a system without letter case.
+
+    Two present files have the answer of the file system. While none exists, the names decide: Unicode NFC, without letter case.
+    """
+    first, second = first.resolve(), second.resolve()
+    present = first.exists(), second.exists()
+    if all(present):
+        return os.path.samefile(first, second)
+    if any(present):
+        return False
+    names = (unicodedata.normalize("NFC", str(path)).casefold() for path in (first, second))
+    return next(names) == next(names)
 
 
 def _project_path(value):
@@ -13,8 +30,34 @@ def _project_path(value):
     return path.as_posix()
 
 
-def _pending_write(state, job):
-    """Return the exact pending local output write, if this job declares one."""
+def _same_target(store, protected, target):
+    """Tell that a write target is the protected file. A store without a project compares the texts."""
+    project = getattr(store, "project", None)
+    if protected == target or project is None:
+        return protected == target
+    try:
+        return same_entry(Path(project, protected), Path(project, target))
+    except (OSError, RuntimeError, ValueError):
+        return False  # A text that names no readable place is no spelling of the protected file.
+
+
+def same_effect_target(store, first, second):
+    """Tell that two effect targets name one document or one output file.
+
+    The document revision and the source digest do not count: an effect can change both.
+    """
+    for key in ("document_id", "output_target"):
+        if key in first and key in second:
+            return (unicodedata.normalize("NFC", first[key]) == unicodedata.normalize("NFC", second[key])
+                    or key == "output_target" and _same_target(store, first[key], second[key]))
+    return False
+
+
+def pending_write(state, job, effect=None):
+    """Return the target and the known digest of the local output of a job, or the target of one declared effect."""
+    if effect is not None:
+        target = (effect.get("target") or {}).get("output_target")
+        return (target, None) if isinstance(target, str) and target else None
     request = job.get("request") or {}
     path = request.get("output_path")
     stage = job.get("stage_ref") or {}
@@ -50,14 +93,14 @@ def _goal_artifact_rules(goal):
                 yield path, preserve["sha256"], "goal choice requires the preserved artifact digest"
 
 
-def write_conflicts(store, state, job, goal_id=None):
-    """Return active cross-goal artifact conflicts for a pending local write.
+def write_conflicts(store, state, job, goal_id=None, *, effect=None):
+    """Return active cross-goal artifact conflicts for a pending local write, or for one declared effect of another program.
 
     A goal constrains a write only through an exact `preserve_artifact` digest or
     an exact target `artifact_path` plus `output_digest`. A target name or a
     completion check's expected observation alone does not grant or block a write.
     """
-    pending = _pending_write(state, job)
+    pending = pending_write(state, job, effect)
     if pending is None:
         return []
     target, output_digest = pending
@@ -73,13 +116,14 @@ def write_conflicts(store, state, job, goal_id=None):
         if any(ref.get("request_id") == request_id for ref in goal.get("request_refs", ())):
             continue
         for protected_path, protected_digest, reason in _goal_artifact_rules(goal):
-            if protected_path != target:
+            if not _same_target(store, protected_path, target):
                 continue
             if output_digest is not None and output_digest == protected_digest:
                 continue
             conflicts.append(dict(
                 goal_id=goal["goal_id"],
-                target=target,
+                target=protected_path,
+                **(dict(write=target) if target != protected_path else {}),
                 action=action,
                 reason=(reason + ("; pending write has a different known output digest"
                                   if output_digest is not None else

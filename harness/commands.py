@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import shlex
 
-from .state import require, text, unique_object
+from .state import require, session_option, text, unique_object
 
 
 PATH = Path(__file__).resolve().parents[1] / "contracts/engineering-commands.json"
@@ -202,7 +202,7 @@ def recovery(line):
 def terminal_examples(name, *, session=None):
     session_args = []
     if session and "session" in FAMILIES[name]["scopes"]:
-        session_args = ["--session", session]
+        session_args = session_option(session)
     return [
         shlex.join(["eng_sk", *([] if example["host"] else session_args), *example["terminal"][1:]])
         for example in examples(name)

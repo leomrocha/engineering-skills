@@ -35,7 +35,8 @@ class RecallProject(unittest.TestCase):
         self.project = self.root / "project"
         self.project.mkdir()
         state_environment = patch.dict(os.environ, XDG_STATE_HOME=str(self.root / "state"),
-                                       HOME=str(self.root), CODEX_HOME=str(self.root / ".codex"))
+                                       HOME=str(self.root), CODEX_HOME=str(self.root / ".codex"),
+                                       XDG_CACHE_HOME=str(self.root / "cache"))
         state_environment.start()
         self.addCleanup(state_environment.stop)
         self.store = Store(self.project)
@@ -1317,7 +1318,7 @@ class SourceRecallTests(RecallProject):
         def page(*options, **expected):
             return self.cli("recall", "dosing pump DP-3", "--source", "documents", *options, **expected)
 
-        for options, count, limit in (((), 200, None), (("--limit", "3"), 3, "3"), (("--limit", "449"), 449, "449"),
+        for options, count, limit in (((), 40, None), (("--limit", "200"), 200, "200"), (("--limit", "3"), 3, "3"), (("--limit", "449"), 449, "449"),
                                       (("--limit", "450"), 450, None), (("--limit", "all"), 450, None)):
             with self.subTest(options=options):
                 reply = page(*options)

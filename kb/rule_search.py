@@ -44,9 +44,11 @@ import re
 import sqlite3
 import sys
 import unicodedata
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
+from file_cache import file_stamp, file_value, store, stored_path  # noqa: E402
 
 # The default page. No evidence supports a smaller one: expected rules stood behind position 5,000 of 10,457.
 PAGE = 1000
@@ -355,6 +357,10 @@ def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=
 
 # The default count of related rules in one reply. related_limit asks for another count, and 0 gives each of them.
 RELATED = 50
+# The default count beside compact references. The rules with the strongest relation come first, and the page gives the total
+# and the call for the other ones.
+RELATED_REFERENCES = 10
+GENERAL_RULES_VERSION = 1       # a change of general_rules, of its word functions or of their word lists gets a new number
 # Statement kinds that state a rule. A statement of another kind counts when the title of its document names rules.
 RULE_KINDS = ('requirement', 'recommendation', 'definition')
 RULE_TITLE = re.compile(
@@ -538,6 +544,56 @@ def general_rules(db):
                 terms=dict(terms), passages=dict(passages), links=dict(near), missing=missing, unread=unread)
 
 
+def _packed(value):
+    """The bytes of a result of general_rules. A list of pairs keeps each key that is a tuple."""
+    return zlib.compress(json.dumps({name: part if isinstance(part, list) else list(part.items()) for name, part in value.items()},
+                                    ensure_ascii=False).encode(), 3)
+
+
+def _unpacked(content):
+    value = json.loads(zlib.decompress(content))
+    result = {name: value[name] for name in ('rows', 'missing', 'unread')}
+    result.update({name: {tuple(key): numbers for key, numbers in value[name]} for name in ('pairs', 'documents')})
+    result.update({name: dict(value[name]) for name in ('singles', 'terms', 'passages')})
+    result.update({name: {key: [tuple(item) for item in items] for key, items in value[name]} for name in ('titles', 'links')})
+    return result
+
+
+def _rules_header(stamp):
+    return json.dumps(dict(version=GENERAL_RULES_VERSION, stamp=stamp[1])).encode()
+
+
+def store_general_rules(db):
+    """Keep the result of general_rules for the present state of the file, for each later process. Return True when it is stored.
+
+    mcp_catalog.store_file_check calls this function. A search only reads the result."""
+    stamp = file_stamp(db)
+    if stamp is None:
+        return False
+    try:
+        value = general_rules(db)
+        content = _packed(value)
+        if _unpacked(content) != value or file_stamp(db) != stamp:
+            return False
+        store(stored_path(stamp[0], '.rules'), _rules_header(stamp) + b'\n' + content)
+    except (sqlite3.Error, TypeError, ValueError):
+        return False        # a search computes the rules and gives the reason of an error
+    return True
+
+
+def stored_general_rules(db):
+    """The stored result of general_rules, or a new one when the file, the version or the store differs."""
+    stamp = file_stamp(db)
+    if stamp is not None:
+        try:
+            with open(stored_path(stamp[0], '.rules'), 'rb') as file:
+                if file.readline().rstrip(b'\n') == _rules_header(stamp):
+                    return _unpacked(file.read())
+        except (OSError, ValueError, KeyError, TypeError, zlib.error):
+            pass
+    return general_rules(db)
+
+
 def related_rules(db, found, term, shown=(), stopped=lambda: False):
     """The general rules that relate to the found records of one file: (rules, best first, the read state).
 
@@ -546,8 +602,7 @@ def related_rules(db, found, term, shown=(), stopped=lambda: False):
     title of the rule document, in this order. Neighbouring words with a word of the term come before other ones.
     When no record has such a relation, one word of the rule counts.
     Shared words say that both texts name one subject, and not that the rule applies."""
-    from file_cache import file_value
-    known = file_value(db, 'general_rules', general_rules)
+    known = file_value(db, 'general_rules', stored_general_rules)
     rows, shown, best, count, read = known['rows'], set(shown), {}, collections.Counter(), 0
     shown |= {('statement', record['statement_id']) for kind, _, record in found
               if kind == 'passage' and record.get('statement_id') and record.get('summary')}
@@ -647,7 +702,8 @@ def related_rules(db, found, term, shown=(), stopped=lambda: False):
 def related_reply(parts, args):
     """The key related_rules of a search reply. parts holds (alias, result of related_rules, or a text with the reason of its absence)."""
     from settings import count_limit
-    limit, offset = count_limit(args.get('related_limit'), RELATED), args.get('related_offset', 0)
+    limit = count_limit(args.get('related_limit'), RELATED_REFERENCES if args.get('detail') == 'references' else RELATED)
+    offset = args.get('related_offset', 0)
     if type(offset) is not int or offset < 0:
         raise ValueError('related_offset must be a nonnegative integer')
     rows, gaps, relations = [], [], collections.Counter()
@@ -669,7 +725,9 @@ def related_reply(parts, args):
 
 
 def related_page(page, state, gaps):
-    """The reply with some of the related rules, and the way to the rest. state gives the counts of all of them."""
+    """The reply with some of the related rules, and the way to the rest. state gives the counts of all of them, and it can
+    give next_call: the call for the rules after this page, without its offset."""
+    following, state = state.get('next_call'), {name: value for name, value in state.items() if name != 'next_call'}
     total, offset = state['total'], state['offset']
     more = offset + len(page) < total
     text = (f'Stored rules and rule statements that relate to the found records and stand outside the matches of this page: {total} (' + '; '.join(
@@ -680,6 +738,9 @@ def related_page(page, state, gaps):
     if more and not page:
         text += (' The size limit of this reply leaves no place for a rule. The argument reply_bytes gives the limit, and '
                  'reply_bytes 0 sets no limit.')
+    elif more:
+        text += (f' The same call with related_offset {offset + len(page)} gives the next ones, and with related_limit 0 it '
+                 'gives all of them' + (' that fit in reply_bytes; reply_bytes 0 sets no size limit.' if following else '.'))
     documents = {(row['kb'], row['document_id']): f"{row.get('source') or row['document_id']} ({row['further_rules_of_document']})"
                  for row in page if 'further_rules_of_document' in row}
     if documents:
@@ -689,7 +750,9 @@ def related_page(page, state, gaps):
         text += ' The comparison is incomplete: ' + '; '.join(f"{gap['kb']}: {gap['reason']}" for gap in gaps) + '.'
     return dict(text=text, rules=page, **dated_fields(page), information='INCOMPLETE' if gaps else 'COMPLETE',
                 **({'gaps': gaps} if gaps else {}),
-                page=dict(state, has_more=more, next_offset=offset + len(page) if more and page else None))
+                page=dict(state, has_more=more, next_offset=offset + len(page) if more and page else None,
+                          **({'next_call': dict(following, arguments=dict(following['arguments'], related_offset=offset + len(page)))}
+                             if following and more and page else {})))
 
 
 # The tool of the knowledge server (kb/mcp_catalog.py): description, arguments, required arguments.

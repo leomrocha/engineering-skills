@@ -3,13 +3,17 @@
 A server answers many calls from the same files. A value that needs a full read of a table stays here until the stamp of
 the file changes. The stamp holds device, inode, size and times of the database file and of its write-ahead log. A
 database without a file, and a connection with an open write transaction, get no stored value.
+
+stored_path names a file of the user cache that keeps a checked or a derived value of one database file for later processes.
 """
 from __future__ import annotations
 
+import hashlib
 import os
+from pathlib import Path
 import threading
 
-MAX_ENTRIES = 32
+MAX_ENTRIES = 320       # one file needs about 10 values; a changed file replaces its values under the same keys
 _VALUES: dict = {}
 _LOCK = threading.Lock()
 
@@ -30,6 +34,23 @@ def file_stamp(db):
         else:
             stamps.append((row.st_dev, row.st_ino, row.st_size, row.st_mtime_ns, row.st_ctime_ns))
     return path, tuple(stamps)
+
+
+def stored_path(path, suffix):
+    """The file of the user cache for one database file and one kind of value."""
+    root = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'engineering-skills' / 'kb-checks'
+    return root / (hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:24] + suffix)
+
+
+def store(target, content):
+    """Write a file of the user cache in one step, so that a reader never finds a part of it."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    part = target.with_name(f'{target.name}.{os.getpid()}.part')
+    try:
+        part.write_bytes(content)
+        os.replace(part, target)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def file_value(db, name, make):

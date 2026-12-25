@@ -12,7 +12,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'kb'), str(Path(__file__).resolve().parent)]
-from catalog_search import record_digest, search_media
+from catalog_search import record_digest, record_state, search_media
 from mcp_catalog import CATALOG_TOOLS, catalog_dispatch
 from resource_mcp import validate_arguments
 from test_search_forms import media
@@ -169,6 +169,36 @@ class Digests(Case):
                      for ident, kind in dict(s='statement', f='fact', d='discovery', i='media').items()}
             self.assertEqual({ident for ident in before if before[ident] != after[ident]}, changed, change)
         self.assertIsNone(record_digest(self.databases['indexed'], 'fact', 'absent'))
+
+    def test_other_rows_give_the_state_of_a_record_and_keep_its_digest(self):
+        self.fill((statement, 's', 'pump size'), (statement, 'new', 'something'), (passage, 'p2', 'The pump stands here'),
+                  ("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) "
+                   "VALUES('f','pump','is','large','literal','asserted','p2')",))
+        path, kinds = self.root / 'indexed.sqlite3', dict(s='statement', p2='passage', f='fact')
+        def seen():
+            db = self.databases['indexed']
+            return {ident: (record_digest(db, kind, ident), record_state(db, kind, ident)) for ident, kind in kinds.items()}
+        first = seen()
+        self.assertEqual({ident: state for ident, (_, state) in first.items()}, dict.fromkeys(kinds, {}))
+        self.assertTrue(all('record_state' not in row for row in self.call('indexed', 'pump')['matches']))
+        with closing(sqlite3.connect(path)) as db:
+            edition, = db.execute("SELECT edition_id FROM document_section WHERE section_id='sec'").fetchone()
+            document, = db.execute('SELECT document_id FROM document_edition WHERE edition_id=?', (edition,)).fetchone()
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('later',?,'9','x','urn:l')",
+                       (document,))
+            db.execute("INSERT INTO edition_successor(previous_edition_id,next_edition_id) VALUES(?,'later')", (edition,))
+            db.execute("INSERT INTO edition_timing(edition_id,applicable_until) VALUES(?,'2020-01-01')", (edition,))
+            db.execute("INSERT INTO statement_relationship(subject_id,predicate,object_id,scope) VALUES('new','supersedes','s','x')")
+            db.commit()
+        source = dict(replaced_by_editions=['later'], edition_applicable_until='2020-01-01')
+        after = seen()
+        self.assertEqual({ident: row[1] for ident, row in after.items()},
+                         dict(s=dict(source, superseded_by=['new']), p2=source, f=source))
+        self.assertEqual({ident: row[0] for ident, row in after.items()}, {ident: row[0] for ident, row in first.items()})
+        for row in self.call('indexed', 'pump', detail='references')['matches']:
+            with self.subTest(id=row['id']):
+                reply = self.dispatch(self.databases, row['expand']['tool'], row['expand']['arguments'])
+                self.assertEqual((row.get('record_state', {}), reply.get('record_state', {})), (after[row['id']][1],) * 2)
 
     def test_a_copy_and_a_new_time_leave_the_digest_equal(self):
         self.fill((fact, 'f', 'pump'))

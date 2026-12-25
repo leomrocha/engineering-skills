@@ -60,7 +60,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
       "counterexamples":[{"input":{"gap":{"value":-1,"unit":"mm"}},"reason":"a gap is not negative"}],
       "interface":{"revision":1,"supports":[1]}}}
    ```
-   For a contract with `calculation`, name `purpose` in `inputs` when the result depends on the purpose of the request. Check the staging result. Only `purpose: "shared"` allows reuse across decisions. A case that requires the purpose keeps it as an input. See [the harness reference](harness.md).
+   For a contract with `calculation`, name `purpose` in `inputs` when the result depends on the purpose of the request. Check the staging result. Only `purpose: "shared"` allows reuse across decisions. The launcher keeps the purpose as an input when the procedure reads it or a case requires it. See [the harness reference](harness.md).
 
    `name` is a dot path in the input or in the result. `type` is `number`, `text`, `boolean`, `object` or `list`. Only a number has a `unit`. An input is required when `required` is absent, and `show` gives the input as the owner stated it. A text stays on one line, in any script, and holds no control character. `supports` lists the interface revisions that a caller can use, with the own revision. A step can also have `entry`, `inputs`, `needs` and `outputs`: see "Run a procedure in steps".
 
@@ -198,7 +198,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
    When an active goal blocks the request, the launcher reports `INTERRUPTED`. Run `eng_sk resume REQUEST_ID` after the goal permits it. After a failed journal write (`quarantine_cause` is `journal_write`) the steps stay usable.
 
-   `eng_sk_procedure inspect REQUEST_ID` gives the same rows. For a request that did not run, `state` is `reusable` or `to_run`. When the launcher refuses the request now, for example for a disabled skill, `state` is `withheld`, `reason` names the cause and the row holds no result. The command runs nothing.
+   `eng_sk_procedure inspect REQUEST_ID` gives the same rows. For a request that did not run, `state` is `reusable` or `to_run`. A step that is `to_run` names in `differs` what differs from the newest stored run of the operation: `input.PATH`, `needs.STEP` for a step that also runs, or `procedure` for a changed file or output. An empty `differs` has the reason `no stored result`. When the launcher refuses the request now, for example for a disabled skill, `state` is `withheld`, `reason` names the cause and the row holds no result. The command runs nothing.
 
    After a failure, `failed_step` names the step in `id` and its state in `condition`. `evidence` holds the values that the step read, the request and digest of each result that it used, and the complete message. `completed` and `not_started` list the other steps. `cause` gives the recovery:
 
