@@ -100,7 +100,7 @@ CATALOG_TOOLS = {
                    'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
                    'the term and names them in added_forms; mode phrase searches the typed text only. '
                    'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes vector_limit role_text', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term. '
                             'Continue with page.next_offset and page.snapshot.',
@@ -161,6 +161,7 @@ FIELD_TYPES.setdefault('evidence_offset', ('integer', int))
 FIELD_TYPES.setdefault('evidence_limit', ('integer', int))
 FIELD_TYPES.setdefault('record_limit', ('integer', int))
 FIELD_TYPES.setdefault('vector_limit', ('integer', int))
+FIELD_TYPES.setdefault('role_text', ('integer', int))
 ARGUMENTS.update({
     'detail': 'Output detail: full or references. Default full preserves the existing response. '
               'Example: "references".',
@@ -186,6 +187,9 @@ ARGUMENTS.update({
                   '"search deadline reached" can have more matches than the reply counts. Example: 120.',
     'vector_limit': 'Count of the nearest records that the vectors of one source give, from 1 with no upper limit. '
                     'Default 500000. The state semantic of the source gives count and total. Example: 2000000.',
+    'role_text': 'Count of characters up to which the search reads the text of a page record for its role, a contents page or an '
+                 'index page; 0 reads each text. Default 1000000. page_role_missing in a record names a longer text. '
+                 'Example: 30000000.',
     'reply_bytes': 'Size limit of a compact reply in bytes; 0 means no limit. A larger page ends earlier and '
                    'page.next_offset leads on. Example: 500000.',
     'mode': 'Search mode: auto, exact, phrase, prefix, substring, wildcard, typo, hybrid or semantic. Leave it out for a question. Example: "auto".',
@@ -399,10 +403,10 @@ def fact_object_forms(db, entity_ids):
         return {}
     evidence_tables={'src_source_passage','document_section','document_edition','source_document'}
     evidence_available=evidence_tables <= table_names(db)
-    from discovery import entity_meanings
+    from discovery import entity_meanings, stored_meanings
 
     result={}
-    known=file_value(db,'entity_meanings',entity_meanings)
+    known=stored_meanings(db,entity_meanings,set(entity_ids))
     ids=[meaning for entity in sorted(set(entity_ids)) for meaning in known.get(entity,())]
     # One entity can cover two parts of the list, so the rows of an entity stay in the order of the meaning IDs.
     for offset in range(0,len(ids),500):

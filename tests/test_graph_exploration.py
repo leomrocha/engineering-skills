@@ -369,6 +369,26 @@ class ImpactTests(unittest.TestCase):
         self.assertEqual(self.ids(result), [('G',1)])
         self.assertEqual(result['dependents'][0]['incomplete'][0]['missing'],'completeness check')
 
+    def test_a_further_passage_of_a_fact_reaches_the_fact(self):
+        self.write(("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) VALUES('P2','S',2,'page 2'),"
+                    "('P3','S',3,'page 3')", ()),
+                   ("INSERT INTO src_fact_passage(fact_id,passage_id,status,support_key) VALUES('F','P2','active',''),"
+                    "('F','P2','active','later'),('F','P3','withdrawn','')", ()))
+        for detail in ('full', 'references'):
+            result = self.impact(kind='passage', id='P2', detail=detail)
+            self.assertEqual(self.ids(result), [('F', 1), ('G', 2)])
+            self.assertEqual(result['dependents'][0]['path'][0]['relation'], 'asserted-passage')
+        self.assertEqual(self.ids(self.impact(kind='passage', id='P')), [('F', 1), ('G', 1)])
+        self.assertEqual(self.impact(kind='passage', id='P3')['total'], 0)       # the correction ended this support
+        near = graph_neighbors(self.databases, self.catalog, self.dispatch, records,
+                               {'kb': 'fixture', 'kind': 'passage', 'id': 'P2', 'direction': 'incoming'})
+        self.assertEqual([row['id'] for row in near['neighbors']], ['F'])
+        near = graph_neighbors(self.databases, self.catalog, self.dispatch, records,
+                               {'kb': 'fixture', 'kind': 'fact', 'id': 'F', 'direction': 'outgoing'})
+        self.assertEqual({row['id'] for row in near['neighbors']}, {'P', 'P2'})
+        self.write(('DROP TABLE src_fact_passage', ()))        # a file of an earlier version
+        self.assertEqual(self.ids(self.impact(kind='passage', id='P', relations=['asserted-passage'])), [('F', 1)])
+
     def test_premise_link_reaches_the_derived_fact(self):
         result = impact(self.databases, self.catalog, self.dispatch, records,
                         {'kb':'fixture','kind':'fact','id':'F'})

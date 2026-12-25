@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 import catalog_search
+import file_cache
 import row_write
 import search_index
 import update_kbs
@@ -172,13 +173,46 @@ class Pages(Case):
         self.assertEqual({int(row[1:]) % 4 for row in rows[-15:]}, {0})
         self.assertEqual(rows, [row[2] for row in self.union('steel bearing', page_size=50)])
 
+    def test_the_caller_sets_the_length_up_to_which_a_text_gives_its_role(self):
+        self.add('one', facts=0, pages=3)
+        listing = 'Contents\n' + '\n'.join(f'steel bearing {n} ..... {n}' for n in range(1, 9))
+        self.write('one', ("UPDATE discovery_record SET content=? WHERE discovery_id='d00001'", (listing,)),
+                   "INSERT INTO discovery_fts(discovery_fts) VALUES('rebuild')")
+        build_index(self.paths['one'])
+        for args, role in (({}, 'contents'), ({'role_text': 100}, None), ({'role_text': 0}, 'contents')):
+            for detail in ('full', 'references'):
+                with self.subTest(args=args, detail=detail):
+                    reply = self.call('steel bearing', detail=detail, **args)
+                    rows = {row['id']: row.get('metadata', row.get('record')) for row in reply['matches']}
+                    self.assertEqual((len(rows), rows['d00001'].get('page_role')), (3, role))
+                    self.assertEqual('up to 100 characters' in rows['d00001'].get('page_role_missing', ''), role is None)
+        with self.assertRaisesRegex(ValueError, 'role_text must be 0'):
+            self.call('steel bearing', role_text=-1)
+
+    def test_an_object_form_reads_no_table_of_the_names_with_a_current_index(self):
+        self.add('one', facts=0, pages=1)
+        self.write('one', "INSERT INTO kb_domain(domain_id,label) VALUES('dom','Machines')",
+                   "INSERT INTO kb_entity(entity_id,kind) VALUES('x:pump','class')",
+                   "INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) VALUES"
+                   "('m1','x:pump','dom','Moves fluid.','domain_passage','p')",
+                   "INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES('f1','Pump','en','pump')",
+                   "INSERT INTO kb_meaning_form(meaning_id,form_id,form_type) VALUES('m1','f1','canonical')",
+                   "INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,passage_id) VALUES('k','x:a','x:has','x:pump','asserted','p')")
+        read = lambda: self.dispatch(self.databases, 'facts', {'kb': 'one', 'term': 'x:has'})['result'][0]['object_entity']
+        scan = read()
+        self.assertEqual(scan['canonical_forms'][0]['written_form'], 'Pump')
+        build_index(self.paths['one'])
+        file_cache._VALUES.clear()
+        with patch('discovery._table_values', side_effect=AssertionError('complete read')):
+            self.assertEqual(read(), scan)
+
     def test_an_interrupted_read_of_the_page_roles_keeps_the_order(self):
         import discovery
         points = {('discovery', f'd{n:02}', None): 1 / (60 + n) for n in range(60)}
         pages = {f'd{n:02}': (n, .5) for n in range(60)}
         roles = {n: 'contents' if n % 4 == 0 else '' for n in range(60)}
 
-        def read(db, rowids):
+        def read(db, rowids, limit):
             return {rowid: roles[rowid] for rowid in rowids}
         whole, ranking = (catalog_search.Ranking(points, pages) for _ in range(2))
         with patch.object(discovery, 'page_roles', read):

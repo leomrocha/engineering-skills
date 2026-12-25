@@ -49,6 +49,17 @@ def shaped(key, record):
     return dict(kb=key[0],kind=key[1],id=key[2],revision=key[3],record=record)
 
 
+def _tables(db):
+    return {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+
+
+def facts_of_passage(db, tables, passage):
+    """The IDs of the facts that a passage states: the passage of kb_fact, or a further active passage of src_fact_passage."""
+    further = (" UNION SELECT fact_id FROM src_fact_passage WHERE passage_id=?1 AND status='active'"
+               if 'src_fact_passage' in tables else '')
+    return db.execute(f'SELECT fact_id FROM kb_fact WHERE passage_id=?1{further} ORDER BY fact_id', (passage,))
+
+
 def targets(db, key, record):
     alias, kind, identifier, revision = key
     if kind=='resource':
@@ -58,6 +69,10 @@ def targets(db, key, record):
     elif kind=='fact':
         if record.get('passage_id'):
             yield 'asserted-passage',(alias,'passage',record['passage_id'],None)
+        if 'src_fact_passage' in _tables(db):
+            for passage, in db.execute("SELECT DISTINCT passage_id FROM src_fact_passage WHERE fact_id=? AND status='active' "
+                                       'AND passage_id IS NOT ? ORDER BY passage_id',(identifier,record.get('passage_id'))):
+                yield 'asserted-passage',(alias,'passage',passage,None)
         for field in ('direct_attestations','inferred_support'):
             for cite in record.get(field, ()):
                 yield field,(alias,'passage',cite['passage_id'],None)
@@ -211,7 +226,7 @@ REFERENCE_FIELDS = (
     'title', 'goal', 'scope', 'locator', 'edition_id', 'source_id', 'document_id',
     'statement_id', 'passage_id', 'status', 'valid_from', 'valid_until', 'span_sha256',
     'missing_definitions', 'language', 'source_revision', 'publication_date', 'page_number', 'source_kind',
-    'other_source_ids', 'page_role',
+    'other_source_ids', 'page_role', 'page_role_missing',
 )
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
@@ -989,7 +1004,7 @@ class Ranking:
 
     def advance(self, db, count):
         """Fix the first count places."""
-        from discovery import page_roles
+        from discovery import ROLE_TEXT, page_roles
         with self.lock:
             count = min(count, len(self.order))
             while len(self.final) < count:
@@ -1002,7 +1017,7 @@ class Ranking:
                     if rowid not in self.roles:
                         ahead = self.order[self.position:self.position + max(20, min(200, count - len(self.final)))]
                         rowids = [self.pages[item[4][1]][0] for item in ahead if self.movable(item)]
-                        found = page_roles(db, rowids)      # an interruption here leaves the ranking as it is
+                        found = page_roles(db, rowids, (self.match or {}).get('role_text', ROLE_TEXT))      # an interruption here leaves the ranking as it is
                         self.roles.update(dict.fromkeys(rowids, '') | found)
                     if self.roles[rowid]:
                         heappush(self.later, ((row[0][0], row[0][1] * 0.25), *row[1:]))
@@ -1123,6 +1138,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     vector_limit=args.get('vector_limit',VECTOR_ROWS)
     if type(vector_limit) is not int or vector_limit<1:
         raise ValueError('vector_limit must be a positive integer')
+    if 'role_text' in args:
+        try:
+            count_limit(args['role_text'])
+        except ValueError:
+            raise ValueError('role_text must be 0 for no limit or a positive integer') from None
     media_types=args.get('media_types') or []
     if not isinstance(media_types,list) or any(t not in {'image','audio','video','document','drawing','transcript','other'} for t in media_types):
         raise ValueError('unsupported media type filter')
@@ -1281,6 +1301,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             ranking=rank_source(db,lexical,match,vectors,filters,private,weight if mode in {'semantic','hybrid'} else 1,
                                 exact)
         ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip(),rules={})
+        if 'role_text' in args:ranking.match['role_text']=args['role_text']
         ranking.word_rules=word_rules
         ranking.index='hybrid-lexical-fallback' if semantic_state is not None and vectors is None else lexical_state.get('index')
         names=[name for name,_ in parts]
@@ -1678,8 +1699,7 @@ def graph_neighbors(databases, catalog, dispatch, records, args, observe=None):
                 'SELECT resource_id,revision,relation FROM resource_link WHERE target_id=? AND target_revision=? '
                     'ORDER BY resource_id,revision', (ident, key[3])))
         elif kind == 'passage' and 'kb_fact' in tables:
-            incoming.extend((r[0], 'fact', None, 'asserted-passage') for r in db.execute(
-                    'SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id', (ident,)))
+            incoming.extend((r[0], 'fact', None, 'asserted-passage') for r in facts_of_passage(db, tables, ident))
         if kind == 'passage' and 'media_reference' in tables:
             incoming.extend((r[0],'media',None,'media-source-passage') for r in db.execute(
                 'SELECT media_reference_id FROM media_reference WHERE passage_id=? ORDER BY media_reference_id',
@@ -1795,7 +1815,7 @@ def _incoming(db, tables, key, selected, predicates):
     elif kind == 'passage':
         if 'kb_fact' in tables and {'asserted-passage', 'direct_attestations'} & set(selected):
             if 'asserted-passage' in selected:
-                for row in db.execute('SELECT fact_id FROM kb_fact WHERE passage_id=? ORDER BY fact_id', (ident,)):
+                for row in facts_of_passage(db, tables, ident):
                     yield 'asserted-passage', (alias, 'fact', row[0], None), False
             if 'direct_attestations' in selected:
                 from fact_attestations import OCCURRENCE_PREFIX
