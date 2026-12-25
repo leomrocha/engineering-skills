@@ -98,7 +98,7 @@ When the option is ON, `search_kbs` uses the joined search (`hybrid`), with `pag
 The state `semantic` of a source names `model`, `size`, `count`, `total` and `index`:
 
 - `ready`: the vectors gave the rank.
-- `semantic-loading`: the process loads the model or the vectors, or the comparison needs more time than the search has for it. The limit is 3 seconds, and at most half of the time that the source has left. Repeat the query.
+- `semantic-loading`: the process loads the model or the vectors, or the comparison needs more time than the search has for it. The limit is 3 seconds, and at most half of the time that the source has left. Repeat the query. When the word search used all of the time, `reason` names the time limit of the source and the argument `time_limit`.
 - `semantic-files`: the model has no local files. The reason names the files and `get-model --db`.
 - `semantic-missing`: the knowledge base has no complete vectors of this model and size. The reason names the build.
 - `semantic-definition`: the definition or the key `vectors` has a fault. The reason names the first fault.

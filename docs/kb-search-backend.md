@@ -112,7 +112,9 @@ The candidates are the active rows of `kb_inference_rule` of the kinds `case` an
 
 A shared word shows that both texts name one subject. It does not show that the rule applies, and `text` of the reply says this. Each row has the text of the rule, its source, edition, locator, passage or statement ID, its known dates, `record` (the found record) and `related_records` (the count of found records with the relation). `further_rules_of_document` counts the rules of the same document that have no relation, and `text` names these documents.
 
-`related_limit` sets the count of the rows, and 0 gives each one. The default is 50. `related_rules.page` gives `total`, the counts by relation and `next_offset` for the argument `related_offset`. A compact reply shows as many rows as its size limit leaves place for, after all its references. When the time limit or an error ends the comparison, `information` is `INCOMPLETE` and `gaps` gives the reason.
+`related_limit` sets the count of the rows, and 0 gives each one. The default is 50. `related_rules.page` gives `total`, the counts by relation and `next_offset` for the argument `related_offset`. A compact reply shows as many rows as its size limit leaves place for beside its references. It keeps place for one rule, so `next_offset` leads to each rule, and `page.next_offset` leads to the references that this place takes. When the size limit has no place for the next rule, `has_more` is true, `next_offset` is null, and `text` names the argument `reply_bytes`.
+
+`information` is `INCOMPLETE` and `gaps` gives the reason in these cases: the time limit or an error ended the comparison, the file lacks a part of the schema, a rule holds an unreadable pattern, or a statement has no recorded kind and the title of its document names no rules. A reply without a rule then says that the comparison gave none, and it does not say that no rule exists.
 
 ## Result without a match
 

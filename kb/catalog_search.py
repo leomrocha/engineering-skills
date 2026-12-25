@@ -385,17 +385,24 @@ def reply_bytes(args, default):
 
 
 def compact_related(result, rows, related, wire_limit, dates):
-    """The compact page with as many related rules as its size leaves place for. The references come first."""
+    """The compact page with the references, and as many related rules as its size leaves place for beside them.
+
+    The page keeps place for one rule, so that a caller reaches each rule by its offset. The references that this place takes
+    stand on the next page. Without place for a rule, the text names the size limit."""
     from resource_mcp import result_bytes
     from rule_search import related_page
     state = related['page']
     part = lambda count: related_page(related['rules'][:count], {
         name: value for name, value in state.items() if name not in ('has_more', 'next_offset')}, related.get('gaps', []))
     page = lambda base: compact_page(base, rows, 'matches', wire_limit=wire_limit, diagnostic_tool='search_kbs', dates=dates)
-    reply = page(dict(result, related_rules=part(0)))
-    if 'related_rules' not in reply:
+    first = min(1, len(related['rules']))
+    for least in range(first, -1, -1):
+        reply = page(dict(result, related_rules=part(least)))
+        if 'related_rules' in reply:
+            break
+    else:
         return page(result)         # the size limit has no place beside one reference
-    least, most = 0, len(related['rules']) + 1
+    most = len(related['rules']) + 1 if least == first else first
     while most - least > 1:
         middle = (least + most) // 2
         fits = wire_limit is None or result_bytes(dict(reply, related_rules=part(middle))) <= wire_limit
@@ -850,12 +857,13 @@ def _vector_records(db):
         'SELECT DISTINCT kind,id,revision FROM record_part ORDER BY kind,id,revision')]
 
 
-def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf):
+def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_limit=None):
     """Return the nearest records of the kinds by similarity, at most limit, and the state of the vector index.
 
     The resident process compares the vectors. It answers with record numbers of the vector file, so that the reply for
     all records stays small. The value is a list of (kind, ID, revision, similarity). seconds is the time that the caller
-    has for the answer. The wait never exceeds COMPARE_SECONDS.
+    has for the answer. The wait never exceeds COMPARE_SECONDS. time_limit is the time limit of the source, for the reason
+    of a call that the word search leaves no time.
     """
     local_models = option_settings()
     from file_cache import file_value
@@ -894,6 +902,11 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf):
                 answer = None       # a build replaced the vectors between the two reads
     except (ValueError, sqlite3.Error) as error:
         return [], dict(state, index='semantic-unavailable', outcome='incomplete', reason=str(error))
+    if answer is None and seconds < 0.01:
+        used = '' if time_limit is None else f' of {round(time_limit, 2):g} seconds'
+        return [], dict(state, index='semantic-loading', outcome='incomplete', reason=(
+            f'the word search used the time limit{used} of this source, so the vectors gave no rank. The argument time_limit '
+            'gives the seconds for the search of all sources, and time_limit 0 sets no limit'))
     if answer is None:
         return [], dict(state, index='semantic-loading', outcome='incomplete',
                         reason=('the local model process loads the model or the vectors, or the comparison needs more than '
@@ -1217,7 +1230,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return cancel_event is not None and cancel_event.is_set()
     def stopped():
         return time.monotonic()>=deadline or cancelled()
-    source_deadline=[deadline]
+    source_deadline,source_seconds=[deadline],[seconds]
     def source_stopped():
         return stopped() or time.monotonic()>=source_deadline[0]
     @contextmanager
@@ -1341,7 +1354,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 vector_kinds=word_kinds+(['discovery'] if pages_known and wants('discovery') else [])
                 # The ranking of the word matches keeps the other half of the time.
                 left=(source_deadline[0]-time.monotonic())/2
-                found,semantic_state=vector_search(db,term,vector_kinds,vector_limit,left)
+                found,semantic_state=vector_search(db,term,vector_kinds,vector_limit,left,source_seconds[0])
                 if semantic_state['outcome']=='complete':
                     vectors=found
             if mode=='hybrid' and semantic_state['index'] in {'semantic-definition','semantic-files'}:
@@ -1435,6 +1448,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             left=deadline-time.monotonic()
             source_deadline[0]=min(deadline,time.monotonic()+(SOURCE_SECONDS if args.get('time_limit') is None else
                                                               max(SOURCE_SECONDS,left/(len(selected)-place))))
+            source_seconds[0]=max(0,source_deadline[0]-time.monotonic())
         if alias in PROVIDERS and alias not in catalog:
             state,found=provider_matches(alias,(providers or {}).get(alias),args,observe,source_stopped)
             states.append(state);provider_rows+=found

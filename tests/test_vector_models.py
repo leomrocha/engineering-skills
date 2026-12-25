@@ -1252,6 +1252,19 @@ class Searches(SearchCase):
             self.call('steel beam part', sources=['one'])
         self.assertEqual(waits[-1], catalog_search.COMPARE_SECONDS)
 
+    def test_a_word_search_that_uses_the_time_limit_is_the_named_reason(self):
+        self.base('one', 'first')
+        search = catalog_search.vector_search
+        for limit, given in ((dict(time_limit=2), 'of 2 seconds '), (dict(time_limit=40), 'of 40 seconds ')):
+            with self.subTest(limit=limit), patch.object(local_models, 'request', return_value=None), \
+                    patch.object(catalog_search, 'vector_search', lambda *values: search(*values[:4], 0, *values[5:])):
+                page = self.call('steel beam part', **limit)
+                self.assertEqual(len(self.ids(page)), 50)
+                state = page['sources'][0]['semantic']
+                self.assertEqual(state['index'], 'semantic-loading')
+                self.assertIn(f'the word search used the time limit {given}of this source, so the vectors gave no rank. '
+                              'The argument time_limit gives the seconds', state['reason'])
+
     def test_a_choice_that_changes_during_a_search_keeps_no_order(self):
         first = self.base('one', 'first')
         second = self.define('second', -1)
