@@ -203,6 +203,59 @@ class LoadSources(unittest.TestCase):
         self.assertEqual(result['rows'], first['rows'])
         self.assertEqual(self.title(), 'Changed')
 
+    def drop_metadata(self):
+        """The file and the source list state no title, publisher, edition and address of the source a."""
+        text = (self.sources / 'a.html').read_text()
+        (self.sources / 'a.html').write_text(text[:text.index('<head>')] + text[text.index('</head>') + 7:])
+        self.write_list(['a', 'b', 'c'])
+
+    def document_a(self):
+        return self.rows("SELECT d.issuer,d.title,e.revision,e.publication_type,e.url FROM source_document d JOIN "
+                         "document_edition e USING(document_id) WHERE d.document_id='doc:a'")
+
+    def test_a_value_that_the_input_does_not_state_replaces_no_stored_value(self):
+        self.run_all()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE document_edition SET publication_type='standard' WHERE edition_id='ed:a'")
+        before = self.document_a()
+        self.assertEqual(before, [('Org A', 'First', 'v1', 'standard', 'https://a.example/')])
+        self.drop_metadata()
+        for mode in ('update', 'load'):
+            with self.subTest(mode=mode):
+                result = self.run_all(mode=mode)
+                self.assertEqual(self.document_a(), before)
+                self.assertEqual(result['not_stated'], dict(title=['a'], publisher=['a'], edition=['a', 'c']))
+                self.assertEqual(result['kept'], dict(title={'a': 'First'}, publisher={'a': 'Org A'}, edition={'a': 'v1'},
+                                                      url={'a': 'https://a.example/'}))
+                self.assertIn('The input states no title for 1 sources, and the database keeps the stored value: a (First).',
+                              result['missing'])
+                self.assertIn('No input states the edition of 1 sources, and the column holds unknown: c.', result['missing'])
+
+    def test_update_writes_a_stated_value_beside_an_absent_one(self):
+        self.run_all()
+        self.drop_metadata()
+        entries = acquire.read_source_list(self.list)
+        acquire.write_source_list(self.list, [dict(e, title='Stated') if e['id'] == 'a' else e for e in entries])
+        result = self.run_all(mode='update')
+        self.assertEqual(self.document_a()[0][:2], ('Org A', 'Stated'))
+        self.assertEqual((result['not_stated'], sorted(result['kept'])),
+                         (dict(publisher=['a'], edition=['a', 'c']), ['edition', 'publisher', 'url']))
+
+    def test_update_corrects_the_source_id_of_an_earlier_version_in_the_title(self):
+        self.drop_metadata()
+        self.run_all()
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE source_document SET title='a' WHERE document_id='doc:a'")
+        self.assertNotIn('kept', self.run_all(mode='update'))
+        self.assertEqual(self.title(), 'unknown')
+
+    def test_update_without_a_domain_label_keeps_the_stored_label(self):
+        self.run_all(domain='building-physics', domain_label='Building physics')
+        self.run_all(('seed',), mode='update', domain='building-physics')
+        self.assertEqual(self.rows('SELECT label FROM kb_domain'), [('Building physics',)])
+        self.run_all(('seed',), mode='update', domain='building-physics', domain_label='Physics of buildings')
+        self.assertEqual(self.rows('SELECT label FROM kb_domain'), [('Physics of buildings',)])
+
     def domains(self):
         with sqlite3.connect(self.db) as db:
             return [r[0] for r in db.execute('SELECT domain_id FROM kb_domain ORDER BY 1')]

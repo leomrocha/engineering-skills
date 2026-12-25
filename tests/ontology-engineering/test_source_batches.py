@@ -347,6 +347,23 @@ class SourceBatchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'conflicts with stored metadata'):
             self.import_batch(batch)
 
+    def test_a_batch_that_states_no_title_keeps_the_stored_title(self):
+        first = self.prepare('alpha')
+        self.ready(first)
+        self.import_batch(first)
+        register = self.root / 'no-title.jsonl'
+        entry = next(e for e in acquire.read_source_list(self.register) if e['id'] == 'alpha')
+        acquire.write_source_list(register, [{k: v for k, v in entry.items() if k != 'title'}])
+        second = self.root / 'batches' / 'alpha-no-title'
+        load_sources.prepare_batch(register, 'alpha', second, 'revision-42')
+        self.ready(second)
+        done = load_sources.import_batch(second, self.db, 'revision-42')
+        with sqlite3.connect(self.db) as db:
+            [(title,)] = db.execute("SELECT title FROM source_document WHERE document_id='doc:alpha'")
+        self.assertNotIn(title, ('unknown', 'alpha'))
+        self.assertEqual((done['status'], done['not_stated'], done['kept']),
+                         ('complete', dict(title=['alpha']), dict(title={'alpha': title})))
+
     def test_second_batch_with_same_id_and_changed_edition_metadata_stops(self):
         first = self.prepare('alpha')
         self.ready(first)

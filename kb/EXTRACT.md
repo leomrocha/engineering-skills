@@ -344,7 +344,8 @@ A person adds a source to a built knowledge base with the command option `--reru
    - A passage ID with another text has the same result. The text states if the file is the same file, for example after a stated encoding: the database then keeps the earlier text. The other sources of the list load. The later build steps leave a refused source out.
    - The key `refused` of the result and one line of `OUT/errors.jsonl` (step `load`, record null) name both editions and both SHA-256 values. An entry with a new source ID gives the new file an edition of its own. Both editions then stay readable.
    - New passages of a stored edition without a stored SHA-256 load. The key `notes` of the result, one line of `OUT/errors.jsonl` and `src_edition_evidence.acquisition_json` state that the file of the earlier passages is unknown.
-   - The key `not_stated` of the result names each source whose title, publisher or edition no input states. The column holds `unknown`.
+   - The key `not_stated` of the result names each source whose title, publisher or edition no input states. A new row holds `unknown`.
+   - A value that the input does not state replaces no stored value, also in the mode `update`. The key `kept` of the result gives the stored title, publisher, edition or URL of each such source, for example `"kept": {"title": {"a": "First"}}`. The key `missing` says both in words. The mode `update` also keeps the stored publication type and, without `--domain-label` and without the key `domain_label` of `kb.json`, the stored label of the domain.
 
 ## PDF extraction by agents
 

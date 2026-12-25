@@ -34,7 +34,10 @@ Steps (all run by default, in this order):
               the source list and the span maps. One document (`doc:ID`) and one edition (`ed:ID`) per entry. One
               section per DoclingDocument file. One passage per span, with the SHA-256 of the span and no summary.
               The passage ID comes from the ordinal of the span. A title, a publisher or an edition that no input
-              states gets the value `unknown`, and the key not_stated of the result names the sources.
+              states gets the value `unknown`, and the key not_stated of the result names the sources. When the database
+              holds a value that this input does not state, the value stays, also in MODE update: the key kept of the
+              result gives the stored title, publisher, edition or url of each such source. The key missing says both in
+              words.
               The first load of a source with passages writes its row of src_edition_evidence with the SHA-256 of the
               file. The step refuses a source and writes none of its rows in two cases:
                 - a stored passage of the same ID holds another span SHA-256: the span map then gives that ID to
@@ -50,7 +53,8 @@ Steps (all run by default, in this order):
 The database opens with ontology.open_db(DB, MODE). MODE `load` (default) needs an existing ontology database.
 MODE `init` creates it. This command never creates, moves or deletes a database file itself.
 The rows follow MODE (ontology.insert): `load` inserts new rows, keeps each existing row and reports the count of
-kept rows per table under the key skipped; `update` writes the values of the source list over the existing rows.
+kept rows per table under the key skipped; `update` writes the values of the source list over the existing rows. A value
+that the source list does not state replaces no stored value.
 The steps seed and load run in one transaction: an error outside a source leaves the rows of the database unchanged.
 
 Command: uv run python -B kb/load_sources.py --source-list FILE --out DIR --db FILE [--mode MODE] [--domain ID]
@@ -1401,9 +1405,10 @@ def preflight_batch_source(db, out, entries):
         metadata = dict((files.get(source_id) or {}).get('metadata') or {})
         metadata.update({k: v for k, v in entry.items() if v})
         document, edition = 'doc:' + source_id, 'ed:' + source_id
-        wanted_document = (metadata.get('publisher') or UNKNOWN, metadata.get('title') or UNKNOWN)
-        wanted_edition = (document, metadata.get('edition') or UNKNOWN, 'unclassified',
-                          metadata.get('download_url') or metadata.get('url') or '')
+        # None: the batch does not state the value, so no stored value disagrees with it. No input states a publication type.
+        wanted_document = (metadata.get('publisher') or None, metadata.get('title') or None)
+        wanted_edition = (document, metadata.get('edition') or None, None,
+                          metadata.get('download_url') or metadata.get('url') or None)
         for table, key, wanted in (('source_document', 'document_id', wanted_document),
                                    ('document_edition', 'edition_id', wanted_edition)):
             row = db.execute(f'SELECT * FROM {table} WHERE {key}=?', (document if table == 'source_document' else edition,)).fetchone()
@@ -1412,10 +1417,7 @@ def preflight_batch_source(db, out, entries):
                 comparable = tuple(row[names.index(column)] for column in
                                    (('issuer', 'title') if table == 'source_document' else
                                     ('document_id', 'revision', 'publication_type', 'url')))
-                if table == 'source_document' and not metadata.get('title') and row[names.index('title')] == source_id:
-                    # A database of an earlier version holds the source ID as the title of a source without a title.
-                    comparable = (comparable[0], UNKNOWN)
-                if comparable != wanted:
+                if any(new is not None and new != old for old, new in zip(comparable, wanted)):
                     raise ValueError(f'{table} identity {document if table == "source_document" else edition} conflicts with stored metadata')
         text = text_by_source.get(source_id)
         if text:
@@ -1779,7 +1781,7 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
             if evidence_differs:
                 result['evidence_differs'] = evidence_differs
             if source_load:
-                result.update({k: source_load[k] for k in ('notes', 'not_stated') if source_load[k]})
+                result.update({k: source_load[k] for k in ('notes', 'not_stated', 'kept', 'missing') if source_load[k]})
             return result
         finally:
             db.close()
@@ -2048,10 +2050,10 @@ def declared_prefixes(paths):
     return out
 
 
-def kb_domain(db_path, domain=None, label=None):
+def _stated_domain(db_path, domain=None, label=None):
     """The domain and its label for step seed: (domain, label). The file KB_FILE in the folder of db_path holds the
     keys domain and domain_label of the knowledge base. domain replaces the key domain. label replaces the key
-    domain_label. Without label, the label is the key domain_label when domain equals the key domain, else domain.
+    domain_label. Without label, the label is the key domain_label when domain equals the key domain, else None.
     ValueError when domain is None and the file holds no key domain."""
     path = Path(db_path).parent / KB_FILE
     values = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
@@ -2061,6 +2063,12 @@ def kb_domain(db_path, domain=None, label=None):
             raise ValueError(f'step seed needs --domain or the key domain of {path}')
     if label is None and domain == values.get('domain'):
         label = values.get('domain_label')
+    return domain, label or None
+
+
+def kb_domain(db_path, domain=None, label=None):
+    """The domain and its label of _stated_domain. A domain without a stated label has its ID as the label."""
+    domain, label = _stated_domain(db_path, domain, label)
     return domain, label or domain
 
 
@@ -2084,9 +2092,7 @@ def seed(db, paths, domain, label=None, add_domain=False):
     """Step seed. Returns the report: domain, namespaces added, prefixes skipped with the reason. The caller holds
     the transaction. A kb_domain row whose chain of parent_domain_id ends at the row of domain is a sub-domain
     (sub_domains) and does not stop the step. ValueError when kb_domain holds another row with another domain_id,
-    unless add_domain."""
-    if label is None:
-        label = domain
+    unless add_domain. label None: no input states a label. A new row then takes the domain ID, and a stored label stays."""
     subs = sub_domains(db, domain)
     others = [d for d, in db.execute('SELECT domain_id FROM kb_domain WHERE domain_id<>? ORDER BY 1', (domain,))
               if d not in subs]
@@ -2105,7 +2111,7 @@ def seed(db, paths, domain, label=None, add_domain=False):
         else:
             stored[prefix], by_iri[iri] = iri, prefix
             added.append(prefix)
-    insert(db, 'kb_domain', (domain, label, None, None))
+    insert(db, 'kb_domain', (domain, label or domain, None, None), () if label else ('label',))
     for prefix in added:
         insert(db, 'kb_namespace', (prefix, stored[prefix]))
     return dict(domain=domain, namespaces_added=sorted(added), namespaces_skipped=skipped)
@@ -2178,7 +2184,8 @@ def _other_text(db, edition, digest):
 
 
 def _load_source(db, out, item, file, text, registration):
-    """Write the rows of one source. Returns (names of the metadata that the source does not state, note or None)."""
+    """Write the rows of one source. Returns (names of the metadata that the source does not state, {name: stored value}
+    of the values that the source does not state and the database holds, note or None)."""
     name = item['id']
     meta = dict(file.get('metadata') or {})
     meta.update({k: v for k, v in item.items() if v})
@@ -2200,9 +2207,20 @@ def _load_source(db, out, item, file, text, registration):
         error, note = _edition_check(db, edition, revision, digest, record['spans'])
         if error:
             raise ValueError(error)
-    insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN, meta.get('title') or UNKNOWN))
-    insert(db, 'document_edition', (edition, document, revision, 'unclassified',
-                                    meta.get('download_url') or meta.get('url') or ''))
+    absent = [key for key in ('title', 'publisher', 'edition') if not meta.get(key)]
+    url = meta.get('download_url') or meta.get('url')
+    row = db.execute('SELECT title FROM source_document WHERE document_id=?', (document,)).fetchone()
+    # A database of an earlier version holds the source ID as the title of a source without a title: this is no title.
+    defaults = [column for key, column in (('publisher', 'issuer'), ('title', 'title')) if key in absent
+                and not (key == 'title' and row and row[0] == name)]
+    insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN, meta.get('title') or UNKNOWN), defaults)
+    # No input states a publication type.
+    insert(db, 'document_edition', (edition, document, revision, 'unclassified', url or ''),
+           ['publication_type', *(['revision'] if 'edition' in absent else []), *([] if url else ['url'])])
+    stored = dict(zip(('title', 'publisher', 'edition', 'url'), db.execute(
+        'SELECT d.title,d.issuer,e.revision,e.url FROM source_document d JOIN document_edition e USING(document_id) '
+        'WHERE e.edition_id=?', (edition,)).fetchone()))
+    kept = {key: stored[key] for key in absent + ([] if url else ['url']) if stored[key] not in (UNKNOWN, '', name)}
     if record:
         section = 'sec:' + name
         insert(db, 'document_section', (section, edition, 'whole document'))
@@ -2218,7 +2236,25 @@ def _load_source(db, out, item, file, text, registration):
                 evidence['acquisition_json'] = _canonical_json(
                     dict(json.loads(evidence['acquisition_json']), earlier_passages=note))
             insert(db, 'src_edition_evidence', tuple(evidence[column] for column in columns))
-    return [key for key in ('title', 'publisher', 'edition') if not meta.get(key)], note
+    return absent, kept, note
+
+
+def _missing_text(not_stated, kept):
+    """One sentence group for each value that the input of a source does not state: the sources and the column value."""
+    def names(values):
+        rest = len(values) - 100
+        return ', '.join(values[:100]) + (f' and {rest} more (keys not_stated and kept)' if rest > 0 else '')
+
+    lines = []
+    for key in ('title', 'publisher', 'edition', 'url'):
+        stored = kept.get(key, {})
+        new = [name for name in not_stated.get(key, ()) if name not in stored]
+        if stored:
+            lines.append(f'The input states no {key} for {len(stored)} sources, and the database keeps the stored value: '
+                         + names([f'{name} ({value})' for name, value in stored.items()]) + '.')
+        if new:
+            lines.append(f'No input states the {key} of {len(new)} sources, and the column holds {UNKNOWN}: {names(new)}.')
+    return ' '.join(lines)
 
 
 def load(db, out, entries, registration=None, stop_on_error=False):
@@ -2228,18 +2264,20 @@ def load(db, out, entries, registration=None, stop_on_error=False):
     writes its row of src_edition_evidence.
     stop_on_error: an error of a source raises. Without it, the other sources load.
     Result: passages_inserted; refused: [{source, reason}], a source without a written row; notes: [{source, edition,
-    note}]; not_stated: {title, publisher or edition: [source ID]}, the sources whose column holds UNKNOWN."""
+    note}]; not_stated: {title, publisher or edition: [source ID]}, the sources whose input states no value; kept: {title,
+    publisher, edition or url: {source ID: stored value}}, the stored values that the input does not state. Without a
+    stored value the column holds UNKNOWN. missing: the same in words (_missing_text)."""
     out = Path(out)
     files = {e['id']: e for e in read_manifest(out)['files']}
     texts = {t['source']: t for t in source_texts(out)}
     before = db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0]
-    refused, notes, not_stated = [], [], {}
+    refused, notes, not_stated, kept = [], [], {}, {}
     for item in entries:
         name = item['id']
         skipped = dict(getattr(db, 'skipped', None) or {})
         db.execute('SAVEPOINT one_source')
         try:
-            absent, note = _load_source(db, out, item, files.get(name) or {}, texts.get(name), registration)
+            absent, held, note = _load_source(db, out, item, files.get(name) or {}, texts.get(name), registration)
         except (OSError, ValueError, KeyError, TypeError, sqlite3.IntegrityError) as error:
             if stop_on_error:
                 raise
@@ -2251,11 +2289,14 @@ def load(db, out, entries, registration=None, stop_on_error=False):
         else:
             for key in absent:
                 not_stated.setdefault(key, []).append(name)
+            for key, value in held.items():
+                kept.setdefault(key, {})[name] = value
             if note:
                 notes.append(dict(source=name, edition='ed:' + name, note=note))
         db.execute('RELEASE one_source')
     return dict(passages_inserted=db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0] - before,
-                refused=refused, notes=notes, not_stated=not_stated)
+                refused=refused, notes=notes, not_stated=not_stated, kept=kept,
+                missing=_missing_text(not_stated, kept))
 
 
 def counts(db):
@@ -2265,11 +2306,11 @@ def counts(db):
 def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label=None, archive=None,
         add_domain=False):
     """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode).
-    Step seed takes the domain and its label from kb_domain(db_path, domain, domain_label). Step load writes one line
+    Step seed takes the domain and its label from _stated_domain(db_path, domain, domain_label). Step load writes one line
     of OUT/errors.jsonl for each refused source and each note (load)."""
     result = {}
     if 'seed' in steps:
-        domain, domain_label = kb_domain(db_path, domain, domain_label)
+        domain, domain_label = _stated_domain(db_path, domain, domain_label)
     entries = acquire.read_source_list(source_list)
     if 'spans' in steps:
         index = write_spans(out)
