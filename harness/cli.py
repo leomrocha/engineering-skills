@@ -794,7 +794,7 @@ def main(argv=None):
     view.add_argument("--since")
     view.add_argument("--reference", nargs=4, metavar=("KIND", "ID", "REVISION", "DIGEST"))
     recall = commands.add_parser("recall", help="find earlier work on the object that a request names, with its context")
-    recall.add_argument("text", help="request text, or - for standard input")
+    recall.add_argument("text", nargs="?", help="request text, or - for standard input. Without it, the reply gives each task")
     recall.add_argument("--source", action="append", default=[], choices=(*operations.RECALL_SOURCES, "all"),
                         help="source to search; repeat the option for several. The default is tasks")
     recall.add_argument("--operation", help="operation of the request, for the owner rules")

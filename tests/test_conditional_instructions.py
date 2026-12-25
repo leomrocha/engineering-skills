@@ -123,6 +123,19 @@ class RequestWork(unittest.TestCase):
             ("Measure the voltage of panel E4.", {}),
         ))
 
+    def test_a_part_of_a_word_is_no_refusal(self):
+        """The French ne inside one, none or milestone, and never inside a longer word, refuse nothing."""
+        for request in ("Change planning.py so that one changed input shows the stages",
+                        "Update the report so that none changed",
+                        "Fix the milestone changes in plan 7"):
+            with self.subTest(request=request):
+                self.assertFalse(operations.RESTRICTION.search(request))
+        for request, refused in (("Change bay 5, ne touche pas bay 4", "ne touche pas bay 4"),
+                                 ("Change bay 5 sans modifier bay 4", "sans modifier bay 4"),
+                                 ("Review bay 5 without touching bay 4", "without touching bay 4")):
+            with self.subTest(request=request):
+                self.assertEqual(operations.RESTRICTION.search(request).group(), refused)
+
     def test_one_permission_sets_no_other_one(self):
         self.permissions((
             ("Review E4 and propose fixes.", {"audit": "requested", "advice": "requested"}),

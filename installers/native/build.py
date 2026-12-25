@@ -23,11 +23,20 @@ SESSION_RUNTIME = {
     'installers/native/activate_local.py', 'installers/multiclient/adapter/bind_runtime.py',
 }
 # Claude Code runs this script at session start and adds its output to the context: the router loads before any other
-# skill of the package. Format: hooks/hooks.json and hookSpecificOutput.additionalContext of a SessionStart hook.
-SESSION_START = '''import json, os, pathlib
-router = pathlib.Path(os.environ['CLAUDE_PLUGIN_ROOT'], %r)
-print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart',
-                                         'additionalContext': router.read_text(encoding='utf-8')}}))
+# skill of the package, and the recorded work of the project follows it. Format: hooks/hooks.json and
+# hookSpecificOutput.additionalContext of a SessionStart hook.
+SESSION_START = '''import json, os, pathlib, sys
+root = pathlib.Path(os.environ['CLAUDE_PLUGIN_ROOT'])
+text = pathlib.Path(root, %r).read_text(encoding='utf-8')
+try:
+    sys.path.insert(0, str(root))
+    from harness.session_start import SESSION_TEXT, recorded_work
+    work = recorded_work(os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd(), SESSION_TEXT - len(text) - 1)
+except Exception as error:
+    work = 'Recorded work of this project: unavailable: ' + type(error).__name__
+if work:
+    text += '\\n' + work
+print(json.dumps({'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': text}}))
 ''' % ROUTER
 
 

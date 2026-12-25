@@ -41,7 +41,7 @@ flowchart LR
 - **Project runtime.** Use project setup for a versioned runtime, the project launcher and managed guidance. Choose the permitted knowledge collections separately. Existing installations can adopt matching skill folders.
 - **Native plugin.** Use the client marketplace for native plugin integration. Building the marketplace creates files. The client must register and enable the plugin. Configure one owner for each hook and command entry to avoid duplicates.
 
-The [installation guide](https://github.com/leomrocha/engineering-skills/blob/master/reference/client-setup.md) covers the exact commands, upgrades and disabling a project setup. The project, plugin and current session can use different versions. A hook supplies startup guidance only when the host loads and trusts it.
+The [installation guide](https://github.com/leomrocha/engineering-skills/blob/master/reference/client-setup.md) covers the exact commands, upgrades and disabling a project setup. The project, plugin and current session can use different versions. A hook supplies startup guidance only when the host loads and trusts it. At session start the Claude plugin lists recorded work. The list grants no permission to resume it. Other clients can use `eng_sk recall`.
 
 ## Follow one request
 
