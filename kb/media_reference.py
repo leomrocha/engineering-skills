@@ -283,6 +283,9 @@ def _migrate_passage_provenance(db,create_sql):
 
 
 def _ensure_schema(db):
+    if getattr(db,'server',False):
+        if 'media_segment' not in db.tables: db.update_layer((Path(__file__).with_name('media_reference.sql')).read_text())
+        return
     script=(Path(__file__).with_name('media_reference.sql')).read_text()
     statements=list(_schema_statements(script))
     create_sql=next((statement for statement in statements

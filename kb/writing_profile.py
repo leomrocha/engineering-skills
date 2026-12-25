@@ -81,7 +81,7 @@ def lookup_evidence(term, project=None):
         if Storage(project):
             catalog, databases = open_catalog(cfg, stack, root, project=project, selected={'controlled-language'})
         else:
-            catalog, databases = open_catalog(cfg, stack, root)
+            catalog, databases = open_catalog(cfg, stack, root, selected={'controlled-language'})
         if 'controlled-language' not in databases:
             info = catalog.get('controlled-language', {})
             if info.get('_remote'):

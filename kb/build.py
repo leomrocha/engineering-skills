@@ -409,6 +409,7 @@ KB = Path(__file__).resolve().parent
 sys.path.insert(0, str(KB))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED  # noqa: E402
+from collection_store import require_writer  # noqa: E402
 import discovery  # noqa: E402
 import error_document  # noqa: E402
 import extract  # noqa: E402
@@ -1821,6 +1822,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         raise ValueError('--locations must be 0 or more; 0 gives each text file and each span')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     settings.require_engineering_path(db, allow_unified=False)
+    require_writer(db)       # before the first step: the extraction of a file with another writer has no use
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
     cq_file = Path(cq_file).absolute() if cq_file is not None else None
     cq_expect = Path(cq_expect).absolute() if cq_expect is not None else None

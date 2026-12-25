@@ -21,14 +21,16 @@ from resource_store import dbopen, parse_json
 ROUTES = ('sqlite', 'postgresql', 'postgresql-or-offline-copy')
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 SETTINGS_FIELDS = {'version', 'project', 'default', 'collections', 'all_from'}
-ENTRY_FIELDS = {'route', 'profile', 'collection', 'offline_copy'}
+ENTRY_FIELDS = {'route', 'profile', 'collection', 'offline_copy', 'file'}
 PROFILE_DEFAULTS = dict(port=5432, schema='engineering_skills', sslmode='verify-full', connect_seconds=10, statement_seconds=30)
 PROFILE_FIELDS = {'host', 'database', 'user', 'sslrootcert', 'password', *PROFILE_DEFAULTS}
 TLS_MODES = ('disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full')
 PLAIN_MODES = TLS_MODES[:3]     # the connection can stay without TLS, so the address must be on this computer
 RECEIPT = 'engineering-skills-offline-copy'
+WRITER = 'engineering-skills-writer'
+WRITERS = ('sqlite', 'postgresql')
 CAUSES = ('absent', 'sample', 'receipt', 'outage', 'driver', 'profile', 'authentication', 'certificate', 'permission',
-          'schema', 'server')
+          'schema', 'server', 'writer')
 
 
 class StoreFault(ValueError):
@@ -41,6 +43,41 @@ class StoreFault(ValueError):
 
 def _text(value):
     return isinstance(value, str) and bool(value.strip()) and '\0' not in value
+
+
+# The writer of a collection
+
+def writer_file(path):
+    return Path(path).with_name(Path(path).name + '.writer.json')
+
+
+def read_writer(path):
+    """The marker FILE.writer.json of a database file, or None without the marker: the file then has no other writer."""
+    file = writer_file(path)
+    try:
+        row = file.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    try:
+        marker = parse_json(file.read_text(encoding='utf-8')) if stat.S_ISREG(row.st_mode) else None
+    except (OSError, ValueError):
+        marker = None
+    if (not isinstance(marker, dict) or marker.get('format') != WRITER or type(marker.get('version')) is not int or marker['version'] != 1
+            or marker.get('writer') not in WRITERS or type(marker.get('generation')) is not int or marker.get('state') not in ('switching', 'done')
+            or not _text(marker.get('collection'))):
+        raise StoreFault('writer', f'the file {file.name} that names the writer of this database is unreadable, so the command writes nothing')
+    return marker
+
+
+def require_writer(path):
+    """Stop a write to a file whose collection has another writer."""
+    marker = read_writer(path)
+    if marker is not None and marker['state'] == 'switching':
+        raise StoreFault('writer', (f"a change of the writer of the collection {marker['collection']} did not end: run kb/collection_load.py switch "
+                                    'again. The command wrote nothing'))
+    if marker is not None and marker['writer'] != 'sqlite':
+        raise StoreFault('writer', (f"PostgreSQL is the writer of the collection {marker['collection']} (generation {marker['generation']}), and this "
+                                    'file is its earlier copy. Write with kb/collection_load.py. The command wrote nothing'))
 
 
 # The settings of a project
@@ -193,9 +230,10 @@ def profile_password(profile):
 class Route:
     """The choice for one alias. fault holds the StoreFault of an invalid choice, and such a route opens no copy."""
 
-    def __init__(self, kb, route='sqlite', *, collection=None, profile=None, offline_copy=None, source='no setting', fault=None):
+    def __init__(self, kb, route='sqlite', *, collection=None, profile=None, offline_copy=None, source='no setting', fault=None,
+                 file=None):
         self.kb, self.route, self.collection, self.profile = kb, route, collection or kb, profile
-        self.offline_copy, self.source, self.fault = offline_copy, source, fault
+        self.offline_copy, self.source, self.fault, self.file = offline_copy, source, fault, file
 
     @property
     def local(self):
@@ -203,7 +241,8 @@ class Route:
         return self.fault is None and self.route == 'sqlite'
 
     def stamp(self):
-        return [self.kb, self.route, self.collection, self.profile, str(self.offline_copy), str(self.fault or '')]
+        return [self.kb, self.route, self.collection, self.profile, str(self.offline_copy), str(self.fault or ''),
+                *([str(self.file)] if self.file else [])]
 
 
 def entry_route(alias, entry, source, default=None, project=None):
@@ -223,11 +262,13 @@ def entry_route(alias, entry, source, default=None, project=None):
             return refused(f'{name} must be a nonempty text')
     if given['route'] != 'sqlite' and 'profile' not in given:
         return refused('the route needs the name of a profile')
+    if 'file' in given and given['route'] != 'sqlite':
+        return refused('only the route sqlite takes file')
     if 'offline_copy' in given and given['route'] != 'postgresql-or-offline-copy':
         return refused('only the route postgresql-or-offline-copy takes offline_copy')
-    offline = given.get('offline_copy')
+    offline, file = given.get('offline_copy'), given.get('file')
     return Route(alias, given['route'], collection=given.get('collection'), profile=given.get('profile'), source=source,
-                 offline_copy=None if offline is None else Path(project or '.') / offline)
+                 offline_copy=None if offline is None else Path(project or '.') / offline, file=None if file is None else Path(project or '.') / file)
 
 
 def routes(settings, aliases, discovered=(), project=None):
@@ -241,14 +282,14 @@ def routes(settings, aliases, discovered=(), project=None):
             route.fault = StoreFault('profile', 'storage.json, collections: the alias has an invalid or a retired name')
         elif known.setdefault(alias.casefold(), alias) != alias:
             route.fault = StoreFault('profile', f'storage.json, collections: the alias differs only in case from {known[alias.casefold()]}')
-        elif route.local and alias not in aliases and alias not in discovered:
+        elif route.local and route.file is None and alias not in aliases and alias not in discovered:
             route.fault = StoreFault('absent', 'storage.json gives the route sqlite, and the catalogue holds no file of this alias')
         result[alias] = route
     for alias in aliases:
         if alias not in result:
             result[alias] = Route(alias) if default is None else entry_route(alias, default, 'default', None, project)
-            if isinstance(default, dict) and default.keys() & {'collection', 'offline_copy'}:
-                result[alias].fault = StoreFault('profile', 'storage.json, default: only an entry of collections takes collection and offline_copy')
+            if isinstance(default, dict) and default.keys() & {'collection', 'offline_copy', 'file'}:
+                result[alias].fault = StoreFault('profile', 'storage.json, default: only an entry of collections takes collection, offline_copy and file')
     for alias in discovered:
         result.setdefault(alias, Route(alias))
     first = {}
@@ -381,6 +422,17 @@ def server_profile(name, profiles):
     return profile
 
 
+def earlier_state(file):
+    """A sentence for a file that another writer left behind, or an empty text."""
+    try:
+        marker = read_writer(file) if file is not None else None
+    except StoreFault as fault:
+        return f' {fault}.'
+    if marker is None or marker['writer'] == 'sqlite':
+        return ''
+    return f" PostgreSQL is the writer of the collection {marker['collection']}, so this file holds an earlier state."
+
+
 def file_copies(file, complete, samples):
     """(name, path) of each present file of an alias: the selected file, the complete file and its sample file."""
     found = {}
@@ -404,6 +456,8 @@ def resolve_copy(route, file=None, *, complete=None, samples=(), connect=None, p
     if route.route == 'sqlite':
         chosen = 'no setting names this collection' if route.source == 'no setting' else f'storage.json, {route.source}, gives the route sqlite'
         name = next((name for name, path in files if path == file), 'complete_file')
+        if route.file is not None:
+            chosen += ' and its file'
         others = [dict(name=other, cause='sample' if other == 'sample_file' else 'route', reason='the complete file answers' if
                        other == 'sample_file' else 'the catalogue selects another file') for other, path in files if path != file]
         if name == 'sample_file' and complete is not None and complete != file:
@@ -411,7 +465,7 @@ def resolve_copy(route, file=None, *, complete=None, samples=(), connect=None, p
                 f'{chosen}. The complete file is absent, so its sample file answers. An empty result does not show that the '
                 'complete collection has no record.'))
         text = ('The file is a sample. An empty result does not show that the complete collection has no record.'
-                if name == 'sample_file' else 'The complete file answers.')
+                if name == 'sample_file' else 'The complete file answers.' + earlier_state(file))
         return Copy(route, name, path=file, reason=f'{chosen}. {text}', project=project, passed_over=others)
     excluded = [dict(name=name, cause='route', reason=f'the setting gives the route {route.route}, which reads no local file of the '
                                                       'catalogue') for name, _ in files if name]
@@ -512,6 +566,9 @@ class Storage:
         self.routes = routes(self.settings, list(named), list(discoveries), self.project)
         held = []
         for alias, route in self.routes.items():
+            if route.local and route.file is not None:      # the file that answers in the place of the file of the catalogue
+                held += [paths.get(alias), route.file]
+                paths[alias] = route.file
             if not route.local:
                 place = complete.get(alias)
                 held += [paths.get(alias), place, place and place.with_name('mini-' + place.name), route.offline_copy]

@@ -2329,8 +2329,9 @@ def counts(db):
 
 
 def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label=None, archive=None,
-        add_domain=False):
+        add_domain=False, connect=None):
     """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode).
+    connect: a function that opens another store in place of the file; db_path then gives the folder of kb.json only.
     Step seed takes the domain and its label from _stated_domain(db_path, domain, domain_label). Step load writes one line
     of OUT/errors.jsonl for each refused source and each note (load)."""
     result = {}
@@ -2341,7 +2342,7 @@ def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label
         index = write_spans(out)
         result['spans'] = dict(texts=len(index), spans=sum(v['span_count'] for v in index.values()))
     if 'seed' in steps or 'load' in steps:
-        db = ontology.open_db(db_path, mode, archive)
+        db = connect() if connect else ontology.open_db(db_path, mode, archive)
         try:
             with db:
                 db.execute('BEGIN IMMEDIATE')

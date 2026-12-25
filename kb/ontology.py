@@ -130,6 +130,7 @@ import sys
 
 import passages
 import paths
+from collection_store import require_writer
 from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import allow_empty_kinds, identity, insert as insert_legacy
 import shutil
@@ -158,6 +159,9 @@ KIND_CLASS = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object
 MODES = ('init', 'load', 'update', 'overwrite', 'read')
 
 
+CHANGES = re.compile(r'\s*(?:BEGIN\s+IMMEDIATE|INSERT|UPDATE|DELETE|REPLACE|WITH|CREATE|DROP|ALTER)\b', re.I)
+
+
 class OntologyConnection(sqlite3.Connection):
     """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
     that a load skipped because a row with the same key exists. closed_statements: the stored statements with an end that
@@ -169,6 +173,37 @@ class OntologyConnection(sqlite3.Connection):
     closed_statements = None
     skipped_dates = None
     archive_copy = None
+    writer_path = None
+    writer_known = False
+
+    def execute(self, sql, *values):
+        return self._write(super().execute, sql, *values)
+
+    def executemany(self, sql, *values):
+        return self._write(super().executemany, sql, *values)
+
+    def _write(self, run, sql, *values):
+        """Look at the writer of the collection after the first change of a transaction. The lock is held then, and the
+        collection can have another writer since the file was opened: the write permission of the file does not stop an open
+        connection."""
+        if self.writer_path is None:
+            return run(sql, *values)
+        if not self.in_transaction:
+            self.writer_known = False
+        cursor = run(sql, *values)
+        if not self.writer_known and self.in_transaction and CHANGES.match(sql):
+            try:
+                require_writer(self.writer_path)
+            except BaseException:
+                self.rollback()
+                raise
+            self.writer_known = True
+        return cursor
+
+
+def own_connection(db):
+    """True for a connection of open_db and for the connection of a server collection (postgres_writer.ServerConnection)."""
+    return isinstance(db, OntologyConnection) or getattr(db, 'server', False)
 
 
 # A writer waits this time in seconds for the lock of another writer or of a long reader.
@@ -219,6 +254,8 @@ def open_db(path, mode='load', archive=None):
         return db
     if not path.is_file():
         raise ValueError(f'{path}: no such file')
+    if mode != 'read':
+        require_writer(path)
     if mode == 'overwrite':
         if archive is None:
             raise ValueError('overwrite needs an archive folder')
@@ -242,6 +279,7 @@ def open_db(path, mode='load', archive=None):
     db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=LOCK_WAIT)
     db.execute('PRAGMA foreign_keys=ON')
     db.write_mode = None if mode == 'read' else mode
+    db.writer_path = None if mode == 'read' else path
     return db
 
 
@@ -1239,6 +1277,15 @@ def create(db, sources=None):
     None: the languages of sources.jsonl in the folder of the database file (folder_source_languages)."""
     if sources is None:
         sources = folder_source_languages(db)
+    if getattr(db, 'server', False):
+        with db:
+            db.update_layer()
+        fill_definitions(db, sources)
+        fill_definition_languages(db, sources)
+        retag_definitions(db, sources)
+        with db:
+            _general_records(db)
+        return None
     upgraded = upgrade(db, sources)
     db.executescript((ROOT / 'ontology.sql').read_text())
     if NEW_ENTITY_KIND_CHECK not in _entity_ddl(db):
@@ -1250,11 +1297,16 @@ def create(db, sources=None):
     if db.execute('PRAGMA user_version').fetchone()[0] < SCHEMA_VERSION:
         db.execute(f'PRAGMA user_version={SCHEMA_VERSION}')
     with db:
-        for prefix, iri in NAMESPACES.items():
-            insert(db, 'kb_namespace', (prefix, iri))
-        pinned_rule_records(db)
-        marks.apply(db)
+        _general_records(db)
     return upgraded
+
+
+def _general_records(db):
+    """The records that each layer holds: the namespaces, the records of pinned rules and the marks."""
+    for prefix, iri in NAMESPACES.items():
+        insert(db, 'kb_namespace', (prefix, iri))
+    pinned_rule_records(db)
+    marks.apply(db)
 
 
 def _case_rule(db, rule_id, version, conclusion, cited, stored=None):
@@ -1997,7 +2049,7 @@ def load(db, data, sources=None):
     if sources is None:
         sources = folder_source_languages(db)
     create(db, sources)
-    if isinstance(db, OntologyConnection):
+    if own_connection(db):
         db.skipped, db.closed_statements, db.skipped_dates = {}, [], []
     before = counts(db)
     with db:
@@ -2015,7 +2067,7 @@ def load(db, data, sources=None):
         marks.apply(db)
     after = counts(db)
     result = dict(inserted={k: after[k] - before.get(k, 0) for k in after if after[k] != before.get(k, 0)})
-    if isinstance(db, OntologyConnection) and db.write_mode is not None:
+    if own_connection(db) and db.write_mode is not None:
         result['skipped'] = dict(db.skipped)
         if db.closed_statements:
             result['closed_statements'] = list(db.closed_statements)
@@ -2199,7 +2251,7 @@ class RecordLoader:
         if not isinstance(data, dict):
             raise ValueError('the load file holds no JSON object')
         db = self.db
-        if isinstance(db, OntologyConnection):
+        if own_connection(db):
             db.skipped, db.closed_statements, db.skipped_dates = {}, [], []
         items, left = [], []
         for field in RECORD_LISTS:
@@ -2349,7 +2401,7 @@ def correct_asserted_literal(db, record):
     When another passage also states the earlier value, that fact keeps its value and its ID (key kept_fact_id), and the
     support of the cited passage ends. The corrected value becomes a fact of its own with the cited passage."""
     record = _literal_correction_data(record)
-    if isinstance(db, OntologyConnection) and db.write_mode is None:
+    if own_connection(db) and db.write_mode is None:
         raise ValueError('correct-literal requires a writable database connection')
     if db.execute('PRAGMA query_only').fetchone()[0]:
         raise ValueError('correct-literal requires a writable database connection')

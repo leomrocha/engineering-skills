@@ -1491,6 +1491,36 @@ class SourceRecallTests(RecallProject):
         optional = operations.evidence(dict(aliases=["gone"], term="DP-3", source="S"), {}, store=self.store, procedure_revision="r1")
         self.assertRegex(optional["catalog_gaps"][0], r"^knowledge source gone: [a-z_]+ \(.+; .+\)\. The result uses no record of it\.")
 
+    def test_a_knowledge_match_of_a_corrected_word_names_the_corrected_text(self):
+        import search_index
+
+        folder = self.knowledge(("first", "second"), 1)
+
+        def store(alias, *texts):
+            with closing(sqlite3.connect(folder / (alias + ".sqlite3"))) as db:
+                db.executescript("""
+                    INSERT OR IGNORE INTO source_document(document_id,issuer,title) VALUES('doc','Fixture','Guide');
+                    INSERT OR IGNORE INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('e','doc','v1','fixture','urn:g');
+                    INSERT OR IGNORE INTO document_section(section_id,edition_id,locator) VALUES('sec','e','all');
+                """)
+                db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_text,statement_kind,scope,limits,status,"
+                               "acquisition) VALUES(?,'sec',?,'definition','','','active','fixture')",
+                               [(f"{alias}-{number}", text) for number, text in enumerate(texts)])
+                db.commit()
+            search_index.build_index(folder / (alias + ".sqlite3"))
+
+        def recall(text):
+            return operations.recall_page(self.store, self.store.snapshot(), text, sources=["knowledge"])
+
+        store("first", "The reported value of the account.", "The value has a unit.")
+        store("second", "The harbor crane.")
+        reply = recall("valve")
+        reasons = [row["match"]["reason"] for row in reply["references"]]
+        self.assertEqual(reply["total"], 2)
+        self.assertTrue(all('a match of the corrected text "value" and not of the typed text' in reason for reason in reasons), reasons)
+        self.assertIn("corrected word", reply["recovery"]["text"])
+        self.assertNotIn("corrected", json.dumps(recall("value")["references"]))
+
     def test_a_knowledge_record_that_cannot_be_read_keeps_its_place(self):
         self.knowledge(("first",), 30)
         self.put("notes.md", "Dosing pump DP-3\n" * 13)

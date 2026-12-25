@@ -949,6 +949,24 @@ class Work(unittest.TestCase):
             "RESULT",
         )
 
+    def test_a_model_request_outside_the_condition_of_a_vpn_order_runs_and_names_it(self):
+        self.provider()
+        (self.project / "AGENTS.md").write_text("Connect the VPN before each download from the supplier.\n")
+        response = dict(result="fixture", actual_model="New/Model.v1:Local")
+        with patch.object(providers, "invoke", return_value=response) as invoke:
+            free = dispatch.dispatch(self.store, dict(self.request("free"), research_scope="bearing loads"), notify=lambda _: None)
+            self.assertEqual((free["status"], len(free["vpn_notice"])), ("RESULT", 1))
+            self.assertIn("before each download from the supplier", free["vpn_notice"][0])
+            plain = dispatch.dispatch(self.store, self.request("plain"), notify=lambda _: None)
+            self.assertNotIn("vpn_notice", plain)
+            held = dict(self.request("held"), research_scope="supplier catalogue")
+            with self.assertRaisesRegex(ValueError, "confirm VPN"):
+                dispatch.dispatch(self.store, held, notify=lambda _: None)
+            (self.project / "AGENTS.md").write_text("The VPN is mandatory.\n")
+            with self.assertRaisesRegex(ValueError, "confirm VPN"):
+                dispatch.dispatch(self.store, dict(self.request("other"), research_scope="bearing loads"), notify=lambda _: None)
+            self.assertEqual(invoke.call_count, 2)
+
     def test_hook_change_preserves_disclosed_model_attempt_and_mandatory_rule_invalidates_it(self):
         self.provider()
         response = dict(result="fixture", actual_model="New/Model.v1:Local")

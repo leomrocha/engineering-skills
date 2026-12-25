@@ -11131,6 +11131,11 @@ class EveryObject(dict):
 OWN_SESSION = object()
 
 
+def next_call(tool, **changes):
+    """Name the next call of a tool: the same inputs with these changes."""
+    return f"{tool} with the same inputs and {json.dumps(changes)}"
+
+
 def recall_command(store, text, *, operation=None, task=None, after=None, sources=(), limit=None, session=OWN_SESSION):
     """Write the complete command. A text of `-` names the standard input, and None gives each task."""
     session = store.session if session is OWN_SESSION else session
@@ -11659,7 +11664,9 @@ def find_knowledge(store, state, clauses, offset, count, size):
             "knowledge", "knowledge", f"{hit['kb']}/{hit['kind']}/{hit['id']}",
             hit["revision"] if hit["revision"] is not None else versions.get(hit["kb"]), digest(hit["record"]),
             dict(reason="; ".join(filter(None, (hit["match_explanation"]["method"],
-                                                ", ".join(map(str, hit["match_explanation"]["matched_fields"] or ()))))),
+                                                ", ".join(map(str, hit["match_explanation"]["matched_fields"] or ())),
+                                                f'a match of the corrected text "{hit["match_explanation"]["corrected"]}" and not of the typed text'
+                                                if hit["match_explanation"].get("corrected") else ""))),
                  terms=[]),
             "a search match; open the source record before use", metadata=found.get("metadata", {}), expand=found["expand"]))
     for key in absent:
@@ -11688,12 +11695,13 @@ def recall_recovery(recovery, term, size):
     return result
 
 
-def recall_page(store, state, text, *, operation=None, task=None, after=None, sources=(), limit=None, retry=True):
+def recall_page(store, state, text, *, operation=None, task=None, after=None, sources=(), limit=None, tool=None, retry=True):
     """Answer `eng_sk recall`: one page of the matches of each named source and the command for the next page.
 
     `context` groups the records for the request. `required` holds every owner rule and every conflict on each page. `sources` states what the command searched.
     `limit` is the number of references of a page, or "all". Without it, a page gives `PASSAGE_PAGE` rows of the documents, as many
     of the helpers and `RECALL_PAGE` rows of the other sources. Without a text, each task matches and the other sources stay unsearched.
+    `tool` names the tool that asks: `next` then gives the next call of this tool.
     A file that changes during the search starts the search one more time.
     """
     require(resolve(store, state)["harness"], "harness off")
@@ -11793,7 +11801,7 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     if changed := passages.complete(page):
         if retry:
             return recall_page(store, state, text, operation=operation, task=task, after=after, sources=sources, limit=limit,
-                               retry=False)
+                               tool=tool, retry=False)
         for name in {row["source"] for row in page if "hit" in row and row["hit"].name in changed}:
             outcome(name, len(matches[name]), [*pins[name][1], *(f"{file} (changed during the search)" for file in sorted(changed))])
     for name, row in states.items():
@@ -11841,17 +11849,18 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
             store, repeat, operation=operation, task=task, sources=names, limit="all"))
     for row in page:
         row.pop("hit", None)
-    if repeat == "-":
+    if repeat == "-" and not tool:
         result["next_input"] = RECALL_INPUT
     if after is not None and (cursor != receipt or not re.fullmatch(r"[0-9]{1,9}", position) or not 0 < offset < reachable):
         return dict(result, status="UNKNOWN", offset=None, references=[],
                     reason="the records changed or the cursor belongs to another search; start the search again",
-                    next=command(sources=names))
+                    next=f"{tool} without the cursor" if tool else command(sources=names))
     end = offset + len(page) - unsteady
     status = "FOUND" if total else "EMPTY" if all(
         states[name]["outcome"].startswith("complete") for name in names) else "INCOMPLETE"
     return dict(result, status=status, offset=offset, references=page,
-                next=command(sources=names, after=f"{receipt}:{end}") if end < reachable else None)
+                next=None if end >= reachable else next_call(tool, after=f"{receipt}:{end}") if tool
+                else command(sources=names, after=f"{receipt}:{end}"))
 
 
 def comparable_recall_bound(value, bound):

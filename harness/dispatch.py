@@ -252,8 +252,7 @@ def reserve(store, request, resume=False):
         model, service = route["model"], route["service"]
         if model.get("rate_version") is not None:
             text(model["rate_version"])
-        if request.get("research_scope"):
-            require_research(store, state, request["research_scope"])
+        notice = require_research(store, state, request["research_scope"]) if request.get("research_scope") else None
         if old:
             require(old["deployment"] == model["id"], "resume would change deployment")
         row = dict(
@@ -285,6 +284,8 @@ def reserve(store, request, resume=False):
             reservation=check_limit(state, model),
             actual_model="UNKNOWN",
         )
+        if notice:
+            row["vpn_notice"] = notice
         if authority:
             row.update(
                 operation=request["task"],

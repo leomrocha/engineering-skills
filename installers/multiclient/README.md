@@ -44,6 +44,38 @@ The binding records one SHA-256 for each code file of the runtime in `code_sha25
 
 Open a fresh client session and start with the engineering task. The installed guidance describes role selection, routing, database lookup, and the project's approval boundaries. Codex CLI's `debug prompt-input` displays prompt context. Live qualification requires observing a fresh client use the project instructions, router, skill, or database where the task calls for them.
 
+## Run a task through Pi
+
+The extension `installers/multiclient/adapter/pi/engineering-skills.ts` connects one Pi session with the project. It needs no install. Start Pi in the project folder:
+
+```sh
+pi -e /path/to/engineering-skills/installers/multiclient/adapter/pi/engineering-skills.ts
+```
+
+1. The model gets the tools of the action service: `eng_sk_inspect`, `eng_sk_status`, `eng_sk_summary`, `eng_sk_recall` and `eng_sk_procedure_find` read. `eng_sk_execute`, `eng_sk_resume` and `eng_sk_cancel` work on a request that the operator prepared at the terminal. `--tools NAME,NAME` limits the tools of the session.
+2. The model gets the context of the prompt hook directly after a prompt that needs it. Ordinary conversation gets none. A control such as `/eng_sk_status` gives its reply to the user and sends no model request.
+3. Pi finds the skills in `.agents/skills` and the instructions in `AGENTS.md`. The [project setup](#preview-and-apply-project-setup) with `--client pi` writes them. Pi 0.84.4 requires project trust to load these skills. For a project you trust, `--approve` grants access to project files for one run. The separate `--engineering-trust` option controls the Engineering Skills runtime.
+4. The extension runs `uv run --no-sync --offline --no-cache --project PACKAGE python`. Set `ENGINEERING_SKILLS_PYTHON` to use another Python program, version 3.12 or later.
+
+**Trust.** A project can select its own runtime in `.engineering-skills/binding.json`. The extension asks before it runs this code. In the modes without a question (`-p`, `--mode json`) it starts nothing, names the binding, and Pi goes on without the tools. Add `--engineering-trust` at the end of the command, or `--engineering-trust=true` at another place, to approve this code for one run. The extension of that runtime itself needs no question: the user selected it with `-e`.
+
+An approval covers the code that is present at the start: `binding.json`, `run.py` and each file of the runtime folder. The extension compares this code before each tool call and each prompt. After a change it does not run the code, and it names the binding. A new session asks again, and `--engineering-trust` covers the first session of the process only. A binding that appears after the start changes nothing in the present session: the extension keeps the package that you started, and it tells you one time. The runtime must stand below the project folder.
+
+**Limits.** A file of an approved runtime that changes between the comparison and its load can still run. The comparison reads no folder behind a symbolic link. Pi 0.75.5 runs the code in `.pi/extensions` of a project without a question, before this extension can act. Start Pi for an unknown project with `--no-extensions --no-skills -e PATH`. The extension isolates no process: `bash`, `edit` and `write` of Pi keep their access. The commands `steer` and `follow_up` of the RPC mode give a prompt without the context of the hook. The command `prompt` with `streamingBehavior` gives it. The model selection belongs to Pi, and the policy of the launcher governs `eng_sk dispatch` only.
+
+**Recovery.** A stopped call and an ended service leave the effect unknown. Nothing repeats the call, and a started run goes on to the journal. Read the request with `eng_sk status REQUEST_ID`. After a killed run the operator runs `eng_sk recover REQUEST_ID` at the terminal, and the model can then use `eng_sk_resume`.
+
+**View.** Show the instructions, the calls, the results and the cost of a stored session. Run it in the project folder:
+
+```sh
+uv run --offline --no-sync --project /path/to/engineering-skills python -B \
+  /path/to/engineering-skills/installers/multiclient/adapter/pi_view.py SESSION_FILE
+```
+
+The [launcher guide](../../docs/harness.md#run-a-task-through-pi) defines the states of the view. Pi writes a session file after the first answer of the model.
+
+`uv run --offline --no-sync python -B benchmarks/pi_execution.py` in the source checkout shows these cases with invented procedures, a disposable home and a synthetic model on 127.0.0.1. It needs `pi` and `node` on the `PATH`.
+
 ## Recover an interrupted setup
 
 `apply` writes `.engineering-skills/setup-journal.json` before its first change and deletes it after its last one. When the process stops between them, a second `apply` with the same plan restores the earlier files and applies the plan again. The command `recover` restores the earlier files only:

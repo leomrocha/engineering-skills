@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 import sys
 from unittest.mock import patch
 sys.path.insert(0, str(ROOT / 'kb'))
+import collection_store
 import discovery
 
 
@@ -66,6 +67,26 @@ class DiscoveryIndexTests(TestCase):
             discovery.import_batch(self.db_path, batch)
         with sqlite3.connect(self.db_path) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 2)
+
+    def test_a_file_with_another_writer_gets_no_record_and_a_named_cause(self):
+        discovery.import_batch(self.db_path, self._batch())
+        preview = discovery.remove_source(self.db_path, 'src-one', 'rev A')['preview']
+        batch = self._batch('rev B')
+        selection = self.root / 'selection.json'
+        selection.write_text(json.dumps({'schema': 'engineering-skills-discovery-selection/1', 'items': []}))
+        marker = dict(format=collection_store.WRITER, version=1, collection='widgets', writer='postgresql', generation=1, state='done')
+        collection_store.writer_file(self.db_path).write_text(json.dumps(marker))
+        before = self.db_path.read_bytes(), selection.read_bytes()
+        for name, call in (('import_batch', lambda: discovery.import_batch(self.db_path, batch)),
+                           ('import_many', lambda: discovery.import_many(self.db_path, selection)),
+                           ('remove_source', lambda: discovery.remove_source(self.db_path, 'src-one', 'rev A', confirm=preview))):
+            with self.subTest(name), self.assertRaisesRegex(collection_store.StoreFault, 'PostgreSQL is the writer of the collection widgets'):
+                call()
+        self.assertTrue((self.db_path.read_bytes(), selection.read_bytes()) == before, 'a file changed')
+        self.assertEqual(discovery.remove_source(self.db_path, 'src-one', 'rev A')['outcome'], 'preview')
+        collection_store.writer_file(self.db_path).write_text(json.dumps(dict(marker, writer='sqlite', generation=2)))
+        discovery.import_batch(self.db_path, batch)
+        self.assertEqual(discovery.remove_source(self.db_path, 'src-one', 'rev A', confirm=preview)['outcome'], 'removed')
 
     def test_import_many_registers_as_of_before_schema_and_replay_adds_no_rows(self):
         batch = self._batch()

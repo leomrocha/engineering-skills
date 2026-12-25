@@ -48,6 +48,13 @@ def run_select(db, sql, params=()):
 
 def validate(db, sql):
     """Check that a rule body is one read-only SELECT over active_fact with five or seven output columns."""
+    if getattr(db, 'server', False):
+        if ';' in sql.strip().rstrip(';'):
+            raise ValueError('a rule body is one statement')
+        if db.validate_rule(sql) not in (5, 7):
+            raise ValueError('a rule body returns subject, predicate, object, object_kind and premises, '
+                             'optionally followed by datatype and language')
+        return
     register(db)
     if ';' in sql.strip().rstrip(';'):
         raise ValueError('a rule body is one statement')

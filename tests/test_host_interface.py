@@ -279,6 +279,85 @@ class ProcedureCommandTests(Host):
         self.assertNotIn("withheld", row)
 
 
+class SearchToolTests(Host):
+    def tool(self, name, **given):
+        reply = self.service((name, given))[0]
+        return reply["result"]["structuredContent"] if "result" in reply else reply["error"]["message"]
+
+    def test_the_tools_find_the_work_of_three_disciplines_without_a_write(self):
+        for work in WORK:
+            self.install(work)
+            self.call("execute", operation=work[0], data=self.request(work, work[0]))
+        before = self.journal.read_bytes()
+        for work in WORK:
+            with self.subTest(work[0]):
+                found = self.tool("eng_sk_recall", text=work[7], source=["tasks", "procedures"])
+                self.assertEqual(found, self.terminal("recall", work[7], "--source", "tasks", "--source", "procedures")[1])
+                self.assertIn(work[0], json.dumps(found["references"]))
+                found = self.tool("eng_sk_procedure_find", goal=work[7])
+                self.assertEqual((found["status"], found["search"], found["selection"]), ("FOUND", None, None))
+                self.assertIn(work[0], [row["id"] for row in found["usable"]])
+        self.assertEqual(self.journal.read_bytes(), before)
+        stored = self.procedure("find", WORK[0][7])[1]
+        self.assertNotEqual(self.journal.read_bytes(), before)
+        same = self.tool("eng_sk_procedure_find", goal=WORK[0][7])
+        self.assertEqual({**same, "candidates": 0}, {**stored, "candidates": 0})
+        self.assertEqual(self.tool("eng_sk_procedure_find", search=stored["search"])["search"], stored["search"])
+        # A stored search gives the terminal its command and the tool its next call.
+        self.assertTrue(self.procedure("find", "--search", stored["search"], "--limit", "1")[1]["next"].startswith("eng_sk_procedure find "))
+        for given in (dict(goal=WORK[0][7]), dict(search=stored["search"])):
+            self.pages("eng_sk_procedure_find", dict(given, limit=1), "candidates", stored["candidates"])
+
+    def pages(self, tool, given, field, expected):
+        """Follow `next` to the last page and compare the rows. Return the inputs of the last page."""
+        rows = []
+        while True:
+            page = self.tool(tool, **given)
+            rows += page[field]
+            if page["next"] is None:
+                break
+            name, _, more = page["next"].partition(" with the same inputs and ")
+            self.assertEqual(name, tool)
+            given.update(json.loads(more))
+        self.assertEqual(rows, expected)
+        self.assertIn("after", given)
+        return given
+
+    def test_the_pages_of_a_recall(self):
+        for number in range(5):
+            (self.project / f"note-{number}.md").write_text(f"# Shim note {number}\nThe shim thickness {number} holds.\n")
+        words = dict(text="shim thickness", source=["documents"])
+        whole = self.tool("eng_sk_recall", **words)
+        self.assertGreater(whole["total"], 2)
+        given = self.pages("eng_sk_recall", dict(words, limit=2), "references", whole["references"])
+        self.assertTrue(self.terminal("recall", words["text"], "--source", "documents", "--limit", "2")[1]["next"].startswith("eng_sk recall "))
+        (self.project / "note-9.md").write_text("# Shim note 9\nThe shim thickness 9 holds.\n")
+        late = self.tool("eng_sk_recall", **given)
+        self.assertEqual((late["status"], late["next"]), ("UNKNOWN", "eng_sk_recall without the cursor"))
+        long = self.tool("eng_sk_recall", text="shim thickness " * 1000, source=["documents"], limit=2)
+        self.assertNotIn("next_input", long)
+
+    def test_the_pages_of_a_search_without_a_record(self):
+        for work in WORK:
+            self.install(work)
+        whole = self.tool("eng_sk_procedure_find", goal="delay of a queue")
+        given = self.pages("eng_sk_procedure_find", dict(goal="delay of a queue", limit=2), "candidates", whole["candidates"])
+        self.install(("late-one", *WORK[0][1:]))
+        self.assertIn("eng_sk_procedure_find without the cursor", self.tool("eng_sk_procedure_find", **given))
+
+    def test_the_refusals_of_the_search_tools(self):
+        self.install(WORK[0])
+        for tool, given, expected in (
+            ("eng_sk_recall", dict(text=" "), "supply the text of the request"), ("eng_sk_recall", dict(text="a", source=["x"]), "unknown source"),
+            ("eng_sk_recall", dict(text="a", limit=0), "limit must be a positive number or all"),
+            ("eng_sk_procedure_find", {}, "give a goal or --search"), ("eng_sk_procedure_find", dict(search="absent"), "unknown search absent"),
+            ("eng_sk_procedure_find", dict(goal="a", after="x"), "expected the cursor")):
+            with self.subTest(given):
+                self.assertIn(expected, self.tool(tool, **given))
+        self.call("control", command="/eng_sk_harness off")
+        self.assertEqual([self.tool("eng_sk_recall", text="a"), self.tool("eng_sk_procedure_find", goal="a")], ["harness off"] * 2)
+
+
 class RefusalTests(Host):
     def test_an_ended_claim_gives_one_failure_signal(self):
         self.install(WORK[0])
@@ -386,7 +465,7 @@ class RefusalTests(Host):
         apply.assert_not_called()
 
     def test_an_operation_outside_the_library_gives_its_reason(self):
-        for name in ("menu", "hook", "mcp", "benchmark", "kb-stats", "resources.storage"):
+        for name in ("menu", "hook", "mcp", "benchmark", "kb-stats", "resources.storage", "pi.view"):
             self.assertIn(interface.known()[name]["interfaces"]["library"]["absent"], self.refused(name))
         self.assertIn("eng_sk contract", self.refused("nonsense"))
 
@@ -434,7 +513,8 @@ class ContractTests(Host):
 
     def test_the_tools_keep_their_form(self):
         tools = self.service(("", {}), method="tools/list")[0]["result"]["tools"]
-        self.assertEqual([tool["name"] for tool in tools], ["eng_sk_" + name for name in ("inspect", "execute", "status", "cancel", "resume", "summary")])
+        self.assertEqual([tool["name"] for tool in tools], ["eng_sk_" + name for name in (
+            "inspect", "execute", "status", "recall", "cancel", "resume", "summary", "procedure_find")])
         ident, mode = {"type": "string"}, {"type": "string", "enum": ["compact", "full"]}
         schema = lambda *required, **properties: dict(type="object", properties=properties, required=list(required), additionalProperties=False)
         forms = {tool["name"].removeprefix("eng_sk_"): tool for tool in tools}
@@ -444,14 +524,31 @@ class ContractTests(Host):
         for name in ("cancel", "summary"):
             self.assertEqual(forms[name]["inputSchema"], schema("request_id", request_id=ident))
         self.assertEqual(list(forms["status"]["inputSchema"]["properties"]), ["request_id", "detail", "since", "reference"])
-        self.assertEqual([name for name, tool in forms.items() if tool["annotations"]["readOnlyHint"]], ["inspect", "status", "summary"])
+        self.assertEqual([name for name, tool in forms.items() if tool["annotations"]["readOnlyHint"]], ["inspect", "status", "recall", "summary", "procedure_find"])
+
+    def test_each_row_can_give_a_tool(self):
+        for name in interface.known():
+            with self.subTest(name):
+                rows = {key: dict(row, interfaces=dict(row["interfaces"], action_service={})) for key, row in interface.known().items()}
+                with patch.object(interface, "known", return_value=rows):
+                    self.assertEqual(interface.tool_schema(name)["type"], "object")
+        fields = interface.tool_schema("recall")["properties"]
+        self.assertEqual(fields["limit"], {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "string", "enum": ["all"]}]})
+        self.assertEqual((fields["source"]["type"], "enum" in fields["source"]), ("array", False))
+        self.assertEqual(fields["source"]["items"]["enum"], [*operations.RECALL_SOURCES, "all"])
+        self.assertEqual(interface.tool_schema("procedure.find")["properties"]["answers"], {})
+        fields["limit"]["anyOf"].clear()
+        self.assertTrue(interface.tool_schema("recall")["properties"]["limit"]["anyOf"])
 
     def test_the_rows_agree_with_the_other_parsers(self):
         from resources import command_parser
 
         sys.path.insert(0, str(ROOT / "scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        sys.path.insert(0, str(ROOT / "installers/multiclient/adapter"))
+        self.addCleanup(sys.path.remove, str(ROOT / "installers/multiclient/adapter"))
         import eng_sk_procedure
+        import pi_view
 
         def stop(parser):
             raise StopIteration(parser)
@@ -464,6 +561,7 @@ class ContractTests(Host):
 
         parsers = {"procedure." + name: parser for name, parser in commands_of(caught.exception.value).items()}
         parsers["resources.storage"] = commands_of(command_parser(["storage"]))["storage"]
+        parsers["pi.view"] = pi_view.command_parser()
         rows = interface.known()
         self.assertEqual({name for name in rows if "." in name}, parsers.keys())
         self.assertEqual({name for name in rows if "." not in name}, commands_of(cli.command_parser()).keys())
@@ -506,7 +604,7 @@ class ContractTests(Host):
             "procedure.show": dict(id=name), "procedure.searches": {},
         }
         reading = {key for key, row in interface.known().items() if row["effect"] == "read"}
-        self.assertEqual(reading - given.keys(), {"plan", "evaluate"})
+        self.assertEqual(reading - given.keys(), {"plan", "evaluate", "pi.view"})
         for key, value in given.items():
             with self.subTest(key):
                 before = self.journal.read_bytes()

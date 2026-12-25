@@ -744,6 +744,7 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
                 # A reader still refers to the previous file. Keep independent aliases available.
                 databases = {name: db for name, db in databases.items() if name != alias}
                 catalog = {**catalog, alias: {'error': str(exc)}}
+    args['_versions'] = before
     rules, started = 'rule' in kinds_of(args), time.monotonic()
     result = (search_rules if rules else search_bounded)(databases, catalog, args, dispatch, records, providers, observe)
     # Only local facts can be concept links. Provider records have no catalog ID.
@@ -759,12 +760,19 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         known = search_bounded(databases, catalog, {**args, '_identities': True, '_seconds': left}, dispatch, records, None, None)['identities']
         return len(known) == result['page']['total'] and search_recovery.all_links(databases, known)
 
-    if not rules and search_recovery.needed(args.get('term'), result['matches'], result['page']['total'], only_links):
+    # The first page names what each source lacks for the typed words when each match holds a corrected word.
+    fixed = sum(state.get('corrected', {}).get('matches', 0) for state in result['sources'])
+    fixed = (args.get('mode') != 'typo' and fixed == result['page']['total'] > 0
+             and (not args.get('offset') or 'recovery_offset' in args))
+    if not rules and (fixed or search_recovery.needed(args.get('term'), result['matches'], result['page']['total'], only_links)):
         # The steps get the time that the request has left. A request without a time limit gets LINK_SECONDS, and
         # time_limit sets another time or no limit.
         left = LINK_SECONDS if args['_seconds'] is None else max(0, args['_seconds'] - (time.monotonic() - started))
         left = math.inf if seconds == 0 else left if seconds else min(left, LINK_SECONDS)
-        result['recovery'] = recover_search(databases, catalog, args, dispatch, records, result['sources'], known, left)
+        result['recovery'] = recover_search(databases, catalog, args, dispatch, records, result['sources'],
+                                            [] if fixed else known, left)
+        if fixed:
+            result['recovery']['text'] = 'Each match of this reply holds a corrected word of the request. ' + result['recovery']['text']
     if not args['_requested'] and 'sources' not in args:
         result['skipped'] = [dict(kb=name, reason='a request with page_size and without a source list searches the catalog '
                                                   'aliases; sources names a provider') for name in providers if name not in catalog]
@@ -774,7 +782,8 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
     result = _page_receipt(result, databases, catalog, args, before)
     if not compact:
         return result
-    return excerpts.add_excerpts(compact_search_result(result, wire_limit, asked), databases, result['matches'], asked, wire_limit)
+    return excerpts.add_excerpts(compact_search_result(dict(result), wire_limit, asked), databases, result['matches'], asked, wire_limit,
+                                 lambda limit: compact_search_result(dict(result), limit, asked))
 
 
 def recover_search(databases, catalog, args, dispatch, records, states, known, seconds, tool=None):
@@ -1469,13 +1478,14 @@ def record_key(kind, ident, revision):
     return kind, ident, None if kind == 'media' else revision
 
 
-def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None, models=(), first=()):
+def rank_source(db, lexical, match, vectors, filters, private, weight, exact=None, models=(), first=None):
     """Join the ordered lists of one source. Each list has its own ranks, because the scales of the scores differ.
 
     lexical holds (key, score, detail), match the pages of the word search, vectors (kind, ID, revision, similarity) or
     None. weight is the weight of a word rank beside the weight 1 of a vector rank. exact comes from exact_matches.
 
-    first holds the keys that come before each other match without an exact quantity: the matches of a corrected text.
+    first holds the place, 0 or 1, of the keys that come before each other match without an exact quantity: 1 for a match of a
+    corrected text, 0 for a match of a stored word that this text replaces.
 
     models holds (label, weight, kinds, vectors) of each answering model of a search with further models, the model of the
     knowledge base first. The models that hold vectors of one kind share the weight 1 in the ratio of their weights. Only
@@ -1531,7 +1541,7 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
         # The places change and the values stay, so the order across several sources compares the same values as before.
         # The small part keeps two equal values in the new order.
         values = sorted(points.values(), reverse=True)
-        order = sorted(points, key=lambda key: (key not in first, -points[key], key[0], str(key[1]), key[2] or 0))
+        order = sorted(points, key=lambda key: (first.get(key, 2), -points[key], key[0], str(key[1]), key[2] or 0))
         points = {key: value - place * 1e-15 for place, (key, value) in enumerate(zip(order, values))}
     ranking = Ranking(points, pages, private, exact)
     ranking.words, ranking.word_places = words, places
@@ -1543,7 +1553,7 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
 
 def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     """Order every match, then read the records and the links of one page only."""
-    from discovery import describe_discoveries, match_discoveries
+    from discovery import QUESTION_WORDS, describe_discoveries, match_discoveries
     from search_index import ANY, ANY_BEGINNING, Hits, bounded_fallback, match_keys, read_changes
 
     page_size=args['page_size'];offset=args.get('offset',0);link_offset=args.get('link_offset',0)
@@ -1632,6 +1642,35 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return ([(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state,
                 {record_key(*key):rule for key,rule in hits.rules.items()})
 
+    word_holders={}         # (alias, word) -> the answer of word_held
+    def word_held(other,word,late,step_end):
+        """True when a searched source holds a word, False when it does not, and None without a complete answer."""
+        info=catalog.get(other,{});ask=dict(term=word,mode='auto',_cancel_event=cancel_event)
+        if other in PROVIDERS and other not in catalog:
+            state,rows=provider_matches(other,(providers or {}).get(other),{**ask,'access':args.get('access')},None,late)
+            return bool(rows) or (None if state['outcome']=='incomplete' else False)
+        if '_server' in info:
+            ranking,state=info['_server'].search(ask,other,info.get('_annotation_extensions'),
+                                                 max(0,step_end-time.monotonic()) if step_end<math.inf else None)
+            return bool(len(ranking)) or (False if state['outcome'].startswith('complete') else None)
+        if other not in databases: return False         # this reply does not search the source
+        with limited([databases[other]],late):
+            if 'private_records' in info.get('tools',[]):
+                return bool(dispatch(databases,'private_candidates',{'term':word,'kb':other,'limit':1})['result'])
+            held=search_recovery.holds_word(databases[other],word,late)
+        if held is None and not late():
+            kinds=sorted(search_recovery.supported_kinds(info)-{'discovery','private'})
+            rows,state=bounded_fallback(databases[other],other,dict(ask,kinds=kinds),step_end) if kinds else ([],dict(outcome='complete'))
+            held=bool(rows) or (False if state['outcome'].startswith('complete') else None)
+            if not held and 'discovery_record' in info.get('tools',[]):
+                found,state=match_discoveries(databases[other],{'query':word,'mode':'auto','_cancel_event':cancel_event},step_end,catalog_order=True)
+                held=bool(found and found['rows']) or (held if state['outcome']=='complete' else None)
+        return held
+
+    def other_versions(alias):
+        """The other sources of the request with their versions. A correction depends on their words."""
+        return [[other,args.get('_versions',{}).get(other)] for other in selected if other!=alias]
+
     def search_source(db,alias,info):
         """Return the ranking and the state of one source."""
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
@@ -1701,6 +1740,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             skip('media-annotation-filter-unsupported','structured annotation filters apply to fact records')
         lexical,hits,lexical_state,word_rules=[],None,dict(kb=alias,index='skipped',count=0,has_more=False),{}
         corrected,fixed=None,None       # the state of the correction, and the matches of the corrected text
+        compared=False                  # True when the reply depends on the words of the other sources
         def whole(rules):
             """The keys of the word rules that say: the record holds each word of the text."""
             return {key for key,rule in rules.items() if rule not in {ANY,ANY_BEGINNING}}
@@ -1711,12 +1751,32 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 return
             now=time.monotonic();step_end=now+max(0,source_deadline[0]-now)/4
             late=lambda:source_stopped() or time.monotonic()>=step_end
-            partly=None
+            partly,absent,unsure=None,{},[]
+            def elsewhere(word):
+                """True when another searched source holds the word, so the word is no typing error."""
+                nonlocal compared
+                compared=True
+                silent=[]
+                for other in selected:
+                    if other==alias: continue
+                    if word_holders.get((other,word)) is None:
+                        try: word_holders[other,word]=word_held(other,word,late,step_end)
+                        except (OSError,ValueError,KeyError,sqlite3.Error): word_holders[other,word]=None
+                    if word_holders[other,word]: return True
+                    if word_holders[other,word] is None: silent.append((other,word))
+                unsure.extend(silent)
+                return bool(silent)
+            def undecided():
+                """The state of a request whose words another searched source did not judge."""
+                other,word=unsure[0]
+                return dict(typed=term,matches=0,_stopped=True,reason=(
+                    f'the source {other} gave no complete answer for the word "{word}", so no word gets a correction; '
+                    f'sources ["{alias}"] searches this source alone'))
             for stored in (False,True):
                 # A second word can be a rare stored word, but only a text with an absent word gets this step.
                 try:
                     with limited([db],late):
-                        found=search_recovery.corrected_words(db,term,late,stored)
+                        found=search_recovery.corrected_words(db,term,late,stored,elsewhere)
                 except sqlite3.OperationalError as error:
                     if not interrupted(error): raise
                     found=None
@@ -1724,6 +1784,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     corrected=corrected or dict(typed=term,matches=0)
                     corrected.update(_stopped=True,reason='the time limit ended the comparison of the typed words with the stored words')
                     break
+                if unsure:
+                    corrected=undecided()
+                    return
                 text,used,others=found
                 if not used or corrected and text==corrected['searched']: break
                 rows,own_hits,own_state,rules=(word_matches(db,alias,{**local_args,'term':text,'mode':'auto'}) if word_kinds else
@@ -1740,19 +1803,29 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                         answer.update(reason=part['reason'],_stopped=True)
                 keep,pages=[row for row in rows if row[0] in full],[row for row in page_rows if row[0] in full_pages]
                 value=lambda keep,pages:(dict(answer,matches=len({row[0] for row in keep})+len(pages)),
-                                         (keep,own_hits,rules,pages,own_match,page_state))
+                                         (keep,own_hits,rules,pages,own_match,page_state,held))
+                held=set()          # the matches of the stored words that the corrected text replaces
+                if not stored: absent=used
+                for word in used.keys()-absent.keys():
+                    if word_kinds: held|={row[0] for row in word_matches(db,alias,{**local_args,'term':word,'mode':'auto'})[0]}
+                    if page_state:
+                        typed_pages,_=match_discoveries(db,{**filters,'query':word,'mode':'auto','_cancel_event':cancel_event},
+                                                        source_deadline[0],catalog_order=True)
+                        held|={('discovery',row[2],None) for row in (typed_pages or {}).get('rows',())}
                 if keep or pages:
                     corrected,fixed=value(keep,pages)
                     return
                 corrected=corrected or answer
                 partly=partly or value(rows,page_rows)
             # Records with some of the corrected words follow only when the typed text gives no record at all.
-            if partly and mode!='typo' and not lexical and not (match and match['rows']) and (partly[1][0] or partly[1][3]):
+            if partly and mode!='typo' and not lexical and not (match and match['rows']) and (partly[1][0] or partly[1][3]) and not any(
+                    elsewhere(word) for word in dict.fromkeys(re.findall(r'[^\W_]+',term)) if _normalize(word) not in QUESTION_WORDS):
                 corrected,fixed=partly
+            elif unsure: corrected=undecided()
         def join():
-            """Put the matches of the corrected text before the other matches of the typed text. Return their keys."""
+            """Put the matches of the corrected text before the other matches of the typed text. Return the places of rank_source."""
             nonlocal lexical,hits,word_rules,match,discovery_state
-            keep,own_hits,rules,pages,own_match,page_state=fixed
+            keep,own_hits,rules,pages,own_match,page_state,held=fixed
             keys={row[0] for row in keep}|{('discovery',row[2],None) for row in pages}
             if keep:
                 lexical=keep+[row for row in lexical if row[0] not in keys]
@@ -1775,7 +1848,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     discovery_state=dict(page_state,count=len(pages),
                                          words={rule:count for rule,count in page_state.get('words',{}).items() if rule in named})
                     parts.append((page_state.get('index','unavailable'),'complete' if page_state.get('outcome')=='complete' else 'incomplete'))
-            return keys
+            return {**dict.fromkeys(held,0),**dict.fromkeys(keys,1)}
         if mode=='typo': correct()
         if word_kinds and mode!='semantic':
             word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode}
@@ -1787,7 +1860,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             parts.append((lexical_state.get('index','unavailable'),
                           'complete' if lexical_state.get('outcome','complete')=='complete' else 'incomplete'))
         if mode in {'auto','hybrid'} and (not word_kinds or lexical_state.get('index') in {'ready','stale-with-changes'}): correct()
-        first=join() if fixed else ()
+        first=join() if fixed else {}
         vectors=semantic_state=further=None;answers=[];vector_kinds=[]
         if mode in {'semantic','hybrid'}:
             if language or args.get('subject') or annotation_filters:
@@ -1930,9 +2003,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         late_words=False
         if corrected:
             late_words=corrected.pop('_stopped',False)
-            state['corrected']=corrected;ranking.corrected=first
+            state['corrected']=corrected;ranking.corrected={key for key,place in first.items() if place}
         state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
                      outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
+                     _compared=compared,
                      _used_sidecar=lexical_state.get('index') in {'ready','stale-with-changes'},
                      _repeatable=not late_words and all(outcome=='complete' or name in REPEATABLE for name,outcome in parts))
         return ranking,state
@@ -2009,7 +2083,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                             {name:value for name,value in args.items() if not name.startswith('_') and name not in
                              ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes','excerpt_size',
                               'related_limit','related_offset','recovery_limit','recovery_offset')}])
-            ranking,state=_known_ranking(key) or search_source(db,alias,info)
+            joined=key and _token([key,other_versions(alias)])
+            ranking,state=_known_ranking(key) or _known_ranking(joined) or search_source(db,alias,info)
             if not args.get('_identities'):
                 with limited([db],source_stopped):
                     ranking.advance(db,min(len(ranking),offset+count))
@@ -2017,8 +2092,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     'full_size_loading' in row or row.get('index') in {'semantic-loading','semantic-unavailable'}
                     for row in (state.get('semantic') or {},*state.get('further_vectors',()))) and (
                     stamp is None or stamp==_vector_stamp(db,vector_models)):
-                kept[key]=ranking,state
-            rankings[alias]=ranking;states.append(dict(state))
+                kept[joined if state['_compared'] else key]=ranking,state
+            rankings[alias]=ranking;states.append({name:value for name,value in state.items() if name!='_compared'})
         except (OSError,ValueError,KeyError,sqlite3.Error) as exc:
             late=interrupted(exc)
             states.append(dict(kb=alias,access='local',attempted=True,queried=True,match_count=0,outcome='incomplete',

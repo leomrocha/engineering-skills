@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
+from collection_store import require_writer  # noqa: E402
 from file_cache import file_value  # noqa: E402
 from settings import count_limit  # noqa: E402
 
@@ -1293,6 +1294,7 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
             fd = os.open(str(path) + '.source-batch.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
             stack.callback(os.close, fd)
             fcntl.flock(fd, fcntl.LOCK_EX)
+            require_writer(path)     # a change of the writer holds the same lock
         db = stack.enter_context(closing(sqlite3.connect(f'{path.as_uri()}?mode={mode}', uri=True)))
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('BEGIN' if confirm is None else 'BEGIN IMMEDIATE')
@@ -1667,6 +1669,7 @@ def import_batch(db_path, batch):
     lock_path = Path(str(db_path) + '.source-batch.lock')
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        require_writer(db_path)      # before the schema step, which writes too
         with closing(sqlite3.connect(db_path, timeout=30)) as db:
             _prepare_import(db, db_path)
             if completion:
@@ -1730,6 +1733,7 @@ def _import_selection(db_path, selection_path, *, limit=100, restore_missing=Fal
     lock_path = Path(str(db_path) + '.source-batch.lock')
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        require_writer(db_path)      # one refusal of the command, not one failure for each source
         meta = db_path.stat()
         target = hashlib.sha256(_json([str(db_path), meta.st_dev, meta.st_ino]).encode()).hexdigest()
         # Detect a new file at the same destination without sharing receipts across different paths.

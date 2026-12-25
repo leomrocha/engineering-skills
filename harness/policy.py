@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
-from .state import digest, require, text
+from .state import FUNCTION_WORDS, _word_forms, digest, object_terms, require, text
 
 from . import commands
 
@@ -125,6 +125,96 @@ VPN_NO = {"no", "off", "false", "none", "optional", "never", "non", "aucun", "fa
 VPN_UNREAD = re.compile(rf"\b{VPN_VERB}\b")
 
 
+# The start of a condition on the work: "before each download", "when you read the price list".
+VPN_WORK = (r"(?:before|prior to|for|during|while|when|whenever|if|(?:each|every|any) time|avant|pour|pendant|durant|lors d|quand|"
+            r"lorsque|lorsqu|si|chaque fois)")
+VPN_WORK_START = re.compile(rf"\b{VPN_WORK}\b")
+VPN_WHEN = re.compile(r"(?:while|when|whenever|if|(?:each|every|any) time|quand|lorsque|lorsqu|si|chaque fois)\b")
+# Web work in general. The field research_scope of a request marks this work, so each scope belongs to the condition.
+VPN_GENERAL = re.compile(
+    r"\b(?:web\w*|internet|online|network|search\w*|research\w*|brows\w+|external\w*|en ligne|recherche\w*|cherche\w*|navigu\w+|"
+    r"navigation|réseau|externes?|llms?|language models?|models? (?:requests?|calls?|providers?)|"
+    r"(?:requests?|calls?) (?:to|of) (?:an? |the |each |any )?models?|requêtes? (?:au|à un|aux) modèles?)\b")
+VPN_ACTION = re.compile(
+    r"\b(?:access\w*|download\w*|upload\w*|fetch\w*|send\w*|visit\w*|quer(?:y|ies)|deploy\w*|releas\w*|install\w*|publish\w*|"
+    r"push\w*|pull\w*|cop(?:y|ies)|run|build\w*|test\w*|call\w*|transfer\w*|sync\w*|read\w*|writ\w+|updat\w+|export\w*|import\w*|"
+    r"migrat\w+|order\w*|print\w*|télécharge\w*|accè\w*|déploi\w*|déploye\w*|install\w*|publi\w+|envo\w+|copi\w+|li[srt]\w*|"
+    r"écri\w+|transf\w+|command\w+|(?:you|we|vous) (?:open|enter|use|ouvrez|utilisez)|connect(?:ez-vous)? (?:to|à|au))\b")
+# A time, a place or a reason. The launcher cannot check these states, so the order stays complete.
+VPN_STATE = re.compile(
+    r"\b(?:always|stay|remain|times|everything|anything|everywhere|every(?:one|body)|hours?|days?|nights?|mornings?|evenings?|afternoons?|weekends?|"
+    r"weeks?|months?|years?|minutes?|midnight|noon|lunch|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|trips?|travel\w*|"
+    r"(?:on|off)[- ]site|office|home|hotel|abroad|airport|train|reasons?|security|safety|privacy|compliance|protection|confidentiality|"
+    r"staff|employees?|users?|team|members?|toujours|heures?|jours?|nuits?|matin|soir|semaines?|mois|midi|minuit|voyages?|déplacements?|"
+    r"sur site|bureau|maison|hôtel|étranger|raisons?|sécurité|sûreté|confidentialité|conformité|utilisateurs?|équipes?|tous|tout)\b")
+# Words that name each work. "Before you start the work" limits nothing.
+VPN_EACH_WORK = frozenset("""
+action actions activity activities anything begin beginning job jobs open opening proceed proceeding request requests session sessions start
+starting task tasks thing things use using work working connect connecting each every any all other activite commencer debut debuter demarrer
+project projects projet projets repository checkout computer machine seance taches travail travailler chaque toute toutes autre autres vous tu
+""".split())
+# A second order that still belongs to the VPN: "connect the VPN and confirm it before the download".
+VPN_SAME_ORDER = re.compile(r"\b(?:confirm\w*|it|connection|connexion|log ?in|sign in|authenticate|authentifi\w+)\b")
+
+
+VPN_NAMED_WORK = "a research scope that holds a word of the condition"
+
+
+def _condition_words(condition):
+    return {term.text for term in object_terms(condition)
+            if not term.number and term.text not in FUNCTION_WORDS and term.text not in VPN_EACH_WORK
+            and not VPN_WORK_START.fullmatch(term.text)}
+
+
+def _names_work(condition):
+    """True when a condition names a work. A state, a time, a place and a reason name none."""
+    line = re.split(r"\b(?:unless|except|sauf|à moins|hors)\b", condition.lower())[0]
+    if VPN.search(line) or NEGATION.search(line) or VPN_STATE.search(line) or not _condition_words(line):
+        return False
+    return not VPN_WHEN.match(line) or bool(VPN_ACTION.search(line) or VPN_GENERAL.search(line))
+
+
+def vpn_condition(sentence):
+    """Return the text of the condition of a VPN order, or None for an order without one.
+
+    A condition stands before or after the order: "before web access", "for the supplier portal", "when you download a file".
+    When a second order can own the condition, the VPN order has none: "keep the VPN on and ask the owner before a release".
+    """
+    line = " ".join(sentence.replace("\u2019", "'").replace("*", " ").replace("`", " ").replace("_", " ").split())
+    line = re.sub(r"^(?:[-+#>|\s]+|\d+[.)]\s+)+", "", line).rstrip(" .!;|")
+    low = line.lower()
+    if len(low) != len(line):
+        return None
+    edges = [0, *(edge for mark in re.finditer(r"[,;:]| (?:but|mais|–|—|-) ", low) for edge in mark.span()), len(low)]
+    clauses, found = list(zip(edges[::2], edges[1::2])), []
+    for number, (start, end) in enumerate(clauses):
+        clause = low[start:end]
+        name = VPN.search(clause)
+        if not name or not vpn_rule(clause):
+            continue
+        parts, order = [], VPN_ORDER.search(clause.strip()) or VPN_SET.search(clause.strip())
+        lead = order["lead"] if order else None
+        before = low[:start].rstrip(" ,;:")
+        if lead and VPN_WORK_START.match(lead):
+            begin = start + len(clause) - len(clause.lstrip())
+            parts.append(line[begin:begin + len(lead)].strip())
+        elif number and VPN_WORK_START.match(before) and not VPN.search(before) and not re.match(r"\s*(?:and|then|et|puis)\b", clause) \
+                and all(len(low[left:right].split()) < 4 for left, right in clauses[1:number]):
+            parts.append(line[:len(before)])
+        if after := VPN_WORK_START.search(low, start + name.end()):
+            between = low[start + name.end():after.start()]
+            second = re.search(r"\b(?:and|then|et|puis)\b(.*)", between)
+            foreign = second and second[1].strip(" ,") not in {"", "also", "aussi"} and not (order and VPN_SAME_ORDER.search(second[1]))
+            wider = re.search(r"\b(?:also|even|including|especially|particularly|notably|in particular|aussi|même|notamment|y compris|"
+                              r"surtout|en particulier)[ ,]*$", between)
+            if not foreign and (parts or not wider and not between.strip(" ").endswith(";")):
+                parts.append(line[after.start():])
+        if not parts:
+            return None
+        found += parts
+    return "; ".join(found) or None
+
+
 def _stops_without_vpn(line):
     condition = WHILE_VPN_OFF.search(line)
     stop = STOP.search(line, 0, condition.start()) if condition else None
@@ -226,7 +316,7 @@ def resolve(store, state):
     settings.update(state["preferences"])
     if store.session:
         settings.update(state["sessions"].get(store.session, {}))
-    restrictions = []
+    restrictions, conditional = [], []
     pins = {}
     locations = {"local", "host", "lan", "external"}
     stage_control = None
@@ -240,7 +330,15 @@ def resolve(store, state):
         pins[str(path)] = digest(data)
         if path.name == "AGENTS.md":
             read = [(sentence, vpn_rule(sentence)) for sentence in vpn_sentences(data.decode())]
-            rules = {"require_vpn": any(required for _, required in read)}
+            orders = [(sentence, vpn_condition(sentence)) for sentence, required in read if required]
+            rules = {"require_vpn": any(condition is None for _, condition in orders)}
+            for sentence, condition in orders:
+                if condition is not None:
+                    conditional.append(dict(
+                        rule="require_vpn", source=str(path), condition=condition, text=sentence, applies=
+                        "each research scope: the launcher cannot check the condition" if not _names_work(condition) else
+                        "each research scope" if VPN_GENERAL.search(condition.lower()) else
+                        VPN_NAMED_WORK))
             restrictions += [dict(rule="vpn_sentence", source=str(path), state="not decided", text=sentence)
                              for sentence, required in read if required is None]
         else:
@@ -292,6 +390,9 @@ def resolve(store, state):
             if rules.get(rule):
                 settings[name] = value
                 restrictions.append(dict(rule=rule, source=str(path)))
+    if conditional:
+        settings["vpn"] = settings["vpn"] or any(row["applies"] != VPN_NAMED_WORK for row in conditional)
+        restrictions += conditional
     if settings["location"] != "any":
         locations.intersection_update([settings["location"]])
     if not settings["harness"]:
@@ -468,10 +569,15 @@ def confirm(store, state, scope):
 
 
 def require_research(store, state, scope):
+    """Require the VPN confirmation for a research scope. Return a notice for each condition that names other work."""
     policy = resolve(store, state)
-    if policy["vpn"]:
+    named = [row["condition"] for row in policy["restrictions"] if row.get("applies") == VPN_NAMED_WORK]
+    words = set().union(*map(_word_forms, _condition_words(scope))) if named else set()
+    if policy["vpn"] or any(words & _word_forms(word) for condition in named for word in _condition_words(condition)):
         require(
             state["confirmations"].get(digest([store.session, text(scope)]))
             == policy["revision"],
             "confirm VPN for this research scope",
         )
+        return None
+    return [f"the VPN order applies {condition}; the research scope shares no word with this condition" for condition in named] or None

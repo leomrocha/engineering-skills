@@ -23,7 +23,15 @@ TYPES = {
     "list": ("a list of texts", lambda value: type(value) in (list, tuple) and all(type(item) is str for item in value)),
     "any": ("a value", lambda value: True),
 }
-SCHEMA = {"text": "string", "integer": "integer", "flag": "boolean", "object": "object", "list": "array"}
+SCHEMA = {
+    "text": {"type": "string"},
+    "integer": {"type": "integer"},
+    "count": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "string", "enum": ["all"]}]},
+    "flag": {"type": "boolean"},
+    "object": {"type": "object"},
+    "list": {"type": "array", "items": {"type": "string"}},
+    "any": {},
+}
 OTHER_CATALOGUES = {
     "control families": "eng_sk /eng_sk_help",
     "stored procedures and capabilities of a project": "eng_sk_procedure catalogue",
@@ -143,14 +151,25 @@ def tool_schema(name):
     """Return the input schema of the tool of one operation."""
     row, properties = find(name), {}
     for item in offered(row, "action_service"):
-        entry = properties[item["name"]] = {"type": SCHEMA[item.get("type", "text")]}
-        if entry["type"] == "array":
-            entry["items"] = {"type": "string"}
-            if "nargs" in item:
-                entry.update(minItems=item["nargs"], maxItems=item["nargs"])
+        entry = properties[item["name"]] = json.loads(json.dumps(SCHEMA[item.get("type", "text")]))
+        if entry.get("type") == "array" and "nargs" in item:
+            entry.update(minItems=item["nargs"], maxItems=item["nargs"])
         if "choices" in item:
-            entry["enum"] = item["choices"]
+            entry.get("items", entry)["enum"] = item["choices"]
     return dict(type="object", properties=properties, required=required(row, "action_service"), additionalProperties=False)
+
+
+def tool_list():
+    """Return the tools of the action service. The form of a tool can state its own summary, effect and authorization."""
+    result = []
+    for tool, name in tools().items():
+        stated = dict(find(name), **form(find(name), "action_service"))
+        texts = [lead + stated[key][:1].upper() + stated[key][1:].rstrip(".") + "."
+                 for key, lead in (("summary", ""), ("authorization", "Authorization: ")) if stated.get(key)]
+        result.append(dict(name=tool, description=" ".join(texts),
+                           inputSchema=tool_schema(name),
+                           annotations=dict(readOnlyHint=stated.get("effect") == "read", openWorldHint=False)))
+    return result
 
 
 def tools():
@@ -392,7 +411,8 @@ def _workflow_usage(store, given, side):
 
 def _recall(store, given, side):
     return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
-                                  after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"))
+                                  after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"),
+                                  tool=form(find("recall"), side).get("tool"))
 
 
 def _delegate(store, given, side):
@@ -411,6 +431,7 @@ def _procedure(name, *places):
             given["limit"] = None
         if name == "find":
             given["data"] = given.pop("input", None)
+            given["record"] = side != "action_service"
         elif name == "catalogue":
             given["session"] = store.session
         return getattr(procedure, name)(store, *(given.pop(place) for place in places), **given)

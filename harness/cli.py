@@ -73,7 +73,7 @@ def system_status(store, state):
              else "project policy" if Path(item["source"]).name == "policy.json"
              else "project or ancestor instructions",
              "path": source_path(store, item["source"]),
-             **{key: item[key] for key in ("state", "text") if key in item}}
+             **{key: item[key] for key in ("state", "condition", "applies", "text") if key in item}}
             for item in effective["restrictions"]
         ],
         handlers={"terminal": "ACTIVE", "prompt_hook": prompt_hook_state(hook),
@@ -210,6 +210,10 @@ def handoff_receipt(command, scope, value, *, outcome=None):
                 reason = "mandatory policy"
             else:
                 reason = "effective project policy"
+        elif family == "vpn" and action == "off" and (rows := [
+                row for row in value["policy"]["restrictions"] if row["rule"] == restriction]):
+            # The preference is off, and an instruction file still asks for the confirmation of the work that it names.
+            reason = "mandatory policy for: " + "; ".join(row["condition"] for row in rows)
     elif command.handler == "local_model":
         requested = command.argument or action == "on"
         effective = value["settings"].get(action if command.argument else family)

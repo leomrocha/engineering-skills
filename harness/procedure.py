@@ -885,20 +885,27 @@ def command_line(session, *words):
 
 
 def page(count, revision, command, limit, after, *, option="--after", listed="the catalogue"):
-    """Return the first and the last place of one page, and the command for the next page or None."""
+    """Return the first and the last place of one page, and the way to the next page or None.
+
+    `command` holds the words of the terminal command, or the name of a tool that takes the same inputs again.
+    """
+    tool = command if isinstance(command, str) else None
     require(limit is None or limit > 0, "--limit: expected a positive integer")
     start = 0
     if after is not None:
         cursor = re.fullmatch(r"([0-9a-f]{64}):([0-9]+)", after)
         require(cursor, f"{option}: expected the cursor of an earlier reply")
-        require(cursor[1] == revision, f"{listed} changed from revision {cursor[1]} to revision {revision}. "
-                                       f"Start again with: {shlex.join(command)}")
+        # The action service shows no digest in a refusal.
+        require(cursor[1] == revision, f"{listed} changed after the earlier page. Start again with: {tool} without the cursor" if tool else
+                f"{listed} changed from revision {cursor[1]} to revision {revision}. Start again with: {shlex.join(command)}")
         start = int(cursor[2])
         require(start <= count, f"{option}: the cursor is outside {listed}")
     end = count if limit is None else min(start + limit, count)
     following = None
     if end < count:
-        following = shlex.join([*command, "--limit", str(limit), option, f"{revision}:{end}"])
+        cursor = f"{revision}:{end}"
+        following = (operations.next_call(tool, limit=limit, **{option.removeprefix("--").replace("-", "_"): cursor}) if tool
+                     else shlex.join([*command, "--limit", str(limit), option, cursor]))
     return start, end, following
 
 
@@ -1267,8 +1274,26 @@ def selection_view(store, state, record, rows):
                 alternatives=[reference(row) for row in rows if obstacle(row) is None and reference(row) != own], runs=runs)
 
 
-def find(store, goal=None, *, conditions=None, data=None, answers=None, search=None, limit=PAGE, after=None, partial_after=None):
-    """Search the stored procedures and the capabilities for a goal, and record the result in the private journal."""
+def record_search(store, search, request, result, scope, rows):
+    """Store the result of a search in the private journal and return its selection."""
+    with store.transaction() as state:
+        record = state.setdefault("procedure_searches", {}).setdefault(
+            search, dict(session=store.session, **request, selection=None, history=[]))
+        earlier = {name: record.get(name) for name in result}
+        if earlier != result:
+            if "recorded_at" in record:
+                del earlier["unmatched"]
+                record["history"].append(dict(earlier, recorded_at=record["recorded_at"]))
+            record.update(result, scope=scope, recorded_at=time.time())
+        return selection_view(store, state, record, rows)
+
+
+def find(store, goal=None, *, conditions=None, data=None, answers=None, search=None, limit=PAGE, after=None, partial_after=None,
+         record=True):
+    """Search the stored procedures and the capabilities for a goal, and record the result in the private journal.
+
+    `record=False` changes no journal. The reply then holds no search ID for a goal without a stored search.
+    """
     require(goal is not None or search is not None, "give a goal or --search")
     state = store.snapshot()
     if search is None:
@@ -1283,21 +1308,20 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
         request["answers"] = [dict(condition=name, **row) for name, row in sorted(read_answers(
             request["answers"], {row["condition"] for row in request["answers"]}).items())]
         search = digest([store.session, *(request[name] for name in SEARCH_FIELDS)])[:16]
-    command = command_line(store.session, "find", "--search", search)
+    command, stored = command_line(store.session, "find", "--search", search), stored_searches(store, state).get(search)
+    if not record:
+        from .interface import find as contract_row, form
+
+        # The caller has a tool and no terminal.
+        search, command = search if stored else None, form(contract_row("procedure.find"), "action_service")["tool"]
     start, end, following = page(len(rows), revision, command, limit, after)
     partial = partial_page(partial_matches(store, state, request["goal"], base, rows), command, limit, partial_after)
     result, policy = search_result(rows, revision), resolve(store, state)
     scope = dict(project=store.key, session=store.session, locations=policy["locations"], policy_revision=policy["revision"])
-    with store.transaction() as current:
-        searches = current.setdefault("procedure_searches", {})
-        record = searches.setdefault(search, dict(session=store.session, **request, selection=None, history=[]))
-        earlier = {name: record.get(name) for name in result}
-        if earlier != result:
-            if "recorded_at" in record:
-                del earlier["unmatched"]
-                record["history"].append(dict(earlier, recorded_at=record["recorded_at"]))
-            record.update(result, scope=scope, recorded_at=time.time())
-        selection = selection_view(store, current, record, rows)
+    if record:
+        selection = record_search(store, search, request, result, scope, rows)
+    else:
+        selection = selection_view(store, state, stored, rows) if stored else None
     questions = {}
     for row in rows:
         for item in row["applicability"]["unknown"] if row["match"] else ():

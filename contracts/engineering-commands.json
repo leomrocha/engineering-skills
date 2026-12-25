@@ -565,7 +565,7 @@
       "reads": ["journal", "policy", "procedure registry", "capability registry"],
       "interfaces": {
         "terminal": {"command": "eng_sk inspect"},
-        "action_service": {"tool": "eng_sk_inspect", "reply": {"fields": ["policy", "active"], "reason": "The other fields hold the requests of each session and the history of the operator."}},
+        "action_service": {"tool": "eng_sk_inspect", "summary": "read the policy and the active procedures of the project", "reply": {"fields": ["policy", "active"], "reason": "The other fields hold the requests of each session and the history of the operator."}},
         "library": {}
       }
     },
@@ -681,7 +681,7 @@
       "reads": ["journal", "policy", "project files"],
       "interfaces": {
         "terminal": {"command": "eng_sk report"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {"inputs": ["data"], "without": [{"name": "view", "reason": "The library gives the object. The function emit_markdown of harness.reporting writes the text."}]}
       }
     },
@@ -702,7 +702,7 @@
       "reads": ["journal", "policy", "project files"],
       "interfaces": {
         "terminal": {"command": "eng_sk plan [CASE]"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -729,7 +729,7 @@
       "reads": ["journal", "policy", "knowledge bases"],
       "interfaces": {
         "terminal": {"command": "eng_sk evaluate RESOURCE --revision N --snapshot TEXT --scope TEXT"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -750,7 +750,7 @@
       "reads": ["journal", "policy", "project files"],
       "interfaces": {
         "terminal": {"command": "eng_sk route ROLE"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -905,7 +905,7 @@
       "reads": ["journal", "policy", "procedure registry", "capability registry", "project files", "knowledge bases"],
       "interfaces": {
         "terminal": {"command": "eng_sk execute OPERATION", "inputs": ["operation", "data"], "without": [{"name": "request_id", "reason": "The JSON object holds the request ID."}, {"name": "response_mode", "reason": "The command eng_sk summary gives the compact reply."}]},
-        "action_service": {"tool": "eng_sk_execute", "inputs": ["request_id", "response_mode"], "without": [{"name": "operation", "reason": "The operator prepares the request at the trusted terminal."}, {"name": "data", "reason": "The operator prepares the request at the trusted terminal."}]},
+        "action_service": {"tool": "eng_sk_execute", "summary": "run one prepared request by its request ID", "inputs": ["request_id", "response_mode"], "without": [{"name": "operation", "reason": "The operator prepares the request at the trusted terminal."}, {"name": "data", "reason": "The operator prepares the request at the trusted terminal."}]},
         "library": {}
       }
     },
@@ -955,7 +955,7 @@
       "reads": ["journal", "policy", "procedure registry", "capability registry", "project files", "knowledge bases"],
       "interfaces": {
         "terminal": {"command": "eng_sk recall TEXT"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"tool": "eng_sk_recall"},
         "library": {}
       }
     },
@@ -975,7 +975,7 @@
       "reads": ["journal", "policy"],
       "interfaces": {
         "terminal": {"command": "eng_sk record"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -994,7 +994,7 @@
       "reads": ["journal", "policy", "project files"],
       "interfaces": {
         "terminal": {"command": "eng_sk delegate"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -1099,7 +1099,7 @@
       "reads": ["capability registry"],
       "interfaces": {
         "terminal": {"command": "eng_sk contract [NAME]"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -1120,7 +1120,7 @@
       "reads": ["journal", "policy", "procedure registry", "capability registry", "project files"],
       "interfaces": {
         "terminal": {"command": "eng_sk_procedure inspect REQUEST_ID"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -1160,7 +1160,7 @@
       "reads": ["journal", "policy", "procedure registry", "capability registry"],
       "interfaces": {
         "terminal": {"command": "eng_sk_procedure catalogue [OPERATION]"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -1181,7 +1181,7 @@
       "reads": ["journal", "policy", "procedure registry", "capability registry"],
       "interfaces": {
         "terminal": {"command": "eng_sk_procedure show ID"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -1210,7 +1210,8 @@
       "reads": ["journal", "policy", "procedure registry", "capability registry"],
       "interfaces": {
         "terminal": {"command": "eng_sk_procedure find GOAL"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"tool": "eng_sk_procedure_find", "effect": "read", "authorization": "The local user who owns the project state. The harness must be on. The search stays out of the journal. A match gives no permission.",
+          "reason": "The tool reads only. The field search is null for a goal without a stored search, and the terminal command stores a search."},
         "library": {}
       }
     },
@@ -1228,7 +1229,7 @@
       "reads": ["journal", "policy", "procedure registry", "capability registry"],
       "interfaces": {
         "terminal": {"command": "eng_sk_procedure searches [SEARCH]"},
-        "action_service": {"absent": "The action service runs and reads prepared requests only. The host runs the terminal command."},
+        "action_service": {"absent": "The action service runs and reads prepared requests and finds earlier work and procedures. The host runs the terminal command for this operation."},
         "library": {}
       }
     },
@@ -1280,6 +1281,27 @@
         "terminal": {"command": "python kb/resources.py storage ACTION"},
         "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
         "library": {"absent": "It belongs to the program kb/resources.py, which has its own parser."}
+      }
+    },
+    {
+      "name": "pi.view",
+      "summary": "show the instructions, the calls, the results and the cost of one stored session of the Pi host",
+      "effect": "read",
+      "authorization": "The local user who owns the session file and the project state. The reply holds a digest in place of each private text.",
+      "inputs": [
+        {"name": "session_file", "type": "text", "required": true, "argument": true, "note": "a JSONL file of the session folder of Pi"},
+        {"name": "with_text", "type": "flag", "required": false, "option": "--with-text", "note": "adds the prompts, the texts before the calls, the error texts and the withheld names"}
+      ],
+      "reply": {"fields": ["status", "host", "session", "runs", "controls", "withheld", "gaps"]},
+      "refusals": [
+        {"when": "the file is absent or unreadable", "reason": "the session file is not readable"},
+        {"when": "the first line is no session header of Pi", "reason": "the file is no session file of Pi"}
+      ],
+      "reads": ["session file of the host", "journal"],
+      "interfaces": {
+        "terminal": {"command": "python installers/multiclient/adapter/pi_view.py SESSION_FILE", "parser": "own"},
+        "action_service": {"absent": "The view shows the calls of a model to the user. The user runs it at the terminal."},
+        "library": {"absent": "It belongs to the program installers/multiclient/adapter/pi_view.py, which has its own parser."}
       }
     }
   ]

@@ -2,16 +2,20 @@
 
 Each class makes one database and its own roles, and removes them. An outage comes from a local relay: no test stops a server.
 """
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import postgres_fixture as fixture  # noqa: E402
+import search_index  # noqa: E402
 
 SE = 'software-engineering'
 DRIVER = dict(PYTHONPATH=os.environ.get('PYTHONPATH', ''))
@@ -132,6 +136,25 @@ class Parity(ServerCase):
                 self.assertEqual(view(scan), view(reply))
                 if args['term'] != 'ST-W1':       # the index compares the case of an ID, and the scan of a file does not
                     self.assertEqual(view(index), view(reply))
+
+    def test_a_word_that_the_server_holds_gets_no_correction_in_a_file(self):
+        near = self.project.root / 'near.sqlite3'
+        with closing(sqlite3.connect(fixture.knowledge_base(near, 'electrical', fixture.ELECTRICAL))) as db:
+            db.execute("UPDATE source_statement SET statement_text='The poll of the voters.' WHERE statement_id='st-fuse'")
+            db.commit()
+        with patch.dict(os.environ, self.project.environment(), clear=True):
+            search_index.build_index(near)
+        self.project.catalog.write_text(json.dumps({'near': 'near.sqlite3'}))
+        self.route()
+        with self.session() as call:
+            alone = call('search_kbs', term='pool', sources=['near'], mode='auto')
+            self.assertIsInstance(alone, dict, alone)
+            self.assertEqual(alone['sources'][0]['corrected']['words'], dict(pool='poll'))
+            for sources in (['near', SE], [SE, 'near']):
+                both = call('search_kbs', term='pool', sources=sources, mode='auto')
+                state, = [row for row in both['sources'] if row['kb'] == 'near']
+                self.assertNotIn('corrected', state)
+                self.assertEqual({row['kb'] for row in both['matches']}, {SE})
 
     def test_units_keep_their_case_and_the_exact_unit_stands_first(self):
         self.project.storage(all_from=['team'])

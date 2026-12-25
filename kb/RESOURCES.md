@@ -81,6 +81,8 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `sqlite` reads the complete file, or the sample file `mini-*` when the complete file is absent. `postgresql` reads the server, and no file answers in its place. `postgresql-or-offline-copy` reads the offline copy during an outage of the server only.
 
+   `file` belongs to the route `sqlite`: this file answers in the place of the file of the catalogue. The value is an absolute path or a path in the project.
+
    `profile` names the server settings. `collection` gives the ID on the server; the default is the alias. `default` holds one entry for the canonical aliases and the aliases of the project catalogue. An entry of `collections` stands above it. `all_from` lists profiles, and each collection that the profile can read becomes an alias. A full stop replaces each character that an alias cannot hold: `team/units` gives `team.units`.
 
    The commands show, test and change the choice. `show` opens no connection. `set` and `unset` write with `--save` only.
@@ -114,7 +116,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    With a storage file, each source row and each reply of a tool with `kb` holds `copy`: `name` (`complete_file`, `sample_file`, `postgresql`, `offline_copy` or null), `collection`, `revision`, `reason` and `cause`. A null `name` means that no copy answered. `list_kbs` and the storage commands add `passed_over`, the copies that did not answer.
 
-   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema` and `server`. Only `outage` permits an offline copy. `permission` has one text for an absent collection and for a collection without a right.
+   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema`, `server` and `writer`. Only `outage` permits an offline copy. `permission` has one text for an absent collection and for a collection without a right.
 
    A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. During an outage each call tries the server again. A call that finds no answer tries the profile once, and the other collections of this profile get the same cause. After a statement without an answer, the call also tests the address, for `connect_seconds` at most.
 
@@ -128,10 +130,12 @@ A project reads its collections from SQLite files. A project without `.engineeri
     "refreshed_at": "2026-01-02T03:04:05+00:00", "coverage": "complete", "bytes": 1048576}
    ```
 
+   `kb/collection_load.py` writes this receipt for the file of a `switch` and of an `export`.
+
 
 5. **Prepare the server.**
 
-   No command of this package loads a server. The schema of the profile holds `kb_collection(collection_id text PRIMARY KEY, schema_name text NOT NULL, revision text NOT NULL, title text)`. One schema holds one collection, with the tables `source_document`, `document_edition`, `document_section`, `source_statement`, `src_source_passage`, `kb_fact` and `term_alias` of the SQLite form. The table `kb_search_text(kind, id, field, text)` holds the normalized text of each searchable column, with the texts of the word index of a file. Without it exact reads work and a search is `incomplete`.
+   `kb/collection_load.py` loads the server. Another program can load it with the same tables. The schema of the profile holds `kb_collection(collection_id text PRIMARY KEY, schema_name text NOT NULL, revision text NOT NULL, title text)`. One schema holds one collection, with the tables `source_document`, `document_edition`, `document_section`, `source_statement`, `src_source_passage`, `kb_fact` and `term_alias` of the SQLite form. The table `kb_search_text(kind, id, field, text)` holds the normalized text of each searchable column, with the texts of the word index of a file. Without it exact reads work and a search is `incomplete`.
 
    - `statement`: the fields `statement_id`, `statement_text`, `statement_kind`, `scope`, `limits`, `alias` (each label of `term_alias`) and `subject` (each name of its subjects).
    - `passage`: the fields `passage_id`, `summary` and `locator`. A search also reads `statement_id`, `alias` and `subject` of its statement.
@@ -139,7 +143,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    The server cannot report an absent row of this table: a search then finds the record by its other texts only. A writer changes `revision` in the transaction of its change.
 
-   The role needs `SELECT` on `kb_collection`, and `USAGE` and `SELECT` on the schema of each collection. A call sends the words of its search to this server.
+   A reader role needs `SELECT` on `kb_collection`, and `USAGE` and `SELECT` on the schema of each collection. A writer role needs `CREATE` on the database, and it owns the schema of the profile with its tables. A call sends the words of its search to this server.
 
 
 6. **Check the limits.**
@@ -147,6 +151,60 @@ A project reads its collections from SQLite files. A project without `.engineeri
    A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record` and `search_kbs`. Each other tool refuses and names these tools. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
 
    A runtime of an earlier version does not read `storage.json`. It answers from the files.
+
+
+7. **Load a file into the server and change the writer.**
+
+   One backend takes the changes of a collection. `stage` copies the file in batches, and a repeated call writes changed batches only. `compare` compares each record and a set of searches. `switch` repeats both, then makes the server the writer. `stage`, `switch`, `create` and `vectors` show the plan, and write with `--save` only.
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py stage --kb software-engineering --profile team
+   uv run --extra postgresql python -B kb/collection_load.py stage --kb software-engineering --profile team --save
+   uv run --extra postgresql python -B kb/collection_load.py switch --kb software-engineering --profile team --to postgresql --grant reader --save
+   uv run --extra postgresql python -B kb/collection_load.py status --kb software-engineering
+   ```
+
+   Exit code 0: complete. Exit code 1: complete, with refused, waiting or different records. Exit code 2: a fault, with `error` and `cause` on stderr.
+
+   A record that the server cannot hold stands in `kb_refused` with its cause (`nul`, `encoding`, `type`, `check` or `key`). `--error-log FILE` writes each refused record of a new batch as one JSON line. The other records load, and the change of the writer continues. A record without the target of a reference loads, and `broken_references` counts it.
+
+   `not_copied` names each object without a server form. An entry of the kind `table` keeps the file as the writer. Its reasons are a generated column, a column with the name `rowid`, a column name that the server uses itself, and two names with the same first 63 bytes. The rows of an entry of the kind `virtual table` stay in the original file only. A column with a declared type such as `DECIMAL` or `DATE` gets the type of its stored values: whole numbers, fractions or texts.
+
+   `attachments` counts the files that records name, and `without_file` names each record without its file. `--media-root DIR` gives the folder for the paths of `media_reference`. Without it these paths count as `not_tested`. The command moves no file.
+
+   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
+
+   After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call. Until then `change_of_writer` of `status` has the value `switching`. `status` reads the writer from the server then, and `writer` is null without a server profile.
+
+
+8. **Load records into the present writer.**
+
+   `load`, `withdraw`, `correct-literal` and `sources` write into the present writer, a file or the server. The rules are those of `kb/ontology.py` and `kb/load_sources.py`. `copy` names the store, and `revision` has the form `GENERATION.NUMBER`. `create` makes an empty collection on the server, so no SQLite file is necessary.
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py create --kb new-notes --profile team --save
+   uv run --extra postgresql python -B kb/collection_load.py sources --kb new-notes --out work/out --source-list work/sources.jsonl --domain notes --domain-label Notes
+   uv run --extra postgresql python -B kb/collection_load.py load --kb new-notes records.json --error-log work/errors.jsonl
+   uv run --extra postgresql python -B kb/ingest_loop.py --kb new-notes --work work --source-list work/sources.jsonl --error-log work/errors.jsonl --once
+   ```
+
+   `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. No tool searches these vectors on the server.
+
+   The server computes no rules. The derived facts are those of the last run on a file.
+
+
+9. **Return to a file.**
+
+   `export` writes the complete present state into a new file: records, refused records, views, triggers and word indexes. It compares the file with the server before the file gets its name. `switch --to sqlite` makes this file the writer when the server took no change after the export.
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py export --kb software-engineering --to copies/software.sqlite3
+   uv run --extra postgresql python -B kb/collection_load.py switch --kb software-engineering --to sqlite --file copies/software.sqlite3 --save
+   ```
+
+   An export writes `kb.json`, `checks.json` and `sources.jsonl` beside the file. A file of this name with another content stays, and `kept_files` names it. An interrupted export runs again with the same command.
+
+   The original file keeps its earlier state and stays without a write permission. `storage.json` names the new file. The schema of the collection stays on the server with the state `retired`.
 
 ## Query several knowledge bases through one MCP server
 

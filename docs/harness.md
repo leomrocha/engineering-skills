@@ -42,7 +42,7 @@ uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.p
 uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.py control 'VPN CHECK OFF'
 ```
 
-The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser reads each sentence that names a VPN in an instruction file, in English and French. An order or an obligation sets the requirement, also when its condition holds a negation, as in `Connect the VPN when you are not on site`. A negation of the VPN, a free choice, an order to end the connection, a heading or a description sets none. The parser decides no other sentence, such as one in another language: this sentence sets none, and `restrictions` lists it with the rule `vpn_sentence`, the state `not decided`, its text and its file.
+The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser reads each sentence that names a VPN in an instruction file, in English and French. An order or an obligation sets the requirement. A condition that names a work limits the requirement to this work: `Connect the VPN before each download from the supplier` holds a request whose `research_scope` shares a word with the condition, such as `supplier catalogue`. Another request goes on, and its attempt gives the condition in `vpn_notice`. A condition on web access, a search, research or external work holds each request with a `research_scope`. A condition on a state, a time, a place or a reason, as in `Connect the VPN when you are not on site`, holds each of them too, because the launcher cannot check it. An order without a condition, `require_vpn` in a policy file and the setting of the user stay complete beside a conditional order. The row of a conditional order in `restrictions` gives `condition`, `applies` and `text`. A negation of the VPN, a free choice, an order to end the connection, a heading or a description sets none. The parser decides no other sentence, such as one in another language: this sentence sets none, and `restrictions` lists it with the rule `vpn_sentence`, the state `not decided`, its text and its file.
 
 ```json
 {"require_vpn":true,"deny_llm":false,"require_harness":true,"locations":["local","host"]}
@@ -112,7 +112,7 @@ reply = interface.call(store, "status", {"request_id": "REQUEST_ID"})
 stopped = interface.failed("status", reply)
 ```
 
-`interface.failed` is true for a reply without a usable result. The terminal then gives exit code 1, and the action service gives `isError: true`. A reply of an operation `procedure.*` gives exit code 0 and `interface.failed` false, also when it shows a request with the status `BLOCKED`. A refusal gives exit code 2, an error of the service, or `ValueError`, with the same reason. The JSON object of standard input is the input `data`. `execute` takes `operation` with `data`, or `request_id` of a prepared request. The library runs in the process of the caller. It isolates nothing and gives no permission that the terminal does not give: an owner decision with the field `action` needs the interactive terminal.
+`interface.failed` is true for a reply without a usable result. The terminal then gives exit code 1, and the action service gives `isError: true`. A reply of an operation `procedure.*` gives exit code 0 and `interface.failed` false, also when it shows a request with the status `BLOCKED`. A refusal gives exit code 2, an error of the service, or `ValueError`, with the same reason. A tool can state its own `effect`, `summary` and `authorization` in `interfaces.action_service`. The JSON object of standard input is the input `data`. `execute` takes `operation` with `data`, or `request_id` of a prepared request. The library runs in the process of the caller. It isolates nothing and gives no permission that the terminal does not give: an owner decision with the field `action` needs the interactive terminal.
 
 An exact call needs no search. A caller that knows the goal only searches first:
 
@@ -124,6 +124,8 @@ An exact call needs no search. A caller that knows the goal only searches first:
 | `recall` with the source `tasks` | Journal |
 | `recall` with the source `documents` or `helpers` | Journal, project files and the stored words of these files |
 | `recall` with the source `knowledge` | Knowledge bases |
+
+The action service gives both searches as tools that only read. `eng_sk_recall` takes the inputs of `recall`. `eng_sk_procedure_find` takes the inputs of `procedure.find` and stores no search: `search` is `null` for a goal without a stored search. `next` of both tools names the tool and the cursor. Other fields can name a terminal command. The terminal command stores the search. A recall of documents or helpers fills the stored words below the cache folder of the user. No match gives a permission.
 
 Find the operation with `procedure.find` or with the recall of procedures, then make the exact call. No first call needs the source `knowledge` to find an operation.
 
@@ -734,7 +736,7 @@ After enabling each parent and the deployment, and explicitly enabling model cal
 {"request_id":"review-1","task":"review","purpose":"locate unmatched inputs","output":"findings","data_class":"public","input":"Fixture text","deployment":"review-a"}
 ```
 
-Add `research_scope` for research requiring VPN confirmation. Use `budget` with a JSON map of billing units to integer ceilings. A deployment needs a provider-enforced maximum charge in those units for a ceiling. Use `verified_cost` for measured cost per verified task and `priority` to compare different units. Unknown consumption remains unknown. The launcher records only attempts it sees. Include parent usage separately when evaluating a full workflow.
+Add `research_scope` for research requiring VPN confirmation. When a VPN order in an instruction file names another work, the request runs and `vpn_notice` gives the condition. Use `budget` with a JSON map of billing units to integer ceilings. A deployment needs a provider-enforced maximum charge in those units for a ceiling. Use `verified_cost` for measured cost per verified task and `priority` to compare different units. Unknown consumption remains unknown. The launcher records only attempts it sees. Include parent usage separately when evaluating a full workflow.
 
 Replaying a request ID returns its journal record. After a timeout, obtain the provider receipt before `reconcile`. Supply `attempt_id`, `receipt` and `no_effect:true` only when the provider confirms zero effects. Otherwise supply the confirmed integer `charge` and `billing`. Use `dispatch --resume` for a held request. For a completed response, reconcile with `result_digest` and a boolean `verified` after checking the result.
 
@@ -836,6 +838,21 @@ The operator selects a deployment ID for each caller. Existing registrations sta
 Benchmark scoring opens the original SQLite file in read-only mode. The same read transaction supplies the schema, all stored table rows, committed write-ahead log changes, graph export and code measurements. The result records the schema and logical row digests and the date of the assessment. The run profile identifies the original path. The reader closes its transaction on success or error. This route creates zero database copies.
 
 Use `kb/benchmark.py rescore RUN_DIR` with the original input. For a moved or changed original supply `--source FILE` with the matching historical revision. A different schema or row digest leaves earlier scores intact. Preserve source revisions separately when historical replay requires them. The reader also supports existing run snapshots. Agent builds and synthetic control fixtures originate from source inputs.
+
+## Run a task through Pi
+
+The [Pi extension](../installers/multiclient/README.md#run-a-task-through-pi) gives the model the tools of the action service and the context of the prompt hook. Four states stay separate, and no state follows from another one:
+
+| State | Evidence |
+|---|---|
+| Queued | The extension recorded the prompt, or the session holds the user message. |
+| Run completed | The last answer of the prompt has `stopReason: stop`. The exit code of Pi is no evidence: `--mode json` gives exit code 0 after a cut answer. |
+| Session settled | Pi ended the session with no run and no waiting prompt. |
+| Engineering outcome verified | The journal of the project gives `VERIFIED` for the request now. A text of the model and a reply in the session are no evidence. |
+
+`python installers/multiclient/adapter/pi_view.py SESSION_FILE` shows these states for each prompt, with the instructions, the models, the calls and the cost. Run it in the project folder. It reads the session file and the journal, starts no service, writes no file and calls no model. A digest and a length stand in place of each prompt, each text before a call and each error text. The same holds for a tool name that the session did not offer and for a request ID that the journal does not give. `withheld.fields` names the fields. `--with-text` adds these texts for the reader at the terminal: keep that output out of shared files.
+
+`calls[].purpose` holds the summary of the operation, and `calls[].reason` the text that the model gave before the call. `calls[].result` is `returned`, `refused` or `interrupted`. An interrupted call has an unknown effect: read the request before another call. `cost` holds the sums of the usage records of Pi, and `charge` uses the prices of its configuration. It is `null` without a record. `gaps` names each damaged line, each answer without a usage record, and the compactions and branch summaries of Pi: Pi stores no count and no usage of their model requests, and `models` and `cost` leave them out.
 
 ## Host limits
 

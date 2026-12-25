@@ -1,8 +1,8 @@
 """Invented knowledge bases for the storage tests: SQLite files, the same rows on a PostgreSQL test server, and one client.
 
 The server tests need ENG_SK_TEST_POSTGRES (HOST:PORT) and ENG_SK_TEST_POSTGRES_PASSWORD_FILE of a disposable server, and
-psycopg 3 on the path. Each run creates its own database and roles, and removes them. No product code loads rows: this file
-is the only writer.
+psycopg 3 on the path. Each run creates its own database and roles, and removes them. Server.load writes rows without the
+product code: it is the independent writer for the tests of the reader.
 """
 from contextlib import closing
 import json
@@ -236,12 +236,14 @@ def server_reason():
 
 
 class Server:
-    """One database pg_01_* of the test server with a schema for the list of collections, and the roles of this run."""
+    """One database of the test server with a schema for the list of collections, and the roles of this run."""
+
+    prefix = 'pg_01'
 
     def __init__(self):
         import psycopg
         self.word, self.mark = secrets.token_hex(12), secrets.token_hex(4)
-        self.database = f'pg_01_{self.mark}'
+        self.database = f'{self.prefix}_{self.mark}'
         self.host, _, port = ADDRESS.rpartition(':')
         self.port, self.roles = int(port), []
         self.admin = psycopg.connect(host=self.host, port=self.port, user='postgres', dbname='postgres', sslmode='disable', autocommit=True,
@@ -261,10 +263,17 @@ class Server:
 
     def role(self, name):
         """A login role that can read the list of collections and no collection."""
-        role = f'es_pg_01_{self.mark}_{name}'
+        role = f'es_{self.prefix}_{self.mark}_{name}'
         self.admin.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{self.word}'")
         self.roles.append(role)
         self.db.execute(f'GRANT USAGE ON SCHEMA engineering_skills TO {role}; GRANT SELECT ON engineering_skills.kb_collection TO {role}')
+        return role
+
+    def writer(self, name='writer'):
+        """A login role that can create collections: it owns the schema of the profile and its list."""
+        role = self.role(name)
+        self.db.execute(f'GRANT CREATE ON DATABASE {self.database} TO {role}; ALTER SCHEMA engineering_skills OWNER TO {role}; '
+                        f'ALTER TABLE engineering_skills.kb_collection OWNER TO {role}')
         return role
 
     def allow(self, role, schema):

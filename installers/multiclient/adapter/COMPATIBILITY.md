@@ -39,7 +39,7 @@ Current live validation covers Codex. Other client rows describe documented inte
 | Codex CLI | 0.162.1 | LIVE PASS | Fresh clients ran the building brief, footing review, interface audit, unrelated task, missing-database and missing-provider cases. The OFF project skipped Engineering Skills while the second project stayed ON. Native resume preserved scope and carried forward the recorded review. A separate native session completed an internal structural handoff. The exact-file edit passed through a session-only write tool with the shell kept read-only. |
 | Codex app-server stdio | 0.162.1 | LIVE PASS for the approved one-file edit | The model read the fixture and used a test tool constrained to the approved file and replacement. Shell access stayed read-only. The before-and-after hashes showed exactly one changed file. This covers the stdio test harness. |
 | Claude Code CLI | 2.1.241 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
-| Pi CLI | 0.84.4 | STATIC ONLY | Seven project skills were installed. Pi's offline RPC command list showed zero project skills in an unapproved fixture. Pi gates project skills behind project trust. Its one-run approval and a live task remain to be tested. |
+| Pi CLI | 0.84.4 | STATIC ONLY | Seven project skills were installed. Pi's offline RPC command list showed zero project skills in an unapproved fixture. Pi gates project skills behind project trust. See the Linux checks below for one-run approval and execution. |
 | OpenCode CLI | 2.2.7 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
 | Gemini CLI | Unavailable from version probe | STATIC ONLY | The Skills CLI fixture checks installation. The local client version probe timed out. |
 | GitHub Copilot CLI, Zed, Kiro | Executable unavailable on PATH | STATIC ONLY | The Skills CLI fixture checks the target files. Client startup and task execution require the respective client. |
@@ -87,3 +87,19 @@ The local session-start verification used Codex CLI `0.179.0` and a loopback-onl
 | Direct adapter | Adapter output verified | Does not establish host delivery |
 
 The project-owned SessionStart hook is the preferred route for the current Engineering Skills installation. This preference does not change the host delivery statuses above. Verify delivery from a request containing the router text and expected digest. The local handler itself makes zero model requests.
+
+## Pi observations on 2026-12-25
+
+Pi `0.75.5`, Node `26.4.0`, macOS. The host had its own home, configuration and session folder, and the option `--offline`. The model answers came from a synthetic server on 127.0.0.1. `tests/test_pi_execution.py` and `benchmarks/pi_execution.py` repeat the observations.
+
+| Subject | Static check | Simulated run | Real host |
+|---|---|---|---|
+| Tools of the action service | The contract gives the name and the schema of each tool. | Tool calls to the service without Pi | Pi sends the 8 tools to the model and runs an inspection, 3 calculations and a recovered request. |
+| Conditional context | None | `eng_sk hook` without Pi | The outgoing request holds the context after its prompt. Ordinary conversation holds none. |
+| Trust of a project runtime | None | `launch.py --binding` without Pi | No approval: no code of the project runtime ran. Approval: one run only. The RPC mode asks the user. A binding that the model wrote after the start did not run, also with `--engineering-trust`. An approved runtime did not run after a change of its runner or of one of its files. |
+| Trust of `.pi/extensions` and `.agents/skills` | None | None | Pi `0.75.5` loads both without a question. `--no-extensions --no-skills` stops both. |
+| States, calls and cost in the view | None | Invented session files | Complete, cut, refused, stopped, waiting and equal prompts, and one compaction |
+| Model selection | None | None | 2 synthetic models. The view names the model of each request. |
+| Real model, another Pi version, Linux, the terminal screen of Pi | None | None | Not run |
+
+The earlier static check of Pi `0.84.4` used another computer. On Linux with Node `24.11.1`, the installed Pi `0.84.4` and the extension ran the three calculations against the local synthetic server. Pi included the project skill with `--approve` and excluded it with `--no-approve` or `--no-skills`. The test used a disposable project. A stopped tool call left an interrupted result. Pi recorded the abort as `error` with the message `This operation was aborted`. The view preserved the host's stop reason and later read the verified result from the journal.

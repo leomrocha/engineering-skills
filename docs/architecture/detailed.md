@@ -194,7 +194,16 @@ erDiagram
     }
 ```
 
-The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. [Knowledge interfaces](https://github.com/leomrocha/engineering-skills/blob/master/kb/RESOURCES.md) · [Source tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/schema.sql) · [Resource tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/resources.sql) · [Ontology](https://github.com/leomrocha/engineering-skills/blob/master/kb/ontology.sql) · [Discovery index](https://github.com/leomrocha/engineering-skills/blob/master/kb/discovery.sql)
+The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. One store takes the changes of a collection. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. [Knowledge interfaces](../../kb/RESOURCES.md) · [Source tables](../../kb/schema.sql) · [Resource tables](../../kb/resources.sql) · [Ontology](../../kb/ontology.sql) · [Discovery index](../../kb/discovery.sql)
+
+```mermaid
+flowchart LR
+    records["Records, sources and batches"] --> writer{"Present writer of the collection"}
+    writer -->|SQLite| file[("Database file")]
+    writer -->|PostgreSQL| server[("Collection on the server")]
+    file -->|stage, compare, switch| server
+    server -->|export, switch| new[("New database file")]
+```
 
 ## 5. Project observations, calculations and reports
 

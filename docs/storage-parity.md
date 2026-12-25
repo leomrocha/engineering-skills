@@ -56,7 +56,16 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 
 ## Writers
 
-Each writer changes SQLite files only. State: `not built`.
+`kb/collection_load.py` writes the store that is the writer of a collection. Test: `tests/test_postgres_loading.py` for the server and `tests/test_collection_load.py` for a file.
+
+- `stage`, `compare`: copy a file to the server and compare it. State: `works`. Test: `Stage`.
+- `switch`, `export`: change the writer in both directions. State: `works`. Test: `Writer`, `WayBack`.
+- `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.
+- `load`, `withdraw`, `correct-literal`, `sources`: the rules of `kb/ontology.py` and `kb/load_sources.py`. State: `works`; equal records on both stores. Test: `DirectWrites`.
+- `vectors`: stored vectors of a file. State: `works` for the load; no tool searches them. Test: `Vectors`.
+- `kb/ingest_loop.py --kb ALIAS`: the source batches. State: `works`, also for two loops with their own work folders at one time. Test: `DirectWrites`.
+
+Each other writer changes SQLite files only. State: `not built`. `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py` and `kb/ingest_loop.py` refuse a file with another writer. The other commands find a file without a write permission.
 
 - Build and load: `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py`, `kb/rdfimport.py`, `kb/table_import.py`, `kb/passages.py`, `kb/ocr.py`, `kb/sssom.py`.
 - Change and merge: `kb/row_write.py`, `kb/merge_entities.py`, `kb/merge_kbs.py`, `kb/merge_labels.py`, `kb/promote.py`, `kb/update_kbs.py`, `kb/discovery.py`, `kb/improve.py`.

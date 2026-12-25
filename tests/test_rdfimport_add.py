@@ -1,4 +1,5 @@
 """add and remove-added of kb/rdfimport.py on invented data."""
+import json
 import sqlite3
 import sys
 import tempfile
@@ -6,6 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kb'))
+import collection_store
 import ontology
 import rdfimport
 import row_write
@@ -79,6 +81,18 @@ class AddTest(unittest.TestCase):
         rdfimport.remove_added(self.db, 'r1')
         self.assertEqual(self.state(), before)
         self.assertEqual(self.rows('PRAGMA foreign_key_check'), [])
+
+    def test_a_file_with_another_writer_gets_no_record_and_a_named_cause(self):
+        rdfimport.add(self.db, self.file, 'sec:x', 'r1', 'd')
+        collection_store.writer_file(self.db).write_text(json.dumps(dict(
+            format=collection_store.WRITER, version=1, collection='widgets', writer='postgresql', generation=1, state='done')))
+        before = Path(self.db).read_bytes()
+        for name, call in (('write', lambda: rdfimport.write(self.db, self.file, 'sec:x', 'd')),
+                           ('add', lambda: rdfimport.add(self.db, self.file, 'sec:x', 'r2', 'd')),
+                           ('remove-added', lambda: rdfimport.remove_added(self.db, 'r1'))):
+            with self.subTest(name), self.assertRaisesRegex(collection_store.StoreFault, 'PostgreSQL is the writer of the collection widgets'):
+                call()
+        self.assertTrue(Path(self.db).read_bytes() == before, 'the file changed')
 
     def test_facts_path_and_dry_run(self):
         before = self.state()
