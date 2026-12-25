@@ -459,8 +459,7 @@ class AsOfTests(unittest.TestCase):
         db.backup(fresh)
         with self.assertRaisesRegex(sqlite3.OperationalError, 'as_of_date'):
             fresh.execute('SELECT count(*) FROM current_fact').fetchone()
-        with self.assertRaisesRegex(ValueError, 'no as-of date'):
-            ontology.as_of_of(fresh)
+        self.assertIsNone(ontology.question_date(fresh))
         ontology.closure(fresh)
         shape = ontology.structure(fresh)
         self.assertIn(['ex:Old'], shape['class_without_superclass']['items'])
@@ -548,8 +547,32 @@ INSERT INTO kb_meaning VALUES('m-late','ex:A','Not in the text.','psg:t','2026-0
             listed = lambda as_of: [r['meaning_id'] for r in passages.quote_check(path, db, {'t': 'psg:t'}, as_of=as_of)['findings']]  # noqa: E731
             self.assertEqual(listed('2026-05-31'), ['m-ended', 'm-old-entity'])
             self.assertEqual(listed('2026-06-01'), ['m-late'])
-            with self.assertRaisesRegex(ValueError, 'no as-of date'):
-                passages.quote_check(path, db, {'t': 'psg:t'})
+            result = passages.quote_check(path, db, {'t': 'psg:t'})
+            self.assertEqual([r['meaning_id'] for r in result['findings']], ['m-ended', 'm-late', 'm-old-entity'])
+            self.assertIn('No date was given', result['note'])
+            self.assertEqual(result['dated'], dict(count=3, items=[
+                ['kb_entity', 'ex:Old', None, '2026-06-01'], ['kb_meaning', 'm-ended', None, '2026-06-01'],
+                ['kb_meaning', 'm-late', '2026-06-01', None]]))
+            self.assertNotIn('note', passages.quote_check(path, db, {'t': 'psg:t'}, as_of='2026-06-01'))
+
+    def test_a_checks_file_without_a_date_stops_no_passage_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, checks = Path(tmp) / 'kb.sqlite3', Path(tmp) / 'checks.json'
+            target = sqlite3.connect(path)
+            dated_layer().backup(target)
+            target.close()
+            checks.write_text(json.dumps(dict(upper=[])))
+            (Path(tmp) / 'g.html').write_text(GLOSSARY)
+            (Path(tmp) / 'map.json').write_text(json.dumps({'g': P3}))
+            for command in ('quote-check', 'support', 'find'):
+                out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'passages.py'), '--checks', str(checks), command,
+                                      str(Path(tmp) / 'g.html'), '--db', str(path), '--map', str(Path(tmp) / 'map.json')],
+                                     capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, out.stderr)
+                self.assertIn('No date was given', json.loads(out.stdout)['note'])
+            checks.write_text(json.dumps(dict(as_of='soon')))
+            with self.assertRaises(ValueError):
+                passages.checks_as_of(checks)
 
     def test_the_cli_reads_the_key_as_of_of_checks_json(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1265,8 +1288,8 @@ class CheckOptionTests(unittest.TestCase):
                                       min_share=0.3))
         self.assertEqual(record['status'], 'STANDARD')
         self.write_checks(upper=[])
-        with self.assertRaisesRegex(ValueError, 'no key as_of'):
-            passages.check_options(dict(as_of=None))
+        values, record = passages.check_options(dict(as_of=None))
+        self.assertEqual((values, record['status']), (dict(as_of=None), 'NONSTANDARD'))
         self.assertEqual(passages.check_options(dict(min_count=None))[1]['status'], 'STANDARD')
 
     def test_an_equal_value_of_the_command_line_is_standard(self):

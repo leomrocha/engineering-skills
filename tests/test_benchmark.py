@@ -128,8 +128,8 @@ class RunTests(Base):
     def test_measures_without_inputs_have_no_entry(self):
         result = benchmark.run(benchmark.load_profile(None, name='empty', agents=False), self.dir / 'out')
         self.assertEqual(sorted(result['measures']), ['M10'])
-        text = (self.dir / 'out' / 'empty' / result['run'] / 'result.json').read_text()
-        self.assertNotIn('null', text)
+        self.assertEqual([key for key, value in result.items() if value is None], ['as_of'])
+        self.assertNotIn('null', json.dumps(result['measures']))
 
     def test_agent_measures_use_the_stub_and_the_cost_entry_counts_calls(self):
         questions = [question(1), question(2)]
@@ -262,6 +262,25 @@ class RunTests(Base):
                 handles[-1].execute('SELECT 1')
         self.assertFalse(list(self.dir.rglob('snapshot/*.sqlite3')))
 
+    def test_a_run_without_a_date_stores_none_reads_the_ended_records_and_names_them(self):
+        with contextlib.closing(ontology.open_db(self.db, 'load')) as db:
+            ontology.load(db, dict(entities=[dict(entity_id='ex:Ended', iri=NS + 'Ended', kind='class', valid_until='2020-01-01')]))
+        dated = self.run_it(name='dated')
+        self.assertNotIn('dated', dated)
+        profile = self.dir / 'profile.json'
+        profile.write_text(json.dumps(dict(name='t', db=str(self.db), agents=False, seed='s')))
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'benchmark.py'), 'run', '--profile', str(profile), '--db',
+                              str(self.db), '--out', str(self.dir / 'out')], capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('The run has no date and reads each record, also a record with an end date.', out.stderr)
+        self.assertIn('Count of records in dated of result.json: 1.', out.stderr)
+        result = json.loads(next((self.dir / 'out' / 't').glob('*/result.json')).read_text())
+        self.assertEqual((result['as_of'], result['as_of_source'], result['source_revision']['as_of']), (None, benchmark.NO_DATE, None))
+        self.assertEqual(result['dated'], dict(count=1, items=[['kb_entity', 'ex:Ended', None, '2020-01-01', None]]))
+        missing = [run['measures']['M1']['by_list'].get('closure.entity_without_definition', 0) for run in (dated, result)]
+        self.assertEqual(missing[1], missing[0] + 1)
+        self.assertNotIn('closure.dated', result['measures']['M1']['by_list'])
+
     def test_version_file_matches_the_measure_code(self):
         stored = json.loads(benchmark.VERSION_FILE.read_text())
         self.assertEqual(stored['measures'], benchmark.measure_digests())
@@ -393,8 +412,7 @@ class MeasureValueTests(unittest.TestCase):
     def test_result_names_the_source_of_the_as_of_date(self):
         with mock.patch.object(benchmark, '_as_of_of', return_value=None):
             self.assertEqual(benchmark.run_as_of(dict(as_of=AS_OF), 'x'), (AS_OF, 'profile'))
-            value, source = benchmark.run_as_of({}, 'x')
-            self.assertIn('hold no key as_of', source)
+            self.assertEqual(benchmark.run_as_of({}, 'x'), (None, benchmark.NO_DATE))
         with mock.patch.object(benchmark, '_as_of_of', return_value=AS_OF):
             self.assertEqual(benchmark.run_as_of({}, 'x'), (AS_OF, 'checks of the knowledge base'))
 

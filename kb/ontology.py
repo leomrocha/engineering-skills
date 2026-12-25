@@ -98,9 +98,8 @@ As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of 
 The KB folder is the folder of --db. --checks FILE gives another file of the KB folder. The code reads the generic
 file kb/checks.json first; a key of the KB file replaces the same key of the generic file.
 The current views (current_entity, current_fact, current_meaning) and the views that read them select the records
-whose validity dates hold the as-of date. reason, closure, structure, sql-checks, cq, definition-coverage and
-export-owl stop without an as-of date.
-Another command reads a current view only with an as-of date.
+whose validity dates hold the as-of date. Without an as-of date each record counts, also a record with an end date, and the
+output of reason, closure, structure, sql-checks, cq, definition-coverage, export-owl and gate names the records with dates.
 A database that stores views other than ontology.sql (a layer before the last init): a command that reads the
 database with an as-of date reads the views of ontology.sql as temporary views and reports them under the key
 schema_views (closure and structure: in the output; other commands: on stderr). The database file stays unchanged.
@@ -130,7 +129,7 @@ import sys
 
 import passages
 import paths
-from passages import check_options, spans as cut_spans, valid_as_of
+from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import identity, insert as insert_legacy
 import shutil
 import reasoning
@@ -291,9 +290,6 @@ def decision_key(record):
     return (record.get('document_id') or '', normalize(record['written_form']), record['language'], record['written_form'])
 
 
-NO_AS_OF = ('no as-of date: give --as-of DATE or the key as_of of the checks.json of the KB folder (the folder of --db; option --checks gives another file)')
-
-
 def use_as_of(db, as_of):
     """Register the SQL function as_of_date() of the connection: it returns as_of (YYYY-MM-DD). The current views
     of ontology.sql (current_entity, current_fact, current_meaning) and every view that reads them call it.
@@ -302,14 +298,6 @@ def use_as_of(db, as_of):
         valid_as_of(as_of)
     db.create_function('as_of_date', 0, lambda: as_of, deterministic=True)
     return as_of
-
-
-def as_of_of(db):
-    """The as-of date of the connection (use_as_of). ValueError when the connection has none."""
-    value = question_date(db)
-    if value is None:
-        raise ValueError(NO_AS_OF)
-    return value
 
 
 def question_date(db):
@@ -326,10 +314,6 @@ def stated_as_of():
     """The key as_of of the checks of this process (passages.read_checks), or None without this key."""
     path, checks = passages.read_checks()
     return passages.checks_option(path, checks, 'as_of') if checks and 'as_of' in checks else None
-
-
-NO_DATE = ('No date was given. Each record counts, also a record with an end date, so the validity of the records in dated is '
-           'unknown for this question.')
 
 
 def dated_records(db):

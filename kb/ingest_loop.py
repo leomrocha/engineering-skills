@@ -244,7 +244,7 @@ class Loop:
         self.db.execute('PRAGMA cache_size=-65536')
         try:
             as_of = passages.checks_as_of(passages.kb_checks(self.db_path))
-        except ValueError:
+        except ValueError:  # the file holds a value that is no date
             as_of = None
         if as_of:
             ontology.use_as_of(self.db, as_of)
@@ -1032,12 +1032,10 @@ class Loop:
         return len({line[:2] for line in lines if line[2] == 'replaced'})
 
     def last_day(self):
-        """The date for valid_until: a record that ends on this date is not current at the as-of date of the database."""
-        today = datetime.now(timezone.utc).date().isoformat()
-        try:
-            return min(today, ontology.as_of_of(self.db))
-        except ValueError:
-            return today
+        """The day of the correction for valid_until: today, or the as-of date of the database when it is earlier, so that
+        the record is not current at that date."""
+        today = ontology.present_day()
+        return min(today, ontology.question_date(self.db) or today)
 
     def keep_history(self, table, row, day):
         text = json.dumps(row, sort_keys=True, ensure_ascii=False)

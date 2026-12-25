@@ -15,7 +15,8 @@ The conditions of a test:
   noise, method, language, document_id: list of texts; the column value of the candidate is one of them
   prefix: list of texts; the normalized string starts with one of them
   passage_prefix: list of texts; the passage_id of the candidate starts with one of them
-  max_occurrences: integer 1 or more; the occurrences of the candidate are at most this value
+  max_occurrences: integer 1 or more; the occurrences of the candidate are at most this value. A candidate without a
+    stored count does not meet the condition
 The candidates of a rule: the candidates (tmp_build_term_candidate) whose normalized string has no meaning, that match
 the test of the rule and that match the test of no earlier rule of the rule list. The first rule of the rule list that
 matches a candidate decides the candidate, and a rule acts only on its candidates. The strings of a rule: the distinct
@@ -220,7 +221,7 @@ def matches(test, candidate):
     """True when the candidate (a dict of CANDIDATE_COLUMNS) meets each condition of the test."""
     for key, value in test.items():
         if key == 'max_occurrences':
-            if candidate['occurrences'] > value:
+            if candidate['occurrences'] is None or candidate['occurrences'] > value:
                 return False
         elif key == 'prefix':
             if not candidate['normalized'].startswith(tuple(value)):

@@ -40,6 +40,10 @@ class TriageRulesTest(unittest.TestCase):
         self.assertEqual(self.decide(candidate("rdf", noise="identifier_part")), "ident")
         self.assertIsNone(self.decide(candidate("ontology")))
 
+    def test_a_candidate_without_a_count_meets_no_count_condition(self):
+        for count, met in ((3, True), (4, False), (None, False)):
+            self.assertIs(triage.matches(dict(max_occurrences=3), dict(candidate("ontology"), occurrences=count)), met)
+
     def test_word_rules(self):
         self.assertEqual(self.decide(candidate("prefix declaration")), "prefix")
         self.assertEqual(self.decide(candidate("creator name")), "name")

@@ -92,7 +92,7 @@ Use --no-agents for code-only measurement. Missing token observations remain UNK
 """
 import argparse
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 import glob
 import hashlib
 import inspect
@@ -224,7 +224,7 @@ class Subject:
                 db = ontology.open_db(path, 'read')
                 self.dbs.append(db)
                 db.execute('BEGIN')
-                day = as_of or _as_of_of(path) or date.today().isoformat()
+                day = expected['as_of'] if expected else as_of or _as_of_of(path)
                 ontology.use_as_of(db, day)
                 if pin or expected:
                     record = source_pin(db, day)
@@ -265,17 +265,16 @@ def _as_of_of(db):
     return value
 
 
-RUN_DAY = ('the day of the run: the profile and the checks of the knowledge base hold no key as_of. The current views '
-           'leave out each record whose end lies before this day')
+NO_DATE = ('The profile and the checks of the knowledge base hold no key as_of. The run has no date and reads each record, also '
+           'a record with an end date. The validity of the records in dated is unknown for this run.')
 
 
 def run_as_of(profile, db):
-    """The as-of date of a run and its source: the profile, the checks of the KB folder, else the day of the run
-    (RUN_DAY), because the current views of ontology.sql need a date."""
+    """The as-of date of a run and its source: the profile, the checks of the KB folder, else no date (None, NO_DATE)."""
     if profile.get('as_of'):
         return profile['as_of'], 'profile'
     value = _as_of_of(ROOT / db) if db else None
-    return (value, 'checks of the knowledge base') if value else (date.today().isoformat(), RUN_DAY)
+    return (value, 'checks of the knowledge base') if value else (None, NO_DATE)
 
 
 def _digest_of(*functions):
@@ -319,7 +318,7 @@ def _f1(recall, precision):
 def _defect_counts(result):
     counts = {}
     for key, value in result.items():
-        if key in ('review', 'schema_views', 'options', 'document_shares'):
+        if key in ('review', 'schema_views', 'options', 'document_shares', 'dated'):
             continue
         if isinstance(value, dict) and 'count' in value and 'items' in value:
             counts[key] = value['count']
@@ -363,7 +362,7 @@ def m2_grounding(subject, ctx):
         return None
     checked, failed = 0, set()
     for db in subject.dbs:
-        as_of = ontology.as_of_of(db)
+        as_of = ontology.question_date(db)
         for entry in entries:
             document = ontology.index_document(db, entry['document'])
             quote = passages.quote_check(entry['path'], db, entry['mapping'], entry['format'], entry['heading'], as_of,
@@ -1205,6 +1204,7 @@ def run(profile, out_root=None, run_id=None, *, adapter=None):
     with closing(Subject('main', [ROOT / db] if db else (), as_of=as_of, pin=True)) as subject:
         measures.update(score_subject(subject, ctx))
         source_revision = subject.pins[0] if db else None
+        dated = ontology.dated_records(subject.dbs[0]) if db and as_of is None else None
     for key, entry in (('M8', m8_repeat(ctx)), ('M9', m9_variants(ctx)), ('M10', m10_seeded(ctx)), ('M11', m11_cost(ctx))):
         if entry is not None:
             measures[key] = entry
@@ -1213,6 +1213,8 @@ def run(profile, out_root=None, run_id=None, *, adapter=None):
                   as_of=as_of, as_of_source=as_of_source,
                   targets=[dict(path=str(path), sha256=hashlib.sha256(Path(path).read_bytes()).hexdigest())
                            for path in targets if Path(path).is_file()], measures=measures)
+    if dated is not None:
+        result['dated'] = dict(count=len(dated), items=[list(row) for row in dated])
     if source_revision:
         result['source_revision'] = source_revision
     if built:
@@ -1609,8 +1611,8 @@ def main(argv=None):
         result = run(load_profile(a.profile, params, **options), a.out)
         print(json.dumps(dict(run=result['run'], measures={k: v['value'] for k, v in result['measures'].items()}),
                          indent=1, sort_keys=True))
-        if result['as_of_source'] == RUN_DAY:
-            print(f'as_of {result["as_of"]}: {RUN_DAY}', file=sys.stderr)
+        if result['as_of_source'] == NO_DATE:
+            print(f"{NO_DATE} Count of records in dated of result.json: {result.get('dated', {}).get('count', 0)}.", file=sys.stderr)
         for key, entry in result['measures'].items():
             for note in measure_notes(key, entry):
                 print(note, file=sys.stderr)
