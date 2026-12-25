@@ -5339,7 +5339,7 @@ def stage_result(store, request):
             complete = all(related.get(item["effect_id"], {}).get("status") == "RECORDED"
                            for item in authority["effects"])
             verdict = stage_verdict(list(verdicts.values()))
-            unstated = [name for name, value in verdicts.items() if value is None] if verdict in ("OPEN", None) else []
+            unstated = sorted(name for name, value in verdicts.items() if value is None) if verdict in ("OPEN", None) else []
             job.pop("verdict_missing", None)
             if unstated:
                 job["verdict_missing"] = unstated
