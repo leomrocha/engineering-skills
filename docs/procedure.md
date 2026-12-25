@@ -45,6 +45,8 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
 4. **Define a procedure**
 
+   A [subject library](libraries.md) can name the contract file as a member of kind `procedure`. Its manifest repeats no field of the contract.
+
    Add the optional object `definition` to a contract of `eng_sk stage` or to the specification of `eng_sk_procedure stage`. Every field of it is optional. A list `[]` is a statement: `"effects": []` says that the procedure has no effect. The code never fills an absent field. For a compiled resource, the record states `goal`, `inputs`, `outputs`, `steps` and `references`, so the definition cannot state them.
    ```json
    {"operation":"shim-thickness","role":"mechanical-engineer","entry":"half.py","dependencies":[],"term":"shim",

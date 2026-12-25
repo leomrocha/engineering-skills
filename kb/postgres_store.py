@@ -345,6 +345,8 @@ class Collection:
             if absent:
                 raise StoreFault('schema', f'the collection on the server of profile {self.profile} has no table ' + ', '.join(absent))
             self.ontology = ONTOLOGY_TABLES[0] in needed
+            # The exact tools work without the search table. The offline copy holds its text, so the denial counts for the copy.
+            self.denied = 'permission' if SEARCH_TABLE in hidden else None
             from psycopg import sql
             session.run(sql.SQL('SET LOCAL search_path TO {}, pg_temp').format(sql.Identifier(schema)))
         except BaseException:
@@ -413,6 +415,9 @@ class Collection:
         return rows[0] if len(rows) == 1 else None
 
     def searchable(self):
+        if self.denied:
+            raise StoreFault('permission', f'the identity of profile {self.profile} has no right to read the table {SEARCH_TABLE}, so a search text '
+                                           'finds no record; the exact tools and the lists without a term work')
         if not {'kind', 'id', 'field', 'text'} <= self.fields.get(SEARCH_TABLE, set()):
             raise StoreFault('schema', f'the collection on the server of profile {self.profile} has no readable table {SEARCH_TABLE}, so '
                                        'a search text finds no record; the exact tools and the lists without a term work')

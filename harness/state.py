@@ -777,8 +777,26 @@ class RelatedObjects(dict):
             self.agreement[key] = found, close
         return self.agreement[key]
 
+    def incomplete_name(self, recorded):
+        """Return the reason that one common word gives no complete name, or None.
+
+        The record "task recall" gives a request on the part "su-02-recall-replies" the word "recall" alone. The word "task" is
+        general, and the request names another object with a number.
+        """
+        terms = [term for term in object_terms(recorded) if term.number or term.text not in FUNCTION_WORDS]
+        kept = [term.text for term in terms if term.text not in GENERIC_WORDS]
+        absent = [term.text for term in terms if term.text in GENERIC_WORDS and not self.agree(term)[0]]
+        if len(kept) != 1 or not absent or _identifiers(terms):
+            return None
+        words = set().union(*(self.agree(term)[0] | {term.text} for term in terms))
+        others = [f"{row.word} {row.number}{row.suffix}" for row in self.identifiers if row.word not in words and row.basis != "range"]
+        return f"the request names {kept[0]} and does not give {', '.join(absent)}; the request names " + ", ".join(
+            dict.fromkeys(others)) + ", and the record does not" if others else None
+
     def __missing__(self, recorded):
         result = self.match(recorded) if type(recorded) is str else None
+        if result and result["rank"] == 1 and (reason := self.incomplete_name(recorded)):
+            result = dict(result, rank=3, reason=reason)
         if result and result["rank"] and self.subject is not None:
             detail = result["reason"].removeprefix(NAMED)
             result = self.subject[recorded] or dict(result, rank=RESTRICTED, reason=f"{NAMED} only in a restriction" + (

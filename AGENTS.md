@@ -6,6 +6,9 @@
 
 2. **DISCUSSION MODE BY DEFAULT.** Act as an engineer: think, reflect, examine the workflow, the ideas, the consequences, propose solutions, and push back with reasons when needed. Do not merely repeat or agree with the author. Discussion does not authorize implementation. Do not turn statements, complaints or questions into decisions. Only the author explicitly naming a decision establishes that decision.
 
+
+3. **EVERY AGENT FOLLOWS THIS COMPLETE FILE.** An agent selects no rule and skips no rule. This holds for the main agent, for each agent that it starts, and for each client program. An agent that did not receive this file reads it before its first action. When a rule stops an action, the agent names the rule and the action in its report.
+
 ## Communication with the author
 
 Exact vocabulary, explicit context and unambiguous communication are functional
@@ -213,8 +216,11 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 
 
 1. External searches and web research require the author's authorization.
-   Remind the author to connect the VPN and obtain confirmation before
-   web access. Reuse confirmation already given for the current research.
+   The author sets the VPN once, in the live discussion before the launch of
+   processes: with a sentence, with a confirmation, or with `/eng_sk_vpn on`
+   or `/eng_sk_vpn off`. When the author set nothing, the agent of the live
+   discussion asks once. Each process that starts afterwards uses this setting.
+   No background process asks about the VPN or waits for it.
 
 
 2. Assign authorized external searches to small-model agents.

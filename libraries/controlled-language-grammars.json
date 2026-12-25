@@ -1,0 +1,164 @@
+{
+  "format_version": 1,
+  "id": "controlled-language-grammars",
+  "version": "1",
+  "title": "Grammars of controlled sentences",
+  "subjects": [
+    "technical writing"
+  ],
+  "members": [
+    {
+      "id": "de-infinitive-keypress",
+      "kind": "grammar",
+      "path": "kb/controlled-language/de-infinitive-keypress.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "de-sie-input",
+      "kind": "grammar",
+      "path": "kb/controlled-language/de-sie-input.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "de-sie-keypress",
+      "kind": "grammar",
+      "path": "kb/controlled-language/de-sie-keypress.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-before-instruction",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-before-instruction.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-conditional-evidence",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-conditional-evidence.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-dimension-check-passage",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-dimension-check-passage.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-evidence-review-procedure",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-evidence-review-procedure.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-footing-check-requirement",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-footing-check-requirement.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-imperative",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-imperative.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-minimum-dimension",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-minimum-dimension.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-prohibition",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-prohibition.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-shall-minimum-footing",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-shall-minimum-footing.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-shall-record",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-shall-record.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-should-minimum-footing",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-should-minimum-footing.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "en-should-record",
+      "kind": "grammar",
+      "path": "kb/controlled-language/en-should-record.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "fr-avant-de-instruction",
+      "kind": "grammar",
+      "path": "kb/controlled-language/fr-avant-de-instruction.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "fr-coordinated-objects",
+      "kind": "grammar",
+      "path": "kb/controlled-language/fr-coordinated-objects.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "fr-future-statement",
+      "kind": "grammar",
+      "path": "kb/controlled-language/fr-future-statement.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "fr-infinitive-instruction",
+      "kind": "grammar",
+      "path": "kb/controlled-language/fr-infinitive-instruction.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "fr-present-statement",
+      "kind": "grammar",
+      "path": "kb/controlled-language/fr-present-statement.gbnf",
+      "phase": "use"
+    }
+  ],
+  "files": {
+    "LICENSE": "0fdb775e00e6fdde23984b4f1184cd13c34135caac1e714ad489141c239704bc",
+    "kb/controlled-language/de-infinitive-keypress.gbnf": "539450be1a525db5b01cbfe3e9e3e910dc4e2d607afaaab30802a9c2bf7c4b76",
+    "kb/controlled-language/de-sie-input.gbnf": "f2e63f9aca54a78838b283ef4ae02bae5f2cfa7f1cd022d86ddfb23955439682",
+    "kb/controlled-language/de-sie-keypress.gbnf": "b0b9199693ed8bf72a24569df67cc7d1121682d353d2dd78fd1d3eadc56757f4",
+    "kb/controlled-language/en-before-instruction.gbnf": "c485f8908bdca7dee9324f54de9bc3362113e474ed9b0c197e2bc40559b88021",
+    "kb/controlled-language/en-conditional-evidence.gbnf": "3ca2527c9a40edb3724f91819722e66ce55fa816042eeed7e2676fa78def69dc",
+    "kb/controlled-language/en-dimension-check-passage.gbnf": "7b70319da7ba19134f7b5894f31772133ea237e567867706bdfaf36eb0b14c0c",
+    "kb/controlled-language/en-evidence-review-procedure.gbnf": "77a354c356590309c887316db1073f9df820c410e9323c3b0b32c53e2cd61a12",
+    "kb/controlled-language/en-footing-check-requirement.gbnf": "56315ad5603e9cf6d0cf60f9bca09d090085455826f75ac905fc1426c26ece8e",
+    "kb/controlled-language/en-imperative.gbnf": "6d8c33332450e97c8c30e898b57d165c455a486352041d454eeb1b1bc23f60d2",
+    "kb/controlled-language/en-minimum-dimension.gbnf": "7f7dae7108e1ec6f3f46842709f1b6b2077af56598118b6430c8866220d934ae",
+    "kb/controlled-language/en-prohibition.gbnf": "f8f68ff88ce281843fdf81d2d2d2a1b703b401e554b8a7c99c5e9ff808fb7827",
+    "kb/controlled-language/en-shall-minimum-footing.gbnf": "b76bebe60e414aa44a99a74b8642db9799792b556b66f68dd3bb4957e0c8fb7f",
+    "kb/controlled-language/en-shall-record.gbnf": "5d3e54e9dac79b9433c487ef6ad23c192f29e9add577a33bbc27b44bf8fb3a3d",
+    "kb/controlled-language/en-should-minimum-footing.gbnf": "3590377423fd1597a45ab9816f5f13656068ad3e8199ae6f0ef29fa5ceb0b6a3",
+    "kb/controlled-language/en-should-record.gbnf": "74c320e104eb35b567929a5ab6b8e6aaaf3d86916335d7c5134bb1bc52f180fc",
+    "kb/controlled-language/fr-avant-de-instruction.gbnf": "9d1522efe0fe95eaece05ddeb57bbff5258ac6808fc9aca7cbf8296df77748ad",
+    "kb/controlled-language/fr-coordinated-objects.gbnf": "2beb07e03880ad3ecbefed57052e4dab0f19d9aac505a8cb20a5dfacbb97e316",
+    "kb/controlled-language/fr-future-statement.gbnf": "7b851d104aa4872d78780f0dc1c074e1782d8875726f177e4782cd4f9c7548fd",
+    "kb/controlled-language/fr-infinitive-instruction.gbnf": "2d317817e3faa3475e80cc31e0a758455ed5cb04a2c9c5e10821ab1958f03d00",
+    "kb/controlled-language/fr-present-statement.gbnf": "aeaf90d2c0909f311642ca4bcdbe8e2b782656ca3f5022ce2541263251f5b146"
+  },
+  "requires": [],
+  "rights": {
+    "license": "MIT",
+    "path": "LICENSE"
+  },
+  "sources": [
+    {
+      "id": "docs/controlled-language.md"
+    }
+  ]
+}

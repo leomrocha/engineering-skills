@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import unquote
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CONFIG = ROOT / 'contracts/config.json'
@@ -605,40 +605,32 @@ def broken_links(names, read_text):
     return {'count': len(rows), 'items': rows}
 
 
-def build(m, destination):
-    generated_index = verify_route_sections(m)
-    check_drafting_fallback(m)
-    if 'command_skills' in m:
-        sys.path.insert(0, str(ROOT))
-        from installers.native.command_skills import verify
+FIXED_DATE = (1980, 1, 1, 0, 0, 0)
 
-        verify(ROOT, m)
+
+def free_places(destination):
+    """Return the path of the digest receipt. An existing archive or receipt stays, and the build stops."""
+    receipt = destination.with_name(destination.name + '.sha256')
     if destination.exists():
         raise ValueError(f"archive already exists: {destination}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    candidates=[read(ROOT/'installers'/client/'CANDIDATE.json') for client in ('codex-cli','multiclient')]
-    receipt = destination.with_name(destination.name + '.sha256')
-    if destination.name == candidates[0]['candidate_archive'] and any(
-            c['candidate_archive'] != destination.name or c['candidate_archive_receipt'] != receipt.name
-            for c in candidates):
-        raise ValueError('candidate digest receipt mismatch')
     if receipt.exists():
         raise ValueError(f'digest receipt already exists: {receipt}')
-    reserved = {'.engineering-skills', '.git', '__pycache__', 'node_modules'}
-    local = [name for name in m['files'] if Path(name).name in ('.env', '.env.local')]
-    if local:
-        raise ValueError(f"the package holds no local settings file: {', '.join(local)}. It holds .env.example")
+    return receipt
+
+
+def write_archive(destination, entries):
+    """Write (name, file or bytes) entries and a digest receipt, without overwriting. Bytes get a fixed date and mode."""
+    receipt = free_places(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=destination.parent) as tmp:
         with ZipFile(tmp, 'w', ZIP_DEFLATED) as archive:
-            for name in m['files']:
-                source = inside(ROOT, name)
-                if (Path(name).as_posix() != name or reserved.intersection(Path(name).parts)
-                        or source.is_symlink() or not source.is_file()):
-                    raise ValueError(f"expected a distributable source file: {name}")
-                if name == ROUTE_SECTIONS and generated_index is not None:
-                    archive.writestr(name, generated_index)
+            for name, content in entries:
+                if isinstance(content, Path):
+                    archive.write(content, name)
                 else:
-                    archive.write(source, name)
+                    entry = ZipInfo(name, FIXED_DATE)
+                    entry.create_system, entry.external_attr = 3, 0o100644 << 16
+                    archive.writestr(entry, content, ZIP_DEFLATED)
         tmp.flush()
         # Publish only the completed archive, without overwriting an existing release.
         os.link(tmp.name, destination)
@@ -652,9 +644,87 @@ def build(m, destination):
         except BaseException:
             destination.unlink()
             raise
+    return {'receipt': str(receipt), 'sha256': checksum}
+
+
+def build(m, destination):
+    generated_index = verify_route_sections(m)
+    check_drafting_fallback(m)
+    if 'command_skills' in m:
+        sys.path.insert(0, str(ROOT))
+        from installers.native.command_skills import verify
+
+        verify(ROOT, m)
+    if m.get('libraries'):
+        sys.path.insert(0, str(ROOT))
+        from harness.library import verify_package
+
+        verify_package(ROOT, set(m['files']))
+    receipt = free_places(destination)
+    candidates=[read(ROOT/'installers'/client/'CANDIDATE.json') for client in ('codex-cli','multiclient')]
+    if destination.name == candidates[0]['candidate_archive'] and any(
+            c['candidate_archive'] != destination.name or c['candidate_archive_receipt'] != receipt.name
+            for c in candidates):
+        raise ValueError('candidate digest receipt mismatch')
+    reserved = {'.engineering-skills', '.git', '__pycache__', 'node_modules'}
+    local = [name for name in m['files'] if Path(name).name in ('.env', '.env.local')]
+    if local:
+        raise ValueError(f"the package holds no local settings file: {', '.join(local)}. It holds .env.example")
+    entries = []
+    for name in m['files']:
+        source = inside(ROOT, name)
+        if (Path(name).as_posix() != name or reserved.intersection(Path(name).parts)
+                or source.is_symlink() or not source.is_file()):
+            raise ValueError(f"expected a distributable source file: {name}")
+        entries.append((name, generated_index if name == ROUTE_SECTIONS and generated_index is not None else source))
+    written = write_archive(destination, entries)
     links = broken_links(m['files'], lambda name: inside(ROOT, name).read_text(encoding='utf-8'))
-    return {'archive': str(destination), 'receipt': str(receipt), 'sha256': checksum, 'version': m['version'],
+    return {'archive': str(destination), **written, 'version': m['version'],
             'files': len(m['files']), 'broken_links': links}
+
+
+def row_limit(value):
+    """Read a number of rows, or None for the word all."""
+    if value == 'all':
+        return None
+    if not value.isdecimal() or int(value) < 1:
+        raise argparse.ArgumentTypeError('expected a positive integer or all')
+    return int(value)
+
+
+def add_library_commands(commands):
+    parser = commands.add_parser('library', help='List, read, check, complete or pack one subject library')
+    actions = parser.add_subparsers(dest='library_action', required=True)
+    listing = actions.add_parser('catalogue', help='List the libraries of the package and of the project')
+    listing.add_argument('--subject', help='Select the libraries with these words in one subject')
+    listing.add_argument('--limit', type=row_limit, help='Number of rows, or all. The default is all')
+    listing.add_argument('--after', help='Cursor of an earlier reply')
+    for name, text in (('show', 'Read the statements of a library'), ('check', 'Compare the files with their digests')):
+        actions.add_parser(name, help=text).add_argument('id', metavar='LIBRARY', help='ID, manifest path or archive path')
+    filling = actions.add_parser('complete', help='Compute the digests of a manifest from its members')
+    filling.add_argument('id', metavar='MANIFEST')
+    filling.add_argument('--write', action='store_true', help='Replace the manifest file')
+    packing = actions.add_parser('build', help='Pack one library in an archive')
+    packing.add_argument('id', metavar='LIBRARY', help='ID, manifest path or archive path')
+    packing.add_argument('archive', type=Path)
+    packing.add_argument('--accept', action='append', default=[], metavar='CODE',
+                         help='Accept one finding of private text by its code in the message. Repeat it for each finding')
+
+
+def library_command(args):
+    sys.path.insert(0, str(ROOT))
+    from harness import library
+    from harness.state import Store
+
+    if args.library_action == 'complete':
+        return library.complete(args.id, write=args.write)
+    if args.library_action == 'catalogue':
+        return library.catalogue(Store(), ROOT, args.subject, limit=args.limit, after=args.after)
+    if args.library_action == 'show':
+        return library.show(Store(), args.id, ROOT)
+    if args.library_action == 'check':
+        return library.show_check(Store(), args.id, ROOT)
+    return library.build(Store(), args.id, args.archive, ROOT, write_archive, args.accept)
 
 
 def main():
@@ -676,11 +746,14 @@ def main():
     loc.add_argument('group', choices=['projects','collections'])
     loc.add_argument('id')
     commands.add_parser('build').add_argument('archive', type=Path)
+    add_library_commands(commands)
     args = parser.parse_args()
     try:
         m = manifest()
         if args.action == 'build':
             result = build(m, args.archive)
+        elif args.action == 'library':
+            result = library_command(args)
         elif args.action == 'review-case':
             result = review_case(read(args.record))
         elif args.action == 'intake':

@@ -6,6 +6,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -39,6 +40,12 @@ class PassageProject(RecallProject):
 
     def state(self, page, name):
         return next(row for row in page["sources"] if row["source"] == name)
+
+    def words(self, text):
+        """Return the reply without the count and the time of the files, which change with the stored words."""
+        page = self.ask(text)
+        self.state(page, "documents").pop("reading")
+        return page
 
     def pages(self, command):
         rows = []
@@ -348,14 +355,14 @@ class AddressTests(PassageProject):
 
     def test_a_cache_of_an_earlier_version_is_read_again(self):
         self.put("docs/net.md", "The relay answers at 192.168.4.20.\n")
-        first = self.ask("192.168.4.20")
+        first = self.words("192.168.4.20")
         self.assertEqual(first["total"], 1)
         [stored] = (self.cache / "engineering-skills/recall").glob("*-documents.json")
         body = json.dumps(json.loads(stored.read_bytes())["files"], separators=(",", ":")).replace(
             '"192.168.4.20":1', '"192":1,"168":1,"4":1,"20":1').encode()
         head = f'{{"version":2,"project":"{self.store.key}","sha256":"{passages.digest(body)}","files":'
         stored.write_bytes(head.encode() + body + b"}")
-        self.assertEqual(self.ask("192.168.4.20"), first)
+        self.assertEqual(self.words("192.168.4.20"), first)
 
 
 class FunctionTests(PassageProject):
@@ -403,6 +410,141 @@ class FunctionTests(PassageProject):
         self.git("init", "-q")
         self.put(".gitignore", "env/\nlib/\n")
         self.assertEqual(sorted(self.ids("weld the seam", source="helpers")), [".hidden/z.py#L1", "own/w.py#L1"])
+
+
+class LanguageTests(PassageProject):
+    TYPED = """import { readFileSync } from "node:fs"; // The reader of the kiln file.
+
+/** Return the binding file of a kiln. A kiln without one gives null. */
+export function findBinding(folder: string): string | null {
+  return folder;
+}
+
+// Weigh the parcels of a depot.
+export const weighParcels = async (rows: number[]) => rows.length;
+
+/**
+ * Order the tariffs of a harbour.
+ * @param rows each tariff
+ */
+export abstract class TariffTable<T> {
+  /* Give the greatest tariff. */
+  @cached
+  greatest(): T | null { return null; }
+  /** Paint the quay. */
+  paint = () => { return 1; };
+}
+
+export default function () { return 2; }
+"""
+
+    def test_a_description_finds_a_typescript_function(self):
+        self.put("src/kiln.ts", self.TYPED)
+        for question, first, lines, label, finding in (
+                ("find the binding file of a kiln", 4, "L4-L6", "findBinding",
+                 "export function findBinding(folder: string): string | null Return the binding file of a kiln."),
+                ("weigh the parcels of a depot", 9, "L9", "weighParcels",
+                 "export const weighParcels = async (rows: number[]) => Weigh the parcels of a depot."),
+                ("order the tariffs of a harbour", 15, "L15-L21", "TariffTable",
+                 "export abstract class TariffTable<T> Order the tariffs of a harbour."),
+                ("give the greatest tariff", 18, "L18", "greatest", "greatest(): T | null Give the greatest tariff."),
+                ("paint the quay", 20, "L20", "paint", "paint = () => Paint the quay.")):
+            with self.subTest(question=question):
+                page = self.ask(question, source="helpers")
+                row = page["references"][0]
+                self.assertEqual((row["reference"]["id"], row["locator"], row["labels"], row["finding"]),
+                                 (f"src/kiln.ts#L{first}", lines, [label], finding))
+                self.assertEqual((self.state(page, "helpers")["outcome"], self.state(page, "helpers")["languages"]),
+                                 ("complete_with_results", ["TypeScript"]))
+
+    def test_each_form_of_a_javascript_function(self):
+        self.put("web/view.jsx", "const Lamp = function () { return <b>x</b>; };\nmodule.exports.dimLamp = () => 1;\n"
+                 "const table = { cleanLens() { return 1; }, 'polish-lens': () => 2 };\nclass Mast { #hoistFlag() {} }\n"
+                 "function* countSails() {}\nlist.map(() => 3);\nexport default () => 4;\n")
+        self.put("web/old.cjs", "\ufeffvar trimSail = function () {};\r\nlet plain = 4;\r\n")
+        index = passages.Passages(self.store, "helpers")
+        self.assertEqual({name: [(row[0], row[4]) for row in entry["passages"]] for name, entry in index.files.items()}, {
+            "web/view.jsx": [(1, "Lamp"), (2, "dimLamp"), (3, "cleanLens"), (3, "polish-lens"), (4, "Mast"), (4, "hoistFlag"),
+                             (5, "countSails"), (7, "default")],
+            "web/old.cjs": [(1, "trimSail")]})
+        self.assertEqual((index.unread, index.languages), ([], ["JavaScript"]))
+
+    def test_the_reply_names_each_program_without_a_reader(self):
+        self.put("own/w.py", "def weld_seam():\n    '''Weld the seam.'''\n")
+        self.put("cmd/main.go", "func weldSeam() {}\n")
+        for number in range(101):
+            self.put(f"lib/f{number:03}.sh", "weld_seam() { :; }\n")
+        page = self.ask("weld the seam", source="helpers")
+        row = self.state(page, "helpers")
+        self.assertEqual((page["total"], row["outcome"], row["languages"]), (1, "incomplete", ["Python"]))
+        self.assertIn("1 .go file (no reader for this language is installed): cmd/main.go; 101 .sh files", row["reason"])
+        self.assertIn("lib/f099.sh and 1 more; find . -iname '*.sh' names each one", row["reason"])
+        self.assertNotIn("lib/f100.sh", row["reason"])
+        self.assertNotIn("reason", self.state(self.ask("weld the seam"), "documents"))
+
+    def test_an_absent_reader_leaves_the_python_functions(self):
+        self.put("own/w.py", "def weld_seam():\n    '''Weld the seam.'''\n")
+        self.put("own/w.ts", "export function weldSeam() {}\n")
+        with patch.dict(sys.modules, tree_sitter_typescript=None):
+            index = passages.Passages(self.store, "helpers")
+        self.assertEqual((list(index.files), index.unread),
+                         (["own/w.py"], ["1 .ts file (no reader for this language is installed): own/w.ts"]))
+        self.assertEqual(sorted(self.ids("weld the seam", source="helpers")), ["own/w.py#L1", "own/w.ts#L1"])
+
+    def test_a_syntax_error_and_another_encoding(self):
+        self.put("own/half.ts", "export function weldSeam() { return 1; }\nfunction ( {\n")
+        self.put("own/latin.js", b"function weldSeam() { return '\xe9'; }\n")
+        for _ in range(2):
+            page = self.ask("weld seam", source="helpers")
+            self.assertEqual(page["references"][0]["reference"]["id"], "own/half.ts#L1")
+            reason = self.state(page, "helpers")["reason"]
+            self.assertIn("own/half.ts (syntax error; the functions of the damaged part can be absent)", reason)
+            self.assertIn("own/latin.js (not a readable JavaScript file)", reason)
+
+    def test_an_installed_package_is_no_project_file(self):
+        self.put("node_modules/x/a.js", "function weldSeam() {}\n")
+        self.put("own/b.js", "function weldSeam() {}\n")
+        self.assertEqual(self.ids("weld seam", source="helpers"), ["own/b.js#L1"])
+
+
+class SharedNameTests(PassageProject):
+    """An identifier that many functions name does not separate them."""
+
+    def seals(self, count):
+        for number in range(count):
+            self.put(f"a/m{number:02}.py", f"def seal_{number}(data):\n    '''Return the SHA-256 of a row.'''\n")
+
+    def test_a_common_identifier_gives_the_order_to_the_other_words(self):
+        self.put("z/check.py", "def compare_all(path):\n    '''Read a manifest and compare the digest of each listed file.'''\n"
+                 "    return sha(path, 256)\n")
+        for count, first in ((40, "a/m00.py#L1"), (41, "z/check.py#L1")):
+            with self.subTest(count=count):
+                self.seals(count)
+                page = self.ask("read a manifest and verify the SHA-256 of each listed file", "--limit", "all", source="helpers")
+                self.assertEqual((page["total"], page["references"][0]["reference"]["id"]), (count + 1, first))
+        self.assertEqual(page["references"][0]["match"]["reason"], "the passage holds read, manifest, sha, 256, listed, file")
+        self.assertIn("the passage holds sha, 256", page["references"][1]["match"]["reason"])
+
+    def test_an_identifier_alone_and_a_rare_identifier_stay_first(self):
+        self.seals(45)
+        page = self.ask("SHA-256", "--limit", "all", source="helpers")
+        self.assertEqual((page["total"], [row for row in page["references"] if "the passage holds" in row["match"]["reason"]]), (45, []))
+        self.put("z/pump.py", "def set_pump(rate):\n    '''Set the dosing pump DP-3.'''\n")
+        self.assertEqual(self.ids("read the SHA-256 of the pump DP-3", source="helpers")[0], "z/pump.py#L1")
+
+    def test_the_other_words_separate_equal_names(self):
+        self.put("a/one.py", "def start_mixer():\n    '''Start the mixer M-20.'''\n")
+        self.put("b/two.py", "def drain_mixer():\n    '''Drain the tank of the mixer M-20.'''\n")
+        page = self.ask("drain the tank of M-20", source="helpers")
+        self.assertEqual([row["reference"]["id"] for row in page["references"]], ["b/two.py#L1", "a/one.py#L1"])
+        self.assertTrue(page["references"][0]["match"]["reason"].endswith("; the passage also holds drain, tank"))
+
+    def test_a_restriction_on_a_common_name_stays(self):
+        self.put("docs/log.md", "".join(f"- Mixer M-20 ran in shift {number}.\n" for number in range(60))
+                 + "- Do not open the hatch of mixer M-20.\n- The hatch is grey.\n")
+        page = self.ask("paint the hatch of M-20", "--limit", "all")
+        self.assertIn("Do not open the hatch of mixer M-20.", json.dumps(page["context"]["exclusions"]))
+        self.assertEqual((page["references"][0]["reference"]["id"], page["total"]), ("docs/log.md#L61", 62))
 
 
 @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "each folder is open for this user")
@@ -490,11 +632,11 @@ class StoredWordsTests(PassageProject):
         return sorted((self.cache / "engineering-skills/recall").glob("*"))
 
     def test_a_second_call_reads_only_a_changed_file(self):
-        first = self.ask("boiler pressure")
+        first = self.words("boiler pressure")
         with patch.object(passages, "read_file", side_effect=AssertionError("read again")):
             again = passages.Passages(self.store, "documents")
         self.assertEqual(set(again.files), {"docs/a.md", "docs/b.md"})
-        self.assertEqual(self.ask("boiler pressure"), first)
+        self.assertEqual(self.words("boiler pressure"), first)
         [stored] = self.files()
         self.assertEqual((stored.stat().st_mode & 0o777, stored.parent.stat().st_mode & 0o777), (0o600, 0o700))
         before = self.path.stat()
@@ -509,6 +651,34 @@ class StoredWordsTests(PassageProject):
             passages.Passages(self.store, "documents")
         self.assertEqual([call.args[2] for call in reader.call_args_list], ["docs/b.md"])
 
+    def test_the_reply_states_the_files_of_the_call(self):
+        def reading():
+            row = dict(self.state(self.ask("boiler pressure"), "documents")["reading"])
+            self.assertGreaterEqual(row.pop("seconds"), 0)
+            return row
+
+        self.assertEqual([reading(), reading()], [dict(files_read=2, files_stored=0), dict(files_read=0, files_stored=2)])
+        self.put("docs/b.md", "The boiler door is red.\n")
+        self.assertEqual(reading(), dict(files_read=1, files_stored=1))
+        self.path.unlink()
+        self.assertEqual(reading(), dict(files_read=0, files_stored=1))
+
+    def test_a_recorded_name_is_compared_once_for_each_word(self):
+        for number in range(30):
+            self.put(f"docs/n{number}.md", f"The boiler pressure rises in shift {number}.\n")
+        index = passages.Passages(self.store, "documents")
+        with patch.object(index, "compared", side_effect=index.compared) as compared:
+            hits, _ = passages.search(index, PassageMatch(["boiler pressure"]))
+            self.assertEqual(sum(passages.names_in(hit, "boiler pressure") for hit in hits), 31)
+        self.assertEqual(sorted(call.args[0] for call in compared.call_args_list), ["boiler", "pressure"])
+
+    def test_a_new_version_of_one_source_keeps_the_words_of_the_other(self):
+        self.put("a.py", "def boiler(): pass\n")
+        for source in passages.SUFFIXES:
+            passages.Passages(self.store, source)
+        with patch.dict(passages.VERSIONS, helpers=passages.VERSIONS["helpers"] + 1):
+            self.assertEqual([passages.Passages(self.store, source).reading["files_read"] for source in ("documents", "helpers")], [0, 1])
+
     def test_a_removed_and_an_ignored_file_give_no_row(self):
         self.git("init", "-q")
         self.assertEqual(len(self.ids("boiler")), 2)
@@ -518,19 +688,19 @@ class StoredWordsTests(PassageProject):
         self.assertEqual(self.ids("boiler"), [])
 
     def test_a_damaged_or_foreign_cache_changes_no_reply(self):
-        first = self.ask("boiler pressure")
+        first = self.words("boiler pressure")
         [stored] = self.files()
         good = stored.read_bytes()
         for content in (b"", good[:-20], good.replace(b"boiler", b"broken"), b'{"version":1,"files":{"docs/a.md":5}}', b"\xff\xfe"):
             stored.write_bytes(content)
-            self.assertEqual(self.ask("boiler pressure"), first)
+            self.assertEqual(self.words("boiler pressure"), first)
             self.assertEqual(stored.read_bytes(), good)
 
     def test_a_cache_without_write_permission_changes_no_reply(self):
-        first = self.ask("boiler pressure")
+        first = self.words("boiler pressure")
         shutil.rmtree(self.cache)
         self.cache.write_text("a file in the place of the folder")
-        self.assertEqual(self.ask("boiler pressure"), first)
+        self.assertEqual(self.words("boiler pressure"), first)
 
     def test_two_projects_keep_their_own_words(self):
         self.ask("boiler")

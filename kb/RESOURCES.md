@@ -118,7 +118,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    With a storage file, each source row and each reply of a tool with `kb` holds `copy`: `name` (`complete_file`, `sample_file`, `postgresql`, `offline_copy` or null), `collection`, `revision`, `reason` and `cause`. A null `name` means that no copy answered. `list_kbs` and the storage commands add `passed_over`, the copies that did not answer.
 
-   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema`, `server`, `writer`, `identity`, `revision` and `operation`. `outage` permits an offline copy. `identity` (another server or database answers) and `revision` (the server holds an earlier revision than the last known one) permit it too. After a refused login or a denied access, no offline copy answers until the server accepts this identity again. `permission` has one text for an absent collection and for a collection without a right.
+   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema`, `server`, `writer`, `identity`, `revision` and `operation`. `outage` permits an offline copy. `identity` (another server or database answers) and `revision` (the server holds an earlier revision than the last known one or than the offline copy) permit it too. After a refused login or a denied access, no offline copy answers until the server accepts this identity again. The answer to a command of `kb/collection_load.py` counts as the answer to a read. An identity that can read and has no right to write or to keep a copy keeps its offline copy. An identity without the right to read the table `kb_search_text` uses the exact tools of the server, and no offline copy answers it. `permission` has one text for an absent collection and for a collection without a right.
 
    A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. A call that finds no answer tries the profile once, and the other collections of this profile get the same cause. The time to the next test grows from `test_first_seconds` to `test_most_seconds`, with a random part. `storage check` tests at once. After a statement without an answer, the call also tests the address, for `connect_seconds` at most.
 
@@ -208,7 +208,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/collection_load.py settle --kb new-notes
    ```
 
-   Its states are `committed`, `not_committed`, `partial` (some transactions of `sources`; repeat the command) and `open`. The exit code 1 names a remaining open write. A file keeps no receipt of an operation.
+   Its states are `committed`, `not_committed`, `partial` (some transactions of `sources`; repeat the command) and `open`. The exit code 1 names a remaining open write. A write with an unreadable local record needs `--operation-id ID`: a receipt on the server closes it, and without a receipt it stays open until the command runs again with this ID. A file keeps no receipt of an operation.
 
 
 9. **Return to a file.**
@@ -239,7 +239,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    After an outage, the first reply of the server holds `returned` with the start and the end of the outage, `pending_writes` and `settlement` (`complete` or `open`). The return of the service does not end the settlement: run `settle` for that. Before the return, the call compares the server, the database, the rights, the tables and the revision with the known state. `state` of `storage show` holds these values.
 
-   A server with another identity or an earlier revision does not replace the offline copy. Look for the cause first. `storage accept` takes the present server as the known one:
+   A server with another identity, or with an earlier revision than the last known one or than the offline copy, does not replace the offline copy. Look for the cause first. `storage accept` takes the present server as the known one:
 
    ```sh
    uv run --extra postgresql python -B kb/resources.py storage accept --kb software-engineering

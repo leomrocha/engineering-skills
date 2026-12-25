@@ -81,9 +81,41 @@ class Target:
 
 # The state on the server
 
-def session_of(target, schema=None, generation=None):
+@contextmanager
+def session_of(target):
+    """The session of a command. Its end records a denial of the identity, and the end of a denial, as a read of the knowledge server does."""
     from postgres_writer import WriteSession
-    return WriteSession(target.profile(), target.collection, schema, generation)
+    profile, fault = target.profile(), None
+    try:
+        session = WriteSession(profile, target.collection)
+    except StoreFault as refused:
+        storage_state.ProfileState(profile).denied(target.collection, refused.cause)
+        raise
+    try:
+        yield session
+    except StoreFault as error:
+        fault = error
+        raise
+    finally:
+        session.close()
+        if fault is None or fault.cause != 'outage':
+            note_access(target, profile, fault is not None and fault.cause == 'permission')
+
+
+def note_access(target, profile, refused):
+    """Record the present answer to a reader after a refused statement, and after a command of an identity with a recorded denial.
+
+    The opening of a reader decides: an identity without the right to write or to keep a copy can still read."""
+    state = storage_state.ProfileState(profile)
+    if not refused and not state.denial(target.collection):
+        return
+    try:
+        server = store.connect_collection(profile, target.collection)
+    except StoreFault as fault:
+        state.denied(target.collection, 'permission' if refused and fault.cause == 'outage' else fault.cause)
+        return
+    server.close()
+    state.answered(target.collection, server.identity, server.revision, ends=False, denied=server.denied)
 
 
 def qualified(session, name):
@@ -312,7 +344,7 @@ def stage(target, path, *, batch_rows=BATCH_ROWS, error_log=None, media_root=Non
         origin, files = origin_rows(db, path, tables), attachments(db, tables, path, media_root)
         if not save:
             return planned_stage(target, db, tables, left, files)
-        with closing(session_of(target)) as session:
+        with session_of(target) as session:
             if not session.one('SELECT pg_try_advisory_lock(hashtextextended(%s, 0))', [f"stage {session.profile['schema']} {target.collection}"]):
                 raise StoreFault('server', 'another stage of this collection runs now')
             prepare(session)
@@ -656,7 +688,7 @@ def switch_to_server(target, args):
     path = target.file(args.source) if args.source or target.catalogue_file else None
     if args.reader_profile and args.reader_profile not in target.storage.profiles:
         raise StoreFault('profile', f'the user file postgresql.json holds no profile {args.reader_profile}')
-    with closing(session_of(target)) as session:
+    with session_of(target) as session:
         marker = store.read_writer(path) if path else None
         row = active_copy(session)
         if row is not None:
@@ -691,7 +723,7 @@ def switch_to_server(target, args):
         lost = [row['name'] for row in result['not_copied'] if row['kind'] == 'table']
         if lost:
             raise StoreFault('schema', 'the server holds no copy of these tables of the file, so the writer stays the file: ' + ', '.join(lost))
-        with closing(session_of(target)) as session:
+        with session_of(target) as session:
             copy = staged_copy(session)
             found = compare(target, path, session, copy)
             if found['differences']:
@@ -732,7 +764,7 @@ def switch_to_file(target, args):
     entry = dict(route='sqlite', file=str(path), collection=target.collection, **({'profile': target.profile_name} if target.profile_name else {}))
     if receipt is None or receipt.get('collection') != target.collection or marker is not None and 'file_mode' in marker:
         raise StoreFault('receipt', f'{path.name} is no export of this collection: kb/collection_load.py export --to FILE writes one')
-    with closing(session_of(target)) as session:
+    with session_of(target) as session:
         row, generation = active_copy(session), None
         if row is None:
             # The earlier call changed the server and did not write the files.
@@ -776,7 +808,7 @@ def export(target, to, *, offline=False):
     of an earlier export answers until the new one is complete, and its receipt names both files during the replacement."""
     import postgres_writer as writer
     path = Path(to).absolute()
-    with closing(session_of(target)) as session:
+    with session_of(target) as session:
         row = present_copy(session, offline)
         original = session.one("SELECT content FROM kb_origin WHERE kind='file' AND name='original'")
         require_export(target, path, original)
@@ -921,7 +953,7 @@ def refresh(target, to=None, *, save=False):
         raise StoreFault('absent', f'the setting of {target.kb} names no offline copy: give --to FILE')
     path = Path(to or configured).absolute()
     path = path.parent.resolve() / path.name
-    with closing(session_of(target)) as session:
+    with session_of(target) as session:
         row, moment = present_copy(session, True), storage_state.now().isoformat(timespec='seconds')
         original = session.one("SELECT content FROM kb_origin WHERE kind='file' AND name='original'")
         try:
@@ -1321,7 +1353,7 @@ def receipts(target, idents, *, lock_seconds=None):
     The lock of the collection is free when each earlier transaction ended, so an absent receipt then is a final answer."""
     from postgres_writer import form, quoted
     result = {}
-    with closing(session_of(target)) as session:
+    with session_of(target) as session:
         identity = server_identity(session)
         rows = {ident: operation_rows(session, ident) for ident in idents}
         final = all(any(row['ended'] for row in found) for found in rows.values())
@@ -1352,9 +1384,12 @@ def settle(target, ident=None):
     """Read the receipt of each open write of this project and collection, and remove the local record of a known result."""
     records = {row['operation_id']: row for row in storage_state.open_writes(target.project, target.collection)}
     chosen = list(records) if ident is None else [ident]
-    unreadable = [name for name in chosen if records.get(name, {}).get('unreadable')]
+    # An unreadable record has the name of its file. Only the ID of the user names its write.
+    if ident is not None and ident not in records:
+        held = records.get(storage_state.write_file(target.project, ident).stem, {})
+        records = {ident: held} if held.get('unreadable') else {}
     found, cause = {}, None
-    asked = [name for name in chosen if name not in unreadable]
+    asked = [name for name in chosen if ident is not None or not records[name].get('unreadable')]
     if asked:
         try:
             found = receipts(target, asked)
@@ -1366,8 +1401,8 @@ def settle(target, ident=None):
     for name in chosen:
         record, result = records.get(name, {}), found.get(name)
         row = dict(operation_id=name, command=record.get('command'), state='open', revisions=[], changes={}, started_at=record.get('started_at'))
-        if name in unreadable:
-            row['reason'] = 'the local record of this write is unreadable, and it stays: --operation-id reads a receipt by its ID'
+        if name not in asked:
+            row['reason'] = 'the local record of this write is unreadable, and it stays: --operation-id with the ID of the write reads its receipt'
         elif result is None:
             row['reason'] = cause['reason']
         elif record.get('identity') and result['identity'] and record['identity'] != result['identity']:
@@ -1375,6 +1410,9 @@ def settle(target, ident=None):
         else:
             row.update(state=result['state'], revisions=[item['revision'] for item in result['rows']], changes=result['changes'],
                        command=row['command'] or next((item['command'] for item in result['rows']), None), **({'reason': result['reason']} if 'reason' in result else {}))
+            if row['state'] == 'not_committed' and record.get('unreadable'):
+                row.update(state='open', reason=('this server holds no receipt of the write in this collection, and the unreadable local record does not name its '
+                                                 'server and collection: repeat the command with this --operation-id'))
             if row['state'] in ('committed', 'not_committed') and name in records:
                 storage_state.end_write(target.project, name)
         operations.append(row)
@@ -1391,7 +1429,7 @@ def server_writer(target, generation=None, update=False):
         yield None
         return
     from postgres_writer import ServerConnection
-    with closing(session_of(target)) as session:
+    with session_of(target) as session:
         row = active_copy(session)
         if row is None:
             if not target.route.local:
@@ -1537,7 +1575,7 @@ def create(target, args):
     import ontology
     import postgres_writer as writer
     import sqlite_forms
-    with closing(session_of(target)) as session:
+    with session_of(target) as session:
         row = active_copy(session) if present(session, 'kb_collection') else None
         if row is not None:
             raise StoreFault('writer', f"the server holds the collection {target.collection} already (generation {row['generation']})")
@@ -1578,7 +1616,7 @@ def vectors(target, args):
     import vector_index
     if not args.index.is_file():
         raise StoreFault('absent', f'{args.index.name}: no regular file')
-    with closing(sqlite3.connect(args.index.resolve().as_uri() + '?mode=ro', uri=True)) as index, closing(session_of(target)) as session:
+    with closing(sqlite3.connect(args.index.resolve().as_uri() + '?mode=ro', uri=True)) as index, session_of(target) as session:
         copy = active_copy(session) or staged_copy(session)
         if copy is None:
             raise StoreFault('absent', f'the server holds no copy of the collection {target.collection}')
@@ -1640,7 +1678,7 @@ def status(target, args):
         result['changed_file'] = receipt.get('bytes') != path.stat().st_size or 'sha256' in receipt and receipt['sha256'] != file_sha256(path)
     if target.profile_name is None:
         return result
-    with closing(session_of(target)) as session:
+    with session_of(target) as session:
         rows = copies(session)
         result['schemas'] = [{name: row.get(name) for name in ('schema_name', 'state', 'writer', 'generation', 'revision')} for row in rows]
         active, staged = active_copy(session), next((row for row in rows if row['state'] == 'staged'), None)
@@ -1727,7 +1765,7 @@ def run(args):
         return reply, int(bool(reply['refused']))
     if args.action == 'compare':
         path = target.file(args.source)
-        with closing(session_of(target)) as session:
+        with session_of(target) as session:
             copy = active_copy(session) or staged_copy(session)
             if copy is None:
                 raise StoreFault('absent', f'the server holds no copy of the collection {target.collection}')

@@ -5,7 +5,9 @@ command with a server profile use it. A file holds digests, revisions, times and
 or password. A folder that refuses a write stops no call: each call then tests the server.
 kb/RESOURCES.md, section "Choose the storage of a project", describes the keys of a reply.
 """
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import fcntl
 import hashlib
 import json
 import os
@@ -46,12 +48,33 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def make_folder(place):
+    for part in (place.parent, place):
+        part.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+@contextmanager
+def locked(place):
+    """One process at a time reads, changes and replaces a file of the folder. A folder without a lock stops no call."""
+    handle = None
+    try:
+        make_folder(place)
+        handle = os.open(place, os.O_RDONLY)
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        if handle is not None:
+            os.close(handle)
+
+
 def store(path, content):
     """Write one JSON file with the mode 600 in one step, and wait for the disk. Return False when the folder refuses it."""
     part = path.with_name(f'.{path.name}.{os.getpid()}.{secrets.token_hex(4)}.part')
     try:
-        for parent in (path.parent.parent, path.parent):
-            parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        make_folder(path.parent)
         with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='utf-8') as file:
             json.dump(content, file, ensure_ascii=False, indent=1, sort_keys=True)
             file.flush()
@@ -86,8 +109,8 @@ def earlier(revision, other):
 class ProfileState:
     """The outage of one profile, and the last known identity, revision and denial of its collections.
 
-    The object reads the file once, before the call opens a connection. Each change reads the file again, so that a call
-    keeps the values of another process."""
+    The object reads the file once, before the call opens a connection. Each change reads the file again under a
+    lock, so that a call keeps the values of another process."""
 
     def __init__(self, profile):
         self.profile = profile
@@ -105,11 +128,12 @@ class ProfileState:
 
     def change(self, function):
         """Apply function(row) to the present file, and write the file when a value changed."""
-        self.row = self.read() if self.stored else self.row
-        before = json.dumps(self.row, sort_keys=True)
-        function(self.row)
-        if json.dumps(self.row, sort_keys=True) != before:
-            self.stored = store(self.path, self.row)
+        with locked(self.path.parent):
+            self.row = self.read() if self.stored else self.row
+            before = json.dumps(self.row, sort_keys=True)
+            function(self.row)
+            if json.dumps(self.row, sort_keys=True) != before:
+                self.stored = store(self.path, self.row)
 
     def collection(self, name):
         return self.row['collections'].get(name) or {}
@@ -141,7 +165,9 @@ class ProfileState:
         self.change(note)
 
     def denied(self, collection, cause):
-        """The server refused the identity: at the sign-in for each collection, else for this one."""
+        """The server refused the identity: at the sign-in for each collection, else for this one. Another cause is no denial."""
+        if cause not in DENIALS:
+            return
         entry = dict(cause=cause, at=text_of(now()))
         def note(row):
             if cause == 'authentication':
@@ -155,28 +181,37 @@ class ProfileState:
         """The denial that was the last answer of the server for this collection, or None."""
         return self.row['denied'] or self.collection(collection).get('denied')
 
-    def difference(self, collection, identity, revision):
-        """(cause, text) when the server is not the known one or holds an earlier revision, or None."""
+    def difference(self, collection, identity, revision, copy=None):
+        """(cause, text) when the server is not the known one or holds an earlier revision, or None.
+
+        copy: the revision of the offline copy. It can be later than each revision that this identity read."""
         known = self.collection(collection)
         if identity and known.get('identity') and identity != known['identity']:
             return 'identity', 'it is another server or database than the known one'
         if earlier(revision, known.get('revision')):
             return 'revision', f"its revision {revision} is earlier than its last known revision {known['revision']}"
+        if copy != known.get('accepted_copy') and earlier(revision, copy):
+            return 'revision', f'its revision {revision} is earlier than the revision {copy} of the offline copy'
         return None
 
-    def answered(self, collection, identity, revision, *, accept=False, ends=True):
+    def answered(self, collection, identity, revision, *, accept=False, ends=True, copy=None, denied=None):
         """Record an answer of the server for a collection. Return the outage that this answer ended, or None.
 
-        accept takes a server with a difference as the known one. Without accept, the known values of such a server stay."""
+        accept takes a server with a difference as the known one, also beside an offline copy with the revision copy. Without
+        accept, the known values of such a server stay. denied: the cause when the server refused a part of the collection."""
         ended = []
         def note(row):
             held = row['collections'].get(collection) or {}
             known = held.get('revision')
             other = identity and held.get('identity') and identity != held['identity']
+            refused = (held.get('denied') or dict(cause=denied, at=text_of(now()))) if denied else None
             if accept or not other and not earlier(revision, known):
-                entry = dict(identity=identity or (None if accept else held.get('identity')), revision=revision, denied=None)
+                entry = dict(identity=identity or (None if accept else held.get('identity')), revision=revision, denied=refused,
+                             accepted_copy=copy if accept else held.get('accepted_copy'))
                 if any(held.get(name, 0) != value for name, value in entry.items()):
                     row['collections'][collection] = dict(entry, seen_at=text_of(now()))
+            elif refused:
+                row['collections'][collection] = dict(held, denied=refused)
             row['denied'] = None
             if ends and row['outage']:
                 ended.append(row['outage'])

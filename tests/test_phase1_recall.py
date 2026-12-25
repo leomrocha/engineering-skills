@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from harness import cli, operations, registry
 from harness.planning import plan
-from harness.state import PassageMatch, Store, digest, object_match, reference_identity, store_reference
+from harness.state import PassageMatch, RelatedObjects, Store, digest, object_match, reference_identity, store_reference
 import test_phase1_retrieval as retrieval
 from test_planning import case, route, stage
 
@@ -1084,6 +1084,105 @@ class NamedTaskTests(RecallProject):
         self.assertEqual(page["other_sessions_next"][0]["session"], "night")
         self.assertNotIn("run-7", json.dumps(page))
         self.assertNotIn("run-8", json.dumps(page))
+
+
+class IncompleteNameTests(RecallProject):
+    """A general word of a recorded name does not make the other word a complete name."""
+
+    open = RelatedWorkTests.open
+
+    def test_a_request_on_another_part_names_no_record_with_one_common_word(self):
+        for number, (name, prompt, word, absent, other) in enumerate((
+                ("task recall", "su-02-recall-replies", "recall", "task", "su 2"),
+                ("Pump model", "Check the pump in bay 4", "pump", "model", "bay 4"),
+                ("Invoice report", "Print the invoice of customer K-17", "invoice", "report", "k 17"))):
+            with self.subTest(name=name):
+                self.open(name)
+                page = self.cli("recall", prompt)
+                reason = f"the request names {word} and does not give {absent}; the request names {other}, and the record does not"
+                self.assertEqual([row["match"] for row in page["references"]], [dict(reason=reason, terms=[word])] * 2)
+                self.assertEqual([row["match"] for row in page["objects"]], [reason])
+                subject = page["context"]["subject"]
+                self.assertEqual(subject["state"], "not_recorded")
+
+    def test_a_complete_name_and_a_request_without_another_number_name_the_object(self):
+        for name, prompt in (("task recall", "su-02: correct the task recall"), ("task recall", "Correct the recall"),
+                             ("Pump model", "Check the pump model in bay 4"), ("Pump P-3 model", "Check pump P-3 in bay 4"),
+                             ("dosing pump model", "Check the dosing pump in bay 4")):
+            with self.subTest(name=name, prompt=prompt):
+                self.assertEqual(RelatedObjects([prompt], [prompt])[name]["reason"].split(";")[0], "the request names the object")
+
+    def test_a_decision_rule_on_an_incomplete_name_stays_required_and_names_the_object(self):
+        SourceRecallTests.approve(self, "named", conditions={"object": "Pump model"})
+        [row] = self.cli("recall", "Check the pump in bay 4")["required"]
+        self.assertEqual((row["reference"]["id"], row["eligibility"]), ("named", "UNKNOWN"))
+        self.assertIn("object (the request names pump and does not give model", json.dumps(row))
+
+
+class DescribedFunctionTests(RecallProject):
+    """The description of a function is a search text. An order stays an order in each search."""
+
+    DESCRIPTIONS = (
+        ("stop a process group after its launcher ended and remove its temporary folder", ""),
+        ("write a zip archive with fixed dates without overwriting an existing file and a checksum receipt", ""),
+        ("pause a queue until its reader returns", ""),
+        ("stop each worker that is idle for 5 seconds", ""),
+        ("the function that copies a table without deleting an old row", ""),
+        ("arrête un processus après la fin de son parent", ""),
+        ("stop a timer and fix the pump", "fix the pump"),
+        ("Stop a process group after its launcher ended. Do not touch bay 4.", "Do not touch bay 4"),
+        ("write a table without deleting a row, never edit the drawing", "never edit the drawing"),
+    )
+    ORDERS = (
+        "Stop the pump test.", "stop every agent", "Stop a run now", "please stop a process", "stop a process, please", "stop", "stop everything",
+        "stop it", "Stop writing to a file", "stop a timer and the pump test", "arrête le processus", "cancel my last request", "hands off the code",
+        "do not overwrite an existing file", "Never delete a file", "copy a file, never overwriting an existing file",
+        "Fix the reader without deleting any file", "Repair a parser without changing any file", "update harness/state.py without editing a test",
+        "write a table without changing a single row", "write a table without changing the schema", "write the table without deleting a row",
+        "export rows without renaming a column and leave the drawing unchanged", "export rows without deleting a row or the header",
+        "leave the drawing unchanged", "without deleting a file")
+
+    def test_a_description_gives_its_hits_and_no_order(self):
+        path = self.project / "tools.py"
+        path.write_text("def end_group(pid):\n    '''Stop a process group after its launcher ended.'''\n\n\n"
+                        "def pack(path):\n    '''Write a zip archive with fixed dates, and never overwrite.'''\n")
+        for text, line in zip([row[0] for row in self.DESCRIPTIONS[:2]], (1, 5)):
+            with self.subTest(text=text):
+                page = self.cli("recall", text, "--source", "helpers")
+                self.assertEqual(page["references"][0]["reference"]["id"], f"tools.py#L{line}")
+                work = page["context"]["work"]
+                self.assertEqual((work["kinds"], {row["state"] for row in work["permissions"].values()}), ([], {"not_stated"}))
+                self.assertFalse({row["id"] for row in work["obligations"]} & {"stop-named-work-only", "leave-named-object-unchanged"})
+                self.assertIn("the text describes a function; the description is no order", [row["reason"] for row in page["context"]["gaps"]])
+                self.assertNotIn('"origin": "request"', json.dumps(page["context"]["exclusions"]))
+                self.assertEqual(page["context"]["goal"]["text"], text)
+
+    def test_the_parts_that_describe_and_the_parts_that_order(self):
+        for text, order in self.DESCRIPTIONS:
+            with self.subTest(text=text):
+                self.assertEqual(operations.described_function(text, ("helpers",))["order"], order)
+                self.assertEqual(operations.described_function(text, ("documents", "helpers"))["order"], order)
+                for names in (("tasks",), ("documents",), ("tasks", "helpers")):
+                    self.assertIsNone(operations.described_function(text, names))
+        for text in self.ORDERS:
+            with self.subTest(text=text):
+                self.assertIsNone((operations.described_function(text, ("helpers",)) or {}).get("order"))
+
+    def test_an_order_keeps_its_obligation_in_a_search_of_the_functions(self):
+        (self.project / "tools.py").write_text("def run_pump_test():\n    '''Run the pump test and stop it.'''\n")
+        for text, name, state, obligation in (
+                ("Stop the pump test.", "cancellation", "requested", "stop-named-work-only"),
+                ("stop every agent", "cancellation", "requested", "stop-named-work-only"),
+                ("Fix the pump test without deleting any file", "edit", "refused", "leave-named-object-unchanged"),
+                ("Do not change the pump test", "edit", "refused", "leave-named-object-unchanged"),
+                ("Stop a timer after its end. Do not change the pump test", "edit", "refused", "leave-named-object-unchanged")):
+            with self.subTest(text=text):
+                replies = [self.cli("recall", text, *options)["context"]["work"] for options in (("--source", "helpers"), ())]
+                for work in replies[:2 - text.startswith("Stop a timer")]:
+                    self.assertIn(work["permissions"][name]["state"], (state, "limited"))
+                    self.assertIn(obligation, [row["id"] for row in work["obligations"]])
+        page = self.cli("recall", "Stop the pump test.", "--source", "helpers")
+        self.assertEqual([row["reference"]["id"] for row in page["references"]], ["tools.py#L1"])
 
 
 class SourceRecallTests(RecallProject):

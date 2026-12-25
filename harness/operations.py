@@ -2621,6 +2621,70 @@ def request_work(prompt, parts=None):
     return work(clauses, [pair(value) for value in limits], stops)
 
 
+INDEFINITE = r"(?:an?|each|every|any|une?|chaque)\b(?!\s+(?:single|seule?)\b)"
+DEFINITE = r"(?:the|this|these|those|my|your|our|all|it|them|le|la|les|ce|cette|ces|mon|ma|mes|notre|nos|tout|toute?s|tous)\b"
+DESCRIBED_WITHOUT = re.compile(r"(?:without|sans)\s+(?:\w+ly\s+)?\w+\s+" + INDEFINITE, re.I)
+# "Stop every agent" and "stop a run now" stay orders: the target holds no more than a noun, or a time for the assistant.
+DESCRIBED_STOP = re.compile(r"(?!(?:each|every|any|chaque)\s+[\w-]+$)(?!.*\b" + STOP_TIME + r"$)(?!.*\b(?:please|merci)$)" + INDEFINITE, re.I)
+# "Without renaming a column and leave the drawing unchanged", "stop a timer and the pump": a second object of its own.
+FURTHER_ORDER = re.compile(r"(?:\b(?:and|or|but|et|ou|mais)|,)\s+(?:(?:then|puis)\s+)?(?:" + DEFINITE
+                           + r"|(?:leave|keep|do\s+not|don['’]?t|never|no|not|without|ne|sans)\b)", re.I)
+FUNCTION_NOUN = re.compile(r"(?:(?:the|an?|la|le|une?)\s+)?(?:helper|function|method|class|script|fonction|m[ée]thode|classe)\b", re.I)
+# The start of an order for the assistant: a courtesy, work on present things, or an object that the project holds.
+ORDER_START = re.compile(
+    r"(?:please|pls|kindly|you|can|could|would|will|let['’]?s|i|we|veuillez|merci|now|then"
+    r"|fix|repair|correct|refactor|review|audit|continue|resume|execute|investigate|inspect|examine|update|improve"
+    r"|corrige\w*|r[ée]pare\w*|v[ée]rifie\w*|reprend\w*|continue\w*|ex[ée]cute\w*)\b|[^\W\d_]+\s+" + DEFINITE, re.I)
+NAMED_THING = re.compile(r"\ufff0|[\w-]/[\w-]|\w_\w|\b[\w-]+\.[a-z]{2,4}\b", re.I)
+
+
+def described_function(text, names):
+    """Read a text for the search of functions: None for another search or for a text without a stop order and a restriction.
+
+    `search` holds the words that `request_names` leaves out. `text` holds the clauses that describe a function, and `order` the
+    rest of the text. `order` is None when no part describes one. "Stop a process group after its launcher ended" and "write an archive without overwriting an
+    existing file" describe one. An order names a definite object, everything or nothing, or it addresses the assistant. A
+    sentence that starts with a negation is always an order.
+    """
+    if text is None or "helpers" not in names or not set(names) <= set(PASSAGE_SOURCES):
+        return None
+    clauses, constraints, original = active_clauses(text)
+    search, kept, described = [], list(constraints), []
+    for clause, raw in zip(clauses, original):
+        orders, found, shown = [], False, raw
+        for part in stop_parts(clause):
+            if STOP_ALONE.fullmatch(part) or not (stop := stop_request(part)):
+                orders += [part] * bool(STOP_ALONE.fullmatch(part))
+                continue
+            target = stop["target"].strip(" .!?")
+            if EVERYTHING.fullmatch(target) or UNNAMED.fullmatch(target):
+                orders.append(part)
+                continue
+            search.append(part)
+            following = STOP_THEN.search(part)
+            if following:
+                target = part[stop.start("target"):following.start()]
+            if stop.start("verb") or not DESCRIBED_STOP.match(target) or FURTHER_ORDER.search(RESTRICTION.sub(" ", target)):
+                orders.append(part)
+                continue
+            found = True
+            if following and ORDER_START.match(part, following.end()):
+                orders.append(part[following.end():])
+        spans = [*RESTRICTION.finditer(clause)]
+        lead = clause[:spans[0].start()].strip(" ,") if spans else ""
+        free = found or bool(FUNCTION_NOUN.match(lead)) or bool(lead) and not ORDER_START.match(lead) and not NAMED_THING.search(lead)
+        for span in spans:
+            if free and DESCRIBED_WITHOUT.match(span[0]) and not FURTHER_ORDER.search(span[0]):
+                found = True
+                search.append(span[0].split(None, 1)[1])
+            else:
+                orders.append(span[0])
+                shown = shown.replace(span[0], "").strip(" ,")
+        described += [shown] * found
+        kept += [*orders, *(part[0] for part in EXCLUSION_PART.finditer(clause))] if found else [raw]
+    return dict(search=search, text=". ".join(described), order=". ".join(kept) if described else None) if search else None
+
+
 def restriction_line(line):
     """True when a line of a document states a restriction by the words that this module lists."""
     line = re.sub(r"^\s*(?:(?:[-*+>#]+|\d+[.)])\s+)+", "", line).replace("**", "").replace("__", "")
@@ -7203,6 +7267,24 @@ def job_route(state, job):
     return job.get("route") or state.get("route_texts", {}).get(job.get("route_digest")) or {}
 
 
+def route_difference(job, old, new):
+    """Name each file and each value that differs between the route of a preparation and the present route."""
+    if digest(old) != job.get("route_digest", digest(job.get("route"))) or not old:
+        return "the journal holds no route text of the preparation, so the changed file is unknown"
+    paths = {row["id"]: row["path"] for row in package.manifest()["components"] if "path" in row}
+    before, after = old.get("skill_digests", {}), new["skill_digests"]
+    rows = [paths.get(name, name) for name in {**before, **after} if before.get(name) != after.get(name)]
+    texts = old.get("route", {}), new["route"]
+    if texts[0].get("profile") != texts[1].get("profile"):
+        rows.append(paths.get(new["route"]["role"], "the profile"))
+    if rows:
+        return f"{', '.join(rows)} {'differ' if len(rows) > 1 else 'differs'} from the preparation"
+    if old.get("version") != new["version"]:
+        return f"the preparation used package version {old.get('version', '(not stated)')}, and the present version is {new['version']}"
+    names = [name for name in {**texts[0], **texts[1]} if texts[0].get(name) != texts[1].get(name)]
+    return f"the route field {', '.join(names)} differs from the preparation" if names else "the changed part of the route is unknown"
+
+
 def check(store, state, job, *, dispatch=True, observations=None):
     check_identity(store, job)
     policy = resolve(store, state)
@@ -7239,11 +7321,12 @@ def check(store, state, job, *, dispatch=True, observations=None):
     )
     require(digest(job["request"]["input"]) == job["input_digest"], "input changed")
     components.require_reader(store, state, job["operation"], reviewed=bool(snapshot["contract"].get("cad_reader")))
-    current = digest(route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state))
-    prepared = job.get("route_digest", digest(job.get("route")))
+    current = route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state)
+    prepared, old = job.get("route_digest", digest(job.get("route"))), job_route(state, job)
     # The route guides the preparation of a request. No procedure reads it, so a verified result does not depend on it.
-    require(prepared == current or job["status"] == "VERIFIED" and digest(job_route(state, job)) == prepared,
-            "route changed")
+    if prepared != digest(current) and not (job["status"] == "VERIFIED" and digest(old) == prepared):
+        raise ValueError(f"route changed: {route_difference(job, old, current)}. "
+                         "Send the same request with a new request ID")
     if job.get("execution_key"):
         require(job["execution_key"] == execution_key(job, snapshot), "prepared comparison or evidence pins changed")
     return snapshot
@@ -11160,8 +11243,7 @@ MEMORY_ROLES = {
 RELATED_KINDS = (*MANDATORY_KINDS, "case-memory", "decision", "option-decision", "failure", "reported-work", "knowledge",
                  "decision-route", "stage-result", "working-state", "private-log")
 RECALL_PAGE = 200
-# A reader looks at the first 3 to 5 references of a search by words. The default gives about ten times as many.
-PASSAGE_PAGE = 40
+PASSAGE_PAGE = passages.PAGE
 PASSAGE_SOURCES = ("documents", "helpers")
 # The words near one absent word that a page shows. `--limit all` gives each one.
 NEAR_WORDS = 100
@@ -11402,16 +11484,20 @@ def named_subject(goals, asked, recorded):
     gaps += [dict(field="subject", reason="the request does not decide between: " + "; ".join(names)) for names in unclear]
     if absent:
         gaps.append(dict(field="subject", reason="no record holds an object that the request names: " + ", ".join(absent)))
+        # Each match gives a part of a recorded name, and the request names its object with a number that no record holds.
+        if all(match["rank"] >= 3 for match in asked.values()):
+            return "not_recorded", gaps
     return "ambiguous" if unclear else "named", gaps
 
 
 NO_REQUEST = "no request exists: the command gives no text"
 
 
-def project_context(store, state, text, related, rows, sources, *, operation=None, limit=RECALL_PAGE, more=None):
+def project_context(store, state, text, related, rows, sources, *, operation=None, limit=RECALL_PAGE, more=None, described=None):
     """Group the references of one request: subject, goal, kinds of work, permissions, limits, instructions, failures, earlier work and gaps.
 
-    The function reads the journal snapshot and the rows of the searched sources. It fills no gap.
+    The function reads the journal snapshot and the rows of the searched sources. It fills no gap. `described` is the reply of
+    `described_function` for a text that describes a function.
     """
     state = readable_journal(store, state)
     (goals, limits), asked, jobs = related["parts"], related["asked"], state["jobs"]
@@ -11438,7 +11524,13 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
             subject_state = "ambiguous"
             gaps.append(dict(field="subject", reason=f"the request does not decide between the occurrences of {name}: "
                                                      + "; ".join(values)))
-    selected = {} if text is None else classify_prompt(text) or {}
+    # The part of a text that describes a function gives no route, no kind of work and no permission.
+    order, work_parts = text, related["parts"]
+    if described:
+        order = described["order"]
+        work_parts = request_parts(order)
+        goals, limits = [described["text"], *(goal for goal in work_parts[0] if goal not in described["text"])], work_parts[1]
+    selected = classify_prompt(order) or {} if order else {}
     goal = dict(text=". ".join(goals) or None, operation=selected.get("operation") or operation, mode=selected.get("mode"))
     if goal["text"] is None:
         gaps.append(dict(field="goal.text", reason=NO_REQUEST if text is None else "the request holds restrictions and no goal"))
@@ -11516,7 +11608,9 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
 
     from .requests import obligation_rows
 
-    work = request_work(text or "", related["parts"])
+    work = request_work(order or "", work_parts)
+    if described:
+        gaps.append(dict(field="work.permissions", reason="the text describes a function; the description is no order"))
     if not work["kinds"]:
         gaps.append(dict(field="work.kinds", reason=NO_REQUEST if text is None else "the English and French words of the request name no kind of work; read the request"))
     if silent := [name for name, row in work["permissions"].items() if row["state"] == "not_stated"]:
@@ -11591,6 +11685,8 @@ def found_row(source, kind, ident, revision, original, match, reason, **fields):
 def passage_rows(store, source, ask, shape):
     """Return a row for each passage of the project files that agrees with a request, the unread files and the state of its words.
 
+    The state also gives `reading`, the files of this call, and `languages`, the languages of the functions.
+
     `shape` gives the reference ID and the fields of one hit. `passages.complete` writes the text of the shown rows.
     """
     index = passages.Passages(store, source)
@@ -11602,7 +11698,8 @@ def passage_rows(store, source, ask, shape):
         if folder := index.tests.get(hit.name):
             fields["origin"], reason = "test data", f"{reason}; the folder {folder} holds the tests of a program"
         rows.append(found_row(source, kind, ident, hit.pin, hit.pin, hit.match, reason, hit=hit, **fields))
-    return rows, index.unread + [name + " (changed during the search)" for name in sorted(index.changed)], words
+    return rows, index.unread + [name + " (changed during the search)" for name in sorted(index.changed)], dict(
+        words, reading=index.reading, languages=index.languages)
 
 
 def find_documents(store, state, ask, objects=()):
@@ -11611,7 +11708,7 @@ def find_documents(store, state, ask, objects=()):
     A passage that names an identifier or a recorded object of the request, in `objects`, gives its restriction.
     """
     def shape(hit, place, lines):
-        if hit.named or any(passages.names_in(hit, name) for name in objects):
+        if hit.identifier or any(passages.names_in(hit, name) for name in objects):
             hit.exclusion = " ".join(part for part in passages.SENTENCE.split(hit.passage()) if restriction_line(part)) or None
         return place, f"words of the {'line' if hit.named else 'passage'} match; read the document before use", dict(locator=lines)
 
@@ -11839,6 +11936,9 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     required = [row for row in journal if row["reference"]["kind"] in MANDATORY_KINDS]
     clauses, _, subjects = request_names(text or "")
     clauses = clauses if subjects is None else subjects
+    function = described_function(text, names)
+    if function:
+        clauses = [*clauses, *function["search"]]
     ask, matches, absent, states, pins = PassageMatch(clauses), {}, {}, {}, {}
 
     def outcome(name, total, gaps, unavailable=False):
@@ -11928,6 +12028,7 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         if name in names and row["outcome"] != "not_searched":
             row["shown"] = given[name]
         if name in absent:
+            row.update({key: absent[name][key] for key in ("languages", "reading") if absent[name][key] is not None})
             row["absent_words"], near = absent[name]["absent"], absent[name]["near"]
             if near:
                 row["near_words"] = {word: dict(
@@ -11976,7 +12077,8 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     result["context"] = project_context(
         store, state, text, related, matches.get("documents", ()), [steady if steady and row["source"] == "knowledge" else row for row in result["sources"]],
         operation=operation, limit=size, more=recall_command(
-            store, repeat, operation=operation, task=task, sources=names, limit="all"))
+            store, repeat, operation=operation, task=task, sources=names, limit="all"),
+        described=function if function and function["order"] is not None else None)
     for row in page:
         row.pop("hit", None)
     if repeat == "-" and not tool:

@@ -1,0 +1,65 @@
+{
+  "format_version": 1,
+  "id": "unit-conversion",
+  "version": "1",
+  "title": "Exact conversion of units",
+  "subjects": [
+    "measurement"
+  ],
+  "members": [
+    {
+      "id": "convert-unit",
+      "kind": "procedure",
+      "path": "libraries/unit-conversion/contract.json",
+      "phase": "use"
+    },
+    {
+      "id": "unit-names",
+      "kind": "terminology",
+      "path": "kb/units.py",
+      "phase": "use"
+    },
+    {
+      "id": "conversion-cases",
+      "kind": "check",
+      "path": "libraries/unit-conversion/cases.json",
+      "phase": "check"
+    }
+  ],
+  "files": {
+    "LICENSE": "0fdb775e00e6fdde23984b4f1184cd13c34135caac1e714ad489141c239704bc",
+    "kb/units.py": "eb9eb1b54b69c80e3045fe8f2a14b9824c6db3d77c41c2afd858226d2303a558",
+    "libraries/unit-conversion/cases.json": "7e7e58a4f7f7edb8a5287c8895c6c0c59cc602ad8055afa2653fbd2b6a0db463",
+    "libraries/unit-conversion/contract.json": "e7b79380dd9b3201f700e18ffcb5a35d0d5b9e2042f96ea752af3af6ced0ae24",
+    "libraries/unit-conversion/convert.py": "c3490dd12a21bec70e1651626daf934fd5b15d1c0c9eb67fe13516bc0e21e27f"
+  },
+  "requires": [],
+  "rights": {
+    "license": "MIT",
+    "path": "LICENSE"
+  },
+  "sources": [
+    {
+      "id": "BIPM, The International System of Units (SI Brochure)",
+      "revision": "9th edition",
+      "locator": "SI prefixes, table 8"
+    },
+    {
+      "id": "International yard and pound agreement",
+      "revision": "1959"
+    },
+    {
+      "id": "ISO 80000-4"
+    },
+    {
+      "id": "NIST SP 811",
+      "locator": "B.8"
+    },
+    {
+      "id": "IEC 80000-13"
+    },
+    {
+      "id": "ISO 80000-1"
+    }
+  ]
+}

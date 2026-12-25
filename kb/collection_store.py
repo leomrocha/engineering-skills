@@ -716,6 +716,8 @@ class Storage:
             try:
                 found = postgres_store.collections(server_profile(name, self.profiles))
             except StoreFault as fault:
+                for route in [route for route in self.routes.values() if route.profile == name and self.state(route)]:
+                    self.state(route).denied(route.collection, fault.cause)
                 self.unlisted.append(f'the list of profile {name} is unavailable: {fault}')
                 self.add(f'{name}.all_from', name, None, paths, StoreFault(fault.cause, self.unlisted[-1]))
                 continue
@@ -776,6 +778,20 @@ class Storage:
         except StoreFault:
             return False
 
+    def later_copy(self, route, revision):
+        """The revision of the offline copy when it is later than the one of the server and the copy is valid, or None."""
+        from storage_state import earlier
+        if route.route != 'postgresql-or-offline-copy' or route.offline_copy is None:
+            return None
+        try:        # the receipt first: the check of the copy can read the complete file
+            receipt = parse_json(receipt_file(route.offline_copy).read_text(encoding='utf-8'))
+            if not isinstance(receipt, dict) or not _text(receipt.get('revision')) or not earlier(revision, receipt['revision']):
+                return None
+            found = offline_copy(route, self.samples)['revision']
+        except (OSError, ValueError):
+            return None
+        return found if earlier(revision, found) else None
+
     def connect(self, route):
         """Open the server collection of a route, or raise the StoreFault that says why another copy or no copy answers.
 
@@ -799,15 +815,14 @@ class Storage:
                 if denial:
                     raise StoreFault(denial['cause'], (f"{fault}. Its last answer of {denial['at']} refused this identity, so no offline copy "
                                                        'answers')) from None
-            elif fault.cause in ('authentication', 'permission'):
-                state.denied(route.collection, fault.cause)
+            state.denied(route.collection, fault.cause)
             raise
-        difference = state.difference(route.collection, server.identity, server.revision)
+        difference = state.difference(route.collection, server.identity, server.revision, self.later_copy(route, server.revision))
         if difference and self.eligible(route):
             server.close()
             raise StoreFault(difference[0], f'the server of profile {name} answers, but {difference[1]}. The command storage accept takes the present server')
         known = state.collection(route.collection)
-        ended = state.answered(route.collection, server.identity, server.revision)
+        ended = state.answered(route.collection, server.identity, server.revision, denied=server.denied)
         earlier_answer = _WITHOUT_SERVER.pop((state.path, route.collection), None)
         since = ended['since'] if ended else earlier_answer or profile.get('returned')
         if since:
@@ -856,11 +871,15 @@ class Storage:
         if route.local:
             raise ValueError(f'{alias} reads a file: storage accept is for a route with a server')
         profile, state = server_profile(route.profile, self.profiles), self.state(route)
-        server = connect_collection(profile, route.collection)
+        try:
+            server = connect_collection(profile, route.collection)
+        except StoreFault as fault:
+            state.denied(route.collection, fault.cause)
+            raise
         server.close()
         before = state.collection(route.collection).get('revision')
         if save:
-            state.answered(route.collection, server.identity, server.revision, accept=True, ends=False)
+            state.answered(route.collection, server.identity, server.revision, accept=True, ends=False, denied=server.denied, copy=self.later_copy(route, server.revision))
             state.test_now()
             if not state.stored:
                 raise ValueError('the state folder of the user refuses a write, so no server is known')

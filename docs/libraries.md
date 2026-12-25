@@ -1,0 +1,111 @@
+# Share a subject library
+
+[Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
+
+A subject library groups procedures, rules, knowledge, terminology, grammars and examples of one subject. A manifest names the members, the digest of each file, the rights and the sources. You can list, check and pack a library without the engine.
+
+A library gives no permission. No command of this page runs a file of a library, writes a journal or changes a permission. A procedure of a library runs after `eng_sk stage` and `eng_sk activate`. See [Reuse and compile engineering procedures](procedure.md).
+
+## Commands
+
+Run the commands from the project directory. `ROOT` is the runtime directory. In a project with a binding, use `.engineering-skills/run.py scripts/package.py library ...`.
+
+```sh
+library() { uv run --offline --no-sync --no-cache --project "$ROOT" python -B "$ROOT/scripts/package.py" library "$@"; }
+library catalogue
+library catalogue --subject "mechanical engineering"
+library show unit-conversion
+library check unit-conversion
+library complete engineering-libraries/joints.json --write
+library build joints joints.zip
+```
+
+`LIBRARY` is an ID, a manifest path or an archive path. A value that names an existing file is a path. Each reply is one JSON object with exit code 0. A refusal is one line on standard error with exit code 2.
+
+- `catalogue` lists the libraries of the package and of the project. `--subject` selects a library when all words of the text stand in one of its subjects. A text without spaces between its words matches as one word. `subjects` lists the known subjects. The reply holds every row. `--limit` gives a page, and `next` gives the command for the next page. `unreadable` names each manifest that has no readable form, with the reason.
+- `show` gives the complete statements, and for a procedure the goal, inputs, outputs and interface of its contract. `registered` lists the revisions in the journal with the same contract and files.
+- `check` compares each file with its digest.
+- `complete` computes `files` from the members and changes no other field. Without `--write` it only shows the result.
+- `build` writes an archive and the receipt `ARCHIVE.sha256`. It stops at a file that is `changed`, `absent` or without a digest, at an invalid member, at a link and at a private text, and it names each one. `--accept CODE` accepts one private text that the program found, see [Private text](#private-text). It overwrites nothing. The same library gives the same archive bytes.
+
+## Places
+
+- Project: each file `engineering-libraries/*.json`. Its paths are relative to the project directory.
+- Package: the manifests in the key `libraries` of `engineering-package.json`. Their paths are relative to the package root.
+- Archive: `engineering-library.json` in the root. Extract the archive into an empty directory to read or stage its files. The paths are relative to this directory.
+
+Another manifest path has the folder of the manifest as its root. Two libraries can name the same file. A library of the package has no priority over a library of the project. When two different libraries have the same ID, the commands ask for a manifest path and give the complete path of each manifest. A link to a manifest in `engineering-libraries/` has the project directory as its root. Two manifests with the same digest are one library, and `also_in` names the second one.
+
+## Write a manifest
+
+Save this example as `engineering-libraries/joints.json`. `procedures/shim.json` is a contract that `eng_sk stage` reads.
+
+```json
+{"format_version": 1, "id": "joints", "version": "1", "title": "Flange joints",
+ "subjects": ["mechanical engineering"],
+ "members": [
+   {"id": "shim-thickness", "kind": "procedure", "path": "procedures/shim.json", "phase": "use"},
+   {"id": "joint-terms", "kind": "terminology", "path": "terms/joints.json", "phase": "use"},
+   {"id": "shim-cases", "kind": "check", "path": "checks/shim.json", "phase": "check", "optional": true}],
+ "requires": [{"library": "unit-conversion", "versions": ["1"], "members": ["convert-unit"], "phase": "use",
+               "optional": true, "reason": "converts a gap in inch"}],
+ "interfaces": [{"id": "Invented gauge format", "revisions": [2]}],
+ "rights": {"license": "MIT", "path": "LICENSE"},
+ "sources": [{"id": "NOTE-4", "revision": 1, "locator": "page 3"}]}
+```
+
+Then run `library complete engineering-libraries/joints.json --write`. It adds `files`, a map from each path to its SHA-256 digest.
+
+- `format_version`, `id` and `members` are required, and `id`, `kind` and `path` of a member. Each other field is optional. `absent` names an optional field that the manifest does not state, and the reply holds `null`. State only what you know: a library without a version, a licence or a source stays usable.
+- An ID has lower-case letters, digits and single hyphens. `LIBRARY/MEMBER` identifies a member.
+- `kind` is `procedure`, `rule`, `knowledge`, `terminology`, `grammar`, `example`, `check`, `reference`, `skill` or `profile`.
+- `phase` is `use` (a run or a reader needs the member), `check` (its checks need it) or `build` (its author needs it).
+- `rights` of a member replaces the rights of the library for this member. `path` names the licence text.
+- `files` holds the file of each member, each licence text, and the `entry` and `dependencies` of each contract. The manifest repeats no other field of a contract.
+- `requires` and `interfaces` are statements. No command resolves them or compares versions.
+- The digest of a library covers all fields of the manifest. White space and the order of the keys do not change it.
+
+After a change of a file, raise `version` and run `library complete` again.
+
+## States and recovery
+
+`status` of `check` is `COMPLETE` when each member is `complete` and each other file of the manifest has its digest. `usable` lists the members that you can use now.
+
+- `complete`: each file has its stated digest.
+- `changed`: a file differs. `stated` and `present` give the two digests. Get the original file, or run `library complete` when you accept the change.
+- `absent`: a file is not there. Get the file from the owner of the library.
+- `no_digest`: the manifest states no digest for a file. The member stays usable. Run `library complete`.
+- `invalid`: the manifest states a wrong `id`, `kind` or `path` for this member, its contract is not readable, or a link leaves the library. `problems` names the place and the rule.
+
+A defect of the licence text gives the member its state, and the member stays in `usable`. A defect of one member leaves the other members usable. A wrong value in an optional field of the library or of a member removes this field only, and `problems` names it. A member with unreadable `rights` does not get the rights of the library. `unknown_fields` names a field that this version does not read. `other_files` lists the files in `files` that no member needs. For an archive, `unlisted` names the entries that the manifest does not list. `check` reads an archive without extraction.
+
+## Private text
+
+`build` stops at these texts in the manifest, in a file name or in a file. `check` lists them in `private`. The message gives the file, the line and the rule, and not the text.
+
+- a path of a home folder, also below a mount point such as `/mnt/` or `/Volumes/`, on a server share (`\\server\Users\name`) or in an address with another scheme than `http`
+- `/root/`, `/private/`, `file:/` and a path with a Windows drive letter
+- the path of the project and of your home folder, also in a web address
+- an access value, for example a password with its value, a password in a web address or a private key
+- an email address, except in the licence text
+
+The word `password` or `token` alone does not stop the build. In a Python file, a variable or a type after such a name is no access value. In each file, a type name such as `string` and a variable such as `${NAME}` are no access value. In a binary file, only the path of the project and of your home folder count. `line` is `null` when only an escape sequence in the manifest holds the text.
+
+A finding can be wrong. For example, `/root/item` can be an XPath. Each finding has a code in `accept` and in the message of `build`. The owner of the library reads the text and gives the code: `library build joints joints.zip --accept CODE`. Repeat `--accept` for each finding. The reply lists the findings in `accepted`, and `unused_codes` names a code without a finding. A code stops to count when the content of its file changes. The path of the project and of your home folder has no code: remove it.
+
+The program does not find these texts: another path of a computer such as `/opt/name`, a server share without a home folder, a home folder in an `http` address, and a drive path in a quoted text that looks like a line break, for example `"see C:\reports"`.
+
+The program finds no name of a person, a project or a client. Read the files of the archive before you share it.
+
+A database (`.sqlite`, `.sqlite3`, `.db`) stays with its owner. `left_out` names it, the manifest keeps its digest, and `check` of the archive gives its members as `absent`. The program does not search a database for private text.
+
+A digest proves equal bytes. It proves no right, no correct content and no origin. The archive has no signature.
+
+## Starter libraries
+
+- `unit-conversion`: a procedure that converts a value to another unit, the table of the units and check cases
+- `controlled-language-grammars`: the grammars of controlled sentences
+- `feature-tolerances`: the skill for tolerances and its scalar comparison
+- `software-engineering-knowledge`: the sample of the software engineering knowledge base. A package holds no database, so an installed package gives its members as `absent`
+
+`uv run --offline --no-sync python -B benchmarks/library_manifest.py` in the source checkout shows the states with invented libraries.

@@ -121,6 +121,48 @@ class State(unittest.TestCase):
         two.answered('a', 'one', '1.3')         # an earlier transaction that ends later
         self.assertEqual(self.state().collection('a')['revision'], '1.4')
 
+    def test_a_change_waits_for_the_change_of_another_object(self):
+        one, two, inside, done = self.state(), self.state(), threading.Event(), []
+
+        def slow(row):
+            inside.set()
+            time.sleep(0.3)
+            row['collections']['b'] = dict(revision='1.0')
+        first = threading.Thread(target=one.change, args=(slow,))
+        first.start()
+        inside.wait(10)
+        second = threading.Thread(target=lambda: done.append(two.denied('a', 'permission')))
+        second.start()
+        [thread.join(10) for thread in (first, second)]
+        self.assertEqual((len(done), self.state().denial('a')['cause'], self.state().collection('b')['revision']), (1, 'permission', '1.0'))
+
+    def test_processes_at_one_time_lose_no_value(self):
+        code = (f"import sys\nsys.path.insert(0, {str(fixture.ROOT / 'kb')!r})\nimport storage_state\nfor number in range(40):\n"
+                f"  state = storage_state.ProfileState({PROFILE!r})\n  name = sys.argv[1] + str(number)\n"
+                "  state.denied(name, 'permission') if sys.argv[1] == 'a' else state.answered(name, 'one', '1.0')")
+        running = [subprocess.Popen([sys.executable, '-B', '-c', code, name]) for name in 'abc']
+        self.assertEqual([process.wait(60) for process in running], [0] * 3)
+        state = self.state()
+        self.assertEqual((len(state.row['collections']), sum(bool(state.denial(f'a{number}')) for number in range(40))), (120, 40))
+
+    def test_a_folder_without_a_lock_stops_no_change(self):
+        with patch.object(storage_state.fcntl, 'flock', side_effect=OSError('no lock')):
+            self.state().denied('a', 'permission')
+        self.assertEqual(self.state().denial('a')['cause'], 'permission')
+
+    def test_another_cause_is_no_denial(self):
+        for cause in ('outage', 'schema', 'certificate', 'server', 'driver'):
+            self.state().denied('a', cause)
+        self.assertIsNone(self.state().denial('a'))
+
+    def test_an_accepted_server_stays_accepted_beside_a_later_copy(self):
+        state = self.state()
+        self.assertEqual(state.difference('c', 'one', '1.0', '1.2')[0], 'revision')
+        state.answered('c', 'one', '1.0', accept=True, ends=False, copy='1.2')
+        self.state().answered('c', 'one', '1.1')
+        self.assertIsNone(self.state().difference('c', 'one', '1.1', '1.2'))
+        self.assertEqual(self.state().difference('c', 'one', '1.1', '1.3')[0], 'revision')
+
     def test_the_order_of_two_revisions(self):
         state = self.state()
         state.answered('c', 'one', '2.9')
@@ -430,6 +472,94 @@ class Outage(OutageCase):
         self.door.shut()
         self.assertEqual(self.read()['copy']['name'], 'offline_copy')
 
+    def as_reader(self):
+        """The project reads as a role without the right to write. The profile team stays the owner."""
+        profile = lambda role: self.server.profile(self.project.home, role, port=self.door.port, connect_seconds=2, **self.more)
+        self.project.profiles(team=profile(self.writer), readers=profile(self.reader))
+        self.entry(profile='readers')
+        self.read()
+
+    def refused(self):
+        self.door.shut()
+        self.assertIn('no offline copy answers', self.read())
+        self.door.open()
+
+    def test_a_denial_of_a_command_counts_as_a_denial_of_a_read(self):
+        schema = self.schema()
+        self.as_reader()
+        self.switch('--grant-offline', self.reader)
+        deny, back = (lambda: self.sql(f'REVOKE USAGE ON SCHEMA {schema} FROM {self.reader}')), (lambda: self.sql(f'GRANT USAGE ON SCHEMA {schema} TO {self.reader}'))
+        load = self.give(FACT, 'denied.json')
+        for args in (('refresh', '--save'), ('export', '--to', str(self.folder / 'other.sqlite3')), ('load', load)):
+            with self.subTest(args[0]):
+                self.read()
+                deny()
+                self.assertEqual(self.command(*args, '--profile', 'readers', code=2)['cause'], 'permission')
+                self.refused()
+                back()
+        self.read()
+        word = Path(self.server.profile(self.project.home, self.reader)['password']['file'])
+        for name, call in (('status', lambda: self.command('status', '--profile', 'readers', code=2)['cause']),
+                           ('accept', lambda: self.project.command('accept', '--kb', KB, *self.project.places(), **DRIVER))):
+            with self.subTest(name):
+                word.write_text('wrong')
+                self.assertIn(call(), ('authentication', 'the server of profile readers refuses the identity'))
+                self.refused()
+                word.write_text(self.server.word)
+                self.read()
+
+    def test_a_denied_search_table_closes_the_copy_and_keeps_the_exact_read(self):
+        schema = self.schema()
+        self.as_reader()
+        self.sql(f'REVOKE SELECT ON {schema}.kb_search_text FROM {self.reader}')
+        for _ in range(2):          # the second answer of the server keeps the denial
+            self.assertEqual(self.read()['result']['statement_id'], 'st-pool')
+            state, = self.call('search_kbs', term='pool', sources=[KB])['sources']
+            self.assertEqual((state['outcome'], state['cause']), ('incomplete', 'permission'))
+        self.assertEqual(self.command('status', '--profile', 'readers', code=2)['cause'], 'permission')
+        self.door.shut()
+        reply = self.call('search_kbs', term='pool', sources=[KB])
+        self.assertEqual(([row['copy']['cause'] for row in reply['sources']], reply['matches']), (['permission'], []))
+        self.assertIn('no offline copy answers', self.read())
+        self.door.open()
+        self.sql(f'GRANT SELECT ON {schema}.kb_search_text TO {self.reader}')
+        self.assertTrue(self.call('search_kbs', term='pool', sources=[KB])['matches'])
+        self.door.shut()
+        self.assertTrue(self.call('search_kbs', term='pool', sources=[KB])['matches'])
+
+    def test_a_command_that_the_server_accepts_ends_a_denial(self):
+        schema = self.schema()
+        self.as_reader()
+        for name in ('status', 'refresh'):
+            with self.subTest(name):
+                self.sql(f'REVOKE USAGE ON SCHEMA {schema} FROM {self.reader}')
+                self.assertIn('gives this identity no collection', self.read())
+                self.command('status', '--profile', 'readers', code=2)       # the login works, and the records stay refused
+                self.refused()
+                self.sql(f'GRANT USAGE ON SCHEMA {schema} TO {self.reader}')
+                self.switch('--grant-offline', self.reader)
+                self.command(name, '--profile', 'readers', *(['--save'] if name == 'refresh' else []))
+                self.door.shut()
+                self.assertEqual(self.read()['copy']['name'], 'offline_copy')
+                self.door.open()
+
+    def test_a_refused_write_of_a_reader_keeps_the_copy(self):
+        self.as_reader()
+        self.assertEqual(self.command('load', self.give(FACT), '--profile', 'readers', code=2)['cause'], 'permission')
+        self.assertEqual(self.refresh('--profile', 'readers', code=2)['cause'], 'permission')
+        self.door.shut()
+        self.assertEqual(self.read()['copy']['name'], 'offline_copy')
+
+    def test_a_refused_list_of_collections_is_a_denial(self):
+        word = Path(self.server.profile(self.project.home, self.writer)['password']['file'])
+        settings = json.loads(self.project.settings.read_text())
+        self.project.settings.write_text(json.dumps(dict(settings, all_from=['team'])))
+        self.read()
+        word.write_text('wrong')
+        self.call('statement_source', kb='unknown', id='st-pool')           # the list only: no call opens the collection
+        word.write_text(self.server.word)
+        self.refused()
+
     CALLS = dict(search_kbs=dict(term='pool', sources=[KB], page_size=5), statements=dict(kb=KB), facts=dict(kb=KB, term='pool'),
                  statement_source=dict(kb=KB, id='st-pool'), list_kbs={})
     MARKS = dict(search_kbs=(b'x.text', b'ANY(', b'pg_attribute', b'SET LOCAL statement_timeout'), statements=(b'statement_text', b'search_path TO'),
@@ -565,6 +695,34 @@ class Return(OutageCase):
         self.assertTrue(accept('--save')['saved'])
         copy = self.read()['copy']
         self.assertEqual((copy['name'], copy['revision'], 'returned' in copy), ('postgresql', '1.0', True))
+
+    def test_a_server_earlier_than_the_copy_without_a_state(self):
+        self.refresh()
+        self.change('1.0')
+        accept = lambda *more: self.project.command('accept', '--kb', KB, *self.project.places(), *more, **DRIVER)
+        for step in ('no state', 'an earlier read of this identity', 'an outage'):
+            with self.subTest(step):
+                [path.unlink() for path in state_files(self.project)]
+                if step == 'an earlier read of this identity':
+                    receipt = self.receipt(revision='1.0')
+                    self.read()
+                    self.receipt(revision=receipt['revision'])
+                if step == 'an outage':
+                    self.door.shut()
+                    self.assertEqual(self.read()['copy']['cause'], 'outage')
+                    self.door.open()
+                copy = self.read()['copy']
+                self.assertEqual((copy['name'], copy['cause'], copy['revision'], 'earlier than the revision 1.1 of the offline copy' in copy['reason']),
+                                 ('offline_copy', 'revision', '1.1', True))
+        self.assertTrue(accept('--save')['saved'])
+        for _ in range(2):
+            copy = self.read()['copy']
+            self.assertEqual((copy['name'], copy['revision']), ('postgresql', '1.0'))
+
+    def test_an_invalid_later_copy_stops_no_answer_of_the_server(self):
+        self.receipt(revision='1.9', sha256='0' * 64)
+        [path.unlink() for path in state_files(self.project)]
+        self.assertEqual(self.read()['copy']['name'], 'postgresql')
 
     def test_another_database_under_the_same_name(self):
         self.read()
@@ -751,6 +909,27 @@ class OpenWrites(OutageCase):
         place.write_text('{')
         reply = self.command('settle', code=1)
         self.assertEqual((reply['open'], reply['operations'][0]['state'], place.exists()), (1, 'open', True))
+
+    def test_an_unreadable_record_ends_with_the_id_of_the_write(self):
+        name, path = self.commands()[0]
+        for number, ident in enumerate(('own-78', 'Eigen Ä 78')):
+            for when, state, left in (('after', 'committed', 0), ('before', 'open', 1)):
+                with self.subTest(ident, when=when):
+                    given = f'{ident} {when}' if number else f'{ident}-{when}'
+                    data = dict(entities=[dict(entity_id=f'ex:U{number}{when}', kind='class')])
+                    path = self.give(data, f'u{number}{when}.json')
+                    self.silent() if when == 'after' else self.lost('before')
+                    self.assertEqual(self.command(name, path, '--operation-id', given, code=2)['state'], 'open')
+                    self.reopen() if when == 'after' else self.door.lose(None)
+                    place, = (file for file in state_files(self.project) if file.parent.parent.name == 'writes')
+                    place.write_text('{')
+                    self.assertIn('--operation-id', self.command('settle', code=1)['operations'][0]['reason'])
+                    row, = self.command('settle', '--operation-id', given, code=left)['operations']
+                    self.assertEqual((row['operation_id'], row['state'], len(self.pending())), (given, state, left))
+                    if left:
+                        self.assertIn('repeat the command', row['reason'])
+                        self.command(name, path, '--operation-id', given)
+                        self.assertEqual(self.pending(), [])
 
     def test_sources_that_stopped_between_two_transactions(self):
         args = ['sources', *loading.DirectWrites.out_folder(self), '--domain', 'd', '--domain-label', 'Reliability']

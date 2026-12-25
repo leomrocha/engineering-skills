@@ -1,13 +1,30 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.016",
+  "version": "0.6.017",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "29c792a9aaff815d09765e430d76c60d03d9adaa29527dbf70fd44a0717f4054"
+    "sha256": "c7278dddf6e5a705f5aa3f4dd8b38b25571957340c83f9a909c11e9397ac0bf6"
   },
+  "libraries": [
+    "libraries/controlled-language-grammars.json",
+    "libraries/feature-tolerances.json",
+    "libraries/software-engineering-knowledge.json",
+    "libraries/unit-conversion.json"
+  ],
   "files": [
     ".env.example",
+    "docs/libraries.md",
+    "harness/library.py",
+    "tests/test_library.py",
+    "benchmarks/library_manifest.py",
+    "libraries/controlled-language-grammars.json",
+    "libraries/feature-tolerances.json",
+    "libraries/software-engineering-knowledge.json",
+    "libraries/unit-conversion.json",
+    "libraries/unit-conversion/cases.json",
+    "libraries/unit-conversion/contract.json",
+    "libraries/unit-conversion/convert.py",
     "LICENSE",
     "MANUAL-VALIDATION.md",
     "README.md",
