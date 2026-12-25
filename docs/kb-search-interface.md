@@ -38,6 +38,10 @@ Compact pagination preserves the query, filters, selected aliases and snapshot. 
 
 The public MCP `impact` tool also accepts `detail: "references"`. The compact response preserves the root identity and exact root revision, dependent identities, paths and incompleteness marks. It defaults to 100 dependents and accepts any `limit`, and 0 asks for every one; the result envelope uses the limit of a compact search and accepts `reply_bytes`. A compact resource root requires `rev`. Continue only with a returned snapshot and `page.next_offset`. The traversal reads all dependents, and the pages reach each one. Omitting `detail` preserves the full impact response, which has no byte cap.
 
+## Requests without a date
+
+`find_rules`, `impact`, the record kind `rule` of `search_kbs` and the added written forms of a page search take no date from the clock. With `as_of`, a reply holds the records that are valid on this date. Without it, `as_of` is null, each active record keeps its place, and an ended record shows `valid_until`. The reply then has three more fields when a shown record has a date: `validity` with `NO_DATE_IN_QUESTION`, `dated` with the ID, `valid_from` and `valid_until` of each such record, and `dated_text`, a sentence with the end dates. A record without a date gets none.
+
 ## Results, explanations and pages
 
 The result list highlights query tokens in the title and excerpt using text nodes and `<mark>`. It displays `bm25` and `rank_score` when the API returns those fields. “How this matched” shows `match_explanation.mode`, `method`, `matched_fields` and `source_rank`. The API also returns `match_explanation.warnings`, sentences on a unit in another case than the request, and `match_explanation.quantities`, the symbol, the full name and the text of each quantity of a fact. The compact reply keeps both fields. See “Quantities, sound marks and long terms” in `docs/kb-search-backend.md`. Each result offers `Open graph`, which selects the stored result node in the graph and expands its neighbors.

@@ -58,8 +58,8 @@ V volt - k M m μ n|C coulomb_or_degree_Celsius -|C coulomb m μ n p|F farad_or_
 Gy gray - m c μ|Sv sievert - m μ|L litre - m d c μ n|eV electronvolt - k M G m|bar bar - m|bit bit - k M G T
 b bit_or_base k M G T|B byte - k M G T P|Wh watt_hour - k M G T m|VA volt_ampere - k M|var var - k M|M molar m μ n p
 Ah ampere_hour - m k|rad radian - m|cal calorie - k|bps bit_per_second - k M G T|Bps byte_per_second - k M G T
-N·m newton_metre - k M m|min minute -|h hour -|d day -|t tonne -|dB decibel -|dBm decibel_milliwatt -|inch inch -|ft foot -
-yd yard -|lb pound -|oz ounce -|psi pound_per_square_inch -|rpm revolution_per_minute -|atm atmosphere -
+N·m newton_metre - k M m|N·mm newton_millimetre -|min minute -|h hour -|d day -|t tonne -|dB decibel -|dBm decibel_milliwatt -|inch inch -|ft foot -
+yd yard -|lb pound -|oz ounce -|psi pound_per_square_inch -|ksi kilopound_per_square_inch -|rpm revolution_per_minute -|atm atmosphere -
 mmHg millimetre_of_mercury -|ppm part_per_million -|ppb part_per_billion -|% percent -|‰ per_mille -|° degree -
 °C degree_Celsius -|°F degree_Fahrenheit -|KiB kibibyte -|MiB mebibyte -|GiB gibibyte -|TiB tebibyte -
 """
@@ -67,7 +67,7 @@ UNIT_NAMES = {(prefix.strip('-') + symbol): PREFIXES[prefix.strip('-')] + name.r
               for row in UNIT_ROWS.replace('\n', '|').strip('|').split('|')
               for symbol, name, *prefixes in [row.split()] for prefix in prefixes}
 # Other spellings of one symbol. The litre has two symbols, and the letter u stands for the micro sign.
-UNIT_ALIASES = {'degC': '°C', 'degF': '°F', 'Cel': '°C', 'inches': 'inch'}
+UNIT_ALIASES = {'degC': '°C', 'degF': '°F', 'Cel': '°C', 'inches': 'inch', 'N.m': 'N·m', 'kN.m': 'kN·m', 'N.mm': 'N·mm'}
 for _symbol in list(UNIT_NAMES):
     if _symbol.endswith('L'):
         UNIT_ALIASES[_symbol[:-1] + 'l'] = _symbol
@@ -82,7 +82,7 @@ for _name in [*UNIT_NAMES, *UNIT_ALIASES]:
     FOLDED_UNITS.setdefault(_name.casefold(), set()).add(UNIT_ALIASES.get(_name, _name))
 # One key for the spellings of a unit without its case: 'kohm' gives 'kω', and 'uf' gives 'μf'.
 FOLDED_ALIASES = {_name.casefold(): _symbol.casefold() for _name, _symbol in UNIT_ALIASES.items()
-                  if _name.casefold() != _symbol.casefold() and not _symbol.endswith('N·m')}
+                  if _name.casefold() != _symbol.casefold() and 'N·m' not in _symbol}
 
 # Scripts that write words without spaces. The unicode61 tokenizer keeps such a run as one token.
 UNSPACED = '\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff'

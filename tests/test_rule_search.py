@@ -229,7 +229,36 @@ class RuleSearch(unittest.TestCase):
             result = json.loads(done.stdout)
             self.assertEqual(names(result), ['now'])
             self.assertTrue(result['entries'][0]['rules'][0]['source'])
+            self.assertEqual(result['as_of'], AS_OF)
+            self.assertNotIn('dated', result)
             self.assertEqual(path.read_bytes(), before)
+
+    def test_a_request_without_a_date_gives_each_rule_with_its_dates(self):
+        db = new_db()
+        row = lambda name, **fields: dict(dict(rule_id=name, version=1, kind='case', condition='A motor gets hot.',
+                                               action='Act ' + name + '.', passage_id='psg:TEST-OD101-S4'), **fields)
+        ontology.load(db, dict(rules=[row('now'), row('ended', valid_until='2020-12-31'), row('later', valid_from='2999-01-01')]))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict('os.environ', XDG_CONFIG_HOME=folder):
+            path, task = Path(folder) / 'kb.sqlite3', Path(folder) / 'task.txt'
+            with sqlite3.connect(path) as copy:
+                db.backup(copy)
+            self.addCleanup(copy.close)
+            task.write_text(TASK, encoding='utf-8')
+            done = subprocess.run([sys.executable, '-B', ROOT / 'kb/rule_search.py', path, task, '--vectors', 'off'],
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            for result in (json.loads(done.stdout), self.tool(copy)):
+                self.assertIsNone(result['as_of'])
+                self.assertEqual(sorted(names(result)), ['ended', 'later', 'now'])
+                self.assertEqual(result['validity'], 'NO_DATE_IN_QUESTION')
+                self.assertEqual({item['id']: (item['valid_from'], item['valid_until']) for item in result['dated']},
+                                 {'ended': (None, '2020-12-31'), 'later': ('2999-01-01', None)})
+                self.assertIn('The question gives no date. 2 of the 3 records', result['dated_text'])
+                self.assertIn('ended until 2020-12-31', result['dated_text'])
+                shown = {rule['rule_id']: rule for entry in result['entries'] for rule in entry['rules']}
+                self.assertFalse({'valid_from', 'valid_until'} & shown['now'].keys())
+            dated = self.tool(copy, as_of='2020-01-01')
+            self.assertEqual((dated['as_of'], sorted(names(dated)), 'dated' in dated), ('2020-01-01', ['ended', 'now'], False))
 
 
 if __name__ == '__main__':

@@ -269,7 +269,7 @@ def reference_row(hit, versions=None):
     if versions is not None:
         reference['source_revision'] = versions.get(hit['kb'])
     for name in ('record_sha256', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
-                 'path_incomplete', 'valid_until_passed'):
+                 'path_incomplete', 'valid_until_passed', 'valid_from', 'valid_until'):
         if name in hit:
             reference[name] = hit[name]
     if kind == 'rule' and not record.get('passage_id'):
@@ -368,19 +368,17 @@ def kinds_of(args):
 
 
 def count_rules(db):
-    """Return the count of the rules that rule_search.read_rules gives for today, and None when the source cannot give it."""
+    """Return the count of the rules that rule_search.read_rules gives, and None when the source cannot give it."""
     try:
         if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='kb_inference_rule'").fetchone():
             return 0
-        return db.execute("""SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'
-            AND (valid_from IS NULL OR valid_from<=:day) AND (valid_until IS NULL OR valid_until>:day)""",
-                          dict(day=time.strftime('%Y-%m-%d', time.gmtime()))).fetchone()[0]
+        return db.execute("SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'").fetchone()[0]
     except sqlite3.Error:
         return None
 
 
-def ordered_rules(db, term, revision, day):
-    """Every rule of the day in the reading order for a term, and 'on' or the reason why the order uses words only.
+def ordered_rules(db, term, revision):
+    """Every active rule in the reading order for a term, and 'on' or the reason why the order uses words only.
 
     The rules, the vectors and the encoder are those of find_rules. Vector search is OFF until the user turns it on.
     """
@@ -390,11 +388,11 @@ def ordered_rules(db, term, revision, day):
     if count_rules(db) == 0:
         return [], 'no rules'
     if not settings['vectors'] or not revision or not file or not term.strip():
-        rules = rule_search.read_rules(db, day)
+        rules = rule_search.read_rules(db)
         return [rules[number] for number in rule_search.reading_order(rules, term)], (
             'vector search is OFF' if not settings['vectors'] else 'the request or the source gives no vector order')
     name = rule_search._model(settings['model'])[0]
-    rules, vectors, _ = rule_search._prepared(db, file, revision, day, name)
+    rules, vectors, _ = rule_search._prepared(db, file, revision, None, name)
     reason = vectors if isinstance(vectors, str) else 'on'
     if reason == 'on':
         try:
@@ -419,7 +417,8 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     if not isinstance(term, str):
         raise ValueError('term must be a string')
     size = args['page_size'] or 2**63
-    day, states, ranked = time.strftime('%Y-%m-%d', time.gmtime()), [], []
+    from rule_search import dated_fields
+    states, ranked = [], []
     selected = args.get('sources') or list(catalog)
     for alias in selected:
         info = catalog.get(alias, {})
@@ -427,13 +426,13 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
             states.append(dict(kb=alias, outcome='unavailable', match_count=0, reason=info.get('error', 'unknown KB alias'),
                                availability=info.get('_availability', 'unavailable' if info else 'absent')))
             continue
-        state = dict(kb=alias, access='local', attempted=True, queried=True, index='text rules', indexes=['text rules of ' + day])
+        state = dict(kb=alias, access='local', attempted=True, queried=True, index='text rules', indexes=['text rules'])
         try:
             revision, _ = catalog_revision(databases[alias], info)
-            key = _token(['text rules', alias, revision, day, term, _vector_stamp(databases[alias])])
+            key = _token(['text rules', alias, revision, term, _vector_stamp(databases[alias])])
             ordered = _known_ranking(key) if revision else None
             if ordered is None:
-                ordered, vectors = ordered_rules(databases[alias], term, revision, day)
+                ordered, vectors = ordered_rules(databases[alias], term, revision)
                 if revision and vectors in ('on', 'no rules', 'vector search is OFF'):
                     _keep_ranking(key, (ordered, vectors))
             else:
@@ -449,16 +448,18 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     wanted = asked(term)
     notes = [explain(dict(kind='rule'), wanted, [rule['condition'], rule['action']])[1] for _, _, rule in ranked[offset:offset + size]]
     matches = [dict(shaped((alias, 'rule', rule['rule_id'], rule['version']),
-                           {key: rule[key] for key in ('condition', 'action', 'passage_id', 'locator', 'source')}),
+                           {key: rule[key] for key in ('condition', 'action', 'passage_id', 'locator', 'source',
+                                                    'valid_from', 'valid_until') if key in rule}),
                     record_sha256=record_digest(databases[alias], 'rule', rule['rule_id'], rule['version']),
                     rank_score=1.0 / (RANK_BASE + place),
                     match_explanation=dict(mode='auto', matched_fields=['condition', 'action'],
                                            method='reading order of the text rules', source_rank=place, **note))
                for (place, alias, rule), note in zip(ranked[offset:offset + size], notes)]
     more = offset + len(matches) < len(ranked)
+    dates = dated_fields([dict(row['record'], id=row['id']) for row in matches])
     for state in states:
         state['has_more'] = more and any(alias == state['kb'] for _, alias, _ in ranked[offset + size:])
-    return dict(requested=args['_requested'], selected=selected, sources=states, matches=matches, linked=[], links=[],
+    return dict(requested=args['_requested'], selected=selected, sources=states, matches=matches, **dates, linked=[], links=[],
                 link_page=dict(offset=0, limit=LINK_PAGE, has_more=False, next_offset=None), skipped=[],
                 outcome='complete' if all(row['outcome'].startswith('complete') for row in states) else 'incomplete',
                 page=dict(offset=offset, page_size=args['page_size'], total=len(ranked), has_more=more,
@@ -1286,8 +1287,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             revision,_=catalog_revision(db,info)
             if revision is not None and not private_source:     # each read of a private record checks its access again
                 _,sidecar=catalog_revision(db,info,cache=True)
-                key=_token([alias,revision,sorted(info.get('tools',[])),mode,time.strftime('%Y-%m-%d',time.gmtime()),
-                            sidecar,
+                key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,
                             _vector_stamp(db) if mode in {'semantic','hybrid'} else None,
                             {name:value for name,value in args.items() if not name.startswith('_') and name not in
                              ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes')}])
@@ -1732,6 +1732,10 @@ def _confirmed(relation, record, key):
     return any(cite.get('passage_id') == key[2] for cite in record.get(relation, ()))
 
 
+# The marks of every meaning: DERIVED_MARKS without its conditions on the date.
+EVERY_DERIVED_MARK = '\n'.join(line for line in DERIVED_MARKS.splitlines() if '?2' not in line)
+
+
 class _Reader:
     """Read the fields of each dependent that the traversal needs, with one read per record."""
 
@@ -1751,19 +1755,21 @@ class _Reader:
         return self.full[key]
 
     def fields(self, key):
-        """Return origin, verification status and end of validity. A fact needs no full record read."""
+        """Return origin, verification status and the dates of validity. A fact needs no full record read."""
         if key[1] != 'fact':
             record = self.record(key)
+            start, end = _validity(key[1], record)
             return dict(origin=record.get('origin'),
                         verification_status=(record.get('annotations') or {}).get('verification_status'),
-                        end=_validity_end(key[1], record))
-        rows = self.db.execute(f'SELECT origin,valid_until,{self.status} FROM kb_fact WHERE fact_id=?',
+                        start=start, end=end)
+        rows = self.db.execute(f'SELECT origin,valid_from,valid_until,{self.status} FROM kb_fact WHERE fact_id=?',
                                (key[2],)).fetchall()
         if len(rows) != 1:
             raise ValueError('exact fact identity unavailable or ambiguous')
         from annotation_schema import public_annotations
-        annotations = public_annotations(rows[0][2]) or {}
-        return dict(origin=rows[0][0], verification_status=annotations.get('verification_status'), end=rows[0][1])
+        annotations = public_annotations(rows[0][3]) or {}
+        return dict(origin=rows[0][0], verification_status=annotations.get('verification_status'),
+                    start=rows[0][1], end=rows[0][2])
 
     def confirmed(self, relation, source, target, fields):
         if relation == 'inferred_support':
@@ -1798,7 +1804,9 @@ class _Reader:
             raise ValueError('fact trace or premise table unavailable')
         if kind == 'fact':
             marks += [dict(missing='definition', premise_fact_id=r[0], entity_id=r[1], meaning_id=r[2], mark=r[3],
-                           case_id=r[4]) for r in self.db.execute(DERIVED_MARKS, (ident, self.today))]
+                           case_id=r[4]) for r in (
+                self.db.execute(DERIVED_MARKS, (ident, self.today)) if self.today else
+                self.db.execute(EVERY_DERIVED_MARK, (ident,)))]
         return marks
 
 
@@ -1815,12 +1823,14 @@ def _further(reader, target, selected, predicates, visited):
     return False
 
 
-def _validity_end(kind, record):
+def _validity(kind, record):
+    """The first and the last date that a record stores. The end of a fact is the first day without validity."""
     if kind == 'fact':
-        return record.get('valid_until')
+        return record.get('valid_from'), record.get('valid_until')
     if kind == 'resource':
-        return (record.get('dates') or {}).get('applicable_until')
-    return None
+        dates = record.get('dates') or {}
+        return dates.get('applicable_from'), dates.get('applicable_until')
+    return None, None
 
 
 def impact_kinds(info):
@@ -1835,8 +1845,8 @@ def impact_kinds(info):
 
 @contextmanager
 def _as_of_date(db, day):
-    """The view fact_source_passage calls as_of_date(). Register it with the date of the request on a connection
-    without it, and remove it at the end. After the removal, a call of the function raises OperationalError."""
+    """The view fact_source_passage calls as_of_date(). Register it with the date of the request, or with NULL for a request
+    without a date, on a connection without it, and remove it at the end. After the removal, a call of the function raises OperationalError."""
     try:
         db.execute('SELECT as_of_date()')
     except sqlite3.OperationalError:
@@ -1855,6 +1865,7 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
            max_edges=None, today=None, wrap=None):
     """List the records that depend on one record through stored links, level by level, read-only.
 
+    A request without a date gets no date. The reply then gives the validity dates of the dependents of the page.
     The traversal reads every dependent. max_nodes and max_edges stop it early for a caller that asks for this.
     """
     from datetime import date
@@ -1893,7 +1904,7 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
         raise ValueError('database revision unavailable, restart impact')
     tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
     selected, predicates = _impact_relations(db, tables, args.get('relations'))
-    today = today or (date.fromisoformat(args['as_of']).isoformat() if 'as_of' in args else date.today().isoformat())
+    today = today or (date.fromisoformat(args['as_of']).isoformat() if 'as_of' in args else None)
     with _as_of_date(db, today):
         result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
                                 offset, max_nodes, max_edges, today, observe)
@@ -1957,12 +1968,12 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
                     if fields[name] is not None:
                         link[name] = fields[name]
                 visited[source] = visited[target] + [link]
-                dependents.append((source, level, fields['end']))
+                dependents.append((source, level, fields['start'], fields['end']))
                 following.append(source)
         current = following
     page = []
     last = offset + limit if limit else len(dependents)
-    for source, level, end in dependents[offset:last]:
+    for source, level, start, end in dependents[offset:last]:
         path = visited[source]
         try:
             entry = dict(shaped(source, reader.record(source)), depth=level, path=path)
@@ -1979,7 +1990,9 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
         on_path = [item for item in on_path if item['incomplete']]
         if on_path:
             entry['path_incomplete'] = on_path
-        if end and (str(end)[:10] < today or (source[1] == 'fact' and str(end)[:10] == today)):
+        if today is None:
+            entry.update({name: value for name, value in (('valid_from', start), ('valid_until', end)) if value})
+        elif end and (str(end)[:10] < today or (source[1] == 'fact' and str(end)[:10] == today)):
             entry['valid_until_passed'] = end
         page.append(entry)
     if unavailable:
@@ -2017,7 +2030,8 @@ def _impact_levels(databases, dispatch, records, db, tables, args, selected, pre
         scope['statement'] = sorted(set(scope['statement']) | {row[0] for row in names})
     if observe:
         observe('Read impact', kb=alias, kind=kind, dependents=len(dependents), edges=edges)
-    return dict(root=root_entry, request=request, scope=scope, as_of=today,
+    from rule_search import dated_fields
+    return dict(root=root_entry, request=request, scope=scope, as_of=today, **dated_fields(page, today),
                 total_complete=not any(not r.startswith('more dependents') for r in reasons), relations=selected, statement_predicates=predicates, depth=depth,
                 limits=dict(nodes=max_nodes, edges=max_edges), dependents=page, unavailable=unavailable,
                 total=len(dependents), page=dict(offset=offset, limit=limit, snapshot=snapshot,

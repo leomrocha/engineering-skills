@@ -572,14 +572,17 @@ class Coverage(Case):
                 for n, (status, start, end) in enumerate([('active', None, None)] * count + [
                     ('withdrawn', None, None), ('active', None, '2001-01-01'), ('active', '2999-01-01', None)])])
         rows = self.union('The motor gets hot.', kinds=['rule'], page_size=7)
-        self.assertEqual(len(rows), 29)
+        self.assertEqual(len(rows), 33)      # the withdrawn rules stay out, and each rule with a date keeps its place
         self.assertEqual({row[2] for row in rows[:2]}, {'one-03', 'two-03'})
-        self.assertEqual(len(self.call('The motor gets hot.', kind='rule', page_size=500)['matches']), 29)
+        self.assertEqual(len(self.call('The motor gets hot.', kind='rule', page_size=500)['matches']), 33)
+        shown = self.call('plant', kind='rule', page_size=500)
+        self.assertEqual((shown['validity'], len(shown['dated'])), ('NO_DATE_IN_QUESTION', 4))
+        self.assertIn('until 2001-01-01', shown['dated_text'])
         page = self.call('The motor gets hot.', kind='rule', page_size=2)
         self.assertEqual(page['matches'][0]['record'], dict(condition='A motor gets hot.', action='Act.', passage_id='p',
                                                             locator='row 1', source='Guide'))
         states = self.call('bearing')['sources']
-        self.assertEqual([state['rules'] for state in states], [25, 4])
+        self.assertEqual([state['rules'] for state in states], [27, 6])
         self.assertNotIn('rule', {row['kind'] for row in self.call('motor hot plant')['matches']})
         compact = self.call('motor', kinds=['rule'], detail='references', page_size=3)
         self.assertEqual(compact['matches'][0]['metadata']['condition'], 'A motor gets hot.')
@@ -594,7 +597,7 @@ class Coverage(Case):
                 self.call('motor', **args)
         for form in ({}, dict(page_size=0)):
             whole = self.dispatch(self.databases, 'search_kbs', dict(term='motor', kinds=['rule'], sources=['one'], **form))
-            self.assertEqual((len(whole['matches']), whole['page']['total']), (25, 25))
+            self.assertEqual((len(whole['matches']), whole['page']['total']), (27, 27))
 
     def test_a_changed_source_refuses_the_next_suggestions(self):
         self.add('one', facts=40, pages=2)

@@ -254,6 +254,8 @@ TOOL_ARGUMENTS.update({
         'kind': 'Record kind: statement, passage, fact, resource or media. Example: "resource".',
         'id': 'Record ID. Example: "R-SEH-CHANGE-IMPACT".',
         'rev': 'Resource revision. Example: 1.',
+        'as_of': 'Date in the form YYYY-MM-DD: a dependent that ended before it gets valid_until_passed. Without a date the '
+                 'reply gives the start and end dates in dated. Example: "2026-12-20".',
         'limit': 'Count of dependents per page; 0 gives every one. Default 80, or 100 with detail references. Example: 80.',
         'snapshot': 'Continuation from page.snapshot. Example: "92ce...".',
         'offset': 'Dependent offset of the page; take it from page.next_offset. Example: 80.',

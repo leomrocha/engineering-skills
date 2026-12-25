@@ -1882,16 +1882,19 @@ def entity_meanings(db):
 
 
 def expand_query(db, query, tables, as_of=None):
-    """Return, per entity, the other written forms of the current meanings that have the query as a form.
+    """Return, per entity, the other written forms of the meanings that have the query as a form.
 
     The comparison ignores case, diacritics and the characters between words. Each item holds entity_id, label (the
-    canonical form) and forms (form, language, form_type).
+    canonical form) and forms (form, language, form_type). as_of selects the meanings that are current on a date. Without a
+    date every meaning counts, and a form then shows the validity dates of its meaning.
     """
     wanted = _words(query)
     if not wanted or not {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
         return []
     from passages import current_filter
-    condition, dates = current_filter(db, as_of or datetime.now(timezone.utc).date().isoformat())
+    condition, dates = current_filter(db, as_of) if as_of else ('', ())
+    known = {row[1] for row in db.execute('PRAGMA table_info(kb_meaning)')}
+    period = [name if name in known and not as_of else 'NULL' for name in ('valid_from', 'valid_until')]
     current = ' AND ' + condition if condition else ''
     same = file_value(db, 'form_words', _form_words).get(wanted, [])
     if not same:
@@ -1907,22 +1910,27 @@ def expand_query(db, query, tables, as_of=None):
     by_entity = file_value(db, 'entity_meanings', entity_meanings)
     meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
     found = {entity: [] for entity in entities}
-    for entity, form, language, form_type in db.execute(
-            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type FROM kb_meaning m
+    for entity, form, language, form_type, start, end in db.execute(
+            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type,{'m.' * (period[0] != 'NULL') + period[0]},
+                       {'m.' * (period[1] != 'NULL') + period[1]} FROM kb_meaning m
                 CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id)
                 WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}
                 ORDER BY CASE mf.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
                          WHEN 'synonym' THEN 2 ELSE 3 END, f.language<>'en', f.written_form, f.language""",
             (json.dumps(meanings), *dates)):
-        found[entity].append({'form': form, 'language': language, 'form_type': form_type})
+        found[entity].append({'form': form, 'language': language, 'form_type': form_type,
+                              **{name: value for name, value in (('valid_from', start), ('valid_until', end)) if value}})
     groups = []
     for entity, forms in found.items():
-        seen, added = {wanted}, []
+        seen, added = {wanted: None}, []
         for item in forms:
             words = _words(item['form'])
             if words and words not in seen:
-                seen.add(words)
+                seen[words] = item
                 added.append(item)
+            elif words and seen[words] and not {'valid_from', 'valid_until'} & item.keys():
+                # Another meaning without dates gives the same form.
+                seen[words].pop('valid_from', None), seen[words].pop('valid_until', None)
         if added:
             groups.append({'entity_id': entity, 'label': forms[0]['form'], 'forms': added})
     return groups
@@ -2264,7 +2272,8 @@ def describe_discoveries(db, match, chosen):
         text = '\n'.join((record_title, metadata_text, content))
         folded = _folded(text)[0] if groups else ''
         added = [{'entity_id': group['entity_id'], 'label': group['label'], 'form': item['form'],
-                  'language': item['language']} for group in groups for item in group['forms']
+                  'language': item['language'], **{name: item[name] for name in ('valid_from', 'valid_until') if name in item}}
+                 for group in groups for item in group['forms']
                  if _form_in(item['form'], text, folded)]
         if added:
             row['added_forms'] = added

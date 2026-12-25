@@ -22,6 +22,8 @@ Result (JSON):
   next_from   the position of the next page, or null at the end. A page has 1,000 entries by default. --page-size asks
               for another size, and --page-size all gives everything in one page.
   vectors     on, or the reason why the ranking used words only
+  as_of       the date of the request, or null. Without a date the result holds the ended rules too. dated then gives the
+              start and end dates of the shown rules, and dated_text says that the question gives no date.
 --conditions lists the conditions without an answer in place of the entries, the condition with the most rules first.
 --show selects states. Without it the result shows all states.
 --order special numbers the shown entries again and puts the general conditions last ("A team develops software."). It
@@ -32,7 +34,6 @@ from __future__ import annotations
 import argparse
 import collections
 from contextlib import closing
-import datetime
 import hashlib
 import json
 import math
@@ -59,16 +60,35 @@ def condition_id(text):
     return 'cond:' + hashlib.sha256((normal(text) or text).encode()).hexdigest()[:16]
 
 
-def read_rules(db, as_of):
-    """The text rules of one date with the source of each one, in the order of the ID."""
-    rows = db.execute("""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,d.document_id,d.title,e.url
+def dated_fields(records, as_of=None):
+    """The validity of a reply to a request without a date: the records with a start or end date, and a sentence about them.
+
+    Each record holds id and can hold valid_from and valid_until. A request with a date gives an empty result, and so does
+    a reply without a dated record."""
+    dated = [dict(id=record['id'], valid_from=record.get('valid_from'), valid_until=record.get('valid_until'))
+             for record in records if record.get('valid_from') or record.get('valid_until')]
+    if as_of or not dated:
+        return {}
+    ends = [f"{record['id']} until {record['valid_until']}" for record in dated if record['valid_until']]
+    return dict(validity='NO_DATE_IN_QUESTION', dated=dated, dated_text=(
+        f'The question gives no date. {len(dated)} of the {len(records)} records of this reply have validity dates, so their '
+        'validity for this question is unknown. ' + ('End dates: ' + '; '.join(ends) + '.' if ends else 'None of them has an end date.')))
+
+
+def read_rules(db, as_of=None):
+    """The text rules with the source of each one, in the order of the ID. A date selects the rules that are valid on it.
+
+    Without a date, a rule keeps its place and shows its dates."""
+    rows = db.execute("""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,d.document_id,d.title,e.url,
+               r.valid_from,r.valid_until
         FROM kb_inference_rule r LEFT JOIN src_source_passage p USING(passage_id)
         LEFT JOIN document_section s ON s.section_id=p.section_id LEFT JOIN document_edition e USING(edition_id)
         LEFT JOIN source_document d USING(document_id)
-        WHERE r.kind='case' AND r.status='active' AND (r.valid_from IS NULL OR r.valid_from<=:d)
-          AND (r.valid_until IS NULL OR r.valid_until>:d) ORDER BY r.rule_id,r.version""", dict(d=as_of))
+        WHERE r.kind='case' AND r.status='active' AND (:d IS NULL OR (r.valid_from IS NULL OR r.valid_from<=:d)
+          AND (r.valid_until IS NULL OR r.valid_until>:d)) ORDER BY r.rule_id,r.version""", dict(d=as_of))
     names = ('rule_id', 'version', 'condition', 'action', 'passage_id', 'locator', 'document_id', 'source', 'url')
-    return [dict(zip(names, row), condition_id=condition_id(row[2])) for row in rows]
+    return [dict(zip(names, row), condition_id=condition_id(row[2]), **{
+        name: value for name, value in zip(('valid_from', 'valid_until'), row[9:]) if value}) for row in rows]
 
 
 def sentences(task):
@@ -174,9 +194,10 @@ def read_vectors(path, rules, target=None, name=None):
 
 def reading_order(rules, task, vectors=None, encoder=None, name=None):
     """All rule numbers, the best match first. A rule keeps its best sentence, and half of its match with the whole task."""
+    from catalog_ranking import sentence_points
     texts = sentences(task)
-    places = lambda scores: {number: place for place, number in enumerate(
-        sorted(range(len(rules)), key=lambda number: (-scores[number], rules[number]['rule_id'], rules[number]['version'])))}
+    ranked = lambda scores: sorted(range(len(rules)), key=lambda number: (
+        -scores[number], rules[number]['rule_id'], rules[number]['version']))
     sides = []
     if vectors is not None:
         import embedding
@@ -185,17 +206,10 @@ def reading_order(rules, task, vectors=None, encoder=None, name=None):
         query = embedding.cut((encoder or embedding.load(name)).texts(texts, 'query'), size)
         # Six decimals: the order must not depend on the last bits of a sum.
         sides = [(weight, np.round(matrix @ query.T, 6).T.tolist()) for weight, matrix in zip((.5, 1.), vectors)]
-    total = []
-    for number, scores in enumerate(word_scores(rules, texts)):
-        place = places(scores)
-        value = [.5 / (20 + place[rule]) if scores[rule] else 0. for rule in range(len(rules))]
-        for weight, side in sides:
-            place = places(side[number])
-            value = [old + weight / (20 + place[rule]) for rule, old in enumerate(value)]
-        total.append(value)
-    final = [max(column) + .5 * column[0] for column in zip(*total)]
-    place = places(final)
-    return sorted(range(len(rules)), key=place.__getitem__)
+    points = sentence_points([[(.5, [rule for rule in ranked(scores) if scores[rule]]),
+                               *((weight, ranked(side[number])) for weight, side in sides)]
+                              for number, scores in enumerate(word_scores(rules, texts))])
+    return ranked([points.get(number, 0.) for number in range(len(rules))])
 
 
 def same_rules(rules, vectors=None):
@@ -331,8 +345,9 @@ ARGUMENTS = {
                '"Code needs a secret.", "answer": true, "evidence": "the source code holds the database password"}].',
     'show': 'States of the returned rules: applies, open, not_judged, excluded. Default: all. Example: ["applies", "open"].',
     'order': 'task (the best match first) or special (general conditions last, for the rules that apply). Example: "special".',
-    'as_of': 'Date in the form YYYY-MM-DD for the validity of the rules. Default: the current date. Example: "2026-12-20".',
-    'limit': f'Count of entries in a page, with no upper limit. Default {TOOL_PAGE}. Example: 1000.',
+    'as_of': 'Date in the form YYYY-MM-DD: the reply holds the rules that are valid on it. Without a date it holds every '
+             'active rule, and dated gives the start and end dates. Example: "2026-12-20".',
+    'limit': f'Count of entries in a page; 0 gives every entry. Default {TOOL_PAGE}. Example: 1000.',
     'offset': 'Entry offset of the page; take it from page.next_offset. Example: 200.',
     'snapshot': 'Continuation from page.snapshot, with the same other arguments. Example: "92ce...".',
 }
@@ -381,11 +396,12 @@ def tool_query(db, args, revision):
     from catalog_search import _token
     from harness import local_models
     from passages import valid_as_of
+    from settings import count_limit
 
-    day = valid_as_of(args.get('as_of', datetime.date.today().isoformat()))
-    limit, offset = args.get('limit', TOOL_PAGE), args.get('offset', 0)
-    if limit < 1 or offset < 0:
-        raise ValueError('limit must be positive and offset must be nonnegative')
+    day = valid_as_of(args['as_of']) if 'as_of' in args else None
+    limit, offset = count_limit(args.get('limit'), TOOL_PAGE), args.get('offset', 0)
+    if offset < 0:
+        raise ValueError('offset must be nonnegative')
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
     if before is None or not file:
         raise ValueError('database revision unavailable, repeat the call')
@@ -413,12 +429,13 @@ def tool_query(db, args, revision):
         raise ValueError('missing or stale find_rules snapshot, restart at offset 0 without snapshot')
     if revision() != before:
         raise ValueError('database changed during the call, restart at offset 0 without snapshot')
-    keep = ('rule_id', 'condition', 'action', 'passage_id', 'source', 'locator', 'evidence', 'question')
+    keep = ('rule_id', 'condition', 'action', 'passage_id', 'source', 'locator', 'evidence', 'question', 'valid_from', 'valid_until')
     following = result.pop('next_from')
     entries = [dict(position=row['position'], state=row['state'], rules=[
         {key: rule[key] for key in keep if rule.get(key)} for rule in row['rules']]) for row in result['entries']]
-    return dict(as_of=day, rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
-                page=dict(total=result['total'], offset=offset, limit=limit, has_more=following is not None,
+    dates = dated_fields([dict(rule, id=rule['rule_id']) for row in entries for rule in row['rules']], day)
+    return dict(as_of=day, **dates, rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
+                page=dict(total=result['total'], offset=offset, limit=limit or 0, has_more=following is not None,
                           next_offset=following and following - 1, snapshot=snapshot))
 
 
@@ -433,7 +450,7 @@ def main(argv=None):
     parser.add_argument('--answers')
     parser.add_argument('--vectors', choices=('auto', 'on', 'off'), default='auto',
                         help='auto follows the vector setting of the user')
-    parser.add_argument('--as-of', default=datetime.date.today().isoformat())
+    parser.add_argument('--as-of', metavar='DATE', help='the rules that are valid on this date (default: every active rule, with its dates)')
     parser.add_argument('--show', nargs='+', choices=STATES, default=STATES)
     parser.add_argument('--from', dest='start', type=int, default=1)
     parser.add_argument('--page-size', type=lambda text: None if text == 'all' else int(text), default=PAGE)
@@ -462,6 +479,8 @@ def main(argv=None):
         except ValueError as error:
             parser.exit(2, f'{error}\n')
         result['vectors'] = reason
+        shown = [dict(rule, id=rule['rule_id']) for row in result.get('entries', ()) for rule in row['rules']]
+        result = dict(as_of=a.as_of, **dated_fields(shown, a.as_of), **result)
     json.dump(result, sys.stdout, ensure_ascii=False, indent=1)
     print()
 

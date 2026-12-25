@@ -69,7 +69,8 @@ class Quantities(unittest.TestCase):
     def test_names(self):
         self.assertEqual(named_quantities(['7 mΩ, 7 mΩ and 5 a']), [dict(symbol='mΩ', name='milliohm', text='7 mΩ')])
         from units import UNITS
-        plain = [unit for unit in UNITS if unit[0] not in '[1' and not unit.startswith('delta') and not unit.endswith(('By', 'ibit'))]
+        # The symbol "in" of the inch is a word of most texts, so the search takes only inch and inches.
+        plain = [unit for unit in UNITS if unit != 'in' and unit[0] not in '[1' and not unit.startswith('delta') and not unit.endswith(('By', 'ibit'))]
         self.assertEqual([unit for unit in plain if not catalog_ranking.unit_name(catalog_ranking.unit_key(unit))], [])
 
     def test_a_long_text_takes_bounded_time(self):
