@@ -1,4 +1,6 @@
 """Benchmark code kb/benchmark.py: runs without a model. Agent calls go to a stub."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -363,18 +365,30 @@ class MeasureValueTests(unittest.TestCase):
         self.assertEqual(entry['value'], 1.0)
         self.assertEqual([(pair['gold'], pair['found']) for pair in entry['differing_definitions']],
                          [('The valve is open', 'The valve is not open')])
+        notes = '\n'.join(benchmark.measure_notes('M5', entry))
+        self.assertIn('no statement for subclass_pairs, domain_range, so the value leaves out these components', notes)
+        self.assertIn('1 matched definitions have another text than the gold files', notes)
+        self.assertIn("gold 'The valve is open', found 'The valve is not open'", notes)
         japanese = ':A a owl:Class ; skos:definition "この弁は通常時に全開である" .\n'
         entry = self.gold(japanese, japanese.replace('全開', '全閉'))
         self.assertEqual((entry['value'], len(entry['differing_definitions'])), (1.0, 1))
         self.assertIsNone(self.gold('', text)['value'])
 
-    def sample(self, reply):
+    def test_m7_gives_the_agent_the_complete_text_of_a_passage(self):
+        with mock.patch.object(benchmark, '_digest_of', return_value='d'):
+            self.sample(dict(verdicts={}), text='x' * 50000 + ' the definition')
+        [record, *_] = self.packet['records']
+        self.assertEqual(record['span'], 'x' * 50000 + ' the definition')
+
+    def sample(self, reply, text='text'):
         rows = [(f'm{n}', 'a definition', 'p') for n in range(30)]
         subject = mock.Mock(has_db=True, dbs=[mock.Mock(execute=mock.Mock(return_value=rows))])
         log = mock.Mock(call=mock.Mock(return_value=reply), models=mock.Mock(return_value='x'))
         ctx = dict(agents=True, map_entries=['x'], seed=1, sample_size=30, log=log)
-        with mock.patch.object(benchmark, 'span_texts', return_value={'p': ['text']}):
-            return benchmark.m7_sample(subject, ctx)
+        with mock.patch.object(benchmark, 'span_texts', return_value={'p': [text]}):
+            entry = benchmark.m7_sample(subject, ctx)
+        self.packet = log.call.call_args.args[1]
+        return entry
 
     def test_result_names_the_source_of_the_as_of_date(self):
         with mock.patch.object(benchmark, '_as_of_of', return_value=None):
@@ -545,6 +559,12 @@ class CompareTests(unittest.TestCase):
         old = {key: value for key, value in before.items() if key != 'outcomes'}
         code, result = self.compare_tests(old, before)
         self.assertEqual((code, result['test_changes']['identifiers']), (0, 'not recorded'))
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            code, result = self.compare_tests(dict(old, ran=900), dict(old, ran=1))
+        self.assertEqual(code, 0)
+        self.assertIn('no test identifiers', errors.getvalue())
+        self.assertIn('before 900, after 1', errors.getvalue())
+        self.assertEqual(self.compare_tests(before, before)[1]['notes'], [])
 
     def test_absent_measure_is_unavailable_and_the_last_run_of_a_folder_counts(self):
         self.write_run('before', '20261201T000000', dict(M1=4, M2=0.5))

@@ -842,7 +842,7 @@ def m7_sample(subject, ctx):
                 'SELECT meaning_id,definition,passage_id FROM current_meaning WHERE passage_id IS NOT NULL ORDER BY 1'):
             if passage in spans:
                 records.append(dict(meaning_id=meaning, definition=definition, passage_id=passage,
-                                    span=' '.join(spans[passage])[:3000]))
+                                    span=' '.join(spans[passage])))
     if not records:
         return None
     size = min(ctx['sample_size'], len(records))
@@ -1425,6 +1425,30 @@ def run_conditions(results):
     return states
 
 
+def measure_notes(key, entry):
+    """The sentences on what the value of the measure entry leaves out, for the text of the command run."""
+    name, notes = f'{key} {entry["name"]}', [entry['cause']] if entry.get('cause') else []
+    absent = [part for part, scores in (entry.get('components') or {}).items() if not scores['in_mean']]
+    if absent:
+        notes.append(f'the gold files hold no statement for {", ".join(absent)}, so the value leaves out these components')
+    differing = entry.get('differing_definitions') or []
+    if differing:
+        notes.append(f'{len(differing)} matched definitions have another text than the gold files. The match compares '
+                     f'words, not meaning')
+        notes += [f'{pair["term"]}: gold {pair["gold"]!r}, found {pair["found"]!r}' for pair in differing]
+    return [f'{name}: {note}' for note in notes]
+
+
+def test_notes(tests):
+    """The sentence for a comparison of test records without test identifiers (compare_tests)."""
+    ran = tests['ran']
+    if tests['identifiers'] == 'compared' or ran['before'] is None and ran['after'] is None:
+        return []
+    old, new = (NOT_RECORDED if value is None else value for value in ran.values())
+    return [f'tests: at least one record holds no test identifiers, so the comparison reads the counts only and names no '
+            f'removed test. Tests that ran: before {old}, after {new}']
+
+
 def _side_text(entry, side):
     """The value of a side of a measure entry with its counts."""
     counts = entry.get(f'counts_{side}') or {}
@@ -1483,7 +1507,7 @@ def compare(before, after, tolerance=0, accept_smaller_base=False):
     a value on one side only, and tests.no_longer_passed), conditions (run_conditions), not_comparable (another
     condition or another digest of the measure code), smaller_base (a ratio measure whose denominator falls by more
     than the tolerance; accept_smaller_base true lets it pass), causes (one sentence per part that stops a passed
-    comparison) and passed (true, false, or null without
+    comparison), notes (test_notes: test records without identifiers) and passed (true, false, or null without
     result). A measure of BAD_DIRECTION without an entry in both result files gets the move NOT_MEASURED; a measure of
     BAD_DIRECTION with an entry but without a number value in both result files gets the move ABSENT. Both moves block
     nothing. The tolerance applies to the measures of BAD_DIRECTION, not to the test counts."""
@@ -1535,6 +1559,7 @@ def compare(before, after, tolerance=0, accept_smaller_base=False):
     return dict(before=str(files['before']), after=str(files['after']), tolerance=tolerance, measures=measures,
                 conditions=conditions, tests=counts, test_changes=tests, worse=worse, unavailable=unavailable,
                 not_comparable=not_comparable, smaller_base=smaller_base, accept_smaller_base=accept_smaller_base,
+                notes=test_notes(tests),
                 causes=causes or ([] if compared else ['no measure of M1 to M5 has a value in both run folders']),
                 passed=passed)
 
@@ -1587,14 +1612,14 @@ def main(argv=None):
         if result['as_of_source'] == RUN_DAY:
             print(f'as_of {result["as_of"]}: {RUN_DAY}', file=sys.stderr)
         for key, entry in result['measures'].items():
-            if entry.get('cause'):
-                print(f'{key} {entry["name"]}: {entry["cause"]}', file=sys.stderr)
+            for note in measure_notes(key, entry):
+                print(note, file=sys.stderr)
     elif a.action == 'rescore':
         print(json.dumps(rescore(a.run_dir, a.source), indent=1))
     elif a.action == 'compare':
         result = compare(a.before, a.after, a.tolerance, a.accept_smaller_base)
         print(json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False))
-        for cause in result['causes']:
+        for cause in result['causes'] + result['notes']:
             print(cause, file=sys.stderr)
         return {True: 0, False: 1}.get(result['passed'], COMPARE_NO_RESULT)
     else:
