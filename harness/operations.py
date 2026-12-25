@@ -3031,6 +3031,24 @@ def retire_intermediates(store, lifetimes, *, authorized=()):
     return dict(outputs=rows, bytes=totals, eligible=[r["pin"] for r in rows if r["disposition"] == "eligible"])
 
 
+def rejected_verdict(value):
+    if isinstance(value, str):
+        return value in {"FAIL", "REJECT", "REJECTED"}
+    if isinstance(value, dict):
+        return any(rejected_verdict(value.get(key)) for key in ("state", "status", "decision", "verdict")
+                   if isinstance(value.get(key), str))
+    return False
+
+
+def stage_verdict(verdicts):
+    """One engineering verdict from the verdicts of all receipts of a stage. The order of the receipts has no effect."""
+    if any(map(rejected_verdict, verdicts)):
+        return "FAIL"
+    if all(value in (None, "NOT_REQUIRED") for value in verdicts):
+        return "NOT_REQUIRED" if "NOT_REQUIRED" in verdicts else None
+    return "PASS" if all(value in ("PASS", "NOT_REQUIRED") for value in verdicts) else "OPEN"
+
+
 def rejected_result(job, state=None):
     output = job.get("result")
     finding = job.get("engineering_verdict")
@@ -3046,15 +3064,7 @@ def rejected_result(job, state=None):
                 and all(type(row) is dict and row.get("state") in {"PASS", "FAIL", "OPEN"}
                         for row in purposes.values())):
             findings.append(purpose_verdict(purposes))
-    def rejected(value):
-        if isinstance(value, str):
-            return value in {"FAIL", "REJECT", "REJECTED"}
-        if isinstance(value, dict):
-            return any(isinstance(value.get(key), str) and value.get(key) in {"FAIL", "REJECT", "REJECTED"}
-                       for key in ("state", "status", "decision", "verdict"))
-        return False
-
-    if any(rejected(value) for value in findings):
+    if any(rejected_verdict(value) for value in findings):
         return True
     # Explicit assumption records can reject an otherwise passing aggregate verdict.
     roots = [output, output.get("result") if isinstance(output, dict) else None]
@@ -4284,10 +4294,12 @@ def check_stage(
 
     complete = state["stage_results"].get(digest(ref))
     if complete:
+        require(complete.get("engineering_verdict") != "FAIL", f"prerequisite engineering verdict is FAIL: {stage['id']}")
         require(
             not stage.get("engineering_verdict_required")
             or complete.get("engineering_verdict") == "PASS",
-            f"prerequisite engineering verdict required: {stage['id']}",
+            f"prerequisite engineering verdict required: {stage['id']}"
+            + "".join(f". No verdict from effect {name}" for name in complete.get("verdict_missing", ())),
         )
         decision = state["decision_events"].get(complete["authorization"])
         require(
@@ -4321,6 +4333,28 @@ def check_stage(
     )
     checked[stage["id"]] = dependencies
     return dependencies
+
+
+def open_prerequisites(dependencies):
+    """The prerequisite stages of a dependency map whose engineering verdict is open, each with a text."""
+    rows = []
+    for name, row in (dependencies or {}).items():
+        result = row.get("result") or {}
+        if result.get("engineering_verdict") != "OPEN":
+            continue
+        missing = list(result.get("verdict_missing", ()))
+        rows.append(dict(stage=name, engineering_verdict="OPEN", missing=missing,
+                         reason=f"The engineering verdict of the prerequisite stage {name} is open."
+                         + (f" The receipt of the effect {', '.join(missing)} states no verdict." if missing else "")))
+    return rows
+
+
+def stage_ready(state, job):
+    """Mark a prepared stage request, with each prerequisite whose verdict is open."""
+    job.update(stage_readiness="READY", next="run this operation under its recorded stage authorization")
+    event = state["decision_events"].get(job["stage_ref"]["authorization_event_id"], {})
+    if found := open_prerequisites(event.get("dependency_pins")):
+        job["open_subjects"] = found
 
 
 def authorization_is_current(events, authorization):
@@ -4832,13 +4866,36 @@ def stage_check(store, request):
         return dict(status="AUTHORIZED", handoff_id=handoff_id, effect_id=effect_id)
 
 
-def record_stage_result(state, ref, result_digest, verdict=None):
-    if ref and (verdict is None or verdict in ("PASS", "NOT_REQUIRED")):
+def record_stage_result(state, ref, result_digest, verdict=None, missing=()):
+    """Store the verdict of the newest result of a stage. `missing` names each effect whose receipt states no verdict."""
+    if ref:
         state["stage_results"][digest(identity(ref))] = dict(
             authorization=ref["authorization_event_id"],
             result_digest=result_digest,
-            engineering_verdict=verdict,
+            engineering_verdict=stage_verdict([verdict]),
+            **(dict(verdict_missing=list(missing)) if missing else {}),
         )
+
+
+def effect_receipts(state, ref, request_id):
+    """The handoffs of one CAD request and stage authorization by effect ID."""
+    return {row["effect_id"]: row for row in state["stage_handoffs"].values()
+            if row["request_id"] == request_id and row["stage_ref"] == ref}
+
+
+def recorded_verdicts(related):
+    return {name: row["receipt"].get("engineering_verdict") for name, row in related.items() if row["status"] == "RECORDED"}
+
+
+def failed_effects(related):
+    """The outcome of each effect whose recorded receipt reports a failure."""
+    found = {}
+    for name, row in related.items():
+        if row["status"] == "RECORDED":
+            outcome = (row.get("effect_check") or {}).get("status", row["receipt"]["software_status"])
+            if outcome not in RESULT_PASS:
+                found[name] = outcome
+    return found
 
 
 RESULT_BINDING_FIELDS = {"target", "payload_digest", "effect_id"}
@@ -4919,6 +4976,9 @@ def stage_result(store, request):
         job = state["jobs"][row["request_id"]]
         if "effect_check" in row:
             reply["effect_check"] = row["effect_check"]
+        related = effect_receipts(state, row["stage_ref"], row["request_id"])
+        # The failure of one effect holds the job in FAILED. The receipt of another effect stays usable.
+        failed = {"FAILED"} if failed_effects(related) else set()
         if "receipt" in row:
             submitted = {
                 k: v for k, v in request.items() if k not in RESULT_BINDING_FIELDS
@@ -4933,12 +4993,8 @@ def stage_result(store, request):
                 return dict(
                     reply, status="QUARANTINED", current=False, reason=row["gap"]
                 )
-            statuses = {"HANDED_OFF", "VERIFIED"}
-            if (recorded["software_status"] not in RESULT_PASS
-                    or row.get("effect_check", {}).get("status", "VERIFIED") != "VERIFIED"):
-                statuses.add("FAILED")
             try:
-                current_cad_result(store, state, policy, row, job, statuses)
+                current_cad_result(store, state, policy, row, job, {"HANDED_OFF", "VERIFIED"} | failed)
             except (ValueError, KeyError, TypeError, OSError) as exc:
                 return dict(
                     reply,
@@ -4950,14 +5006,8 @@ def stage_result(store, request):
             return dict(reply, status=row["status"], current=True)
         try:
             authority = current_cad_result(
-                store, state, policy, row, job, {"HANDED_OFF"}
+                store, state, policy, row, job, {"HANDED_OFF"} | failed
             )
-            related = {
-                r["effect_id"]: r
-                for r in state["stage_handoffs"].values()
-                if r["request_id"] == row["request_id"]
-                and r["stage_ref"] == row["stage_ref"]
-            }
             children = [
                 r
                 for r in authority["effects"]
@@ -4978,7 +5028,8 @@ def stage_result(store, request):
             state["quarantine"].append(
                 dict(handoff_id=row["handoff_id"], receipt=request, reason=str(exc))
             )
-            job.update(status="QUARANTINED", gap=str(exc))
+            job.setdefault("effect_gaps", {})[row["effect_id"]] = str(exc)
+            job.update(status="QUARANTINED", gap=job["gap"] if failed and job.get("gap") else str(exc))
         else:
             declared = next(item for item in authority["effects"] if item["effect_id"] == row["effect_id"])
             expected = declared.get("expected_effect")
@@ -4994,20 +5045,25 @@ def stage_result(store, request):
                 row["effect_check"] = reply["effect_check"] = check
                 outcome = check["status"]
             row.update(status="RECORDED", receipt=request)
-            if outcome in {"FAILED", "UNKNOWN", "NO_EFFECT"}:
-                job.update(status="FAILED", gap=outcome)
-                if "effect_check" in row:
-                    job["effect_check"] = row["effect_check"]
-            elif all(
-                related.get(item["effect_id"], {}).get("status") == "RECORDED"
-                for item in authority["effects"]
-            ):
+            verdicts = recorded_verdicts(related)
+            complete = all(related.get(item["effect_id"], {}).get("status") == "RECORDED"
+                           for item in authority["effects"])
+            verdict = stage_verdict(list(verdicts.values()))
+            if verdict == "FAIL" or complete and verdict is not None:
+                job["engineering_verdict"] = verdict
+            if failed_effects(related):
+                if outcome in {"FAILED", "UNKNOWN", "NO_EFFECT"}:
+                    job.setdefault("effect_gaps", {})[row["effect_id"]] = outcome
+                    if not failed:
+                        job["gap"] = f"{row['effect_id']}: {outcome}"
+                        if "effect_check" in row:
+                            job["effect_check"] = row["effect_check"]
+                job["status"] = "FAILED"
+            elif complete:
                 job.update(status="VERIFIED", output_digest=request["result_digest"])
                 record_stage_result(
-                    state,
-                    row["stage_ref"],
-                    request["result_digest"],
-                    request.get("engineering_verdict"),
+                    state, row["stage_ref"], request["result_digest"], verdict,
+                    [name for name, value in verdicts.items() if value is None] if verdict == "OPEN" else (),
                 )
         if row["status"] == "QUARANTINED":
             operation_incident(
@@ -5612,8 +5668,7 @@ def prepare(store, op, request):
             )
             job["status"] = "PENDING"
             if authority:
-                job.update(stage_readiness="READY",
-                           next="run this operation under its recorded stage authorization")
+                stage_ready(state, job)
             state["jobs"][ident] = job
             job["functional_context"] = functional
             return prepare_recall_reply(job, recall)
@@ -5950,8 +6005,7 @@ def prepare(store, op, request):
                 if current != request.get("previous_digest"):
                     job.update(status="BLOCKED", gap="stale output approval")
         if job["status"] == "PENDING" and authority:
-            job.update(stage_readiness="READY",
-                       next="run this operation under its recorded stage authorization")
+            stage_ready(state, job)
         old = state["jobs"].get(ident)
         if old is not None:
             require(old["fingerprint"] == fingerprint, "request ID conflict")
@@ -6039,8 +6093,9 @@ def stage_next(store, state, job, *, observations=None):
     for successor in successors:
         key = dict(identity(ref), stage_id=successor["id"])
         try:
-            check_stage(store, state, control, route, successor, route["route"]["scope"],
-                        observations=observations)
+            subjects = open_prerequisites(check_stage(
+                store, state, control, route, successor, route["route"]["scope"], observations=observations))
+            found = dict(open_subjects=subjects) if subjects else {}
             events = stage_events(state, key)
             for event in reversed(events):
                 record = event["record"]
@@ -6053,11 +6108,11 @@ def stage_next(store, state, job, *, observations=None):
                                       mode=control["governed_operations"][operation], observations=observations)
                     return dict(status="READY", stage=successor["id"], request_id=record["request_id"],
                                 authorization=record["event_id"], scope=record["scope"],
-                                blockers=blocked,
+                                blockers=blocked, **found,
                                 unchecked=[row["id"] for row in successors[successors.index(successor) + 1:]])
                 if record["disposition"] == "ready" and not successor.get("operation"):
                     return dict(status="READY", stage=successor["id"], decision=record["event_id"],
-                                scope=record["scope"], blockers=blocked,
+                                scope=record["scope"], blockers=blocked, **found,
                                 unchecked=[row["id"] for row in successors[successors.index(successor) + 1:]])
             blocked.append(dict(stage=successor["id"], reason="current authorization required"))
         except (KeyError, OSError, TypeError, ValueError) as error:
@@ -6420,6 +6475,14 @@ def stage_kb_impacts(store, roots, *, state=None):
     return changes, impacts
 
 
+def rejected_control(job):
+    """The next action for a verified request whose recorded engineering verdict rejects the result, or None."""
+    if job.get("status") != "VERIFIED" or not rejected_result(job):
+        return None
+    return dict(action="read the rejected result and authorize a correction", request_id=job.get("request_id"),
+                reason="The recorded engineering verdict is FAIL.")
+
+
 def recorded_task_control(job):
     """Describe recovery from recorded evidence without performing a lookup."""
     status = job.get("status")
@@ -6429,7 +6492,8 @@ def recorded_task_control(job):
                     reason="The recorded stage authority or decision is unavailable.",
                     recovery_reference=guard.get("recovery_reference"))
     if status == "VERIFIED":
-        return job.get("next_stage") or dict(status=status, action="read the recorded result for the decision")
+        return rejected_control(job) or job.get("next_stage") or dict(
+            status=status, action="read the recorded result for the decision")
     if status == "PENDING":
         return dict(command=f'eng_sk cancel {job["request_id"]}', action="cancel prepared request")
     if status in {"CLAIMED", "HANDED_OFF"}:
@@ -6535,7 +6599,7 @@ def task_control(store, state, job, *, observations=None):
     observations = {} if observations is None else observations
     status = job.get("status")
     if status == "VERIFIED":
-        return stage_next(store, state, job, observations=observations)
+        return rejected_control(job) or stage_next(store, state, job, observations=observations)
     if status in {"PENDING", "CLAIMED", "HANDED_OFF"} and job.get("stage_ref"):
         try:
             policy = resolve(store, state)
@@ -7915,6 +7979,8 @@ def compact_job(job, *, control=None):
         summary.update(receipt_conflict=compact_conflict_projection(conflict), conflict_notice=notice,
                        decision_history_reference=dict(request_id=job["request_id"],
                                                        tool="eng_sk_status", detail="task"))
+    if job.get("open_subjects"):
+        summary["open_subjects"] = job["open_subjects"]
     if isinstance(job.get("goal_summary"), dict):
         summary["goal_summary"] = job["goal_summary"]
         if job["goal_summary"].get("conflicts"):
@@ -9282,8 +9348,17 @@ def recall_in_bounds(row, bounds):
     )
 
 
+def with_effect_verdict(state, job):
+    """Read the verdict of a CAD job from its receipts when an earlier version stored none in the job."""
+    if job.get("runner") != "cad" or "engineering_verdict" in job:
+        return job
+    verdict = stage_verdict(list(recorded_verdicts(effect_receipts(state, job.get("stage_ref"), job["request_id"])).values()))
+    return job if verdict is None else dict(job, engineering_verdict=verdict)
+
+
 def recall_task(store, state, job, *, since=None, reference=None):
     observations = {}
+    verdict_job = with_effect_verdict(state, job)
     scope = job_recall_scope(job)
     projection = recall_projection(
         store, state, scope, current_request=job.get("request"),
@@ -9306,7 +9381,8 @@ def recall_task(store, state, job, *, since=None, reference=None):
     receipt = cursor(latest, rows)
     task = dict(request_id=job["request_id"], status=job["status"], scope=scope,
                 receipt_revision=receipt, references=rows, diagnostics=projection["diagnostics"],
-                control=task_control(store, state, job, observations=observations),
+                control=task_control(store, state, verdict_job, observations=observations),
+                **({"engineering_verdict": verdict_job["engineering_verdict"]} if "engineering_verdict" in verdict_job else {}),
                 impact=stage_observed_impact(store, state, job, observations=observations),
                 more_references=False)
     if since is not None:
