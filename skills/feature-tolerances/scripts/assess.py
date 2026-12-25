@@ -52,44 +52,167 @@ def interval(bounds):
     return ends
 
 
-def assess(record):
+def in_interval(value, bounds):
+    for side, (limit, inclusive) in bounds.items():
+        if value == limit and not inclusive:
+            return False
+        if (side == "lower" and value < limit) or (side == "upper" and value > limit):
+            return False
+    return True
+
+
+def outcome(low, high, bounds):
+    """Compare each value from low to high: WITHIN or OUTSIDE when all agree, else OPEN."""
+    if in_interval(low, bounds) and in_interval(high, bounds):
+        return "WITHIN"
+    below = "lower" in bounds and not in_interval(high, {"lower": bounds["lower"]})
+    above = "upper" in bounds and not in_interval(low, {"upper": bounds["upper"]})
+    return "OUTSIDE" if below or above else "OPEN"
+
+
+def magnitudes(source, name):
+    """Return the lower and upper uncertainty of an observation and the names of the absent ones."""
+    given = source.get("uncertainty")
+    if given is None:
+        return Decimal(0), Decimal(0), [f"{name}.uncertainty"]
+    if isinstance(given, dict):
+        unknown = set(given).difference(("lower", "upper"))
+        if unknown:
+            raise ValueError(f"{name}.uncertainty has unexpected fields {sorted(unknown)}")
+    else:
+        given = {"lower": given, "upper": given}
+    sides, missing = [], []
+    for side in ("lower", "upper"):
+        if given.get(side) is None:
+            missing.append(f"{name}.uncertainty.{side}")
+            sides.append(Decimal(0))
+        else:
+            sides.append(number(given[side]))
+            if sides[-1] < 0:
+                raise ValueError(f"{name}.uncertainty.{side} is a magnitude and cannot be negative")
+    return *sides, missing
+
+
+def compare(value, bounds, source, name):
+    """Compare a value and its uncertainty with limits. Return the result, the point result, a reason and the
+    absent uncertainty fields."""
+    lower, upper, missing = magnitudes(source, name)
+    point = outcome(value, value, bounds)
+    status = outcome(value - lower, value + upper, bounds)
+    unit = f" {source['unit']}" if source.get("unit") else ""
+    limits = " and ".join(f"{side} limit {limit}{unit} ({'inclusive' if inclusive else 'exclusive'})"
+                          for side, (limit, inclusive) in bounds.items())
+    reason = f"value {value}{unit}, {limits}: {point}"
+    if lower or upper:
+        reason += f"; uncertainty interval {value - lower}{unit} to {value + upper}{unit}: " + (
+            status if status != "OPEN" else "the interval crosses a limit")
+    return status, point, reason, missing
+
+
+def explained(status, reason, missing, unused, **details):
+    """Add to a reason each absent field and each field that the comparison does not use."""
+    if missing:
+        reason += f". Fields without a value: {', '.join(missing)}. The result {status} states nothing about them"
+    if unused:
+        reason += f". Fields that the comparison does not use: {', '.join(unused)}. The result {status} states nothing " \
+                  "about them"
+    return {"status": status, **details, "reason": reason + ".", "missing_fields": missing, "unused_fields": unused}
+
+
+def text_field(obj, key, name, missing):
+    """Read an optional text. A field without a value goes to the list of absent fields."""
+    if obj.get(key) is None:
+        missing.append(name)
+        return None
+    return label(obj[key], name)
+
+
+def assess_record(record):
+    """Compare the observation of a record with its own requirement. State the reason and each unused field."""
     if not isinstance(record, dict):
         raise ValueError("expected a project record")
+    missing = []
     for key in ("project", "revision", "feature", "characteristic", "unit"):
-        label(record.get(key), key)
+        text_field(record, key, key, missing)
+    used = {"project", "revision", "feature", "characteristic", "unit", "requirement", "proposal", "observation"}
+    ends = None
     req = record.get("requirement")
-    if not isinstance(req, dict):
-        raise ValueError("missing requirement object")
-    state = req.get("state")
-    if state == "UNDEFINED":
-        fields(req, ("state", "reason"))
-        label(req["reason"], "reason")
-    elif state == "SPECIFIED":
-        fields(req, ("state", "source", "range"))
-        label(req["source"], "requirement source")
-        ends = interval(req["range"])
+    if req is None:
+        missing.append("requirement")
+        cause = "the record holds no requirement"
+    elif not isinstance(req, dict):
+        raise ValueError("requirement must be an object")
     else:
-        raise ValueError("state must be UNDEFINED or SPECIFIED")
+        state = text_field(req, "state", "requirement.state", missing)
+        if state is None:
+            cause = "the requirement holds no state"
+        elif state == "UNDEFINED":
+            fields(req, ("state",), ("reason",))
+            text_field(req, "reason", "requirement.reason", missing)
+            cause = "the requirement is undefined"
+        elif state == "SPECIFIED":
+            fields(req, ("state",), ("source", "range"))
+            text_field(req, "source", "requirement.source", missing)
+            if req.get("range") is None:
+                missing.append("requirement.range")
+                cause = "the requirement holds no range"
+            else:
+                ends = interval(req["range"])
+        else:
+            raise ValueError("state must be UNDEFINED or SPECIFIED")
     if "proposal" in record:
         proposal = record["proposal"]
-        fields(proposal, ("range", "basis"))
+        fields(proposal, ("range",), ("basis",))
         interval(proposal["range"])
-        label(proposal["basis"], "proposal basis")
-    if "observation" in record:
-        obs = record["observation"]
-        fields(obs, ("value", "unit", "source"))
-        label(obs["source"], "observation source")
-        if obs["unit"] != record["unit"]:
+        text_field(proposal, "basis", "proposal.basis", missing)
+    obs, value, differences, unused = record.get("observation"), None, [], []
+    if obs is None:
+        missing.append("observation")
+    elif not isinstance(obs, dict):
+        raise ValueError("observation must be an object")
+    else:
+        text_field(obs, "source", "observation.source", missing)
+        unit = text_field(obs, "unit", "observation.unit", missing)
+        if None not in (unit, record.get("unit")) and unit != record["unit"]:
             raise ValueError("observation and requirement units differ")
-        value = number(obs["value"])
-    if state == "UNDEFINED" or "observation" not in record:
-        return "OPEN"
-    for side, (limit, inclusive) in ends.items():
-        if value == limit and not inclusive:
-            return "OUTSIDE"
-        if (side == "lower" and value < limit) or (side == "upper" and value > limit):
-            return "OUTSIDE"
-    return "WITHIN"
+        if obs.get("value") is None:
+            missing.append("observation.value")
+        else:
+            value = number(obs["value"])
+        for key in obs:
+            if key in ("value", "unit", "source", "uncertainty"):
+                continue
+            # A condition that both sides state, for example a datum or a temperature, needs one value.
+            if key not in record:
+                unused.append(f"observation.{key}")
+            elif obs[key] != record[key]:
+                differences.append(key)
+                used.add(key)
+            else:
+                used.add(key)
+    unused = [key for key in record if key not in used] + unused
+    if ends is None or value is None:
+        if ends is not None:
+            cause = "no observation" if obs is None else "the observation holds no value"
+        elif value is None:
+            cause += " and the record holds no observed value"
+        magnitudes(obs or {}, "observation")
+        return explained("OPEN", cause, missing, unused)
+    status, point, reason, absent = compare(value, ends, obs, "observation")
+    missing += absent
+    if differences:
+        status = "OPEN"
+        reason += ". The observation and the record state different values for " + ", ".join(
+            f"{key} ({json.dumps(obs[key], ensure_ascii=False)} and {json.dumps(record[key], ensure_ascii=False)})"
+            for key in differences)
+    elif {"unit", "observation.unit"} & set(missing):
+        status = "OPEN"
+        reason += ". The comparison uses the numbers without a common unit"
+    return explained(status, reason, missing, unused, point_status=point)
+
+
+def assess(record):
+    return assess_record(record)["status"]
 
 
 def unique_keys(pairs):
@@ -146,15 +269,6 @@ def read_rules(path):
     return rules
 
 
-def in_interval(value, bounds):
-    for side, (limit, inclusive) in bounds.items():
-        if value == limit and not inclusive:
-            return False
-        if (side == "lower" and value < limit) or (side == "upper" and value > limit):
-            return False
-    return True
-
-
 def assess_rules(record, rules):
     """Resolve an explicitly sourced, size-bounded rule without changing the legacy requirement."""
     requirement = record.get("requirement")
@@ -163,14 +277,12 @@ def assess_rules(record, rules):
             raise ValueError("requirement must be an object")
         state = requirement.get("state")
         if state == "SPECIFIED":
-            status = assess(record)
-            return {"status": status, "resolved": status != "OPEN", "basis": "record.requirement"}, \
-                0 if status != "OPEN" else 1
-        provisional = state == "PROVISIONAL"
-        if state not in ("UNDEFINED", "PROVISIONAL", None):
-            provisional = True
+            assessment = assess_record(record)
+            resolved = assessment["status"] != "OPEN"
+            return {**assessment, "resolved": resolved, "basis": "record.requirement"}, 0 if resolved else 1
+        established = state in ("UNDEFINED", None)
     else:
-        provisional = False
+        established = True
 
     measurement = record.get("measurement")
     if not isinstance(measurement, dict):
@@ -225,17 +337,17 @@ def assess_rules(record, rules):
     if contradictory:
         return open_assessment("measurement contains fields for a conflicting measurement type", **summary), 1
 
-    allowed_measurement = {"type", "unit", "source"} | ({"male", "opening", "axis"} if kind == "mating_fit"
-                                                            else {"value", "size"})
-    extra_measurement = set(measurement).difference(allowed_measurement)
-    if extra_measurement:
-        raise ValueError(f"measurement has unexpected fields {sorted(extra_measurement)}")
+    allowed_measurement = {"type", "unit", "source", "uncertainty"} | (
+        {"male", "opening", "axis"} if kind == "mating_fit" else {"value", "size"})
+    unused = [key for key in record if key not in ("project", "revision", "requirement", "selection", "measurement")] \
+        + [f"measurement.{key}" for key in measurement if key not in allowed_measurement]
 
     def unresolved(reason, **details):
-        return open_assessment(reason, **summary, **details), 1
+        return open_assessment(reason, **summary, **details, unused_fields=unused), 1
 
-    if provisional:
-        return unresolved("record requirement is provisional or unresolved", basis="record.requirement")
+    if not established:
+        return unresolved("the state of the record requirement is neither SPECIFIED nor UNDEFINED",
+                          basis="record.requirement")
 
     selection = record.get("selection")
     if not isinstance(selection, dict):
@@ -290,10 +402,10 @@ def assess_rules(record, rules):
     if "range" not in rule:
         return unresolved("matching rule lacks signed limits", rule_id=rule["id"])
     limits = interval(rule["range"])
-    status = "WITHIN" if in_interval(observed, limits) else "OUTSIDE"
+    status, point, reason, absent = compare(observed, limits, measurement, "measurement")
     assessment = {
-        "status": status,
-        "resolved": True,
+        **explained(status, reason, absent, unused, point_status=point),
+        "resolved": status != "OPEN",
         "rule_id": rule["id"],
         "source": source,
         "selection": selection,
@@ -304,7 +416,7 @@ def assess_rules(record, rules):
     if fit_condition is not None:
         assessment["fit_condition"] = fit_condition
         assessment["axis"] = measurement["axis"]
-    return assessment, 0
+    return assessment, 0 if status != "OPEN" else 1
 
 
 def main():
@@ -317,7 +429,8 @@ def main():
         if not isinstance(record, dict):
             raise ValueError("expected a project record JSON object")
         if args.rules is None:
-            result = {"record": record, "comparison": assess(record)}
+            comparison = assess_record(record)
+            result = {"record": record, "comparison": comparison.pop("status"), **comparison}
             status = 0
         else:
             assessment, status = assess_rules(record, read_rules(args.rules))

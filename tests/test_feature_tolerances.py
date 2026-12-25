@@ -114,14 +114,95 @@ class ToleranceTests(unittest.TestCase):
     def test_record_errors(self):
         for req in [specified(), specified(lower=endpoint("3"), upper=endpoint("1")),
                     specified(lower=endpoint("NaN")), specified(upper=endpoint("1", "false")),
-                    {"state": "UNDEFINED", "reason": "Open", "range": {"upper": endpoint("2")}},
-                    {"state": "SPECIFIED", "range": {"upper": endpoint("2")}}]:
+                    {"state": "UNDEFINED", "reason": "Open", "range": {"upper": endpoint("2")}}]:
             with self.subTest(req=req):
                 self.record["requirement"] = req
                 self.run_record()
         self.record["requirement"] = specified(lower=endpoint("2"))
         self.record["observation"]["unit"] = "m"
         self.run_record()
+
+    def test_uncertainty_interval_decides_the_result_and_keeps_the_point_result(self):
+        self.record["requirement"] = specified(lower=endpoint("9.9"), upper=endpoint("10.1"))
+        for value, uncertainty, expected, point in (
+                ("10.08", "0.05", "OPEN", "WITHIN"), ("10.0", "0.05", "WITHIN", "WITHIN"),
+                ("10.12", "0.05", "OPEN", "OUTSIDE"), ("10.2", "0.05", "OUTSIDE", "OUTSIDE"),
+                ("10.05", "0.05", "WITHIN", "WITHIN"), ("10.0", "0.5", "OPEN", "WITHIN"),
+                ("10.08", {"lower": "0.05", "upper": "0.01"}, "WITHIN", "WITHIN"),
+                ("9.80", {"lower": "0.05", "upper": "0.2"}, "OPEN", "OUTSIDE")):
+            with self.subTest(value=value, uncertainty=uncertainty):
+                self.record["observation"].update(value=value, uncertainty=uncertainty)
+                result = self.run_record(expected)
+                self.assertEqual(result["point_status"], point)
+                self.assertEqual("the interval crosses a limit" in result["reason"], expected == "OPEN")
+        self.record["requirement"] = specified(upper=endpoint("10.1", False))
+        self.record["observation"].update(value="10.05", uncertainty="0.05")
+        self.run_record("OPEN")
+        for bad in ("-0.1", "NaN", {"both": "0.1"}):
+            self.record["observation"]["uncertainty"] = bad
+            self.run_record()
+
+    def test_text_names_each_absent_input_and_keeps_the_possible_result(self):
+        self.record["requirement"] = specified(upper=endpoint("10"))
+        complete = json.dumps(self.record)
+        self.assertEqual(self.run_record("WITHIN")["missing_fields"], ["observation.uncertainty"])
+        for path, expected in (
+                ("project", "WITHIN"), ("revision", "WITHIN"), ("feature", "WITHIN"), ("characteristic", "WITHIN"),
+                ("unit", "OPEN"), ("requirement", "OPEN"), ("requirement.state", "OPEN"),
+                ("requirement.source", "WITHIN"), ("requirement.range", "OPEN"), ("observation", "OPEN"),
+                ("observation.value", "OPEN"), ("observation.unit", "OPEN"), ("observation.source", "WITHIN")):
+            with self.subTest(path=path):
+                self.record = json.loads(complete)
+                target = self.record
+                *folders, name = path.split(".")
+                for folder in folders:
+                    target = target[folder]
+                del target[name]
+                result = self.run_record(expected)
+                self.assertIn(path, result["missing_fields"])
+                self.assertRegex(result["reason"], rf"Fields without a value: [^:]*{path}\b")
+        self.record = json.loads(complete)
+        self.record["observation"]["uncertainty"] = {"lower": "0.1"}
+        self.assertEqual(self.run_record("WITHIN")["missing_fields"], ["observation.uncertainty.upper"])
+
+    def test_text_names_each_field_that_the_comparison_does_not_use(self):
+        self.record["requirement"] = specified(upper=endpoint("10.00"))
+        self.record["uncertainty"] = "0.05"
+        self.record["observation"].update(value="9.99", operator="Fixture reader")
+        result = self.run_record("WITHIN")
+        self.assertEqual(result["unused_fields"], ["datum", "uncertainty", "observation.operator"])
+        self.assertIn("Fields that the comparison does not use: datum, uncertainty, observation.operator. "
+                      "The result WITHIN states nothing about them.", result["reason"])
+        self.record["observaton"] = self.record.pop("observation")
+        result = self.run_record("OPEN")
+        self.assertTrue(result["reason"].startswith("no observation."), result["reason"])
+        self.assertIn("observaton", result["unused_fields"])
+
+    def test_different_conditions_of_the_observation_and_the_record_leave_the_result_open(self):
+        self.record["requirement"] = specified(upper=endpoint("10"))
+        self.record["temperature"] = "20 degC"
+        self.record["observation"].update(datum="Project datum", temperature="20 degC")
+        result = self.run_record("WITHIN")
+        self.assertEqual(result["unused_fields"], [])
+        self.record["observation"].update(datum="Column base", temperature="80 degC")
+        result = self.run_record("OPEN")
+        self.assertEqual(result["point_status"], "WITHIN")
+        self.assertIn('datum ("Column base" and "Project datum"), temperature ("80 degC" and "20 degC")',
+                      result["reason"])
+
+    def test_configured_rule_reads_uncertainty_and_names_unused_fields(self):
+        record = self.configured_record(opening="5", male="5.48")
+        record["measurement"].update(uncertainty="0.05", temperature="20 degC")
+        record["datum"] = "Fixture datum"
+        result = self.assert_configured_open(record, [self.rule()])["assessment"]
+        self.assertEqual((result["point_status"], result["unused_fields"]),
+                         ("WITHIN", ["datum", "measurement.temperature"]))
+        self.assertIn("the interval crosses a limit", result["reason"])
+        record["measurement"]["uncertainty"] = "0.01"
+        self.assertEqual(self.run_configured(record, [self.rule()])["assessment"]["status"], "WITHIN")
+        inline = self.configured_record(requirement=specified(lower=endpoint("1")))
+        result = self.assert_configured_open(inline, [self.rule()])["assessment"]
+        self.assertTrue(result["reason"].startswith("no observation."), result["reason"])
 
     def test_same_signed_difference_remains_open_without_a_matching_size_rule(self):
         rules = [self.rule(size=("25", "40"))]
@@ -185,10 +266,14 @@ class ToleranceTests(unittest.TestCase):
                 mismatched[key] = "other-" + mismatched[key]
                 self.assert_configured_open(self.configured_record(selection=mismatched), [self.rule()])
 
-    def test_provisional_inline_requirement_stays_open_and_specified_requirement_takes_precedence(self):
+    def test_requirement_of_another_state_stays_open_and_specified_requirement_takes_precedence(self):
         external = [self.rule()]
-        provisional = {"state": "PROVISIONAL", "reason": "Fixture source needs review"}
-        self.assert_configured_open(self.configured_record(requirement=provisional), external)
+        # The first state is a word of earlier records.
+        for state in ("PROVISIONAL", "DRAFT"):
+            result = self.assert_configured_open(self.configured_record(
+                requirement={"state": state, "reason": "Fixture source needs review"}), external)
+            self.assertEqual(result["assessment"]["reason"],
+                             "the state of the record requirement is neither SPECIFIED nor UNDEFINED")
 
         record = self.configured_record()
         record.update(feature="Bearing seat", characteristic="Elevation", unit="mm",
