@@ -285,7 +285,42 @@ def compact_scope_reason(args):
 def compact_search_scope_gap(args, names):
     """The reply to a compact search without an exact list of local sources. names holds each alias of the catalog.
 
-    The reply opens no database: a compact call reads only the sources that its caller names."""
+    The reply opens no database: a compact call reads only the sources that its caller names. A reply above the size limit
+    shows the first aliases, aliases_total counts all of them, and next_lookup lists them. next_call then searches the first
+    aliases only, and reason states this."""
+    from resource_mcp import result_bytes
+
+    whole, wire_limit = _scope_gap(args, list(names)), reply_bytes(args, SEARCH_WIRE_LIMIT)
+    if wire_limit is None or result_bytes(whole) <= wire_limit:
+        return whole
+    low, high = 0, max(len(whole['aliases']), len(whole['next_call']['arguments']['sources'])) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if result_bytes(_scope_gap_part(whole, middle)) <= wire_limit else (low, middle - 1)
+    part = _scope_gap_part(whole, low)
+    if low < 1 or result_bytes(part) > wire_limit:
+        # The text of the request alone fills the reply, so the reply repeats no part of it.
+        part = _scope_gap_part(whole, 0)
+        part.pop('next_call')
+        part.update(reason=(
+            'the source list of the request is absent or invalid, and the size limit of this reply leaves no place for the '
+            'cause and the next call. The argument reply_bytes gives the limit, and reply_bytes 0 sets no limit'))
+    return part
+
+
+def _scope_gap_part(whole, count):
+    """The reply of _scope_gap with the first aliases only."""
+    searched, call = whole['next_call']['arguments']['sources'], whole['next_call']
+    return dict(whole, aliases=whole['aliases'][:count], aliases_total=len(whole['aliases']),
+                reason=whole['reason'] + (
+                    f". The size limit of this reply leaves place for {min(count, len(whole['aliases']))} of {len(whole['aliases'])} aliases, "
+                    f'and next_call searches {min(count, len(searched))} of {len(searched)}. next_lookup lists every alias, and '
+                    'reply_bytes 0 sets no limit'),
+                next_call=dict(call, arguments=dict(call['arguments'], sources=searched[:count])),
+                next_lookup=dict(tool='list_kbs', arguments=dict(detail='references')))
+
+
+def _scope_gap(args, names):
     aliases = args.get('sources')
     exact = list(dict.fromkeys(alias for alias in aliases if isinstance(alias, str) and ALIAS.fullmatch(alias))
                  ) if isinstance(aliases, list) else []
@@ -1248,9 +1283,12 @@ class Ranking:
 
     def __init__(self, points, pages, private=(), exact=None):
         self.explained = exact or {}
-        count = lambda key: self.explained.get(key, (0,))[0]
-        self.order = sorted(((-count(key), -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
-        self.first = sum(row[0][0] < 0 for row in self.order)       # the matches with an exact quantity
+        if self.explained:
+            count = lambda key: self.explained.get(key, (0,))[0]
+            self.order = sorted(((-count(key), -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items())
+        else:
+            self.order = sorted([((0, -value), key[0], str(key[1]), key[2] or 0, key) for key, value in points.items()])
+        self.first = sum(row[0][0] < 0 for row in self.order) if self.explained else 0      # the matches with an exact quantity
         self.order += [((0, 0.0), 'private', str(key[1]), key[2] or 0, key) for key in private]
         self.pages = pages          # discovery ID -> (row number, score)
         self.position, self.later, self.final, self.roles = 0, [], [], {}
@@ -1379,7 +1417,6 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
     for label, value, _, rows in answers:
         similarity = {}
         for kind, ident, revision, near in rows:
-            key = record_key(kind, ident, revision)
             if kind == 'discovery':
                 page = known.get(ident)
                 if page is None:
@@ -1387,11 +1424,18 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
                 if page[2] is not None:
                     ident = copies.setdefault(page[2], ident)
                     key = kind, ident, None
-                pages.setdefault(ident, (known[ident][0], 0.0))
-            similarity.setdefault(key, round(near, 6))
+                    page = known[ident]
+                else:
+                    key = kind, ident, revision
+                if ident not in pages:
+                    pages[ident] = page[0], 0.0
+            else:
+                key = record_key(kind, ident, revision)
+            if key not in similarity:
+                similarity[key] = round(near, 6)
         shares = {kind: float(Fraction(value) / total) for kind, total in totals.items()}       # one answering model has the share 1
-        for place, key in enumerate(similarity):
-            points[key] = points.get(key, 0) + shares.get(key[0], 1) / (RANK_BASE + 1 + place)
+        for place, key in enumerate(similarity, RANK_BASE + 1):
+            points[key] = points.get(key, 0) + shares.get(key[0], 1) / place
         found.append((label, similarity))
     ranking = Ranking(points, pages, private, exact)
     ranking.words, ranking.word_places = words, places

@@ -186,9 +186,20 @@ def tool_result(data):
     return result
 
 
+def wire_text(message):
+    """The line that the server writes for one message. A text with a half of a surrogate pair has no UTF-8 form, so the
+    line then holds JSON escapes in place of each character outside ASCII."""
+    text = json.dumps(message, ensure_ascii=False, allow_nan=False)
+    try:
+        text.encode('utf-8')
+    except UnicodeEncodeError:
+        text = json.dumps(message, allow_nan=False)
+    return text
+
+
 def result_bytes(data):
     """Measure the result exactly as the JSON-RPC writer serializes both representations."""
-    return len(json.dumps(tool_result(data), ensure_ascii=False, allow_nan=False).encode("utf-8"))
+    return len(wire_text(tool_result(data)).encode('utf-8'))
 
 
 def tool_error(exc):
@@ -312,7 +323,7 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
 
     def send(message):
         with write_lock:
-            print(json.dumps(message,ensure_ascii=False,allow_nan=False),file=out,flush=True)
+            print(wire_text(message),file=out,flush=True)
 
     def send_future(future, ident, tool):
         try:
@@ -323,11 +334,11 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
 
     initialized=False
     ready=False
-    for line in inp:
+    for line in getattr(inp,'buffer',inp):      # the bytes, so that a line without a UTF-8 form gets an error reply
         request=None
         ident=None
         try:
-            request=parse_json(line)
+            request=parse_json(line if isinstance(line,str) else line.decode('utf-8'))
             if not isinstance(request,dict) or request.get('jsonrpc')!='2.0' or not isinstance(request.get('method'),str):
                 raise ValueError('invalid JSON-RPC request')
             method=request['method']

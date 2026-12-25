@@ -12,6 +12,7 @@ from resource_store import parse_json
 SQLITE = b'SQLite format 3\0'
 SQLITE_SUFFIXES = {'.db','.sqlite','.sqlite3'}
 EXTERNAL_SUFFIXES = {'.ttl','.nt','.nq','.trig','.rdf','.bz2','.sqlite','.sqlite3','.db'}
+NAMED_SUFFIXES = tuple(sorted(SQLITE_SUFFIXES | EXTERNAL_SUFFIXES))
 
 
 def project_binding(project):
@@ -51,6 +52,8 @@ def paths_under(directory, group, *, inspect_headers=True):
     for folder, subdirs, files in os.walk(directory, followlinks=False, onerror=failed):
         base = Path(folder)
         subdirs[:] = sorted(child for child in subdirs if not (base/child).is_symlink())
+        if not inspect_headers:     # only the name selects such a file, so the other names need no look at the disk
+            files = [label for label in files if label.casefold().endswith(NAMED_SUFFIXES)]
         for label in sorted(files):
             path = base/label
             if path.is_symlink():

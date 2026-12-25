@@ -1,6 +1,7 @@
 """Serve only the named SQLite files in the operator's MCP catalog."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager, suppress
+import gc
 import hashlib
 import importlib
 import json
@@ -1519,12 +1520,19 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
         serve(None, dispatch, schemas=schemas, enabled=enabled, package=package)
 
 
+# A search builds some 100,000 tuples and dicts that live until its reply. With the default thresholds the collector of Python
+# reads them again many times during one search. These thresholds keep the collection of cycles and start it less often.
+COLLECTOR_THRESHOLDS = 50_000, 20, 10
+
+
 def serve_catalog(config, resource_query, data_root=None, *, session=None):
     package = PackageFiles()
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     for module in CALL_MODULES:
         with suppress(Exception):
             importlib.import_module(module)
+    gc.freeze()         # the loaded modules stay until the end of the process
+    gc.set_threshold(*COLLECTOR_THRESHOLDS)
 
     @contextmanager
     def open_dispatch(project):

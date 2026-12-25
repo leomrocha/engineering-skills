@@ -1,6 +1,7 @@
 """Exercise the stdio catalog against shipped snapshots and operator-created KBs."""
 from concurrent.futures import Future
 from contextlib import ExitStack, closing, contextmanager, redirect_stderr
+import gc
 import hashlib
 import io
 import json
@@ -12,11 +13,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 KB = Path(__file__).resolve().parents[1] / 'kb'
 sys.path.insert(0, str(KB))
 from mcp_catalog import (CATALOG_TOOLS, catalog_dispatch, has_subject_forms, open_catalog, read_annotation_extensions,
                          read_config, records)
+import mcp_catalog
 import resource_mcp
 
 
@@ -708,6 +711,49 @@ class ChangedPackage(unittest.TestCase):
         self.assertEqual([row['id'] for row in replies], [1, 2, 3, None, 4])
         self.assertEqual([row['result']['content'][0]['text'] for row in replies[1:3]], [
             'The server could not answer get (AttributeError: no such part).', 'The server could not answer get (RuntimeError: provider ended).'])
+
+    def test_a_text_without_a_utf_8_form_gets_a_reply_and_the_connection_stays_open(self):
+        server = Exchange(self, self.package)
+        half = '\ud83d'         # the first half of a surrogate pair
+        for args in (dict(term=half, detail='references'), dict(term='a', sources=[half], detail='references'),
+                     dict(term=half), dict(term='a', sources=[half])):
+            with self.subTest(args=ascii(args)):
+                failed, text = server.call('search_kbs', **args)
+                self.assertFalse(failed, ascii(text))
+                self.assertEqual(json.loads(text)['outcome'], 'incomplete')
+        failed, text = server.call('list_kbs', **{half: 1})
+        self.assertTrue(failed)
+        self.assertIn('unknown argument: ' + half, text)
+        self.assertEqual(server.ask('ping')['result'], {})
+
+    def test_a_line_or_an_id_without_a_utf_8_form_gets_a_reply(self):
+        lines = (b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"a":"\xff"}}\n'
+                 b'{"jsonrpc":"2.0","id":"\\ud83d","method":"initialize","params":{"protocolVersion":"2025-06-18"}}\n'
+                 b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n')
+        out = io.TextIOWrapper(io.BytesIO(), encoding='utf-8')
+        resource_mcp.serve(None, None, io.TextIOWrapper(io.BytesIO(lines), encoding='utf-8'), out)
+        replies = [json.loads(line) for line in out.buffer.getvalue().splitlines()]
+        self.assertEqual([row['id'] for row in replies], [None, '\ud83d', 2])
+        self.assertEqual(replies[0]['error']['code'], -32700)
+        self.assertEqual(replies[2]['result'], {})
+
+    def test_the_measured_size_of_a_reply_is_the_written_size(self):
+        for text in ('plain', 'é 仕事', 'é \ud83d'):
+            with self.subTest(text=ascii(text)):
+                result = resource_mcp.tool_result(dict(term=text))
+                self.assertEqual(resource_mcp.result_bytes(dict(term=text)), len(resource_mcp.wire_text(result).encode('utf-8')))
+                self.assertEqual(json.loads(resource_mcp.wire_text(result)), result)
+
+    def test_the_server_starts_the_collector_of_python_less_often(self):
+        before = gc.get_threshold()
+        self.addCleanup(gc.set_threshold, *before)
+        self.addCleanup(gc.unfreeze)
+        with patch.object(mcp_catalog, 'serve_knowledge') as serve:
+            mcp_catalog.serve_catalog(None, None)
+        serve.assert_called_once()
+        self.assertTrue(gc.isenabled())
+        self.assertEqual(gc.get_threshold(), mcp_catalog.COLLECTOR_THRESHOLDS)
+        self.assertGreater(gc.get_freeze_count(), 0)
 
     def test_the_server_loads_the_modules_of_its_calls_before_the_first_request(self):
         path = self.root / 'store.sqlite3'

@@ -435,6 +435,37 @@ class Phase1Retrieval(unittest.TestCase):
                     self.assertNotIn("diagnostic", answer)
                     self.assertEqual({row["kb"] for row in answer["matches"]}, selected)
 
+    def test_a_compact_search_without_sources_keeps_the_size_limit_in_a_long_catalog(self):
+        from resource_mcp import result_bytes
+        file = self.database("alpha")
+        aliases = [f"invented-knowledge-base-{n:04}" for n in range(1500)]
+        self.catalog(dict.fromkeys(aliases, file))
+        with self.coordinator() as call:
+            ask = lambda **args: call("search_kbs", detail="references", **{"term": "needle", **args})  # noqa: E731
+            whole = ask(reply_bytes=0)
+            total = len(whole["aliases"])
+            self.assertGreaterEqual(total, 1500)
+            self.assertNotIn("aliases_total", whole)
+            for args in (dict(), dict(reply_bytes=SEARCH_LIMIT), dict(reply_bytes=3000)):
+                with self.subTest(args=args):
+                    reply = ask(**args)
+                    count = len(reply["aliases"])
+                    self.assertLessEqual(result_bytes(reply), args.get("reply_bytes", 163_840))
+                    self.assertEqual((reply["aliases"], reply["aliases_total"]), (whole["aliases"][:count], total))
+                    self.assertGreater(count, 0)
+                    self.assertEqual(reply["next_call"]["arguments"]["sources"], reply["aliases"])
+                    self.assertIn(f"{count} of {total} aliases", reply["reason"])
+                    rest = reply["next_lookup"]
+                    self.assertEqual(rest, dict(tool="list_kbs", arguments=dict(detail="references")))
+            # The names of the caller stay in the next call, and a request text above the limit is not repeated.
+            named = ask(sources=[aliases[7], aliases[7]], reply_bytes=SEARCH_LIMIT)
+            self.assertEqual(named["next_call"]["arguments"]["sources"], [aliases[7]])
+            long = ask(term="x" * 30000, reply_bytes=SEARCH_LIMIT)
+            self.assertLessEqual(result_bytes(long), SEARCH_LIMIT)
+            self.assertEqual((long["aliases"], long["aliases_total"]), ([], total))
+            self.assertNotIn("next_call", long)
+            self.assertIn("reply_bytes 0 sets no limit", long["reason"])
+
     def test_the_text_of_sources_states_the_two_details(self):
         text = mcp_catalog.TOOL_ARGUMENTS["search_kbs"]["sources"]
         self.assertIn("With detail full, an empty or missing list selects every alias", text)
