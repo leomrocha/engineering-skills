@@ -46,7 +46,7 @@ def delivered(claims, disposition=None, **fields):
     from harness.decisions import produce_characteristic_delivery
     row = dict(id='c', subject='clearance', function='run', scope='bearing', scope_role='target', verdict='FAIL',
                evidence_status='complete', action='choose', identity='b1', conditions='20 C',
-               claim_ids=[c['id'] for c in claims], **fields)
+               **dict(dict(claim_ids=[c['id'] for c in claims]), **fields))
     return produce_characteristic_delivery(
         dict(claims=claims, disposition=disposition or {}), dict(characteristics=[row]))[0]
 
@@ -554,7 +554,7 @@ def sole_examined_cause_is_recommended():
     stated = delivered([claim('a', 1), method], question_type="cause", alternatives=rows)
     rows[1] = dict(rows[1], claim_ids=['heap'], constraint_claim_ids=['heap'], constraint_checks=dict(heap=5),
                    constraint_rationale='A heap cause needs a growth of 5.')
-    supported = delivered([claim('a', 1), method, claim('heap', 0)], question_type="cause", alternatives=rows)
+    supported = delivered([claim('a', 1), method, claim('heap', 0)], claim_ids=['a'], question_type="cause", alternatives=rows)
     return (not unsupported.get('recommendation') and not stated.get('recommendation')
             and 'heap' in json.dumps(stated.get('open_alternatives', []))
             and supported['recommendation']['alternative'] == 'leak'
