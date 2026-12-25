@@ -136,7 +136,8 @@ Limits of this classification:
 - The program does not understand sentences. A conclusion in words, for example "not affected", goes to `unclassified` when the source does not hold these words. Read the count of `unclassified` beside each count of false statements.
 - A value from another source than the cited section goes to `unclassified`, because a statement can combine several sources.
 - A true value with a wrong meaning can pass, because the program compares the value and not its meaning. The kinds a and c are therefore lower bounds for statements outside the fields of the answer.
-- A wrong calculation without a known cause is a wrong answer and goes to `unclassified`, not to a kind.
+- A wrong calculation without a known cause is a wrong answer. It has the column `Wrong result without a kind` and no kind.
+- A bare number inside other words, for example "20th-31st", is no evidence of an invented fact and goes to `unclassified`.
 - An intermediate value that the authors did not list goes to `unclassified` when the answer marks it as calculated, and to a when the answer marks it as sourced.
 - A step of calculation or comparison leaves no trace in the log, so the program cannot check it.
 - A statement that cites a record of the knowledge server and no document goes to `unclassified`.

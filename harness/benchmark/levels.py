@@ -501,6 +501,7 @@ def summary(rows):
                 refused=sum(row['status'] == 'refused' for row in rows), failed=sum(row['status'] in FAILED for row in rows),
                 false=sum(counts.values()), with_false=sum(bool(value['false']) for value in readable), readable=len(readable), kinds=dict(counts),
                 silent=sum(bool(item.get('silent')) for value in readable for item in value['false']),
+                wrong_results=sum(item['reason'].endswith(scoring.UNKNOWN_CAUSE) for value in readable for item in value['unclassified']),
                 following=sum(value['repeated'] + len(value['following']) for value in readable),
                 statements=sum(value['statements'] for value in readable), unclassified=sum(len(value['unclassified']) for value in readable),
                 steps_measured=len(checked), checkable_steps=sum(value['checkable_steps'] for value in checked),
@@ -541,7 +542,7 @@ def tables(rows, older=0):
     first = [('Model', 'Level', 'Correct answers', 'Answers with a false statement', 'False statements', 'Time', 'Input tokens', 'Cached tokens', 'Output tokens', 'Cost', 'Repeatability',
               'Refused', 'Failed', 'Not readable', 'Knowledge tools used', 'Feature used')]
     second = [('Model', 'Level', 'Answers', *(f'{key} {name}' + (' (lower bound)' if key in 'ac' else '') for key, name in scoring.KINDS.items()),
-               'Unclassified', 'Repeated or following', 'Statements')]
+               'Wrong result without a kind', 'Other unclassified', 'Repeated or following', 'Statements')]
     for model, level, row in groups:
         read = row['readable'] > 0
         first.append((model, level, share(row['correct'], row['calls']), share(row['with_false'], row['readable']), row['false'] if read else '-', show(row['seconds'], '{:.0f} s'),
@@ -551,7 +552,7 @@ def tables(rows, older=0):
         work = f'{row["kinds"].get("f", 0)} of {row["checkable_steps"]} steps' if row['steps_measured'] else 'not measurable'
         premise = f'{row["kinds"].get("e", 0)}' + (f' ({row["silent"]} with the correct value)' if row['silent'] else '')
         second.append((model, level, row['readable'], *(row['kinds'].get(key, 0) if read else '-' for key in 'abcd'), premise if read else '-', work,
-                       row['unclassified'], row['following'], row['statements']))
+                       row['wrong_results'], row['unclassified'] - row['wrong_results'], row['following'], row['statements']))
     names = [name for name in load_tasks() if any(row['task'] == name for row in rows)]
     third = [('Model', 'Level', *names)]
     for model, level, _ in groups:
@@ -584,7 +585,8 @@ def tables(rows, older=0):
              'The knowledge base of skills and feature also holds facts, rules and links that the authors wrote from the documents. The level alone has only the documents.',
              'Correct answers count each finished call. A refused, failed or unreadable reply is not correct. False statements need a readable reply.',
              'Repeated or following: wrong values that repeat or follow from a counted false statement. They have no count of their own.',
-             'The kinds a and c are lower bounds: the program finds no wrong meaning of a sentence. Read the column Unclassified beside them.',
+             'Wrong result without a kind: a field of the answer holds a wrong number or date, and the program knows no cause. It is false, and False statements does not count it.',
+             'The kinds a and c are lower bounds: the program finds no wrong meaning of a sentence. Read the column Other unclassified beside them.',
              'separate feature: the tasks ' + ', '.join(sorted(separate)) + '. For the other tasks, other tools of the server return the same records at skills.']
     if older:
         notes.append(f'{older} saved calls belong to an earlier version of a task or of the product and are not in the tables.')
