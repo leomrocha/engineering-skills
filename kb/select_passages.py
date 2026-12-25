@@ -108,7 +108,9 @@ def clean_pages(rows):
         kept = [line for number, line in enumerate(lines)
                 if number not in edge or shape(line) not in repeated and not PAGE_NUMBER.match(line.strip())]
         text, columns, state = pdf_pages.reading_text('\n'.join(kept))
-        result.append((row, tidy(text), columns, tidy('\n'.join(kept)) if state == 'unclear' else ''))
+        # A page that kb/page_columns.py put in reading order holds its layout text in its line.
+        layout = '\n'.join(kept) if state == 'unclear' else row.get('page_layout') == 'unclear' and row.get('layout_text') or ''
+        result.append((row, tidy(text), columns, tidy(layout)))
     return result
 
 

@@ -270,6 +270,11 @@ class PdfPagesTests(Folder):
         self.assertEqual(pdf_pages.reading_text(text)[1:], (2, 'prose'))
         self.assertEqual([layout for *_, layout in select_passages.clean_pages([page(1, text)])], [''])
 
+    def test_an_unclear_page_in_reading_order_gives_its_layout_text(self):
+        for state, expected in (('unclear', 'fault 1   action 1'), ('prose', '')):
+            row = dict(page(1, 'fault 1\naction 1'), layout_text='fault 1        action 1', page_layout=state)
+            self.assertEqual(select_passages.clean_pages([row])[0][3], expected)
+
     def test_an_unclear_page_gives_the_reader_both_texts(self):
         japanese = '\n'.join(('故障番号の表示と配管の詰まりが発生している状態' + ' ' * 12 + '配管を清掃してから試験を行い記録を残す作業と次の点検日の記入を行う') for _ in range(16))
         for text, row in ((self.faults(str.lower), 'the fault number 03 shows a blocked outlet line   clean the outlet line number 03 and test it'),
