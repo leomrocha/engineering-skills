@@ -2031,7 +2031,7 @@ CALL_MODULES = ('collection_store', 'harness.local_models', 'harness.vector_mode
 def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=None):
     """Own a lazy reader on the serving thread for each permitted connection interval."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from harness import components
+    from harness import components, incidents
     from harness.state import Store
 
     store = Store(session=session)
@@ -2051,7 +2051,7 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
             nonlocal handler
             if handler is None:
                 handler = reader.enter_context(open_dispatch(store.project))
-            return handler(db, name, args)
+            return incidents.observed(store, name, lambda: handler(db, name, args), args)
 
         serve(None, dispatch, schemas=schemas, enabled=enabled, package=package)
 
