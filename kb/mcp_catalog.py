@@ -822,17 +822,25 @@ def store_file_check(path):
     return True
 
 
+class FileCheckRunning(ValueError):
+    """The first check of a file still runs, so the file gives no answer to this call."""
+
+
 class FileChecks:
     """Run check_file for changed files on one thread beside the answers of the server.
 
     A file that passed once and changed later is a file of a running load. Its schema gets a check in the call, and the
     full read runs here. A failed read refuses the next call, and a file with a failed check waits for its new check.
+    The first check of a file also runs here for a search with a time limit, and the search waits for a part of its time.
     """
 
     def __init__(self):
         self.lock = threading.Lock()
         self.running = {}      # file path -> thread
-        self.failed = {}       # file path -> stamp and reason of the last failed check
+        self.failed = {}       # file path -> reason of the last failed check
+        self.started = {}      # file path -> start time of the last check
+        self.schemas = {}      # file path -> stamp, layers and tools of a file whose first check runs
+        self.earlier = {}      # file path -> stamp of a file that passed its first check and changed during the check
 
     def start(self, path, foreign_keys):
         with self.lock:
@@ -842,6 +850,7 @@ class FileChecks:
             thread = threading.Thread(target=self.run, args=(path, foreign_keys), daemon=True,
                                       name='knowledge-base-file-check')
             self.running[str(path)] = thread
+            self.started[str(path)] = time.monotonic()
             thread.start()
             return thread
 
@@ -860,6 +869,19 @@ class FileChecks:
                 self.failed[str(path)] = reason
             elif catalog_file_stamp(path) == stamp:
                 CHECKED_FILES['passed', str(path)] = stamp
+            else:
+                self.earlier[str(path)] = stamp
+
+    def runs(self, path):
+        thread = self.running.get(str(path))
+        return thread is not None and thread.is_alive()
+
+    def wait(self, paths, until=None):
+        """Wait for the running checks of paths, at most to the time until."""
+        for path in paths:
+            thread = self.running.get(str(path))
+            if thread is not None:
+                thread.join(None if until is None else max(0, until - time.monotonic()))
 
 
 FILE_CHECKS = FileChecks()
@@ -870,15 +892,18 @@ def file_identity(stamp):
     return list(stamp[0][:2]) if stamp and stamp[0] else None
 
 
-def checked_capabilities(db, path):
+def checked_capabilities(db, path, *, wait=True):
     """Return capabilities(db), and keep the result of one file until its stamp changes.
 
     check_file reads the whole file: on a file of 1 GB it takes 5 seconds from the memory cache and up to one minute
     from the disk. The call runs check_file for a file without an earlier passed check. For a changed file with an
     earlier passed check of the same inode, FILE_CHECKS runs it beside the answers. The schema checks run in the call.
+    With wait false, FILE_CHECKS runs the first check too, and the call raises FileCheckRunning until the check passed.
     """
-    stamp = catalog_file_stamp(path)
     name = str(path)
+    if wait and FILE_CHECKS.runs(path) and name not in CHECKED_FILES:
+        FILE_CHECKS.wait([path])        # the first check of a search with a time limit serves this call too
+    stamp = catalog_file_stamp(path)
     known = CHECKED_FILES.get(name)
     failed = FILE_CHECKS.failed.pop(name, None)
     if failed is not None:
@@ -891,10 +916,23 @@ def checked_capabilities(db, path):
         return list(known[1]), list(known[2])
     if read_passed_check(path) == passed_check(stamp):
         CHECKED_FILES['passed', name] = stamp
-    earlier = known is not None and file_identity(known[0]) == file_identity(stamp) is not None
+    before = known[0] if known is not None else FILE_CHECKS.earlier.get(name)
+    earlier = before is not None and file_identity(before) == file_identity(stamp) is not None
     # A changed file has another stamp, so its reviewed content gets the complete check in this call.
     sealed = dict(sealed=True) if _stored_check(passed_seal_file(path)) == passed_check(stamp, SEAL_CHECK_VERSION) else {}
-    layers, ops = capabilities(db, file_checked=earlier or CHECKED_FILES.get(('passed', name)) == stamp, **sealed)
+    passed = earlier or CHECKED_FILES.get(('passed', name)) == stamp
+    schema = FILE_CHECKS.schemas.pop(name, None)
+    if schema is None or schema[0] != stamp:
+        schema = stamp, *capabilities(db, file_checked=passed or not wait, **sealed)
+    elif not passed and wait:
+        check_file(db, foreign_keys='resources' not in schema[1])
+    _, layers, ops = schema
+    if not passed and not wait:
+        FILE_CHECKS.schemas[name] = schema
+        FILE_CHECKS.start(path, 'resources' not in layers)
+        size = path.stat().st_size
+        raise FileCheckRunning(f'the first check of this file reads the whole file ({size / 1e9:.1f} GB) and still runs after '
+                               f'{time.monotonic() - FILE_CHECKS.started[name]:.0f} seconds; the file gives no answer before the check passes')
     if catalog_file_stamp(path) == stamp:
         CHECKED_FILES[name] = stamp, tuple(layers), tuple(ops)
         if not earlier:
@@ -904,12 +942,14 @@ def checked_capabilities(db, path):
     return layers, ops
 
 
-def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None, storage=None, opened=None):
+def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None, storage=None, opened=None,
+                 wait=True):
     """Open each selected alias. Return {alias: description} and {alias: SQLite connection}.
 
     storage is the Storage object that catalog_metadata planned. With selected None, an alias with a server route stays for
     the call that needs it. opened holds the descriptions of the files that another call of this function already opened.
-    A server collection stands in the description as _server and has no connection in the second dictionary."""
+    A server collection stands in the description as _server and has no connection in the second dictionary.
+    With wait false, a file whose first check runs has the key _checking with the path in its description, and no connection."""
     if metadata is None:
         storage = Storage(project) if storage is None else storage
         metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None, storage=storage)
@@ -975,7 +1015,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                     layers,ops = ['private'],['private_records']
                     access[alias] = (project,path,identity)
                 else:
-                    layers, ops = checked_capabilities(db, path)
+                    layers, ops = checked_capabilities(db, path, wait=wait)
                 if alias in canonical:
                     expected = {'resources'} if alias == 'engineering-resources' else {'ontology'}
                     if alias == 'engineering' and 'engineering-resources' not in canonical:
@@ -993,6 +1033,8 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
             info.update(error='cannot access designated KB file', tools=[])
             if copy is not None:
                 copy.refuse(info['error'], refusal_cause(exc))
+        except FileCheckRunning as exc:
+            info.update(error=str(exc), tools=[], _checking=path)
         except (ValueError, sqlite3.Error) as exc:
             info.update(error=str(exc), tools=[])
             if copy is not None and copy.fault is None:
@@ -1001,6 +1043,20 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                 copy.refuse(info['error'], refusal_cause(exc, info.get('_availability') == 'denied'))
     return catalog, connections
 
+
+
+def open_until(until, stack, data_root, *, selected, metadata, opened=None, **given):
+    """open_catalog for a call that waits for the first check of its files, at most to the time until (None: to the end)."""
+    entries, readers = open_catalog(None, stack, data_root, selected=selected, metadata=metadata, opened=opened, wait=until is None, **given)
+    running = {alias: row['_checking'] for alias, row in entries.items() if '_checking' in row}
+    if running:
+        FILE_CHECKS.wait(running.values(), until)
+        entries = {alias: row for alias, row in entries.items() if alias not in running}
+        again, more = open_catalog(None, stack, data_root, selected=set(running), metadata=metadata, opened={**(opened or {}), **entries},
+                                   wait=False, **given)
+        entries.update(again)
+        readers.update(more)
+    return {alias: entries[alias] for alias in metadata[1] if alias in entries}, readers
 
 
 def catalog_file_stamp(path):
@@ -1474,24 +1530,29 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return {}, {}, {}, catalog_metadata(configured, official, project=project, storage=plan), plan, set()
         catalog, connections, access, metadata, storage, tried = None, None, None, None, None, None
 
-        def open_files(aliases):
-            """Open the files of aliases (None: each one) that no earlier call opened, and keep them for the next calls."""
+        def open_files(aliases, until):
+            """Open the files of aliases (None: each one) that no earlier call opened, and keep them for the next calls.
+
+            Return the rows of the files whose first check still runs at the time until."""
             nonlocal catalog
             paths = metadata[1]
             local = [alias for alias in paths if not storage or storage.routes[alias].local]
             wanted = [alias for alias in local if alias not in tried]
             if aliases is not None:
                 wanted = with_same_file({alias: paths[alias] for alias in wanted}, aliases)
+            running = {}
             if wanted:
-                entries, readers = open_catalog(None, session, launch_paths(config, data_root)[1], project=project, access=access,
-                                                selected=set(wanted), metadata=metadata, storage=storage, opened=catalog)
+                entries, readers = open_until(until, session, launch_paths(config, data_root)[1], project=project, access=access,
+                                              selected=set(wanted), metadata=metadata, storage=storage, opened=catalog)
+                running = {alias: row for alias, row in entries.items() if '_checking' in row}
                 known = {**catalog, **entries}
-                catalog = {alias: known[alias] for alias in paths if alias in known}
+                catalog = {alias: known[alias] for alias in paths if alias in known and alias not in running}
                 connections.update(readers)
-                tried.update(wanted)
+                tried.update(set(wanted) - set(running))
             # A private record can name a resource of each other file.
             if aliases is not None and any('private_records' in catalog.get(alias, {}).get('tools', ()) for alias in aliases):
-                open_files(None)
+                running |= open_files(None, until)
+            return running
 
         def closed_file(alias, path):
             """The row of a file that stays closed in this call."""
@@ -1499,18 +1560,18 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return dict(row, _unopened=True) if path is not None and path.is_file() else row
 
         @contextmanager
-        def current(aliases, *, again=False):
+        def current(aliases, *, again=False, until=None):
             """The catalogue for one call: the files and the server collections of aliases (None: each one).
 
             A file stays open for the next calls. A changed storage.json closes the files. Each call opens its server
-            collections itself and closes them."""
+            collections itself and closes them. until is the last time for the wait for a file check (None: no limit)."""
             nonlocal catalog, connections, access, metadata, storage, tried
             if catalog is None or again or Storage(project).text != storage.text:
                 configured, official = launch_paths(config, data_root)
                 catalog = connections = access = metadata = storage = tried = None      # refresh closes the readers, also when it fails
                 catalog, connections, access, metadata, storage, tried = refresh(configured, official)
-            open_files(aliases)
-            entries = {alias: catalog.get(alias) or closed_file(alias, path) for alias, path in metadata[1].items()
+            running = open_files(aliases, until)
+            entries = {alias: catalog.get(alias) or running.get(alias) or closed_file(alias, path) for alias, path in metadata[1].items()
                        if alias in catalog or alias not in tried}
             if not storage:
                 yield entries, connections, access
@@ -1540,7 +1601,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return [path for alias, path in files.items() if not plan or plan.routes[alias].local]
         local_models.warm(local_files)
 
-        def compact_dispatch(name, args, observe):
+        def compact_dispatch(name, args, observe, started, until):
             from catalog_search import compact_search_sources, compact_search_scope_gap
 
             validate_arguments(name, args, CATALOG_TOOLS)
@@ -1584,10 +1645,8 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 selected = [args['kb']]
             with ExitStack() as temporary:
                 scoped_access = {}
-                scoped_catalog, scoped_readers = open_catalog(
-                    configured, temporary, official, project=project, access=scoped_access,
-                    selected=set(selected), metadata=metadata, storage=plan,
-                )
+                scoped_catalog, scoped_readers = open_until(until, temporary, official, project=project, access=scoped_access,
+                                                            selected=set(selected), metadata=metadata, storage=plan)
                 scoped_catalog.update(unlisted(plan, selected, paths))
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
@@ -1606,19 +1665,37 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                             scoped_catalog[alias] = dict(kb=alias, _availability='absent',
                                                          error='unknown KB alias', tools=[])
                 operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
-                result = operation(scoped_readers, name, args)
+                result = operation(scoped_readers, name, waited(args, started, until))
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(scoped_catalog.get(args['kb']), scoped_readers))
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
                 return result
 
+        def last_wait(name, args, started):
+            """The end of the wait of a search for the first check of its files, or None for a wait without a limit.
+
+            Only a process that serves more calls has a limit: its next call uses the check that still runs. The search of
+            the sources keeps SOURCE_SECONDS, or half of a short time limit."""
+            from catalog_search import SOURCE_SECONDS, search_seconds
+            seconds = search_seconds(args) if name == 'search_kbs' and enforce_mcp else None
+            return None if seconds is None else started + max(seconds / 2, seconds - SOURCE_SECONDS)
+
+        def waited(args, started, until):
+            """The arguments of a search with the end of its time, when the wait for a file check took a part of the time."""
+            if until is None or time.monotonic() - started < 1:
+                return args
+            from catalog_search import search_seconds
+            return dict(args, _until=started + search_seconds(args))
+
         def dispatch(_, name, args, observe=None):
+            started = time.monotonic()
+            until = last_wait(name, args, started)
             compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
             if compact or 'source_revision' in args:
-                return compact_dispatch(name, args, observe)
-            with current(called_aliases(name, args), again=name == 'list_kbs') as (entries, readers, permitted):
-                result = full_dispatch(entries, readers, permitted, name, args, observe)
+                return compact_dispatch(name, args, observe, started, until)
+            with current(called_aliases(name, args), again=name == 'list_kbs', until=until) as (entries, readers, permitted):
+                result = full_dispatch(entries, readers, permitted, name, waited(args, started, until), observe)
                 if 'kb' in args and isinstance(result, dict):
                     result.update(published_copy(entries.get(args['kb']), readers))
                 return result

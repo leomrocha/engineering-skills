@@ -6,6 +6,8 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -112,6 +114,90 @@ class NamedFiles(FileCase):
         with self.server() as (_, checked):
             self.assertEqual(self.proof('bench', 'fact-fuse')['source_passages'], ['psg-fuse'])
             self.assertEqual(checked, ['bench.sqlite3'])
+
+
+class FirstCheck(FileCase):
+    """The first check of a file in a process that serves more calls. The test holds the check until it sets the event."""
+
+    @contextmanager
+    def held(self, *names, fault=None):
+        go, check, self.reads = threading.Event(), mcp_catalog.check_file, []
+        self.addCleanup(go.set)
+
+        def check_file(db, **given):
+            name = Path(db.execute('PRAGMA database_list').fetchone()[2]).name
+            self.reads.append(name)
+            if name in names:
+                go.wait(30)
+                if fault:
+                    raise ValueError(fault)
+            return check(db, **given)
+
+        with patch.object(mcp_catalog, 'check_file', check_file), mcp_catalog.coordinator(
+                self.project.catalog, query, self.project.data, project=self.project.root, enforce_mcp=True) as (dispatch, _):
+            yield lambda name, **args: dispatch(None, name, args), go
+
+    def search(self, call, *names, **args):
+        started = time.monotonic()
+        reply = call('search_kbs', **{'term': 'fuse', 'sources': list(names), 'time_limit': 1, **args})
+        return reply, {row['kb']: row for row in reply['sources']}, time.monotonic() - started
+
+    def test_a_search_names_the_check_that_still_runs_and_the_next_call_uses_it(self):
+        for detail in ('full', 'references'):
+            with self.subTest(detail=detail), patch.object(mcp_catalog, 'CHECKED_FILES', {}), \
+                    patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), self.held('bench.sqlite3') as (call, go):
+                reply, states, seconds = self.search(call, 'bench', detail=detail)
+                self.assertLess(seconds, 1)
+                state = states['bench']
+                self.assertEqual((reply['outcome'], reply['matches'], reply['page']['snapshot']), ('incomplete', [], None))
+                self.assertEqual((state['outcome'], state['index']), ('incomplete', 'file-check-running'))
+                self.assertRegex(state['reason'], '^the first check of this file reads the whole file .* still runs after [01] seconds')
+                for text in ('Repeat the same call', '"time_limit": 0', 'kb/search_index.py build'):
+                    self.assertIn(text, state['action'])
+                self.assertNotIn(str(self.project.home), json.dumps(reply))
+                go.set()
+                self.assertEqual(self.search(call, 'bench', detail=detail)[0]['page']['total'], 3)
+                self.assertEqual(self.reads, ['bench.sqlite3'])
+
+    def test_the_other_source_answers_beside_a_check_that_still_runs(self):
+        with self.held('bench.sqlite3') as (call, _):
+            _, states, seconds = self.search(call, 'bench', 'other', term='client', time_limit=2)
+            self.assertLess(seconds, 2)
+            self.assertEqual({name: row['outcome'] for name, row in states.items()}, {'bench': 'incomplete', 'other': 'complete_with_results'})
+
+    def test_a_call_without_a_time_limit_waits_for_the_running_check(self):
+        for name, args in (('search_kbs', dict(term='fuse', sources=['bench'], time_limit=0)), ('search_kbs', dict(term='fuse', sources=['bench'])),
+                           ('facts', dict(kb='bench', term='fuse'))):
+            with self.subTest(name=name, args=args), patch.object(mcp_catalog, 'CHECKED_FILES', {}), \
+                    patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), self.held('bench.sqlite3') as (call, go):
+                self.assertEqual(self.search(call, 'bench')[1]['bench']['index'], 'file-check-running')
+                threading.Timer(0.3, go.set).start()
+                self.assertEqual(call(name, **args)['page']['total'], 3 if name == 'search_kbs' else 1)
+                self.assertEqual(self.reads, ['bench.sqlite3'])
+
+    def test_a_failed_check_refuses_the_file(self):
+        with self.held('bench.sqlite3', fault='SQLite integrity check failed') as (call, go):
+            self.assertEqual(self.search(call, 'bench')[1]['bench']['index'], 'file-check-running')
+            go.set()
+            mcp_catalog.FILE_CHECKS.wait([self.bench])
+            state = self.search(call, 'bench')[1]['bench']
+            self.assertEqual((state['outcome'], state['reason']), ('unavailable', 'SQLite integrity check failed'))
+
+    def test_a_file_that_changes_during_its_first_check_answers_the_next_call(self):
+        with self.held('bench.sqlite3') as (call, go):
+            self.search(call, 'bench')
+            with closing(sqlite3.connect(self.bench)) as db:
+                db.execute("UPDATE source_statement SET scope='changed' WHERE statement_id='st-coil'")
+                db.commit()
+            go.set()
+            mcp_catalog.FILE_CHECKS.wait([self.bench])
+            self.assertEqual(self.search(call, 'bench')[1]['bench']['match_count'], 3)
+
+    def test_a_short_check_adds_no_state(self):
+        with self.held() as (call, _):
+            reply, states, _ = self.search(call, 'bench', 'other', time_limit=30)
+            self.assertEqual((reply['page']['total'], reply['outcome']), (3, 'complete'))
+            self.assertTrue(reply['page']['snapshot'])
 
 
 if __name__ == '__main__':

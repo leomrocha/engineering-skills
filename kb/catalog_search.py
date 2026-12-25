@@ -619,8 +619,10 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
                                kinds_not_supported=['rule'], _repeatable=True))
             continue
         if alias not in databases:
-            states.append(dict(kb=alias, outcome='unavailable', match_count=0, reason=info.get('error', 'unknown KB alias'),
-                               availability=info.get('_availability', 'unavailable' if info else 'absent')))
+            state = closed_state(alias, info)
+            if state['outcome'] == 'unavailable':
+                state['availability'] = info.get('_availability', 'unavailable' if info else 'absent')
+            states.append({**state, **({'action': index_action(state)} if 'index' in state else {})})
             continue
         state = dict(kb=alias, access='local', attempted=True, queried=True, index='text rules', indexes=['text rules'])
         try:
@@ -671,6 +673,23 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
                           next_offset=offset + len(matches) if more else None))
 
 
+def search_seconds(args):
+    """The time limit of a search in seconds, or None for a search without a limit."""
+    seconds = args.get('time_limit')
+    if seconds is None:
+        return SEARCH_SECONDS if 'page_size' in args or args.get('detail') == 'references' or not args.get('sources') else None
+    if type(seconds) not in {int, float} or not 0 <= seconds < math.inf:
+        raise ValueError('time_limit must be 0 for no limit or a count of seconds')
+    return seconds or None
+
+
+def closed_state(alias, info):
+    """The state of a source without an open reader."""
+    if '_checking' in info:
+        return dict(kb=alias, outcome='incomplete', index='file-check-running', match_count=0, reason=info['error'])
+    return dict(kb=alias, outcome='unavailable', match_count=0, reason=info.get('error', 'unknown KB alias'))
+
+
 def search_kbs(databases, catalog, args, dispatch, records, providers=None, observe=None):
     """Search the selected sources, or every catalog source and provider when the request names no source.
 
@@ -686,18 +705,15 @@ def search_kbs(databases, catalog, args, dispatch, records, providers=None, obse
         size = count_limit(args.get('page_size'), REFERENCE_DEFAULT if compact else SEARCH_DEFAULT)
     except ValueError:
         raise ValueError('page_size must be 0 for every match or a positive integer') from None
-    seconds = args.get('time_limit')
-    if seconds is not None and (type(seconds) not in {int, float} or not 0 <= seconds < math.inf):
-        raise ValueError('time_limit must be 0 for no limit or a count of seconds')
+    seconds, limit = args.get('time_limit'), search_seconds(args)
+    if limit is not None and '_until' in args:
+        limit = max(0, min(limit, args['_until'] - time.monotonic()))
     wire_limit, asked = reply_bytes(args, SEARCH_WIRE_LIMIT), args
     search_recovery.page_of(args)
     if compact and compact_search_sources(args) is None:
         return compact_search_scope_gap(args, catalog)
     args = dict(args, page_size=size or 0, _requested=list(args.get('sources') or []))
-    if seconds is None:
-        args['_seconds'] = SEARCH_SECONDS if paged or compact or not args['_requested'] else None
-    else:
-        args['_seconds'] = seconds or None
+    args['_seconds'] = limit
     args['_all_links'] = not paged or not size
     if compact:
         providers = None
@@ -965,6 +981,9 @@ INDEX_BUILD = ('uv run --offline --no-sync python -B "$PROJECT_ROOT/.engineering
 INDEX_ACTIONS = {
     'kind-unsupported': 'Select a source that holds the record kind: list_kbs with detail references gives the kinds of each source.',
     'cancelled': 'Repeat the same query.',
+    'file-check-running': ('Repeat the same call: it uses the check that still runs. The same call with "time_limit": 0 waits for '
+                           'the end of the check. kb/search_index.py build --db "$KB_PATH" stores the passed check for each '
+                           'later server process.'),
     'exact-order-incomplete': 'Repeat the query with one alias in sources and with one record kind in kinds.',
     'postgresql': None,                 # reason names the cause and the value that a server collection does not support
     'deadline-exceeded': None,          # search_bounded names the found matches and the query without a time limit
@@ -1825,9 +1844,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             report('Catalog outcome',state)
             continue
         if alias not in databases:
-            state = dict(kb=alias, outcome='unavailable', match_count=0,
-                         reason=info.get('error', 'unknown KB alias'))
-            if args.get('detail') == 'references':
+            state = closed_state(alias, info)
+            if args.get('detail') == 'references' and state['outcome'] == 'unavailable':
                 state['availability'] = info.get('_availability', 'unavailable' if info else 'absent')
             states.append(state)
             report('Catalog unavailable',state)
