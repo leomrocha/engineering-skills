@@ -228,7 +228,8 @@ def page_lines(converted, source_id, path=None, source_sha256=None):
     """The page lines of a source: {page number: line}. {} without a finished conversion of this file digest.
 
     A line has the fields text, sha256, method, docling_sha256, word_share, missing_words and text_state. An OCR page also
-    has read_by `ocr`, ocr_state and ocr_confidence. A page with the state `incomplete` has second_text. A page with absent
+    has read_by `ocr`, ocr_state, ocr_confidence, ocr_language (the language data of the reading) and ocr_language_absent (the
+    language of the source without data on the computer, or null). A page with the state `incomplete` has second_text. A page with absent
     lines has added_lines, and its text ends with them. An OCR page has unit_candidates when a unit has a second reading. A page that the conversion could not read has the lines of the
     second reading, `error` and the state `incomplete`.
     `path` is the PDF file for the second reading.
@@ -238,6 +239,16 @@ def page_lines(converted, source_id, path=None, source_sha256=None):
         return {}
     record, document, ocr = found
     return lines_of(record, document, ocr, path)
+
+
+def reading_language(record):
+    """{ocr_language, ocr_language_absent} of a run record, or {} for a record without them. An earlier record names the absent
+    language in its notes only."""
+    if 'ocr_languages' not in record:
+        return {}
+    noted = re.search(r'OCR language data absent: ([^;]+);', '\n'.join(record.get('notes') or ()))
+    return dict(ocr_language='+'.join(record['ocr_languages']) or None,
+                ocr_language_absent=record.get('ocr_language_absent') or (noted[1] if noted else None))
 
 
 def lines_of(record, document, ocr, path=None):
@@ -255,7 +266,8 @@ def lines_of(record, document, ocr, path=None):
             second = state.get('second_text') or texts.get(page)
         line = dict(page_number=page, method='docling', docling_sha256=record['docling_sha256'])
         if route.startswith('ocr'):
-            line.update(read_by='ocr', ocr_state=state.get('ocr_state'), ocr_confidence=state.get('ocr_confidence'))
+            line.update(read_by='ocr', ocr_state=state.get('ocr_state'), ocr_confidence=state.get('ocr_confidence'),
+                        **reading_language(record))
         if state.get('error'):
             line['error'] = state['error']
         share, absent = missing_words(text, second) if second is not None else (None, [])

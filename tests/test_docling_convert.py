@@ -161,6 +161,28 @@ class WithoutModels(unittest.TestCase):
         with mock.patch.object(convert, 'tesseract', return_value=None):
             self.assertEqual(convert.ocr_languages('fr'), ([], None))
 
+    def test_an_image_format_without_a_media_type_gets_a_note_and_no_other_format(self):
+        self.assertEqual(convert.image_type('PNG', 'image/png'), ('image/png', None))
+        for name, media_type, words in (('CUR', None, 'image format CUR: media type unknown'),
+                                        ('WIDGET', 'image/x-widget', 'image format WIDGET: media type image/x-widget')):
+            found, note = convert.image_type(name, media_type)
+            self.assertEqual(found, 'application/octet-stream')
+            self.assertIn(words, note)
+
+    def test_a_file_with_an_unknown_image_format_converts_with_its_note(self):
+        from PIL import Image
+        Image.new('RGB', (40, 30), 'white').save(self.tmp / 'x.dds', format='DDS')
+        (self.tmp / 'x.dds').rename(self.tmp / 'x.png')
+        page = dict(page=1, route='ocr', error=None, ocr_state='short', ocr_confidence=0.0)
+        with mock.patch.object(convert, 'converter'), mock.patch.object(convert, 'snapshots', return_value={}), \
+                mock.patch.object(convert, 'convert_pages', return_value=([], [page], {})), \
+                mock.patch.object(convert, 'ocr_languages', return_value=(['eng'], 'pol')):
+            record = convert.convert_file(self.tmp / 'x.png', 'x', self.out, language='pl', device='cpu')
+        stored = json.loads((self.out / 'docling/x.json').read_text())
+        self.assertEqual(stored['origin']['mimetype'], 'application/octet-stream')
+        self.assertIn('image format DDS: media type unknown', record['notes'][0])
+        self.assertEqual((record['ocr_languages'], record['ocr_language_absent']), (['eng'], 'pol'))
+
     def test_the_reply_counts_the_sources_without_a_known_language(self):
         def work(job):
             return job['source_id'], dict(event='converted', status='complete', pages=1, load_seconds=None, notes=job['notes']), None
