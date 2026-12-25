@@ -204,6 +204,65 @@ class ToleranceTests(unittest.TestCase):
         result = self.assert_configured_open(inline, [self.rule()])["assessment"]
         self.assertTrue(result["reason"].startswith("no observation."), result["reason"])
 
+    def test_different_conditions_leave_the_result_of_a_configured_rule_open(self):
+        def scalar(**fields):
+            selection = self.selection(characteristic="diameter", feature="shaft")
+            record = self.configured_record(selection=selection, measurement_type="scalar", value="9.99", size="10")
+            record.update(datum="A", temperature="20 degC")
+            record["measurement"].update(fields)
+            return record, [self.rule(selection=selection, size=("5", "15"), allowed=("9", "10"))]
+
+        for fields, text in (
+                (dict(datum="B", temperature="80 degC"), 'datum ("B" and "A"), temperature ("80 degC" and "20 degC")'),
+                (dict(datum="A", temperature="80 degC"), 'temperature ("80 degC" and "20 degC")'),
+                (dict(datum="A", temperature="20 degC", material="oak"), 'material ("oak" and "softwood")')):
+            with self.subTest(fields=fields):
+                result = self.assert_configured_open(*scalar(**fields))["assessment"]
+                self.assertEqual((result["point_status"], result["unused_fields"]), ("WITHIN", []))
+                self.assertIn("state different values for " + text, result["reason"])
+        result = self.run_configured(*scalar(datum="A", temperature="20 degC"))["assessment"]
+        self.assertEqual((result["status"], result["unused_fields"]), ("WITHIN", []))
+        # One side without the condition: the result stays, and the text names the field.
+        result = self.run_configured(*scalar(datum="A"))["assessment"]
+        self.assertEqual((result["status"], result["unused_fields"]), ("WITHIN", ["temperature"]))
+        self.assertIn("does not use: temperature", result["reason"])
+        result = self.run_configured(*scalar(datum="A", temperature=""))["assessment"]
+        self.assertEqual((result["status"], result["missing_fields"]),
+                         ("WITHIN", ["measurement.temperature", "measurement.uncertainty"]))
+        self.assertIn("Fields without a value: measurement.temperature", result["reason"])
+
+    def test_an_empty_text_counts_as_an_absent_field(self):
+        self.record["requirement"] = specified(upper=endpoint("10"))
+        complete = json.dumps(self.record)
+        for path, expected in (
+                ("project", "WITHIN"), ("unit", "OPEN"), ("requirement.state", "OPEN"), ("requirement.source", "WITHIN"),
+                ("observation.value", "OPEN"), ("observation.unit", "OPEN"), ("observation.source", "WITHIN"),
+                ("observation.uncertainty", "WITHIN"), ("observation.datum", "WITHIN")):
+            for empty in ("", "  ", None):
+                with self.subTest(path=path, empty=empty):
+                    self.record = json.loads(complete)
+                    *folders, name = path.split(".")
+                    target = self.record[folders[0]] if folders else self.record
+                    target[name] = empty
+                    result = self.run_record(expected)
+                    self.assertIn(path, result["missing_fields"])
+                    self.assertRegex(result["reason"], rf"Fields without a value: [^:]*{path}\b")
+
+    def test_uncertainty_object_with_one_value_names_the_fields_that_it_does_not_use(self):
+        self.record["requirement"] = specified(upper=endpoint("10"))
+        self.record["observation"].update(value="9.98", uncertainty={"value": "0.05", "unit": "mm", "coverage": "k=2"})
+        result = self.run_record("OPEN")
+        self.assertEqual((result["point_status"], result["unused_fields"]),
+                         ("WITHIN", ["datum", "observation.uncertainty.coverage"]))
+        self.assertIn("uncertainty interval 9.93 mm to 10.03 mm: the interval crosses a limit", result["reason"])
+        self.record["observation"]["uncertainty"]["value"] = "0.01"
+        self.run_record("WITHIN")
+        self.record["observation"]["uncertainty"]["value"] = ""
+        self.assertEqual(self.run_record("WITHIN")["missing_fields"],
+                         ["observation.uncertainty.lower", "observation.uncertainty.upper"])
+        self.record["observation"]["uncertainty"] = {"value": "0.05", "unit": "m"}
+        self.run_record()
+
     def test_same_signed_difference_remains_open_without_a_matching_size_rule(self):
         rules = [self.rule(size=("25", "40"))]
         for opening in ("5", "200"):

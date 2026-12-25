@@ -70,33 +70,60 @@ def outcome(low, high, bounds):
     return "OUTSIDE" if below or above else "OPEN"
 
 
+def absent(value):
+    """An empty text states nothing, as null and an absent field do."""
+    return value is None or isinstance(value, str) and not value.strip()
+
+
 def magnitudes(source, name):
-    """Return the lower and upper uncertainty of an observation and the names of the absent ones."""
+    """Return the lower and upper uncertainty of an observation, the absent fields and the unused ones."""
     given = source.get("uncertainty")
-    if given is None:
-        return Decimal(0), Decimal(0), [f"{name}.uncertainty"]
-    if isinstance(given, dict):
-        unknown = set(given).difference(("lower", "upper"))
-        if unknown:
-            raise ValueError(f"{name}.uncertainty has unexpected fields {sorted(unknown)}")
-    else:
-        given = {"lower": given, "upper": given}
+    if absent(given):
+        return Decimal(0), Decimal(0), [f"{name}.uncertainty"], []
+    if not isinstance(given, dict):
+        given = {"value": given}
+    elif given and not {"value", "lower", "upper"} & set(given):
+        raise ValueError(f"{name}.uncertainty has unexpected fields {sorted(given)}")
+    if not absent(given.get("unit")) and not absent(source.get("unit")) and given["unit"] != source["unit"]:
+        raise ValueError(f"{name}.uncertainty and {name} units differ")
+    # The one magnitude `value` counts for each side that has no own magnitude.
+    given = {**given, **{side: given.get("value") for side in ("lower", "upper") if absent(given.get(side))}}
+    unused = [f"{name}.uncertainty.{key}" for key in given if key not in ("value", "lower", "upper", "unit")]
     sides, missing = [], []
     for side in ("lower", "upper"):
-        if given.get(side) is None:
+        if absent(given[side]):
             missing.append(f"{name}.uncertainty.{side}")
             sides.append(Decimal(0))
         else:
             sides.append(number(given[side]))
             if sides[-1] < 0:
                 raise ValueError(f"{name}.uncertainty.{side} is a magnitude and cannot be negative")
-    return *sides, missing
+    return *sides, missing, unused
 
 
-def compare(value, bounds, source, name):
-    """Compare a value and its uncertainty with limits. Return the result, the point result, a reason and the
-    absent uncertainty fields."""
-    lower, upper, missing = magnitudes(source, name)
+def conditions(stated, source, name, known):
+    """Compare each other field of an observation, for example a datum or a temperature, with the same field of the
+    record. Return the names of the compared fields, a text for each difference, the absent and the unused fields."""
+    compared, differences, missing, unused = set(), [], [], []
+    for key, value in source.items():
+        if key in known:
+            continue
+        if key not in stated:
+            unused.append(f"{name}.{key}")
+            continue
+        compared.add(key)
+        empty = [field for field, side in ((key, stated[key]), (f"{name}.{key}", value)) if absent(side)]
+        missing += empty
+        if not empty and value != stated[key]:
+            differences.append(f"{key} ({json.dumps(value, ensure_ascii=False)} and "
+                               f"{json.dumps(stated[key], ensure_ascii=False)})")
+    return compared, differences, missing, unused
+
+
+def compare(value, bounds, source, name, differences=()):
+    """Compare a value and its uncertainty with limits. Different conditions leave the result open. Return the result,
+    the point result, a reason, and the absent and the unused uncertainty fields."""
+    lower, upper, missing, unused = magnitudes(source, name)
     point = outcome(value, value, bounds)
     status = outcome(value - lower, value + upper, bounds)
     unit = f" {source['unit']}" if source.get("unit") else ""
@@ -106,7 +133,10 @@ def compare(value, bounds, source, name):
     if lower or upper:
         reason += f"; uncertainty interval {value - lower}{unit} to {value + upper}{unit}: " + (
             status if status != "OPEN" else "the interval crosses a limit")
-    return status, point, reason, missing
+    if differences:
+        status = "OPEN"
+        reason += f". The {name} and the record state different values for " + ", ".join(differences)
+    return status, point, reason, missing, unused
 
 
 def explained(status, reason, missing, unused, **details):
@@ -121,7 +151,7 @@ def explained(status, reason, missing, unused, **details):
 
 def text_field(obj, key, name, missing):
     """Read an optional text. A field without a value goes to the list of absent fields."""
-    if obj.get(key) is None:
+    if absent(obj.get(key)):
         missing.append(name)
         return None
     return label(obj[key], name)
@@ -173,39 +203,28 @@ def assess_record(record):
     else:
         text_field(obs, "source", "observation.source", missing)
         unit = text_field(obs, "unit", "observation.unit", missing)
-        if None not in (unit, record.get("unit")) and unit != record["unit"]:
+        if unit is not None and not absent(record.get("unit")) and unit != record["unit"]:
             raise ValueError("observation and requirement units differ")
-        if obs.get("value") is None:
+        if absent(obs.get("value")):
             missing.append("observation.value")
         else:
             value = number(obs["value"])
-        for key in obs:
-            if key in ("value", "unit", "source", "uncertainty"):
-                continue
-            # A condition that both sides state, for example a datum or a temperature, needs one value.
-            if key not in record:
-                unused.append(f"observation.{key}")
-            elif obs[key] != record[key]:
-                differences.append(key)
-                used.add(key)
-            else:
-                used.add(key)
+        compared, differences, empty, unused = conditions(record, obs, "observation",
+                                                          ("value", "unit", "source", "uncertainty"))
+        used |= compared
+        missing += [name for name in empty if name not in missing]
     unused = [key for key in record if key not in used] + unused
     if ends is None or value is None:
         if ends is not None:
             cause = "no observation" if obs is None else "the observation holds no value"
         elif value is None:
             cause += " and the record holds no observed value"
-        magnitudes(obs or {}, "observation")
+        unused += magnitudes(obs or {}, "observation")[3]
         return explained("OPEN", cause, missing, unused)
-    status, point, reason, absent = compare(value, ends, obs, "observation")
-    missing += absent
-    if differences:
-        status = "OPEN"
-        reason += ". The observation and the record state different values for " + ", ".join(
-            f"{key} ({json.dumps(obs[key], ensure_ascii=False)} and {json.dumps(record[key], ensure_ascii=False)})"
-            for key in differences)
-    elif {"unit", "observation.unit"} & set(missing):
+    status, point, reason, *rest = compare(value, ends, obs, "observation", differences)
+    missing += rest[0]
+    unused += rest[1]
+    if not differences and {"unit", "observation.unit"} & set(missing):
         status = "OPEN"
         reason += ". The comparison uses the numbers without a common unit"
     return explained(status, reason, missing, unused, point_status=point)
@@ -275,7 +294,7 @@ def assess_rules(record, rules):
     if requirement is not None:
         if not isinstance(requirement, dict):
             raise ValueError("requirement must be an object")
-        state = requirement.get("state")
+        state = None if absent(requirement.get("state")) else requirement["state"]
         if state == "SPECIFIED":
             assessment = assess_record(record)
             resolved = assessment["status"] != "OPEN"
@@ -339,8 +358,11 @@ def assess_rules(record, rules):
 
     allowed_measurement = {"type", "unit", "source", "uncertainty"} | (
         {"male", "opening", "axis"} if kind == "mating_fit" else {"value", "size"})
-    unused = [key for key in record if key not in ("project", "revision", "requirement", "selection", "measurement")] \
-        + [f"measurement.{key}" for key in measurement if key not in allowed_measurement]
+    # A measurement can state a condition of the record or a field of the selection again.
+    stated = {**record, **(record["selection"] if isinstance(record.get("selection"), dict) else {})}
+    compared, differences, empty, unused = conditions(stated, measurement, "measurement", allowed_measurement)
+    unused = [key for key in record if key not in compared
+              and key not in ("project", "revision", "requirement", "selection", "measurement")] + unused
 
     def unresolved(reason, **details):
         return open_assessment(reason, **summary, **details, unused_fields=unused), 1
@@ -402,9 +424,9 @@ def assess_rules(record, rules):
     if "range" not in rule:
         return unresolved("matching rule lacks signed limits", rule_id=rule["id"])
     limits = interval(rule["range"])
-    status, point, reason, absent = compare(observed, limits, measurement, "measurement")
+    status, point, reason, *rest = compare(observed, limits, measurement, "measurement", differences)
     assessment = {
-        **explained(status, reason, absent, unused, point_status=point),
+        **explained(status, reason, empty + rest[0], unused + rest[1], point_status=point),
         "resolved": status != "OPEN",
         "rule_id": rule["id"],
         "source": source,
