@@ -359,6 +359,70 @@ class SourceBatchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'conflicts with stored metadata'):
             load_sources.import_batch(second, self.db, 'revision-42')
 
+    def load_list(self, register):
+        """Step load of the source list register into the database. Returns the result."""
+        out = register.with_suffix('.out')
+        import extract
+        extract.main(register, out)
+        return load_sources.run(out, register, self.db, ['spans', 'load'])
+
+    def test_a_batch_of_another_file_with_new_passages_stops_and_names_both_digests(self):
+        first = self.prepare('alpha')
+        self.ready(first)
+        self.import_batch(first)
+        before, old = self.snapshot(), acquire.sha256_file(self.sources / 'alpha.txt')
+        path = self.sources / 'alpha.html'
+        path.write_text('<html><body><h1>One</h1><p>x</p><h1>Two</h1><p>rated 16 bar</p></body></html>')
+        entry = dict(acquire.read_source_list(self.register)[0], path='sources/alpha.html')
+        register = self.root / 'other.jsonl'
+        acquire.write_source_list(register, [entry])
+        second = self.root / 'batches' / 'second'
+        load_sources.prepare_batch(register, 'alpha', second, 'revision-42')
+        load_sources.mark_batch_ready(second)
+        spans = load_sources._batch_span_rows(second / 'out', 'alpha')
+        with sqlite3.connect(self.db) as db:
+            # The first passage of the new file has the text of the stored passage. The second one is new.
+            db.execute('UPDATE src_source_passage SET span_sha256=?,locator=?,ordinal=?',
+                       [spans['psg:alpha:0001'][k] for k in ('span_sha256', 'locator', 'ordinal')])
+        with self.assertRaisesRegex(ValueError, f'file SHA-256 {old}. .*file SHA-256 {acquire.sha256_file(path)}'):
+            self.import_batch(second)
+        self.assertEqual(self.snapshot()['editions'], before['editions'])
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM src_source_passage').fetchone(), (1,))
+
+    def test_a_batch_after_a_load_of_its_source_list_keeps_the_stored_evidence(self):
+        entries = acquire.read_source_list(self.register)
+        for entry in entries:
+            del entry['language']
+        acquire.write_source_list(self.register, entries)
+        self.load_list(self.register)
+        batch = self.prepare('alpha')
+        self.add_fixture_claim(batch, 'alpha', 'yes')
+        (batch / 'review.json').write_text(json.dumps(dict(language_tags=dict(alpha='fr'), evidence_gaps=[],
+                                                           conflicts=[])))
+        self.ready(batch)
+        done = self.import_batch(batch)
+        self.assertEqual(done['status'], 'complete')
+        self.assertEqual(done['evidence_differs'], dict(language=dict(stored='und', batch='fr')))
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+
+    def test_a_source_without_a_title_imports_and_the_reply_names_it(self):
+        entries = acquire.read_source_list(self.register)
+        for entry in entries:
+            del entry['title']
+        acquire.write_source_list(self.register, entries)
+        batch = self.prepare('alpha')
+        self.ready(batch)
+        self.assertEqual(self.import_batch(batch)['not_stated'], dict(title=['alpha']))
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute('SELECT title FROM source_document').fetchall(), [('unknown',)])
+            # A database of an earlier version holds the source ID as the title.
+            db.execute("UPDATE source_document SET title='alpha'")
+        again = self.root / 'batches' / 'again'
+        load_sources.prepare_batch(self.register, 'alpha', again, 'revision-42')
+        self.ready(again)
+        self.assertEqual(self.import_batch(again)['status'], 'complete')
+
     def test_ready_artifacts_cannot_change_after_review(self):
         batch = self.prepare('alpha')
         self.ready(batch)

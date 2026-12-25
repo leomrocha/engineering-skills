@@ -33,15 +33,24 @@ Steps (all run by default, in this order):
   load        Insert source_document, document_edition, document_section and src_source_passage rows from
               the source list and the span maps. One document (`doc:ID`) and one edition (`ed:ID`) per entry. One
               section per DoclingDocument file. One passage per span, with the SHA-256 of the span and no summary.
-              The passage ID comes from the ordinal of the span. The step stops when a stored passage of the same ID
-              holds another span SHA-256: the span map then gives that ID to another text (for example after a
-              new assembly of the DoclingDocument file of a PDF from the agent outputs, kb/extract.py assemble).
+              The passage ID comes from the ordinal of the span. A title, a publisher or an edition that no input
+              states gets the value `unknown`, and the key not_stated of the result names the sources.
+              The first load of a source with passages writes its row of src_edition_evidence with the SHA-256 of the
+              file. The step refuses a source and writes none of its rows in two cases:
+                - a stored passage of the same ID holds another span SHA-256: the span map then gives that ID to
+                  another text (for example after a new assembly of the DoclingDocument file of a PDF from the
+                  agent outputs, kb/extract.py assemble).
+                - the source has new passages for a stored edition, and its file has another SHA-256 (without a
+                  stored SHA-256: another stated edition).
+              Each refused source gives an entry of the key refused and one line of OUT/errors.jsonl with step load
+              and record null. The other sources load. New passages of a stored edition without a stored SHA-256
+              load; the key notes, OUT/errors.jsonl and src_edition_evidence.acquisition_json name the unknown.
 
 The database opens with ontology.open_db(DB, MODE). MODE `load` (default) needs an existing ontology database.
 MODE `init` creates it. This command never creates, moves or deletes a database file itself.
 The rows follow MODE (ontology.insert): `load` inserts new rows, keeps each existing row and reports the count of
 kept rows per table under the key skipped; `update` writes the values of the source list over the existing rows.
-The steps seed and load run in one transaction: an error in one of them leaves the rows of the database unchanged.
+The steps seed and load run in one transaction: an error outside a source leaves the rows of the database unchanged.
 
 Command: uv run python -B kb/load_sources.py --source-list FILE --out DIR --db FILE [--mode MODE] [--domain ID]
          [--domain-label TEXT] [--add-domain] [--archive DIR] [STEP ...]
@@ -63,6 +72,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
+import error_document  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import paths  # noqa: E402
@@ -765,7 +775,7 @@ def inspect_batch(batch, *, corrected=False):
     retry_state = manifest.get('pdf_recovery_retry') or {}
     if (manifest.get('phase') == 'prepared' and manifest.get('status') == 'prepared' and
             (rejected_recovery.get('defects') or retry_state.get('status') == 'pending')):
-        result['pdf_recovery_errors'] = rejected_recovery['defects']
+        result['pdf_recovery_errors'] = rejected_recovery.get('defects', [])
         result['pdf_recovery_retry'] = 'retry-batch-pdf-recovery'
     result['next_action'] = {'awaiting-pdf': 'advance-batch-pdf', 'ready': 'import-batch',
                              'importing': 'import-batch'}.get(manifest['status'])
@@ -1332,7 +1342,7 @@ def preflight_batch_source(db, out, entries):
         metadata = dict((files.get(source_id) or {}).get('metadata') or {})
         metadata.update({k: v for k, v in entry.items() if v})
         document, edition = 'doc:' + source_id, 'ed:' + source_id
-        wanted_document = (metadata.get('publisher') or UNKNOWN, metadata.get('title') or source_id)
+        wanted_document = (metadata.get('publisher') or UNKNOWN, metadata.get('title') or UNKNOWN)
         wanted_edition = (document, metadata.get('edition') or UNKNOWN, 'unclassified',
                           metadata.get('download_url') or metadata.get('url') or '')
         for table, key, wanted in (('source_document', 'document_id', wanted_document),
@@ -1343,6 +1353,9 @@ def preflight_batch_source(db, out, entries):
                 comparable = tuple(row[names.index(column)] for column in
                                    (('issuer', 'title') if table == 'source_document' else
                                     ('document_id', 'revision', 'publication_type', 'url')))
+                if table == 'source_document' and not metadata.get('title') and row[names.index('title')] == source_id:
+                    # A database of an earlier version holds the source ID as the title of a source without a title.
+                    comparable = (comparable[0], UNKNOWN)
                 if comparable != wanted:
                     raise ValueError(f'{table} identity {document if table == "source_document" else edition} conflicts with stored metadata')
         text = text_by_source.get(source_id)
@@ -1388,6 +1401,22 @@ def _review_records(manifest, review, entry):
                     rights_json=_canonical_json(rights or {'status': 'unknown'}),
                     acquisition_json=_canonical_json(acquisition or {'status': 'unknown'}))
     return dict(review_gaps=gaps, edition_evidence=[evidence])
+
+
+def _keep_stored_evidence(db, records):
+    """Put the stored src_edition_evidence row of the source list in the place of the row of the batch, when both rows
+    hold one file digest. Returns {column: {stored, batch}} of the columns with two values."""
+    evidence, = records['edition_evidence']
+    columns = ontology._columns(db, 'src_edition_evidence')
+    row = db.execute(f"SELECT {','.join(columns)} FROM src_edition_evidence WHERE edition_id=? AND "
+                     'registration_sha256=? AND source_sha256=?',
+                     [evidence[k] for k in ('edition_id', 'registration_sha256', 'source_sha256')]).fetchone(
+                     ) if columns else None
+    if not row:
+        return {}
+    stored = dict(zip(columns, row))
+    records['edition_evidence'] = [stored]
+    return {k: dict(stored=stored[k], batch=evidence[k]) for k in columns if stored[k] != evidence[k]}
 
 
 def _target_key(manifest, db_path):
@@ -1585,6 +1614,7 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
         provenance = _review_records(manifest, review, entries[0])
         ontology_records = {key: value for key, value in records.items() if key != 'source_projection'}
         ontology_records.update(provenance)
+        source_load, evidence_differs = None, {}
         try:
             db = ontology.open_db(db_path, 'load')
         except ValueError as error:
@@ -1617,7 +1647,7 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                 _validate_batch_media(media_rows, entries[0]['id'], planned_passages, media_root, db)
                 preflight_batch_source(db, out, entries)
                 if manifest['phase'] == 'prepared':
-                    load(db, out, entries)
+                    source_load = load(db, out, entries, stop_on_error=True)
                     if records.get('source_projection'):
                         insert(db, 'document_section', ('sec:' + entries[0]['id'], 'ed:' + entries[0]['id'],
                                                          'whole document'))
@@ -1634,6 +1664,7 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                 if state.get('records_refused'):
                     # This attempt can commit the records, so the receipt drops the earlier refusal first.
                     _save_import_phase(root, manifest, target, destination, db, inputs)
+                evidence_differs = _keep_stored_evidence(db, ontology_records)
                 try:
                     ontology.load(db, ontology_records, sources=sources)
                 except RECORD_ERRORS as error:
@@ -1663,6 +1694,10 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
             result = inspect_batch(root)
             result.update(status=manifest['status'], phase=manifest['phase'], import_target=target,
                           review_gap_count=len(provenance['review_gaps']))
+            if evidence_differs:
+                result['evidence_differs'] = evidence_differs
+            if source_load:
+                result.update({k: source_load[k] for k in ('notes', 'not_stated') if source_load[k]})
             return result
         finally:
             db.close()
@@ -1994,38 +2029,122 @@ def seed(db, paths, domain, label=None, add_domain=False):
     return dict(domain=domain, namespaces_added=sorted(added), namespaces_skipped=skipped)
 
 
-def load(db, out, entries):
-    """Step load. Returns the count of passages inserted. The caller holds the transaction."""
-    out = Path(out)
-    files = {e['id']: e for e in read_manifest(out)['files']}
-    texts = {t['source']: t for t in source_texts(out)}
-    before = db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0]
-    for item in entries:
-        name = item['id']
-        meta = dict((files.get(name) or {}).get('metadata') or {})
-        meta.update({k: v for k, v in item.items() if v})
-        document, edition = 'doc:' + name, 'ed:' + name
-        insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN,
-                                       meta.get('title') or name))
-        insert(db, 'document_edition', (edition, document, meta.get('edition') or UNKNOWN, 'unclassified',
-                                        meta.get('download_url') or meta.get('url') or ''))
-        text = texts.get(name)
-        if not text:
-            continue
-        section = 'sec:' + name
-        insert(db, 'document_section', (section, edition, 'whole document'))
+def _edition_check(db, edition, revision, digest, spans):
+    """(error, note) of the new passages of a stored edition.
+
+    error: the stored edition is another file than the new one. digest is absent from the stored digests of
+    src_edition_evidence, or the database holds no digest and the two stated revisions differ.
+    note: the database holds passages of the edition and no digest, so their file is unknown."""
+    stored = db.execute('SELECT revision FROM document_edition WHERE edition_id=?', (edition,)).fetchone()
+    if not stored:
+        return None, None
+    held = {row[0] for row in db.execute('SELECT p.passage_id FROM src_source_passage p JOIN document_section s '
+                                         'USING(section_id) WHERE s.edition_id=?', (edition,))}
+    new = [span['passage_id'] for span in spans if span['passage_id'] not in held]
+    if not new:
+        return None, None
+    digests = [row[0] for row in db.execute('SELECT DISTINCT source_sha256 FROM src_edition_evidence '
+                                            'WHERE edition_id=? ORDER BY 1', (edition,))
+               ] if ontology._columns(db, 'src_edition_evidence') else []
+    if digests and digest:
+        other = digest not in digests
+    else:
+        other = UNKNOWN not in (stored[0], revision) and stored[0] != revision
+    if other:
+        return (f"the database holds edition {edition} with revision {stored[0]} and file SHA-256 "
+                f"{', '.join(digests) or 'not recorded'}. The source has revision {revision}, file SHA-256 "
+                f"{digest or 'not recorded'} and {len(new)} passages that the database does not hold, for example "
+                f"{new[0]}. {REFUSED_SOURCE}"), None
+    if held and not (digests and digest):
+        return None, (f'{len(new)} new passages entered under edition {edition} with revision {stored[0]}. The database '
+                      f'held {len(held)} passages of this edition and no file SHA-256 for them. It is unknown if the '
+                      'earlier and the new passages come from one file.')
+    return None, None
+
+
+REFUSED_SOURCE = ('The load wrote no row of this source, so no citation names the edition of another file. An entry '
+                  'with a new source ID gives the file an edition of its own.')
+
+
+def _load_source(db, out, item, file, text, registration):
+    """Write the rows of one source. Returns (names of the metadata that the source does not state, note or None)."""
+    name = item['id']
+    meta = dict(file.get('metadata') or {})
+    meta.update({k: v for k, v in item.items() if v})
+    document, edition = 'doc:' + name, 'ed:' + name
+    revision, digest = meta.get('edition') or UNKNOWN, file.get('source_sha256')
+    record, note = None, None
+    if text:
         record = json.loads((out / 'spans' / f"{text['text']}.spans.json").read_text())
         if record['text_sha256'] != text['text_sha256']:
-            raise ValueError(f"{text['text']}: span map is stale; run step spans")
+            raise ValueError(f"{text['text']}: the span map is stale. It belongs to another text of the source. Step "
+                             'spans writes the span map of the present text.')
         for span in record['spans']:
             stored = db.execute('SELECT span_sha256 FROM src_source_passage WHERE passage_id=?',
                                 (span['passage_id'],)).fetchone()
             if stored and stored[0] and stored[0] != span['span_sha256']:
                 raise ValueError(f"passage {span['passage_id']}: the database holds span SHA-256 {stored[0]}, the span "
-                                 f"map gives {span['span_sha256']}; the span map gives this passage ID to another text")
+                                 f"map gives {span['span_sha256']}; the span map gives this passage ID to another text. "
+                                 f'{REFUSED_SOURCE}')
+        error, note = _edition_check(db, edition, revision, digest, record['spans'])
+        if error:
+            raise ValueError(error)
+    insert(db, 'source_document', (document, meta.get('publisher') or UNKNOWN, meta.get('title') or UNKNOWN))
+    insert(db, 'document_edition', (edition, document, revision, 'unclassified',
+                                    meta.get('download_url') or meta.get('url') or ''))
+    if record:
+        section = 'sec:' + name
+        insert(db, 'document_section', (section, edition, 'whole document'))
+        for span in record['spans']:
             insert_or_fill(db, 'src_source_passage', (span['passage_id'], section, None, span['ordinal'],
                                                       span['locator'], None, span['span_sha256']))
-    return db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0] - before
+        columns = ontology._columns(db, 'src_edition_evidence')
+        if registration and digest and columns and not db.execute('SELECT 1 FROM src_edition_evidence WHERE edition_id=?',
+                                                      (edition,)).fetchone():
+            evidence, = _review_records(dict(source_id=name, source_sha256=digest, artifact_sha256={'review': None},
+                                             source_register_sha256=registration), {}, item)['edition_evidence']
+            if note:
+                evidence['acquisition_json'] = _canonical_json(
+                    dict(json.loads(evidence['acquisition_json']), earlier_passages=note))
+            insert(db, 'src_edition_evidence', tuple(evidence[column] for column in columns))
+    return [key for key in ('title', 'publisher', 'edition') if not meta.get(key)], note
+
+
+def load(db, out, entries, registration=None, stop_on_error=False):
+    """Step load. Each source has its own savepoint. The caller holds the transaction.
+
+    registration: the SHA-256 of the source list, or None. With a value, the first load of a source with passages
+    writes its row of src_edition_evidence.
+    stop_on_error: an error of a source raises. Without it, the other sources load.
+    Result: passages_inserted; refused: [{source, reason}], a source without a written row; notes: [{source, edition,
+    note}]; not_stated: {title, publisher or edition: [source ID]}, the sources whose column holds UNKNOWN."""
+    out = Path(out)
+    files = {e['id']: e for e in read_manifest(out)['files']}
+    texts = {t['source']: t for t in source_texts(out)}
+    before = db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0]
+    refused, notes, not_stated = [], [], {}
+    for item in entries:
+        name = item['id']
+        skipped = dict(getattr(db, 'skipped', None) or {})
+        db.execute('SAVEPOINT one_source')
+        try:
+            absent, note = _load_source(db, out, item, files.get(name) or {}, texts.get(name), registration)
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.IntegrityError) as error:
+            if stop_on_error:
+                raise
+            db.execute('ROLLBACK TO one_source')
+            if hasattr(db, 'skipped'):
+                db.skipped = skipped
+            refused.append(dict(source=name, reason=str(error) if isinstance(error, ValueError) else
+                                f'{type(error).__name__}: {error}'))
+        else:
+            for key in absent:
+                not_stated.setdefault(key, []).append(name)
+            if note:
+                notes.append(dict(source=name, edition='ed:' + name, note=note))
+        db.execute('RELEASE one_source')
+    return dict(passages_inserted=db.execute('SELECT count(*) FROM src_source_passage').fetchone()[0] - before,
+                refused=refused, notes=notes, not_stated=not_stated)
 
 
 def counts(db):
@@ -2035,7 +2154,8 @@ def counts(db):
 def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label=None, archive=None,
         add_domain=False):
     """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode).
-    Step seed takes the domain and its label from kb_domain(db_path, domain, domain_label)."""
+    Step seed takes the domain and its label from kb_domain(db_path, domain, domain_label). Step load writes one line
+    of OUT/errors.jsonl for each refused source and each note (load)."""
     result = {}
     if 'seed' in steps:
         domain, domain_label = kb_domain(db_path, domain, domain_label)
@@ -2052,9 +2172,16 @@ def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label
                     result['seed'] = seed(db, [acquire.entry_path(source_list, e) for e in entries], domain,
                                           domain_label, add_domain)
                 if 'load' in steps:
-                    result['passages_inserted'] = load(db, out, entries)
+                    loaded = load(db, out, entries, acquire.sha256_file(source_list))
+                    result.update({k: v for k, v in loaded.items() if v or k == 'passages_inserted'})
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('foreign key check fails')
+            if 'load' in steps:
+                error_document.clear(out, 'load')
+                for row in loaded['refused']:
+                    error_document.append(out, 'load', row['source'], [(None, row['reason'])])
+                for row in loaded['notes']:
+                    error_document.append(out, 'load', row['source'], [(row['edition'], row['note'])])
             result['skipped'] = dict(db.skipped or {})
             result['rows'] = counts(db)
         finally:

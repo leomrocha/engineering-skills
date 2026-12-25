@@ -337,6 +337,15 @@ A person adds a source to a built knowledge base with the command option `--reru
    - A move of `OUT/docling/ID.json` aside gives a new conversion of the source `ID`, or a new assembly of the PDF `ID`. A move of the row file `OUT/rows/ID.jsonl` aside gives a new read of the database or table source `ID`.
    - `kb/build.py --rerun pdf-assemble` assembles each PDF again.
 
+
+6. **Another file under a stored source ID**
+
+   - The step `load` of `kb/load_sources.py` compares the SHA-256 of the file with `src_edition_evidence.source_sha256` of the stored edition. A file with another SHA-256 and with passages that the database does not hold stays out: the database keeps the rows of the stored edition and gets no row of the new file. Without a stored SHA-256, another stated edition has the same result.
+   - A passage ID with another text has the same result. The other sources of the list load.
+   - The key `refused` of the result and one line of `OUT/errors.jsonl` (step `load`, record null) name both editions and both SHA-256 values. An entry with a new source ID gives the new file an edition of its own. Both editions then stay readable.
+   - New passages of a stored edition without a stored SHA-256 load. The key `notes` of the result, one line of `OUT/errors.jsonl` and `src_edition_evidence.acquisition_json` state that the file of the earlier passages is unknown.
+   - The key `not_stated` of the result names each source whose title, publisher or edition no input states. The column holds `unknown`.
+
 ## PDF extraction by agents
 
 Agents read the window files of the PDF and write DoclingDocument items. The coordinator chooses the count of agents that run at the same time, up to the value of `kb/build.py --max-ocr-agents N`.
