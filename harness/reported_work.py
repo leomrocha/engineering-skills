@@ -44,11 +44,26 @@ PARTS = {
     "counterexamples": ("reason", "input", "expected"),
 }
 ANY_VALUE = {"alternatives", "input", "expected"}
+# A path in a text that names a place out of the project. A route such as /api/orders has the same form, so the folders are named.
+OUTSIDE = re.compile(r"(?i)(?<![a-z0-9_./})])(?<!/\*)(?<!/\*\*)/(?:Applications|Library|Volumes|cygdrive|data|media|net|opt|run|srv|usr|workspaces?)/"
+                     r"|(?<![a-z0-9_.])\.\.[/\\]|(?<![a-z0-9_/])~(?:[a-z_][\w.-]{2,})?[/\\]|(?<![a-z0-9])[a-z]:[/\\]|(?<!\\)\\\\[\w.-]+\\")
+# Lists and objects inside each other that a reply gives below the third level of a field. `eng_sk status` gives every level.
+DEPTH = 200
 
 
 def owned(store, row):
     """A record belongs to the caller: same project, user and session."""
     return (row.get("project"), row.get("actor"), row.get("session")) == (store.key, store.actor, store.session)
+
+
+def private(value, private_text):
+    """True for a text of a record that no recall shows: it holds a path out of the project or a protected word."""
+    return bool(private_text.search(value) or ACCESS_VALUE.search(value) or OUTSIDE.search(value))
+
+
+def outside(value):
+    """True for a path out of the project."""
+    return value.startswith(("~", "\\")) or os.path.isabs(value) or ".." in re.split(r"[/\\]", value)
 
 
 def record_id(value, private_text):
@@ -58,8 +73,7 @@ def record_id(value, private_text):
         text(name, strict=True)
     except ValueError:
         raise ValueError("invalid record ID: expected a text without control characters") from None
-    require(not (private_text.search(name) or ACCESS_VALUE.search(name) or name.startswith(("~", "\\")) or os.path.isabs(name)
-                 or ".." in re.split(r"[/\\]", name)),
+    require(not (private(name, private_text) or outside(name)),
             "invalid record ID: it holds a path out of the project or a protected word")
     return PREFIX + name
 
@@ -218,7 +232,7 @@ def record(store, value, *, private_text, allowed, command):
 def withheld_object(given, private_text):
     """Return the reason why no recall shows the object of a record, or None. A protected word alone, such as token, is a name."""
     name = given.get("object")
-    if type(name) is str and (ACCESS_VALUE.search(name) or any(
+    if type(name) is str and (ACCESS_VALUE.search(name) or OUTSIDE.search(name) or any(
             re.search(r"[/\\:]", match[0]) for match in private_text.finditer(name))):
         return "the text holds a path out of the project or an access value, so no recall shows it"
     return None
@@ -256,34 +270,49 @@ def status(store, state, ident, command, *, stored=False):
                 unknown_fields=unknown_fields(given), authority="NONE", reason=REASON, read=command(ident))
 
 
+def deep(value):
+    """True when a value holds more than DEPTH lists and objects inside each other."""
+    level = [value] if type(value) in (list, dict) else []
+    for _ in range(DEPTH):
+        level = [part for item in level for part in (item.values() if type(item) is dict else item) if type(part) in (list, dict)]
+    return bool(level)
+
+
 def readable_parts(given, private_text):
-    """Return the known fields without each text that holds a path or a protected word, and the names of the withheld fields."""
-    withheld = []
+    """Return the known fields without each value that stays in the journal, the names of the fields with a withheld text and
+    the names of the fields that are too deep for a reply."""
+    withheld, nested = [], []
 
-    def private(value):
-        return private_text.search(value) or ACCESS_VALUE.search(value)
-
-    def keep(value, field, name=None):
-        """Return a list with the value, or an empty list when a text in it stays in the journal."""
+    def keep(value, field, name=None, level=0):
+        """Return a list with the value, or an empty list when the value stays in the journal."""
+        if level == 3 and deep(value):
+            nested.append(field)
+            return []
         if type(value) is str:
             # The name of a field and its value can give an access value together.
-            hidden = private(value) or name is not None and private(f"{name}={value}")
-            hidden = hidden or field.startswith("files[") and (
-                value.startswith(("~", "\\")) or os.path.isabs(value) or ".." in re.split(r"[/\\]", value))
+            hidden = private(value, private_text) or name is not None and private(f"{name}={value}", private_text)
+            hidden = hidden or field.startswith(("files[", "sources[")) and outside(value)
             if hidden:
                 withheld.append(field)
             return [] if hidden else [value]
         if type(value) is list:
-            return [[row for place, item in enumerate(value) for row in keep(item, f"{field}[{place}]")]]
+            return [[row for place, item in enumerate(value) for row in keep(item, f"{field}[{place}]", level=level + 1)]]
         if type(value) is dict:
             found = {}
             for key, item in value.items():
-                if private(key):
+                if private(key, private_text):
                     withheld.append(f"{field}, the name of one field")
-                elif kept := keep(item, f"{field}.{key}", key):
+                elif kept := keep(item, f"{field}.{key}", key, level + 1):
                     found[key] = kept[0]
             return [found]
         return [value]
 
     shown = {name: kept[0] for name in FIELDS if name in given and name != "object" and (kept := keep(given[name], name))}
-    return shown, withheld
+    return shown, withheld, nested
+
+
+def result_text(given, private_text):
+    """Return the result as one text, or None when it is absent or a part of it stays in the journal."""
+    shown, withheld, nested = readable_parts({"result": given.get("result")}, private_text)
+    result = None if withheld or nested else shown["result"]
+    return result if type(result) is str or result is None else encode(result).decode()

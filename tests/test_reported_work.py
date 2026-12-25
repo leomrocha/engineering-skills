@@ -262,6 +262,42 @@ class PrivacyTests(Reported):
         item, = self.page("Valve V9")["context"]["reported_work"]["items"]
         self.assertEqual(item["files"], ["src/a.py"])
 
+    def test_each_path_out_of_the_project_stays_in_the_record(self):
+        paths = ("/opt/ZEBRA/x", "/Volumes/ZEBRA/x", "/srv/ZEBRA", "/data/ZEBRA/x", "D:/ZEBRA/x", "~/ZEBRA/x", "../ZEBRA/x", "~ZEBRA/x",
+                 "\\\\host\\ZEBRA")
+        names = ("Boiler burner", "Crane hook", "Lathe chuck", "Pump seal", "Door lock", "Kiln fan", "Tank gauge", "Belt motor", "Lamp relay")
+        texts = [form.format(path) for path in paths for form in ("log in {}", "{}", "first line\n{}", "日志{}", "run >{}")]
+        for number, place in enumerate(range(0, len(texts), 5)):
+            some, name = texts[place:place + 5], names[number]
+            with self.subTest(path=paths[number]):
+                for part, text in enumerate(some):
+                    self.record(id=f"v{number}-{part}", object=name, goal=text, result=dict(out=text) if part % 2 else text,
+                                sources=[text, "drawing 7"], open_points=[text], decisions=[dict(decision=text, reason=text)],
+                                failures=[dict(failure=text, cause=text, correction=text, code=text)],
+                                counterexamples=[dict(reason=text, input=text)])
+                for reader, shown in self.replies(name).items():
+                    self.assertNotIn("ZEBRA", shown, reader)
+                    if reader in ("recall", "every", "delegate"):  # The hook and the start text have a size limit.
+                        self.assertIn(f"reported:v{number}-0", shown, reader)
+                context = self.page(name)["context"]
+                self.assertEqual([row["sources"] for row in context["reported_work"]["items"]], [["drawing 7"]] * 5)
+                named = [row["task"] for row in context["gaps"] if row["field"] == "reported_work.goal"]
+                self.assertEqual(sorted(named), [f"reported:v{number}-{part}" for part in range(5)])
+        self.record(id="far", object="Drawing /opt/ZEBRA/thing")
+        for shown in (json.dumps(self.page()), session_start.recorded_work(self.project)):
+            self.assertNotIn("ZEBRA", shown)
+
+    def test_a_text_with_a_slash_and_no_path_out_of_the_project_stays_readable(self):
+        texts = ["GET /api/orders gives 200", "about ~3/4 of the rows", "read ./data/a.csv and src/data/b.csv", "https://example.org/data/x",
+                 "$(ROOT)/data/x and ${ROOT}/opt/x", "tests/*/data/a.json", "12 N/mm and/or 3 km/h", "wait ... / then go"]
+        self.record(id="open", object="Orders /api/orders", open_points=texts, sources=["https://example.org/opt/x"])
+        item, = self.page()["context"]["reported_work"]["items"]
+        self.assertEqual((item["object"], item["open_points"], item["sources"]), ("Orders /api/orders", texts, ["https://example.org/opt/x"]))
+
+    def test_a_source_with_an_absolute_path_stays_in_the_record(self):
+        self.record(id="sources", object="Valve V9", sources=["/work/ZEBRA/a.pdf", "drawing 7"])
+        self.assertEqual(self.page("Valve V9")["context"]["reported_work"]["items"][0]["sources"], ["drawing 7"])
+
 
 class SessionAndDefectTests(Reported):
     def test_another_session_receives_a_count_and_no_text(self):
@@ -294,6 +330,40 @@ class SessionAndDefectTests(Reported):
                 self.write(state)
                 self.assertIn("malformed map of the reported work", self.page()["diagnostics"])
                 self.assertEqual(self.raw("{}")[0], 2)
+
+    def test_a_deep_value_is_named_and_leaves_the_other_records(self):
+        self.record(WORKS[1])
+        for number, (levels, field) in enumerate(((1100, "result"), (9000, "result"), (3000, "decisions"), (1100, "checks"))):
+            with self.subTest(levels=levels, field=field):
+                name = f"Gate G{number}"
+                deep = "[" * levels + "]" * levels
+                code, reply, _ = self.raw(f'{{"id": "deep{number}", "object": "{name}", "goal": "close", "{field}": '
+                                          + (f'{{"passed": ["leaf 3 of 3", {deep}]}}}}' if field == "checks" else deep + "}"))
+                self.assertEqual((code, reply["status"]), (0, "REPORTED"))
+                for reader, shown in self.replies(name).items():
+                    self.assertIn(f"reported:deep{number}", shown, reader)
+                context = self.page(name)["context"]
+                item, = context["reported_work"]["items"]
+                self.assertEqual(item["goal"], "close")
+                if field == "checks":
+                    self.assertEqual(item["checks"]["passed"][0], "leaf 3 of 3")
+                gap, = [row for row in context["gaps"] if row["field"].startswith(f"reported_work.{field}")]
+                self.assertIn("more than 200", gap["reason"])
+                self.assertIn("--detail record", gap["search"])
+                self.assertIn("reported:menu", [row["task"] for row in self.page()["context"]["reported_work"]["items"]])
+
+    def test_the_depth_of_a_reply_has_one_boundary(self):
+        def nested(levels):
+            value = []
+            for _ in range(levels - 1):
+                value = [value]
+            return value
+
+        for levels, names in ((203, []), (204, ["result[0][0][0]"])):
+            with self.subTest(levels=levels):
+                shown, withheld, deep = reported_work.readable_parts(dict(result=nested(levels)), operations.PRIVATE_TEXT)
+                self.assertEqual((withheld, deep), ([], names))
+                self.assertEqual(shown["result"] == nested(levels), not names)
 
     def test_a_journal_without_the_map_accepts_a_record(self):
         self.add("run", gap="no unit")

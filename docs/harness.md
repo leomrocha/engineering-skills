@@ -411,7 +411,17 @@ The reply gives `status: "REPORTED"`, `id`, `revision`, `state`, `missing`, `unk
 
 The command refuses, with exit code 2 and without a write: an input that is no JSON object, a duplicate field, a number that JSON does not permit, an `id` with a control character, a path out of the project or a protected word, an `id` of another session, and each call while the harness is off. A field with an unknown name stays in the record, and `unknown_fields` names it.
 
-A text with an absolute path or a protected word, such as `token` or `password`, stays in the record: the recall, the prompt hook, the start text and the assignment leave it out. The recall shows an `object` with a protected word, because the request names it. It leaves out an `object` with an absolute path or an access value, and no request finds this record by its object.
+A text with a path out of the project or a protected word, such as `token` or `password`, stays in the record: the recall, the prompt hook, the start text and the assignment leave it out. The check knows these paths:
+
+- a path with `../`, or a path that starts with `~/` or `~NAME/`, with a drive such as `D:/`, with a share such as `\\HOST\` or with `file:`
+- a path below `/Applications`, `/Library`, `/Users`, `/Volumes`, `/cygdrive`, `/data`, `/etc`, `/home`, `/media`, `/mnt`, `/net`, `/opt`, `/private`, `/root`, `/run`, `/srv`, `/tmp`, `/usr`, `/var`, `/workspace` or `/workspaces`
+- each absolute path at the start of an item of `files` or `sources`
+
+Another absolute path in a text, such as `/api/orders`, has the form of a route, and the replies show it.
+
+The recall shows an `object` with a protected word, because the request names it. It leaves out an `object` with one of these paths or an access value, and no request finds this record by its object.
+
+A value that holds more than 200 lists or objects inside each other, below the third level of its field, also stays in the record. A gap of the recall names the field and the command that reads it. The recall gives the other fields and the other records.
 
 ```sh
 uv run --offline --no-sync python -B benchmarks/reported_work.py

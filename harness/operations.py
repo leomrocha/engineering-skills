@@ -10350,7 +10350,7 @@ def failed_attempts(job):
 
 def private_report(value):
     """True for a text of a reported record that no recall shows."""
-    return bool(PRIVATE_TEXT.search(value) or ACCESS_VALUE.search(value))
+    return reported_work.private(value, PRIVATE_TEXT)
 
 
 def withheld_text(record, value):
@@ -10729,10 +10729,9 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
         if reported_work.is_view(job):
             # Only a search for earlier work reads a record. The recall of one task compares stored results.
             if objects is not None:
-                result = job["reported"].get("result")
-                stated = result if isinstance(result, str) else None if result is None else encode(result).decode()
+                stated = reported_work.result_text(job["reported"], PRIVATE_TEXT)
                 fields = dict(status=reported_work.STATUS, task=ident, **(
-                    {"reported_result": shortened(stated)} if stated and not private_report(stated) else {}))
+                    {"reported_result": shortened(stated)} if stated else {}))
                 add("reported-work", ident, job["revision"], job["entry"], original_scope, "reported_work", fields,
                     reason=reported_work.REASON, timestamp=job["recorded_at"])
                 if attempts := attempt_causes(ident, job):
@@ -11058,11 +11057,10 @@ RECALL_SOURCES = ("tasks", "documents", "helpers", "procedures", "preferences", 
 def reported_row(ident, job, row):
     """Return one reported record for the start text of a session. A result with a path or a protected word stays in the record."""
     given = job["reported"]
-    result = given.get("result")
-    result = result if isinstance(result, str) or result is None else encode(result).decode()
+    result = reported_work.result_text(given, PRIVATE_TEXT)
     points = given.get("open_points")
     return dict(task=ident, object=row["scope"].get("object"), status=reported_work.STATUS,
-                result=None if result is None or private_report(result) else shortened(result),
+                result=None if result is None else shortened(result),
                 open_points=len(points) if isinstance(points, list) else None)
 
 
@@ -11399,7 +11397,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         if row["reference"]["kind"] != "reported-work" or ident not in jobs or row["scope"].get("object") not in asked:
             continue
         job = jobs[ident]
-        stated, withheld = reported_work.readable_parts(job["reported"], PRIVATE_TEXT)
+        stated, withheld, nested = reported_work.readable_parts(job["reported"], PRIVATE_TEXT)
         if row["scope"].get("object") is None and "object" in job["reported"]:
             withheld.insert(0, "object")
         read = status_command(store, ident, "record")
@@ -11409,6 +11407,9 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         gaps += [dict(field=f"reported_work.{name}", task=ident, search=read,
                       reason=f"the field {name} of the record {ident} holds a path, a protected word or no readable text")
                  for name in dict.fromkeys(withheld)]
+        gaps += [dict(field=f"reported_work.{name}", task=ident, search=read,
+                      reason=f"the field {name} of the record {ident} holds more than {reported_work.DEPTH} lists or objects inside each other")
+                 for name in nested]
 
     decisions, unread = object_decisions(store, state, asked, PRIVATE_TEXT)
     gaps += [dict(field="decisions", reason=reason) for reason in unread]
