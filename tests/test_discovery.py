@@ -335,6 +335,38 @@ class DiscoveryIndexTests(TestCase):
         self.assertEqual(sum(bool(row['content']) for row in rows), 2)
         self.assertTrue(all(row['row_locator'] for row in rows if row['locator'] != 'source metadata'))
 
+    def _prepared(self, name, text):
+        source = self.root / name
+        source.write_text(text, encoding='utf-8')
+        source_list = self.root / f'{name}.jsonl'
+        source_list.write_text(json.dumps({'id': 'src-text', 'path': source.name, 'title': 'Joinery text',
+                                           'sha256': discovery._digest(source)}) + '\n', encoding='utf-8')
+        batch = Path(discovery.prepare_many(source_list, self.root / f'{name}-out', limit=1)['items'][0]['batch'])
+        return (json.loads((batch / 'discovery-batch.json').read_text(encoding='utf-8')),
+                [json.loads(line) for line in (batch / 'discovery-records.jsonl').read_text(encoding='utf-8').splitlines()])
+
+    def test_a_data_table_in_a_text_file_gives_no_page(self):
+        tables = {'tabs': 'code\tname\tuse\n' + ''.join(f'J{n}\tjoint {n}\tuse {n}\n' for n in range(60)),
+                  'bars': ''.join(f'J{n}|joint|{n * n}|post\n' for n in range(60)),
+                  'fixed': ''.join(f'J{n:<9}joint number {n:<9}post connection\n' for n in range(60))}
+        for name, text in tables.items():
+            with self.subTest(name):
+                manifest, rows = self._prepared(f'{name}.txt', text)
+                self.assertFalse([row for row in rows if row['locator'] != 'source metadata'])
+                self.assertIn('table_import.py', json.dumps(manifest))
+
+    def test_reading_text_is_no_table_and_a_long_text_gives_pages_without_loss(self):
+        lines = [f'The joint {n} holds' + ' a post and a beam' * (n % 7 + 1) + '.' for n in range(2000)]
+        text = '\n'.join(lines) + '\n' + 'x' * (discovery.PAGE_TEXT * 2 + 5) + '\n'
+        _, rows = self._prepared('long.txt', text)
+        pages = [row for row in rows if row['locator'] != 'source metadata']
+        self.assertGreater(len(pages), 3)
+        self.assertLessEqual(max(len(row['content']) for row in pages), discovery.PAGE_TEXT)
+        self.assertEqual(len({row['locator'] for row in pages}), len(pages))
+        pages.sort(key=lambda row: int(row['locator'].rsplit(' ', 1)[1]))
+        self.assertEqual(''.join(row['content'] for row in pages), text)
+        self.assertEqual(discovery.table_shape(self.root / 'long.txt'), '')
+
     def test_invalid_pattern_reports_incomplete_and_cancelled_query_stays_cancelled(self):
         batch = self._batch()
         discovery.import_batch(self.db_path, batch)

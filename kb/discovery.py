@@ -7,6 +7,7 @@ Discovery rows preserve source evidence and never create ontology facts.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from contextlib import closing
 import fcntl
 import hashlib
@@ -42,6 +43,11 @@ SEARCH_LIMIT = 100
 EXCERPT_LIMIT = 600
 # A record with more characters is a file and no page: the search reads no page role from it. 0 reads each record.
 ROLE_TEXT = 1_000_000
+# A page of a text source holds at most this count of characters. A longer part of the source gives several pages.
+PAGE_TEXT = 20_000
+# A text file is a data table when this share of its lines has one count of separators or one length.
+TABLE_LINES, TABLE_SHARE, TABLE_WIDTH = 20, 0.9, 40
+TABLE_BYTES = 8_000_000     # the check reads this count of bytes from the start of the file
 # The search for the excerpt of a long text reads one part after the other. Two parts share PART_OVERLAP characters.
 EXCERPT_PART, PART_OVERLAP = 1_000_000, 10_000
 
@@ -851,6 +857,43 @@ def _parse_pages(value):
     return first, last
 
 
+def table_shape(path):
+    """Return the shape of a text file that holds a data table, or '' for reading text.
+
+    The lines of a table have the same count of one separator (at least two), or the same length without a separator.
+    """
+    with open(path, 'rb') as file:
+        data = file.read(TABLE_BYTES)
+        if file.read(1):        # the last line can be a part of a line
+            data = data[:data.rfind(b'\n') + 1]
+    lines = [line for line in data.splitlines() if line.strip()]
+    if len(lines) < TABLE_LINES:
+        return ''
+    for separator, name in ((b'\t', 'a tab'), (b'|', '"|"'), (b';', '";"')):
+        count, share = Counter(line.count(separator) for line in lines).most_common(1)[0]
+        if count >= 2 and share >= TABLE_SHARE * len(lines):
+            return f'{len(lines):,} lines read, with {count + 1} columns, separated by {name}'
+    # Two lengths of a table without separators differ when a text has characters of several bytes.
+    width, share = Counter(map(len, lines)).most_common(1)[0]
+    if width >= TABLE_WIDTH and share >= TABLE_SHARE * len(lines):
+        return f'{len(lines):,} lines read, with {width} bytes each'
+    return ''
+
+
+def page_parts(text, limit=PAGE_TEXT):
+    """Yield the parts of a text, each with at most limit characters, cut after a line, else after a space."""
+    start = 0
+    while len(text) - start > limit:
+        cut = max(text.rfind('\n', start, start + limit), -1) + 1
+        if cut <= start:
+            cut = text.rfind(' ', start, start + limit) + 1
+        if cut <= start:
+            cut = start + limit
+        yield text[start:cut]
+        start = cut
+    yield text[start:]
+
+
 def _extract_records(entry, source_list, batch, source_kind):
     """Reuse the installed extraction pipeline for text and structured sources; images stay metadata-only."""
     if source_kind == 'image':
@@ -881,6 +924,10 @@ def _extract_records(entry, source_list, batch, source_kind):
         return [{'locator': f'{member}:{number}', 'row_locator': f'{member}:{number}',
                  'content': line, 'text_status': 'extracted_text', 'evidence': evidence}
                 for number, line in enumerate(text.splitlines(), 1) if line.strip()], evidence
+    if source_path.suffix.lower() in {'.txt', '.text', '.dat', '.tab', '.tabs'} and (shape := table_shape(source_path)):
+        return None, {'method': 'table-shape', 'status': 'partial', 'source_sha256': _digest(source_path),
+                      'reason': f'this file is a data table ({shape}), so it gives no text page; load its rows with '
+                                'kb/table_import.py'}
     one_entry['path'] = str(source_path)
     one_entry.pop('extraction', None)
     _atomic_write(one_list, _json(one_entry) + '\n')
@@ -919,12 +966,17 @@ def _extract_records(entry, source_list, batch, source_kind):
             for span in spans:
                 page = span.get('page')
                 locator = f'PDF physical page {page}' if source_kind == 'pdf' and type(page) is int else span['locator']
-                page_rows.append({'locator': locator, 'page_number': page if type(page) is int else None,
-                                  'content': normalized[span['start']:span['end']],
-                                  'language': entry.get('language', ''),
-                                  'text_status': 'native_text_candidate' if source_kind == 'pdf' else 'extracted_text',
-                                  'ocr_status': 'pending' if source_kind == 'pdf' else 'not_applicable',
-                                  'evidence': {**evidence, 'span_sha256': span['span_sha256']}})
+                content = normalized[span['start']:span['end']]
+                # A physical page stays one record.
+                parts = [content] if type(page) is int else list(page_parts(content))
+                for number, part in enumerate(parts, 1):
+                    place = {'part': number, 'parts': len(parts)} if len(parts) > 1 else {}
+                    page_rows.append({'locator': f'{locator}, part {number}' if place else locator,
+                                      'page_number': page if type(page) is int else None,
+                                      'content': part, 'language': entry.get('language', ''),
+                                      'text_status': 'native_text_candidate' if source_kind == 'pdf' else 'extracted_text',
+                                      'ocr_status': 'pending' if source_kind == 'pdf' else 'not_applicable',
+                                      'evidence': {**evidence, 'span_sha256': span['span_sha256'], **place}})
             return page_rows, evidence
         return None, {**evidence, 'status': 'partial',
                       'reason': extracted.get('class_reason') or 'source reader produced metadata without searchable text'}
