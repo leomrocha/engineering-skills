@@ -138,7 +138,8 @@ flowchart TD
     id["Request ID"] --> recall["Task recall"]
     object["Object named in the request"] --> match["Compare with recorded objects"]
     match --> recall
-    sources["Project documents, scripts, procedures, preferences and knowledge collections"] -->|"--source"| recall
+    sources["Project documents, functions, procedures, preferences and knowledge collections"] -->|"--source"| recall
+    words["Stored words of the project files, in the user cache"] --> recall
     recall --> context["Context: subject, work and permissions, goal, exclusions, instructions, decisions, failures, earlier work, changed sources and gaps"]
     recall --> current["Working memory: task state"]
     recall --> episodic["Episodic memory: verified cases, failures, stage results and private logs"]

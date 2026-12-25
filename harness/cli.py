@@ -797,11 +797,13 @@ def main(argv=None):
     recall = commands.add_parser("recall", help="find earlier work on the object that a request names, with its context")
     recall.add_argument("text", nargs="?", help="request text, or - for standard input. Without it, the reply gives each task")
     recall.add_argument("--source", action="append", default=[], choices=(*operations.RECALL_SOURCES, "all"),
-                        help="source to search; repeat the option for several. The default is tasks")
+                        help="source to search; repeat the option for several. The default is tasks. documents holds the Markdown files, "
+                             "helpers the functions of the Python files")
     recall.add_argument("--operation", help="operation of the request, for the owner rules")
     recall.add_argument("--task", help="request ID of the current task")
-    recall.add_argument("--limit", type=reference_count, default=operations.RECALL_PAGE,
-                        help="number of references of one page, or all. The default is %(default)s")
+    recall.add_argument("--limit", type=reference_count,
+                        help=f"number of references of one page, or all. The default is {operations.PASSAGE_PAGE} for the documents, "
+                             f"{operations.PASSAGE_PAGE} for the helpers and {operations.RECALL_PAGE} for the other sources")
     recall.add_argument("--after", help="cursor of the previous page")
     delegate = commands.add_parser("delegate", help="prepare a part of a request for another agent from JSON on stdin")
     delegate.add_argument("--check", action="store_true",

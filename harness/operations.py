@@ -1,6 +1,5 @@
 """Route known operations through the package, its live catalogue and a reviewed procedure."""
 
-import ast
 from collections import Counter
 import itertools
 import json
@@ -16,7 +15,7 @@ import sys
 import time
 import unicodedata
 
-from . import components, goal_protection, incidents, local_models, registry
+from . import components, goal_protection, incidents, local_models, passages, registry
 from .decision_memory import (
     LEVELS, GoalLog, applied_level, chain, level_record, open_points, object_decisions, record_selection, rule_event, status_command, stored_records,
     warning_text,
@@ -10911,6 +10910,9 @@ MEMORY_ROLES = {
 RELATED_KINDS = (*MANDATORY_KINDS, "case-memory", "decision", "option-decision", "failure", "knowledge",
                  "decision-route", "stage-result", "working-state", "private-log")
 RECALL_PAGE = 200
+# A reader looks at the first 3 to 5 references of a search by words. The default gives about ten times as many.
+PASSAGE_PAGE = 40
+PASSAGE_SOURCES = ("documents", "helpers")
 EVERY_MATCH = 10**9
 RECALL_INPUT = "supply the complete text of the request on standard input"
 RECALL_SOURCES = ("tasks", "documents", "helpers", "procedures", "preferences", "knowledge")
@@ -10970,12 +10972,12 @@ class EveryObject(dict):
 OWN_SESSION = object()
 
 
-def recall_command(store, text, *, operation=None, task=None, after=None, sources=(), limit=RECALL_PAGE, session=OWN_SESSION):
+def recall_command(store, text, *, operation=None, task=None, after=None, sources=(), limit=None, session=OWN_SESSION):
     """Write the complete command. A text of `-` names the standard input, and None gives each task."""
     session = store.session if session is OWN_SESSION else session
     named = () if tuple(sources) == ("tasks",) else ("all",) if tuple(sources) == RECALL_SOURCES else sources
     options = [part for name, value in (*(("--source", name) for name in named), ("--operation", operation),
-                                        ("--task", task), ("--limit", None if limit == RECALL_PAGE else str(limit)),
+                                        ("--task", task), ("--limit", limit and str(limit)),
                                         ("--after", after))
                if value for part in (name, value)]
     # A space keeps a text such as "-5.2-3" an argument and not an option.
@@ -11163,9 +11165,8 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
                                                         "read the goal and select the operation"))
 
     exclusions = [dict(text=value, origin="request", memory="working") for value in limits] + related["exclusions"]
-    exclusions += [dict(text=row["finding"], origin="document", memory=row["memory"], reference=row["reference"],
-                        locator=row["reference"]["id"]) for row in rows
-                   if row["reference"]["kind"] == "document" and restriction_line(row["finding"])]
+    exclusions += [dict(text=row["hit"].exclusion, origin="document", memory=row["memory"], reference=row["reference"],
+                        locator=row["reference"]["id"]) for row in rows if "hit" in row and row["hit"].exclusion]
     gaps += related["unread_exclusions"]
 
     files = [dict(origin="file", memory="procedural", path=os.path.relpath(path, store.project), sha256=pin,
@@ -11283,107 +11284,46 @@ def found_row(source, kind, ident, revision, original, match, reason, **fields):
                 authority="NONE", memory=MEMORY_ROLES.get(kind), **fields)
 
 
-def markdown_files(folder, project):
-    """Return the Markdown files of a folder and the paths that stay unread.
+def passage_rows(store, source, ask, shape):
+    """Return a row for each passage of the project files that agrees with a request, the unread files and the absent words.
 
-    A Git checkout gives its tracked files and its new files that no ignore rule names. Another folder gives each file
-    outside hidden folders. The state folder of the harness holds no project document.
+    `shape` gives the reference ID and the fields of one hit. `passages.complete` writes the text of the shown rows.
     """
-    files, unread = [], []
-
-    def git(*arguments):
-        # The settings of a checkout can name a program. The listing starts none.
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(folder), *arguments], env=environment,
-                              stdin=subprocess.DEVNULL, capture_output=True, check=False)
-
-    def add(path):
-        name = path.relative_to(project).as_posix()
-        if ".engineering-skills" in path.relative_to(project).parts:
-            return
-        try:
-            outside = path.is_symlink() and not path.resolve().is_relative_to(project)
-        except (OSError, RuntimeError):
-            unread.append(name + " (link has no target)")
-            return
-        if outside:
-            if path.is_dir() or path.suffix.lower() == ".md":
-                unread.append(name + " (link leaves the project)")
-        elif path.is_dir():
-            if not path.is_symlink():
-                more, gaps = markdown_files(path, project)
-                files.extend(more)
-                unread.extend(gaps)
-        elif path.suffix.lower() == ".md" and (path.is_file() or path.is_symlink()):
-            files.append(path)
-
-    try:
-        # An outer checkout can ignore the whole folder. Its listing would then be empty.
-        listing = git("ls-files", "-z", "-co", "--exclude-standard") if git("check-ignore", "-q", ".").returncode == 1 else None
-    except OSError:
-        listing = None
-    if listing is not None and listing.returncode == 0:
-        for name in sorted(set(listing.stdout.split(b"\0")) - {b""}):
-            add(folder / os.fsdecode(name))
-        return files, unread
-    for place, folders, names in os.walk(folder, onerror=lambda error: unread.append(
-            Path(error.filename).relative_to(project).as_posix() + " (folder unavailable)")):
-        folders[:] = sorted(name for name in folders if not name.startswith("."))
-        for name in sorted([*names, *(name for name in folders if (Path(place) / name).is_symlink())]):
-            add(Path(place) / name)
-    return files, unread
+    index = passages.Passages(store, source)
+    hits, absent = passages.search(index, ask)
+    rows, kind = [], {"documents": "document", "helpers": "helper"}[source]
+    for hit in hits:
+        place, lines = f"{hit.name}#L{hit.first}", f"L{hit.first}" + (f"-L{hit.last}" if hit.last > hit.first else "")
+        ident, reason, fields = shape(hit, place, lines)
+        if folder := index.tests.get(hit.name):
+            fields["origin"], reason = "test data", f"{reason}; the folder {folder} holds the tests of a program"
+        rows.append(found_row(source, kind, ident, hit.pin, hit.pin, hit.match, reason, hit=hit, **fields))
+    return rows, index.unread + [name + " (changed during the search)" for name in sorted(index.changed)], absent
 
 
-def find_documents(store, state, ask):
-    """Find each line of a project document that names the object."""
-    files, unread = markdown_files(store.project, store.project)
-    rows, seen = [], set()
-    for path in sorted(files, key=lambda path: (path.is_symlink(), path)):
-        name = path.relative_to(store.project).as_posix()
-        try:
-            target = path.resolve()
-            if target in seen:
-                continue
-            raw = path.read_bytes()
-            content = raw.decode("utf-8-sig")
-        except (OSError, RuntimeError, UnicodeDecodeError):
-            unread.append(name + " (not a readable UTF-8 file)")
-            continue
-        seen.add(target)
-        if not ask.candidate(content):
-            continue
-        pin = digest(raw)
-        for number, line in enumerate(re.split(r"\r\n|\r|\n", content), 1):
-            if match := ask(line):
-                rows.append((match["rank"], name, number, found_row(
-                    "documents", "document", f"{name}#L{number}", pin, pin, match,
-                    "words of the line match; read the document before use", locator=f"L{number}", finding=line)))
-    rows.sort(key=lambda row: row[:3])
-    return [row[-1] for row in rows], unread
+def find_documents(store, state, ask, objects=()):
+    """Find the lines that name an identifier of the request, and the passages that hold its words.
+
+    A passage that names an identifier or a recorded object of the request, in `objects`, gives its restriction.
+    """
+    def shape(hit, place, lines):
+        if hit.named or any(passages.names_in(hit, name) for name in objects):
+            hit.exclusion = " ".join(part for part in passages.SENTENCE.split(hit.passage()) if restriction_line(part)) or None
+        return place, f"words of the {'line' if hit.named else 'passage'} match; read the document before use", dict(locator=lines)
+
+    return passage_rows(store, "documents", ask, shape)
 
 
 def find_helpers(store, state, ask):
-    """Find a project script by its file name, its functions and the keys of its tables. No script runs."""
-    rows, unread = [], []
-    for path in sorted((store.project / "scripts").glob("*.py")):
-        name = path.relative_to(store.project).as_posix()
-        try:
-            require(path.resolve() == path and path.is_file(), "indirect helper")
-            raw = path.read_bytes()
-            tree = ast.parse(raw)
-        except (OSError, RuntimeError, ValueError, SyntaxError, RecursionError):
-            unread.append(name + " (not a readable Python file)")
-            continue
-        labels = [path.stem, *(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))),
-                  *(key.value for node in tree.body if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
-                    for key in node.value.keys if isinstance(key, ast.Constant) and isinstance(key.value, str))]
-        if found := [(label, match) for label in dict.fromkeys(labels) if (match := ask(label))]:
-            best, pin = min((match for _, match in found), key=lambda match: match["rank"]), digest(raw)
-            rows.append((best["rank"], name, found_row(
-                "helpers", "helper", name, pin, pin, best, "a name matches; read the script and its inputs before use",
-                labels=[label for label, _ in found])))
-    rows.sort(key=lambda row: row[:2])
-    return [row[-1] for row in rows], unread
+    """Find a function, a method or a class by its name and description, and a project script by its names. No file runs."""
+    def shape(hit, place, lines):
+        name, found = hit.row[4:]
+        if name is None:
+            return hit.name, "a name matches; read the script and its inputs before use", dict(labels=found)
+        return place, "the name or the description matches; read the function and its callers before use", dict(
+            locator=lines, labels=[name])
+
+    return passage_rows(store, "helpers", ask, shape)
 
 
 def find_procedures(store, state, ask):
@@ -11544,11 +11484,13 @@ def recall_recovery(recovery, term, size):
     return result
 
 
-def recall_page(store, state, text, *, operation=None, task=None, after=None, sources=(), limit=RECALL_PAGE):
+def recall_page(store, state, text, *, operation=None, task=None, after=None, sources=(), limit=None, retry=True):
     """Answer `eng_sk recall`: one page of the matches of each named source and the command for the next page.
 
     `context` groups the records for the request. `required` holds every owner rule and every conflict on each page. `sources` states what the command searched.
-    `limit` is the number of references of a page, or "all". Without a text, each task matches and the other sources stay unsearched.
+    `limit` is the number of references of a page, or "all". Without it, a page gives `PASSAGE_PAGE` rows of the documents, as many
+    of the helpers and `RECALL_PAGE` rows of the other sources. Without a text, each task matches and the other sources stay unsearched.
+    A file that changes during the search starts the search one more time.
     """
     require(resolve(store, state)["harness"], "harness off")
     if text is not None:
@@ -11557,15 +11499,15 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     if task is not None:
         require(task in state["jobs"] and own_job(store, state["jobs"][task]), "unknown request ID")
     require(set(sources) <= {*RECALL_SOURCES, "all"}, "unknown recall source")
-    require(limit == "all" or type(limit) is int and limit > 0, "limit must be a positive number or all")
-    size = EVERY_MATCH if limit == "all" else limit
+    require(limit in (None, "all") or type(limit) is int and limit > 0, "limit must be a positive number or all")
+    size = {None: RECALL_PAGE, "all": EVERY_MATCH}.get(limit, limit)
     names = RECALL_SOURCES if "all" in sources else tuple(name for name in RECALL_SOURCES if name in sources) or ("tasks",)
     related = related_recall(store, state, text, operation=operation, task=task)
     journal = [dict(row, source="tasks") for row in related["references"]]
     required = [row for row in journal if row["reference"]["kind"] in MANDATORY_KINDS]
     clauses, _, subjects = request_names(text or "")
     clauses = clauses if subjects is None else subjects
-    ask, rows, states, pins = PassageMatch(clauses), [], {}, {}
+    ask, matches, absent, states, pins = PassageMatch(clauses), {}, {}, {}, {}
 
     def outcome(name, total, gaps, unavailable=False):
         states[name] = dict(source=name, outcome="unavailable" if unavailable else "incomplete" if gaps else
@@ -11575,7 +11517,8 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
 
     readers = dict(
         tasks=lambda: (journal, related["diagnostics"]),
-        documents=lambda: find_documents(store, state, ask), helpers=lambda: find_helpers(store, state, ask),
+        documents=lambda: find_documents(store, state, ask, [name for name in related["asked"] if type(name) is str]),
+        helpers=lambda: find_helpers(store, state, ask),
         procedures=lambda: find_procedures(store, state, ask),
         preferences=lambda: find_preferences(store, state, ask, objects=related["objects"], task=task))
     if text is None:
@@ -11584,23 +11527,48 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     for name in names:
         if name in readers and name not in states:
             try:
-                found, gaps = readers[name]()
+                found, gaps, *words = readers[name]()
             except (*CATALOGUE_ERRORS, AttributeError, ImportError) as error:
-                found, gaps = [], [safe_failure(error)["reason"]]
-            rows += found
+                found, gaps, words = [], [safe_failure(error)["reason"]], []
+            matches[name] = found
+            absent.update({name: row for row in words})
             pins[name] = len(found), gaps
             outcome(name, len(found), gaps)
     cursor, _, position = (after or "").partition(":")
     offset = int(position) if re.fullmatch(r"[0-9]{1,9}", position) else 0
-    page, local, total, snapshot, steady, recovery = rows[offset:offset + size], len(rows), len(rows), None, None, None
+    # The best passages stand before the other sources, and the rest of the passages after them.
+    head = [row for name, found in matches.items() for row in (found[:PASSAGE_PAGE] if name in PASSAGE_SOURCES else found)]
+    tail = [row for name in PASSAGE_SOURCES for row in matches.get(name, ())[PASSAGE_PAGE:]]
+    given, snapshot, steady, recovery, count = Counter(), None, None, None, 0
+
+    def room(source):
+        if limit is not None:
+            return size - given.total()
+        return PASSAGE_PAGE - given[source] if source in PASSAGE_SOURCES else RECALL_PAGE - sum(
+            number for name, number in given.items() if name not in PASSAGE_SOURCES)
+
+    def part(rows):
+        for number, row in enumerate(rows):
+            if not room(row["source"]):
+                return rows[:number]
+            given[row["source"]] += 1
+        return rows
+
+    page, unsteady = part(head[offset:]), 0
+    place, local = offset + len(page) - len(head), len(head) + len(tail)
+    total = local
     if "knowledge" in names and text is not None:
         try:
             require(names_object(clauses), "the text names no object")
             found, count, snapshot, gaps, state_name, recovery = find_knowledge(
-                store, state, clauses, max(0, offset - local), max(1, size - len(page)), size)
+                store, state, clauses, max(0, place), max(1, room("knowledge")), size)
         except (*CATALOGUE_ERRORS, AttributeError, ImportError) as error:
             found, count, gaps, state_name = [], 0, [safe_failure(error)["reason"]], "unavailable"
-        page += found[:size - len(page)]
+        # Without a snapshot, the matches have no place in the pages. The page that ends the rows before them gives them.
+        found = found[:room("knowledge")] if place == 0 and (page or not offset) or snapshot and place >= 0 else []
+        page += found
+        given["knowledge"] = len(found)
+        unsteady = 0 if snapshot else len(found)
         total += count
         if count and snapshot is None:
             gaps.append("the matches have no stable continuation; use search_kbs for each match after the first page")
@@ -11608,11 +11576,26 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         pins["knowledge"] = count, list(gaps)
         outcome("knowledge", count, gaps, state_name == "unavailable")
         steady = dict(states["knowledge"])
-        gaps += [row["reference"]["id"] + " (record unavailable)" for row in page if row["reference"]["digest"] is None]
+        gaps += [row["reference"]["id"] + " (record unavailable)" for row in page
+                 if row["source"] == "knowledge" and row["reference"]["digest"] is None]
         outcome("knowledge", count, gaps, state_name == "unavailable")
     reachable = total if snapshot else local
+    rest = offset + len(page) - unsteady - len(head) - (count if snapshot else 0)
+    if rest >= 0:
+        page += part(tail[rest:])
+    if changed := passages.complete(page):
+        if retry:
+            return recall_page(store, state, text, operation=operation, task=task, after=after, sources=sources, limit=limit,
+                               retry=False)
+        for name in {row["source"] for row in page if "hit" in row and row["hit"].name in changed}:
+            outcome(name, len(matches[name]), [*pins[name][1], *(f"{file} (changed during the search)" for file in sorted(changed))])
+    for name, row in states.items():
+        if name in names and row["outcome"] != "not_searched":
+            row["shown"] = given[name]
+        if name in absent:
+            row["absent_words"] = absent[name]
     receipt = digest([store.key, store.session, operation, task, digest(text), names, snapshot, required,
-                      [row["reference"] for row in rows], pins])
+                      [row["reference"] for row in (*head, *tail)], pins])
     repeat = text if text is None or len(text) <= MAX_HOOK_BYTES and "\0" not in text else "-"
 
     def command(**options):
@@ -11644,16 +11627,18 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         required=required, **({"recovery": recovery} if recovery else {}))
     # The gap of one unreadable knowledge record belongs to its page. The context is the same on each page.
     result["context"] = project_context(
-        store, state, text, related, rows, [steady if steady and row["source"] == "knowledge" else row for row in result["sources"]],
+        store, state, text, related, matches.get("documents", ()), [steady if steady and row["source"] == "knowledge" else row for row in result["sources"]],
         operation=operation, limit=size, more=recall_command(
             store, repeat, operation=operation, task=task, sources=names, limit="all"))
+    for row in page:
+        row.pop("hit", None)
     if repeat == "-":
         result["next_input"] = RECALL_INPUT
     if after is not None and (cursor != receipt or not re.fullmatch(r"[0-9]{1,9}", position) or not 0 < offset < reachable):
         return dict(result, status="UNKNOWN", offset=None, references=[],
                     reason="the records changed or the cursor belongs to another search; start the search again",
                     next=command(sources=names))
-    end = offset + len(page)
+    end = offset + len(page) - unsteady
     status = "FOUND" if total else "EMPTY" if all(
         states[name]["outcome"].startswith("complete") for name in names) else "INCOMPLETE"
     return dict(result, status=status, offset=offset, references=page,

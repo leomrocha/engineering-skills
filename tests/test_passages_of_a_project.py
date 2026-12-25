@@ -1,0 +1,322 @@
+"""Recall of project documents and functions by a question in other words, over invented projects."""
+
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import unittest
+from unittest.mock import patch
+
+from harness import operations, passages
+from harness.state import PassageMatch, Store
+from test_phase1_recall import RecallProject
+
+
+class PassageProject(RecallProject):
+    def setUp(self):
+        super().setUp()
+        self.cache = self.root / "cache"
+        change = patch.dict(os.environ, XDG_CACHE_HOME=str(self.cache), XDG_CONFIG_HOME=str(self.root / "config"))
+        change.start()
+        self.addCleanup(change.stop)
+
+    def put(self, name, text):
+        path = self.project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text if isinstance(text, bytes) else text.encode())
+        return path
+
+    def git(self, *arguments):
+        subprocess.run(["git", "-C", str(self.project), *arguments], check=True, capture_output=True)
+
+    def ask(self, text, *options, source="documents", **expected):
+        return self.cli("recall", text, "--source", source, *options, **expected)
+
+    def ids(self, text, *options, **expected):
+        return [row["reference"]["id"] for row in self.ask(text, *options, **expected)["references"]]
+
+    def state(self, page, name):
+        return next(row for row in page["sources"] if row["source"] == name)
+
+    def pages(self, command):
+        rows = []
+        while command:
+            page = self.cli(*shlex.split(command)[1:])
+            self.assertEqual(page["offset"], len(rows))
+            rows += page["references"]
+            command = page["next"]
+        self.assertEqual(len(rows), page["total"])
+        self.assertEqual(len({json.dumps(row["reference"]) for row in rows}), len(rows))
+        return rows
+
+
+class DocumentTests(PassageProject):
+    GUIDE = (
+        "# Greenhouse guide\n\n## Watering\n\nOpen the drip line before sunrise.\nClose the line when the soil sensor\nreads above 40 %.\n\n"
+        "- Clean the inlet filter each Monday.\n- Replace a cracked emitter.\n\n"
+        "| Crop | Night temperature |\n| --- | --- |\n| Tomato | 16 degrees |\n| Basil | 18 degrees |\n\n"
+        "## Payroll\n\nThe clerk exports the payroll ledger on the last working day.\n\n```sh\nledger export --month\n```\n")
+
+    def test_a_question_in_other_words_finds_its_passage(self):
+        self.put("docs/guide.md", self.GUIDE)
+        for question, ident, locator, finding in (
+                ("When must I close the drip line?", "docs/guide.md#L5", "L5-L7",
+                 "Open the drip line before sunrise.\nClose the line when the soil sensor\nreads above 40 %."),
+                ("How often does somebody clean the filters?", "docs/guide.md#L9", "L9", "- Clean the inlet filter each Monday."),
+                ("Which temperature does a tomato need?", "docs/guide.md#L14", "L14", "| Tomato | 16 degrees |"),
+                ("Who exports the ledger of the payroll?", "docs/guide.md#L19", "L19",
+                 "The clerk exports the payroll ledger on the last working day.")):
+            with self.subTest(question=question):
+                page = self.ask(question)
+                row = page["references"][0]
+                self.assertEqual((row["reference"]["id"], row["locator"], row["finding"]), (ident, locator, finding))
+                self.assertEqual((row["eligibility"], row["authority"]), ("UNKNOWN", "NONE"))
+                self.assertEqual(set(row["reference"]), {"kind", "id", "revision", "digest"})
+                self.assertTrue(row["match"]["reason"].startswith("the passage holds "))
+                self.assertNotIn("hit", row)
+
+    def test_an_absent_object_and_a_number_alone_give_no_match(self):
+        self.put("docs/guide.md", self.GUIDE)
+        for question in ("Why does the crane rust?", "Is 40 the answer?", "Compare the elevators.", "what is it?"):
+            with self.subTest(question=question):
+                page = self.ask(question)
+                self.assertEqual((page["status"], page["total"], page["next"]), ("EMPTY", 0, None))
+        self.assertEqual(self.state(self.ask("Clean the crane filter"), "documents")["absent_words"], ["crane"])
+        self.assertEqual(self.state(self.ask("Clean the filter"), "documents")["absent_words"], [])
+        page = self.ask("Clean the inlet filtre")
+        self.assertIn("similar spelling only: filtre (filter)", page["references"][0]["match"]["reason"])
+
+    def test_a_common_word_of_a_heading_is_no_name(self):
+        for number in range(1, 6):
+            self.put(f"cards/JR-{number}.md", f"# Document JR-{number}\n\nWrench setting {number}.\n")
+        self.put("docs/style.md", "# Style\n\nKeep the documents of the project short and write the total first.\n")
+        self.assertEqual(self.ids("Put the total of the project documents first")[0], "docs/style.md#L3")
+
+    def test_an_identifier_gives_its_lines_and_no_other_number(self):
+        self.put("docs/mixer.md", "# Mixer M-20\n\nThe mixer M20 runs at 90 rpm.\nThe mixer M-21 is new.\n\n"
+                                  "The mixer M-21 has a loud bearing.\n\nA loud bearing of a mixer needs grease.\n")
+        page = self.ask("Why is the bearing of mixer M-20 loud?")
+        self.assertEqual([row["reference"]["id"].partition("#")[2] for row in page["references"]], ["L1", "L3", "L8"])
+        self.assertNotIn("M-21", json.dumps(page["references"]))
+
+    def test_a_long_passage_gives_the_part_with_the_answer(self):
+        filler = "The yard has a gate and a fence. " * 40
+        self.put("docs/yard.md", filler + "The night guard keeps the spare key in the blue cabinet. " + filler + "\n")
+        row = self.ask("Where is the spare key of the guard?")["references"][0]
+        text = (self.project / "docs/yard.md").read_text().rstrip("\n")
+        self.assertIn("spare key in the blue cabinet", row["finding"])
+        self.assertIn(row["finding"], text)
+        self.assertEqual((len(row["finding"]), row["finding_characters"]), (passages.EXCERPT, len(text)))
+        for size in (passages.EXCERPT, passages.EXCERPT + 1):
+            line = ("spare key " * 100)[:size - 1] + "."
+            self.put("docs/yard.md", line + "\n")
+            row = self.ask("spare key")["references"][0]
+            self.assertEqual((len(row["finding"]), row.get("finding_characters")), (600, None if size == 600 else 601))
+
+    def test_test_data_stands_after_the_project_documents(self):
+        line = "The valve torque limit has a tolerance.\n"
+        self.put("tests/data/valve.md", line * 2)
+        self.put("tests/linked.md", line)
+        self.put("tests/data/far.md", line)
+        self.put("bench tests/records.md", line)
+        self.put("tests/check.py", "pass\n")
+        self.put("zone/valve.md", "Text on the tolerance of a valve and on many other parts of the plant, with a torque.\n")
+        self.put("docs/index.md", "See [the check](../tests/linked.md#top).\n")
+        page = self.ask("valve torque tolerance")
+        rows = {row["reference"]["id"].partition("#")[0]: row for row in page["references"]}
+        self.assertEqual(sorted(list(rows)[-2:]), ["tests/data/far.md", "tests/data/valve.md"])
+        self.assertEqual({name for name, row in rows.items() if row.get("origin") == "test data"},
+                         {"tests/data/far.md", "tests/data/valve.md"})
+        self.assertIn("tests", rows["tests/data/far.md"]["reason"])
+        self.assertEqual(page["total"], 5)
+        self.put("tests/data/valve.md", "The valve V-77 leaks.\n")
+        self.assertEqual(self.ids("valve V-77")[0], "tests/data/valve.md#L1")
+
+    def test_exclusions_name_the_object_of_the_request(self):
+        self.put("docs/rules.md", "Do not paint the pump P-7. The pump P-7 is blue.\n\nDo not paint the walls of the pump room.\n")
+        items = self.ask("Paint the pump P-7")["context"]["exclusions"]["items"]
+        self.assertEqual([(row["text"], row["locator"]) for row in items if row["origin"] == "document"],
+                         [("Do not paint the pump P-7.", "docs/rules.md#L1")])
+        page = self.ask("Paint the walls of the pump room")
+        self.assertEqual((page["total"] > 0, page["context"]["exclusions"]["items"]), (True, []))
+        state = self.store.empty()
+        state["jobs"]["one"] = self.job("one", scope={"object": "pump room"})
+        self.write(state)
+        items = self.ask("Paint the walls of the pump room")["context"]["exclusions"]["items"]
+        self.assertEqual([row["text"] for row in items], ["Do not paint the walls of the pump room."])
+
+    def test_a_page_gives_the_best_of_each_source_and_the_way_to_the_rest(self):
+        for number in range(95):
+            self.put(f"docs/n{number:02}.md", f"The kiln burner needs a new nozzle, note {number}.\n")
+        self.put("tools/kiln.py", "".join(f"def nozzle_{number}():\n    '''Change the nozzle of the kiln burner.'''\n" for number in range(50)))
+        question, both = "kiln burner nozzle", ("--source", "helpers")
+        page = self.ask(question, *both)
+        self.assertEqual([self.state(page, name)["shown"] for name in ("documents", "helpers")], [40, 40])
+        self.assertEqual([self.state(page, name)["total"] for name in ("documents", "helpers")], [95, 50])
+        self.assertEqual((page["total"], len(page["references"])), (145, 80))
+        rows = self.pages(shlex.join(["eng_sk", "recall", question, "--source", "documents", *both]))
+        for limit in ("all", "145", "200"):
+            whole = self.ask(question, *both, "--limit", limit)
+            self.assertEqual((whole["references"], whole["next"]), (rows, None))
+        few = self.ask(question, *both, "--limit", "3")
+        self.assertEqual(few["references"], rows[:3])
+        self.assertIn("--limit 3", few["next"])
+        self.assertEqual(self.cli(*shlex.split(few["next"])[1:])["references"], rows[3:6])
+
+
+class FunctionTests(PassageProject):
+    CODE = ('import os\n\n\ndef read_meter(path):\n    """Return the counter value of one energy meter. It opens the file."""\n    return 1\n\n\n'
+            'class ParcelQueue:\n    """Order the parcels of a depot by their weight."""\n\n    @property\n    def heaviest(self):\n'
+            '        """Give the parcel with the greatest mass."""\n        return None\n\n\n'
+            'if os:\n    def convertUnits(value,\n                     unit="kg"):\n        # pounds to kilograms\n        return value\n')
+
+    def test_a_description_finds_a_function_a_method_and_a_class(self):
+        self.put("depot/tools.py", self.CODE)
+        for question, line, locator, label, finding in (
+                ("the function that reads the value of an energy meter", 4, "L4-L6", "read_meter",
+                 "def read_meter(path): Return the counter value of one energy meter."),
+                ("find the parcel with the greatest mass", 13, "L13-L15", "heaviest",
+                 "def heaviest(self): Give the parcel with the greatest mass."),
+                ("order parcels of the depot by weight", 9, "L9-L15", "ParcelQueue",
+                 "class ParcelQueue: Order the parcels of a depot by their weight."),
+                ("convert units", 19, "L19-L22", "convertUnits", 'def convertUnits(value, unit="kg"):')):
+            with self.subTest(question=question):
+                row = self.ask(question, source="helpers")["references"][0]
+                self.assertEqual((row["reference"]["id"], row["locator"], row["labels"], row["finding"]),
+                                 (f"depot/tools.py#L{line}", locator, [label], finding))
+        self.assertEqual(self.ids("ParcelQueue", source="helpers")[0], "depot/tools.py#L9")
+        page = self.ask("the function that paints a bridge", source="helpers")
+        self.assertEqual((page["status"], self.state(page, "helpers")["absent_words"]), ("EMPTY", ["function", "paints", "bridge"]))
+
+    def test_the_named_file_a_script_and_an_unreadable_file(self):
+        for name in ("a/one.py", "b/two.py"):
+            self.put(name, "def load_table():\n    '''Load the table of tariffs.'''\n")
+        self.assertEqual(self.ids("load the table of tariffs in b/two.py", source="helpers")[0], "b/two.py#L1")
+        self.put("scripts/mixer_m21.py", "def mixer_m21_speed(): return 1\n")
+        self.put("scripts/mixer_m20.py", "def mixer_m20_speed(): return 1\n")
+        self.assertEqual(self.ids("speed of mixer M-20", source="helpers"), ["scripts/mixer_m20.py", "scripts/mixer_m20.py#L1"])
+        self.put("b/broken.py", "def (")
+        page = self.ask("load the table of tariffs", source="helpers")
+        self.assertEqual((page["total"], self.state(page, "helpers")["outcome"]), (2, "incomplete"))
+        self.assertIn("b/broken.py (not a readable Python file)", self.state(page, "helpers")["reason"])
+
+    def test_an_installed_library_is_no_project_file(self):
+        text = "def weld_seam():\n    '''Weld the seam.'''\n"
+        for name in ("env/lib/x.py", "lib/site-packages/y.py", ".hidden/z.py", "own/w.py"):
+            self.put(name, text)
+        self.put("env/pyvenv.cfg", "home = x\n")
+        self.assertEqual(self.ids("weld the seam", source="helpers"), ["own/w.py#L1"])
+        self.git("init", "-q")
+        self.put(".gitignore", "env/\nlib/\n")
+        self.assertEqual(sorted(self.ids("weld the seam", source="helpers")), [".hidden/z.py#L1", "own/w.py#L1"])
+
+
+class StoredWordsTests(PassageProject):
+    def setUp(self):
+        super().setUp()
+        self.path = self.put("docs/a.md", "The boiler pressure is 4 bar.\n")
+        self.put("docs/b.md", "The boiler door is green.\n")
+
+    def files(self):
+        return sorted((self.cache / "engineering-skills/recall").glob("*"))
+
+    def test_a_second_call_reads_only_a_changed_file(self):
+        first = self.ask("boiler pressure")
+        with patch.object(passages, "read_file", side_effect=AssertionError("read again")):
+            again = passages.Passages(self.store, "documents")
+        self.assertEqual(set(again.files), {"docs/a.md", "docs/b.md"})
+        self.assertEqual(self.ask("boiler pressure"), first)
+        [stored] = self.files()
+        self.assertEqual((stored.stat().st_mode & 0o777, stored.parent.stat().st_mode & 0o777), (0o600, 0o700))
+        before = self.path.stat()
+        self.path.write_text("The boiler pressure is 9 bar.\n")
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        page = self.ask("boiler pressure")
+        self.assertIn("9 bar", page["references"][0]["finding"])
+        self.assertNotIn("4 bar", json.dumps(page))
+        read = passages.read_file
+        self.put("docs/b.md", "The boiler door is red.\n")
+        with patch.object(passages, "read_file", side_effect=read) as reader:
+            passages.Passages(self.store, "documents")
+        self.assertEqual([call.args[2] for call in reader.call_args_list], ["docs/b.md"])
+
+    def test_a_removed_and_an_ignored_file_give_no_row(self):
+        self.git("init", "-q")
+        self.assertEqual(len(self.ids("boiler")), 2)
+        self.path.unlink()
+        self.assertEqual(self.ids("boiler"), ["docs/b.md#L1"])
+        self.put(".gitignore", "docs/b.md\n")
+        self.assertEqual(self.ids("boiler"), [])
+
+    def test_a_damaged_or_foreign_cache_changes_no_reply(self):
+        first = self.ask("boiler pressure")
+        [stored] = self.files()
+        good = stored.read_bytes()
+        for content in (b"", good[:-20], good.replace(b"boiler", b"broken"), b'{"version":1,"files":{"docs/a.md":5}}', b"\xff\xfe"):
+            stored.write_bytes(content)
+            self.assertEqual(self.ask("boiler pressure"), first)
+            self.assertEqual(stored.read_bytes(), good)
+
+    def test_a_cache_without_write_permission_changes_no_reply(self):
+        first = self.ask("boiler pressure")
+        shutil.rmtree(self.cache)
+        self.cache.write_text("a file in the place of the folder")
+        self.assertEqual(self.ask("boiler pressure"), first)
+
+    def test_two_projects_keep_their_own_words(self):
+        self.ask("boiler")
+        other = self.root / "other"
+        (other / "docs").mkdir(parents=True)
+        (other / "docs/a.md").write_text("The turbine is loud.\n")
+        self.assertEqual(set(passages.Passages(Store(other), "documents").vocabulary), {"turbine", "loud"})
+        self.assertEqual((len(self.files()), len(self.ids("boiler"))), (2, 2))
+
+    def test_a_search_of_the_tasks_writes_no_cache(self):
+        before = sorted(self.project.rglob("*"))
+        self.cli("recall", "boiler pressure")
+        self.assertFalse(self.cache.exists())
+        self.ask("boiler pressure", "--source", "helpers")
+        self.assertEqual((sorted(self.project.rglob("*")), len(self.files())), (before, 1))
+
+    def test_a_file_that_changes_during_the_search_gives_no_old_text(self):
+        search, texts = passages.search, iter(["The boiler pressure is 5 bar.\n", "The boiler pressure is 6 bar.\n"])
+
+        def change(index, ask):
+            hits = search(index, ask)
+            if text := next(texts, None):
+                self.path.write_text(text)
+            return hits
+
+        def page():
+            return operations.recall_page(self.store, self.store.snapshot(), "boiler pressure", sources=["documents"])
+
+        with patch.object(passages, "search", side_effect=change):
+            found = page()
+        self.assertNotIn("finding", found["references"][0])
+        self.assertIn("changed during the search", found["references"][0]["reason"])
+        self.assertEqual(self.state(found, "documents")["outcome"], "incomplete")
+        texts = iter(["The boiler pressure is 7 bar.\n"])
+        with patch.object(passages, "search", side_effect=change):
+            found = page()
+        self.assertEqual((found["references"][0]["finding"], self.state(found, "documents")["outcome"]),
+                         ("The boiler pressure is 7 bar.", "complete_with_results"))
+
+
+class WordTests(unittest.TestCase):
+    def test_words_of_names_and_scripts(self):
+        for text, words in {"PassageMatch": ["passagematch", "passage", "match"], "eng_sk_recall": ["eng", "sk", "recall"],
+                            "the M-020": ["m", "20"], "R\u00e9servoir": ["reservoir"], "HTTPServer": ["httpserver", "http", "server"],
+                            "\u6c34\u6cf5\u505c\u6b62": ["\u6c34\u6cf5\u505c\u6b62"], "of the": []}.items():
+            with self.subTest(text=text):
+                self.assertEqual(passages.text_words(text), words)
+
+    def test_the_lines_of_each_kind_of_passage(self):
+        rows = passages.document_passages("a.md", "# T\r\nx y\r\nz\r\n- one\r\n  two\r\n1. three\r\n|a|b|\r\n|c|d|\r\n```\r\n# no\r\n\r\n- no\r\n```\r\n## U\r\nend")
+        self.assertEqual([row[:2] for row in rows], [[1, 1], [2, 3], [4, 5], [6, 6], [7, 7], [8, 8], [9, 13], [14, 14], [15, 15]])
+        self.assertEqual(rows[-1][3], ["t", "u", "a", "md"])
+
+
+if __name__ == "__main__":
+    unittest.main()

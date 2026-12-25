@@ -264,7 +264,7 @@ The place of a name in the request changes the result:
 - **Restriction inside a sentence:** `Review bay 5, do not touch bay 4` and `Review bay 5 without touching bay 4` give both objects. Bay 4 comes last with the reason `the request names the object only in a restriction`. The restriction ends at the next comma or at the next action, such as `and review`. The command recognizes the verbs of a change, such as `touch`, `change`, `edit`, `move` and `remove`. After another verb, the object has the usual reason.
 - **Quotation:** `Review the drawing of "Bay 04"` gives Bay 04, because no other word names an object. In `Explain the label "Bay 04"` the quotation is data, and the command does not search it. Write the name without quotation marks to search it.
 
-Each page gives 200 references, `total` and `next`. `--limit N` sets another number, and `--limit all` gives every reference in one reply. Run the command in `next` until `next` is `null`; the pages hold each reference one time. When a record changes between two pages, the cursor returns `status: "UNKNOWN"`, no reference and exit code 1. Run its `next` command to start again. `other_sessions` gives the number, the newest time and the statuses of the tasks that another session of the same user holds for the named object. It gives no request ID. `other_sessions_next` gives one row for each of these sessions, the newest first: `session`, `count` and the `command` that reads its tasks. The command only reads: `resume`, `recover` and `cancel` still refuse a task of another session. For the text `-`, the command reads standard input. A page of a text over 4,096 characters gives a `next` command with `-` and the field `next_input`: supply the same text again.
+Each page gives 200 references, `total` and `next`. For the sources `documents` and `helpers`, a page gives 40 references each. `--limit N` sets another number for the whole page, and `--limit all` gives every reference in one reply. Run the command in `next` until `next` is `null`; the pages hold each reference one time. When a record changes between two pages, the cursor returns `status: "UNKNOWN"`, no reference and exit code 1. Run its `next` command to start again. `other_sessions` gives the number, the newest time and the statuses of the tasks that another session of the same user holds for the named object. It gives no request ID. `other_sessions_next` gives one row for each of these sessions, the newest first: `session`, `count` and the `command` that reads its tasks. The command only reads: `resume`, `recover` and `cancel` still refuse a task of another session. For the text `-`, the command reads standard input. A page of a text over 4,096 characters gives a `next` command with `-` and the field `next_input`: supply the same text again.
 
 Without a text, `eng_sk recall` gives each task of the project, user and session, also a task without an object. `context.subject.state` is then `not_named`, and the gaps of `goal` and `work` say that no request exists. The other sources stay `not_searched`, because a search needs a text.
 
@@ -288,7 +288,7 @@ The field `context` groups the records for the request. Each page of one search 
 - `changed_sources`: each verified task whose pins do not agree. `state` is `changed`, or `unknown` when a pin or a file is absent. `reason` names the check. Do not reuse the result before a new check.
 - `gaps`: each field without a record, and each source that the command did not search or read completely, with the command that searches it. The command fills no gap.
 
-Each list gives `total` and its first 200 items. `--limit` sets another number. `more` gives the command for every item when a list holds more. The command recognizes a restriction by its words, such as `do not`, `never`, `without touching`, `exclude`, `except`, `skip`, `leave X alone` and `out of scope`, in English and French. `Audit Bay 04, the roof is out of scope` gives the goal `Audit Bay 04` and the exclusion `the roof is out of scope`. When no comma, bracket, dash or conjunction separates the two, both fields keep the whole text. A question about an exclusion, such as `Which parts are out of scope?`, stays a goal. Another line of a document stays in `references`.
+Each list gives `total` and its first 200 items. `--limit` sets another number. `more` gives the command for every item when a list holds more. The command recognizes a restriction by its words, such as `do not`, `never`, `without touching`, `exclude`, `except`, `skip`, `leave X alone` and `out of scope`, in English and French. `Audit Bay 04, the roof is out of scope` gives the goal `Audit Bay 04` and the exclusion `the roof is out of scope`. When no comma, bracket, dash or conjunction separates the two, both fields keep the whole text. A question about an exclusion, such as `Which parts are out of scope?`, stays a goal. A document gives an exclusion only when the line or the passage names the identifier of the request, such as `Bay 04`, or a recorded object of the request. `text` holds the sentences with the restriction. Another passage stays in `references`.
 
 `memory` names the role of each reference in one of five values:
 
@@ -309,26 +309,45 @@ eng_sk recall "Why does the mixer M20 stop?" --source documents --source helpers
 ```
 
 - `tasks`: the project journal.
-- `documents`: each line of the Markdown files. In a Git checkout, the command reads the tracked files and the new files that Git does not ignore. In another folder, it reads every Markdown file outside hidden folders.
-- `helpers`: the Python files directly in the folder `scripts`, by file name, function name and text labels.
+- `documents`: the passages of the Markdown files. A passage is a heading, a paragraph, a list item, a table row or a block of code. In a Git checkout, the command reads the tracked files and the new files that Git does not ignore. In another folder, it reads every Markdown file outside hidden folders.
+- `helpers`: each function, method and class of the Python files, by its name, its docstring, its body and its path, and the Python files directly in the folder `scripts`, by file name, function name and text labels. The command reads the same files as for `documents`, without installed libraries. Another programming language gives no row.
 - `procedures`: the installed procedures and the staged contracts. `available` and `availability_reason` state the present use.
 - `preferences`: the recorded writing profile and decision preferences.
 - `knowledge`: the knowledge collections of the project, through the same search as `search_kbs`. `expand` names the tool and the arguments that read the original.
 
-`documents`, `helpers`, `procedures` and `preferences` use the name comparison of the tasks. `knowledge` searches the words that identify the object. A row of these sources has `eligibility: "UNKNOWN"` and `authority: "NONE"`: open the original before use.
+Describe the passage or the function in your own words:
+
+```sh
+eng_sk recall "Which temperature does the tomato need at night?" --source documents
+eng_sk recall "the function that reads the value of an energy meter" --source helpers
+```
+
+The reply gives the best references first:
+
+1. A line or a function that names an identifier of the request, such as `M-20`. Another number after the same word is no match.
+2. A passage that holds words of the request. It holds two words with one third of the weight of all words of the request, or one word with this weight when the files hold no rarer word of the request. A word has a greater weight when fewer passages hold it. The headings above a passage, the first row of its table and its path count too.
+3. Test data after the project files of the same group, with `origin: "test data"`. A file is test data when a folder of its path has a word such as `test`, `fixtures` or `benchmark` in its name, a program lies below this folder, and no project document reaches the file through links.
+
+`reference.id` names the file and the first line, and `locator` gives the lines. `finding` holds the complete passage up to 600 characters. For a longer passage it holds the 600 characters around the sentence with the greatest weight, and `finding_characters` gives the length of the passage. Read the lines in the file for the complete text. For a function, `finding` gives the signature and the first sentence of the docstring.
+
+`absent_words` in `sources` gives the words of the request that no passage holds. Replace them by the words of the project: the command finds no synonym.
+
+The first call reads each file. The words of the files stay in `$XDG_CACHE_HOME/engineering-skills/recall`, by default below `~/.cache`, in files that only the user can read. The next call reads the changed files only, and it reads each shown passage from its file again. You can delete this folder.
+
+`procedures` and `preferences` use the name comparison of the tasks. `knowledge` searches the words that identify the object. A row of these sources has `eligibility: "UNKNOWN"` and `authority: "NONE"`: open the original before use.
 
 The comparison uses words in each script, also scripts with combining signs such as Hindi, Tamil and pointed Hebrew. A synonym, a translation and a Hebrew or Arabic name with vowel points in one text only find no match. Write the name as the source writes it. A line that shares only a number with the request is no match.
 
 When the knowledge collections give no record, `recovery` names the cause for each collection and gives the records of the other steps. These records are no matches, and `total` does not count them. `recovery` shows as many records, and as many documents of each cause, as `--limit` allows. When it holds more, `recovery.rest` gives the `command` that shows all of them, and the `tool` with the `arguments` for the next part. The [search guide](kb-search-backend.md#result-without-a-match) defines each cause and each step.
 
-`sources` gives one row for each source with `total` and one `outcome`:
+`sources` gives one row for each source with `total`, `shown` for the references of this page, and one `outcome`:
 
-- `complete_with_results` and `complete_no_match`: the command read the whole source. `complete_no_match` states that no line or name agreed by these rules. It does not prove that the object is absent.
+- `complete_with_results` and `complete_no_match`: the command read the whole source. `complete_no_match` states that no passage or name agreed by these rules. It does not prove that the object is absent.
 - `incomplete`: the command did not read a part. `reason` names each part, such as a file with a syntax error or a collection without a search index.
 - `unavailable`: the source gave no answer.
 - `not_searched`: the request did not select the source. `search` gives the command that searches it.
 
-`status: "INCOMPLETE"` states that no reference matched and that one source has an unread part. An unread part of one source keeps the matches of the other sources. `total` counts every match of the searched sources, and `next` reaches each one. A changed file or collection ends the cursor.
+`status: "INCOMPLETE"` states that no reference matched and that one source has an unread part. An unread part of one source keeps the matches of the other sources. `total` counts every match of the searched sources, and `next` reaches each one. With several sources, the first 40 documents and helpers stand before the procedures, the preferences and the knowledge records, and the other documents and helpers stand at the end. A changed file or collection ends the cursor.
 
 A collection without a search index can use the time limit of 6 seconds for that source. Build its index to shorten the search.
 

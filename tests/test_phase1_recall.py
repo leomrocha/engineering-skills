@@ -1317,7 +1317,7 @@ class SourceRecallTests(RecallProject):
         def page(*options, **expected):
             return self.cli("recall", "dosing pump DP-3", "--source", "documents", *options, **expected)
 
-        for options, count, limit in (((), 200, None), (("--limit", "3"), 3, "3"), (("--limit", "449"), 449, "449"),
+        for options, count, limit in (((), 40, None), (("--limit", "200"), 200, "200"), (("--limit", "3"), 3, "3"), (("--limit", "449"), 449, "449"),
                                       (("--limit", "450"), 450, None), (("--limit", "all"), 450, None)):
             with self.subTest(options=options):
                 reply = page(*options)
