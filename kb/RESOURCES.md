@@ -101,7 +101,11 @@ A project reads its collections from SQLite files. A project without `.engineeri
      "sslrootcert": "/absolute/path/ca.pem", "password": {"file": "/absolute/path/password"}}}}
    ```
 
-   `password` names a file or a variable (`{"env": "NAME"}`). The password file needs the mode 600. Defaults: `port` 5432, `schema` `engineering_skills`, `sslmode` `verify-full`, `connect_seconds` 10, `statement_seconds` 30. The value 0 sets no limit. `sslmode` `disable`, `allow` and `prefer` are valid for a socket path and a loopback address only. The variables `PG*` of the environment have no effect.
+   `password` names a file or a variable (`{"env": "NAME"}`). The password file needs the mode 600. Defaults: `port` 5432, `schema` `engineering_skills`, `sslmode` `verify-full`, `connect_seconds` 10, `statement_seconds` 30. The value 0 sets no limit.
+
+   `connect_seconds` limits the address test and the login, about this time together. The server stops a statement after `statement_seconds`, or earlier at the time limit of a search. The client waits `connect_seconds` longer (10 when the value is 0). Then it ends the line, and the cause is `outage`. With `statement_seconds` 0 the client waits without a limit on a line that stays open.
+
+   `sslmode` `disable`, `allow` and `prefer` are valid for a socket path and a loopback address only. The variables `PG*` of the environment have no effect.
 
    The Python environment of the server needs the package `psycopg[binary]>=3.3,<4`.
 
@@ -112,7 +116,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema` and `server`. Only `outage` permits an offline copy. `permission` has one text for an absent collection and for a collection without a right.
 
-   A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. During an outage each call tries the server again.
+   A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. During an outage each call tries the server again. A call that finds no answer tries the profile once, and the other collections of this profile get the same cause. After a statement without an answer, the call also tests the address, for `connect_seconds` at most.
 
 
 4. **Give an offline copy its receipt.**
@@ -127,7 +131,13 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
 5. **Prepare the server.**
 
-   No command of this package loads a server. The schema of the profile holds `kb_collection(collection_id text PRIMARY KEY, schema_name text NOT NULL, revision text NOT NULL, title text)`. One schema holds one collection, with the tables `source_document`, `document_edition`, `document_section`, `source_statement`, `src_source_passage`, `kb_fact` and `term_alias` of the SQLite form. The table `kb_search_text(kind, id, field, text)` holds the normalized text of each searchable column. Without it exact reads work and a search is `incomplete`. A writer changes `revision` in the transaction of its change.
+   No command of this package loads a server. The schema of the profile holds `kb_collection(collection_id text PRIMARY KEY, schema_name text NOT NULL, revision text NOT NULL, title text)`. One schema holds one collection, with the tables `source_document`, `document_edition`, `document_section`, `source_statement`, `src_source_passage`, `kb_fact` and `term_alias` of the SQLite form. The table `kb_search_text(kind, id, field, text)` holds the normalized text of each searchable column, with the texts of the word index of a file. Without it exact reads work and a search is `incomplete`.
+
+   - `statement`: the fields `statement_id`, `statement_text`, `statement_kind`, `scope`, `limits`, `alias` (each label of `term_alias`) and `subject` (each name of its subjects).
+   - `passage`: the fields `passage_id`, `summary` and `locator`. A search also reads `statement_id`, `alias` and `subject` of its statement.
+   - `fact`: the fields `fact_id`, `subject`, `predicate`, `object`, `alias` (each written form of its entities) and `annotations` (the public values, in the order of their names).
+
+   The server cannot report an absent row of this table: a search then finds the record by its other texts only. A writer changes `revision` in the transaction of its change.
 
    The role needs `SELECT` on `kb_collection`, and `USAGE` and `SELECT` on the schema of each collection. A call sends the words of its search to this server.
 

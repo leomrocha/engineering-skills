@@ -31,6 +31,18 @@ SOFTWARE = [('retry', 'A client retries a request with a delay.', 'delay before 
 ELECTRICAL = [('fuse', 'A fuse protects the motor cable of 4 mm2.', '16 A'), ('coil', 'The coil has a resistance of 5 mΩ.', '5 mΩ'),
               ('line', 'The line has an insulation of 5 MΩ.', '5 MΩ')]
 
+RECALL = '''
+import sys
+from pathlib import Path
+root, catalog, data, *words = sys.argv[1:]
+sys.path[:0] = [root, root + '/kb']
+import mcp_catalog
+mcp_catalog.launch_paths = lambda config, data_root: (Path(catalog), Path(data))
+from harness import cli
+sys.argv = ['eng_sk', *words]
+cli.main(words)
+'''
+
 
 def knowledge_base(path, subject, rows):
     """One ontology file with a statement, a passage and a fact for each row (key, statement, fact object)."""
@@ -98,6 +110,16 @@ class Project:
         """The object that kb/resources.py storage prints."""
         done = self.run('kb/resources.py', 'storage', *args, *(self.places() if args[0] in ('show', 'check') else []), **environment)
         return json.loads(done.stdout) if done.returncode == 0 else done.stderr.strip()
+
+    def recall(self, text, *options, **environment):
+        """The reply of eng_sk recall in a fresh process of this project.
+
+        RECALL gives the command the catalogue of this project. Without it the command reads the catalogue of the checkout."""
+        if not (self.root / '.git').exists():
+            subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        done = subprocess.run([sys.executable, '-B', '-c', RECALL, str(ROOT), str(self.catalog), str(self.data), 'recall', text, *options],
+                              cwd=self.root, env=self.environment(**environment), text=True, capture_output=True, timeout=120)
+        return json.loads(done.stdout)
 
     def statistics(self, **environment):
         done = self.run('kb/kb_stats.py', '--no-save', '--json', '--project', str(self.root), *self.places(), **environment)
@@ -183,6 +205,25 @@ class Relay:
             line.close()
 
 
+class SilentRelay(Relay):
+    """A relay that forwards nothing more, in both directions, after a client message with the mark. Its lines stay open."""
+
+    def __init__(self, target, mark):
+        self.mark, self.silent = mark, threading.Event()
+        super().__init__(target)
+
+    def forward(self, source, sink):
+        try:
+            while part := source.recv(65536):
+                if self.silent.is_set():
+                    continue
+                sink.sendall(part)
+                if self.mark in part:
+                    self.silent.set()
+        except OSError:
+            pass
+
+
 def server_reason():
     """The reason why the server tests cannot run, or None."""
     if not ADDRESS or not SECRET:
@@ -232,6 +273,7 @@ class Server:
     def load(self, path, collection, schema, revision='r1', search=True):
         """Copy the rows of one file into a schema."""
         import mcp_catalog
+        from annotation_schema import public_annotations
         from search_index import _normalize
         self.db.execute(f'CREATE SCHEMA {schema}')
         with closing(sqlite3.connect(path)) as source:
@@ -248,7 +290,13 @@ class Server:
                                                ('passage', 'src_source_passage', 'passage_id', 'passages'), ('fact', 'kb_fact', 'fact_id', 'facts')):
                     for field in (name.rpartition('.')[2] for name in mcp_catalog.SEARCH[tool][2]):
                         texts += [(kind, ident, field, _normalize(value)) for ident, value in source.execute(f'SELECT {key},{field} FROM {table}') if value]
+                for kind, table, key, field in (('statement', 'source_statement', 'statement_id', 'statement_kind'),
+                                                ('statement', 'source_statement', 'statement_id', 'scope'),
+                                                ('statement', 'source_statement', 'statement_id', 'limits')):
+                    texts += [(kind, ident, field, _normalize(value)) for ident, value in source.execute(f'SELECT {key},{field} FROM {table}') if value]
                 texts += [('statement', ident, 'alias', _normalize(label)) for label, ident in source.execute('SELECT label,statement_id FROM term_alias')]
+                texts += [('fact', ident, 'annotations', _normalize(' '.join(str(value) for _, value in sorted(public_annotations(raw).items()))))
+                          for ident, raw in source.execute('SELECT fact_id,annotations FROM kb_fact') if raw and public_annotations(raw)]
                 with self.db.cursor() as cursor:
                     cursor.executemany(f'INSERT INTO {schema}.kb_search_text VALUES(%s,%s,%s,%s)', texts)
         self.db.execute('INSERT INTO engineering_skills.kb_collection VALUES(%s,%s,%s,%s)', (collection, schema, revision, None))

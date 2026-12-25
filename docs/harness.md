@@ -314,7 +314,7 @@ eng_sk recall "Why does the mixer M20 stop?" --source documents --source helpers
 - `helpers`: each function, method and class of the Python files, by its name, its docstring, its body and its path, and the Python files directly in the folder `scripts`, by file name, function name and text labels. The command reads the same files as for `documents`, without installed libraries. Another programming language gives no row.
 - `procedures`: the installed procedures and the staged contracts. `available` and `availability_reason` state the present use.
 - `preferences`: the recorded writing profile and decision preferences.
-- `knowledge`: the knowledge collections of the project, through the same search as `search_kbs`. `expand` names the tool and the arguments that read the original.
+- `knowledge`: the knowledge collections of the project, through the same search as `search_kbs`. `expand` names the tool and the arguments that read the original. In a project with [`storage.json`](../kb/RESOURCES.md#choose-the-storage-of-a-project), `copies` of the source row names the copy, the revision and the reason for each collection. Name a sample or an offline copy in the answer.
 
 Describe the passage or the function in your own words:
 

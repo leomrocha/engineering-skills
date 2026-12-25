@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -299,6 +300,46 @@ class OfflineCopy(StorageCase):
             self.assertEqual((copy['name'], copy['cause']), (None, 'outage'), place)
         row = next(row for row in self.project.call('list_kbs', **self.driver) if row['kb'] == SE)
         self.assertEqual([(item['name'], item['cause']) for item in row['passed_over']], [('complete_file', 'route'), ('sample_file', 'route')])
+
+    def test_a_silent_address_costs_one_wait_for_each_profile(self):
+        """simulated: a local address accepts each connection and never answers."""
+        hole = socket.create_server(('127.0.0.1', 0))
+        self.addCleanup(hole.close)
+        self.profile(hole.getsockname()[1], connect_seconds=1)
+        self.project.storage(collections={f'team-{number}': dict(route='postgresql', profile='team') for number in range(6)})
+        with self.project.session(**self.driver) as call:
+            for name, args in (('list_kbs', {}), ('search_kbs', dict(term='client', page_size=5))):
+                started = time.monotonic()
+                reply = call(name, **args)
+                self.assertLess(time.monotonic() - started, 4, name)      # six waits need 6 s
+                rows = reply if name == 'list_kbs' else reply['sources']
+                self.assertEqual([row['copy']['cause'] for row in rows if row['kb'].startswith('team-')], ['outage'] * 6)
+        hole.settimeout(1)
+        lines = []
+        try:
+            while True:
+                lines.append(hole.accept()[0])
+        except TimeoutError:
+            pass
+        for line in lines:
+            line.close()
+        self.assertEqual(len(lines), 2)       # each call tries the server again
+
+    def test_a_recall_names_the_copy_of_each_collection(self):
+        offline_receipt(self.file, SE)
+        text = 'a client retries a request with a delay'
+        knowledge = lambda: next(row for row in self.project.recall(text, '--source', 'knowledge', **self.driver)['sources'] if row['source'] == 'knowledge')
+        self.sample()
+        self.assertNotIn('copies', knowledge())
+        self.project.storage()
+        self.assertEqual({row['kb']: row['name'] for row in knowledge()['copies'] if row['name']}[SE], 'sample_file')
+        self.route('postgresql-or-offline-copy', offline_copy='kb/copy.sqlite3')
+        copy = next(row for row in knowledge()['copies'] if row['kb'] == SE)
+        self.assertEqual((copy['name'], copy['revision'], copy['cause']), ('offline_copy', 'copy-7', 'outage'))
+        self.assertIn('no answer', copy['reason'])
+        self.route()
+        copy = next(row for row in knowledge()['copies'] if row['kb'] == SE)
+        self.assertEqual((copy['name'], copy['cause']), (None, 'outage'))
 
     def test_a_sample_is_never_an_offline_copy(self):
         sample = self.sample()

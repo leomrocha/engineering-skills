@@ -40,7 +40,7 @@ The public MCP `impact` tool also accepts `detail: "references"`. The compact re
 
 ## Copy of each source
 
-In a project with `.engineering-skills/storage.json`, each row of `sources` holds `copy` with the name of the copy, its revision and the reason. A source with the index `postgresql` takes the kinds statement, passage and fact, and the modes `auto`, `phrase`, `substring` and `exact`. Another value gives the outcome `incomplete`, and `reason` names it. `words` names the word rule that found the records. `absent_fields` names the record fields that the server copy does not hold. [Choose the storage of a project](../kb/RESOURCES.md#choose-the-storage-of-a-project) describes the settings.
+In a project with `.engineering-skills/storage.json`, each row of `sources` holds `copy` with the name of the copy, its revision and the reason. A source with the index `postgresql` takes the kinds statement, passage and fact, and the modes `auto`, `phrase`, `substring` and `exact`. Another value gives the outcome `incomplete`, and `reason` names it. `words` gives the count of each word rule, as for a file. `absent_fields` names the record fields that the server copy does not hold. [Choose the storage of a project](../kb/RESOURCES.md#choose-the-storage-of-a-project) describes the settings.
 
 ## Requests without a date
 

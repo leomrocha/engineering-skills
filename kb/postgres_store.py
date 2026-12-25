@@ -4,7 +4,7 @@ Only kb/collection_store.py loads this module, for a route with PostgreSQL. Each
 connection with one read-only transaction, so a reply reads one revision and a removed right has effect at the next call.
 kb/RESOURCES.md, section "Choose the storage of a project", describes the tables that a server must hold.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import logging
 import math
 import os
@@ -17,9 +17,9 @@ import time
 
 from annotation_schema import public_annotations
 from catalog_ranking import UNSPACED_SCRIPT, rank
-from collection_store import StoreFault, profile_password, profiles_file
+from collection_store import PROFILE_DEFAULTS, StoreFault, profile_password, profiles_file
 from fact_attestations import OCCURRENCE_PREFIX
-from search_index import _normalize
+from search_index import ANY, ANY_BEGINNING, WORD, _normalize, _unspaced, word_steps
 
 SSL_REQUEST = struct.pack('!ii', 8, 80877103)
 BASE_TABLES = ('source_document', 'document_edition', 'document_section', 'source_statement')
@@ -41,9 +41,12 @@ ABSENT_FIELDS = {
 MODES = ('auto', 'exact', 'phrase', 'substring')
 FILTERS = ('language', 'subject', 'media_types', 'annotation_filters', 'source_id', 'edition_id', 'source_kind',
            'discovery_status', 'text_status', 'vector_models')
-TOKEN = re.compile(r'\d+(?:[.,]\d+)+|\w+')
+# A passage is found by these search texts of its statement too, as in the word index of a file.
+STATEMENT_TEXTS = ('statement_id', 'alias', 'subject')
 UNSENDABLE = re.compile('[\0\ud800-\udfff]')
 ENVIRONMENT = threading.Lock()
+# The system asks an idle line for a sign of life. A lost computer then ends a statement without a time limit too.
+KEEPALIVE = dict(keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
 
 
 def driver():
@@ -123,10 +126,24 @@ def connection_fault(name, error):
 
 
 def connect(profile):
-    psycopg = driver()
+    """Open a connection. The profiles are read again for each call: after an outage, the other collections of the same
+    profile get its cause in this call without a second wait."""
+    if 'outage' in profile:
+        raise StoreFault('outage', profile['outage'])
+    try:
+        return login(profile)
+    except StoreFault as fault:
+        if fault.cause == 'outage':
+            profile['outage'] = str(fault)
+        raise
+
+
+def login(profile):
+    psycopg, started = driver(), time.monotonic()
     password = profile_password(profile)
     address = probe(profile)
     name, limit = profile['name'], profile['connect_seconds']
+    left = max(1, math.ceil(limit - (time.monotonic() - started))) if limit else 2**31 - 1
     certificate = profile.get('sslrootcert')
     if certificate not in (None, 'system'):
         certificate = str(profiles_file().parent / Path(certificate).expanduser())
@@ -137,8 +154,8 @@ def connect(profile):
                 '', host=profile['host'], hostaddr=address, port=profile['port'], dbname=profile['database'], user=profile['user'],
                 password=password or '', passfile=os.path.join(os.sep, 'nonexistent', 'pgpass'), sslmode=profile['sslmode'],
                 sslrootcert=certificate, gssencmode='disable', target_session_attrs='any', application_name='engineering-skills',
-                client_encoding='UTF8', connect_timeout=math.ceil(limit) if limit else 2**31 - 1, options=options, autocommit=True,
-                row_factory=psycopg.rows.dict_row, prepare_threshold=None)
+                client_encoding='UTF8', connect_timeout=left, options=options, autocommit=True,
+                row_factory=psycopg.rows.dict_row, prepare_threshold=None, **KEEPALIVE)
     except (psycopg.Error, OSError, UnicodeError) as error:
         raise connection_fault(name, error) from None
 
@@ -161,11 +178,18 @@ def statement_fault(name, error):
 
 
 class Session:
-    """One connection with one read-only transaction. requests counts each statement, also BEGIN and SET."""
+    """One connection with one read-only transaction. requests counts each statement, also BEGIN and SET.
+
+    seconds is the time that the client waits for one statement, or None without a limit. statement_timeout works on the
+    server only, so it ends no wait on a line that forwards nothing."""
 
     def __init__(self, profile):
         self.profile, self.requests = profile, 0
+        # The server stops a statement after statement_seconds. The client waits longer for the message that says so.
+        self.grace = profile['connect_seconds'] or PROFILE_DEFAULTS['connect_seconds']
+        self.seconds = profile['statement_seconds'] + self.grace if profile['statement_seconds'] else None
         self.db = connect(profile)
+        self.line = socket.fromfd(self.db.fileno(), -1, -1)
         try:
             self.run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
         except BaseException:
@@ -178,14 +202,58 @@ class Session:
             for text in value if isinstance(value, list) else (value,):
                 if isinstance(text, str) and UNSENDABLE.search(text):
                     raise ValueError('the server cannot hold a text with a NUL character or an unpaired surrogate')
+        if self.profile.get('silent'):
+            raise StoreFault('outage', self.profile['outage'])
         self.requests += 1
         try:
-            cursor = self.db.execute(query, values)
-            return cursor.fetchall() if cursor.description else []
+            with self.watch() as ended:
+                cursor = self.db.execute(query, values)
+                return cursor.fetchall() if cursor.description else []
         except (psycopg.Error, OSError) as error:
+            if ended.is_set():
+                raise self.silence() from None
             raise statement_fault(self.profile['name'], error) from None
 
+    @contextmanager
+    def watch(self):
+        """End the line when the block needs more than self.seconds. The event is set then."""
+        ended = threading.Event()
+        if self.seconds is None:
+            yield ended
+            return
+
+        def end():
+            ended.set()
+            with suppress(OSError):
+                self.line.shutdown(socket.SHUT_RDWR)
+
+        timer = threading.Timer(self.seconds, end)
+        timer.daemon = True
+        timer.start()
+        try:
+            yield ended
+        finally:
+            timer.cancel()
+
+    def silence(self):
+        """The outage of a line without an answer. The open lines of the profile end too when its address is silent."""
+        fault = StoreFault('outage', f"the server of profile {self.profile['name']} gave no answer to a statement within {self.seconds:g} s")
+        self.profile['outage'] = str(fault)
+        try:
+            probe(self.profile)
+        except StoreFault:
+            self.profile['silent'] = True
+        return fault
+
+    def within(self, seconds):
+        """Give each further statement this time at most."""
+        limit, left = milliseconds(self.profile['statement_seconds']), milliseconds(max(seconds, 0.001))
+        left = min(limit or left, left)
+        self.run(f'SET LOCAL statement_timeout={left}')
+        self.seconds = left / 1000 + self.grace
+
     def close(self):
+        self.line.close()
         self.db.close()
 
 
@@ -294,8 +362,9 @@ class Collection:
                 annotations = public_annotations(record.pop('annotations'), extensions)
                 if annotations is not None:
                     record['annotations'] = annotations
-            if (any(record[name].startswith(OCCURRENCE_PREFIX) for name in ('subject', 'predicate'))
-                    or record['object_kind'] == 'entity' and record['object'].startswith(OCCURRENCE_PREFIX)):
+            # The server can lack the rule of the file that forbids an absent value.
+            if (any((record[name] or '').startswith(OCCURRENCE_PREFIX) for name in ('subject', 'predicate'))
+                    or record['object_kind'] == 'entity' and (record['object'] or '').startswith(OCCURRENCE_PREFIX)):
                 record['record_role'] = 'source-evidence-occurrence'
         return record
 
@@ -362,48 +431,52 @@ class Collection:
     def texts(self, kind, parts):
         """{ID: {field: [normalized text]}} of each visible record with one of the parts in its search text."""
         _, table, key = KINDS[kind]
+        source = f'SELECT x.id, x.field, x.text FROM {SEARCH_TABLE} x JOIN {table} r ON r.{key}=x.id WHERE x.kind=%s'
+        values = [kind]
+        if kind == 'passage':
+            source += (f' UNION ALL SELECT r.passage_id, x.field, x.text FROM {table} r JOIN source_statement s ON s.statement_id=r.statement_id '
+                       f"JOIN {SEARCH_TABLE} x ON x.kind='statement' AND x.id=s.statement_id AND x.field=ANY(%s)")
+            values.append(list(STATEMENT_TEXTS))
         found = {}
         for row in self.session.run(
-                f'SELECT x.id, x.field, x.text FROM {SEARCH_TABLE} x WHERE x.kind=%s '
-                f'AND EXISTS (SELECT 1 FROM {table} r WHERE r.{key}=x.id) AND x.id IN (SELECT y.id FROM {SEARCH_TABLE} y WHERE y.kind=%s '
-                'AND EXISTS (SELECT 1 FROM unnest(%s::text[]) AS part(word) WHERE strpos(y.text, part.word)>0))', [kind, kind, parts]):
+                f'WITH texts AS NOT MATERIALIZED ({source}) SELECT id, field, text FROM texts WHERE id IN (SELECT id FROM texts '
+                'WHERE EXISTS (SELECT 1 FROM unnest(%s::text[]) AS part(word) WHERE strpos(texts.text, part.word)>0))', [*values, parts]):
             found.setdefault(row['id'], {}).setdefault(row['field'], []).append(row['text'] or '')
         return found
 
     def matching(self, kind, mode, term):
-        """The matching IDs of one kind: {rule: {ID: fields with a match}}. A later rule counts only without an earlier one."""
-        fields = {*self.projection(kind)[2], 'alias'}
+        """[(rule, {ID: fields with a match})] of one kind, with the word rules and the words of the index of a file."""
         text = _normalize(term)
-        if not text:
-            return {'': {}}
-        if mode != 'auto':
+        if mode == 'auto':
+            steps = word_steps(term)
+            words = list(dict.fromkeys(word for _, groups in steps for group in groups for word, _ in group))
+            records = {ident: [(field, value, set(WORD.findall(value))) for field, values in row.items() for value in values]
+                       for ident, row in (self.texts(kind, words) if words else {}).items()}
+            result = []
+            for rule, groups in steps:
+                found = {}
+                for ident, texts in records.items():
+                    hits = [{field for field, value, tokens in texts if any(holds(item, value, tokens) for item in group)} for group in groups]
+                    if hits and all(hits):
+                        found[ident] = sorted(set().union(*hits))
+                result.append((rule, found))
+            return result
+        if mode == 'exact':
+            test = lambda ident, field, value: field in (KINDS[kind][2], 'alias') and value == text
+        elif mode == 'substring':
             text = _normalize(text.strip('" ')) or text
-            test = ((lambda field, value: value == text) if mode == 'exact' else
-                    (lambda field, value: text in value) if mode == 'substring' else
-                    (lambda field, value: re.search(r'(?<!\w)' + re.escape(text) + r'(?!\w)', value) is not None or
-                     bool(UNSPACED_SCRIPT.search(text)) and text in value))
-            if mode == 'exact':
-                fields = {KINDS[kind][2], 'alias'}
-            found = {}
-            for ident, row in self.texts(kind, [text]).items():
-                hits = sorted(field for field, values in row.items() if field in fields and any(test(field, value) for value in values))
-                if hits:
-                    found[ident] = hits
-            return {'': found}
-        words = list(dict.fromkeys(TOKEN.findall(text) or text.split()))
-        whole = {word for word in words if TOKEN.fullmatch(word) and not UNSPACED_SCRIPT.search(word)}
-        everything, some = {}, {}
-        for ident, row in self.texts(kind, words).items():
-            hits, held = set(), set()
-            for field, values in row.items():
-                for value in values if field in fields else ():
-                    tokens = set(TOKEN.findall(value))
-                    known = {word for word in words if (word in tokens if word in whole else word in value)}
-                    held |= known
-                    hits |= {field} if known else set()
-            if held:
-                (everything if len(held) == len(words) else some)[ident] = sorted(hits)
-        return {'all typed words': everything, 'any typed word': some}
+            test = lambda ident, field, value: text in value
+        else:
+            text = _normalize(text.strip('" ')) or text
+            words, run = WORD.findall(text), bool(UNSPACED_SCRIPT.search(text))
+            test = lambda ident, field, value: follows(words, WORD.findall(value)) or (run or not words) and text in value
+        parts = WORD.findall(text) or [text] if mode == 'phrase' else [text]
+        found = {}
+        for ident, row in (self.texts(kind, parts) if text else {}).items():
+            hits = sorted(field for field, values in row.items() if any(test(ident, field, value) for value in values))
+            if hits:
+                found[ident] = hits
+        return [('', found)]
 
     def search(self, args, alias, extensions=None, seconds=None):
         """The complete order of the matches and the state of this source, as search_source of kb/catalog_search.py gives them."""
@@ -422,40 +495,61 @@ class Collection:
         if not kinds:
             return stop('the copy postgresql gives no records of the kinds ' + ', '.join(unsupported), kinds_not_supported=unsupported)
         if seconds is not None and seconds < math.inf:
-            limit = milliseconds(self.session.profile['statement_seconds'])
-            left = milliseconds(max(seconds, 0.001))
-            self.session.run(f'SET LOCAL statement_timeout={min(limit or left, left)}')
+            self.session.within(seconds)
         if mode == 'auto' and len(term.strip()) > 2 and term.strip()[0] == term.strip()[-1] == '"':
             mode = 'phrase'
-        chosen, rule = {}, ''
+        chosen, places, counts, omitted = {kind: {} for kind in kinds}, {}, {}, []
         if term.strip():
             self.searchable()
-            found = {kind: self.matching(kind, mode, term) for kind in kinds}
-            # The first rule with a record in any kind counts for each kind.
-            for rule in next(iter(found.values())):
-                chosen = {kind: rows[rule] for kind, rows in found.items() if rows[rule]}
-                if chosen:
-                    break
+            # The rules of match_keys in kb/search_index.py: a record keeps its first rule, and a record with only some of the
+            # words counts only when no record holds more.
+            for place, steps in enumerate(zip(*(self.matching(kind, mode, term) for kind in kinds))):
+                rule = steps[0][0]
+                new = {(kind, ident): hits for kind, (_, found) in zip(kinds, steps) for ident, hits in found.items()
+                       if ident not in chosen[kind]}
+                if rule in (ANY, ANY_BEGINNING) and places:
+                    if new and not omitted:
+                        omitted = [word for word, _ in dict(word_steps(term))[ANY][0]]
+                    continue
+                counts[rule] = len(new)
+                for (kind, ident), hits in new.items():
+                    chosen[kind][ident] = hits
+                    places[kind, ident] = place, rule
         items = []
         for kind in kinds:
-            if term.strip() and kind not in chosen:
+            if term.strip() and not chosen[kind]:
                 continue
             key = self.projection(kind)[1]
             rows = self.read(kind, f'WHERE {key}=ANY(%s)', [list(chosen[kind])]) if term.strip() else self.read(kind)
             for row in rows:
                 ident = row[KINDS[kind][2]]
+                _, rule = places.get((kind, ident), (0, ''))
                 items.append(dict(kb=alias, kind=kind, id=ident, revision=None, record=self.shaped(kind, row, extensions), _row=row,
-                                  match_explanation=dict(mode=mode, matched_fields=chosen.get(kind, {}).get(ident, []), method=(
+                                  match_explanation=dict(mode=mode, matched_fields=chosen[kind].get(ident, []), method=(
                                       'PostgreSQL text comparison, BM25 over the found records'), **({'words': rule} if rule else {}))))
         exact = rank(items, term)
+        items.sort(key=lambda item: (-exact.get(id(item), 0), places.get((item['kind'], item['id']), (0,))[0]))
         state.update(match_count=len(items), absent_fields=sorted({name for kind in kinds for name in ABSENT_FIELDS[kind]}),
                      outcome='complete_with_results' if items else 'complete_no_match', _repeatable=True)
-        if rule and items:
-            state['words'] = {rule: len(items)}
+        if '' not in counts and counts:
+            state['words'] = counts
+        if omitted:
+            state['subject_words_omitted'] = omitted
         if unsupported:
             state.update(outcome='incomplete', kinds_not_supported=unsupported,
                          reason='the copy postgresql gives no records of the kinds ' + ', '.join(unsupported))
         return ServerRanking(items, exact, self.digest), state
+
+
+def holds(item, value, tokens):
+    """True when a text holds a word of word_steps: a whole word, the beginning of a word, or a part of a run without spaces."""
+    word, begins = item
+    return word in tokens or begins and any(token.startswith(word) for token in tokens) or _unspaced(word) and word in value
+
+
+def follows(words, tokens):
+    """True when the words stand one after the other in tokens."""
+    return bool(words) and any(tokens[place:place + len(words)] == words for place in range(len(tokens) - len(words) + 1))
 
 
 class ServerRanking:

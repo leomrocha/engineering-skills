@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -95,6 +96,42 @@ class Parity(ServerCase):
                 found = [{(row['kind'], row['id'], row['record_sha256']) for row in reply['matches']} for reply in (file, server)]
                 self.assertEqual(*found)
                 self.assertEqual((file['page']['total'], file['outcome']), (server['page']['total'], server['outcome']))
+
+    def test_a_search_uses_the_words_of_the_file_index(self):
+        rows = [('w1', 'Set max_connections before the start of the pool.', 'max_connections'),
+                ('w2', 'The value of shared_buffers changes the cache.', 'shared_buffers'),
+                ('w3', 'The method __init__ of the class opens a file.', '__init__'),
+                ('w4', 'La valeur humidit\u00e9_relative reste sous 3.5 %.', 'humidit\u00e9_relative'),
+                ('w5', 'Plain words about connections.', 'plain'), ('w6', '\u63a5\u7d9a\u30d7\u30fc\u30eb\u306e\u4e0a\u9650', 'limit')]
+        words = fixture.knowledge_base(self.project.home / 'words.sqlite3', 'multi', rows)
+        self.server.load(words, 'words', 'words')
+        self.server.allow(self.reader, 'words')
+        self.project.complete.write_bytes(words.read_bytes())
+        terms = ['connections', 'max connections', 'max_connections', 'buffers', 'init', 'humidit\u00e9', 'relative', 'cache_size', 'shared-buffers',
+                 'st-w1', 'st_w5', 'w1', 'sec-w1', 'psg-w1', 'multi handbook', 'Section 1', 'second try', 'requirement', 'multi',
+                 'the class', 'What is the pool?', 'connect', 'connection plain absent', 'absent conn', '3.5', '%', '\u30d7\u30fc\u30eb', 'the']
+        calls = [('search_kbs', dict(sources=[SE], page_size=0, term=term)) for term in terms]
+        calls += [('search_kbs', dict(sources=[SE], page_size=0, term=term, mode=mode)) for mode, term in (
+            ('phrase', 'max connections'), ('phrase', 'shared-buffers'), ('phrase', 'connections max'), ('exact', 'st-w1'), ('exact', 'ST-W1'),
+            ('exact', 'Second Try'), ('substring', 'nect'), ('substring', 'x_conn'))]
+        with self.session() as call:
+            scanned = [call(name, **args) for name, args in calls]
+        built = self.project.run('kb/search_index.py', 'build', '--db', str(self.project.complete))
+        self.assertEqual(built.returncode, 0, built.stderr)
+        with self.session() as call:
+            indexed = [call(name, **args) for name, args in calls]
+        self.assertEqual({reply['sources'][0]['index'] for reply in indexed}, {'ready'})
+        self.route(collection='words')
+        with self.session() as call:
+            server = [call(name, **args) for name, args in calls]
+        for (_, args), scan, index, reply in zip(calls, scanned, indexed, server):
+            view = lambda found: (sorted((row['kind'], row['id'], row['match_explanation'].get('words')) for row in found['matches']),
+                                  found['page']['total'], {rule: count for rule, count in found['sources'][0].get('words', {}).items() if count},
+                                  found['sources'][0].get('subject_words_omitted'))
+            with self.subTest(term=args['term'], mode=args.get('mode')):
+                self.assertEqual(view(scan), view(reply))
+                if args['term'] != 'ST-W1':       # the index compares the case of an ID, and the scan of a file does not
+                    self.assertEqual(view(index), view(reply))
 
     def test_units_keep_their_case_and_the_exact_unit_stands_first(self):
         self.project.storage(all_from=['team'])
@@ -199,6 +236,31 @@ class Refusals(ServerCase):
             self.assertIn('kb_search_text', call('statements', kb='plain', term='client'))
 
 
+class AbsentValue(ServerCase):
+    def test_an_absent_value_of_one_record_ends_no_search(self):
+        """The columns of this table take NULL. The record keeps the absent value, and the other records answer."""
+        self.server.load(self.software, 'empty', 'empty')
+        self.server.allow(self.reader, 'empty')
+        self.route(collection='empty')
+        for table, key, tool, names in (
+                ('kb_fact', 'fact_id', 'fact_record', 'subject predicate object object_kind passage_id annotations'),
+                ('source_statement', 'statement_id', 'statement_source', 'statement_text scope status'),
+                ('src_source_passage', 'passage_id', 'passage_source', 'summary locator statement_id ordinal')):
+            ident = {'fact_id': 'fact-pool', 'statement_id': 'st-pool', 'passage_id': 'psg-pool'}[key]
+            for name in names.split():
+                with self.subTest(table=table, column=name):
+                    self.server.db.execute(f'CREATE TABLE empty.kept AS SELECT * FROM empty.{table}; UPDATE empty.{table} SET {name}=NULL WHERE {key}=%s'.replace('%s', f"'{ident}'"))
+                    with self.session() as call:
+                        exact = call(tool, kb=SE, id=ident)
+                        found = call('search_kbs', term='pool', page_size=0)
+                        listed = call({'fact_record': 'facts', 'statement_source': 'statements', 'passage_source': 'passages'}[tool], kb=SE)
+                    self.server.db.execute(f'DELETE FROM empty.{table}; INSERT INTO empty.{table} SELECT * FROM empty.kept; DROP TABLE empty.kept')
+                    self.assertIsNone(exact['result'].get(name))
+                    self.assertEqual(listed['page']['total'], 6)
+                    self.assertIn(ident, [row['id'] for row in found['matches']])
+                    self.assertEqual(next(row for row in found['sources'] if row['kb'] == SE)['outcome'], 'complete_with_results')
+
+
 class Access(ServerCase):
     def test_a_row_rule_of_the_server_covers_totals_matches_and_counts(self):
         role = self.server.role('row')
@@ -285,6 +347,69 @@ class Outage(ServerCase):
             self.assertIn('snapshot mismatch', call('search_kbs', **search, offset=2, snapshot=first['page']['snapshot']))
             self.team()
             self.assertEqual(call('statement_source', kb=SE, id='st-pool')['copy']['name'], 'postgresql')
+
+    def silent(self, mark, **entry):
+        """The project reads through a line that forwards nothing after a statement with the mark."""
+        relay = fixture.SilentRelay((self.server.host, self.server.port), mark)
+        self.addCleanup(relay.close)
+        self.team(port=relay.port, connect_seconds=2, statement_seconds=1)
+        self.route(**entry)
+        return relay
+
+    def test_a_silent_line_at_the_opening_gives_the_offline_copy(self):
+        file = self.project.root / 'copy.sqlite3'
+        file.write_bytes(self.software.read_bytes())
+        fixture.offline_receipt(file, SE)
+        relay = self.silent(b'kb_collection', route='postgresql-or-offline-copy', offline_copy='copy.sqlite3')
+        with self.session() as call:
+            started = time.monotonic()
+            reply = call('statement_source', kb=SE, id='st-pool')
+            self.assertLess(time.monotonic() - started, 15)       # 3 s for the statement and 2 s for the address
+            self.assertEqual((reply['copy']['name'], reply['copy']['cause']), ('offline_copy', 'outage'))
+            self.assertIn('gave no answer to a statement within 3 s', reply['copy']['reason'])
+            self.assertEqual(call('statement_source', kb='bench', id='st-fuse')['result']['statement_id'], 'st-fuse')
+            relay.mark = b'no statement holds this text'
+            relay.silent.clear()
+            self.assertEqual(call('statement_source', kb=SE, id='st-pool')['copy']['name'], 'postgresql')
+
+    def test_a_silent_line_during_a_search_ends_one_source_only(self):
+        self.silent(b'x.text')
+        with self.session() as call:
+            started = time.monotonic()
+            found = call('search_kbs', term='fuse', page_size=5)
+            self.assertLess(time.monotonic() - started, 15)
+        states = {row['kb']: row for row in found['sources']}
+        self.assertEqual((states[SE]['outcome'], states[SE]['cause'], states['bench']['outcome']), ('incomplete', 'outage', 'complete_with_results'))
+        self.assertIn('bench', {row['kb'] for row in found['matches']})
+
+    def test_a_silent_server_costs_one_wait_for_the_open_lines(self):
+        self.silent(b'x.text')
+        self.project.storage(collections={alias: dict(route='postgresql', profile='team', collection=collection) for alias, collection in (
+            (SE, SE), ('units', 'team/units'), ('other', 'plain'))})
+        with self.session() as call:
+            started = time.monotonic()
+            found = call('search_kbs', term='fuse', sources=[SE, 'units', 'other'], page_size=5)
+            self.assertLess(time.monotonic() - started, 9)        # three waits need 9 s and more
+        self.assertEqual([row['outcome'] for row in found['sources']], ['incomplete'] * 3)
+
+    def test_a_long_statement_of_an_answering_server_is_no_outage(self):
+        self.server.load(self.software, 'slow', 'slow')
+        self.server.allow(self.reader, 'slow')
+        self.server.db.execute('ALTER TABLE slow.kb_search_text RENAME TO texts; '
+                               'CREATE VIEW slow.kb_search_text AS SELECT kind,id,field,text||(pg_sleep(1))::text AS text FROM slow.texts')
+        self.server.allow(self.reader, 'slow')
+        self.team(connect_seconds=2, statement_seconds=1)
+        self.route(collection='slow')
+        state = self.call('search_kbs', term='pool', sources=[SE], page_size=5)['sources'][0]
+        self.assertEqual((state['outcome'], state['cause']), ('incomplete', 'server'))
+        self.assertIn('statement_seconds', state['reason'])
+
+    def test_a_recall_names_the_copy(self):
+        self.route()
+        reply = self.project.recall('the pool limits the open connections', '--source', 'knowledge', **DRIVER)
+        self.assertIn(SE + '/passage/psg-pool', [row['reference']['id'] for row in reply['references']])
+        state = next(row for row in reply['sources'] if row['source'] == 'knowledge')
+        self.assertEqual([(row['name'], row['revision']) for row in state['copies'] if row['kb'] == SE], [('postgresql', 'r1')])
 
     def test_an_exact_read_uses_five_requests(self):
         self.route()

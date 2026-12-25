@@ -13,12 +13,12 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - Transaction, PostgreSQL: one read-only transaction with `REPEATABLE READ` for each call and collection.
 - Files, SQLite: the database, `kb.json`, the word index and the vector files of the user cache.
 - Files, PostgreSQL: `storage.json`, `postgresql.json` and the password file. No index file.
-- Failure: `ALIAS: REASON` for an exact call, and the outcome `incomplete` or `unavailable` of one source for a search. The other sources answer.
+- Failure: `ALIAS: REASON` for an exact call, and the outcome `incomplete` or `unavailable` of one source for a search. The other sources answer. A line without an answer ends at the client limit with the cause `outage`.
 
 ## Tools of the knowledge server
 
 - `list_kbs`: reply with one row for each alias. State: `works`. Test: `tests/test_postgres_routing.py`, `Access`.
-- `search_kbs`: reply with matches, source states and a page. State: `works` for the kinds statement, passage and fact and for the modes `auto`, `phrase`, `substring` and `exact`. Another mode, kind or filter gives `incomplete` and names the value. The order of the matches can differ from the order of a word index. Test: `Parity`, `Refusals`.
+- `search_kbs`: reply with matches, source states and a page. State: `works` for the kinds statement, passage and fact and for the modes `auto`, `phrase`, `substring` and `exact`. Another mode, kind or filter gives `incomplete` and names the value. The word rules are the rules of a file, so `max connections` finds `max_connections`. The table `kb_search_text` must hold each text that kb/RESOURCES.md names. The order of the matches can differ from the order of a word index. Mode `phrase` also finds a part of a text without spaces, such as Chinese or Japanese, and a term of signs only; a file does not. Mode `exact` ignores the case of an ID; the word index of a file does not. Test: `Parity`, `Refusals`.
 - `statements`: reply with a page of statements. State: `works`. Test: `Parity`.
 - `passages`: reply with a page of passages. State: `works`. Test: `Parity`.
 - `facts`: reply with a page of facts. State: `works`; `absent_fields` names the derived fields that the reply lacks. Test: `Parity`.
@@ -46,7 +46,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `kb/kb_stats.py`: counts for each collection, read-only. State: six counts work (`documents`, `editions`, `sections`, `passages`, `statements`, `facts`). Each other count has the reason `server_copy`. Test: `Access`.
 - `kb/writing_profile.py`: rules of `controlled-language` for the writing brief. State: a collection with a PostgreSQL route gives the diagnostic `lookup_failed`. No file answers in its place. Test: `tests/test_storage_routing.py`, `Files`.
 - `kb/resources.py storage`: settings and the copy of each alias. State: `works`. Test: `Command`.
-- `harness/operations.py` and `harness/cli.py`: calls of the tools above. State: as each tool. Test: none with a server.
+- `harness/operations.py` and `harness/cli.py`: calls of the tools above. State: as each tool. `eng_sk recall --source knowledge` names the copy of each collection in `copies`. Test: `tests/test_postgres_routing.py`, `Outage`, and `tests/test_storage_routing.py`, `OfflineCopy`.
 - `kb/resources.py --db`, `kb/local_ui.py`: one named SQLite file. State: `not built`.
 - `kb/search_index.py`, `kb/vector_index.py`, `kb/rule_search.py`: word, vector and rule indexes of a file. State: `not built`.
 - `kb/export_entities.py`, `kb/compare_sources.py`, `kb/gaps.py`, `kb/links.py`: reports of one file. State: `not built`.
