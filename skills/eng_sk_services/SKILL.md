@@ -16,3 +16,5 @@ Answer with command guidance only. Show the relevant exact example, its effect a
 - `LLM ENABLE SERVICE Example.ID` — Enable the selected service. Terminal: `eng_sk control 'LLM ENABLE SERVICE Example.ID'`.
 - `/eng_sk_services disable Example.ID` — Disable the selected service. Terminal: `eng_sk /eng_sk_services disable Example.ID`.
 - `LLM DISABLE SERVICE Example.ID` — Disable the selected service. Terminal: `eng_sk control 'LLM DISABLE SERVICE Example.ID'`.
+- `/eng_sk_services update Example.ID` — Show the service registration form. The terminal record input holds the changed fields only, and null removes a field. The changed service starts disabled. Terminal: `eng_sk /eng_sk_services update Example.ID`.
+- `/eng_sk_services remove Example.ID` — Remove the selected service. The reply names each model that depends on it. Terminal: `eng_sk /eng_sk_services remove Example.ID`.

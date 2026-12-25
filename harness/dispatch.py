@@ -5,6 +5,7 @@ import json
 import sys
 import time
 from . import components, operations, providers
+from .commands import slash
 from .policy import resolve, require_research
 from .state import digest, text, require
 
@@ -63,6 +64,7 @@ def usage(state):
             send_handoffs=0,
             confirmed_calls=0,
             uncertain_sends=0,
+            incomplete_answers=0,
         )
     )
     for record in state["attempts"].values():
@@ -84,6 +86,7 @@ def usage(state):
             "CLAIMED",
             "PENDING",
         )
+        row["incomplete_answers"] += record.get("complete") is False
         row["reserved"] += record["reservation"] or 0
         row["elapsed_s"] += record.get("elapsed_s", 0)
         if record.get("charge") is None:
@@ -140,6 +143,27 @@ def disclose(record):
 
 
 EXCEPTIONS = {"vision": "image-region", "procedure": "passage-extraction"}
+
+
+def answer_end(reply, model):
+    """The reason that the provider gives for the end of its answer, and what it says about the answer.
+
+    A reply of an adapter without the field gives nothing."""
+    if "finish_reason" not in reply:
+        return {}
+    reason = reply["finish_reason"]
+    found = dict(finish_reason=reason, complete={"stop": True, "length": False, "content_filter": False}.get(
+        reason if type(reason) is str else None))
+    if reason == "length":
+        found["notice"] = (f"The provider ended the answer at the output limit. The field max_output_tokens of the "
+                           f"deployment {model['id']} is {model['max_output_tokens']}. The result holds the received part.")
+    elif reason == "content_filter":
+        found["notice"] = "A content filter of the provider ended the answer. The result holds the received part."
+    elif reason is None:
+        found["notice"] = "The provider gives no reason for the end of the answer. The answer can be incomplete."
+    elif reason != "stop":
+        found["notice"] = "The reason for the end of the answer does not say that the answer is complete."
+    return found
 
 
 def model_exception(request, authority):
@@ -351,11 +375,14 @@ def dispatch(store, request, resume=False, notify=disclose):
             confirmed_calls=1,
             uncertain_sends=0,
             calls=1,
+            **answer_end(reply, route["model"]),
         )
         if charge is not None:
             changes["reservation"] = 0
     except Exception as exc:
         changes = dict(status="UNKNOWN", error=type(exc).__name__, calls=None)
+        if route["provider"]["protocol"] != "codex":
+            changes["reason"] = operations.safe_failure(exc)["reason"]
     with store.transaction() as state:
         active = state["attempts"][key]
         if active["status"] == "SENT":
@@ -373,9 +400,18 @@ def dispatch(store, request, resume=False, notify=disclose):
                 changes.update(status="QUARANTINED", error=str(exc))
                 state["jobs"][request["request_id"]]["status"] = "QUARANTINED"
             active.update(changes, elapsed_s=time.monotonic() - start)
-            if active["status"] == "UNKNOWN":
+            stopped = (active.get("cancel_requested") and active.get("error") == "TimeoutError"
+                       and route["provider"]["protocol"] != "codex")
+            if active["status"] == "UNKNOWN" and stopped:
+                active.update(cancelled=True, notice=(
+                    f"A stop order ended this call. The deployment {row['deployment']} stays enabled."))
+            elif active["status"] == "UNKNOWN" and row["deployment"] in state["models"]:
                 state["models"][row["deployment"]]["enabled"] = False
                 state["generation"] += 1
+                if route["provider"]["protocol"] != "codex":
+                    active.update(deployment_disabled=True, notice=(
+                        f"The result of this call is unknown. The launcher disabled the deployment {row['deployment']}. "
+                        f"The command eng_sk {slash('models')} enable {row['deployment']} enables it."))
         return active
 
 

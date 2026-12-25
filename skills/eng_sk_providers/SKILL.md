@@ -16,3 +16,5 @@ Answer with command guidance only. Show the relevant exact example, its effect a
 - `LLM ENABLE PROVIDER Example.ID` — Enable the selected provider. Terminal: `eng_sk control 'LLM ENABLE PROVIDER Example.ID'`.
 - `/eng_sk_providers disable Example.ID` — Disable the selected provider. Terminal: `eng_sk /eng_sk_providers disable Example.ID`.
 - `LLM DISABLE PROVIDER Example.ID` — Disable the selected provider. Terminal: `eng_sk control 'LLM DISABLE PROVIDER Example.ID'`.
+- `/eng_sk_providers update Example.ID` — Show the provider registration form. The terminal record input holds the changed fields only, and null removes a field. The changed provider starts disabled. Terminal: `eng_sk /eng_sk_providers update Example.ID`.
+- `/eng_sk_providers remove Example.ID` — Remove the selected provider. The reply names each service that depends on it. Terminal: `eng_sk /eng_sk_providers remove Example.ID`.

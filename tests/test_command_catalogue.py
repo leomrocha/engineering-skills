@@ -179,6 +179,33 @@ class CommandCatalogue(unittest.TestCase):
                     }.get(name, slash)
                     self.assertEqual(set(control(self.store, line)), set(family["result_fields"]))
 
+    def test_registry_families_change_and_remove_an_entry_and_state_their_effect(self):
+        for name in ("providers", "services", "models"):
+            with self.subTest(name=name):
+                routes = {row["action"]: row for row in commands.FAMILIES[name]["routes"]}
+                self.assertEqual(set(routes), {"list", "add", "enable", "disable", "update", "remove"})
+                self.assertTrue(commands.parse(f"/eng_sk_{name} update Example.ID").accepts_record)
+                self.assertFalse(commands.parse(f"/eng_sk_{name} remove Example.ID").accepts_record)
+        skills = Path(__file__).resolve().parents[1] / "skills"
+        self.assertIn("A model call with an unknown result disables its deployment",
+                      (skills / "eng_sk_models/SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("The command contacts no service.", (skills / "eng_sk_refresh/SKILL.md").read_text(encoding="utf-8"))
+
+    def test_absent_library_without_a_lock_file_changes_no_setting(self):
+        from harness import local_models
+
+        for family, library in (("classifier", "spacy"), ("vectors", "torch")):
+            with self.subTest(family=family), \
+                    patch.dict("os.environ", XDG_CONFIG_HOME=str(self.root), XDG_CACHE_HOME=str(self.root)), \
+                    patch.object(local_models, "ROOT", self.root), \
+                    patch("importlib.util.find_spec", return_value=None):
+                with self.assertRaisesRegex(ValueError, library + ".* absent"):
+                    control(self.store, f"/eng_sk_{family} on")
+                self.assertFalse(local_models.settings()[family])
+                self.assertFalse(local_models.settings_path().exists())
+        text = commands.FAMILIES["classifier"]["routes"][0]["summary"]
+        self.assertIn("another installation names it and changes no setting", text)
+
     def test_menu_previews_and_only_applies_after_explicit_confirmation(self):
         with patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True):
             with patch("builtins.input", side_effect=["/eng_sk_harness off", "apply", "exit"]), patch("builtins.print"):
