@@ -25,7 +25,7 @@
 <div class="search-query"><input id="term" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" aria-label="Search records" placeholder="Search by title, phrase, subject or record ID">
 <div id="suggestions" role="listbox" aria-label="Search suggestions" hidden></div></div>
 <select id="source" aria-label="Knowledge base"><option value="">All local sources</option></select>
-<label>Search mode <select id="search-mode" aria-label="Search mode"><option value="auto">Automatic</option><option value="exact">Exact ID or alias</option><option value="phrase">Phrase</option><option value="prefix">Prefix</option><option value="substring">Substring</option><option value="wildcard">Wildcard</option><option value="typo">Loose (typo tolerant)</option><option value="semantic" disabled>Semantic · unavailable</option><option value="hybrid" disabled>Hybrid · unavailable</option></select></label>
+<label>Search mode <select id="search-mode" aria-label="Search mode"><option value="auto">Automatic</option><option value="exact">Exact ID or alias</option><option value="phrase">Phrase</option><option value="prefix">Prefix</option><option value="substring">Substring</option><option value="wildcard">Wildcard</option><option value="typo">Loose (typo tolerant)</option><option value="semantic">Semantic (vectors)</option><option value="hybrid">Hybrid (words and vectors)</option></select></label>
 <button class="primary" id="search-submit">Search</button></div>
 <details id="search-filters"><summary>Filters and page size</summary>
 <div class="search-options">
@@ -55,7 +55,7 @@
 <label>Live DBpedia resource <input id="resource" placeholder="Optional public name"></label></div>
 </details>
 </form>
-<p id="semantic-availability" role="note">Semantic and hybrid modes are unavailable because this runtime has no fixed local encoder. Automatic and other lexical modes remain available.</p>
+<p id="semantic-availability" role="note">Semantic and hybrid modes use the stored vectors. A source without a vector answer names the reason in the source summary.</p>
 <div id="notice" role="status"></div>
 <nav id="query-history" aria-label="Recent searches" hidden></nav>
 <div id="home">

@@ -23,7 +23,7 @@ A search has two steps. The first step compares the query with the small size of
 
 ## Search modes
 
-`search_kbs` with `page_size` uses the joined search (`hybrid`) for a query of three words or more that names no mode, when the option is ON. `mode="semantic"` uses the vectors only. `mode="auto"` and the other word modes use no vector. A row found by its vector has the field `similarity`. `language`, `subject` and `annotation_filters` apply to the word search only, so a query with one of them gets no vector rank. A source without vectors gives the rows of the word search, and its state `semantic` names the reason.
+`search_kbs` uses the joined search (`hybrid`), with `page_size` and without it, for a query of three words or more that names no mode, when the option is ON. `mode="semantic"` uses the vectors only. `mode="auto"` and the other word modes use no vector. A row found by its vector has the field `similarity`. `language`, `subject` and `annotation_filters` apply to the word search only, so a query with one of them gets no vector rank. A source without vectors gives the rows of the word search, and its state `semantic` names the reason.
 
 The joined search adds `1/(60+rank)` for the vector rank and `0.3/(60+rank)` for the word rank. Equal scores sort by kind, ID and revision. The joined list holds every record with a vector and every match of the word search, and the pages of `search_kbs` reach each one.
 
