@@ -45,18 +45,21 @@ this reserve, and 0 sets no limit. The command counts the real bytes. It continu
 result lists each member over the limit under refused, with the limit, the written bytes, the size that the archive
 states and the option. A later call with another limit writes only the absent files.
 Existing file and another address: a call for the file of an entry with an equal sha256 and another DOWNLOAD_URL reads
-no byte from that address. The entry keeps download_url, url and edition. The key other_addresses lists the given
-download_url, url and edition with observed false, and the result holds the text notice.
+no byte from that address. The entry keeps its values. The key other_addresses lists the given address, edition, title,
+publisher, licence, language and encoding with observed false, and the result holds the text notice.
 Language: --language TAG writes the key language of the entry: the BCP 47 language tag of the text of the source
 (language_tag: a primary language subtag of 2 or 3 letters, then parts of 1 to 8 letters or digits, each after a '-';
 the command stores the tag in lowercase). A call without --language keeps the language of the existing entry. Each
 member entry of an archive takes the language of the archive entry. An entry without a language holds no key
 language. The build reads the key (kb/build.py, step language-check); no code gives a source a language by default.
+Encoding: --encoding NAME writes the key encoding of the entry: the encoding of a text source, for example iso8859-2.
+kb/extract.py reads the file with it. A call without --encoding keeps the stored value. Each member entry of an archive
+takes the value of the archive entry. An entry without a stated encoding holds no key encoding.
 Supply --policy FILE outside --root DIR to enforce folder_limit_bytes and publisher holds during transfer.
 The command records attempts in that policy. An HTTP 429 holds requests until an explicit host_resumed event.
 Audit completeness offline with kb/acquire.py audit MANIFEST --root SOURCE_FOLDER. See audit --help.
 Usage: uv run python -B kb/acquire.py DOWNLOAD_URL --path FILE --source-list FILE --id ID [--title TEXT]
-       [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT] [--language TAG]
+       [--publisher TEXT] [--edition TEXT] [--url PUBLICATION_URL] [--licence TEXT] [--language TAG] [--encoding NAME]
 """
 import argparse
 import datetime
@@ -64,6 +67,7 @@ import hashlib
 import http.client
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 import re
 import ssl
@@ -240,6 +244,7 @@ ENTRY_FIELDS = ('id', 'path', 'title', 'publisher', 'edition', 'url', 'download_
 MARK_FIELDS = ('status', 'reason')  # keys of the invalid source mark; an entry holds them only with the mark
 ARCHIVE_FIELDS = ('archive', 'member', 'unpacked', 'unpack_gaps')  # keys of an archive entry and of its member entries
 ADDRESS_FIELDS = ('other_addresses',)  # addresses that a call gave for an existing file: no byte comes from them
+TEXT_FIELDS = ('encoding',)  # the encoding of a text source; an entry holds it only with a value (kb/extract.py)
 LANGUAGE_FIELDS = ('language',)  # the language tag of the text of the source; an entry holds it only with a value
 # Shape of a BCP 47 language tag: a primary language subtag of 2 or 3 letters (ISO 639, for example fr or und), then
 # parts of 1 to 8 letters or digits, each after a '-' (RFC 5646 section 2.1).
@@ -256,12 +261,23 @@ def language_tag(text):
 def entry_record(entry, *, preserve_unknown=False):
     """The acquisition fields of an entry, and optional opaque fields for an identical upsert."""
     record = {key: entry.get(key) for key in ENTRY_FIELDS}
-    record.update({key: entry[key] for key in MARK_FIELDS + ARCHIVE_FIELDS + ADDRESS_FIELDS + LANGUAGE_FIELDS + SVN_FIELDS
+    record.update({key: entry[key] for key in (MARK_FIELDS + ARCHIVE_FIELDS + ADDRESS_FIELDS + LANGUAGE_FIELDS
+                                               + TEXT_FIELDS + SVN_FIELDS)
                    if entry.get(key) is not None})
     if preserve_unknown:
-        known = set(ENTRY_FIELDS + MARK_FIELDS + ARCHIVE_FIELDS + ADDRESS_FIELDS + LANGUAGE_FIELDS + SVN_FIELDS)
+        known = set(ENTRY_FIELDS + MARK_FIELDS + ARCHIVE_FIELDS + ADDRESS_FIELDS + LANGUAGE_FIELDS + TEXT_FIELDS
+                    + SVN_FIELDS)
         record.update({key: value for key, value in entry.items() if key not in known})
     return record
+
+
+def text_encoding_name(text):
+    """The name text of an encoding. ValueError when Python has no text decoder of this name."""
+    try:
+        ''.encode(text)
+    except (LookupError, UnicodeError) as error:
+        raise ValueError(f'encoding {text!r}: no text decoder has this name, for example utf-8 or iso8859-2') from error
+    return text
 
 
 def sha256_file(path):
@@ -342,10 +358,28 @@ def upsert_entry(list_file, entry):
     return upsert_entries(list_file, [entry])[0]
 
 
+@contextmanager
+def source_list_lock(list_file):
+    """Hold the exclusive lock of the folder of the source list. The lock leaves no file and ends with the process."""
+    import fcntl
+    folder = os.open(Path(list_file).absolute().parent, os.O_RDONLY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(folder)
+
+
 def upsert_entries(list_file, new_entries, *, guard=None):
-    """Add each entry, or replace the entry with the same id, in one write of the source list.
+    """Add each entry, or replace the entry with the same id, in one write of the source list under source_list_lock.
     Returns one action per entry: 'added' or 'updated'."""
     path = Path(list_file).absolute()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with source_list_lock(path):
+        return _upsert_entries(path, new_entries, guard)
+
+
+def _upsert_entries(path, new_entries, guard):
     raw_lines = path.read_bytes().splitlines(keepends=True) if path.is_file() else []
     entries, line_by_id = _parse_source_lines(path, raw_lines, preserve_unknown=True)
     by_id = {entry['id']: entry for entry in entries}
@@ -513,10 +547,19 @@ def write_member(stream, destination, *, guard=None, limit=None):
     return digest.hexdigest()
 
 
+LONGEST_ID = 200  # bytes of a member ID; a file name of 255 bytes then also holds each suffix of the build
+
+
 def member_id(archive_id, member):
     """The source-list id of a member: the archive id, '--' and the member name with '--' for each '/'.
-    The build uses an id as a file name: the id holds no '/'. Example: A1 and rules/x.json give A1--rules--x.json."""
-    return f"{archive_id}--{member.replace('/', '--')}"
+    The build uses an id as a file name: the id holds no '/'. Example: A1 and rules/x.json give A1--rules--x.json. An
+    id above LONGEST_ID bytes ends early, and '--' with the start of the SHA-256 of the member name follows."""
+    text = f"{archive_id}--{member.replace('/', '--')}"
+    raw = text.encode('utf-8')
+    if len(raw) <= LONGEST_ID:
+        return text
+    digest = hashlib.sha256(member.encode('utf-8')).hexdigest()[:12]
+    return f"{raw[:LONGEST_ID - 14].decode('utf-8', errors='ignore')}--{digest}"
 
 
 def _disk_key(text):
@@ -742,18 +785,20 @@ class _Allowance:
 
 
 def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
-          licence=None, language=None, svn_revision=None, *, policy=None, root=None, max_unpacked_bytes=None):
+          licence=None, language=None, svn_revision=None, *, policy=None, root=None, max_unpacked_bytes=None,
+          encoding=None):
     """Supply --policy FILE and --root DIR to enforce the audit manifest at acquisition time.
 
     The caller stores the policy and attempt history outside the measured source
     folder. A 429 pauses future requests to that publisher until an explicit
     host_resumed event. Files already on disk remain available for local work.
     max_unpacked_bytes: the limit of the written bytes of an archive (_UnpackLimit).
+    encoding: the encoding of a text source, written into the key encoding of the entry.
     """
     args = (download_url, path, list_file, entry_id, title, publisher, edition, url, licence,
             language, svn_revision)
     if policy is None and root is None:
-        return _fetch(*args, max_unpacked_bytes=max_unpacked_bytes)
+        return _fetch(*args, max_unpacked_bytes=max_unpacked_bytes, encoding=encoding)
     if policy is None or root is None:
         raise ValueError('supply --root and --policy together')
     import fcntl
@@ -768,7 +813,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
         manifest = json.loads(before)
         guard = _Allowance(root, manifest)
         try:
-            return _fetch(*args, guard=guard, max_unpacked_bytes=max_unpacked_bytes)
+            return _fetch(*args, guard=guard, max_unpacked_bytes=max_unpacked_bytes, encoding=encoding)
         finally:
             if guard.started:
                 attempt = dict(url=download_url, bytes=guard.received)
@@ -781,7 +826,7 @@ def fetch(download_url, path, list_file, entry_id, title=None, publisher=None, e
 
 
 def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, edition=None, url=None,
-          licence=None, language=None, svn_revision=None, *, guard=None, max_unpacked_bytes=None):
+          licence=None, language=None, svn_revision=None, *, guard=None, max_unpacked_bytes=None, encoding=None):
     """Download download_url to path when no file exists at path, then add or update the entry entry_id.
     Returns {action, downloaded, entry}. downloaded is True only when the call saved a new file. The entry takes the
     values that the call gives; a value that the call omits stays as in the existing entry of the same id. language:
@@ -791,6 +836,7 @@ def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, 
     bytes or a read error (OSError) of the file gives the entry the keys status (INVALID_SOURCE) and reason; sha256 is
     then null when no readable file exists. A readable file with bytes gives an entry without both keys."""
     language = language_tag(language) if language is not None else None
+    encoding = text_encoding_name(encoding) if encoding is not None else None
     destination = Path(path).absolute()
     downloaded = not (destination.exists() or destination.is_symlink())
     existing = {e['id']: e for e in read_source_list(list_file)}
@@ -825,12 +871,13 @@ def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, 
     if svn_revision and old.get('sha256') and digest != old['sha256']:
         raise ValueError('SVN file does not match the recorded digest; preserve the earlier record')
     stored = stored_path(destination, list_file)
-    given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence, language=language)
+    given = dict(title=title, publisher=publisher, edition=edition, url=url, licence=licence, language=language,
+                 encoding=encoding)
     notice, addresses, stored_url = None, list(old.get('other_addresses') or []), old.get('download_url')
     if not downloaded and digest and digest == old.get('sha256') and stored_url and stored_url != download_url:
         # The bytes come from the stored address: the entry keeps the address and the edition of these bytes.
-        address = dict({key: value for key, value in (('download_url', download_url), ('url', url),
-                                                      ('edition', edition)) if value is not None}, observed=False)
+        address = dict({key: value for key, value in dict(download_url=download_url, **given).items()
+                        if value is not None}, observed=False)
         if address not in addresses:
             addresses.append(address)
         notice = (f"The file {destination.name} exists, and its bytes come from {stored_url} (edition "
@@ -838,7 +885,12 @@ def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, 
                   f"{edition or 'not stated'}). The equality of the two files is unknown. The entry {entry_id} keeps its "
                   'address and its edition, and other_addresses lists the other address. A file of another address has '
                   'its own --path and --id.')
-        download_url, given['url'], given['edition'] = stored_url, None, None
+        others = [f"{key} {value!r} (entry: {old.get(key) or 'not stated'})" for key, value in given.items()
+                  if key not in ('url', 'edition') and value is not None and value != old.get(key)]
+        if others:
+            notice += (f" The call gives these values with the other address, and the entry does not take them: "
+                       f"{', '.join(others)}.")
+        download_url, given = stored_url, dict.fromkeys(given)
     addresses = [address for address in addresses if address['download_url'] != download_url]
     entry = dict(id=entry_id, path=stored, download_url=download_url, sha256=digest, status=status, reason=reason)
     if addresses:
@@ -881,7 +933,7 @@ def _fetch(download_url, path, list_file, entry_id, title=None, publisher=None, 
                     publisher=entry['publisher'], edition=entry['edition'], url=entry['url'],
                     download_url=download_url, licence=entry['licence'], sha256=item['sha256'],
                     extraction=other.get('extraction'), archive=entry_id, member=item['member'],
-                    language=entry['language'], written=item['written'], differs=item['differs'],
+                    language=entry['language'], encoding=entry['encoding'], written=item['written'], differs=item['differs'],
                     status=INVALID_SOURCE if 'reason' in item else None,
                     reason=f"unpack failed: {item['reason']}" if 'reason' in item else None))
     # A member entry of an earlier unpack that this call does not give again gets the invalid source mark.
@@ -1013,13 +1065,16 @@ def main(argv=None):
     parser.add_argument('--language', metavar='TAG',
                         help='BCP 47 language tag of the text of the source, for example fr; written into the key '
                              'language of the entry')
+    parser.add_argument('--encoding', metavar='NAME',
+                        help='encoding of a text source, for example iso8859-2; written into the key encoding of the '
+                             'entry')
     parser.add_argument('--max-unpacked-bytes', type=int, metavar='N',
                         help='limit of the bytes that the unpack of an archive writes; 0: no limit; default: the bytes '
                              f'that leave {FREE_RESERVE} bytes free on the disk')
     args = parser.parse_args(argv)
     result = fetch(args.download_url, args.path, args.source_list, args.id, args.title, args.publisher,
                    args.edition, args.url, args.licence, args.language, args.svn_revision, policy=args.policy, root=args.root,
-                   max_unpacked_bytes=args.max_unpacked_bytes)
+                   max_unpacked_bytes=args.max_unpacked_bytes, encoding=args.encoding)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     for item in result.get('refused', []):
         print(json.dumps({'refused': item}, ensure_ascii=False), file=sys.stderr)

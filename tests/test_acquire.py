@@ -488,6 +488,44 @@ class Unpack(unittest.TestCase):
         self.assertEqual(result['entry']['status'], acquire.INVALID_SOURCE)
         self.assertTrue(result['entry']['reason'].startswith('unpack failed: member a.txt'), result['entry']['reason'])
 
+    def test_parallel_registrations_keep_each_entry(self):
+        program = ('import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import acquire\n'
+                   'for n in range(10): acquire.upsert_entries(Path(sys.argv[2]), [dict(id=f"{sys.argv[3]}-{n}", path="a")])')
+        running = [subprocess.Popen([sys.executable, '-B', '-c', program, ROOT / 'kb', self.listing, str(number)])
+                   for number in range(6)]
+        self.assertEqual([process.wait() for process in running], [0] * 6)
+        self.assertEqual(len(acquire.read_source_list(self.listing)), 60)
+
+    def test_encoding_of_a_source_enters_the_entry_and_stays(self):
+        path = self.work / 'd.txt'
+        path.write_bytes('ł'.encode('iso8859-2'))
+        command = [sys.executable, '-B', ROOT / 'kb' / 'acquire.py', self.URL, '--path', path, '--source-list',
+                   self.listing, '--id', 'd']
+        subprocess.run([*command, '--encoding', 'iso8859-2'], check=True, capture_output=True)
+        for content in ('ł', 'łł'):
+            path.write_bytes(content.encode('iso8859-2'))
+            subprocess.run(command, check=True, capture_output=True)
+            self.assertEqual(acquire.read_source_list(self.listing)[0]['encoding'], 'iso8859-2')
+        run = subprocess.run([*command, '--encoding', 'cp99'], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("encoding 'cp99': no text decoder has this name", run.stderr)
+        acquire.fetch(self.URL, path, self.listing, 'e')
+        self.assertNotIn('encoding', acquire.read_source_list(self.listing)[1])
+
+    def test_long_member_name_gives_an_id_that_names_a_file(self):
+        archive = self.work / 'long.zip'
+        names = ['d/' * 60 + 'é' * 60 + end for end in ('a.csv', 'b.csv')] + ['short.csv']
+        make_archive(archive, [(name, name.encode()) for name in names])
+        first = [e['id'] for e in self.member_entries(archive)]
+        self.assertEqual(len(set(first)), 3)
+        self.assertIn('A1--short.csv', first)
+        self.assertTrue(all(len(value.encode()) <= acquire.LONGEST_ID for value in first), first)
+        self.assertEqual([e['id'] for e in self.member_entries(archive)], first)
+
+    def member_entries(self, archive):
+        acquire.fetch(self.URL, archive, self.listing, 'A1')
+        return [e for e in acquire.read_source_list(self.listing) if e.get('member')]
+
     def test_two_members_with_one_id_get_two_entries_and_keep_them_in_each_order(self):
         for number, names in enumerate((['a/b.json', 'a--b.json'], ['a--b.json', 'a/b.json'], ['A/b.json', 'a--b.json'])):
             with self.subTest(names=names):
@@ -593,19 +631,22 @@ class Unpack(unittest.TestCase):
     def test_existing_file_keeps_the_address_and_the_edition_of_its_bytes(self):
         path = self.work / 'd.csv'
         path.write_text('a\n1\n')
-        acquire.fetch('https://one.example/d.csv', path, self.listing, 'd', edition='1')
+        acquire.fetch('https://one.example/d.csv', path, self.listing, 'd', edition='1', title='T1')
         for _ in range(2):
             run = subprocess.run([sys.executable, '-B', ROOT / 'kb' / 'acquire.py', 'https://two.example/d.csv', '--path',
-                                  path, '--source-list', self.listing, '--id', 'd', '--edition', '2', '--licence', 'CC0'],
+                                  path, '--source-list', self.listing, '--id', 'd', '--edition', '2', '--licence', 'CC0',
+                                  '--title', 'T2'],
                                  capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
             [entry] = acquire.read_source_list(self.listing)
-            self.assertEqual((entry['download_url'], entry['url'], entry['edition'], entry['licence']),
-                             ('https://one.example/d.csv', 'https://one.example/d.csv', '1', 'CC0'))
+            self.assertEqual((entry['download_url'], entry['url'], entry['edition'], entry['licence'],
+                              entry['title']), ('https://one.example/d.csv', 'https://one.example/d.csv', '1', None, 'T1'))
             self.assertEqual(entry['other_addresses'],
-                             [dict(download_url='https://two.example/d.csv', edition='2', observed=False)])
+                             [dict(download_url='https://two.example/d.csv', edition='2', licence='CC0', title='T2',
+                                   observed=False)])
             [notice] = [json.loads(line)['notice'] for line in run.stderr.splitlines()]
-            for text in ('come from https://one.example/d.csv (edition 1)', 'did not read https://two.example/d.csv'):
+            for text in ('come from https://one.example/d.csv (edition 1)', 'did not read https://two.example/d.csv',
+                         "title 'T2' (entry: T1)", "licence 'CC0' (entry: not stated)"):
                 self.assertIn(text, notice)
         # Without an edition the notice names the absent value. Changed bytes take the given address.
         result = acquire.fetch('https://three.example/d.csv', path, self.listing, 'd')
