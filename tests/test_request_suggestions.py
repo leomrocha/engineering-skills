@@ -18,6 +18,16 @@ from harness.requests import disciplines, suggest
 from harness.state import Store
 
 
+def process_seconds(read, text):
+    """The least time of three calls. It counts this process only: another program does not change the result."""
+    times = []
+    for _ in range(3):
+        start = time.process_time()
+        read(text)
+        times.append(time.process_time() - start)
+    return min(times)
+
+
 class SuggestionTests(unittest.TestCase):
     def test_question_types_and_disciplines_in_two_languages(self):
         for prompt, kind, role in (
@@ -45,11 +55,12 @@ class SuggestionTests(unittest.TestCase):
     def test_long_text_takes_bounded_time(self):
         for part in ("sensor ", "a-b ", "or ", "which one is the ", "12 mm, ", "l'", "x", "\n", "- - "):
             with self.subTest(part=part):
-                # The time of this process only, so that other programs do not change the result.
-                start = time.process_time()
-                suggest(part * 20000)
-                operations.classify_prompt(part * 500)
-                self.assertLess(time.process_time() - start, 2)
+                # suggest reads 40,000 characters of a longer text. Both lengths stay inside this part.
+                for read, length in ((suggest, 40_000), (operations.classify_prompt, 8_000)):
+                    short, long = (process_seconds(read, (part * length)[:size]) for size in (length // 10, length))
+                    # Ten times the text takes about ten times the time. A pattern that reads the text again from each
+                    # position takes up to one hundred times the time. The floor of 10 ms covers the start of a call.
+                    self.assertLess(long, 20 * max(short, .01), read.__name__)
 
     def test_a_question_after_a_long_introduction_is_read(self):
         question = "Why does the pump bearing overheat?"

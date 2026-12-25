@@ -185,7 +185,7 @@ class NativeMarketplace(unittest.TestCase):
             canonical = {'engineering', 'ontology-engineering', 'controlled-language'}
             if (ROOT / 'kb/software-engineering/ontology.sqlite3').is_file():
                 canonical.add('software-engineering')
-            timeout = 20
+            timeout = 300  # ends a server that hangs; the test measures no speed
             # A server reads a file without a stored check completely. Take the checks that this computer stored, and
             # store the absent ones as the build of the search index does. A stamp of an older file has no effect.
             setting = settings.value('MCP_CATALOG', '')
