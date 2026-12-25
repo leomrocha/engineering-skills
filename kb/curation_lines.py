@@ -9,6 +9,8 @@ A curator writes one line per finding. The fields stand between ' || ':
   F || page || subject || predicate || object
   R || page || condition || action
 
+- layout: a page that can be a table or two columns of text stands two times in the reading file, in the order of the
+  columns and with the rows of the page. A quote can come from both.
 - page: the page number or, for a source without pages, the ordinal of the passage.
 - term: the canonical form as the source prints it, singular. English term: only for a source in another language, or
   the ID of the stored entity when the term has several stored senses.
@@ -140,6 +142,8 @@ def packet(source_id, title, language, passages, entities):
         lines += [f'  {label}: {", ".join(ids)}' for label, ids in senses[:MOST_SENSES]]
     for row in passages:
         lines.append(f'=== {number(row)} ===\n' + join_lines(row['text']))
+        if row.get('layout_text'):
+            lines.append('Layout of the page (its columns can be the columns of one table):\n' + row['layout_text'])
     return '\n'.join(lines) + '\n'
 
 
@@ -235,7 +239,8 @@ def build(source_id, lines, passages, entities, language='und', valid_from=None)
                 entity = stored or resolve(english or term, kind)
                 if stored:
                     english = ''
-                definition = find_quote(quote, row['text']) if quote else ''
+                definition = (find_quote(quote, row['text']) or row.get('layout_text')
+                              and find_quote(quote, row['layout_text']) or None) if quote else ''
                 if definition and (definition.endswith(',') or len(definition.split()) < 3 and language != 'ja'):
                     definition = ''
                 if definition is None:

@@ -13,6 +13,7 @@ from unittest import TestCase, main, mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
+import curation_lines  # noqa: E402
 import detect_languages  # noqa: E402
 import docling_convert  # noqa: E402
 import find_duplicates  # noqa: E402
@@ -242,13 +243,43 @@ class PdfPagesTests(Folder):
 
     def test_reading_text_puts_the_left_column_first(self):
         lines = [f'{left:<40}{right}' for left, right in zip(LEFT * 2, RIGHT * 2)]
-        text, columns = pdf_pages.reading_text('\n'.join(lines))
+        text, columns, state = pdf_pages.reading_text('\n'.join(lines))
         self.assertEqual(columns, 2)
         self.assertIn(' '.join(LEFT), ' '.join(text.split()))
         self.assertIn(' '.join(RIGHT), ' '.join(text.split()))
         self.assertEqual(sorted(text.split()), sorted(' '.join(lines).split()))
         plain = '\n'.join(LEFT * 3)
-        self.assertEqual(pdf_pages.reading_text(plain), (plain, 1))
+        self.assertEqual(pdf_pages.reading_text(plain), (plain, 1, ''))
+
+    def faults(self, change=str, more=''):
+        """16 rows of a fault and its action, as pdftotext -layout writes them."""
+        return '\n'.join(change(f'The fault number {row:02d} shows a blocked outlet line'.ljust(60)
+                                + f'Clean the outlet line number {row:02d} and test it') + more for row in range(1, 17))
+
+    def test_a_table_with_two_text_columns_keeps_its_rows(self):
+        second = '\n' + 'and a warm housing'.ljust(60) + 'before the next start'
+        for text in (self.faults(), self.faults(more=second)):
+            self.assertEqual(pdf_pages.reading_text(text), (text, 1, 'table'))
+        rows = [page(1, self.faults())]
+        self.assertEqual([(columns, layout) for _, _, columns, layout in select_passages.clean_pages(rows)], [(1, '')])
+
+    def test_two_columns_of_prose_give_no_layout_text(self):
+        left = ['The pump moves coolant. A valve', 'opens at the limit. The con-', 'troller stops it after a while', 'and keeps the time in a list.'] * 4
+        right = ['grease keeps the parts apart. It', 'carries heat away from the shaft', 'every hour. A person writes the', 'date of the work into the re-'] * 4
+        text = '\n'.join(a.ljust(40) + b for a, b in zip(left, right))
+        self.assertEqual(pdf_pages.reading_text(text)[1:], (2, 'prose'))
+        self.assertEqual([layout for *_, layout in select_passages.clean_pages([page(1, text)])], [''])
+
+    def test_an_unclear_page_gives_the_reader_both_texts(self):
+        japanese = '\n'.join(('故障番号の表示と配管の詰まりが発生している状態' + ' ' * 12 + '配管を清掃してから試験を行い記録を残す作業と次の点検日の記入を行う') for _ in range(16))
+        for text, row in ((self.faults(str.lower), 'the fault number 03 shows a blocked outlet line   clean the outlet line number 03 and test it'),
+                          (japanese, '状態   配管')):
+            self.assertEqual(pdf_pages.reading_text(text)[1:], (2, 'unclear'))
+            passages, _ = select_passages.select([page(1, text + '\nthe unit must stop')], language='en')
+            self.assertIn(row, passages[0]['layout_text'])
+            read = curation_lines.packet('S', 'T', 'en', passages, curation_lines.Entities())
+            self.assertIn('Layout of the page (its columns can be the columns of one table):', read)
+            self.assertIn(row, read)
 
 
 class ConvertedPages(PdfPagesTests):

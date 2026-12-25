@@ -70,6 +70,9 @@ CONTENTS_LINE = re.compile(r'(\.{3}|(\. ){3}|…|\s{3})\s*(\d{1,4}|[ivxl]{1,7}|\
 LEADER_LINE = re.compile(r'(\.{4}|(\. ){4}|…{2})\s*(\d{1,4}|[ivxl]{1,7}|\d+-\d+)\s*$')
 INDEX_LINE = re.compile(r'[^\d\s,][,\s]\s*\d{1,4}([-–]\d{1,4})?(\s*,\s*\d{1,4}([-–]\d{1,4})?)*$')
 COLUMN_GAP = re.compile(r'(?:^|(?<=\S)) {2,}(?=\S)')
+TABLE_SHARE, PROSE_SHARE, ENTRIES = .7, .3, 4      # measured on 470 stored pages with two columns
+BULLETS = '•–*▪'
+RUNNING_TEXT = re.compile(r'[^\W\d_]{2,}[.;:?!] +[^\W\d_]|[^\W\d_]{2,}[-‐]$')
 LINE_END = 60       # characters at the end of a line that the line patterns read; long gaps stay cheap
 
 
@@ -116,22 +119,53 @@ def classify_text(text, page=1, total=1):
     return 'body'
 
 
+def aligned_rows(pairs):
+    """Return ``(state, share)`` for the lines of two columns, given as (left text, right text).
+
+    A side starts an entry when its text starts with a capital letter, a digit or a bullet mark, or after a line that is
+    empty on both sides. ``share`` is the number of lines where both sides start an entry, divided by the number of lines
+    where one side or both sides start one.
+      table    both columns hold the cells of the same rows: a share of TABLE_SHARE or more and ENTRIES common starts.
+      prose    two independent columns: a share below PROSE_SHARE or fewer than ENTRIES common starts, a script with capital
+               letters, and running text on both sides (a sentence that ends inside a line, or a hyphen at a line end).
+      unclear  each other page.
+    """
+    both = one = cased = 0
+    running, before = [0, 0], ('', '')
+    for pair in pairs:
+        if any(pair):
+            after_gap = before is not None and not any(before)
+            starts = [bool(side) and (after_gap or side[0].isupper() or side[0].isdigit() or side[0] in BULLETS) for side in pair]
+            both += all(starts)
+            one += any(starts)
+            cased += all(side and (side[0].isdigit() or side[0].lower() != side[0].upper()) for side in pair)
+            running = [count + bool(side and RUNNING_TEXT.search(side)) for count, side in zip(running, pair)]
+        before = pair
+    share = both / one if one else 0.0
+    if share >= TABLE_SHARE and both >= ENTRIES:
+        return 'table', share
+    prose = (share < PROSE_SHARE or both < ENTRIES) and 2 * cased >= sum(map(all, pairs)) and min(running) >= 2
+    return 'prose' if prose else 'unclear', share
+
+
 def reading_text(text):
-    """Return ``(text, columns)`` with the left column before the right column on a page with two text columns.
+    """Return ``(text, columns, state)`` with the left column before the right column on a page with two text columns.
 
     ``pdftotext -layout`` writes both columns on one line, so a sentence of one column has parts of the other column
-    between its lines. The function returns every other page without a change and ``columns`` 1.
+    between its lines. The state is the one of ``aligned_rows``. A table keeps its rows: the function returns its text
+    without a change and ``columns`` 1. The state ``unclear`` says that the reader needs the text of the layout too. Each
+    page without two columns returns without a change, with ``columns`` 1 and an empty state.
     """
     lines = [line.rstrip() for line in text.expandtabs(8).split('\n')]
     width = max(map(len, lines), default=0)
     used = [line for line in lines if len(line) > width * .3]
     if width < 60 or len(used) < 12:
-        return text, 1
+        return text, 1, ''
     starts = Counter()
     for line in used:
         starts.update({gap.end() for gap in COLUMN_GAP.finditer(line) if .35 * width <= gap.end() <= .65 * width})
     if not starts:
-        return text, 1
+        return text, 1, ''
     start = max(starts, key=lambda column: sum(starts[column + step] for step in (-1, 0, 1)))
 
     def split(line):
@@ -143,7 +177,11 @@ def reading_text(text):
     pairs = [pair for pair in map(split, used) if pair and pair[0].strip()]
     if len(pairs) < .5 * len(used) or min(
             sum(len(' '.join(pair[side].split())) for pair in pairs) / len(pairs) for side in (0, 1)) < start * .5:
-        return text, 1
+        return text, 1, ''
+    rows = [split(line) or ((line, '') if len(line) <= start else None) for line in lines]
+    state = aligned_rows([tuple(side.strip() for side in row) for row in rows if row])[0]
+    if state == 'table':
+        return text, 1, state
     result, left, right = [], [], []
 
     def flush():
@@ -162,7 +200,7 @@ def reading_text(text):
             flush()
             result.append(line)
     flush()
-    return '\n'.join(result), 2
+    return '\n'.join(result), 2, state
 
 
 def shows_picture(document, page_number):

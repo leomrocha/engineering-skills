@@ -355,13 +355,13 @@ class Checker:
         import pdf_pages
         text = self.pages[passage_id].get('text') or ''
         yield text
-        columns, count = pdf_pages.reading_text(text)
+        columns, count, _ = pdf_pages.reading_text(text)
         if count > 1:
             yield columns
         if self.clean is None:
             import select_passages
             rows = [page for page in self.pages.values() if page.get('text')]
-            self.clean = {row['passage_id']: clean for row, clean, _ in select_passages.clean_pages(rows)}
+            self.clean = {row['passage_id']: clean for row, clean, *_ in select_passages.clean_pages(rows)}
         yield self.clean.get(passage_id, '')
 
     # Tests of one record

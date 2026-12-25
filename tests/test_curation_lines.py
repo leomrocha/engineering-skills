@@ -97,6 +97,12 @@ class Build(unittest.TestCase):
         self.assertEqual([f['written_form'] for f in data['forms']], ['controller'])
         self.assertEqual(data['facts'][0]['triple'][0], 'se:DataController')
 
+    def test_a_quote_of_a_table_row_comes_from_the_layout(self):
+        row = dict(PAGES[0], text='a blocked outlet\nclean the outlet line', layout_text='a blocked outlet   clean the outlet line')
+        self.assertIn('Layout of the page', cl.packet(S, 'T', 'en', [row], known()))
+        data, problems = cl.build(S, ['M || 3 || outlet || || class || blocked outlet clean the outlet || '], [row], known())
+        self.assertEqual((data['meanings'][0]['definition'], problems), ('blocked outlet clean the outlet', []))
+
     def test_packet_names_terms_with_several_senses(self):
         text = cl.packet(S, 'Gears', 'en', PAGES, known())
         self.assertIn('controller: se:Controller, se:DataController', text)
