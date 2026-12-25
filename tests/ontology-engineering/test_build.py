@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import date
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -738,7 +739,8 @@ class BuildTest(unittest.TestCase):
         entries = [entry for number in (1, 2)
                    for entry in json.loads((folder / f'batch-{number}.out.json').read_text())['open_work']]
         self.assertEqual(entries, [{'check': 'decision_without_review', 'item': ['doc:a', form, 'en', form],
-                                    'reason': build.NO_SOURCE_REASON, 'passages': []}
+                                    'reason': build.NO_SOURCE_REASON + '. The document doc:a has no text file in this '
+                                              'build. The reason of the decision stays unchecked.', 'passages': []}
                                    for form in ('head', 'pump', 'valve')])
         self.assertEqual(build.NO_SOURCE_REASON, 'the decision names no document file: no source text to read')
         self.assertEqual([c['remaining_counts'] for c in state['step_checks']['decision-review']],
@@ -760,7 +762,8 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(entry['item'], ['doc:a', 'valve', 'en', 'valve'])
         # No text file of doc:a holds valve: sources is empty, and the entry names the missing location.
         self.assertEqual(batch['decisions'][0]['sources'], [])
-        self.assertEqual(entry['reason'], build.NO_LOCATION_REASON)
+        self.assertEqual(entry['reason'], build.NO_LOCATION_REASON + '. The search read the text file of doc:a. The '
+                         'reason of the decision stays unchecked.')
 
     def test_form_locations_search_the_document_or_every_text_file(self):
         self.build()
@@ -771,11 +774,124 @@ class BuildTest(unittest.TestCase):
         head, body, absent, missing = build.form_locations(
             texts, [('doc:b', 'head'), ('', 'more text'), ('doc:a', 'pump'), ('doc:x', 'pump')])
         # The text file of doc:b holds the word head. The source of doc:a holds head only as an HTML tag.
-        self.assertEqual([entry['document_id'] for entry in head], ['doc:b'])
-        self.assertEqual([(entry['document_id'], entry['format']) for entry in body], [('doc:b', 'docling')])
-        self.assertTrue(body[0]['span_keys'])
-        self.assertEqual(absent, [])
+        self.assertEqual([entry['document_id'] for entry in head['sources']], ['doc:b'])
+        self.assertEqual([(entry['document_id'], entry['format']) for entry in body['sources']], [('doc:b', 'docling')])
+        self.assertTrue(body['sources'][0]['span_keys'])
+        self.assertEqual(absent, dict(documents_total=0, sources=[]))
         self.assertIsNone(missing)
+
+    def text_folder(self, texts):
+        """A build folder with one DoclingDocument file for each entry (id -> list of (heading, text))."""
+        out = self.tmp / 'texts'
+        (out / 'docling').mkdir(parents=True, exist_ok=True)
+        files = []
+        for name, sections in texts.items():
+            items = [part for number, (heading, text) in enumerate(sections) for part in (
+                dict(self_ref=f'#/texts/{2 * number}', label='section_header', text=heading, orig=heading, level=1, prov=[]),
+                dict(self_ref=f'#/texts/{2 * number + 1}', label='text', text=text, orig=text, prov=[]))]
+            for item in items:
+                item.update(parent={'$ref': '#/body'}, children=[], content_layer='body')
+            document = dict(schema_name='DoclingDocument', version='1.9.0', name=name, groups=[], tables=[], pictures=[],
+                            texts=items, body=dict(self_ref='#/body', children=[{'$ref': i['self_ref']} for i in items]))
+            (out / 'docling' / f'{name}.json').write_text(json.dumps(document, ensure_ascii=False), encoding='utf-8')
+            files.append(dict(id=name, file=f'{name}.md', docling=f'docling/{name}.json', **{'class': 'docling'}))
+        (out / 'manifest.json').write_text(json.dumps(dict(files=files)))
+        return out
+
+    def test_a_written_form_of_any_script_gets_its_location(self):
+        out = self.text_folder({
+            'ru': [('Арматура', 'Другой текст.'), ('Насос', 'Предохранительный  клапан открыт.')],
+            'el': [('Α', 'Η ΒΑΛΒΊΔΑ ασφαλείας ανοίγει.')], 'ja': [('弁', 'この安全弁は開く。')],
+            'th': [('ก', 'เปิดวาล์วนิรภัยแล้ว')], 'zh': [('阀', '打开安全阀门。')],
+            'fr': [('Vitesse', 'La VÉLOCITÉ est ± 5 m/s, sans vélocités.')]})
+        texts = build.review_texts(out)
+        for document, form in (('ru', 'предохранительный клапан'), ('el', 'βαλβίδα'), ('ja', '安全弁'), ('th', 'วาล์ว'),
+                               ('zh', '安全阀'), ('fr', 'vélocité'), ('fr', '±')):
+            for wanted in ('doc:' + document, ''):
+                with self.subTest(form, document=wanted):
+                    [found] = build.form_locations(texts, [(wanted, form)])
+                    [source] = found['sources']
+                    self.assertEqual((source['document_id'], source['occurrences'], found['documents_total']),
+                                     ('doc:' + document, 1, 1))
+        # The span key names the section that holds the form.
+        [found] = build.form_locations(texts, [('', 'предохранительный клапан')])
+        self.assertEqual(found['sources'][0]['span_keys'], ['#/texts/2'])
+        # A part of a word with word spaces, and another word of the same script, give no location.
+        for form in ('клапа', 'locit', '全開', 'задвижка'):
+            self.assertEqual(build.form_locations(texts, [('', form)])[0]['documents_total'], 0, form)
+
+    def test_location_lists_hold_fifty_files_and_name_the_total_and_the_rest(self):
+        out = self.text_folder({f'd{n:02d}': [(f'H{k}', 'The safety valve opens.') for k in range(120 if n == 0 else 1)]
+                                for n in range(60)})
+        texts = build.review_texts(out)
+        [found] = build.form_locations(texts, [('', 'safety valve')])
+        self.assertEqual((len(found['sources']), found['documents_total']), (50, 60))
+        first = found['sources'][0]
+        self.assertEqual((len(first['span_keys']), first['spans_total'], first['occurrences']), (100, 120, 120))
+        [every] = build.form_locations(texts, [('', 'safety valve')], 0, 0)
+        self.assertEqual((len(every['sources']), len(every['sources'][0]['span_keys'])), (60, 120))
+
+        def command(*options):
+            done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb' / 'build.py'), 'locations', '--out', str(out),
+                                   '--form=safety valve', *options], capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            return json.loads(done.stdout)
+        short = command()
+        self.assertEqual(len(short['sources']), 50)
+        self.assertIn('Text files with the written form: 60. This reply lists 50. Listed files with more spans than their '
+                      'list: 1. The option --locations 0 gives', short['text'])
+        full = command('--locations', '0')
+        self.assertEqual((len(full['sources']), full['text']),
+                         (60, 'Text files with the written form: 60. This reply lists 60.'))
+        one = command('--document', 'doc:d07', '--characters', '4')
+        self.assertEqual(one['sources'][0]['texts'], [dict(span_key='#/texts/0', text='The safety valve ope')])
+        self.assertEqual(command('--locations', '2')['documents_total'], 60)
+
+    def test_a_decision_with_a_short_list_holds_the_command_for_the_rest(self):
+        self.build()
+        self.add_decisions()
+        self.write_marker('terms')
+        out = self.text_folder({'x': [('A', 'pump')], 'y': [('B', 'pump')], 'z': [('C', 'pump')]})
+        rows = [('', 'pump', 'en', 'pump', 'not_a_term', 'r'), ('doc:x', 'pump', 'en', 'pump', 'not_a_term', 'r'),
+                ('', 'absent', 'en', 'absent', 'not_a_term', 'r'), ('doc:c', 'pump', 'en', 'pump', 'not_a_term', 'r')]
+        manifest = json.loads((out / 'manifest.json').read_text())
+        manifest['files'].append(dict(id='c', file='c.ttl', docling=None, **{'class': 'structured'}))
+        (out / 'manifest.json').write_text(json.dumps(manifest))
+        [batch] = build.review_batches(out, self.db, 1, rows, limits=(2, 2))
+        every, one, absent, missing = json.loads(Path(batch['input']).read_text())['decisions']
+        self.assertEqual((len(every['sources']), every['documents_total']), (2, 3))
+        self.assertTrue(every['more'].endswith(f"kb/build.py locations --out {out} --form=pump --locations 0"), every['more'])
+        self.assertNotIn('more', one)
+        # The text names what the search read, the source without a text file and the open part.
+        self.assertEqual(absent['reason_without_text'], build.NO_LOCATION_REASON + '. Text files that the search read: 3. '
+                         'Sources without a text file, which the search did not read: 1 (c). The reason of the decision '
+                         'stays unchecked.')
+        self.assertIn('The document doc:c has no text file in this build.', missing['reason_without_text'])
+        self.assertIsNone(missing['sources'])
+
+    def test_the_option_locations_stays_in_the_state(self):
+        self.build()
+        self.add_decisions()
+        self.write_marker('terms')
+        with mock.patch.object(build, 'review_step', return_value=[]) as step:
+            for given, expected in ((None, (50, 100)), (0, (0, 0)), (None, (0, 0)), (7, (7, 7))):
+                with self.assertRaises(IndexError):
+                    build.build(self.db, self.listing, self.out, 3, locations=given)
+                self.assertEqual(step.call_args.args[-1], expected)
+        with self.assertRaisesRegex(ValueError, '--locations must be 0 or more'):
+            build.build(self.db, self.listing, self.out, 3, locations=-1)
+
+    def test_each_stop_says_how_a_step_agent_runs_a_command(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop('ENGINEERING_SKILLS_BINDING', None)
+            inputs = self.build()['next']['inputs']
+            self.assertEqual((inputs['command'], inputs['runtime']), ('uv run python -B', str(ROOT)))
+            project = self.tmp / 'a project'
+            os.environ['ENGINEERING_SKILLS_BINDING'] = str(project / '.engineering-skills' / 'binding.json')
+            inputs = self.build()['next']['inputs']
+        self.assertEqual(shlex.split(inputs['command']),
+                         ['uv', 'run', 'python', '-B', str(project / '.engineering-skills' / 'run.py')])
+        self.assertEqual((project / inputs['runtime'] / inputs['prompt']).resolve(), (ROOT / inputs['prompt']).resolve())
 
     def test_review_entry_without_reason_or_passages_covers_no_decision(self):
         self.build()

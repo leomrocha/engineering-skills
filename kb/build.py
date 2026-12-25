@@ -8,7 +8,8 @@ See `kb/SOURCE-BATCHES.md`.
 Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --max-ocr-agents N
          [--short-pdf-pages N] [--domain ID] [--domain-label TEXT] [--extractions DIR] [--cq-file FILE]
          [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--language-check MODE]
-         [--rerun STEP] [--recovery]
+         [--rerun STEP] [--recovery] [--locations N]
+         kb/build.py locations --out DIR --form TEXT [--document ID] [--locations N] [--characters N]
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
@@ -258,14 +259,18 @@ and stops: next.inputs.batches holds, for each batch, the batch file (input), th
 OUT/work/decision-review/N/batch-K.out.json) and the count of decisions. A batch file holds the key decisions: for
 each decision the key columns, decision, reason, the candidate row of tmp_build_term_candidate (or null), the
 DoclingDocument file of the document (or null) and sources (function form_locations): the text files that hold the
-written form, each with document_id, file, format (docling) and the keys of at most SPAN_KEY_LIMIT spans that
-hold it. The text file of a document is its DoclingDocument file (review_texts); a structured source has no text
+written form, each with document_id, file, format (docling), occurrences (count), spans_total (count) and span_keys,
+the keys of the spans that hold it. The search compares words of any script without case and diacritics (form_words).
+The text file of a document is its DoclingDocument file (review_texts); a structured source has no text
 file. A decision of a document searches the text file of its document. A decision without
-document (document_id '', a decision of the merged list of all sources) searches the text files of all documents
-and gets at most LOCATION_LIMIT of them. sources is null when the document has no text file, and an empty list when
+document (document_id '', a decision of the merged list of all sources) searches the text files of all documents,
+and documents_total counts the files that hold the form. A list holds at most LOCATION_LIMIT files and SPAN_KEY_LIMIT
+span keys; --locations N gives another count for both, and 0 gives all (key locations of the state). When a list is
+shorter than its total, the key more of the decision holds the command that gives the rest: kb/build.py locations --out DIR
+--form TEXT [--document ID] [--locations N] [--characters N], which also prints the text around each occurrence. sources is null when the document has no text file, and an empty list when
 no text file holds the written form. The command writes the output file of each batch whose decisions all have
-docling null and no sources: one open_work entry per decision with the 4 key values and the reason NO_SOURCE_REASON
-(sources null) or NO_LOCATION_REASON (sources empty). The command gives no reader to such a batch. The reader writes the output file, a JSON object with the lists
+docling null and no sources: one open_work entry per decision with the 4 key values and the reason
+reason_without_text, which names the text files that the search read and the sources without a text file. The command gives no reader to such a batch. The reader writes the output file, a JSON object with the lists
 decision_reviews (one review row per decision whose reason the reader confirmed) and open_work (entries as in the
 marker file of an agent step), and loads it with kb/ontology.py load. While a batch of the last attempt has no output
 file, the command stops with the batches without output file. When each batch has its output file, the command runs
@@ -366,7 +371,8 @@ open_work, and rerun. The key recovery of the state becomes false. The coordinat
 (rerun_from) and runs the step again.
 
 OUT/build-state.json holds: status (`waiting` or `complete`), finished (finished steps, in order), next (the
-agent step to run next: step, inputs, marker), step_checks (agent step -> the result of each check of the step:
+agent step to run next: step, inputs, marker; the inputs of each step hold command and runtime, the start of
+each kb command and the package folder, also in a project with a runtime binding: step_commands), step_checks (agent step -> the result of each check of the step:
 accepted, file, marker, attempt, counts, remaining_counts), open_work (section Open work), reruns (option --rerun),
 imported (step import), wait_for_reviewed_maps (section Map review), language_check (section Language check),
 recovery and errors (section Error document) and the options of the run
@@ -387,8 +393,10 @@ import bisect
 from contextlib import closing
 from datetime import date
 import json
+import os
 from pathlib import Path
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -396,6 +404,8 @@ import sys
 KB = Path(__file__).resolve().parent
 sys.path.insert(0, str(KB))
 import acquire  # noqa: E402
+from catalog_ranking import UNSPACED  # noqa: E402
+import discovery  # noqa: E402
 import error_document  # noqa: E402
 import extract  # noqa: E402
 import load_sources  # noqa: E402
@@ -494,12 +504,15 @@ REVIEW_BATCH_SIZE = 100
 REVIEW_DIR = 'work/decision-review'
 # Reason of the open_work entry of a decision with docling null (skills/knowledge-curation/agents/decision-review.md).
 NO_SOURCE_REASON = 'the decision names no document file: no source text to read'
-NO_LOCATION_REASON = 'no source text of the knowledge base holds the written form'
-# Most text files (documents) of one decision without document, and most span keys of one text file, in sources.
-LOCATION_LIMIT = 3
-SPAN_KEY_LIMIT = 5
-# Word of a written form and of a source text: the lower case letters and digits between other characters.
-WORD = re.compile('[a-z0-9]+')
+NO_LOCATION_REASON = 'no text file that the search read holds the written form'
+# Default counts of the text files of one decision without document and of the span keys of one text file, in sources.
+# The option --locations gives another count, and 0 gives all.
+LOCATION_LIMIT = 50
+SPAN_KEY_LIMIT = 100
+# Characters of the span on each side of an occurrence in the reply of the command locations.
+TEXT_CHARACTERS = 160
+# Word of a written form and of a source text (form_words).
+WORD = re.compile(f'[{UNSPACED}]|[^\\W_{UNSPACED}]+')
 # Reason of the open_work entry of OUT/build-state.json for a remaining item (record_open_work).
 OPEN_WORK_REASON = 'the agent step wrote no open_work entry with a reason or the passages read for this item'
 CHECKS_DIR = 'agent-checks'
@@ -1397,59 +1410,146 @@ def review_texts(out, source_list=None):
     return texts
 
 
-def form_locations(texts, wanted):
+def step_commands():
+    """The keys of the inputs of each agent step that say how to run a kb command. command: the text before the relative
+    path of a command, for example `uv run python -B` before `kb/ontology.py`, which runs in the folder runtime. In a
+    project with a runtime binding, command names the project helper run.py, and the command runs in any folder. runtime:
+    the package folder, in which the paths skill and prompt start. With a binding it is relative to the project folder:
+    a state file holds no absolute path below the package folder (kb/paths.py)."""
+    binding = os.environ.get('ENGINEERING_SKILLS_BINDING')
+    if not binding:
+        return dict(command='uv run python -B', runtime=str(paths.ROOT))
+    helper = Path(binding).absolute().with_name('run.py')
+    project = helper.parent.parent
+    return dict(command=f'uv run python -B {shlex.quote(str(helper))}',
+                runtime=os.path.relpath(paths.ROOT.resolve(), project.resolve()))
+
+
+def form_words(text):
+    """The words of a text for the search of a written form: a list of (word, start, end). The comparison ignores the case
+    and diacritics (kb/discovery.py _folded). A word is a run of letters and digits of any script. Each character of a
+    script without word spaces is a word (kb/catalog_ranking.py UNSPACED). start and end are positions in text."""
+    folded, positions = discovery._folded(text)
+    return [(match.group(), positions[match.start()], positions[match.end() - 1] + 1) for match in WORD.finditer(folded)]
+
+
+def form_locations(texts, wanted, limit=LOCATION_LIMIT, span_limit=SPAN_KEY_LIMIT, characters=None):
     """The text files that hold each written form of wanted (a list of (document_id, written_form)): for each item,
-    in the same order, a list of dict(document_id, file, format, span_keys), or None when the document has no text
-    file. A word sequence of the text equal to the word sequence of the form (WORD) is a match, the rule of command
-    READ of the prompt of step decision-review. A document ID '' searches every text file and keeps at most
-    LOCATION_LIMIT of them; span_keys holds at most SPAN_KEY_LIMIT keys."""
-    need = {}
+    in the same order, dict(documents_total, sources), or None when the document has no text file. sources: a list of
+    dict(document_id, file, format, occurrences, spans_total, span_keys). A word sequence of the text equal to the word
+    sequence of the form (form_words) is a match. A form without a letter and a digit, for example `±`, matches as a part
+    of the text. A document ID '' searches every text file. sources holds at most limit files and span_keys at most
+    span_limit keys; 0 gives all. documents_total, occurrences and spans_total count each hit.
+    characters: a count, or None. With a count, each source gets the key texts: for each occurrence of the listed spans,
+    dict(span_key, text) with this count of characters of the span on each side."""
+    need, literal = {}, {}
     for document_id, written_form in wanted:
-        words = tuple(WORD.findall(written_form.lower()))
+        words = tuple(word for word, *_ in form_words(written_form))
         if words:
             need.setdefault(words, set()).add(document_id)
+        elif written_form.strip():
+            literal.setdefault(written_form.strip(), set()).add(document_id)
     lengths = sorted({len(words) for words in need})
     hits = {}
     for document_id, (path, fmt) in sorted(texts.items()):
         text, items = passages.spans(path, fmt)
         items = sorted(items, key=lambda item: item['start'])
         starts = [item['start'] for item in items]
-        found = [(match.group(), match.start()) for match in WORD.finditer(text.lower())]
-        words = [word for word, _ in found]
+
+        def hit(key, first, last):
+            position = bisect.bisect_right(starts, first) - 1
+            item = items[position] if position >= 0 and first < items[position]['end'] else None
+            entry = hits.setdefault((key, document_id), dict(occurrences=0, spans={}))
+            entry['occurrences'] += 1
+            if item is None:
+                return
+            found = entry['spans'].setdefault(item['key'], [])
+            if characters is not None:
+                low, high = max(item['start'], first - characters), min(item['end'], last + characters)
+                found.append(' '.join(text[low:high].split()))
+
+        def asked(owners):
+            return owners and ('' in owners or document_id in owners)
+
+        found = form_words(text)
+        words = [word for word, *_ in found]
         for length in lengths:
             for index in range(len(words) - length + 1):
                 key = tuple(words[index:index + length])
-                owners = need.get(key)
-                if not owners or ('' not in owners and document_id not in owners):
-                    continue
-                offset = found[index][1]
-                position = bisect.bisect_right(starts, offset) - 1
-                keys = hits.setdefault((key, document_id), [])
-                if position >= 0 and offset < items[position]['end'] and len(keys) < SPAN_KEY_LIMIT \
-                        and items[position]['key'] not in keys:
-                    keys.append(items[position]['key'])
+                if asked(need.get(key)):
+                    hit(key, found[index][1], found[index + length - 1][2])
+        for form, owners in literal.items():
+            if asked(owners):
+                for match in re.finditer(re.escape(form), text):
+                    hit(form, match.start(), match.end())
     result = []
     for document_id, written_form in wanted:
-        words = tuple(WORD.findall(written_form.lower()))
+        key = tuple(word for word, *_ in form_words(written_form)) or written_form.strip()
         if document_id and document_id not in texts:
             result.append(None)
             continue
-        names = [document_id] if document_id else sorted(texts)
-        found = [dict(document_id=name, file=str(texts[name][0]), format=texts[name][1], span_keys=hits[(words, name)])
-                 for name in names if (words, name) in hits]
-        result.append(found[:LOCATION_LIMIT])
+        names = [name for name in ([document_id] if document_id else sorted(texts)) if (key, name) in hits]
+        sources = []
+        for name in names[:limit or None]:
+            entry = hits[(key, name)]
+            keys = list(entry['spans'])[:span_limit or None]
+            sources.append(dict(document_id=name, file=str(texts[name][0]), format=texts[name][1],
+                                occurrences=entry['occurrences'], spans_total=len(entry['spans']), span_keys=keys))
+            if characters is not None:
+                sources[-1]['texts'] = [dict(span_key=span, text=line) for span in keys for line in entry['spans'][span]]
+        result.append(dict(documents_total=len(names), sources=sources))
     return result
 
 
-def review_batches(out, db, attempt, rows, source_list=None):
+def sources_without_text(out, texts):
+    """The ids of the sources of OUT/manifest.json that have no text file in texts (review_texts)."""
+    return [item['id'] for item in json.loads((Path(out) / 'manifest.json').read_text(encoding='utf-8'))['files']
+            if 'doc:' + item['id'] not in texts]
+
+
+def no_text_reason(document_id, located, texts, without_text):
+    """The reason of the open_work entry of a decision whose written form has no location, in words: what the search read,
+    what it did not read and what stays open. None when located (one result of form_locations) holds a source."""
+    effect = 'The reason of the decision stays unchecked.'
+    if located is None:
+        return f'{NO_SOURCE_REASON}. The document {document_id} has no text file in this build. {effect}'
+    if located['documents_total']:
+        return None
+    if document_id:
+        return f'{NO_LOCATION_REASON}. The search read the text file of {document_id}. {effect}'
+    names = ', '.join(without_text[:100]) + (f' and {len(without_text) - 100} more in manifest.json'
+                                             if len(without_text) > 100 else '')
+    unread = (f' Sources without a text file, which the search did not read: {len(without_text)} ({names}).'
+              if without_text else '')
+    return f'{NO_LOCATION_REASON}. Text files that the search read: {len(texts)}.{unread} {effect}'
+
+
+def locations(out, form, document_id='', limit=LOCATION_LIMIT, span_limit=SPAN_KEY_LIMIT, characters=TEXT_CHARACTERS):
+    """The command locations: the text files of the build folder out that hold the written form form (form_locations with
+    the text of each occurrence). Result: dict(form, document_id, documents_total, sources, text)."""
+    texts = review_texts(out)
+    [found] = form_locations(texts, [(document_id, form)], limit, span_limit, characters)
+    reason = no_text_reason(document_id, found, texts, sources_without_text(out, texts))
+    sources = found['sources'] if found else []
+    total = found['documents_total'] if found else 0
+    short = [entry for entry in sources if len(entry['span_keys']) < entry['spans_total']]
+    text = reason or f'Text files with the written form: {total}. This reply lists {len(sources)}.' + (
+        f' Listed files with more spans than their list: {len(short)}.' if short else '') + (
+        ' The option --locations 0 gives each file and each span.' if short or len(sources) < total else '')
+    return dict(form=form, document_id=document_id, documents_total=total, sources=sources, text=text)
+
+
+def review_batches(out, db, attempt, rows, source_list=None, limits=(LOCATION_LIMIT, SPAN_KEY_LIMIT)):
     """Write the batch files of the attempt attempt of step decision-review for rows, the rows of the list
     closure.decision_without_review (key columns, decision, reason). Result: for each batch dict(input, output, count).
     source_list: the source list of the build (review_texts); the key sources of each decision comes from
-    form_locations.
+    form_locations with limits (the counts of text files and of span keys).
 
     Each decision of a batch file holds candidate (method, occurrences, passage_id and noise of the
     tmp_build_term_candidate row with the same document_id, normalized and language, or null) and docling (the path of
-    OUT/docling/ID.json for the document doc:ID when the file exists, or null)."""
+    OUT/docling/ID.json for the document doc:ID when the file exists, or null). It also holds documents_total (the count
+    of the text files with the written form), more (the command that gives the rest, when a list is shorter than its total)
+    and reason_without_text (no_text_reason, when no text file holds the written form)."""
     folder = Path(out) / REVIEW_DIR / str(attempt)
     folder.mkdir(parents=True, exist_ok=True)
     fields = ('method', 'occurrences', 'passage_id', 'noise')
@@ -1464,9 +1564,18 @@ def review_batches(out, db, attempt, rows, source_list=None):
                               candidate=candidates.get((document_id, normalized, language)),
                               docling=str(docling) if docling is not None and docling.is_file() else None))
     texts = review_texts(out, source_list)
-    for decision, sources in zip(decisions, form_locations(
-            texts, [(d['document_id'], d['written_form']) for d in decisions])):
-        decision['sources'] = sources
+    without_text = sources_without_text(out, texts)
+    for decision, found in zip(decisions, form_locations(
+            texts, [(d['document_id'], d['written_form']) for d in decisions], *limits)):
+        decision.update(found or dict(documents_total=0, sources=None))
+        reason = no_text_reason(decision['document_id'], found, texts, without_text)
+        if reason:
+            decision['reason_without_text'] = reason
+        elif len(found['sources']) < found['documents_total'] or any(
+                len(source['span_keys']) < source['spans_total'] for source in found['sources']):
+            document = f" --document {shlex.quote(decision['document_id'])}" if decision['document_id'] else ''
+            decision['more'] = (f"{step_commands()['command']} kb/build.py locations --out {shlex.quote(str(out))}{document} "
+                                f"--form={shlex.quote(decision['written_form'])} --locations 0")
     batches = []
     for start in range(0, len(decisions), REVIEW_BATCH_SIZE):
         number = start // REVIEW_BATCH_SIZE + 1
@@ -1482,7 +1591,9 @@ def review_batches(out, db, attempt, rows, source_list=None):
 def write_unsourced_outputs(batches):
     """Write the output file of each batch of batches without output file whose decisions all have docling null and
     no sources. The file holds no review row and one open_work entry per decision: check decision_without_review, item
-    (the 4 key values), reason NO_LOCATION_REASON (sources empty) or NO_SOURCE_REASON (sources null) and passages []. Result: the batches with a new output file."""
+    (the 4 key values), the reason reason_without_text of the decision and passages []. A batch file of an earlier
+    version has no such reason: the entry then gets NO_LOCATION_REASON (sources empty) or NO_SOURCE_REASON (sources
+    null). Result: the batches with a new output file."""
     written = []
     for batch in batches:
         output = Path(batch['output'])
@@ -1493,7 +1604,8 @@ def write_unsourced_outputs(batches):
             continue
         entries = [dict(check='decision_without_review',
                         item=[d['document_id'], d['normalized'], d['language'], d['written_form']],
-                        reason=NO_LOCATION_REASON if d.get('sources') == [] else NO_SOURCE_REASON, passages=[])
+                        reason=d.get('reason_without_text') or (
+                            NO_LOCATION_REASON if d.get('sources') == [] else NO_SOURCE_REASON), passages=[])
                    for d in decisions]
         output.write_text(paths.dumps(dict(decision_reviews=[], open_work=entries), indent=1, ensure_ascii=False)
                           + '\n', encoding='utf-8')
@@ -1512,7 +1624,7 @@ def output_open_work(path):
     return entries if isinstance(entries, list) else []
 
 
-def review_step(out, db, attempts, source_list=None):
+def review_step(out, db, attempts, source_list=None, limits=(LOCATION_LIMIT, SPAN_KEY_LIMIT)):
     """Step decision-review. attempts: the list of the earlier results of the step (build-state.json step_checks).
 
     The readers run once: only the first check writes batches. Code writes the output file of each batch whose
@@ -1535,9 +1647,9 @@ def review_step(out, db, attempts, source_list=None):
     result = write_check_result(out, REVIEW_STEP, attempt, checked, remaining, None)
     if remaining and not attempts:
         result['batches'] = review_batches(out, db, attempt, remaining['closure.decision_without_review'],
-                                           source_list)
+                                           source_list, limits)
         attempts.append(result)
-        return review_step(out, db, attempts, source_list)
+        return review_step(out, db, attempts, source_list, limits)
     attempts.append(result)
     return result.get('batches')
 
@@ -1667,13 +1779,15 @@ def error_recovery_stop(out, db, source_list, domain, report):
 
 def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
           short_pdf_pages=extract.SHORT_PDF_PAGES, extractions=None, cq_file=None, cq_expect=None, rerun=None,
-          wait_for_reviewed_maps=None, language_check=None, recovery=False):
+          wait_for_reviewed_maps=None, language_check=None, recovery=False, locations=None):
     """Run the steps from the last finished step. Returns the state: it holds `next` when an agent step waits.
     rerun: a step that runs again with each later step (rerun_from), or None. wait_for_reviewed_maps: true to make
     step maps wait for the status reviewed of each map, false for the default, None for the value of the state
     (module text, Map review). language_check: the mode of step language-check (wait or log, LANGUAGE_MODES), or None
     for the value of the state (module text, Language check). recovery: true for a request of the user to run step
-    recovery after step gate (module text, Error document); a recovery that finished earlier runs again.
+    recovery after step gate (module text, Error document); a recovery that finished earlier runs again. locations: the
+    count of text files and of span keys in the lists of step decision-review (0: all), or None for the value of the state,
+    else LOCATION_LIMIT and SPAN_KEY_LIMIT.
     ValueError when OUT/build-state.json holds other options (RUN_OPTIONS) than the call. cq_file and cq_expect: the
     competency query file and its expectation file of the step gate, or None for the value of OUT/build-state.json
     (GATE_OPTIONS)."""
@@ -1683,6 +1797,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         raise ValueError(f"--language-check must be {' or '.join(LANGUAGE_MODES)}")
     if short_pdf_pages < 1:
         raise ValueError('--short-pdf-pages must be 1 or more')
+    if locations is not None and locations < 0:
+        raise ValueError('--locations must be 0 or more; 0 gives each text file and each span')
     db, source_list, out = Path(db).absolute(), Path(source_list).absolute(), Path(out).absolute()
     settings.require_engineering_path(db, allow_unified=False)
     domain, domain_label = load_sources.kb_domain(db, domain, domain_label)
@@ -1731,6 +1847,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
     if language_check is not None:
         state['language_check'] = language_check
     language_check = state.get('language_check')
+    if locations is not None:
+        state['locations'] = locations
     if recovery:
         # A request of the user: step recovery runs after step gate. A finished recovery runs again, and its marker
         # file moves aside (rerun_from).
@@ -1754,6 +1872,7 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
         write_state(out, state)
 
     def stop(waiting):
+        waiting['inputs'].update(step_commands())
         state.update(status='waiting', next=waiting)
         write_state(out, state)
         return state
@@ -1790,7 +1909,8 @@ def build(db, source_list, out, max_ocr_agents, domain=None, domain_label=None,
             continue
         attempts = state.setdefault('step_checks', {}).setdefault(step, [])
         if step == REVIEW_STEP:
-            batches = review_step(out, db, attempts, source_list)
+            batches = review_step(out, db, attempts, source_list, (state['locations'],) * 2
+                                  if state.get('locations') is not None else (LOCATION_LIMIT, SPAN_KEY_LIMIT))
             write_state(out, state)
             if batches is None:
                 finish(step, dict(checks=attempts[-1]['file'], counts=attempts[-1]['counts'],
@@ -1843,6 +1963,8 @@ def main(argv=None):
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments and arguments[0] in batch_actions:
         return source_batch_main(arguments)
+    if arguments and arguments[0] == 'locations':
+        return locations_main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file; created when it does not exist')
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE')
@@ -1883,15 +2005,44 @@ def main(argv=None):
     parser.add_argument('--language-check', choices=LANGUAGE_MODES, metavar='MODE',
                         help='answer of the user to the language check warning: wait (wait for the user) or log (log '
                              'only); the command stores it (module text, Language check)')
+    parser.add_argument('--locations', type=int, metavar='N',
+                        help='count of text files of one decision and of span keys of one text file in the lists of step '
+                             f'decision-review; 0 gives all; default: {LOCATION_LIMIT} files and {SPAN_KEY_LIMIT} span '
+                             'keys; the command stores the value')
     args = parser.parse_args(argv)
     try:
         state = build(args.db, args.source_list, args.out, args.max_ocr_agents, args.domain, args.domain_label,
                       args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun,
-                      args.wait_for_reviewed_maps, args.language_check, args.recovery)
+                      args.wait_for_reviewed_maps, args.language_check, args.recovery, args.locations)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)
     print(paths.dumps(state, indent=1, ensure_ascii=False))
+
+
+def locations_main(argv):
+    """The command locations."""
+    parser = argparse.ArgumentParser(prog='build.py locations', description='Show the text files, the spans and the text of '
+                                     'each occurrence of a written form in the output folder of a build.')
+    parser.add_argument('--out', type=Path, required=True, metavar='DIR')
+    parser.add_argument('--form', required=True, metavar='TEXT')
+    parser.add_argument('--document', default='', metavar='ID', help='document ID, for example doc:a; default: each document')
+    parser.add_argument('--locations', type=int, metavar='N',
+                        help=f'count of listed text files and of listed spans of one file; 0 gives all; default: '
+                             f'{LOCATION_LIMIT} files and {SPAN_KEY_LIMIT} spans')
+    parser.add_argument('--characters', type=int, default=TEXT_CHARACTERS, metavar='N',
+                        help='characters on each side of an occurrence; default: %(default)s')
+    args = parser.parse_args(argv)
+    if min(args.locations or 0, args.characters) < 0:
+        parser.error('--locations and --characters take 0 or more')
+    limits = (LOCATION_LIMIT, SPAN_KEY_LIMIT) if args.locations is None else (args.locations,) * 2
+    try:
+        result = locations(args.out.absolute(), args.form, args.document, *limits, args.characters)
+    except (OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(paths.dumps(result, indent=1, ensure_ascii=False))
+    return 0
 
 
 def source_batch_main(argv):
