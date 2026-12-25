@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
@@ -87,6 +88,12 @@ class Settings(Folders):
         for action, argument in (('size', '100'), ('size', 'all'), ('model', 'absent')):
             with self.subTest(argument=argument), self.assertRaises(ValueError):
                 local_models.control('vectors', action, argument)
+
+    def test_an_installation_without_the_library_in_this_interpreter_names_both(self):
+        done = subprocess.CompletedProcess([], 0, '', '')
+        with patch.dict(local_models.LIBRARIES, classifier=['no_such_library_here']):
+            with self.assertRaisesRegex(ValueError, 'no_such_library_here absent in .* after uv sync in '):
+                local_models.install('classifier', run=lambda *_, **__: done)
 
     def test_failed_installation_leaves_the_option_off(self):
         failed = type('Done', (), dict(returncode=1, stderr='no network'))()

@@ -335,6 +335,7 @@ def classify(text, timeout=0.25):
 
 def install(option, run=subprocess.run):
     """Install the libraries of an option with the pinned versions of uv.lock. ValueError gives the reason of a failure."""
+    from importlib import invalidate_caches
     from importlib.util import find_spec
 
     extra = {'classifier': ['--extra', 'nlp'], 'vectors': []}[option]
@@ -349,6 +350,10 @@ def install(option, run=subprocess.run):
         raise ValueError(f'the installation failed: {error}') from error
     if done.returncode:
         raise ValueError('the installation failed: ' + (done.stderr or 'uv sync').strip()[-500:])
+    invalidate_caches()
+    left = [name for name in absent if find_spec(name) is None]
+    if left:
+        raise ValueError(f'{", ".join(left)} absent in {sys.executable} after uv sync in {ROOT}')
     return absent
 
 

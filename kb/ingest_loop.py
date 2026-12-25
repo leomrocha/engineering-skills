@@ -1232,10 +1232,10 @@ class Loop:
             ident = e['entity_id']
             if ('kb_entity', ident) in lost or ident in self.index.kinds:
                 continue
-            self.index.add(ident, e.get('kind'), e.get('iri'))
+            self.index.add(ident, e['kind'], e.get('iri'))
             new.add(ident)
             if e.get('status', 'active') == 'active':
-                lines.append(dict(entity_id=ident, iri=e.get('iri'), kind=e.get('kind'),
+                lines.append(dict(entity_id=ident, iri=e.get('iri'), kind=e['kind'],
                                   labels=[list(x) for x in sorted(labels.get(ident, ()))]))
         for d in data.get('domains', ()):
             if ('kb_domain', d['domain_id']) not in lost and d['domain_id'] not in self.domains:

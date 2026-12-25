@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SPAN = re.compile(r'`([^`\n]+)`')
 FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)^[ \t]*\1[ \t]*$', re.M | re.S)
 # A variable for a root folder and the skill folder of a client can come before the path.
-MODULE = re.compile(r'(?<![\w/.${}-])(?:(?:\$?\{?(?!SKILL_DIR\b)[A-Z][A-Z_]*\}?/)?(?:\.(?:agents|claude|codex)/)?'
+MODULE = re.compile(r'(?<![\w/.${}-])(?:(?:\$?\{?(?!SKILL_DIR\b)[A-Z][A-Z_]*\}?/)?(?:\.[a-z]+/)?'
                     r'((?:kb|scripts|tools|skills|benchmarks|installers)/[\w./-]+\.py)|(\$?\{?SKILL_DIR\}?/[\w./-]+\.py))\b')
 # Each path of a script. The code checks no path outside the folders of MODULE. LAUNCHER starts the script after it.
 SCRIPT = re.compile(r'(?<![\w/.${}-])[$/{.\w][\w./${}-]*/[\w-]+\.py\b')
