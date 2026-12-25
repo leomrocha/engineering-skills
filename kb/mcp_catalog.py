@@ -1467,38 +1467,64 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
     with ExitStack() as workspace, ThreadPoolExecutor(max_workers=2) as outbound:
         session = workspace.enter_context(ExitStack())
         def refresh(configured, official):
+            """Close every reader and read the catalogue again. No file is open after this call."""
             nonlocal session
             session.close()
-            active_access, plan = {}, Storage(project)
-            details = catalog_metadata(configured, official, project=project, storage=plan)
-            entries, readers = open_catalog(configured, session, official, project=project, access=active_access, metadata=details,
-                                            storage=plan)
-            return entries, readers, active_access, details, plan
-        catalog, connections, access, metadata, storage = None, None, None, None, None
+            plan = Storage(project)
+            return {}, {}, {}, catalog_metadata(configured, official, project=project, storage=plan), plan, set()
+        catalog, connections, access, metadata, storage, tried = None, None, None, None, None, None
+
+        def open_files(aliases):
+            """Open the files of aliases (None: each one) that no earlier call opened, and keep them for the next calls."""
+            nonlocal catalog
+            paths = metadata[1]
+            local = [alias for alias in paths if not storage or storage.routes[alias].local]
+            wanted = [alias for alias in local if alias not in tried]
+            if aliases is not None:
+                wanted = with_same_file({alias: paths[alias] for alias in wanted}, aliases)
+            if wanted:
+                entries, readers = open_catalog(None, session, launch_paths(config, data_root)[1], project=project, access=access,
+                                                selected=set(wanted), metadata=metadata, storage=storage, opened=catalog)
+                known = {**catalog, **entries}
+                catalog = {alias: known[alias] for alias in paths if alias in known}
+                connections.update(readers)
+                tried.update(wanted)
+            # A private record can name a resource of each other file.
+            if aliases is not None and any('private_records' in catalog.get(alias, {}).get('tools', ()) for alias in aliases):
+                open_files(None)
+
+        def closed_file(alias, path):
+            """The row of a file that stays closed in this call."""
+            row = dict(kb=alias, tools=[], error='this call opens no file that it does not name')
+            return dict(row, _unopened=True) if path is not None and path.is_file() else row
 
         @contextmanager
         def current(aliases, *, again=False):
-            """The catalogue for one call: the open files, and the server collections of aliases (None: each one).
+            """The catalogue for one call: the files and the server collections of aliases (None: each one).
 
-            A changed storage.json opens the files again. Each call opens its server collections itself and closes them."""
-            nonlocal catalog, connections, access, metadata, storage
+            A file stays open for the next calls. A changed storage.json closes the files. Each call opens its server
+            collections itself and closes them."""
+            nonlocal catalog, connections, access, metadata, storage, tried
             if catalog is None or again or Storage(project).text != storage.text:
                 configured, official = launch_paths(config, data_root)
-                catalog = connections = access = metadata = storage = None      # refresh closes the readers, also when it fails
-                catalog, connections, access, metadata, storage = refresh(configured, official)
+                catalog = connections = access = metadata = storage = tried = None      # refresh closes the readers, also when it fails
+                catalog, connections, access, metadata, storage, tried = refresh(configured, official)
+            open_files(aliases)
+            entries = {alias: catalog.get(alias) or closed_file(alias, path) for alias, path in metadata[1].items()
+                       if alias in catalog or alias not in tried}
             if not storage:
-                yield catalog, connections, access
+                yield entries, connections, access
                 return
             plan, paths = storage.for_call(), dict(metadata[1])
             if plan.needs_list(aliases, paths):
                 plan.list_all(paths)
             wanted = {alias for alias, route in plan.routes.items() if not route.local and (aliases is None or alias in aliases)}
             with ExitStack() as temporary:
-                entries, readers = open_catalog(None, temporary, launch_paths(config, data_root)[1], project=project, access={},
-                                                selected=wanted, metadata=(metadata[0], paths, *metadata[2:]), storage=plan, opened=catalog)
+                served, readers = open_catalog(None, temporary, launch_paths(config, data_root)[1], project=project, access={},
+                                               selected=wanted, metadata=(metadata[0], paths, *metadata[2:]), storage=plan, opened=catalog)
                 skipped = {} if aliases is None else {alias: dict(kb=alias, tools=[], _unopened=True, error='this call opens no copy of the collection')
-                                                      for alias, row in catalog.items() if row.get('_remote') and alias not in entries}
-                yield {**catalog, **skipped, **entries, **unlisted(plan, aliases, paths)}, {**connections, **readers}, access
+                                                      for alias, route in storage.routes.items() if not route.local and alias not in served}
+                yield {**entries, **skipped, **served, **unlisted(plan, aliases, paths)}, {**connections, **readers}, access
 
         def unlisted(plan, aliases, paths):
             """A row for each unknown alias of a call when the list of a server profile is unavailable."""
@@ -1653,6 +1679,19 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             return trace
 
         yield dispatch, proof
+
+
+def with_same_file(paths, aliases):
+    """The keys of paths that aliases names, and each key whose path leads to the file of a named one.
+
+    A file has one alias, and the check for this needs both aliases of a call. It reads the file state only."""
+    states = {}
+    for alias, path in paths.items():
+        with suppress(OSError):
+            state = path.stat() if path is not None else None
+            states[alias] = state and (state.st_dev, state.st_ino)
+    named = {states.get(alias) for alias in aliases} - {None}
+    return [alias for alias in paths if alias in aliases or states.get(alias) in named]
 
 
 # The operations of the local interface that read a file only.

@@ -2669,6 +2669,7 @@
     "tests/postgres_fixture.py",
     "tests/test_postgres_routing.py",
     "tests/test_storage_routing.py",
+    "tests/test_full_search.py",
     "tests/test_form_tables.py",
     "tests/test_rule_evaluation.py",
     "tests/test_consult_fresh.py",
