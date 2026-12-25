@@ -9,7 +9,6 @@ import sqlite3
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -82,9 +81,9 @@ class Settings(Folders):
     def test_size_and_model_commands_accept_registered_values_only(self):
         value = local_models.control('vectors', 'size', '128')['settings']
         self.assertEqual((value['model'], value['size']), (local_models.registry()['default'], 128))
-        self.assertEqual(local_models.vector_choice(value, 'x')[2], 384)
+        self.assertEqual(local_models.vector_model(value, self.root / 'x')['full_size'], 384)
         value = local_models.control('vectors', 'full_size', '0')['settings']
-        self.assertIsNone(local_models.vector_choice(value, 'x')[2])
+        self.assertIsNone(local_models.vector_model(value, self.root / 'x')['full_size'])
         for action, argument in (('size', '100'), ('size', 'all'), ('model', 'absent')):
             with self.subTest(argument=argument), self.assertRaises(ValueError):
                 local_models.control('vectors', action, argument)
@@ -229,12 +228,10 @@ class Vectors(VectorCase):
     def test_vector_search_returns_every_record_and_refuses_numbers_of_another_file(self):
         vector_index.build(self.path, 'small', [4, 8], kinds=('discovery',))
         answer = self.search('queue', full_size=8, numbers=True)
-        choice = 'small', 4, 8, vector_index.index_path(self.path)
-        options = dict(settings=lambda: dict(vectors=True), vector_choice=lambda *_: choice)
+        local_models.change(vectors=True)
         for name, reply, index, count in (('all', answer, 'ready', 3), ('replaced', dict(answer, known=9), 'semantic-loading', 0),
                                           ('no process', None, 'semantic-loading', 0)):
-            with self.subTest(name=name), patch.object(catalog_search, 'option_settings', lambda: SimpleNamespace(
-                    request=lambda *_, **__: reply, **options)):
+            with self.subTest(name=name), patch.object(local_models, 'request', return_value=reply):
                 rows, state = catalog_search.vector_search(self.db, 'queue', None)
                 self.assertEqual((state['index'], len(rows)), (index, count))
                 if rows:

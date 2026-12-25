@@ -76,12 +76,12 @@ def inventory(scope):
 
 
 def index_leftovers(paths):
-    """Index files of the user cache whose name belongs to no store of the scope. The name is a digest of a path."""
-    known = {local_models.vector_index_path(path).name for path in paths}
+    """Index files of the user cache whose name belongs to no store of the scope. The name starts with a digest of a path."""
+    known = {local_models.vector_index_path(path).stem for path in paths}
     result = {}
     for name in ('kb-search', 'kb-vectors'):
         folder = local_models.cache_folder() / name
-        files = [item for item in folder.glob('*.sqlite3') if item.name not in known] if folder.is_dir() else []
+        files = [item for item in folder.glob('*.sqlite3') if item.name[:24] not in known] if folder.is_dir() else []
         sizes = []
         for item in files:
             try:

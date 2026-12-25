@@ -150,46 +150,58 @@ def text_digest(text):
     return hashlib.sha256(text.encode()).digest()[:16]
 
 
-def vector_file(path):
-    import vector_index
-    base = vector_index.index_path(path)
+def vector_file(path, key=None):
+    from harness import local_models
+    base = local_models.vector_index_path(path, key)
     return base.with_name(base.stem + '-rules.sqlite3')
 
 
-def _model(name=None):
-    import embedding
+def _model(path, name=None):
+    """The record of the model of a knowledge base file, or of a model that the caller names, with its largest size."""
     from harness import local_models
-    name = name or local_models.settings()['model'] or embedding.registry()['default']
-    spec = embedding.registry()['models'][name]
-    return name, f"{name}@{spec['commit']}", max(spec['sizes'])
+    record = local_models.resolve(name) if name else local_models.vector_model(local_models.settings(), path)
+    return dict(record, size=max(record['definition']['sizes']))
+
+
+def choice(path):
+    """The model of a knowledge base file, None with vector search OFF, or a text with the fault of the definition."""
+    from harness import local_models
+    try:
+        return _model(path) if local_models.settings()['vectors'] else None
+    except ValueError as error:
+        return str(error)
 
 
 def build_vectors(path, rules, encoder=None, target=None, name=None):
     """Add the absent vectors of the rules to a cache file. The knowledge base does not change."""
     import embedding
     import vector_index
-    name, key, size = _model(name)
-    with closing(vector_index.open_index(target or vector_file(path))) as db:
+    model = _model(path, name)
+    key, size = model['key'], model['size']
+    with closing(vector_index.open_index(target or vector_file(path, key))) as db:
+        with db:
+            db.execute("INSERT OR REPLACE INTO vector_state VALUES('source_path',?)", (str(Path(path).resolve()),))
         have = {row[0] for row in db.execute('SELECT digest FROM embedding WHERE model=? AND size=?', (key, size))}
         absent = {text_digest(text): text for rule in rules for text in rule_texts(rule)}
         absent = [(digest, text) for digest, text in absent.items() if digest not in have]
         absent.sort(key=lambda item: len(item[1]))
         for start in range(0, len(absent), 512):
-            encoder = encoder or embedding.load(name)
+            encoder = encoder or embedding.load(model)
             batch = absent[start:start + 512]
             values = embedding.cut(encoder.texts([text for _, text in batch]), size).astype('<f2')
             with db:
                 db.executemany("INSERT OR IGNORE INTO embedding VALUES(?,?,?,'float16',?)",
                                [(key, size, digest, value.tobytes()) for (digest, _), value in zip(batch, values)])
-    return dict(added=len(absent), model=name, size=size)
+    return dict(added=len(absent), model=model['label'], size=size)
 
 
 def read_vectors(path, rules, target=None, name=None):
     """The matrix of the conditions and the matrix of the full rules, or a text with the reason of their absence."""
     import numpy as np
     import vector_index
-    name, key, size = _model(name)
-    target = Path(target or vector_file(path))
+    model = _model(path, name)
+    key, size = model['key'], model['size']
+    target = Path(target or vector_file(path, key))
     if not target.is_file():
         return 'no vectors: run rule_search.py DB --build-vectors'
     with closing(vector_index.open_index(target)) as db:
@@ -212,8 +224,7 @@ def reading_order(rules, task, vectors=None, encoder=None, name=None):
     if vectors is not None:
         import embedding
         import numpy as np
-        name, _, size = _model(name)
-        query = embedding.cut((encoder or embedding.load(name)).texts(texts, 'query'), size)
+        query = embedding.cut((encoder or embedding.load(name)).texts(texts, 'query'), vectors[0].shape[1])
         # Six decimals: the order must not depend on the last bits of a sum.
         sides = [(weight, np.round(matrix @ query.T, 6).T.tolist()) for weight, matrix in zip((.5, 1.), vectors)]
     points = sentence_points([[(.5, [rule for rule in ranked(scores) if scores[rule]]),
@@ -222,11 +233,12 @@ def reading_order(rules, task, vectors=None, encoder=None, name=None):
     return ranked([points.get(number, 0.) for number in range(len(rules))])
 
 
-def same_rules(rules, vectors=None):
+def same_rules(rules, vectors=None, model=None):
     """One group number for each rule. A group holds at most one rule of a source, except for equal texts.
 
     Two rules share a group when their texts are equal, or when each one is the nearest rule of the other in its source,
-    both reach the similarities and both state the same numbers."""
+    both reach the similarities and both state the same numbers. A measurement gave the similarities for the models of the
+    registry only. With a complete definition file (it has the field version), only equal texts share a group."""
     parent = list(range(len(rules)))
 
     def root(number):
@@ -237,7 +249,7 @@ def same_rules(rules, vectors=None):
     first = {}
     for number, rule in enumerate(rules):
         parent[number] = first.setdefault((normal(rule['condition']), normal(rule['action'])), number)
-    if vectors is not None and rules:
+    if vectors is not None and rules and not (model and 'version' in model['definition']):
         import numpy as np
         conditions, full = vectors
         source = np.unique([rule['document_id'] or rule['rule_id'] for rule in rules], return_inverse=True)[1]
@@ -289,7 +301,7 @@ def read_answers(rows, rules):
 
 def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=STATES, start=1, page_size=PAGE,
            conditions=False, order='task', groups=None):
-    """The result that the module text describes. page_size=None gives every entry."""
+    """The result that the module text describes. page_size=None gives every entry. name is the record of the model."""
     if not isinstance(task, str) or not task.strip():
         raise ValueError('the task is empty')
     if start < 1 or page_size is not None and page_size < 1:
@@ -303,7 +315,7 @@ def search(rules, task, answers=(), vectors=None, encoder=None, name=None, show=
     if order not in ORDERS or order == 'special' and conditions:
         raise ValueError('the order of the entries is task or special, and conditions have no order special')
     reading = reading_order(rules, task, vectors, encoder, name)
-    group = same_rules(rules, vectors) if groups is None else groups
+    group = same_rules(rules, vectors, name) if groups is None else groups
     result = dict(rules=dict({key: count[key] for key in STATES}, total=len(rules)), questions=sorted(
         (dict(condition_id=ident, question=row['question'], rules=size[ident])
          for ident, row in answers.items() if row['state'] == 'open'), key=lambda row: (-row['rules'], row['condition_id'])))
@@ -369,42 +381,52 @@ SHAPES = {'show': {'items': {'type': 'string', 'enum': list(STATES)}}, 'answers'
         'question': {'type': 'string', 'description': 'The question to the owner of the task. Required for unknown.'}}}}}
 # Seconds that a call waits for the first load of the model. After it, the order uses words only.
 MODEL_WAIT = 25
-_READ = {}      # file -> (revision, date, model or None) and the rules, the vectors and the groups of the last call
+_READ = {}      # file -> (revision, date, model, state of the vector file) and the rules, vectors and groups of the last call
 
 
 class _LoadedModel:
     """The encoder of the resident model process (harness/local_models.py)."""
 
-    def __init__(self, name):
-        self.name, self.key = name, _model(name)[1]
+    def __init__(self, model):
+        self.model = model
 
     def texts(self, texts, task='query'):
         import numpy as np
         from harness import local_models
-        answer = local_models.request('encode', MODEL_WAIT, wait=True, model=self.name, key=self.key, texts=list(texts))
+        answer = local_models.request('encode', MODEL_WAIT, wait=True, model=self.model, texts=list(texts))
         if answer is None:
             raise ValueError('the vector model gave no answer in time')
         return np.array(answer['vectors'], dtype=np.float32)
 
 
-def _prepared(db, file, revision, day, name):
-    """The rules, their vectors (or the reason of their absence) and their groups, kept for the next call."""
-    key = revision, day, name
+def _prepared(db, file, revision, day, model):
+    """The rules, their vectors (or the reason of their absence) and their groups, kept for the next call.
+
+    model is a value of choice()."""
+    key = revision, day, model
+    if isinstance(model, dict):
+        try:
+            info = vector_file(file, model['key']).stat()
+            state = info.st_ino, info.st_size, info.st_mtime_ns
+        except OSError:
+            state = None
+        key = revision, day, model['label'], model['digest'], state
     if _READ.get(file, (None,))[0] != key:
         rules, vectors = read_rules(db, day), 'off: the user can turn vector search on (eng_sk vectors)'
-        if name:
+        if isinstance(model, str):
+            vectors = model
+        elif model:
             try:
-                vectors = read_vectors(file, rules, name=name)
+                vectors = read_vectors(file, rules, name=model)
             except (ImportError, OSError, ValueError, KeyError) as error:
                 vectors = f'{type(error).__name__}: {error}'
-        _READ[file] = key, rules, vectors, same_rules(rules, None if isinstance(vectors, str) else vectors)
+        _READ[file] = key, rules, vectors, same_rules(rules, None if isinstance(vectors, str) else vectors, model)
     return _READ[file][1:]
 
 
 def tool_query(db, args, revision):
     """Answer one call of find_rules. revision() gives the revision of the file of the connection db."""
     from catalog_search import _token
-    from harness import local_models
     from passages import valid_as_of
     from settings import count_limit
 
@@ -415,16 +437,15 @@ def tool_query(db, args, revision):
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
     if before is None or not file:
         raise ValueError('database revision unavailable, repeat the call')
-    value = local_models.settings()
-    name = _model(value['model'])[0] if value['vectors'] else None
-    rules, vectors, groups = _prepared(db, file, before, day, name)
+    model = choice(file)
+    rules, vectors, groups = _prepared(db, file, before, day, model)
     options = dict(answers=args.get('answers', ()), show=args.get('show') or STATES, order=args.get('order', 'task'),
                    start=offset + 1, page_size=limit)
     reason = vectors if isinstance(vectors, str) else 'on'
     result = None
     if reason == 'on':
         try:
-            result = search(rules, args['task'], vectors=vectors, encoder=_LoadedModel(name), name=name, groups=groups, **options)
+            result = search(rules, args['task'], vectors=vectors, encoder=_LoadedModel(model), groups=groups, **options)
         except (ImportError, OSError) as error:
             reason = f'{type(error).__name__}: {error}'
         except ValueError as error:
@@ -434,7 +455,7 @@ def tool_query(db, args, revision):
     if result is None:
         result = search(rules, args['task'], groups=groups, **options)
     request = {key: item for key, item in args.items() if key not in ('limit', 'offset', 'snapshot')}
-    snapshot = _token(['find_rules', dict(request, as_of=day), before, reason])
+    snapshot = _token(['find_rules', dict(request, as_of=day), before, reason, model['label'] if isinstance(model, dict) else None])
     if (offset or 'snapshot' in args) and args.get('snapshot') != snapshot:
         raise ValueError('missing or stale find_rules snapshot, restart at offset 0 without snapshot')
     if revision() != before:
@@ -472,21 +493,29 @@ def main(argv=None):
         rules = read_rules(db, a.as_of)
         outside = outside_date(db, rules, a.as_of)
     if a.build_vectors:
-        result = build_vectors(a.db, rules)
+        try:
+            result = build_vectors(a.db, rules)
+        except ValueError as error:
+            parser.exit(1, f'{error}\n')
     elif a.task is None:
         parser.error('a search needs the file of the task')
     else:
-        vectors, reason = None, 'off'
+        vectors, reason, model = None, 'off', None
         if a.vectors == 'on' or a.vectors == 'auto' and local_models.settings()['vectors']:
-            vectors, reason = read_vectors(a.db, rules), 'on'
+            reason = 'on'
+            try:
+                model = _model(a.db)
+                vectors = read_vectors(a.db, rules, name=model)
+            except ValueError as error:
+                vectors = str(error)
             if isinstance(vectors, str):
                 if a.vectors == 'on':
                     parser.exit(2, vectors + '\n')
                 vectors, reason = None, vectors
         answers = json.loads(Path(a.answers).read_text(encoding='utf-8')) if a.answers else []
         try:
-            result = search(rules, Path(a.task).read_text(encoding='utf-8'), answers, vectors, show=a.show, start=a.start,
-                            page_size=a.page_size, conditions=a.conditions, order=a.order)
+            result = search(rules, Path(a.task).read_text(encoding='utf-8'), answers, vectors, name=model, show=a.show,
+                            start=a.start, page_size=a.page_size, conditions=a.conditions, order=a.order)
         except ValueError as error:
             parser.exit(2, f'{error}\n')
         result['vectors'] = reason

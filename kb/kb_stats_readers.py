@@ -58,6 +58,7 @@ REASONS = {
     'no_record': 'the store holds no record that gives this value',
     'not_recorded': 'no table records this property',
     'no_index': 'the index file is absent',
+    'vector_definition': 'the vector model that kb.json or the settings name has a fault; kb/vector_index.py models --db PATH names it',
     'unsupported': 'the SQLite library lacks the function that this count needs',
     'adapter': 'the catalog has no query adapter for this file format',
     'read_error': 'SQLite refuses the statement',
@@ -772,15 +773,25 @@ def word_index(source, token, mode, as_of, deadline):
     return index_file(path, source, read)
 
 
+def vector_set(key, value, state, token):
+    """One set of vectors from its mark. The key is NAME@COMMIT, or sha256:<32> for the choice of a project."""
+    key, _, size = key.removeprefix('ready:').rpartition(':')
+    name, _, revision = key.rpartition('@')
+    if not name:
+        name, revision = json.loads(state.get(f'definition_text:{key}', '{}')).get('name', ''), key
+    return dict(model=name, model_revision=revision, size=int(size), state='ready' if value == token else 'stale')
+
+
 def vector_index(source, token, mode, as_of, deadline):
-    path = local_models.vector_index_path(source)
+    try:
+        path = Path(local_models.vector_model(local_models.settings(), source)['index'])
+    except ValueError:
+        return dict(state='unavailable', reason='vector_definition', metrics={})
 
     def read(result):
         with closing(Reader(path, as_of=as_of, deadline=deadline)) as reader:
             state = dict(tuple(row) for row in reader.rows('SELECT key,value FROM vector_state'))
-            sets = [dict(model=key.split(':', 2)[1].rpartition('@')[0], model_revision=key.split(':', 2)[1].rpartition('@')[2],
-                         size=int(key.rsplit(':', 1)[1]), state='ready' if value == token else 'stale')
-                    for key, value in sorted(state.items()) if key.startswith('ready:')]
+            sets = [vector_set(key, value, state, token) for key, value in sorted(state.items()) if key.startswith('ready:')]
             result.update(version=state.get('version'), sets=sets, reason=None,
                           state='ready' if sets and all(item['state'] == 'ready' for item in sets) else
                           'stale' if sets else 'incomplete')

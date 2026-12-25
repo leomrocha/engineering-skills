@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 
-from .vector_models import cache_folder, declared, registry, resolve
+from .vector_models import cache_folder, declared, missing_files, registry, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {'classifier': False, 'vectors': False, 'model': None, 'size': None, 'full_size': None}
@@ -98,12 +98,6 @@ def vector_model(value, source):
     ValueError gives the fault of a choice. The caller reads the option `vectors` before this call."""
     record = declared(source) or user_model(value)
     return dict(record, model=record['label'], index=str(vector_index_path(source, record['key'])))
-
-
-def vector_choice(value, source):
-    """Model, first size, second size or None, and vector file of a source, from the settings or the registry."""
-    record = user_model(value)
-    return record['name'], record['size'], record['full_size'], vector_index_path(source)
 
 
 def code_version():
@@ -274,9 +268,9 @@ def warm(sources):
         paths = []
     for source in paths:
         try:
-            model, size, full_size, path = vector_choice(value, source)
-            if path.is_file():
-                searches.append(dict(index=str(path), model=resolve(model), size=size, full_size=full_size))
+            record = vector_model(value, source)
+            if Path(record['index']).is_file() and not missing_files(record):
+                searches.append(dict(index=record['index'], model=record, size=record['size'], full_size=record['full_size']))
         except (OSError, ValueError, KeyError, TypeError):
             pass            # the search itself gives the reason, and the other sources load
     _warm('vectors', searches=searches)

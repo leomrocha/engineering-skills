@@ -1,5 +1,6 @@
 """Verify the choice of a vector model for one knowledge base, its files, its vectors and the processes. All data is invented."""
 
+import contextlib
 from contextlib import closing
 import fcntl
 import io
@@ -18,9 +19,14 @@ import unittest
 from unittest.mock import patch
 
 from test_local_models import Folders, ROOT, VectorCase, np, write_model
+from test_search_pages import Case, TOOLS
 import catalog_search
 from harness import local_models, vector_models
+from mcp_catalog import CATALOG_TOOLS, catalog_dispatch
 import model_worker
+from resource_mcp import validate_arguments
+import rule_search
+import search_index
 
 if np is not None:
     import embedding
@@ -193,8 +199,8 @@ class Choice(Folders):
                     (self.folder / 'kb.json').write_text(text)
                 record = self.model()
                 self.assertEqual((record['name'], record['size'], record['full_size']), ('multilingual-large', 512, 768))
-                choice = local_models.vector_choice(self.value, self.source)
-                self.assertEqual(choice, (record['model'], record['size'], record['full_size'], Path(record['index'])))
+                self.assertEqual((record['model'], record['index']),
+                                 ('multilingual-large', str(local_models.vector_index_path(self.source))))
         record = local_models.vector_model(local_models.DEFAULTS, self.source)
         default = local_models.registry()['default']
         self.assertEqual((record['name'], record['index']), (default, str(local_models.vector_index_path(self.source))))
@@ -1001,6 +1007,474 @@ class Processes(DefinedCase):
                 self.assertEqual(str(local_models.socket_folder()).startswith('/tmp/'), short)
                 for option in local_models.OPTIONS:
                     self.assertLessEqual(len(os.fsencode(local_models.socket_path(option))), 103)
+
+
+@unittest.skipIf(np is None, 'numpy, safetensors or tokenizers is absent')
+class SearchCase(DefinedCase, Case):
+    """Invented knowledge bases in one folder. kb.json gives each file its own definition."""
+
+    def setUp(self):
+        super().setUp()
+        self.databases, self.paths, self.choices = {}, {}, {}
+        catalog_search.RANKINGS.clear()
+        rule_search._READ.clear()
+        local_models.change(vectors=True)
+
+    def choose(self, alias, path):
+        """Name a definition file for one knowledge base."""
+        self.choices[f'{alias}.sqlite3'] = os.path.relpath(path, self.root)
+        (self.root / 'kb.json').write_text(json.dumps(dict(vectors=self.choices)))
+
+    def base(self, alias, name=None, order=1, **fields):
+        """Add a knowledge base with 30 facts, 20 pages and its vectors. name gives it an own model. Return the path."""
+        self.add(alias, facts=30, pages=20, word='beam')
+        path = 'small'
+        if name:
+            path = self.define(name, order, **fields)
+            self.choose(alias, path)
+            vector_index.get_model(path)
+        record = vector_models.resolve(path)
+        sizes = [size for size in (record['size'], record['full_size']) if size]
+        vector_index.build(self.paths[alias], path, sizes, kinds=('fact', 'discovery'))
+        return path
+
+    def index_of(self, alias, record):
+        return vector_index.index_path(self.paths[alias], record['key'])
+
+    def loaded(self, term, **args):
+        """Repeat a search until the process holds each model and both sizes."""
+        end = time.monotonic() + 40
+        while time.monotonic() < end:
+            page = self.call(term, **args)
+            states = [state.get('semantic') or {} for state in page['sources']]
+            if not any(state.get('index') == 'semantic-loading' or 'full_size_loading' in state for state in states):
+                return page
+            time.sleep(.05)
+        self.fail(f'the load did not end: {states}')
+
+    def states(self, page):
+        return {state['kb']: (state.get('semantic') or {}).get('index') for state in page['sources']}
+
+    def ids(self, page, alias=None):
+        return [(row['kb'], row['kind'], row['id']) for row in page['matches'] if alias in (None, row['kb'])]
+
+
+class Searches(SearchCase):
+    def test_one_search_uses_the_model_of_each_knowledge_base(self):
+        self.base('one', 'first', full_size=None)
+        self.base('two', 'second', order=-1, size=8, full_size=None)
+        self.base('three')
+        page = self.loaded('steel beam part')
+        self.assertEqual(self.states(page), dict.fromkeys(('one', 'two', 'three'), 'ready'))
+        models = {state['kb']: (state['semantic']['model'].split('#')[0], state['semantic']['size']) for state in page['sources']}
+        self.assertEqual(models, dict(one=('first', 4), two=('second', 8), three=('small', 4)))
+        rows = self.union('steel beam part', page_size=7)
+        self.assertEqual(rows[:100], self.ids(page))
+        self.assertEqual(len(rows), 150)
+        process = local_models.status()['process']
+        self.assertEqual(sum(name.startswith('encoder|') for name in process['loaded']), 3)
+
+    def test_a_server_start_loads_each_choice_and_skips_a_faulty_one(self):
+        record = vector_models.resolve(self.base('one', 'first'))
+        self.base('two', 'second', order=-1)
+        self.base('three')
+        self.choose('two', self.root / 'absent.json')
+        local_models.stop()
+        searches = []
+        with patch.object(local_models, '_warm', lambda option, **fields: searches.extend(fields['searches'])):
+            local_models.warm(self.paths.values)
+            self.assertEqual([row['index'] for row in searches], [str(self.index_of('one', record)), str(
+                vector_index.index_path(self.paths['three']))])
+            self.assertEqual(searches[0]['model']['digest'], record['digest'])
+            shutil.rmtree(record['folder'])
+            searches.clear()
+            local_models.warm(lambda: [self.paths['one']])
+        self.assertEqual(searches, [])
+
+    def test_two_aliases_of_one_database_have_one_choice(self):
+        self.base('one', 'first')
+        db = sqlite3.connect(self.paths['one'].as_uri() + '?mode=ro', uri=True)
+        db.row_factory = sqlite3.Row
+        self.addCleanup(db.close)
+        self.databases['other'], self.paths['other'] = db, self.paths['one']
+        self.dispatch = catalog_dispatch({name: {'tools': TOOLS} for name in self.paths}, None)
+        page = self.loaded('steel beam part')
+        first, second = (state['semantic'] for state in page['sources'])
+        self.assertEqual(dict(first, kb=''), dict(second, kb=''))
+        self.assertEqual([row[1:] for row in self.ids(page, 'one')], [row[1:] for row in self.ids(page, 'other')])
+
+    def test_one_source_without_vectors_leaves_the_vectors_of_the_other_source(self):
+        self.base('one', 'first')
+        path = self.base('two', 'second', order=-1)
+        whole, record = self.loaded('steel beam part'), vector_models.resolve(path)
+        words = self.call('steel beam part', sources=['two'], mode='auto')['page']['total']
+        request = local_models.request
+
+        def loading(operation, *values, **fields):
+            return None if fields.get('index') == str(self.index_of('two', record)) else request(
+                operation, *values, **fields)
+
+        def check(name, index, reason):
+            catalog_search.RANKINGS.clear()
+            page = self.loaded('steel beam part') if index != 'semantic-loading' else self.call('steel beam part')
+            with self.subTest(name):
+                self.assertEqual(self.states(page), dict(one='ready', two=index))
+                self.assertRegex(page['sources'][1]['semantic']['reason'], reason)
+                self.assertEqual(self.ids(page, 'one'), self.ids(whole, 'one'))
+                self.assertEqual(len(self.ids(page, 'two')), words)
+        with patch.object(local_models, 'request', loading):
+            check('load', 'semantic-loading', 'loads the model')
+        shutil.rmtree(record['folder'])
+        check('files', 'semantic-files', 'the model second has no local file model.safetensors, tokenizer.json. Download it: .* '
+              'The word search answers')
+        path.write_text('{')
+        check('definition', 'semantic-definition', 'has a fault: .* The word search answers')
+
+    def test_a_faulty_choice_gives_the_rows_of_the_word_search(self):
+        self.base('one', 'first')
+        local_models.change(vectors=False)
+        words = self.call('steel beam', mode='auto')
+        local_models.change(vectors=True)
+        (self.root / 'folder').mkdir()
+        closed = self.root / 'closed'
+        closed.mkdir()
+        (closed / 'a.json').write_text('{}')
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        for text in ('{', '{"vectors": "absent.json"}', '{"vectors": "folder"}', '{"vectors": 5}',
+                     '{"vectors": {"kb/one.sqlite3": "a.json"}}', json.dumps(dict(vectors='a' * 300 + '.json')),
+                     '{"vectors": "closed/a.json"}', '[' * 200_000):
+            (self.root / 'kb.json').write_text(text)
+            for mode in ({}, dict(mode='hybrid')):
+                with self.subTest(text=text[:40], **mode):
+                    page = self.call('steel beam', **mode)
+                    self.assertEqual(self.states(page), dict(one='semantic-definition'))
+                    self.assertEqual(self.ids(page), self.ids(words))
+                    self.assertFalse([row for row in page['matches'] if 'similarity' in row])
+                    self.assertEqual('Correct the definition' in page['sources'][0].get('action', ''), bool(mode))
+        page = self.call('steel beam', mode='semantic')
+        self.assertNotIn('word search answers', page['sources'][0]['semantic']['reason'])
+
+    def test_vector_search_off_reads_no_choice(self):
+        self.base('one', 'first')
+        local_models.change(vectors=False)
+        with patch.object(local_models, 'declared', side_effect=AssertionError):
+            for term, mode in (('steel', {}), ('steel beam part', {}), ('steel', dict(mode='hybrid'))):
+                self.assertEqual(len(self.ids(self.call(term, **mode))), 50)
+            self.assertIn('OFF', rule_search.tool_query(self.databases['one'], dict(task='steel'), lambda: 'r')['vectors'].upper())
+
+    def test_pages_continue_beside_a_source_without_vectors(self):
+        self.base('one', 'first')
+        path = self.base('two', 'second', order=-1)
+        shutil.rmtree(vector_models.resolve(path)['folder'])
+        for index in ('semantic-files', 'semantic-definition'):
+            if index == 'semantic-definition':
+                path.unlink()
+            self.loaded('steel beam part', mode='hybrid')
+            for options in ({}, dict(detail='references')):
+                with self.subTest(index=index, **options):
+                    first = self.call('steel beam part', mode='hybrid', page_size=30, **options)
+                    self.assertTrue(first['page']['snapshot'])
+                    rows = self.union('steel beam part', complete=False, mode='hybrid', page_size=30, **options)
+                    self.assertEqual(len(rows), 100)
+                    action = {state['kb']: state.get('action', '') for state in first['sources']}['two']
+                    self.assertRegex(action, 'get-model' if index == 'semantic-files' else 'Correct the definition')
+
+    def test_each_step_of_a_choice_gives_a_new_state(self):
+        self.add('one', facts=30, pages=20, word='beam')
+        path = self.define('first')
+        self.choose('one', path)
+        self.assertEqual(self.states(self.call('steel beam part')), dict(one='semantic-files'))
+        vector_index.get_model(path)
+        self.assertEqual(self.states(self.call('steel beam part')), dict(one='semantic-missing'))
+        vector_index.build(self.paths['one'], path, [4, 8], kinds=('discovery',), seconds=0)
+        page = self.call('steel beam part', mode='hybrid')
+        while self.states(page) == dict(one='semantic-loading'):        # the process starts
+            page = self.call('steel beam part', mode='hybrid')
+        self.assertEqual(self.states(page), dict(one='semantic-missing'))
+        self.assertRegex(page['sources'][0]['semantic']['reason'], 'no complete vectors of size 4 for first#.*Build them')
+        vector_index.build(self.paths['one'], path, [4, 8], kinds=('discovery', 'fact'))
+        self.assertEqual(self.states(self.loaded('steel beam part')), dict(one='ready'))
+
+    def test_the_next_page_sends_no_second_vector_request(self):
+        self.base('one', 'first')
+        self.base('two', 'second', order=-1)
+        self.loaded('steel beam part')
+        catalog_search.RANKINGS.clear()
+        with patch.object(catalog_search, 'RANKING_ROWS', 1):
+            self.call('queue beam part')
+            self.assertEqual(len(catalog_search.RANKINGS), 2)
+            first = self.call('steel beam part', page_size=30)
+            self.assertEqual(len(catalog_search.RANKINGS), 2)       # the limit removed the earlier search
+            with patch.object(local_models, 'request', side_effect=AssertionError):
+                second = self.call('steel beam part', page_size=30, offset=30, snapshot=first['page']['snapshot'])
+        self.assertEqual(len(second['matches']), 30)
+
+    def test_a_first_order_without_the_larger_size_is_not_kept(self):
+        self.base('one', 'first')
+        self.loaded('steel beam part')
+        catalog_search.RANKINGS.clear()
+        request = local_models.request
+        with patch.object(local_models, 'request', lambda *values, **fields: dict(request(*values, **fields), full_size=None)):
+            page = self.call('steel beam part')
+        self.assertEqual(page['sources'][0]['semantic']['full_size_loading'], 8)
+        self.assertFalse(catalog_search.RANKINGS)
+        self.assertEqual(self.call('steel beam part')['sources'][0]['semantic']['full_size'], 8)
+        self.assertEqual(len(catalog_search.RANKINGS), 1)
+
+    def test_unreadable_model_files_give_the_rows_of_the_word_search(self):
+        record = vector_models.resolve(self.base('one', 'first'))
+        words = self.ids(self.call('steel beam part', mode='auto'))
+        folder = Path(record['folder'])
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o700)
+        page = self.call('steel beam part')
+        self.assertEqual(self.states(page), dict(one='semantic-files'))
+        self.assertEqual(sorted(self.ids(page)), sorted(words))
+
+    def test_a_slow_comparison_leaves_time_for_the_word_matches(self):
+        self.base('one', 'first')
+        self.base('two', 'second', order=-1)
+        waits = []
+
+        def slow(operation, timeout, **_):
+            waits.append(timeout)
+            time.sleep(timeout)
+        with patch.object(local_models, 'request', slow):
+            page = self.call('steel beam part', time_limit=2)
+            self.assertEqual(self.states(page), dict.fromkeys(('one', 'two'), 'semantic-loading'))
+            self.assertEqual((len(self.ids(page, 'one')), len(self.ids(page, 'two'))), (50, 50))
+            self.assertLessEqual(waits[0], 1)
+            self.assertLess(waits[1], waits[0])
+            self.assertRegex(page['sources'][0]['semantic']['reason'],
+                             'loads the model or the vectors, or the comparison needs more than [0-9.]+ seconds')
+        with patch.object(local_models, 'request', lambda operation, timeout, **_: waits.append(timeout)):
+            self.call('steel beam part', sources=['one'])
+        self.assertEqual(waits[-1], catalog_search.COMPARE_SECONDS)
+
+    def test_a_choice_that_changes_during_a_search_keeps_no_order(self):
+        first = self.base('one', 'first')
+        second = self.define('second', -1)
+        vector_index.get_model(second)
+        vector_index.build(self.paths['one'], second, [4, 8], kinds=('fact', 'discovery'))
+        self.choose('one', second)
+        self.loaded('steel beam part')
+        self.choose('one', first)
+        self.loaded('steel beam part')
+        catalog_search.RANKINGS.clear()
+        search = catalog_search.vector_search
+
+        def change(*values):
+            self.choose('one', second)
+            return search(*values)
+        with patch.object(catalog_search, 'vector_search', change):
+            page = self.call('steel beam part')
+        self.assertRegex(page['sources'][0]['semantic']['model'], '^second#')
+        self.assertFalse(catalog_search.RANKINGS)
+        self.choose('one', first)
+        self.assertRegex(self.call('steel beam part')['sources'][0]['semantic']['model'], '^first#')
+
+    def test_a_changed_definition_refuses_the_next_page(self):
+        self.base('one', 'first')
+        first = self.loaded('steel beam part', page_size=30)
+        path = self.define('first', lowercase=True)
+        self.choose('one', path)
+        vector_index.build(self.paths['one'], path, [4, 8], kinds=('fact', 'discovery'))
+        self.loaded('steel beam part')
+        with self.assertRaisesRegex(ValueError, 'snapshot mismatch'):
+            self.call('steel beam part', page_size=30, offset=30, snapshot=first['page']['snapshot'])
+
+    def test_vector_limit_gives_the_nearest_records_and_the_total(self):
+        self.base('one', 'first')
+        whole = self.loaded('steel beam part', mode='semantic')
+        semantic = whole['sources'][0]['semantic']
+        self.assertEqual((semantic['count'], semantic['total'], whole['page']['total']), (50, 50, 50))
+        self.assertNotIn('vector_limit', whole['sources'][0].get('action', ''))
+        for options in ({}, dict(detail='references')):
+            page = self.call('steel beam part', mode='semantic', vector_limit=20, page_size=7, **options)
+            self.assertIn('the 20 nearest of 50 records. Repeat the query with "vector_limit": 50', page['sources'][0]['action'])
+        self.assertEqual((page['page']['total'], self.states(self.call('steel beam part', vector_limit=20))), (20, dict(one='ready')))
+        self.assertEqual(self.union('steel beam part', mode='semantic', vector_limit=20, page_size=7), self.ids(whole)[:20])
+        self.assertEqual(self.ids(self.call('steel beam part', mode='semantic', vector_limit=10**12)), self.ids(whole))
+        self.assertEqual(self.call('steel beam part', vector_limit=1)['page']['total'], 50)     # the words keep their matches
+        for value in (0, -1, True):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'vector_limit must be a positive integer'):
+                self.call('steel beam part', vector_limit=value)
+        with self.assertRaisesRegex(ValueError, 'vector_limit'):
+            validate_arguments('search_kbs', dict(term='x', vector_limit='all'), CATALOG_TOOLS)
+
+
+class ShortQuestions(SearchCase):
+    """A query of one or two words without a mode."""
+
+    def test_only_a_knowledge_base_with_its_own_model_uses_the_vectors(self):
+        self.base('one', 'first')
+        self.base('two')
+        self.loaded('steel beam part')
+        for term in ('poutre', 'poutre attente'):       # no record holds these words
+            with self.subTest(term=term):
+                page = self.loaded(term)
+                self.assertEqual(self.states(page), dict(one='ready', two=None))
+                self.assertEqual((len(self.ids(page, 'one')), self.ids(page, 'two')), (50, []))
+                self.assertEqual({row['match_explanation']['mode'] for row in page['matches']}, {'hybrid'})
+                self.assertEqual(self.union(term, page_size=20), self.ids(page))
+        page = self.call('steel')
+        self.assertEqual({row['kb']: row['match_explanation']['mode'] for row in page['matches']}, dict(one='hybrid', two='auto'))
+        self.assertEqual(self.ids(page, 'two'), self.ids(self.call('steel', mode='auto'), 'two'))
+        self.assertEqual(self.states(self.call('poutre', mode='auto')), dict(one=None, two=None))
+        for term in ('', '?'):
+            self.assertEqual(self.states(self.call(term)), dict(one=None, two=None))
+
+    def test_an_identifier_keeps_its_exact_match_first(self):
+        self.base('one', 'first')
+        self.write('one', "UPDATE kb_fact SET object='queue PX20.7 number3' WHERE fact_id='f00003'",
+                   *(f"UPDATE kb_fact SET object='queue {text}' WHERE fact_id='{ident}'" for text, ident in (
+                       ('R-CHANGE-IMPACT', 'f00004'), ('pump/valve', 'f00025'), ('store.table', 'f00026'), ('Rev-A', 'f00027'))))
+        search_index.build_index(self.paths['one'])
+        self.loaded('steel beam part')
+        for term, ident in (('PX20.7', 'f00003'), ('number3', 'f00003'), ('R-CHANGE-IMPACT', 'f00004'),
+                            ('r-change-impact', 'f00004'), ('R-Change-Impact', 'f00004'), ('pump/valve', 'f00025'),
+                            ('store.table', 'f00026'), ('Rev-A', 'f00027'), ('rev-a', 'f00027')):
+            with self.subTest(term=term):
+                words, page = self.ids(self.call(term, mode='auto')), self.loaded(term)
+                self.assertEqual(self.states(page), dict(one='ready'))
+                self.assertEqual(self.ids(page)[:len(words)], words)
+                self.assertEqual(words[0], ('one', 'fact', ident))
+                self.assertEqual(len(self.ids(page)), 50)
+        self.assertEqual(catalog_search.default_mode(self.databases['one'], ' r-change-impact '),
+                         ('hybrid', catalog_search.CODE_WEIGHT))
+        self.assertEqual(catalog_search.default_mode(self.databases['one'], 'beam'), ('hybrid', catalog_search.WORD_WEIGHT))
+
+    def test_one_or_two_words_in_quotation_marks_keep_the_word_search(self):
+        self.base('one', 'first')
+        self.loaded('steel beam part')
+        for term in ('"steel beam"', '"beam steel"', '"poutre"'):
+            with self.subTest(term=term):
+                page = self.call(term)
+                self.assertEqual(self.states(page), dict(one=None))
+                self.assertEqual(self.ids(page), self.ids(self.call(term, mode='auto')))
+        self.assertEqual(self.ids(self.call('"beam steel"')), [])
+        self.assertEqual(self.states(self.loaded('"beam steel"', mode='hybrid')), dict(one='ready'))
+
+
+class Rules(SearchCase):
+    RULE = ("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) VALUES(?,1,'case',?,?,'p')")
+
+    def rules(self, alias, name=None, order=1):
+        self.add(alias, facts=3, pages=0, word='beam')
+        self.write(alias, *((self.RULE, row) for row in (('r1', 'queue broker', 'message'), ('r2', 'beam steel', 'load'))))
+        self.dispatch = catalog_dispatch({name: {'tools': [*TOOLS, 'find_rules']} for name in self.paths}, None)
+        path = 'small'
+        if name:
+            path = self.define(name, order)
+            self.choose(alias, path)
+            vector_index.get_model(path)
+        with closing(sqlite3.connect(self.paths[alias])) as db:
+            return rule_search.build_vectors(self.paths[alias], rule_search.read_rules(db, '2026-01-01'))
+
+    def find(self, alias, **args):
+        return self.dispatch(self.databases, 'find_rules', dict(kb=alias, task='poutre', **args))['result']
+
+    def first(self, alias):
+        reply = self.find(alias)
+        return reply['vectors'], reply['entries'][0]['rules'][0]['rule_id']
+
+    def test_each_knowledge_base_uses_its_own_model(self):
+        self.assertRegex(self.rules('one', 'first')['model'], '^first#')
+        self.assertRegex(self.rules('two', 'second', order=-1)['model'], '^second#')
+        self.assertEqual(self.rules('three')['model'], 'small')
+        for alias in self.paths:
+            self.assertEqual(self.first(alias), ('on', 'r2'))
+        page = self.call('poutre', kinds=['rule'])
+        self.assertEqual({state['kb']: state['vectors'] for state in page['sources']}, dict.fromkeys(self.paths, 'on'))
+        self.assertEqual({row['id'] for row in page['matches'][:3]}, {'r2'})
+        self.assertRegex(page['sources'][0]['indexes'][1], '^vectors on with first#')
+        self.assertEqual(page['sources'][2]['indexes'][1], 'vectors on')
+        record = vector_models.resolve(self.root / self.choices['one.sqlite3'])
+        path = rule_search.vector_file(self.paths['one'], record['key'])
+        self.assertRegex(path.name, '^[0-9a-f]{24}-[0-9a-f]{32}-rules.sqlite3$')
+        self.assertEqual(self.rows(path, "SELECT value FROM vector_state WHERE key='source_path'"), [(str(self.paths['one']),)])
+        self.assertEqual(self.rows(path, 'SELECT DISTINCT model,size FROM embedding'), [(record['key'], 8)])
+
+    def test_the_command_uses_the_choice(self):
+        self.rules('one', 'first')
+        task = self.root / 'task.txt'
+        task.write_text('poutre')
+
+        def command(*args):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                try:
+                    rule_search.main([str(self.paths['one']), *args])
+                except SystemExit as end:
+                    return end.code, err.getvalue()
+            return json.loads(out.getvalue())
+        self.assertEqual(command('--build-vectors')['added'], 0)
+        result = command(str(task))
+        self.assertEqual((result['vectors'], result['entries'][0]['rules'][0]['rule_id']), ('on', 'r2'))
+        self.choose('one', self.root / 'absent.json')
+        self.assertIn('does not exist', command(str(task))['vectors'])
+        for args, code in (((str(task), '--vectors', 'on'), 2), (('--build-vectors',), 1)):
+            self.assertEqual(command(*args)[0], code)
+            self.assertIn('does not exist', command(*args)[1])
+
+    def test_a_faulty_choice_and_absent_vectors_give_the_word_order_with_a_reason(self):
+        self.rules('one', 'first')
+        page = self.find('one', limit=1)
+        self.assertEqual(page['vectors'], 'on')
+        path = self.define('first', lowercase=True)
+        self.choose('one', path)
+        reply = self.find('one')
+        self.assertIn('--build-vectors', reply['vectors'])
+        self.assertEqual(reply['rules']['total'], 2)
+        with closing(sqlite3.connect(self.paths['one'])) as db:
+            rule_search.build_vectors(self.paths['one'], rule_search.read_rules(db, '2026-01-01'))
+        self.assertEqual(self.first('one'), ('on', 'r2'))       # a server sees the new vectors without a change of the database
+        with self.assertRaisesRegex(ValueError, 'stale'):
+            self.find('one', offset=1, snapshot=page['page']['snapshot'])
+        search = self.call('poutre', kinds=['rule'], page_size=1)
+        self.choose('one', self.root / 'absent.json')
+        reply = self.find('one')
+        self.assertRegex(reply['vectors'], '^kb.json names the vector definition absent.json, and this file does not exist')
+        self.assertEqual(reply['rules']['total'], 2)
+        with self.assertRaisesRegex(ValueError, 'snapshot mismatch'):
+            self.call('poutre', kinds=['rule'], page_size=1, offset=1, snapshot=search['page']['snapshot'])
+        (self.root / 'kb.json').write_text(json.dumps(dict(vectors='a' * 300 + '.json')))
+        self.assertRegex(self.find('one')['vectors'], 'has a fault: .*File name too long')
+        self.assertEqual(self.call('poutre', kinds=['rule'])['page']['total'], 2)
+
+    def test_a_search_for_rules_refuses_a_page_of_another_definition(self):
+        self.rules('one', 'first')
+        first = self.call('poutre', kinds=['rule'], page_size=1)
+        path = self.define('first', lowercase=True)
+        self.choose('one', path)
+        with closing(sqlite3.connect(self.paths['one'])) as db:
+            rule_search.build_vectors(self.paths['one'], rule_search.read_rules(db, '2026-01-01'))
+        with self.assertRaisesRegex(ValueError, 'snapshot mismatch'):
+            self.call('poutre', kinds=['rule'], page_size=1, offset=1, snapshot=first['page']['snapshot'])
+
+    def test_only_a_model_of_the_registry_groups_similar_rules(self):
+        rules = [dict(rule_id=name, document_id=name, condition=condition, action='x')
+                 for name, condition in (('a', 'beam'), ('b', 'steel'), ('c', 'Beam'))]
+        vectors = (np.ones((3, 1), dtype=np.float32),) * 2
+        path = self.root / 'short.json'
+        path.write_text('{"version": 1, "model": "small"}')
+        for model, count in ((None, 1), (vector_models.resolve('small'), 1), (vector_models.resolve(path), 1),
+                             (vector_models.resolve(self.define('own')), 2)):
+            with self.subTest(model=model and model['label']):
+                self.assertEqual(len(set(rule_search.same_rules(rules, vectors, model))), count)
+
+
+class Benchmark(SearchCase):
+    def test_the_benchmark_gets_an_answer_of_the_process(self):
+        from harness.benchmark.suites import _knowledge
+        self.add('one', facts=3, pages=0, word='beam')
+        target = self.root / 'vectors.sqlite3'
+        vector_index.build(self.paths['one'], 'small', [4, 8], target=target)
+        with patch.object(_knowledge, 'MODEL', 'small'), patch('atexit.register'):
+            _knowledge.vectors_on(self.paths['one'], target)
+        self.assertIn('vectors', local_models.status()['process']['loaded'])
+        self.assertTrue(local_models.stop())
 
 
 if __name__ == '__main__':

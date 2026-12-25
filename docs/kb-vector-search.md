@@ -85,7 +85,7 @@ python -B kb/vector_index.py build --db PATH
 python -B kb/vector_index.py build --db PATH --model FILE.json
 ```
 
-These commands use the choice in `kb.json` first, then the settings of the user, then the default of the registry. A faulty choice ends the command with its reason, and no other model takes its place. `search_kbs` and `find_rules` use the settings of the user.
+These commands use the choice in `kb.json` first, then the settings of the user, then the default of the registry. A faulty choice ends the command with its reason, and no other model takes its place. `search_kbs` and `find_rules` use the same order. With a faulty choice they answer with the word search and name the reason.
 
 Only `get-model` downloads. It first prints the repository, the commit, the license, the sizes and the folder. It makes a link to an equal file of another model folder and downloads only the other files. A second `get-model` for the same folder waits for the first one and uses its files. Only `build` writes vectors.
 
@@ -93,9 +93,22 @@ Each choice has its own vector file. A build for a choice changes no vector of t
 
 ## Search modes
 
-`search_kbs` uses the joined search (`hybrid`), with `page_size` and without it, for a query of three words or more that names no mode, when the option is ON. `mode="semantic"` uses the vectors only. `mode="auto"` and the other word modes use no vector. A row found by its vector has the field `similarity`. `language`, `subject` and `annotation_filters` apply to the word search only, so a query with one of them gets no vector rank. A source without vectors gives the rows of the word search, and its state `semantic` names the reason.
+When the option is ON, `search_kbs` uses the joined search (`hybrid`), with `page_size` and without it, for a query of three words or more that names no mode. A knowledge base with a choice in `kb.json` also gets it for a query of one or two words. A knowledge base without a choice keeps the word search for them. In a knowledge base with a choice, a query that is one identifier or code, for example `PX20.7` or `r-change-impact`, keeps the order of its word matches, and the records that only the vectors find follow. A code is one text without a space that holds a digit, `:` or `_`, or `-`, `/` or `.` between two letters, or only capital letters. A query of one or two words in quotation marks keeps the word search. `mode="semantic"` uses the vectors only. `mode="auto"` and the other word modes use no vector. A row found by its vector has the field `similarity`. `language`, `subject` and `annotation_filters` apply to the word search only, so a query with one of them gets no vector rank. A source without vectors gives the rows of the word search, and its state `semantic` names the reason.
 
-The joined search adds `1/(60+rank)` for the vector rank and `0.3/(60+rank)` for the word rank. Equal scores sort by kind, ID and revision. The joined list holds every record with a vector and every match of the word search, and the pages of `search_kbs` reach each one.
+The state `semantic` of a source names `model`, `size`, `count`, `total` and `index`:
+
+- `ready`: the vectors gave the rank.
+- `semantic-loading`: the process loads the model or the vectors, or the comparison needs more time than the search has for it. The limit is 3 seconds, and at most half of the time that the source has left. Repeat the query.
+- `semantic-files`: the model has no local files. The reason names the files and `get-model --db`.
+- `semantic-missing`: the knowledge base has no complete vectors of this model and size. The reason names the build.
+- `semantic-definition`: the definition or the key `vectors` has a fault. The reason names the first fault.
+- `semantic-unavailable`: the process gave another fault.
+
+One search can use a different model for each knowledge base. The server compares no `similarity` of two models. The sources alternate by the rank in each source.
+
+The vectors of one source give the 500,000 nearest records. When a source has more, `count` is smaller than `total`, and the field `action` names the call for every record. `vector_limit` sets another count from 1, with no upper limit.
+
+The joined search adds `1/(60+rank)` for the vector rank and `0.3/(60+rank)` for the word rank. Equal scores sort by kind, ID and revision. The joined list holds the records of the vectors and every match of the word search, and the pages of `search_kbs` reach each one.
 
 `similarity` orders records. It is no probability, and a low value does not prove that the knowledge base has no answer.
 
@@ -165,7 +178,7 @@ A long task holds several subjects. `sentence_points` in `kb/catalog_ranking.py`
 - Words and vectors, whole task: 0.42 and 0.66. With each sentence: 0.70 and 0.86. 16 tasks are better, 1 is worse and 3 are equal.
 - Words only, whole task: 0.49 and 0.64. With each sentence: 0.53 and 0.74. 8 tasks are better, 4 are worse and 8 are equal.
 
-`search_kbs` with `kinds=["rule"]` uses the vectors of the rules when the option is ON. The field `vectors` of the source state gives `on` or the reason for an order from words only. This measurement covers rules. Records and pages keep one rank for the whole request.
+`search_kbs` with `kinds=["rule"]` uses the vectors of the rules when the option is ON. The model is the choice of the knowledge base, then the model of the settings. `kb/rule_search.py --build-vectors` writes one file for each choice. The field `vectors` of the source state gives `on` or the reason for an order from words only. This measurement covers rules. Records and pages keep one rank for the whole request.
 
 ## Pictures
 

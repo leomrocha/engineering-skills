@@ -405,13 +405,13 @@ def ordered_rules(db, term, revision):
         rules = rule_search.read_rules(db)
         return [rules[number] for number in rule_search.reading_order(rules, term)], (
             'vector search is OFF' if not settings['vectors'] else 'the request or the source gives no vector order')
-    name = rule_search._model(settings['model'])[0]
+    name = rule_search.choice(file)
     rules, vectors, _ = rule_search._prepared(db, file, revision, None, name)
     reason = vectors if isinstance(vectors, str) else 'on'
     if reason == 'on':
         try:
             encoder = rule_search._LoadedModel(name)
-            return [rules[number] for number in rule_search.reading_order(rules, term, vectors, encoder, name)], reason
+            return [rules[number] for number in rule_search.reading_order(rules, term, vectors, encoder)], reason
         except (ImportError, OSError, ValueError) as error:
             reason = f'{type(error).__name__}: {error}'
     return [rules[number] for number in rule_search.reading_order(rules, term)], reason
@@ -422,7 +422,7 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     if kinds_of(args) != ['rule'] or args.get('kind') not in {None, 'rule'}:
         raise ValueError('kind rule needs a search without another kind')
     filters = sorted({'mode', 'language', 'subject', 'media_types', 'annotation_filters', 'source_id', 'edition_id',
-                      'source_kind', 'discovery_status', 'text_status', 'link_offset'} & {key for key in args if args[key]})
+                      'source_kind', 'discovery_status', 'text_status', 'link_offset', 'vector_limit'} & {key for key in args if args[key]})
     if filters:
         raise ValueError('kind rule does not support ' + ', '.join(filters))
     offset, term = args.get('offset', 0), args.get('term', '')
@@ -434,6 +434,7 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
     from rule_search import dated_fields
     states, ranked = [], []
     selected = args.get('sources') or list(catalog)
+    kept = {}
     for alias in selected:
         info = catalog.get(alias, {})
         if alias not in databases:
@@ -443,21 +444,26 @@ def search_rules(databases, catalog, args, dispatch, records, providers, observe
         state = dict(kb=alias, access='local', attempted=True, queried=True, index='text rules', indexes=['text rules'])
         try:
             revision, _ = catalog_revision(databases[alias], info)
-            key = _token(['text rules', alias, revision, term, _vector_stamp(databases[alias])])
+            stamp = _vector_stamp(databases[alias])
+            key = _token(['text rules', alias, revision, term, stamp])
             ordered = _known_ranking(key) if revision else None
             if ordered is None:
                 ordered, vectors = ordered_rules(databases[alias], term, revision)
-                if revision and vectors in ('on', 'no rules', 'vector search is OFF'):
-                    _keep_ranking(key, (ordered, vectors))
+                before, stamp = stamp, _vector_stamp(databases[alias])
+                if revision and stamp == before and vectors in ('on', 'no rules', 'vector search is OFF'):
+                    kept[key] = ordered, vectors
             else:
                 ordered, vectors = ordered
-            state.update(vectors=vectors, indexes=[*state['indexes'], 'vectors on' if vectors == 'on' else 'words only'])
+            # The snapshot holds indexes, so a page of another definition of a project does not continue.
+            used = f' with {stamp[0]}' if stamp and '#' in stamp[0] else ''
+            state.update(vectors=vectors, indexes=[*state['indexes'], 'vectors on' + used if vectors == 'on' else 'words only'])
             ranked += [(place, alias, rule) for place, rule in enumerate(ordered, 1)]
             state.update(outcome='complete_with_results' if ordered else 'complete_no_match', match_count=len(ordered),
                          rules=len(ordered), _repeatable=True)
         except sqlite3.Error as error:
             state.update(outcome='incomplete', match_count=0, reason=str(error))
         states.append(state)
+    _keep_rankings(kept)
     ranked.sort(key=lambda row: (row[0], row[1]))
     wanted = asked(term)
     notes = [explain(dict(kind='rule'), wanted, [rule['condition'], rule['action']])[1] for _, _, rule in ranked[offset:offset + size]]
@@ -680,9 +686,14 @@ INDEX_ACTIONS = {
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'semantic-off': 'The operator runs "eng_sk /eng_sk_vectors on". Until then, repeat the query with mode auto.',
-    'semantic-loading': 'Repeat the same query. The local model process keeps the model after the first load.',
+    'semantic-loading': ('Repeat the same query. The local model process keeps the model after the first load. '
+                         'When the state stays, repeat the query with mode auto.'),
     'semantic-missing': ('Build the vectors offline after authorization: kb/vector_index.py build --db "$KB_PATH". '
                          'Until then, repeat the query with mode auto.'),
+    'semantic-definition': ('Correct the definition that reason names, in the project of the knowledge base. '
+                            'Until then, repeat the query with mode auto.'),
+    'semantic-files': ('Download the model files after authorization: kb/vector_index.py get-model --db "$KB_PATH". '
+                       'Until then, repeat the query with mode auto.'),
     'semantic-filter-unsupported': 'Repeat the query with no language, subject and annotation filter, or with mode auto.',
     'private-semantic-unsupported': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'discovery-filter-unsupported': 'Repeat the query with no subject to read page records.',
@@ -717,8 +728,13 @@ def index_action(state):
 
 # Weight of a rank of the word search beside the weight 1 of a vector rank. docs/kb-vector-search.md gives the measurement.
 WORD_WEIGHT = 0.3
-# The time that one source waits for the vectors. A search during the load of a model gives the rows of the word search.
-VECTOR_SECONDS = 1.0
+# The weight for one identifier or code. The words keep their order, and the records that only the vectors find follow.
+CODE_WEIGHT = 1e12
+# The time that one source waits for the load of a model or of its vectors, and for the comparison of loaded vectors.
+# A search during a load gives the rows of the word search.
+VECTOR_SECONDS, COMPARE_SECONDS = 1.0, 3.0
+# The default count of the nearest records that the vectors of one source give. vector_limit asks for another count.
+VECTOR_ROWS = 500_000
 
 
 def option_settings():
@@ -730,11 +746,26 @@ def option_settings():
     return local_models
 
 
-def vectors_wanted(term):
-    """True for a query without a mode when vector search is ON and the query has three words or more."""
-    local_models = option_settings()
+def default_mode(db, term):
+    """The mode of one source for a query without a mode, and the weight of its words beside the vectors.
 
-    return len(re.findall(r'[^\W_]+', term)) >= 3 and local_models.settings()['vectors']
+    With vector search ON, a query of three words or more uses the vectors. A source whose project names a model uses them
+    for each query, except for one or two words in quotation marks. One identifier or code, for example PX20.7 or
+    r-change-impact, then keeps the order of its word matches.
+    """
+    local_models, words = option_settings(), len(re.findall(r'[^\W_]+', term))
+    if not words or not local_models.settings()['vectors']:
+        return 'auto', WORD_WEIGHT
+    filename = db.execute('PRAGMA database_list').fetchone()[2]
+    try:
+        own = bool(filename) and local_models.declared(filename) is not None
+    except ValueError:
+        own = True          # vector_search gives the fault
+    text = term.strip()
+    if words < 3 and (not own or len(text) > 1 and text[0] == text[-1] == '"'):
+        return 'auto', WORD_WEIGHT
+    code = own and len(text.split()) == 1 and (re.search(r'[\d:_]|[^\W_][-/.][^\W_]', text) or text.isupper())
+    return 'hybrid', CODE_WEIGHT if code else WORD_WEIGHT
 
 
 def _vector_records(db):
@@ -742,11 +773,12 @@ def _vector_records(db):
         'SELECT DISTINCT kind,id,revision FROM record_part ORDER BY kind,id,revision')]
 
 
-def vector_search(db, text, kinds):
-    """Return every record of the kinds by similarity, and the state of the vector index.
+def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf):
+    """Return the nearest records of the kinds by similarity, at most limit, and the state of the vector index.
 
     The resident process compares the vectors. It answers with record numbers of the vector file, so that the reply for
-    all records stays small. The value is a list of (kind, ID, revision, similarity).
+    all records stays small. The value is a list of (kind, ID, revision, similarity). seconds is the time that the caller
+    has for the answer. The wait never exceeds COMPARE_SECONDS.
     """
     local_models = option_settings()
     from file_cache import file_value
@@ -758,13 +790,26 @@ def vector_search(db, text, kinds):
     filename = db.execute('PRAGMA database_list').fetchone()[2]
     if not filename:
         return [], dict(index='semantic-missing', outcome='incomplete', reason='the source has no file')
-    model, size, full_size, path = local_models.vector_choice(settings, filename)
-    state = dict(model=model, size=size, full_size=full_size)
+    try:
+        record = local_models.vector_model(settings, filename)
+    except ValueError as error:
+        return [], dict(index='semantic-definition', outcome='incomplete', reason=f'{error}.')
+    path, full_size = Path(record['index']), record['full_size']
+    state = dict(model=record['model'], size=record['size'], full_size=full_size)
+    absent = local_models.missing_files(record)
+    if absent:
+        return [], dict(state, index='semantic-files', outcome='incomplete', reason=(
+            f"the model {record['name']} has no local file {', '.join(absent)}. Download it: "
+            'kb/vector_index.py get-model --db "$KB_PATH".'))
     if not path.is_file():
         return [], dict(state, index='semantic-missing', outcome='incomplete', reason='the source has no vector index')
+    seconds = max(0, min(COMPARE_SECONDS, seconds))
     try:
-        answer = local_models.request('search', VECTOR_SECONDS, wait=True, index=str(path), model=model, size=size,
-                                      full_size=full_size, text=text, kinds=kinds, numbers=True)
+        answer = local_models.request('search', seconds, wait=True, loading=VECTOR_SECONDS, missing=True,
+                                      index=str(path), model=record, size=record['size'], full_size=full_size, text=text,
+                                      kinds=kinds, limit=limit, numbers=True)
+        if answer is not None and answer.get('state') == 'missing':
+            return [], dict(state, index='semantic-missing', outcome='incomplete', reason=answer['reason'])
         if answer is not None:
             with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=1)) as index:
                 names = file_value(index, 'vector_records', _vector_records)
@@ -774,12 +819,15 @@ def vector_search(db, text, kinds):
         return [], dict(state, index='semantic-unavailable', outcome='incomplete', reason=str(error))
     if answer is None:
         return [], dict(state, index='semantic-loading', outcome='incomplete',
-                        reason='the local model process loads the model or the vectors')
+                        reason=('the local model process loads the model or the vectors, or the comparison needs more than '
+                                f'{seconds:.2g} seconds'))
     numbers, similarities = array('i'), array('f')
     numbers.frombytes(b64decode(answer['numbers']))
     similarities.frombytes(b64decode(answer['similarities']))
-    state.update(index='ready', outcome='complete', count=len(numbers), source=answer['source'],
+    state.update(index='ready', outcome='complete', count=len(numbers), total=answer['total'], source=answer['source'],
                  full_size=answer['full_size'])
+    if full_size and not answer['full_size']:
+        state['full_size_loading'] = full_size
     if answer['source'] != _source_token(db):
         state['behind'] = 'the source changed after the vector build; records without a vector come from the word search'
     return [(*names[number], similarity) for number, similarity in zip(numbers, similarities)], state
@@ -909,7 +957,8 @@ RANK_BASE = 60
 # States of a source that repeat for the same query and the same files.
 REPEATABLE = {'unsupported-mode', 'discovery-unavailable', 'discovery-filter-unsupported', 'annotation-filter-unsupported',
               'media-annotation-filter-unsupported', 'private-annotation-filter-unsupported', 'private-filter-unsupported',
-              'private-semantic-unsupported', 'semantic-off', 'semantic-missing', 'semantic-filter-unsupported', 'missing'}
+              'private-semantic-unsupported', 'semantic-off', 'semantic-missing', 'semantic-definition',
+              'semantic-files', 'semantic-filter-unsupported', 'missing'}
 
 
 class Ranking:
@@ -965,7 +1014,7 @@ class Ranking:
 
 # The last complete orders, so that the next page of a query needs no new search.
 RANKINGS = OrderedDict()
-RANKING_ROWS = 400_000
+RANKING_ROWS = 1_500_000
 _RANKING_LOCK = threading.Lock()
 
 
@@ -977,22 +1026,31 @@ def _known_ranking(key):
     return None
 
 
-def _keep_ranking(key, value):
+def _keep_rankings(kept):
+    """Keep every order of one search. The limits remove orders of earlier searches only, the oldest first."""
     with _RANKING_LOCK:
-        RANKINGS[key] = value
-        while len(RANKINGS) > 1 and (len(RANKINGS) > 16 or sum(len(row[0]) for row in RANKINGS.values()) > RANKING_ROWS):
+        for key, value in kept.items():
+            RANKINGS[key] = value
+            RANKINGS.move_to_end(key)
+        while len(RANKINGS) > len(kept) and (
+                len(RANKINGS) > 16 or sum(len(row[0]) for row in RANKINGS.values()) > RANKING_ROWS):
             RANKINGS.popitem(last=False)
 
 
 def _vector_stamp(db):
-    """The settings and the vector file that a ranking with vectors depends on."""
+    """The model, its absent files and the vector file that a ranking with vectors depends on."""
     local_models = option_settings()
     settings = local_models.settings()
     filename = db.execute('PRAGMA database_list').fetchone()[2]
     if not settings['vectors'] or not filename:
         return None
-    model, size, full_size, path = local_models.vector_choice(settings, filename)
-    return [model, size, full_size, _file_revision(path) if path.is_file() else None]
+    try:
+        record = local_models.vector_model(settings, filename)
+    except ValueError as error:
+        return ['error', str(error)]
+    path = Path(record['index'])
+    return [record['model'], record['digest'], record['size'], record['full_size'],
+            _file_revision(path) if path.is_file() else None, local_models.missing_files(record)]
 
 
 def record_key(kind, ident, revision):
@@ -1047,7 +1105,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     term=args.get('term','')
     if not isinstance(term,str):
         raise ValueError('term must be a string')
-    mode=args.get('mode') or ('hybrid' if vectors_wanted(term) else 'auto')
+    mode=args.get('mode') or 'auto'       # default_mode gives the mode of each source for a query without a mode
     if mode not in {'auto','exact','phrase','prefix','substring','wildcard','typo','semantic','hybrid'}:
         raise ValueError('unsupported search mode')
     requested_kinds=args.get('kinds') or ([args['kind']] if args.get('kind') else None)
@@ -1062,6 +1120,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         raise ValueError('language must be a BCP 47 language tag')
     if args.get('subject') is not None and (not isinstance(args['subject'],str) or len(args['subject'])>256):
         raise ValueError('subject must be a string of at most 256 characters')
+    vector_limit=args.get('vector_limit',VECTOR_ROWS)
+    if type(vector_limit) is not int or vector_limit<1:
+        raise ValueError('vector_limit must be a positive integer')
     media_types=args.get('media_types') or []
     if not isinstance(media_types,list) or any(t not in {'image','audio','video','document','drawing','transcript','other'} for t in media_types):
         raise ValueError('unsupported media type filter')
@@ -1191,9 +1252,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                     reason='language, subject and annotation filters apply to the word search')
             else:
                 vector_kinds=word_kinds+(['discovery'] if pages_known and wants('discovery') else [])
-                found,semantic_state=vector_search(db,term,vector_kinds)
+                # The ranking of the word matches keeps the other half of the time.
+                left=(source_deadline[0]-time.monotonic())/2
+                found,semantic_state=vector_search(db,term,vector_kinds,vector_limit,left)
                 if semantic_state['outcome']=='complete':
                     vectors=found
+            if mode=='hybrid' and semantic_state['index'] in {'semantic-definition','semantic-files'}:
+                semantic_state['reason']+=' The word search answers.'
             semantic_state['kb']=alias
             if vectors is not None:
                 parts.append(('ready','complete'))
@@ -1213,7 +1278,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                         raise
                     skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
                 db.set_progress_handler(lambda:int(source_stopped()),1000)
-            ranking=rank_source(db,lexical,match,vectors,filters,private,WORD_WEIGHT if mode in {'semantic','hybrid'} else 1,
+            ranking=rank_source(db,lexical,match,vectors,filters,private,weight if mode in {'semantic','hybrid'} else 1,
                                 exact)
         ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip(),rules={})
         ranking.word_rules=word_rules
@@ -1273,7 +1338,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if observe:
             observe(name,**{key:state[key] for key in ('kb','access','attempted','queried','match_count','outcome','index','words',
                                                        'reason') if key in state})
-    rankings={};states=[];provider_rows=[]
+    rankings={};states=[];provider_rows=[];modes={};kept={}
     for place,alias in enumerate(selected):
         info=catalog.get(alias,{})
         if deadline<math.inf and len(selected)>1:
@@ -1295,6 +1360,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if observe:
             observe('Catalog search',kb=alias)
         db=databases[alias]
+        mode,weight=(args['mode'],WORD_WEIGHT) if args.get('mode') else default_mode(db,term)       # search_source reads both
+        modes[alias]=mode
         if stopped():
             states.append(dict(kb=alias,outcome='incomplete',match_count=0,
                                reason='search cancelled' if cancelled() else 'search deadline reached',
@@ -1308,21 +1375,22 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             read_changes(db)
             source_deadline[0]=min(deadline,time.monotonic()+share)
         try:
-            key=None
+            key=stamp=None
             private_source='private_records' in info.get('tools',[])
             revision,_=catalog_revision(db,info)
             if revision is not None and not private_source:     # each read of a private record checks its access again
                 _,sidecar=catalog_revision(db,info,cache=True)
-                key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,
-                            _vector_stamp(db) if mode in {'semantic','hybrid'} else None,
+                stamp=_vector_stamp(db) if mode in {'semantic','hybrid'} else None
+                key=_token([alias,revision,sorted(info.get('tools',[])),mode,sidecar,stamp,
                             {name:value for name,value in args.items() if not name.startswith('_') and name not in
                              ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes')}])
             ranking,state=_known_ranking(key) or search_source(db,alias,info)
             with limited([db],source_stopped):
                 ranking.advance(db,min(len(ranking),offset+count))
-            if key is not None and state['_repeatable'] and (state.get('semantic') or {}).get('index') not in {
-                    'semantic-loading','semantic-unavailable'}:
-                _keep_ranking(key,(ranking,state))
+            semantic=state.get('semantic') or {}
+            if key is not None and state['_repeatable'] and 'full_size_loading' not in semantic and semantic.get('index') not in {
+                    'semantic-loading','semantic-unavailable'} and (stamp is None or stamp==_vector_stamp(db)):
+                kept[key]=ranking,state
             rankings[alias]=ranking;states.append(dict(state))
         except (OSError,ValueError,KeyError,sqlite3.Error) as exc:
             late=interrupted(exc)
@@ -1330,6 +1398,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                index=('cancelled' if cancelled() else 'deadline-exceeded') if late else 'unavailable',
                                reason=('search cancelled' if cancelled() else 'search deadline reached') if late else str(exc)))
         report('Catalog outcome',states[-1])
+    _keep_rankings(kept)
     if deadline<math.inf:
         deadline=time.monotonic()+LINK_SECONDS          # the records and the links of the page have their own time
     # The place in each source gives the order across the sources. The scores of two sources have no common scale.
@@ -1366,7 +1435,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             except sqlite3.Error:
                 continue        # each row below then reports its own gap
         for alias,(kind,ident,revision),local_rank in page:
-            ranking=rankings[alias];found=(kind,ident,revision);key=(alias,*found)
+            ranking=rankings[alias];found=(kind,ident,revision);key=(alias,*found);mode=modes[alias]
             try:
                 matched=[]
                 if kind=='discovery':
@@ -1447,6 +1516,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if state.get('subject_words_omitted'):
             action=' '.join(filter(None,(action,'Records that hold only some of the subject words are outside this result. '
                                                 'A call for each word of subject_words_omitted finds them.')))
+        semantic=state.get('semantic') or {}
+        if semantic.get('count',0)<semantic.get('total',0):
+            action=' '.join(filter(None,(action,f"The vectors give the {semantic['count']} nearest of {semantic['total']} records. "
+                                                f"Repeat the query with \"vector_limit\": {semantic['total']} for every record.")))
         if state.get('language_unknown'):
             action=' '.join(filter(None,(action,f"{state['language_unknown']} further matches record no language. "
                                                 'The language "und" selects them.')))

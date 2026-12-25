@@ -180,16 +180,16 @@ def resolve(model):
     try:
         _need(path.is_file() and not path.is_symlink(), 'it is no regular file')
         return _defined(json.loads(path.read_text(encoding='utf-8')), str(path.resolve().parent))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f'the vector definition {path} has a fault: {error}') from error
 
 
 def missing_files(model):
-    """The files of a model that are absent or have another size than the definition states."""
+    """The files of a model that are absent or unreadable, or have another size than the definition states."""
     record = resolve(model)
     folder = Path(record['folder'])
     return [row['path'] for row in record['definition']['files']
-            if not (folder / row['path']).is_file() or (folder / row['path']).stat().st_size != row['bytes']]
+            if not os.path.isfile(folder / row['path']) or os.path.getsize(folder / row['path']) != row['bytes']]
 
 
 def declared(source):
@@ -202,7 +202,7 @@ def declared(source):
         value = json.loads(place.read_text(encoding='utf-8'))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise ValueError(f'the file {place} has a fault: {error}') from error
     if not isinstance(value, dict) or 'vectors' not in value:
         return None
@@ -216,5 +216,9 @@ def declared(source):
     _need(isinstance(name, str) and name, f'the key vectors of {place} names no definition file')
     _need(not Path(name).is_absolute(), f'kb.json names the vector definition {name}, and the path is not relative')
     path = place.parent / name
-    _need(path.is_symlink() or path.exists(), f'kb.json names the vector definition {name}, and this file does not exist')
+    try:
+        found = path.is_symlink() or path.exists()
+    except OSError:
+        found = True        # resolve() names the fault of a path that the program cannot read
+    _need(found, f'kb.json names the vector definition {name}, and this file does not exist')
     return resolve(path)
