@@ -19,6 +19,14 @@ title: Save and recall project evidence
 2. **Read the prior evidence.** Run `eng_sk status REQUEST_ID --detail task`. Task status follows links among that request’s records and reports candidates for reuse. An exact logbook entry lookup uses the segment and ordinal instead. Run `eng_sk status REQUEST_ID --detail decisions` for each decision behind the request, its reason and its sources.
 3. **Inspect an affected result.** If the drawing limits change, inspect the diameter comparison again. The launcher can identify dependent stages when the records contain those links. It reports uncertainty when the evidence cannot establish reuse. [Task status and scoped recall](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#read-task-status-and-scoped-recall)
 
+## Record work outside the launcher
+
+1. **Send the record.** After direct work, send one JSON object with the object, the goal, the result, the checks and the failures with their causes to `eng_sk record`. Leave out each value that you do not know: the reply names it in `missing`. [Fields and example](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#record-work-outside-the-launcher)
+2. **Find it again.** `eng_sk recall "Harbor gate winch"` gives the record in `context.reported_work` and its causes in `context.failures`. The start text of a session names it too.
+3. **Check it before use.** The status is `REPORTED`: the launcher confirmed nothing. Read the named files and the commit, and run the check again before you use the result.
+
+A logbook entry is an observation in a separate private folder, and a reader finds it by its segment and ordinal. A record of `eng_sk record` stands in the project journal beside the launcher tasks, and the recall finds it by its object.
+
 ## Find and apply a knowledge-base checklist
 
 1. **Select the source.** Ask Knowledge Search for the NASA verification preparation checklist, resource `R-SEH-VERIFY-READY`, revision 1, snapshot `nasa-base-03`.

@@ -10,7 +10,7 @@ import subprocess
 import sys
 from . import (action_mcp, commands as catalogue, components, dispatch, local_models, operations, policy, providers,
                registry)
-from .state import Store, require, text
+from .state import Store, require, text, unique_object
 
 
 def reference_count(value):
@@ -413,6 +413,18 @@ def read():
     return value
 
 
+def read_exact():
+    """Read one JSON object and refuse a duplicate field and a number that JSON does not permit."""
+    from .session_start import invalid_constant
+
+    try:
+        value = json.loads(sys.stdin.read(), object_pairs_hook=unique_object, parse_constant=invalid_constant)
+    except RecursionError:
+        raise ValueError("the object holds a depth that the command cannot read") from None
+    require(type(value) is dict, "supply one JSON object")
+    return value
+
+
 def require_planning(store, state):
     require(policy.resolve(store, state)["harness"], "harness off")
     components.require_skills(
@@ -675,6 +687,8 @@ def invoke(store, args):
                 if (capability_id, entry_point) == ("planned-operation", "eng_sk prepare"):
                     return operations.prepare(store, data["operation"], data["request"])
         return job
+    if action == "record":
+        return operations.record_work(store, read_exact())
     if action == "delegate":
         from .delegation import check_delegation, delegate
 
@@ -805,6 +819,8 @@ def main(argv=None):
                         help=f"number of references of one page, or all. The default is {operations.PASSAGE_PAGE} for the documents, "
                              f"{operations.PASSAGE_PAGE} for the helpers and {operations.RECALL_PAGE} for the other sources")
     recall.add_argument("--after", help="cursor of the previous page")
+    commands.add_parser("record", help="record work that an agent did outside the launcher from JSON on stdin; the record is REPORTED "
+                                       "and gives no authority")
     delegate = commands.add_parser("delegate", help="prepare a part of a request for another agent from JSON on stdin")
     delegate.add_argument("--check", action="store_true",
                           help="compare the return of the agent with its receipt from JSON on stdin")

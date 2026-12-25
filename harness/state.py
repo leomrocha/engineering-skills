@@ -177,6 +177,7 @@ STAGE_JOURNAL = (
     "decision_rules",
     "decision_goals",
     "decision_records",
+    "reported_work",
 )
 
 
@@ -253,6 +254,7 @@ class Store:
             decision_rules={},
             decision_goals={},
             decision_records={},
+            reported_work={},
         )
 
     def read_state(self):

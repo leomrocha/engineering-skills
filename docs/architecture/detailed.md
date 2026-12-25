@@ -142,7 +142,7 @@ flowchart TD
     words["Stored words of the project files, in the user cache"] --> recall
     recall --> context["Context: subject, work and permissions, goal, exclusions, instructions, decisions, failures, earlier work, changed sources and gaps"]
     recall --> current["Working memory: task state"]
-    recall --> episodic["Episodic memory: verified cases, failures, stage results and private logs"]
+    recall --> episodic["Episodic memory: verified cases, failures, reported work, stage results and private logs"]
     recall --> pinned["Semantic memory: documents and pinned knowledge evidence"]
     recall --> procedural["Procedural memory: procedures and scripts"]
     recall --> decisions["Decision memory: owner rules, conflicts, routes, choices and preferences"]

@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "8f4438200843a7828e3b6a6eee5730afd9e936ac032c0b30cea47c83955deeab"
+    "sha256": "5e6dd8468c7d2c61e4b641e7284140f13253d26ca8606e7605d6af8308631739"
   },
   "files": [
     ".env.example",
@@ -81,6 +81,7 @@
     "harness/policy.py",
     "harness/providers.py",
     "harness/registry.py",
+    "harness/reported_work.py",
     "harness/reporting.py",
     "harness/requests.py",
     "harness/procedure.py",
@@ -95,6 +96,7 @@
     "tests/test_planning.py",
     "tests/test_stage_decisions.py",
     "tests/test_stage_integration.py",
+    "tests/test_reported_work.py",
     "tests/test_reporting.py",
     "tests/test_stage_context_reuse.py",
     "tests/test_goal_receipt_eligibility.py",

@@ -48,7 +48,7 @@ NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel 
 def recorded_work(directory, limit=SESSION_TEXT):
     """Return the recorded work of a project for a new or a compacted context, in at most `limit` characters, or an empty text.
 
-    The text names open tasks, each different cause of a failure and the counterexamples. It gives no permission. The function
+    The text names open tasks, each different cause of a failure, the counterexamples and the REPORTED records. It gives no permission. The function
     writes nothing.
     """
     try:
@@ -67,7 +67,7 @@ def recorded_work(directory, limit=SESSION_TEXT):
         except NameError:
             reason = "A required registered component is unavailable."
         return f"{RECORDED}unavailable: {reason}"
-    lists = {name: found.pop(name) for name in ("unfinished", "failures", "counterexamples", "other_sessions_next")}
+    lists = {name: found.pop(name) for name in ("unfinished", "failures", "counterexamples", "reported", "other_sessions_next")}
     if not (found["total"] or found.get("unreadable_records") or lists["other_sessions_next"]):
         return ""
     shown = {name: [] for name in lists}

@@ -15,7 +15,7 @@ import sys
 import time
 import unicodedata
 
-from . import components, goal_protection, incidents, local_models, passages, registry
+from . import components, goal_protection, incidents, local_models, passages, registry, reported_work
 from .decision_memory import (
     LEVELS, GoalLog, applied_level, chain, level_record, open_points, object_decisions, record_selection, rule_event, status_command, stored_records,
     warning_text,
@@ -3147,6 +3147,7 @@ def recall_fit(payload, related, render):
              **({"match": row["match"]["reason"]} if "match" in row else {}),
              **({"task": row["task"]} if row.get("task") not in (None, row["reference"]["id"]) else {}),
              **({"differing_fields": row["differing_fields"]} if "differing_fields" in row else {}),
+             **({"reported_result": row["reported_result"]} if "reported_result" in row else {}),
              **({"cause": shortened(cause)} if (cause := group["cause"] if group else row.get("cause")) else {}),
              **(group_row(group) if group else {}), "memory": row["memory"]}
             for row, group, _ in ordered]
@@ -3154,7 +3155,9 @@ def recall_fit(payload, related, render):
     total = len(first) + len(repeated)
     given_rows = [0, *itertools.accumulate(not again for _, _, again in ordered)]
     given_causes = [0, *itertools.accumulate(group is not None for _, group, _ in ordered)]
-    reasons = list(dict.fromkeys(shortened(row["reason"]) for row in related["counterexamples"] if row["reason"]))
+    reasons = list(dict.fromkeys(
+        (f"{reported_work.STATUS}: " if row["origin"] == "reported" else "") + shortened(row["reason"])
+        for row in related["counterexamples"] if row["reason"]))
     unread = sum(not row["reason"] for row in related["counterexamples"])
     rules, conflicts = (sum(row["reference"]["kind"] == kind for row in rows) for kind in MANDATORY_KINDS)
     limits = list(dict.fromkeys(row["text"] for row in related["exclusions"]))
@@ -3224,9 +3227,22 @@ def recall_fit(payload, related, render):
 
 
 def group_row(group):
-    """Return the counts of one cause for a short reply, and the failure codes when the cause is absent."""
-    codes = {"failure_codes": group["failure_codes"]} if group["cause"] is None and group["failure_codes"] else {}
-    return dict(runs=group["runs"], attempts=group["attempts"], **codes)
+    """Return the counts of one cause for a short reply, and the failure codes when the cause is absent.
+
+    A group with a reported record also gives its statuses, its first correction and, without a cause, its first failure.
+    """
+    row = dict(runs=group["runs"], attempts=group["attempts"])
+    if group["cause"] is None and group["failure_codes"]:
+        row["failure_codes"] = group["failure_codes"]
+    if reported_work.STATUS in group["statuses"]:
+        row["statuses"] = group["statuses"]
+        for name, key in (("failures", "failure"), ("corrections", "correction")):
+            texts = group.get(name, ()) if name == "corrections" or group["cause"] is None else ()
+            if texts:
+                row[key] = shortened(texts[0])
+            if len(texts) > 1:
+                row[f"{name}_total"] = len(texts)
+    return row
 
 
 def cause_order(rows, causes):
@@ -6629,6 +6645,9 @@ def prepare(store, op, request):
         fingerprint = digest([store.key, store.session, op, request])
         if ident in state["jobs"]:
             require_same_request(store, state["jobs"][ident], op, request)
+        else:
+            require(not ident.startswith(reported_work.PREFIX),
+                    f"the prefix {reported_work.PREFIX} belongs to the records of eng_sk record; choose another request ID")
         current_job = verified_prepare_job(store, state, ident, fingerprint)
         runner = (
             policy.get("stage_control", {})
@@ -8992,6 +9011,7 @@ def record_owner_level(store, state, job, reply):
 def continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_reply=None):
     """Run a request, or continue the active to-goal assignment, and name the level that applied."""
     state = store.snapshot()
+    require(not is_report(state, request_id), REPORT_ACTION)
     value = _continue_goal(store, request_id, resume=resume, via_mcp=via_mcp, prepared_reply=prepared_reply)
     if request_id not in state["jobs"]:
         state = store.snapshot()
@@ -10149,7 +10169,7 @@ def readable_journal(store, state):
 
     One defective field leaves the other fields of its record and the other records in the reply. A task with a defective
     session belongs to no known session, so no session receives it. `unreadable.jobs` keeps the original of each changed task
-    for its digest. The function changes no record of the given state.
+    for its digest. Each record of work outside the launcher becomes a task with the status REPORTED, in this copy only. The function changes no record of the given state.
     """
     if "unreadable" in state:
         return state
@@ -10174,6 +10194,19 @@ def readable_journal(store, state):
             defects.append(f"malformed active revision of the procedure {operation}")
     defects += [f"malformed record in {name}" for name in ("attempts", "stage_handoffs") for row in state.get(name, {}).values()
                 if not isinstance(row, dict) or not isinstance(row.get("status"), str)]
+    reported = state.get("reported_work", {})
+    if not isinstance(reported, dict):
+        defects.append("malformed map of the reported work")
+        reported = {}
+    for ident, entry in reported.items():
+        if ident in state["jobs"]:
+            defects.append(f"a task of the launcher has the ID of the reported record {ident}; the recall gives the task")
+            continue
+        try:
+            jobs[ident] = reported_work.view(store, state, ident, entry, PRIVATE_TEXT)
+        except (*RECORD_ERRORS, RecursionError):
+            own = isinstance(entry, dict) and own_job(store, entry)
+            defects.append(f"malformed reported record {ident}" if own else "malformed reported record")
     return dict(state, jobs=jobs, active=active, unreadable=dict(defects=defects, jobs=originals))
 
 
@@ -10249,7 +10282,7 @@ FAILED_STATUSES = {"FAILED", "BLOCKED", "QUARANTINED", "INTERRUPTED", "CANCELLED
 
 def job_clock(job):
     """Return the recorded time of a task, or None."""
-    clock = job.get("completed", job.get("started", job.get("prepared_at")))
+    clock = job.get("completed", job.get("started", job.get("prepared_at", job.get("recorded_at"))))
     return clock if type(clock) in (int, float) and math.isfinite(clock) else None
 
 
@@ -10260,10 +10293,20 @@ def failed_attempts(job):
     return found, not isinstance(rows, list) or len(found) < len(rows)
 
 
+def private_report(value):
+    """True for a text of a reported record that no recall shows."""
+    return bool(PRIVATE_TEXT.search(value) or ACCESS_VALUE.search(value))
+
+
+def withheld_text(record, value):
+    """True for a text of a failure that no recall shows."""
+    return private_report(value) if record.get("status") == reported_work.STATUS else bool(PRIVATE_TEXT.search(value))
+
+
 def readable_code(record):
     """Return the failure code of a record, or None. A code names the kind of a failure and is no cause."""
     code = record.get("failure_code")
-    return code.strip() if isinstance(code, str) and code.strip() and not PRIVATE_TEXT.search(code) else None
+    return code.strip() if isinstance(code, str) and code.strip() and not withheld_text(record, code) else None
 
 
 def recorded_cause(ident, record, job=None):
@@ -10278,7 +10321,7 @@ def recorded_cause(ident, record, job=None):
     if not isinstance(cause, str) or not cause.strip():
         code = readable_code(record)
         return None, f"the record of task {ident} holds no cause" + (f"; its failure code is {code}" if code else "")
-    if PRIVATE_TEXT.search(cause):
+    if withheld_text(record, cause):
         return None, f"the cause of task {ident} holds a path or a protected word; read it with eng_sk status {ident}"
     return cause.strip(), None
 
@@ -10290,8 +10333,10 @@ def attempt_causes(ident, job):
     """
     def attempt(record, clock, present=None):
         cause, missing = recorded_cause(ident, record, present)
+        stated = {key: value.strip() for key in ("failure", "correction") if isinstance(value := record.get(key), str)
+                  and value.strip() and not private_report(value)} if record.get("status") == reported_work.STATUS else {}
         return dict(cause=cause, missing=missing, status=record.get("status"), failure_code=readable_code(record),
-                    time=clock if type(clock) in (int, float) else None)
+                    time=clock if type(clock) in (int, float) else None, **stated)
 
     attempts, _ = failed_attempts(job)
     found = [attempt(row, row.get("time")) for row in attempts]
@@ -10325,14 +10370,25 @@ def with_time(item, clock):
         item["last"] = clock if item["last"] is None else max(item["last"], clock)
 
 
+def add_stated(item, attempt):
+    """Add the failure and the correction that a reported record states. An item without a reported record gets no key."""
+    for key, name in (("failure", "failures"), ("correction", "corrections")):
+        if key in attempt and attempt[key] not in item.setdefault(name, []):
+            item[name].append(attempt[key])
+
+
 def task_causes(attempts):
-    """Return one row for each different cause of one task, the oldest first. Attempts without a cause give one row for each code."""
+    """Return one row for each different cause of one task, the oldest first. Attempts without a cause give one row for each code.
+
+    A reported failure without a cause gives an own row. `failures` and `corrections` hold the texts of a reported record.
+    """
     found = {}
     for row in attempts:
-        key = row["cause"], row["failure_code"] if row["cause"] is None else None
+        key = (row["cause"], None, None) if row["cause"] is not None else (None, row["failure_code"], row.get("failure"))
         item = found.setdefault(key, dict(cause=row["cause"], status=None, failure_code=None, attempts=0, first=None, last=None))
         item.update(status=row["status"], failure_code=row["failure_code"], attempts=item["attempts"] + 1)
         with_time(item, row["time"])
+        add_stated(item, row)
     return list(found.values())
 
 
@@ -10371,14 +10427,16 @@ def failure_groups(store, jobs, attempts, objects=None):
                 first=None, last=None))
             item["runs"].add(first)
             item["attempts"] += 1
-            item["retries"] += bool(number) or first != ident
+            # Two failures of one reported record are no retries, unless the record continues an earlier task.
+            item["retries"] += bool(number) and row["status"] != reported_work.STATUS or first != ident
             item["tasks"][ident] = job.get("status", "UNKNOWN")
             if row["failure_code"]:
                 item["codes"][row["failure_code"]] = None
             if isinstance(job.get("input_digest"), str):
                 item["inputs"].add(job["input_digest"])
             with_time(item, row["time"])
-    found = [dict(cause=item["cause"], **{key: item[key] for key in ("object", "operation") if key in item}, runs=len(item["runs"]),
+            add_stated(item, row)
+    found = [dict(cause=item["cause"], **{key: item[key] for key in ("object", "operation", "failures", "corrections") if key in item}, runs=len(item["runs"]),
                   attempts=item["attempts"], retries=item["retries"], inputs=len(item["inputs"]),
                   failure_codes=list(item["codes"]), tasks=list(item["tasks"]),
                   statuses=dict(sorted(Counter(map(str, item["tasks"].values())).items())), first=item["first"], last=item["last"])
@@ -10426,6 +10484,16 @@ def recorded_counterexamples(store, state, rows):
     items = list(found.values())
     for ident, row in rows.items():
         job, reason = jobs[ident], None
+        if reported_work.is_view(job):
+            for place, item in reported_work.parts(job["reported"], "counterexamples"):
+                reason = reported_work.readable(item.get("reason"))
+                if private := reason is None or private_report(reason):
+                    gaps.append(dict(field="counterexamples", task=ident, search=task_status_command(store, ident), reason=(
+                        f"counterexample {place + 1} of the record {ident} holds no readable reason, a path or a protected word")))
+                items.append(dict(origin="reported", task=ident, object=row["scope"].get("object"), operation=None,
+                                  status=reported_work.STATUS, reason=None if private else reason, read=task_status_command(store, ident),
+                                  memory="episodic", reference=row["reference"], authority="NONE"))
+            continue
         try:
             if stated := job.get("counterexample"):
                 reason = stated.get("reason") if isinstance(stated, dict) else stated
@@ -10602,6 +10670,20 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
             digest(record)
         except RECORD_ERRORS:
             diagnostics.append("malformed task record")
+            continue
+        if reported_work.is_view(job):
+            # Only a search for earlier work reads a record. The recall of one task compares stored results.
+            if objects is not None:
+                result = job["reported"].get("result")
+                stated = result if isinstance(result, str) else None if result is None else encode(result).decode()
+                fields = dict(status=reported_work.STATUS, task=ident, **(
+                    {"reported_result": shortened(stated)} if stated and not private_report(stated) else {}))
+                add("reported-work", ident, job["revision"], job["entry"], original_scope, "reported_work", fields,
+                    reason=reported_work.REASON, timestamp=job["recorded_at"])
+                if attempts := attempt_causes(ident, job):
+                    add("failure", ident, job["revision"], job["entry"], original_scope, "reported_work",
+                        dict(status=reported_work.STATUS, task=ident, cause=attempts[-1]["cause"]),
+                        reason=reported_work.REASON, timestamp=job["recorded_at"])
             continue
         status = job.get("status", "UNKNOWN")
         revision = job.get("receipt_revision", job.get("revision") or 1)
@@ -10901,13 +10983,13 @@ def recall_projection(store, state, scope, *, bounds=None, excluded=None, curren
 
 MEMORY_ROLES = {
     "working-state": "working",
-    **dict.fromkeys(("case-memory", "failure", "stage-result", "private-log"), "episodic"),
+    **dict.fromkeys(("case-memory", "failure", "reported-work", "stage-result", "private-log"), "episodic"),
     **dict.fromkeys(("knowledge", "document"), "semantic"),
     **dict.fromkeys(("procedure", "procedure-revision", "helper"), "procedural"),
     **dict.fromkeys(("decision", "decision-route", "option-decision", "decision-rule", "conflict", "report-preference"),
                     "decision"),
 }
-RELATED_KINDS = (*MANDATORY_KINDS, "case-memory", "decision", "option-decision", "failure", "knowledge",
+RELATED_KINDS = (*MANDATORY_KINDS, "case-memory", "decision", "option-decision", "failure", "reported-work", "knowledge",
                  "decision-route", "stage-result", "working-state", "private-log")
 RECALL_PAGE = 200
 # A reader looks at the first 3 to 5 references of a search by words. The default gives about ten times as many.
@@ -10916,6 +10998,17 @@ PASSAGE_SOURCES = ("documents", "helpers")
 EVERY_MATCH = 10**9
 RECALL_INPUT = "supply the complete text of the request on standard input"
 RECALL_SOURCES = ("tasks", "documents", "helpers", "procedures", "preferences", "knowledge")
+
+
+def reported_row(ident, job, row):
+    """Return one reported record for the start text of a session. A result with a path or a protected word stays in the record."""
+    given = job["reported"]
+    result = given.get("result")
+    result = result if isinstance(result, str) or result is None else encode(result).decode()
+    points = given.get("open_points")
+    return dict(task=ident, object=row["scope"].get("object"), status=reported_work.STATUS,
+                result=None if result is None or private_report(result) else shortened(result),
+                open_points=len(points) if isinstance(points, list) else None)
 
 
 def session_records(store, state):
@@ -10956,7 +11049,10 @@ def session_records(store, state):
         failures=[{"cause": item["cause"], "object": shown(item)["object"], "operation": item["operation"],
                    **group_row(item)} for item in failure_groups(
             store, state["jobs"], attempts, {ident: row["scope"].get("object") for ident, row in rows.items()})],
-        counterexamples=[{key: item[key] for key in ("operation", "reason")} for item in counterexamples],
+        counterexamples=[{key: item[key] for key in ("operation", "reason", "status") if key in item} for item in counterexamples],
+        reported=[shown(reported_row(ident, state["jobs"][ident], rows[ident])) for ident in sorted(
+            (ident for ident in rows if reported_work.is_view(state["jobs"][ident])),
+            key=lambda ident: -state["jobs"][ident]["recorded_at"])],
         other_sessions_next=other_sessions_next(store, others, None))
 
 
@@ -11072,7 +11168,7 @@ def asked_objects(objects, goals, limits):
 
 def task_rows(state, related, asked):
     """Return one reference for each earlier task of the asked objects: the outcome when one exists."""
-    order, found = ("case-memory", "failure", "working-state"), {}
+    order, found = ("case-memory", "failure", "working-state", "reported-work"), {}
     for row in related["references"]:
         kind, ident = row["reference"]["kind"], row["reference"]["id"]
         if kind in order and ident in state["jobs"] and row["scope"].get("object") in asked:
@@ -11242,6 +11338,23 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
                                                           "language or an implicit wish gives not_stated"))
     work.update(obligations=obligation_rows(route_obligations(selected, work)), authority="NONE")
 
+    reported = []
+    for row in related["references"]:
+        ident = row["reference"]["id"]
+        if row["reference"]["kind"] != "reported-work" or ident not in jobs or row["scope"].get("object") not in asked:
+            continue
+        job = jobs[ident]
+        stated, withheld = reported_work.readable_parts(job["reported"], PRIVATE_TEXT)
+        if row["scope"].get("object") is None and "object" in job["reported"]:
+            withheld.insert(0, "object")
+        read = status_command(store, ident, "record")
+        reported.append(dict(status=reported_work.STATUS, task=ident, revision=job["revision"], object=row["scope"].get("object"), **stated,
+                             missing=[{key: item for key, item in gap.items() if key != "id"} for gap in job["missing"]],
+                             memory=row["memory"], reference=row["reference"], authority="NONE", reason=row["reason"], read=read))
+        gaps += [dict(field=f"reported_work.{name}", task=ident, search=read,
+                      reason=f"the field {name} of the record {ident} holds a path, a protected word or no readable text")
+                 for name in dict.fromkeys(withheld)]
+
     decisions, unread = object_decisions(store, state, asked, PRIVATE_TEXT)
     gaps += [dict(field="decisions", reason=reason) for reason in unread]
     gaps += related["counterexample_gaps"]
@@ -11267,6 +11380,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
                   decisions=listed("decisions", decisions),
                   failures=dict(listed("failures", failures), groups=part(groups)),
                   counterexamples=part(related["counterexamples"]), unfinished=part(unfinished), earlier_work=listed("earlier_work", earlier),
+                  reported_work=part(reported),
                   changed_sources=listed("changed_sources", changed))
     for row in sources:
         # The context reads the journal for each search, also when the caller selects another source.
@@ -11497,6 +11611,7 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         text = text.strip()
         require(text, "supply the text of the request")
     if task is not None:
+        require(task in state["jobs"] or not is_report(state, task), REPORT_ACTION)
         require(task in state["jobs"] and own_job(store, state["jobs"][task]), "unknown request ID")
     require(set(sources) <= {*RECALL_SOURCES, "all"}, "unknown recall source")
     require(limit in (None, "all") or type(limit) is int and limit > 0, "limit must be a positive number or all")
@@ -11604,7 +11719,7 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
     if recovery and "rest" in recovery:
         recovery["rest"]["command"] = recall_command(
             store, repeat, operation=operation, task=task, sources=("knowledge",), limit="all")
-    own = [job for job in state["jobs"].values() if isinstance(job, dict) and own_job(store, job)]
+    own = [job for job in readable_journal(store, state)["jobs"].values() if isinstance(job, dict) and own_job(store, job)]
     counts, without = {}, 0
     for job in own:
         try:
@@ -11746,9 +11861,30 @@ def cancel_publication(store, job):
         job["gap"] = reading["reason"]
 
 
+REPORT_ACTION = ("the ID names reported work of eng_sk record. The launcher does not run it: read it with eng_sk status, "
+                 "and correct it with eng_sk record")
+
+
+def is_report(state, ident):
+    """True when an ID names a reported record and no task of the launcher."""
+    rows = state.get("reported_work")
+    return isinstance(rows, dict) and ident in rows and ident not in state["jobs"]
+
+
+def record_work(store, value):
+    """Record work that an agent did outside the launcher. The record is REPORTED and gives no authority."""
+    return reported_work.record(
+        store, value, private_text=PRIVATE_TEXT, command=lambda ident: task_status_command(store, ident),
+        allowed=lambda state: require(resolve(store, state)["harness"], "harness off"))
+
+
 def job_action(store, action, ident, *, detail=None, since=None, reference=None, via_mcp=False, force=False):
     if action == "status":
         state = store.snapshot()
+        if is_report(state, ident):
+            require(since is None and reference is None, "a reported record has no task references; use --detail record")
+            return reported_work.status(store, state, ident, lambda name: status_command(store, name, "record"),
+                                        stored=detail == "record")
         if detail == "decisions":
             return chain(store, state, ident, PRIVATE_TEXT)
         if detail == "record":
@@ -11791,6 +11927,7 @@ def job_action(store, action, ident, *, detail=None, since=None, reference=None,
             task["decision_history_reference"] = dict(request_id=ident, tool="eng_sk_status", detail="task")
         return task
     with store.transaction() as state:
+        require(not is_report(state, ident), REPORT_ACTION)
         require(ident in state["jobs"], "prepared job unavailable")
         job = state["jobs"][ident]
         require(job["session"] == store.session, "different session")

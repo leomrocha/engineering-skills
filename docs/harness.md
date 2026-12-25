@@ -285,6 +285,7 @@ The field `context` groups the records for the request. Each page of one search 
 - `counterexamples`: with `origin: "procedure"`, each counterexample of the active revision of the procedure and of the revision that a task used, with `expected: true` when the row states expected values. `read` is the command that shows it. With `origin: "task"`, a verified task whose check rejects the result.
 - `unfinished`: each task without an end. `process` is `RUNNING`, `ENDED` or `UNKNOWN` for a claimed task. `effect.state` is `unknown` when the journal holds a prepared publication, a handoff or a sent request without a result; `target` names its recorded target. Compare the target with the receipt before another run. `none` states that the journal shows no effect. It proves nothing about a program that writes outside the launcher. The command does not open the target, and it gives no permission to run, resume, recover or cancel the task.
 - `earlier_work`: each verified task whose method, input and artifact pins agree now, with its recorded `conditions`. `scope` gives the recorded identity, such as `purpose`, `stage` and `occurrence`; the task items of `exclusions`, `failures` and `changed_sources` give it too. A condition with a path or a protected word is absent, and a gap names it. Check the scope before reuse. The item grants no permission, and its reference stays `UNKNOWN`.
+- `reported_work`: each record of [work outside the launcher](#record-work-outside-the-launcher). An item gives `status: "REPORTED"`, `task`, `revision`, the recorded fields, `missing` and `authority: "NONE"`. Its failures also stand in `failures` and in the groups, with `corrections` and `statuses: {"REPORTED": N}`, and its counterexamples in `counterexamples` with `origin: "reported"`. A text with a path out of the project or a protected word is absent, and a gap names the field and the command that reads it. `first` and `last` stay `null` for a reported failure.
 - `changed_sources`: each verified task whose pins do not agree. `state` is `changed`, or `unknown` when a pin or a file is absent. `reason` names the check. Do not reuse the result before a new check.
 - `gaps`: each field without a record, and each source that the command did not search or read completely, with the command that searches it. The command fills no gap.
 
@@ -293,7 +294,7 @@ Each list gives `total` and its first 200 items. `--limit` sets another number. 
 `memory` names the role of each reference in one of five values:
 
 - `working`: the state of a task.
-- `episodic`: a verified case, a failure, a stage result or a private log.
+- `episodic`: a verified case, a failure, a record of reported work, a stage result or a private log.
 - `semantic`: a document or a knowledge record.
 - `procedural`: a procedure, a script or an instruction file.
 - `decision`: a rule, a conflict, a route, a choice or a preference.
@@ -363,18 +364,60 @@ uv run --offline --no-sync python -B benchmarks/project_context.py
 
 A new session, a compacted session and another agent hold no text of the earlier conversation. The project journal holds each recorded task. Read it in this order:
 
-1. **Read the start text.** The Claude plugin gives the router and then `Recorded work of this project:` with one JSON object at each `SessionStart` event. It holds `total`, `unfinished`, `failures`, `counterexamples` and `other_sessions_next`. Each list shows the rows that fit, and a field such as `failures_omitted` gives the number of the others. Router and list use at most 10,000 characters together. A project without a recorded task gives the router only. `unreadable_records` gives the number of defects in the records; the other records stay in the list. A task with a defective field stays too, and `diagnostics` of `eng_sk recall` names the field. A task with a defective session belongs to no known session, so the list leaves it out. `object` is `null` when the recorded name holds a path or a protected word, and `withheld_objects` gives the number of these names. A row for the attempts without a recorded cause gives `cause: null` and their `failure_codes`. `unavailable:` states why the script cannot read the journal; the session starts without the list.
+1. **Read the start text.** The Claude plugin gives the router and then `Recorded work of this project:` with one JSON object at each `SessionStart` event. It holds `total`, `unfinished`, `failures`, `counterexamples`, `reported` and `other_sessions_next`. `reported` gives each record of work outside the launcher with the word `REPORTED`, its result and the number of its open points. Each list shows the rows that fit, and a field such as `failures_omitted` gives the number of the others. Router and list use at most 10,000 characters together. A project without a recorded task gives the router only. `unreadable_records` gives the number of defects in the records; the other records stay in the list. A task with a defective field stays too, and `diagnostics` of `eng_sk recall` names the field. A task with a defective session belongs to no known session, so the list leaves it out. `object` is `null` when the recorded name holds a path or a protected word, and `withheld_objects` gives the number of these names. A row for the attempts without a recorded cause gives `cause: null` and their `failure_codes`. `unavailable:` states why the script cannot read the journal; the session starts without the list.
 2. **Read every record.** Run `eng_sk recall`. A client without this plugin uses the same command. Add the name of an object to read its context only.
 3. **Read the work of another session.** Run the `command` of `other_sessions_next`.
 4. **Ask for the permission.** The list gives no permission. Run, resume, recover or cancel a task only when the user asks for it in the present session. The launcher checks the project, the session, the revision and the authority again before each effect.
 
-`/eng_sk_hook session off` removes the list. Work that no command recorded is absent from the journal. A session name is no protection: one user owns the journal.
+`/eng_sk_hook session off` removes the list. Work that no command recorded is absent from the journal: [record it](#record-work-outside-the-launcher). A session name is no protection: one user owns the journal.
 
 Run the demonstration from a source checkout. It uses invented records in a disposable project:
 
 ```sh
 uv run --offline --no-sync python -B benchmarks/session_recovery.py
 ```
+
+### Record work outside the launcher
+
+The launcher records its own tasks. An agent that changes files or examines a question without the launcher records this work with `eng_sk record`. The command reads one JSON object from standard input:
+
+```sh
+printf '%s' '{"id": "winch-angle", "object": "Harbor gate winch", "goal": "Stop the gate at 90 degrees", "files": ["src/winch.py"], "result": "The gate stops at 90 degrees.", "checks": {"passed": ["test_winch, 4 of 4"], "failed": [], "not_run": ["test with a load"]}, "failures": [{"failure": "the gate stops at 12 degrees", "cause": "the switch reads the raw count", "correction": "convert the count with the gear ratio"}]}' | eng_sk record
+```
+
+| Field | Content |
+|---|---|
+| `id` | a name for the record. Without it, the command makes one from the content |
+| `object`, `goal`, `kind` | the name of the object, the aim and the kind of work. A later request finds the record by its `object` |
+| `files`, `sources`, `open_points` | lists |
+| `result` | a text or a JSON value |
+| `checks` | an object with the lists `passed` (ran and passed), `failed` (ran and failed) and `not_run` (did not run) |
+| `failures` | a list of `failure`, `cause`, `correction`, `code` and `time` |
+| `decisions` | a list of `decision`, `reason` and `alternatives` |
+| `counterexamples` | a list of `reason`, `input` and `expected` |
+| `commit`, `date` | texts, as the writer gives them |
+| `continues` | the ID of the earlier task or record |
+| `corrects` | the number of the revision that the writer read |
+
+An item of `failures`, `decisions` or `counterexamples` can be a text. The text is then the `failure`, the `decision` or the `reason`. The text of a failure is never its cause.
+
+The reply gives `status: "REPORTED"`, `id`, `revision`, `state`, `missing`, `unknown_fields`, `authority: "NONE"` and `read`, the command that shows the record. `id` always starts with `reported:`.
+
+1. **State what you know.** Each field can be absent. The record keeps an absent field empty, and `missing` names it with the part of the replies that it affects. An empty list states that there is none. The command invents no value, date or cause. `recorded_at` is the time of the storage and not the date of the work.
+2. **Correct a record.** Send the changed fields with the same `id`. The command adds a revision (`state: "CORRECTED"`) and keeps each earlier revision unchanged. A field that you leave out keeps its value, and `null` empties it. Equal content gives `UNCHANGED` and writes nothing. With `corrects`, `later_revisions` names the revisions that you did not read. Several agents can write at the same time.
+3. **Read a record.** `eng_sk status ID` gives the present fields. `eng_sk status ID --detail record` gives each stored revision. `eng_sk recall`, the prompt hook, the start text of a session and `eng_sk delegate` give the record with the word `REPORTED`.
+
+`REPORTED` states that the launcher ran nothing and compared nothing: no file, commit or check. The record is never `VERIFIED`, gives no authority and satisfies no check. The launcher never uses its result in place of a calculation. `resume`, `recover`, `cancel` and `recall --task` refuse its ID.
+
+The command refuses, with exit code 2 and without a write: an input that is no JSON object, a duplicate field, a number that JSON does not permit, an `id` with a control character, a path out of the project or a protected word, an `id` of another session, and each call while the harness is off. A field with an unknown name stays in the record, and `unknown_fields` names it.
+
+A text with an absolute path or a protected word, such as `token` or `password`, stays in the record: the recall, the prompt hook, the start text and the assignment leave it out. The recall shows an `object` with a protected word, because the request names it. It leaves out an `object` with an absolute path or an access value, and no request finds this record by its object.
+
+```sh
+uv run --offline --no-sync python -B benchmarks/reported_work.py
+```
+
+This demonstration in the source checkout uses an invented record in a disposable project.
 
 ## Delegate a part of a request and check the return
 
@@ -384,7 +427,7 @@ uv run --offline --no-sync python -B benchmarks/session_recovery.py
 printf '%s' '{"request": "Review the wiring of panel E4. Do not edit any file.", "task": "Review panel E4 and write a report.", "inputs": ["wiring.md"], "outputs": ["report.md"]}' | eng_sk delegate
 ```
 
-1. **Send `assignment` to the receiver.** It holds the task, the request, the [instructions for the kind of work](#read-the-instructions-for-the-kind-of-work), the exclusions, the project rules, the paths of the instruction files, the decisions, the failures, the counterexamples, the unfinished tasks, the earlier work, the inputs, the outputs and the fields of the return in `returns`. It holds no digest of an instruction file or an input: the receiver computes them from the bytes that it reads.
+1. **Send `assignment` to the receiver.** It holds the task, the request, the [instructions for the kind of work](#read-the-instructions-for-the-kind-of-work), the exclusions, the project rules, the paths of the instruction files, the decisions, the failures, the counterexamples, the unfinished tasks, the earlier work, the reported work, the inputs, the outputs and the fields of the return in `returns`. It holds no digest of an instruction file or an input: the receiver computes them from the bytes that it reads.
 2. **Keep `receipt`.** It holds the expected digests, also of each present file of a folder in `outputs`, and the identity of each owner rule. The command reads each file of such a folder: name the smallest folder. `.git` and links stay out. Do not send it to the receiver.
 3. **Read `status`, then `gaps`.** `CONFLICT` (exit code 1) states that the words of the task or an output contradict the request. `conflicts` names each permission and the text that refuses it. Change the task, or ask the owner. `READY` states that the command found no contradiction. It does not prove that the task stays inside the request.
    - `CONFLICT` on `edit`: the task changes an object, and the request asks for no change or refuses it.
