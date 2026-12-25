@@ -129,11 +129,16 @@ def find_section(cited, documents):
     return ('absent' if numbers else 'unknown'), ' '.join(doc.text for doc in documents)
 
 
+def pieces_of(text):
+    """The sentences, lines and table rows of a quotation."""
+    pieces = re.split(r'\.\.\.|…|\[\.\.\.\]|\[…\]|\n+|;|\s/\s|(?<=[a-z0-9%)][.])\s+(?=[A-Z])|"\s*(?:and|,|/)?\s*"', unicodedata.normalize('NFKC', str(text)).translate(SIGNS))
+    return [part for part in pieces if words(part)]
+
+
 def quotation(text, section, documents, every):
     """Place of a quotation: section, document, elsewhere, changed (nearly equal words) or absent.
     Each sentence, line or table row of the quotation needs its own place. documents are the cited documents."""
-    pieces = re.split(r'\.\.\.|…|\[\.\.\.\]|\[…\]|\n+|;|\s/\s|(?<=[a-z0-9%)][.])\s+(?=[A-Z])|"\s*(?:and|,|/)?\s*"', unicodedata.normalize('NFKC', str(text)).translate(SIGNS))
-    parts = [part for part in pieces if words(part)]
+    parts = pieces_of(text)
     if not parts:
         return 'none'
     whole = ' '.join(doc.text for doc in documents)
@@ -436,7 +441,7 @@ def score_statement(row, documents, question, derived, log, misread=()):
             return 'b', f'{cited} has no section {row.get("section")}'
     place = quotation(quoted, section, found or documents, documents) if quoted else 'none'
     if place == 'absent':
-        if loose(quoted) in log:
+        if all(loose(part) in log for part in pieces_of(quoted)):
             return UNCLASSIFIED, 'the quotation is a text of the knowledge server and of no document'
         if calculated and (not found or re.search(r'[=×*/+]|\bx\b', plain(quoted))):
             place = 'none'      # the calculation itself stands in the place of the quotation

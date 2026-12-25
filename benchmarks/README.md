@@ -140,7 +140,7 @@ Limits of this classification:
 - A bare number inside other words, for example "20th-31st", is no evidence of an invented fact and goes to `unclassified`.
 - An intermediate value that the authors did not list goes to `unclassified` when the answer marks it as calculated, and to a when the answer marks it as sourced.
 - A step of calculation or comparison leaves no trace in the log, so the program cannot check it.
-- A statement that cites a record of the knowledge server and no document goes to `unclassified`.
+- A statement that cites or quotes a record of the knowledge server and no document goes to `unclassified`.
 
 ## Interface for authors of suites and renderers
 

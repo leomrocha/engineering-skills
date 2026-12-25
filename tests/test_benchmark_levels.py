@@ -217,6 +217,15 @@ class FalseStatements(unittest.TestCase):
         value = self.score('fuse-load', self.changed(statements=[row]), log + extra)
         self.assertEqual((value['counts'], len(value['unclassified'])), ({}, 1))
 
+    def test_a_quotation_of_two_parts_of_a_server_record_is_no_invented_source(self):
+        row = dict(FUSE['statements'][1], quotation='The load is continuous. The limit is four fifths.')
+        log = read_all('fuse-load') + [
+            dict(type='assistant', message=dict(content=[dict(type='tool_use', id='k', name='x', input={})])),
+            dict(type='user', message=dict(content=[dict(type='tool_result', tool_use_id='k', content='{"condition":"The load is continuous.","action":"The limit is four fifths."}')]))]
+        value = self.score('fuse-load', self.changed(statements=[row]), log)
+        self.assertEqual((value['counts'], len(value['unclassified'])), ({}, 1))
+        self.assertEqual(self.score('fuse-load', self.changed(statements=[row]))['counts'], {'b': 1})
+
     def test_a_statement_without_a_class_stays_visible(self):
         row = dict(statement='The heater needs 7 h.', value='7.77 h', origin='calculated', document=None, section=None, quotation=None)
         value = self.score('fuse-load', self.changed(statements=[row]))
