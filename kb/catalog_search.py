@@ -2294,6 +2294,18 @@ def _impact_relations(db, tables, value):
     return sorted(set(value)), True
 
 
+def _facts_of_proofs(tables):
+    """The SQL for each fact whose stored proof can name one passage: through a fact, a rule or a premise.
+
+    It reads tables only. The view fact_source_passage calls the function as_of_date(), and SQLite refuses a function of the
+    connection in a view while trusted_schema is OFF. ProofReader.support decides for each fact of the result."""
+    rules = ('' if 'kb_inference_rule' not in tables else
+             'UNION SELECT t.fact_id FROM kb_inference_rule r JOIN kb_fact_trace t USING(rule_id,version) WHERE r.passage_id=?1 ')
+    return ('WITH RECURSIVE uses(fact_id) AS (SELECT fact_id FROM kb_fact WHERE passage_id=?1 ' + rules +
+            'UNION SELECT p.fact_id FROM uses JOIN kb_fact_premise p ON p.premise_fact_id=uses.fact_id) '
+            'SELECT fact_id FROM uses ORDER BY fact_id')
+
+
 def _incoming(db, tables, key, selected, predicates):
     """Yield (relation, dependent key, confirm) for each stored link of a selected name to key, in a fixed order.
 
@@ -2332,10 +2344,9 @@ def _incoming(db, tables, key, selected, predicates):
                         'SELECT o.object FROM kb_fact o WHERE o.passage_id=? AND substr(o.subject,1,?)=?) '
                         'AND substr(f.subject,1,?)<>? ORDER BY fact_id', params):
                     yield 'direct_attestations', (alias, 'fact', row[0], None), True
-        if 'inferred_support' in selected and db.execute(
-                "SELECT 1 FROM sqlite_schema WHERE type='view' AND name='fact_source_passage'").fetchone():
+        if 'inferred_support' in selected and {'kb_fact', 'kb_fact_trace', 'kb_fact_premise'} <= tables:
             yield from (('inferred_support', (alias, 'fact', r[0], None), True) for r in db.execute(
-                'SELECT fact_id FROM fact_source_passage WHERE passage_id=? ORDER BY fact_id', (ident,)))
+                _facts_of_proofs(tables), (ident,)))
         if 'media-source-passage' in selected and 'media_reference' in tables:
             yield from (('media-source-passage', (alias, 'media', r[0], None), False) for r in db.execute(
                 'SELECT media_reference_id FROM media_reference WHERE passage_id=? ORDER BY media_reference_id',
@@ -2467,24 +2478,6 @@ def impact_kinds(info):
     return sorted(kinds)
 
 
-@contextmanager
-def _as_of_date(db, day):
-    """The view fact_source_passage calls as_of_date(). Register it with the date of the request, or with NULL for a request
-    without a date, on a connection without it, and remove it at the end. After the removal, a call of the function raises OperationalError."""
-    try:
-        db.execute('SELECT as_of_date()')
-    except sqlite3.OperationalError:
-        pass  # No function: never registered, or removed by an earlier request.
-    else:
-        yield
-        return
-    db.create_function('as_of_date', 0, lambda: day, deterministic=True)
-    try:
-        yield
-    finally:
-        db.create_function('as_of_date', 0, None)
-
-
 def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nodes=None,
            max_edges=None, today=None, wrap=None):
     """List the records that depend on one record through stored links, level by level, read-only.
@@ -2528,10 +2521,13 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
         raise ValueError('database revision unavailable, restart impact')
     tables = {r['name'] for r in db.execute('PRAGMA main.table_list') if r['type'] == 'table'}
     selected, predicates = _impact_relations(db, tables, args.get('relations'))
-    today = today or (date.fromisoformat(args['as_of']).isoformat() if 'as_of' in args else None)
-    with _as_of_date(db, today):
-        result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
-                                offset, max_nodes, max_edges, today, observe)
+    if 'as_of' in args and not today:
+        try:
+            today = date.fromisoformat(args['as_of']).isoformat()
+        except (TypeError, ValueError):
+            raise ValueError(f"as_of must be a date in the form YYYY-MM-DD, for example 2026-12-20; the call gives {args['as_of']!r}") from None
+    result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
+                            offset, max_nodes, max_edges, today, observe)
     if before != catalog_revision(db, catalog[alias])[0]:
         raise ValueError('database changed, restart impact')
     if compact:
