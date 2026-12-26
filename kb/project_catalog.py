@@ -1,9 +1,11 @@
 """Discover authorized project knowledge bases without copying them."""
+from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
 
@@ -106,6 +108,103 @@ def source_name(project, path):
     identity = hashlib.sha256(ref.encode()).hexdigest()[:16]
     label = re.sub(r'[^a-z0-9]+','-',path.stem.casefold()).strip('-')[:32] or 'source'
     return f'project.{label}.{identity}'
+
+
+ONTOLOGY_TABLES = {'kb_entity','kb_fact','src_source_passage'}
+
+
+def without_ontology(path):
+    """The reason why a file is no knowledge base of the improvement loop, or None. The read changes nothing."""
+    try:
+        with closing(sqlite3.connect(f'{path.as_uri()}?mode=ro',uri=True,timeout=5)) as db:
+            absent = ONTOLOGY_TABLES - {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    except sqlite3.Error as error:
+        return f'SQLite cannot read the file: {error}'
+    return 'the file has no ontology tables: ' + ', '.join(sorted(absent)) if absent else None
+
+
+def project_targets(project):
+    """The knowledge bases of a project that its improvement loop can change, in the form of tools/improvement-loop/targets.json.
+
+    kbs and targets hold each SQLite file inside the project with the ontology tables, one time. The alias of the catalogue
+    names it, else the name of the discovery. left_out names each other alias with its reason. The aliases of the package stand
+    in no list. The function writes nothing, contacts no server and opens no knowledge base outside the project."""
+    from collection_store import read_storage, routes
+    from mcp_catalog import CANONICAL_FILE, mini_file, read_config
+
+    project = Path(project).resolve(strict=True)
+    data = read_project_data(project_binding(project))
+    canonical = read_config(CANONICAL_FILE)
+    base = project/data['data_root'] if 'data_root' in data else None
+    shipped = {path.resolve() for name in canonical.values() if base for path in (base/name,mini_file(base/name))}
+    config = project/data['catalog'] if 'catalog' in data else None
+    aliases = {name: Path(os.path.abspath(config.parent/file)) for name,file in read_config(config).items()} if config else {}
+    kbs, targets, left_out, seen = [], [], [], {}
+
+    def leave(name, reason):
+        left_out.append(dict(name=name,reason=reason))
+
+    def add(name, path):
+        real = path.resolve()
+        if not real.is_relative_to(project):
+            return leave(name,'another project owns the file: it lies outside this project')
+        if real in shipped:
+            return None
+        if not real.is_file():
+            return leave(name,'the file is absent')
+        found = real.stat()
+        first = seen.setdefault((found.st_dev,found.st_ino),name)
+        if first != name:
+            return leave(name,f'the name {first} gives the same file') if name in aliases else None
+        if reason := without_ontology(real):
+            return leave(name,reason)
+        folder = real.parent
+        staged, settings = folder/'sources-staged.jsonl', folder/'kb.json'
+        try:
+            described = read_json(settings,'kb.json') if settings.is_file() else {}
+        except ValueError as error:
+            return leave(name,str(error))
+        described = described if isinstance(described,dict) else {}
+        kbs.append(dict(name=name,kb=locator(project,folder),db=locator(project,real),build_out=f'_local/build-{name}',
+                        loop_dir=f'_local/improvement-loop/{name}',staging=locator(project,staged) if staged.is_file() else None,
+                        files_dir=f'_local/sources/{name}'))
+        targets.append(dict(name=name,kb=name,domain_id=described.get('domain'),label=described.get('domain_label') or name))
+
+    chosen = routes(read_storage(project),aliases,project=project)
+    for name,route in chosen.items():
+        if name in canonical:
+            continue
+        if route.fault:
+            leave(name,str(route.fault))
+        elif not route.local:
+            leave(name,f'the server of the profile {route.profile} holds the collection')
+        else:
+            add(name,Path(os.path.abspath(route.file)) if route.file else aliases[name])
+    inside = []
+    for place in data.get('inputs',[]):
+        if (project/place).resolve().is_relative_to(project):
+            inside.append(place)
+        else:
+            leave(place,'another project owns the source: it lies outside this project')
+    download = data.get('download_root')
+    if download and not (project/download).resolve().is_relative_to(project):
+        leave(download,'the project only downloaded the files, and they lie outside it')
+        download = None
+    known = {path.resolve() for path in aliases.values()}
+    downloaded = (project/download).resolve() if download else None
+    local = {key: value for key,value in data.items() if key != 'download_root'}
+    for path,group,error in discovery(project,{**local,'inputs':inside,**({'download_root':download} if download else {})}):
+        if path.resolve() in known:     # the alias of the catalogue names this file
+            continue
+        name = source_name(project,path)
+        if group == 'downloaded' or downloaded and path.is_relative_to(downloaded):
+            leave(name,'the project only downloaded the file')
+        elif error:
+            leave(name,error)
+        else:
+            add(name,path)
+    unique = {(row['name'],row['reason']): row for row in left_out}
+    return dict(kbs=kbs,targets=targets,left_out=list(unique.values()))
 
 
 def authorized_private(project, path):

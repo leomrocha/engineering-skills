@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from harness import cli, incidents
 from harness import workflow_usage
+import test_reported_work
 
 
 class WorkflowUsageTests(unittest.TestCase):
@@ -331,6 +332,82 @@ class WorkflowUsageTests(unittest.TestCase):
         incidents.emit(self.store, "operation", event_id="read:1", request_id="catalog", elapsed_s=3)
         self.assertEqual(self.run_cli()["conflicts"], ["read:1"])
         self.assertEqual(self.run_cli()["operations"]["elapsed_s"], "UNKNOWN")
+
+
+class ProposalTests(test_reported_work.Reported):
+    """Repeated work of the records and tasks gives proposals. No proposal starts anything."""
+    PRINT = [dict(run="export --unit mm"), dict(run="slice part.stl")]
+
+    def usage(self, *options):
+        before = self.journal.read_bytes()
+        reply = self.cli("workflow-usage", *options)
+        self.assertEqual(self.journal.read_bytes(), before)
+        return reply
+
+    def proposals(self, *options):
+        return self.usage(*options)["proposals"]
+
+    def test_equal_steps_give_a_script_or_a_procedure(self):
+        for number, name in enumerate(("Bracket", "Hinge", "Knob")):
+            self.record(id=f"p{number}", object=name, steps=self.PRINT)
+        for number, step in enumerate(("Open the drawing.", "open the drawing.")):
+            self.record(id=f"h{number}", object="Hinge check", steps=[step.capitalize(), dict(run="slice part.stl")])
+        script, procedure = self.proposals()
+        self.assertEqual((script["kind"], script["count"], script["tasks"], script["against"], script["decided"], script["authority"]),
+                         ("script", 3, ["reported:p0", "reported:p1", "reported:p2"], [], None, "NONE"))
+        self.assertIn("1. export --unit mm; 2. slice part.stl", script["text"])
+        self.assertEqual((procedure["kind"], procedure["count"]), ("procedure", 2))
+
+    def test_other_steps_and_one_occurrence_give_nothing(self):
+        self.record(id="a", object="A", steps=self.PRINT, failures=[dict(cause="cold bed"), dict(cause="cold bed")])
+        self.record(id="b", object="B", steps=self.PRINT[::-1])
+        self.record(id="c", object="C", steps=[dict(run="export --unit MM"), dict(run="slice part.stl")])
+        reply = self.record(id="d", object="D", steps=[*self.PRINT, 7])
+        self.assertEqual([row["field"] for row in reply["missing"] if row["field"].startswith("steps")], ["steps[2]"])
+        self.record(id="a", result="a second revision")
+        self.assertEqual(self.proposals(), [])
+
+    def test_a_repeated_cause_gives_a_rule_with_each_correction(self):
+        self.record(id="a", object="Vase", failures=[dict(cause="The exporter uses inches.", correction="set mm")])
+        self.record(id="b", object="Gear", failures=[dict(cause="the exporter uses inches", correction="scale by 25.4")])
+        rule, = self.proposals()
+        self.assertEqual((rule["kind"], rule["count"]), ("rule", 2))
+        for text in ("The exporter uses inches", "set mm", "scale by 25.4"):
+            self.assertIn(text, rule["text"])
+        self.assertIn("different corrections", rule["against"][0])
+        self.record(id="c", object="Cup", replaces="a", failures=[dict(cause="the exporter uses inches", correction="set mm")])
+        again, = self.proposals()
+        self.assertEqual((again["id"], again["count"]), (rule["id"], 3))
+        self.assertIn("reported:a is replaced by reported:c", again["against"])
+        self.assertEqual(self.proposals("--request-id", "reported:b"), [again])
+        self.assertEqual(self.proposals("--request-id", "reported:none"), [])
+
+    def test_a_task_of_the_launcher_counts_beside_a_record(self):
+        self.add("run-1", "FAILED", "the exporter uses inches")
+        self.write(self.state)
+        self.record(id="b", object="Gear", failures=[dict(cause="The exporter uses inches")])
+        rule, = self.proposals()
+        self.assertEqual(set(rule["tasks"]), {"run-1", "reported:b"})
+
+    def test_an_answered_proposal_gives_the_decision_and_stands_last(self):
+        for number in range(3):
+            self.record(id=f"p{number}", object="P", steps=self.PRINT)
+        for number in range(2):
+            self.record(id=f"q{number}", object="Q", steps=["measure"])
+        first = self.proposals()[0]
+        self.record(id="proposal-" + first["id"], decisions=["later", dict(decision="write no script", reason="two printers")])
+        other, answered = self.proposals()
+        self.assertEqual((answered["id"], answered["decided"]["decision"], answered["decided"]["reason"]),
+                         (first["id"], "write no script", "two printers"))
+        self.assertIsNone(other["decided"])
+
+    def test_a_private_text_stays_out_and_is_counted(self):
+        for number in range(2):
+            self.record(id=f"s{number}", object="S", steps=[dict(run="cat /Users/someone/key")],
+                        failures=[dict(cause="the file /Users/someone/key is absent")])
+        reply = self.usage()
+        self.assertEqual((reply["proposals"], reply["proposals_withheld"]), ([], 2))
+        self.assertNotIn("someone", json.dumps(reply))
 
 
 if __name__ == "__main__":

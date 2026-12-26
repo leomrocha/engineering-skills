@@ -5,6 +5,13 @@ Command: uv run python -B kb/improve.py apply --proposal FILE [--findings FILE].
 Command: uv run python -B kb/improve.py evidence --check NAME [--item JSON] --findings FILE...
 Command: uv run python -B kb/improve.py round --round-file FILE --run-config FILE --out RDIR [--skip TEXT | --close TEXT]
 Command: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR [--run-config FILE]
+Command: uv run python -B kb/improve.py --root DIR [any command above without uv run python -B kb/improve.py]
+Command: uv run python -B kb/improve.py [--root DIR] targets
+--root stands before the other words and names the Git repository of the loop, for example the project of a user (default:
+the repository of this program). Each relative path of the iteration file, of the round file and of --out starts at DIR.
+The program looks for a relative file of an option in the working folder first, then in DIR. The files .env and .env.local
+of DIR give APPLY_CHANGES. targets prints the knowledge bases of the project as JSON with the keys kbs, targets and
+left_out (kb/project_catalog.py project_targets) and writes nothing.
 The options --iteration, --run-config and --out have no default value.
 --iteration is the iteration file (section "Iteration file and command" of kb/IMPROVEMENT-LOOP.md).
 --run-config is the run configuration: the JSON object with the keys difficulty_levels, agents_per_step and
@@ -489,6 +496,7 @@ import loop_sandbox
 import ontology
 import passages
 import paths
+import project_catalog
 import settings
 import triage
 
@@ -750,10 +758,12 @@ def json_text(text, path, what):
         raise Refusal([f'{what} {path}:{error.lineno}: no JSON ({error.msg})']) from None
 
 
-def env_pairs(path):
-    """The pairs of the file .env path (settings.read_env); with path None, the pairs of .env and .env.local, and a
+def env_pairs(path, root=None):
+    """The pairs of the file .env path (settings.read_env); with path None, the pairs of .env and .env.local of root, and a
     value of .env.local wins. Refusal for a line with no pair."""
     try:
+        if path is None and root is not None and Path(root) != ROOT:
+            return {**settings.read_env(Path(root) / '.env'), **settings.read_env(Path(root) / '.env.local')}
         return settings.read_env(path)
     except ValueError as error:
         raise Refusal([f'.env {error}']) from None
@@ -1392,7 +1402,9 @@ def step_start(context):
     if errors:
         raise ValueError('; '.join(errors))
     checks = {}
-    for name, source in ((GENERIC_CHECKS, root / 'kb' / 'checks.json'),
+    generic = root / 'kb' / 'checks.json'
+    # The project of a user has no generic checks of its own: the file of this program then gives them.
+    for name, source in ((GENERIC_CHECKS, generic if generic.is_file() else ROOT / 'kb' / 'checks.json'),
                          (KB_CHECKS, repo_path(root, entry['kb']) / 'checks.json')):
         if not source.is_file():
             raise ValueError(f'no checks file {source}')
@@ -3992,7 +4004,8 @@ def main_apply(argv, root):
     a = parser.parse_args(argv)
     try:
         with child_context(sandbox=not a.no_sandbox):
-            code, result = apply_proposal(root, a.proposal, a.findings)
+            code, result = apply_proposal(root, argument_file(root, a.proposal),
+                                          [argument_file(root, name) for name in a.findings])
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
@@ -4012,6 +4025,7 @@ def main_evidence(argv, root):
     parser.add_argument('--item', metavar='JSON', help='item key of the finding as JSON text (cause builder)')
     parser.add_argument('--findings', type=Path, nargs='+', required=True, metavar='FILE', help='findings files')
     a = parser.parse_args(argv)
+    a.findings = [argument_file(root, name) for name in a.findings]
     errors = [f'no findings file {name}' for name in a.findings if not Path(name).is_file()]
     item = None
     if a.item is not None:
@@ -4603,7 +4617,7 @@ def step_close(context):
 def commit_database(root, db, iteration):
     """Commit the database file db (explicit path, commit lock). Result: dict(status, commit, message, cause); status
     committed, no change (the file holds no uncommitted change), not committed (a database outside the repository, a
-    path that Git ignores, Git not available) or failed (a failed git command)."""
+    path that Git ignores or does not track, Git not available) or failed (a failed git command)."""
     root = Path(root).resolve()
     try:
         relative = str(Path(db).resolve().relative_to(root))
@@ -4620,6 +4634,9 @@ def commit_database(root, db, iteration):
             if git(root, 'check-ignore', '-q', '--', relative).returncode == 0:
                 return dict(status='not committed', commit=None, cause=f'Git ignores the database {relative}')
             return dict(status='no change', commit=None, cause=f'the database {relative} holds no uncommitted change')
+        if not git(root, 'ls-files', '--', relative).stdout.strip():
+            # Only the user decides which databases enter the repository.
+            return dict(status='not committed', commit=None, cause=f'Git does not track the database {relative}')
         message = f'chore({Path(relative).parts[0]}): iteration {iteration}, database of the knowledge base'
         try:
             return dict(status='committed', commit=commit_change(root, [relative], message), message=message)
@@ -5333,6 +5350,7 @@ def main_round(argv, root):
     a = parser.parse_args(argv)
     try:
         rdir = out_dir(root, a.out)
+        a.round_file, a.run_config = argument_file(root, a.round_file), argument_file(root, a.run_config)
         data = read_json(a.round_file, 'round file')
         config = read_json(a.run_config, 'run configuration')
         errors = check_round_file(data, root) + check_run_config(config)
@@ -6033,6 +6051,8 @@ def main_round_check(argv, root):
     a = parser.parse_args(argv)
     try:
         rdir = out_dir(root, a.out)
+        a.round_file = argument_file(root, a.round_file)
+        a.run_config = argument_file(root, a.run_config) if a.run_config else None
         data = read_json(a.round_file, 'round file')
         config = read_json(a.run_config, 'run configuration') if a.run_config else {}
         errors = check_round_file(data, root) + (check_run_config(config) if a.run_config else [])
@@ -6052,8 +6072,51 @@ def main_round_check(argv, root):
     return code
 
 
+def root_option(argv, root):
+    """The repository of the option --root before the other words, and the other words. Refusal without a usable folder."""
+    if argv[:1] != ['--root'] and not (argv and argv[0].startswith('--root=')):
+        return root, argv
+    value, rest = (argv[1] if len(argv) > 1 else '', argv[2:]) if argv[0] == '--root' else (argv[0].partition('=')[2], argv[1:])
+    if not value or not Path(value).is_dir():
+        raise Refusal([f'--root {value}: no folder'])
+    root = Path(value).resolve()
+    if rest[:1] == ['targets']:
+        return root, rest      # The command reads the catalogue only, so it needs no repository.
+    try:
+        top = git(root, 'rev-parse', '--show-toplevel')
+    except OSError as error:
+        raise Refusal([f'--root {value}: Git is not available ({error})']) from None
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root:
+        raise Refusal([f'--root {value}: the folder is not the root of a Git repository'])
+    return root, rest
+
+
+def argument_file(root, path):
+    """The file of an option: a relative path starts at the working folder, and at root when no such file stands there."""
+    path = Path(path)
+    return path if path.is_absolute() or path.exists() or not (Path(root) / path).exists() else Path(root) / path
+
+
+def main_targets(argv, root):
+    argparse.ArgumentParser(prog='improve.py targets', description='Print the knowledge bases of the project.').parse_args(argv)
+    try:
+        found = project_catalog.project_targets(root)
+    except (OSError, ValueError) as error:
+        print(f'targets: {error}', file=sys.stderr)
+        return 2
+    print(json.dumps(found, ensure_ascii=False, indent=1))
+    return 0
+
+
 def main(argv=None, root=ROOT, steps=None, env=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    try:
+        root, argv = root_option(argv, root)
+    except Refusal as refusal:
+        print('\n'.join(refusal.messages), file=sys.stderr)
+        return 2
+    if argv[:1] == ['targets']:
+        return main_targets(argv[1:], root)
     if argv[:1] == ['apply']:
         return main_apply(argv[1:], root)
     if argv[:1] == ['round']:
@@ -6077,7 +6140,8 @@ def main(argv=None, root=ROOT, steps=None, env=None):
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
     try:
-        apply_changes = apply_changes_value(a.apply_changes, env_pairs(None) if env is None else env)
+        apply_changes = apply_changes_value(a.apply_changes, env_pairs(None, root) if env is None else env)
+        a.iteration, a.run_config = argument_file(root, a.iteration), argument_file(root, a.run_config)
         data = read_json(a.iteration, 'iteration file')
         config = read_json(a.run_config, 'run configuration')
         errors = check_run_config(config) + check_iteration_file(data, root)

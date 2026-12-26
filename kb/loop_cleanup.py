@@ -57,6 +57,7 @@ OWN_KEYS = ('never', 'closed', 'database_roots')
 RECORD_SUFFIXES = ('.md', '.txt', '.json', '.jsonl', '.py', '.js', '.sh', '.toml', '.yaml', '.csv')
 SIDE_FILES = ('-wal', '-journal', '-shm')
 MANY_BYTES = 200_000_000        # above it, several processes read the records
+NO_POLICY = 'the repository has no cleanup policy of its own'
 NAMED = 'a record or a program names this path'
 
 
@@ -470,7 +471,7 @@ class Selection:
             folder = group[0]['path'].parent
             reason = None
             if not self.policy['own']:
-                reason = 'the repository has no cleanup policy of its own'
+                reason = NO_POLICY
             elif not re.fullmatch('[0-9a-f]{24}', key):
                 reason = 'the name holds no digest of a path'
             elif any(row['path'].name.startswith(name) for name in self.policy['closed'] for row in group):
@@ -576,6 +577,7 @@ class Selection:
                           'a second name of the same file' if len(paths) > 1 or os.lstat(path).st_nlink > 1 else
                           self.stays.get(path) or stable(path) or
                           ('outside tmp/' if not below(path, work) else None) or
+                          (NO_POLICY if not self.policy['own'] else None) or
                           ('a database with an open journal' if any(os.path.lexists(path + end) for end in SIDE_FILES[:2]) else None))
                 running = self.in_use(path) or (self.stays.get(path) if path in self.running else None)
                 if reason or running:

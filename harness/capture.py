@@ -17,7 +17,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 LOGBOOK = PACKAGE / "skills/verified-improvement/logbook.py"
 EVENTS, LOG = "_local/workflow-evidence.md", "_local/project-log"
 SETTLE_SECONDS = 60     # A submission without its route event can still get a signal during this time.
-_SIGNAL_KINDS = (("correction", {"wrong_result", "missing_work", "unauthorized_action", "correction"}),
+_SIGNAL_KINDS = (("correction", incidents.CORRECTION_SIGNALS),
                  ("repetition", {"repeat_order"}), ("frustration", {"frustration", "rage", "insult"}))
 
 

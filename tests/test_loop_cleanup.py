@@ -1,6 +1,8 @@
 """kb/loop_cleanup.py: the five steps, each class with its proof, and each exclusion. Every file is invented and stands in a
 disposable repository with its own home, configuration, cache and temporary folder."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -188,6 +190,20 @@ class ClassTest(CleanupCase):
         self.write('tmp/b/2.bin', b'd' * BIG)
         items, _ = self.listed()
         self.assertEqual(items, {'tmp/parts/a/cache/x.bin': 'test-cache'})
+
+    def test_a_repository_without_its_own_policy_keeps_its_equal_files(self):
+        """The policy of the package gives no permission for the files of a user."""
+        for name in ('tmp/a/1.bin', 'tmp/b/2.bin'):
+            self.write(name, b'd' * BIG)
+        policy = loop_cleanup.read_policy(self.root)
+        for own, count in ((True, 1), (False, 0)):
+            with unittest.mock.patch.object(loop_cleanup, 'read_policy', return_value=dict(policy, own=own)), \
+                    unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(loop_cleanup.main(['--root', str(self.root), 'list', '--out', str(self.out)]), 0)
+            reply = json.loads(printed.getvalue())
+            self.assertEqual(len(reply['items']), count)
+        reasons = {row['path']: row['reason'] for row in reply['stays']}
+        self.assertEqual({reasons[name] for name in ('tmp/a/1.bin', 'tmp/b/2.bin')}, {loop_cleanup.NO_POLICY})
 
     def test_no_duplicate_of_a_link_an_open_database_or_another_repository(self):
         first = self.write('tmp/a/1.bin', b'd' * BIG)

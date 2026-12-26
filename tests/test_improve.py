@@ -685,6 +685,60 @@ class StartStepTest(MeasureRepoTestCase):
         self.assertEqual((self.status()[(1, 'start')], self.status()[(1, 'measure')]), ('done', 'done'))
 
 
+class RootOptionTest(MeasureRepoTestCase):
+    """The option --root runs the loop in the repository of a user, from another working folder."""
+
+    def call(self, *arguments, cwd=None):
+        return subprocess.run([sys.executable, '-B', str(ROOT / 'kb/improve.py'), *map(str, arguments)], cwd=cwd or self.repo.root.parent,
+                              capture_output=True, text=True, timeout=300)
+
+    def prepare(self):
+        """The repository without the generic checks file and without tests: the state of a project of a user."""
+        git = ['git', '-C', str(self.repo.root), '-c', 'user.name=test', '-c', 'user.email=test@example.org']
+        subprocess.run(git + ['rm', '-rq', 'kb/checks.json', 'tests'], check=True)
+        subprocess.run(git + ['commit', '-qm', 'user project'], check=True)
+        entry = dict(kb='kb/demo', db='kb/demo/demo.sqlite3', build_out='_local/build', input=CLOSE_INPUT, target=FIXTURE_TARGET[:3])
+        (self.repo.root / '_local/i.json').write_text(json.dumps(dict(iterations=[entry])), encoding='utf-8')
+        (self.repo.root / '_local/c.json').write_text(json.dumps(dict(fixture('run-config.json'), iteration_tests='kb')), encoding='utf-8')
+
+    def test_one_iteration_uses_the_generic_checks_of_the_program(self):
+        self.prepare()
+        done = self.call('--root', self.repo.root, '--iteration', '_local/i.json', '--run-config', '_local/c.json', '--out', '_local/loop')
+        self.assertIn(done.returncode, (0, 3), done.stderr)
+        status = self.status('_local/loop')
+        self.assertEqual([status[1, step] for step in ('start', 'measure', 'findings', 'select')], ['done'] * 4)
+        start = self.repo.root / '_local/loop/iteration-1/start'
+        self.assertEqual((start / 'generic-checks.json').read_bytes(), (ROOT / 'kb/checks.json').read_bytes())
+        self.assertEqual((start / 'kb-checks.json').read_bytes(), (self.repo.kb / 'checks.json').read_bytes())
+
+    def test_each_subcommand_takes_the_root(self):
+        self.prepare()
+        (self.repo.root / '_local/f.jsonl').write_text(json.dumps(dict(
+            kb='kb/demo', check='tests.failure', item=['a'], cause='content', target='demo', status='not fixed')) + '\n', encoding='utf-8')
+        done = self.call(f'--root={self.repo.root}', 'evidence', '--check', 'tests.failure', '--findings', '_local/f.jsonl')
+        self.assertEqual((done.returncode, json.loads(done.stdout)['lines']), (0, 1), done.stderr)
+        for arguments, text in ((('round', '--round-file', '_local/none', '--run-config', '_local/c.json', '--out', '_local/r'), 'round file _local/none: no file'),
+                                (('round-check', '--round-file', '_local/none', '--out', '_local/r'), 'round file _local/none: no file'),
+                                (('apply', '--proposal', '_local/loop/iteration-1/builder-change/proposals/none.json'), 'none.json'),
+                                (('--iteration', '_local/i.json', '--run-config', '_local/c.json', '--out', 'src/loop'), 'outside tmp/ and _local/')):
+            done = self.call('--root', self.repo.root, *arguments)
+            self.assertEqual(done.returncode, 2, done.stderr)
+            self.assertIn(text, done.stderr)
+
+    def test_a_folder_that_is_no_repository_gets_a_refusal(self):
+        for value, text in (('absent', 'no folder'), ('', 'no folder'), (self.repo.kb, 'not the root of a Git repository')):
+            done = self.call('--root', value, 'evidence')
+            self.assertEqual(done.returncode, 2)
+            self.assertIn(text, done.stderr)
+
+    def test_the_env_files_of_the_root_give_apply_changes(self):
+        (self.repo.root / '.env').write_text('APPLY_CHANGES=true\n', encoding='utf-8')
+        self.assertEqual(improve.env_pairs(None, self.repo.root), {'APPLY_CHANGES': 'true'})
+        (self.repo.root / '.env.local').write_text('APPLY_CHANGES=false\n', encoding='utf-8')
+        self.assertEqual(improve.env_pairs(None, self.repo.root), {'APPLY_CHANGES': 'false'})
+        self.assertEqual(improve.env_pairs(None, ROOT), improve.env_pairs(None))
+
+
 class MeasureStepTest(MeasureRepoTestCase):
     def test_measure_uses_frozen_checks_and_writes_nothing_into_database_or_build_folder(self):
         database, build_out = improve.sha256(self.repo.db), digests(self.repo.root / '_local' / 'build')
@@ -1880,6 +1934,10 @@ class CloseAndReportTest(MeasureRepoTestCase):
         ignored.write_bytes(b'x')
         self.assertEqual(improve.commit_database(self.repo.root, ignored, 1), dict(
             status='not committed', commit=None, cause='Git ignores the database kb/demo/demo.ignored.sqlite3'))
+        added = self.repo.kb / 'new.sqlite3'
+        added.write_bytes(b'x')
+        self.assertEqual(improve.commit_database(self.repo.root, added, 1), dict(
+            status='not committed', commit=None, cause='Git does not track the database kb/demo/new.sqlite3'))
         with tempfile.TemporaryDirectory() as folder:
             outside = Path(folder).resolve() / 'kb.sqlite3'
             outside.write_bytes(b'x')

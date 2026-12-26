@@ -277,6 +277,19 @@ With the capture on, the launcher records events in a private file of the projec
 
 `kb/engine_loop.py` reads this log with the pointer `improvement`. An issue of the search, the recall, the reasoning, the harness, the skills or the documents becomes a finding, then a change with a test that fails before it and passes after it. The log then gets the state `fixed`, and a return of the issue shows in the report. [Issues of the project log](../../kb/IMPROVEMENT-LOOP.md#issues-of-the-project-log)
 
+The loop also works in the project of a user. `kb/improve.py --root PROJECT targets` reads the project catalogue and gives each knowledge base file inside the project as a target. It names each other entry with its reason. The records of the agents improve the memory: a correction stands in the next recall, a later result marks the earlier one, and repeated work gives a proposal without authority. [Loop in the project of a user](../../kb/IMPROVEMENT-LOOP.md#loop-in-the-project-of-a-user) · [Records of the agents](../harness.md#record-work-outside-the-launcher)
+
+```mermaid
+flowchart LR
+    catalogue["Catalogue of the project"] -->|files inside the project| targets["Targets and left_out"]
+    targets --> loop["Improvement loop: --root PROJECT"]
+    loop --> bases[("Knowledge bases of the project")]
+    correction["Correction, new result, steps"] -->|eng_sk record| memory[("Records: each one stays")]
+    memory -->|replaced_by, joined causes| recall["Next recall"]
+    memory -->|two or more equal records| proposal["Proposal: rule, script or procedure"]
+    proposal -->|decision of the user| memory
+```
+
 Each iteration ends with a cleanup of five steps. A step without its proof stops the cleanup, and each raw file stays. The reports stay the source of the statistics. [Cleanup and statistics](../../kb/IMPROVEMENT-LOOP.md#cleanup)
 
 ```mermaid

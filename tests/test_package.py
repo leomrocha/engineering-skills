@@ -1,4 +1,5 @@
 """Qualify package resolution and its local CAD catalogue binding in two layouts."""
+import ast
 import hashlib
 import json
 import os
@@ -177,6 +178,59 @@ class PackageTests(unittest.TestCase):
             save(self.install / 'engineering-package.json', dict(self.manifest, files=[*self.manifest['files'], name]))
             invoke(self.install, self.work, 'build', self.work / 'other.zip', error=name + '. It holds .env.example')
             self.assertFalse((self.work / 'other.zip').exists())
+
+    def test_each_packaged_program_finds_its_local_imports(self):
+        """A program below kb/ that imports a module outside the package stops at its first line in an installed copy."""
+        modules = {path.stem for path in (ROOT / 'kb').glob('*.py')}
+        absent = {}
+        for name in self.manifest['files']:
+            if re.fullmatch(r'kb/\w+\.py', name):
+                for node in ast.walk(ast.parse((self.install / name).read_text(encoding='utf-8'))):
+                    named = ([alias.name for alias in node.names] if isinstance(node, ast.Import) else
+                             [node.module] if isinstance(node, ast.ImportFrom) and node.module and not node.level else [])
+                    if missing := [module for module in named if module in modules and f'kb/{module}.py' not in self.manifest['files']]:
+                        absent.setdefault(name, []).extend(missing)
+        self.assertEqual(absent, {})
+
+    def test_an_installed_copy_runs_one_iteration_in_the_project_of_a_user(self):
+        def digests():
+            return {str(path.relative_to(self.install)): hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in self.install.rglob('*') if path.is_file()}
+
+        def run(program, *arguments):
+            done = subprocess.run([sys.executable, '-B', str(self.install / 'kb' / program), *map(str, arguments)], cwd=self.work,
+                                  env=env, capture_output=True, text=True, timeout=300)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            return done.stdout
+
+        project, before = self.work / 'greenhouse', digests()
+        env = {key: value for key, value in os.environ.items() if key != 'ENGINEERING_SKILLS_BINDING'}
+        env.update(HOME=str(self.work), XDG_CACHE_HOME=str(self.work / 'cache'), XDG_CONFIG_HOME=str(self.work / 'config'))
+        folder = project / 'kb/mosses'
+        folder.mkdir(parents=True)
+        (project / '_local').mkdir()
+        run('ontology.py', '--db', folder / 'mosses.sqlite3', 'init')
+        save(folder / 'checks.json', {})
+        save(folder / 'sources.jsonl', dict(id='S-1', path='s1.html'))
+        (project / '.gitignore').write_text('/tmp/\n/_local/\n')
+        git = ['git', '-C', str(project), '-c', 'user.name=t', '-c', 'user.email=t@example.org']
+        for arguments in (['init', '-q'], ['add', '.gitignore', 'kb/mosses/checks.json', 'kb/mosses/sources.jsonl'], ['commit', '-qm', 'start']):
+            subprocess.run([*git, *arguments], check=True, capture_output=True)
+        entry, = json.loads(run('improve.py', '--root', project, 'targets'))['kbs']
+        save(project / '_local/iteration.json', dict(iterations=[dict(
+            {key: entry[key] for key in ('kb', 'db', 'build_out')}, input=[dict(kind='sources', ids=['S-1'])],
+            target=[dict(kind='checks', names=['source.closure'])])]))
+        config = json.loads((self.install / 'tools/improvement-loop/run-config.json').read_text())
+        save(project / '_local/run.json', dict(config, iteration_tests='kb'))
+        run('improve.py', '--root', project, '--iteration', '_local/iteration.json', '--run-config', '_local/run.json', '--out', entry['loop_dir'])
+        loop = project / entry['loop_dir']
+        self.assertEqual({row['step']: row['status'] for row in json.loads((loop / 'state.json').read_text())['finished']}, dict.fromkeys((
+            'start', 'measure', 'findings', 'select', 'builder-change', 'content-change', 'measure-after', 'close', 'report'), 'done'))
+        self.assertEqual(json.loads((loop / 'iteration-1/report.json').read_text())['identity']['database_commit']['status'], 'not committed')
+        self.assertEqual(subprocess.run([*git, 'rev-list', '--count', 'HEAD'], capture_output=True, text=True).stdout, '1\n')
+        self.assertEqual([row['kb'] for row in json.loads(run('gaps.py', '--project', project))], [entry['name']])
+        run('engine_loop.py', '--help')
+        self.assertEqual(digests(), before)
 
     def test_all_bundled_components_and_independent_location_mappings(self):
         for entry in self.manifest['components']:

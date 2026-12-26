@@ -30,6 +30,13 @@ FIELDS = {
     "date": "the date of the work",
     "continues": "the link with an earlier task",
 }
+# Fields that a writer adds only when they apply. An absent one is no gap.
+OPTIONAL = {
+    "replaces": "the mark of the replaced result in the recall",
+    "steps": "the proposal of a script or a procedure from repeated work",
+}
+SAME_CAUSE = "same_cause_as"
+READ = {**FIELDS, **OPTIONAL}
 TEXTS = ("object", "goal", "kind", "commit", "date", "continues")
 LISTS = ("files", "open_points", "sources")
 CHECKS = {
@@ -111,6 +118,9 @@ def parts(given, name):
     return [(place, item) for place, item in items if type(item) is dict]
 
 
+UNKNOWN_TASK = "no other task of this project, user and session has this ID"
+
+
 def readable(value):
     """Return the text of a field, or None."""
     return value.strip() if type(value) is str and value.strip() else None
@@ -126,6 +136,52 @@ def _text_gap(field, affects, value):
     return [] if readable(value) else [_gap(field, affects, "the value holds no text")]
 
 
+def replaced_names(given):
+    """Return each usable name in the field `replaces`: one ID or a list of IDs."""
+    value = given.get("replaces")
+    return [name for item in (value if type(value) is list else [value]) if (name := readable(item))]
+
+
+def work_steps(given):
+    """Return the steps as pairs of their kind, `run` for a command and `text` for other work, and their words.
+
+    None: the record holds no list of steps, or one item has no usable form. Then no program compares the steps.
+    """
+    rows, found = given.get("steps"), []
+    for item in rows if type(rows) is list else ():
+        name, value = ("run", readable(item.get("run"))) if type(item) is dict else ("text", readable(item))
+        if value is None:
+            return None
+        found.append((name, value))
+    return found or None
+
+
+def _optional_gaps(given, known):
+    """Name each value of an optional field that has no effect."""
+    affects, found = OPTIONAL["replaces"], []
+    value = given.get("replaces")
+    for place, item in enumerate(value if type(value) is list else [] if value is None else [value]):
+        label = f"replaces[{place}]" if type(value) is list else "replaces"
+        if readable(item) is None:
+            found.append(_gap(label, affects, "the value holds no ID"))
+        elif not known(item):
+            found.append(_gap(label, affects, UNKNOWN_TASK, item))
+    affects, steps = OPTIONAL["steps"], given.get("steps")
+    if steps is not None and type(steps) is not list:
+        found.append(_gap("steps", affects, "the value is no list"))
+    for place, item in enumerate(steps if type(steps) is list else ()):
+        if work_steps({"steps": [item]}) is None:
+            found.append(_gap(f"steps[{place}]", affects, "the item is no text and no object with a command in run"))
+    for place, item in parts(given, "failures"):
+        if (link := item.get(SAME_CAUSE)) is not None:
+            label, affects = f"failures[{place}].{SAME_CAUSE}", "the group of equal causes"
+            if readable(link) is None:
+                found.append(_gap(label, affects, "the value holds no ID"))
+            elif not known(link):
+                found.append(_gap(label, affects, UNKNOWN_TASK, link))
+    return found
+
+
 def missing(given, known=lambda name: True):
     """Name each absent field and each value that a reader cannot use. `known` tells that a task ID names an earlier task."""
     found = []
@@ -134,7 +190,7 @@ def missing(given, known=lambda name: True):
         if name in TEXTS:
             found += _text_gap(name, affects, value)
             if name == "continues" and readable(value) and not known(value):
-                found.append(_gap(name, affects, "no other task of this project, user and session has this ID", value))
+                found.append(_gap(name, affects, UNKNOWN_TASK, value))
         elif value is None:
             found.append(_gap(name, affects))
         elif name in LISTS and type(value) is not list or name in PARTS and type(value) is not list:
@@ -161,16 +217,16 @@ def missing(given, known=lambda name: True):
                         found += _text_gap(f"{label}.{key}", part, held)
                     elif held is None:
                         found.append(_gap(f"{label}.{key}", part))
-    return found
+    return found + _optional_gaps(given, known)
 
 
 def unknown_fields(given):
     """Name each field of the writer that no reader uses. The record keeps its value."""
-    found = [name for name in given if name not in FIELDS]
+    found = [name for name in given if name not in READ]
     if type(given.get("checks")) is dict:
         found += [f"checks.{name}" for name in given["checks"] if name not in CHECKS]
     return found + [f"{name}[{place}].{key}" for name in PARTS for place, item in parts(given, name)
-                    for key in item if key not in PARTS[name]]
+                    for key in item if key not in PARTS[name] and (name, key) != ("failures", SAME_CAUSE)]
 
 
 def earlier_task(store, state, ident, name):
@@ -184,7 +240,68 @@ def earlier_task(store, state, ident, name):
 
 
 def gaps(store, state, ident, given):
-    return missing(given, lambda name: earlier_task(store, state, ident, name) is not None)
+    found = missing(given, lambda name: earlier_task(store, state, ident, name) is not None)
+    if replaced_names(given) and (circle := replacement_circle(lambda name: replaced_tasks(store, state, name), ident)):
+        found.append(_gap("replaces", OPTIONAL["replaces"], circle_reason(circle)))
+    return found
+
+
+def replaced_tasks(store, state, ident):
+    """Return the ID of each task that a record of the caller replaces. A defective record replaces none."""
+    rows = state.get("reported_work")
+    entry = rows.get(ident) if type(rows) is dict else None
+    try:
+        if entry is None or not owned(store, check_entry(entry)):
+            return []
+        names = replaced_names(present(entry))
+    except (ValueError, TypeError, RecursionError):
+        return []    # The reader of the journal names the defect.
+    return list(dict.fromkeys(key for name in names if (key := earlier_task(store, state, ident, name))))
+
+
+def replacement_circle(replaced, ident):
+    """Return the records that replace each other in one circle with `ident`, in the order of their IDs, or an empty list.
+
+    `replaced` gives the tasks that one record replaces.
+    """
+    after, back, waiting = set(), {}, [ident]
+    while waiting:
+        name = waiting.pop()
+        for other in replaced(name):
+            back.setdefault(other, []).append(name)
+            if other not in after:
+                after.add(other)
+                waiting.append(other)
+    circle, waiting = set(), [ident] if ident in after else []
+    while waiting:
+        for name in back.get(waiting.pop(), ()):
+            if name not in circle:
+                circle.add(name)
+                waiting.append(name)
+    return sorted(circle)
+
+
+def circle_reason(circle):
+    return f"the records {', '.join(circle)} replace each other in a circle, so none of them gets a mark for this circle"
+
+
+def replacements(store, state):
+    """Return the later records of each replaced task by its ID, and each circle of records that replace each other.
+
+    Only the writer of a record states a replacement: no program compares the two results.
+    """
+    rows = state.get("reported_work")
+    links = {ident: found for ident in (rows if type(rows) is dict else ()) if (found := replaced_tasks(store, state, ident))}
+    marks, circles, member = {}, [], {}
+    for ident in links:
+        if ident not in member and (circle := replacement_circle(lambda name: links.get(name, ()), ident)):
+            member.update(dict.fromkeys(circle, len(circles)))
+            circles.append(circle)
+    for ident, names in links.items():
+        for name in names:
+            if ident not in member or member.get(name) != member[ident]:
+                marks.setdefault(name, []).append(dict(task=ident, revision=len(rows[ident]["revisions"]), status=STATUS))
+    return marks, circles
 
 
 def record(store, value, *, private_text, allowed, command):
@@ -248,7 +365,7 @@ def view(store, state, ident, entry, private_text):
         request_id=ident, status=STATUS, operation=None, **{key: entry[key] for key in ("project", "actor", "session")},
         request={"conditions": {"object": name}, **({"recheck": {"previous_request_id": earlier}} if earlier else {})},
         failed_attempts=[dict(status=STATUS, gap=item.get("cause"), failure_code=item.get("code"), correction=item.get("correction"),
-                              failure=item.get("failure")) for _, item in parts(given, "failures")],
+                              failure=item.get("failure"), **({SAME_CAUSE: item[SAME_CAUSE]} if readable(item.get(SAME_CAUSE)) else {})) for _, item in parts(given, "failures")],
         reported=given, missing=gaps(store, state, ident, given), entry=entry, revision=len(entry["revisions"]),
         recorded_at=entry["revisions"][-1]["recorded_at"])
 
@@ -266,7 +383,7 @@ def status(store, state, ident, command, *, stored=False):
         return dict(status="FOUND", id=ident, records=[dict(kind="reported-work", record=entry)])
     given, last = present(entry), entry["revisions"][-1]
     return dict(status=STATUS, id=ident, revision=last["revision"], recorded_at=last["recorded_at"],
-                **{name: given[name] for name in FIELDS if name in given}, missing=gaps(store, state, ident, given),
+                **{name: given[name] for name in READ if name in given}, missing=gaps(store, state, ident, given),
                 unknown_fields=unknown_fields(given), authority="NONE", reason=REASON, read=command(ident))
 
 
@@ -307,7 +424,7 @@ def readable_parts(given, private_text):
             return [found]
         return [value]
 
-    shown = {name: kept[0] for name in FIELDS if name in given and name != "object" and (kept := keep(given[name], name))}
+    shown = {name: kept[0] for name in READ if name in given and name != "object" and (kept := keep(given[name], name))}
     return shown, withheld, nested
 
 

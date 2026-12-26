@@ -1,7 +1,10 @@
 """One ordered list of what a knowledge base lacks. The command reads and changes nothing.
 
 Usage: gaps.py [TARGETS] [--kb NAME] [--limit N]
-TARGETS is the targets.json of the improvement loop (default tools/improvement-loop/targets.json). Result: JSON with one
+Usage: gaps.py --project DIR [--kb ALIAS] [--limit N]
+TARGETS is the targets.json of the improvement loop (default tools/improvement-loop/targets.json). With --project, the
+command takes the knowledge bases of the project DIR from its catalogue (kb/improve.py --root DIR targets shows them, and
+the names that it leaves out with the reason). Result: JSON with one
 entry per knowledge base and a list of gap groups, in the order of KINDS and then by count. Each group holds kind,
 count, items (identifiers, at most 5) and closed_by (the type of change that can close the gap). A group holds no
 source text. A source of gaps that the command cannot read is a group of the kind unreadable, never an empty result.
@@ -30,6 +33,7 @@ from pathlib import Path
 import sqlite3
 import sys
 
+import project_catalog
 import reasoning
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -175,16 +179,30 @@ def gaps(root, entry, limit=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('targets', nargs='?', default=ROOT / 'tools/improvement-loop/targets.json')
-    parser.add_argument('--kb', help='name of one knowledge base of the targets file')
+    parser.add_argument('targets', nargs='?', metavar='TARGETS', help='targets file; default tools/improvement-loop/targets.json')
+    parser.add_argument('--project', type=Path, metavar='DIR', help='project whose catalogue gives the knowledge bases')
+    parser.add_argument('--kb', help='name of one knowledge base of the targets file or of the project')
     parser.add_argument('--limit', type=int, help='count of groups per knowledge base; default: every group')
     a = parser.parse_args(argv)
-    entries = json.loads(Path(a.targets).read_text(encoding='utf-8'))['kbs']
+    root, left_out = ROOT, []
+    if a.project is not None:
+        if a.targets is not None:
+            parser.error('--project takes no TARGETS: the catalogue of the project gives them')
+        try:
+            root = a.project.resolve(strict=True)
+            found = project_catalog.project_targets(root)
+        except (OSError, ValueError) as error:
+            parser.error(f'--project {a.project}: {error}')
+        entries, left_out, place = found['kbs'], found['left_out'], f'the project {a.project}'
+    else:
+        place = a.targets or ROOT / 'tools/improvement-loop/targets.json'
+        entries = json.loads(Path(place).read_text(encoding='utf-8'))['kbs']
     if a.kb:
         entries = [entry for entry in entries if entry['name'] == a.kb]
         if not entries:
-            parser.error(f'no knowledge base {a.kb} in {a.targets}')
-    json.dump([gaps(ROOT, entry, a.limit) for entry in entries], sys.stdout, ensure_ascii=False, indent=1)
+            reason = next((f": {row['reason']}" for row in left_out if row['name'] == a.kb), '')
+            parser.error(f'no knowledge base {a.kb} in {place}{reason}')
+    json.dump([gaps(root, entry, a.limit) for entry in entries], sys.stdout, ensure_ascii=False, indent=1)
     print()
 
 

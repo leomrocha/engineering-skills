@@ -6,6 +6,25 @@
 
 `tools/improvement-loop/iteration_file.py` adds at most 5 failing competency questions of the last measure to the input and to the target of an iteration.
 
+`uv run python -B kb/gaps.py --project DIR [--kb ALIAS]` gives the same list for the knowledge bases of the project `DIR` (section "Loop in the project of a user").
+
+## Loop in the project of a user
+
+The installed package holds the programs of the loop. The option `--root DIR` of `kb/improve.py` names the project. It stands before the other words and before a subcommand (`apply`, `round`, `round-check`, `evidence`, `targets`). `DIR` is the root of a Git repository. Without the option, the loop works in the repository of the program.
+
+1. **Read the targets.** `uv run python -B kb/improve.py --root DIR targets` prints the keys `kbs`, `targets` and `left_out` and writes nothing. `kbs` holds each SQLite file inside the project with the ontology tables: the files of the project catalogue and the files that the discovery finds. The alias of the catalogue gives the name. `left_out` gives each other name with its reason: another project owns the file, the file is absent, a server holds the collection, the file has no ontology tables, or the project only downloaded it. The command opens no file of another project.
+2. **Read the gaps.** `uv run python -B kb/gaps.py --project DIR --kb ALIAS`.
+3. **Write the iteration file.** Take `kb`, `db` and `build_out` from the entry of `kbs`. Put the file and the run configuration below `_local/`, and add `_local/` and `tmp/` to `.gitignore`. `tools/improvement-loop/run-config.json` is an example of the run configuration. Set `iteration_tests` to `kb` in a project without the folder `tests`.
+4. **Run the iteration.** `uv run python -B kb/improve.py --root DIR --iteration FILE --run-config FILE --out LOOP_DIR`, with `loop_dir` of the entry.
+
+- Each relative path of the iteration file, of the round file and of `--out` starts at `DIR`. The program looks for a relative file of an option in the working folder first, then in `DIR`.
+- The files `.env` and `.env.local` of `DIR` give `APPLY_CHANGES`. The files of the package have no effect there.
+- A project without `kb/checks.json` gets the generic checks of the package. `checks` of step `start` names the file. The folder of the knowledge base needs its own `checks.json`; `{}` is enough.
+- Step `report` commits a database only when Git tracks it already.
+- The cleanup removes the old files of the loop. A project without `tools/improvement-loop/cleanup.json` keeps its equal files.
+- Step `start` sets the tag `iteration/KB-N` in the repository of the project.
+- `kb/engine_loop.py --root DIR --targets FILE` reads the project log of `DIR`. The package holds no targets file of the engine, so the call names one.
+
 ## Terms
 
 1. **Improvement loop**
@@ -346,7 +365,7 @@ The key `generalization` holds `targets`, the source files of the check, and `ou
 
 When Git is available, each agent of a run that changes a tracked file makes at least 1 commit. An agent that changes no tracked file makes no commit. When Git is not available, no agent makes a commit.
 
-Agents of one step that run at the same time write disjoint files (section "Concurrent writes"). Each agent stages only the paths that it wrote, by an explicit path list. No agent stages a path under `tmp/` or `_local/`. Commits run one after another: `kb/improve.py` holds one commit lock in its process, and an agent asks it to commit. The commit message has the form `TYPE(SCOPE): CHANGE` and names the iteration, for example `fix(kb): iteration 2, review batches with source locations`. Step `report` commits the database file.
+Agents of one step that run at the same time write disjoint files (section "Concurrent writes"). Each agent stages only the paths that it wrote, by an explicit path list. No agent stages a path under `tmp/` or `_local/`. Commits run one after another: `kb/improve.py` holds one commit lock in its process, and an agent asks it to commit. The commit message has the form `TYPE(SCOPE): CHANGE` and names the iteration, for example `fix(kb): iteration 2, review batches with source locations`. Step `report` commits the database file when Git tracks it. A database that Git does not track gives `not committed` with the cause: only the user decides which databases enter the repository.
 
 ## Gaps, unknowns and faults
 
@@ -599,7 +618,7 @@ After a stop, repeat the cleanup with the command `run`. A file of the earlier l
 - A file that a record or a program names. Records are the tracked text files, the text files below `tmp/` and `_local/`, the entries of the project log and the messages of the tags. A named folder below a direct child of `tmp/` or `_local/` protects its files. A record of the same place protects nothing, and the lists of the cleanup are no records.
 - A file of a running workflow: a process holds the file or its place, a command line or a working folder names it, or the place changed in the last `min_age_hours` hours. The program asks `lsof` and `ps`. Without them, only the class `iteration-file` goes. For this class, only a process that holds the file counts.
 - A tracked file, a symbolic link, its target, and a path of `never`.
-- An index of a closed knowledge base (`closed`), an index above `largest_index_bytes`, and each index when the repository has no policy file of its own.
+- An index of a closed knowledge base (`closed`), an index above `largest_index_bytes`, and each index and each group of equal files when the repository has no policy file of its own.
 
 The first line of `DIR/iterations.jsonl` gives the start of the loop. An entry of the build folder that is older than this start belongs to a build outside the loop, and it stays. Without this line, each of these entries stays. `cleanup.json` names them under `kept_before_loop` (`count`, `folders`, `cause`).
 
