@@ -40,11 +40,15 @@ class RunnerTests(unittest.TestCase):
                      'tool xyz is absent', '4 modules, 4 tests, 2 problems, 1 skips',
                      'No database for the engineering knowledge tests'):
             self.assertIn(text, report)
+        self.assertEqual([line for line in report.splitlines() if line.startswith('NOT PASSED: ')],
+                         [f'NOT PASSED: {self.folder}/test_{name}.py' for name in ('error', 'fail', 'skip')])
 
     def test_a_platform_skip_passes_and_another_skip_does_not(self):
         path = self.module('platform', '    def test_a(self): self.skipTest("the macOS sandbox runs on macOS only")\n'
                                        '    def test_b(self): pass\n')
-        self.assertIn('SKIPPED (platform): test_a', self.run_suite(code=0))
+        report = self.run_suite(code=0)
+        self.assertIn('SKIPPED (platform): test_a', report)
+        self.assertNotIn('NOT PASSED', report)
         self.assertIn('1 skipped tests are checks that did not run', self.run_suite('--fail-on-skip', code=1))
         path.write_text(path.read_text().replace('the macOS sandbox runs on macOS only', 'KB_TEST_DB is unset'))
         self.assertIn('KB_TEST_DB is unset', self.run_suite(code=1))

@@ -47,6 +47,8 @@ UNFINISHED = ('running', 'not fixed', 'not confirmed', 'partly fixed', 'not star
 STATUS_STATE = {'closed': 'fixed', 'reopened': 'not fixed', 'open': 'not fixed', 'not fixed': 'not fixed'}
 CONTEXT = ('project', 'scope', 'units', 'conditions')
 LINE_END = re.compile(r'(:\d+(-\d+)?|#.*)$')
+# The keys of a refusal that comes before the first test run and before a commit.
+REFUSED = dict(propose=dict(proposal=None, before={}, after={}), apply=dict(commit=None, log_entry=None))
 
 
 class Stopped(Exception):
@@ -403,6 +405,8 @@ def command_propose(root, out, a):
             if line not in found:
                 found.append(line)
                 keys.append(dict(kb=None, check=improve.LOG_CHECK, item=line['item'], cause='builder'))
+        if error := improve.one_issue_error([line['item'] for line in found]):
+            raise Stopped(error)
         text = patch.read_text(encoding='utf-8')
         files = improve.parse_patch(text)['files']
         errors = ['the patch names no file'] if not files else improve.path_errors(
@@ -504,6 +508,8 @@ def command_apply(root, out, a):
                 raise Stopped(f'the item {key.get("item")!r} is no issue of findings.jsonl')
             if line not in found:
                 found.append(line)
+        if error := improve.one_issue_error([line['item'] for line in found]):
+            raise Stopped(error)
         commit = applied_commit(root, path, proposal, patch, improve.parse_patch(patch.read_text(encoding='utf-8'))['files'])
         if commit is None:
             for line in found:
@@ -599,9 +605,9 @@ def main(argv=None):
         with improve.child_context(sandbox=not getattr(a, 'no_sandbox', False)):
             code, reply = COMMANDS[a.command](root, out, a)
     except Stopped as stopped:
-        code, reply = 1, dict(status='refused', cause=str(stopped))
+        code, reply = 1, dict(REFUSED.get(a.command, {}), status='refused', cause=str(stopped))
     except improve.Refusal as refusal:
-        code, reply = 2, dict(status='refused', cause='; '.join(refusal.messages))
+        code, reply = 2, dict(REFUSED.get(a.command, {}), status='refused', cause='; '.join(refusal.messages))
     except (OSError, ValueError, KeyError, TypeError) as error:
         code, reply = 2, dict(status='refused', cause=f'{type(error).__name__}: {error}')
     print(improve.paths.dumps(reply, ensure_ascii=False))

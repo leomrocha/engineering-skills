@@ -329,6 +329,7 @@ the keys scope, kb, targets, occurrences, findings (the findings files) and evid
 A proposal with a finding key of the check LOG_CHECK needs the key replay of kb/engine_loop.py propose with the SHA-256
 of its patch, and the command runs the tests before and after the change itself (replay). Before the apply, the command
 writes the status applying. A new call after a stop takes the commit of the patch, or reverses the patch and starts again.
+A proposal that names two issues of the project log is wrong input (one_issue_error).
 
 Command evidence (main_evidence): the command reads the findings files of the option --findings and prints one JSON
 line with check, item, targets (the targets of generic_evidence), lines (the count of lines), occurrences (the count of
@@ -3590,6 +3591,15 @@ def occurrences(lines):
                 and line.get('status') in OPEN_STATUSES and positive_int(line.get('occurrences'))), default=0)
 
 
+def one_issue_error(items):
+    """The refusal of a change that names several issues of the project log, or None. Its test proves one of them only."""
+    items = list(dict.fromkeys(map(repr, items)))
+    if len(items) < 2:
+        return None
+    return (f'one change takes one issue, and this one names {len(items)}: {", ".join(items)}. For issues with '
+            f'one cause, append an entry with same_cause_as to the log, and findings joins them')
+
+
 def scope_check(root, files, finding_keys, findings_files):
     """The scope of the change with the files files (patch_scope; code never takes a stored scope) and its errors.
     Scope generic: an error when no finding key exists or when the evidence (generic_evidence) holds fewer than
@@ -3895,6 +3905,8 @@ def apply_proposal(root, path, findings=()):
         errors.append('the key finding_keys holds no list of objects')
     elif not all(isinstance(key.get('check'), str) and key['check'].strip() for key in keys):
         errors.append('the key finding_keys holds an object without check')
+    elif error := one_issue_error([key.get('item') for key in keys if key['check'] == LOG_CHECK]):
+        errors.append(error)
     findings_files = [Path(name).resolve() for name in findings]
     errors += [f'no findings file {name}' for name in findings_files if not name.is_file()]
     if errors:

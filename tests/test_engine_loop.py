@@ -192,6 +192,18 @@ class FindingsTest(EngineCase):
         self.assertEqual(state(end, returns=['1:2']), ('not fixed', True))
         self.assertEqual(state(end, [dict(ref='1:3', state='fixed')], returns=['1:2']), ('fixed', False))
 
+    def test_a_corrected_decision_that_returns_blocks_no_other_issue(self):
+        self.repeated()
+        self.findings()
+        path = self.propose()['proposal']
+        for kind in ('decision', 'test'):
+            first = self.add(f'The {kind} sets the limit.', case=kind, kind=kind)
+            self.add(f'The {kind} is corrected.', kind='correction', outcome='fixed', same_cause_as=first)
+            self.add(f'The {kind} is wrong again.', case=f'{kind}-return', same_cause_as=first)
+        rows = {row['item']: (row['state'], row['returns']) for row in self.findings()['findings']}
+        self.assertEqual(rows, {'torque-limit': ('not fixed', 0), 'decision': ('not fixed', 1), 'test': ('not fixed', 1)})
+        self.assertEqual(self.apply(path)['states'], {'torque-limit': 'fixed'})
+
     def test_a_limit_names_the_rest_and_an_old_line_stays_readable(self):
         for number in range(3):
             self.add(f'Issue {number}.', case=f'c{number}')
@@ -272,6 +284,42 @@ class ProposalTest(EngineCase):
         self.assertIn('code found the targets harness and the count 1 of occurrences', cause)
         self.assertIn(engine_loop.improve.GENERIC_RULE, cause)
         self.unchanged()
+
+    def test_one_change_takes_one_issue_and_a_logged_common_cause_joins_two(self):
+        self.repeated()
+        self.add('The reply is slow.', case='slow', component='kb/search.py')
+        self.findings()
+        path = Path(self.propose()['proposal'])
+        both = [dict(check='log.issue', item=item) for item in ('torque-limit', 'slow')]
+        reply = self.propose(code=1, finding=both)
+        self.assertIn("one change takes one issue, and this one names 2: 'torque-limit', 'slow'", reply['cause'])
+        self.assertIn('same_cause_as', reply['cause'])
+        # A proposal of an earlier version can name two issues.
+        stored = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(stored, finding_keys=[dict(stored['finding_keys'][0], item=key['item']) for key in both])))
+        self.assertIn('names 2', self.apply(path, code=1)['cause'])
+        with self.assertRaisesRegex(engine_loop.improve.Refusal, 'names 2'):
+            engine_loop.improve.apply_proposal(self.root, path)
+        self.unchanged()
+        self.assertEqual(self.logbook('pointers')['entries'], 3)
+        self.add('The slow reply has the cause of the limit.', case='slow', component='kb/search.py', same_cause_as='1:1')
+        self.findings()
+        done = self.apply(self.propose(finding=both, name='2')['proposal'])
+        self.assertEqual(done['states'], {'torque-limit': 'fixed'})
+        self.assertEqual([(d['case'], d['state']) for d in self.logbook('groups')['groups'][0]['defects']],
+                         [('torque-limit', 'fixed'), ('slow', 'fixed')])
+
+    def test_each_refusal_holds_the_keys_of_the_reply(self):
+        self.repeated()
+        self.findings()
+        for path, code in ((self.change(tests=()), 1), (self.change('unknown', name='2'), 1), (self.base / 'absent.json', 2)):
+            reply = self.call('propose', '--change', path, '--no-sandbox', code=code)
+            self.assertEqual((reply['status'], reply['proposal'], reply['before'], reply['after']), ('refused', None, {}, {}))
+        path = Path(self.propose(name='3')['proposal'])
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), finding_keys=[])))
+        for given, code in ((path, 1), (path.with_name('P-9.json'), 2)):
+            reply = self.apply(given, code=code)
+            self.assertEqual((reply['status'], reply['commit'], reply['log_entry']), ('refused', None, None))
 
     def test_an_unchecked_candidate_gets_a_refusal(self):
         self.repeated()

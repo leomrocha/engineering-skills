@@ -960,6 +960,7 @@ def counted(rows):
             for defect in [defects[linked]] if defects[linked]['case'] else [d for d in defects.values() if not d['case']]:
                 defect['state']=state
                 defect['history'].append(dict(ref=row['ref'],date=row['date'],state=state))
+            named.add(linked)
             ended=True
             continue
         new=key not in defects

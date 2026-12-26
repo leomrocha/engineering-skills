@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROGRAM = ROOT / 'scripts/part_end.py'
 LOGBOOK = ROOT / 'skills/verified-improvement/logbook.py'
 STEPS = ['copy', 'digests', 'held-out', 'suite', 'repeat', 'tag', 'log', 'plan']
+RUNNER = [sys.executable, '-B', '{root}/scripts/run_tests.py']
 PASSED = "print('Ran 3 tests in 0.001s'); print('OK')"
 
 
@@ -154,7 +155,7 @@ class PartEndTest(unittest.TestCase):
         flag.touch()
         self.assertIsNone(self.end(**fields)['stopped_at'])
         self.assertEqual(count.read_text(), 'x')
-        self.end(1, **fields, log=dict(self.spec['log'], cases=['limit', 'other']), plan=dict(self.spec['plan'], old='- absent'))
+        self.end(1, **fields, plan=dict(self.spec['plan'], old='- absent'))
         self.assertEqual(count.read_text(), 'xx')
 
     def test_a_changed_proof_is_no_proof(self):
@@ -190,12 +191,72 @@ class PartEndTest(unittest.TestCase):
         self.assertIn('2 times', self.end(1)['reason'])
         self.assertEqual(self.logbook('pointers')['entries'], 2)
 
-    def test_an_empty_repeat_list_needs_its_reason_and_a_case_without_an_entry_is_recorded(self):
+    def test_an_empty_repeat_list_needs_its_reason(self):
         self.assertIn('repeat_reason', self.end(2, repeat=[])['error'])
-        reply = self.end(repeat=[], repeat_reason='No group is known as unstable.', log=dict(self.spec['log'], cases=['new']))
+        reply = self.end(repeat=[], repeat_reason='No group is known as unstable.', log=dict(self.spec['log'], cases=[]))
         self.assertIsNone(reply['stopped_at'])
-        proof = json.loads((self.out / 'steps/log.json').read_text())['evidence']['entries']
-        self.assertEqual([(row['case'], row['earlier_entry']) for row in proof], [('new', False)])
+        self.assertEqual((self.proof('log')['entries'], self.logbook('pointers')['entries']), ([], 1))
+
+    def test_a_case_that_the_log_does_not_hold_runs_nothing(self):
+        self.logbook('append', data=dict(kind='finding', author='tester', project='other', case='foreign', text='Another project.'))
+        self.logbook('append', data=dict(kind='correction', author='scripts/part_end.py', project='demo', case='limt', outcome='fixed',
+                                         text='An earlier version wrote this entry for a wrong name.'))
+        for case in ('limt', 'foreign', 'Limit'):
+            error = self.end(2, log=dict(self.spec['log'], cases=['limit', case]))['error']
+            self.assertIn(f"log: the project 'demo' holds no entry of the case {case!r}", error)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.logbook('pointers')['entries'], 3)
+
+    def proof(self, step):
+        return json.loads((self.out / f'steps/{step}.json').read_text())['evidence']
+
+    def runner(self, **modules):
+        """A commit with the test runner and the given modules. A module passes with True, and with 'root' in the checkout only."""
+        (self.root / 'scripts').mkdir(exist_ok=True)
+        (self.root / 'scripts/run_tests.py').write_bytes((ROOT / 'scripts/run_tests.py').read_bytes())
+        (self.root / 'tests').mkdir(exist_ok=True)
+        for name, passes in modules.items():
+            body = {True: 'pass', False: 'self.fail("wrong")', 'skip': 'self.skipTest("no server")'}.get(
+                passes, f'self.assertEqual(str(Path(__file__).resolve().parents[1]), {str(self.root)!r})')
+            (self.root / f'tests/test_{name}.py').write_text(
+                f'import unittest\nfrom pathlib import Path\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        {body}\n')
+        self.git('add', '.')
+        self.git('commit', '-q', '-m', 'Tests')
+        return dict(commit=self.git('rev-parse', 'HEAD'), suite=dict(command=[sys.executable, '-B', 'scripts/run_tests.py']))
+
+    def test_a_group_that_failed_in_the_clean_copy_passes_in_the_repeat(self):
+        fields = self.runner(good=True, database='root', git='root')
+        again = [dict(name='modules that need the checkout', command=[*RUNNER, '{root}/{failed}'])]
+        self.assertIsNone(self.end(**fields, repeat=again)['stopped_at'])
+        suite, repeat = self.proof('suite'), self.proof('repeat')
+        self.assertEqual((suite['exit'], suite['tests'], suite['not_passed']), (1, 3, ['tests/test_database.py', 'tests/test_git.py']))
+        self.assertEqual((repeat['tests'], repeat['groups'][0]['passed']), (2, ['tests/test_database.py', 'tests/test_git.py']))
+        text = self.logbook('original', '1:2')['text']
+        self.assertIn('2 test modules did not pass in the clean copy and passed in the repeat: tests/test_database.py, tests/test_git.py', text)
+
+    def test_a_suite_without_a_failure_needs_no_run_of_the_failed_modules(self):
+        fields = self.runner(good=True)
+        self.assertIsNone(self.end(**fields, repeat=[dict(name='failed', command=[*RUNNER, '{root}/{failed}'])])['stopped_at'])
+        self.assertEqual((self.proof('suite')['tests'], self.proof('suite')['not_passed'], self.proof('repeat')['tests']), (1, [], 0))
+        self.assertIn('not_run', self.proof('repeat')['groups'][0])
+
+    def test_a_failed_group_without_a_passing_repeat_stops(self):
+        fields = self.runner(good=True, database='root', wrong=False)
+        one = dict(name='database', command=[*RUNNER, '{root}/tests/test_database.py'])
+        self.stopped('repeat', 'no repeat shows a pass of: tests/test_wrong.py', **fields, repeat=[one])
+        self.stopped('repeat', 'no repeat shows a pass of: tests/test_database.py, tests/test_wrong.py', **fields, repeat=self.spec['repeat'])
+        self.stopped('repeat', 'no repeat shows a pass of', **fields, repeat=[], repeat_reason='No group is known as unstable.')
+        self.stopped('repeat', 'exit code 1', **fields, repeat=[dict(name='failed', command=[*RUNNER, '{root}/{failed}'])])
+        fields = self.runner(wrong=True, server='skip')
+        self.stopped('repeat', 'exit code 1', **fields, repeat=[dict(name='failed', command=[*RUNNER, '{root}/{failed}'])])
+        self.assertEqual(self.proof('suite')['not_passed'], ['tests/test_database.py', 'tests/test_server.py'])
+
+    def test_a_failed_suite_that_names_no_module_stops(self):
+        lines = ('/x/tests/test_a.py: 2 tests, 1 problems, 0 skips, 1 s', '1 modules, 2 tests, 1 problems, 0 skips, 0 modules without a count of tests.')
+        for output in ('Ran 645 tests in 9s\nFAILED (failures=2)', lines[0], '\n'.join(lines), f'NOT PASSED: /x/tests/test_a.py\n{lines[0]}'):
+            with self.subTest(output):
+                self.stopped('suite', 'names no module that did not pass',
+                             suite=dict(command=self.python(f'print({output!r}); raise SystemExit(1)')))
 
     def test_a_wrong_specification_runs_nothing(self):
         for fields, reason in ((dict(commit='absent'), 'commit: no commit'), (dict(checkpoint=self.commit, commit=self.checkpoint), 'does not follow'),

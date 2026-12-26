@@ -5,7 +5,9 @@ Command: uv run python -B scripts/part_end.py status --out DIR
 
 SPEC is a JSON object with the keys part, commit, checkpoint, paths, heldout, suite, repeat, tag, log and plan
 (docs/procedure.md, "End a part of a work plan"). A command of SPEC can hold {copy}, a clean copy of the commit without the
-databases kb/**/*.sqlite3, and {root}, the repository. It starts in the clean copy.
+databases kb/**/*.sqlite3, and {root}, the repository. It starts in the clean copy. A suite of scripts/run_tests.py can name
+modules that did not pass: the step repeat then needs a pass of each one. A word of a command of repeat with {failed} stands
+one time for each of these modules, for example {root}/{failed}.
 
 Steps: copy, digests, held-out, suite, repeat, tag, log, plan. Each step writes DIR/steps/NAME.json. A second run keeps each
 valid proof of the same specification and continues at the first absent one. The program prints one JSON object. Exit code 0:
@@ -31,10 +33,16 @@ import time
 
 PACKAGE = Path(__file__).resolve().parents[1]
 LOGBOOK = PACKAGE / 'skills/verified-improvement/logbook.py'
+AUTHOR = 'scripts/part_end.py'
 STEPS = ('copy', 'digests', 'held-out', 'suite', 'repeat', 'tag', 'log', 'plan')
 NO_DATABASE = ':(exclude,glob)kb/**/*.sqlite3'
 RAN = re.compile(r'^Ran (\d+) tests? in |^tests (\d+)\b', re.M)
 SKIPPED = re.compile(r'^(?:OK|FAILED) \(.*?\bskipped=(\d+)', re.M)
+# The report of scripts/run_tests.py: its counts, the modules after them, and a module that passed.
+COUNTS = re.compile(r'^\d+ modules, (\d+) tests, \d+ problems, (\d+) skips, \d+ modules without a count of tests\.$', re.M)
+NOT_PASSED = re.compile(r'^NOT PASSED: (.+)$', re.M)
+MODULE_PASSED = re.compile(r'^(/.+\.py): (\d+) tests, 0 problems, (\d+) skips, \d+ s$', re.M)
+FAILED = '{failed}'
 SHA256 = re.compile(r'[0-9a-f]{64}')
 KEYS = {'part', 'commit', 'checkpoint', 'paths', 'heldout', 'suite', 'repeat', 'tag', 'log', 'plan'}
 ANONYMOUS = {f'GIT_{role}_{field}': value for role in ('AUTHOR', 'COMMITTER') for field, value in (('NAME', 'Anonymous'), ('EMAIL', ''))}
@@ -139,6 +147,11 @@ def specification(path, root):
             spec[key] = found.stdout.strip()
     if errors:
         raise Wrong('; '.join(errors))
+    rows = entries_of(root, spec['log']['store'])
+    errors += [f'log: the project {spec["log"]["project"]!r} holds no entry of the case {case!r}' for case in spec['log']['cases']
+               if rows is not None and case_entry(rows, spec['log'], case) is None]
+    if errors:
+        raise Wrong('; '.join(errors))
     if git(root, 'merge-base', '--is-ancestor', spec['checkpoint'], spec['commit']).returncode:
         raise Wrong('checkpoint: the commit does not follow it')
     return spec
@@ -154,6 +167,26 @@ def logbook():
     module = importlib.util.module_from_spec(found)
     found.loader.exec_module(module)
     return module
+
+
+def read_log(store):
+    module = logbook()
+    with module.directory(store) as fd:
+        return list(module.load(fd).after(None))
+
+
+def entries_of(root, store):
+    """The entries of the log before the first step, or None. The step log names the cause of an unreadable log."""
+    try:
+        return read_log((root / store).resolve())
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def case_entry(rows, given, case):
+    """The last entry of the case in the project that this program did not write, or None."""
+    return next((row for _, row in reversed(rows) if row.get('case') == case and row.get('project') == given['project']
+                 and row.get('author') != AUTHOR), None)
 
 
 class Run:
@@ -175,8 +208,9 @@ class Run:
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    def execute(self, name, words, tests=False):
-        """Run one command in its own clean copy and keep its output. With tests, the output names a count above 0."""
+    def execute(self, name, words, tests=False, failures=False):
+        """Run one command in its own clean copy and keep its output. With tests, the output names a count above 0. With
+        failures, the exit code 1 is no stop when the report of scripts/run_tests.py names each module that did not pass."""
         output = self.out / 'steps' / f'{name}.txt'
         output.parent.mkdir(parents=True, exist_ok=True)
         with self.copy_of_commit() as (copy, _):
@@ -189,9 +223,19 @@ class Run:
         record = dict(command=words, exit=code, output=str(output), output_sha256=file_digest(output))
         text = output.read_text(encoding='utf-8', errors='replace')
         if tests:
-            record['tests'] = sum(int(a or b) for a, b in RAN.findall(text))
-            record['skipped'] = sum(map(int, SKIPPED.findall(text)))
-        if code:
+            def relative(path):
+                return next((str(Path(path).relative_to(base)) for base in (copy, self.root) if Path(path).is_relative_to(base)), path)
+
+            counts = [*COUNTS.finditer(text)][-1:]
+            record['tests'] = int(counts[0][1]) if counts else sum(int(a or b) for a, b in RAN.findall(text))
+            record['skipped'] = int(counts[0][2]) if counts else sum(map(int, SKIPPED.findall(text)))
+            record['passed'] = [relative(path) for path, ran, skipped in MODULE_PASSED.findall(text) if int(ran) > int(skipped)]
+            if failures:
+                record['not_passed'] = [relative(path) for path in NOT_PASSED.findall(text, counts[0].end())] if counts else []
+        if failures and code == 1 and not record['not_passed']:
+            raise Stop(f'{name}: the command ended with the exit code 1 and names no module that did not pass, as '
+                       f'scripts/run_tests.py does; output {output}', record)
+        if code and not (failures and code == 1):
             raise Stop(f'{name}: the command ended with the exit code {code}; output {output}', record)
         if tests and not record['tests']:
             raise Stop(f'{name}: the output names no test that ran; output {output}', record)
@@ -233,15 +277,28 @@ class Run:
         return dict(record, frozen_files=len(self.spec['heldout']['files']))
 
     def suite(self):
-        return self.execute('suite', self.spec['suite']['command'], tests=True)
+        return self.execute('suite', self.spec['suite']['command'], tests=True, failures=True)
+
+    def not_passed(self):
+        """The modules that did not pass in the suite."""
+        return read(self.out / 'steps/suite.json')['evidence'].get('not_passed', [])
 
     def repeat(self):
-        if not self.spec['repeat']:
-            return dict(groups=[], repeat_reason=self.spec['repeat_reason'])
-        groups = []
+        failed, groups = self.not_passed(), []
         for number, row in enumerate(self.spec['repeat'], 1):
-            groups.append(dict(self.execute(f'repeat-{number}', row['command'], tests=True), name=row['name']))
-        return dict(groups=groups, tests=sum(row['tests'] for row in groups))
+            if not failed and any(FAILED in word for word in row['command']):
+                groups.append(dict(name=row['name'], tests=0, passed=[], not_run='each module passed in the suite'))
+                continue
+            words = [text for word in row['command'] for text in
+                     ([word.replace(FAILED, path) for path in failed] if FAILED in word else [word])]
+            groups.append(dict(self.execute(f'repeat-{number}', words, tests=True), name=row['name']))
+        record = dict(groups=groups, tests=sum(row['tests'] for row in groups))
+        if not groups:
+            record['repeat_reason'] = self.spec['repeat_reason']
+        absent = [path for path in failed if not any(path in row['passed'] for row in groups)]
+        if absent:
+            raise Stop('repeat: no repeat shows a pass of: ' + ', '.join(absent), record)
+        return record
 
     def tag(self):
         spec, name = self.spec, self.spec['tag']['name']
@@ -263,29 +320,35 @@ class Run:
 
     def log(self):
         """Append the state fixed for each case. The entry takes the context of the last entry of the case."""
-        given, module, entries = self.spec['log'], logbook(), []
+        given, entries = self.spec['log'], []
         store = (self.root / given['store']).resolve()
         try:
-            with module.directory(store) as fd:
-                rows = module.load(fd).after(None)
+            rows = read_log(store)
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise Stop(f'the program cannot read the log {store}: {error}') from None
+        absent = [case for case in given['cases'] if case_entry(rows, given, case) is None]
+        if absent:
+            raise Stop(f'the project {given["project"]!r} of the log holds no entry of: ' + ', '.join(absent))
+        failed = self.not_passed()
+        proof = ('The held-out cases, the suite and the repeated groups passed.' if not failed else
+                 f'The held-out cases passed. {len(failed)} test modules did not pass in the clean copy and passed in the repeat: '
+                 f'{", ".join(failed)}. The other modules of the suite passed.')
         for case in dict.fromkeys(given['cases']):
             ident = 'part-end-' + digest([self.spec['part'], self.spec['commit'], self.spec['tag']['name'], given['project'], case])[:32]
             ref = next((ref for ref, row in rows if row.get('event_id') == ident), None)
-            earlier = next((row for _, row in reversed(rows) if row.get('case') == case and row.get('project') == given['project']), None)
+            earlier = case_entry(rows, given, case)
             if ref is None:
-                context = {key: earlier[key] for key in ('scope', 'component', 'units', 'conditions') if key in earlier} if earlier else {}
-                event = dict(context, event_id=ident, kind='correction', author='scripts/part_end.py', project=given['project'], case=case,
+                context = {key: earlier[key] for key in ('scope', 'component', 'units', 'conditions') if key in earlier}
+                event = dict(context, event_id=ident, kind='correction', author=AUTHOR, project=given['project'], case=case,
                              outcome='fixed', refs=dict(commit=self.spec['commit'], tag=self.spec['tag']['name']),
                              text=f'The part {self.spec["part"]} ended. Commit {self.spec["commit"]}, tag {self.spec["tag"]["name"]}. '
-                                  'The held-out cases, the suite and the repeated groups passed.')
+                                  + proof)
                 done = subprocess.run([sys.executable, '-B', str(LOGBOOK), str(store), 'append'], input=json.dumps(event),
                                       capture_output=True, text=True)
                 if done.returncode:
                     raise Stop(f'the log took no entry of the case {case}: {done.stderr.strip()}')
                 ref = json.loads(done.stdout)['ref']
-            entries.append(dict(case=case, ref=ref, earlier_entry=earlier is not None))
+            entries.append(dict(case=case, ref=ref))
         return dict(entries=entries)
 
     def plan(self):

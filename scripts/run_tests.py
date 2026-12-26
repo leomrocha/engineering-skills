@@ -2,6 +2,7 @@
 
 The exit code is 0 when each module ran, no test failed and each skip has a reason of PLATFORM_SKIPS. Another skip means
 that a check did not run: the exit code is 1, and the report names the test and the reason. --fail-on-skip counts each skip.
+With the exit code 1, one line NOT PASSED: MODULE follows the counts for each module with a problem or a counted skip.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -181,6 +182,10 @@ def main():
           f"{len(skips)} skips, {len(unknown)} modules without a count of tests.")
     if counted:
         print(f'{len(counted)} skipped tests are checks that did not run. The exit code is 1.')
+    failed = [str(row['module']) for row in results if row['problems'] or any(skip in counted for skip in row['skips'])]
+    own = [problem for row in results for problem in row['problems']]
+    for name in failed + [problem['test'] for problem in problems if problem not in own]:
+        print(f'NOT PASSED: {name}')
     return 1 if problems or counted else 0
 
 

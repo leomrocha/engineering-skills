@@ -709,6 +709,18 @@ class CompactionTests(unittest.TestCase):
         group=self.by_ref('1:1')
         self.assertEqual((group['states'],[row['ref'] for row in group['returns']]),({'fixed':3,'no state':1},['1:6']))
 
+    def test_a_correction_of_a_decision_or_a_test_keeps_its_end_beside_a_later_return(self):
+        for number,(kind,case) in enumerate((('decision','limit'),('test',None))):
+            first=3*number+1
+            self.add(f'{kind} on the limit.',kind=kind,**(dict(case=case) if case else {}))
+            self.add(f'{kind} corrected.',kind='correction',outcome='fixed',same_cause_as=f'1:{first}')
+            self.add(f'{kind} wrong again.',case=f'return-{kind}',same_cause_as=f'1:{first}')
+            self.compact()
+            group=self.by_ref(f'1:{first}')
+            self.assertEqual([(defect['case'],defect['state'],[step['ref'] for step in defect['history']]) for defect in group['defects']],
+                             [(case,'fixed',[f'1:{first+1}']),(f'return-{kind}',None,[])])
+            self.assertEqual((group['count'],[row['ref'] for row in group['returns']]),(1,[f'1:{first+2}']))
+
     def test_the_word_not_fixed_names_a_repair_and_the_word_of_an_earlier_version_stays_readable(self):
         for number,repair in enumerate(('open','not fixed','unconfirmed')):
             self.add(f'Text {number}.',kind='interaction',signal='correction',repair=repair,refs=dict(request=f'r{number}'))
