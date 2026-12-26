@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.017",
+  "version": "0.6.018",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "c7278dddf6e5a705f5aa3f4dd8b38b25571957340c83f9a909c11e9397ac0bf6"
+    "sha256": "4b8f3a255cadf4b0fb612e5187e2d753e44176317832dea275ffce77733e663c"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -2722,6 +2722,9 @@
     "tests/fixtures/image_only.pdf",
     "tests/test_ocr.py",
     "harness/workflow_usage.py",
+    "harness/capture.py",
+    "harness/reply_check.py",
+    "tests/test_capture.py",
     "tests/test_reasoner.py",
     "benchmarks/existing-measures.md",
     "benchmarks/phase1_replay.py",

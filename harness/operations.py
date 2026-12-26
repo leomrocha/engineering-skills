@@ -1,6 +1,8 @@
 """Route known operations through the package, its live catalogue and a reviewed procedure."""
 
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 import itertools
 import json
 import math
@@ -3128,8 +3130,22 @@ def route_section(store, m, skill, section, sha):
     return package.resolve_section(m, skill, section, sha)
 
 
+HOOK_LEAD = ContextVar("hook_lead", default="")
+
+
+@contextmanager
+def hook_lead(text):
+    """Put one sentence before each context that this block builds, so the size limit of the reply counts it."""
+    token = HOOK_LEAD.set(text)
+    try:
+        yield
+    finally:
+        HOOK_LEAD.reset(token)
+
+
 def hook_context(text):
-    return dict(hookSpecificOutput=dict(hookEventName="UserPromptSubmit", additionalContext=text))
+    context = " ".join(part for part in (HOOK_LEAD.get(), text) if part)
+    return dict(hookSpecificOutput=dict(hookEventName="UserPromptSubmit", additionalContext=context))
 
 
 def add_context(store, reply, text):

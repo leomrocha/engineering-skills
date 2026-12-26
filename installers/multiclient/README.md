@@ -44,6 +44,8 @@ The binding records one SHA-256 for each code file of the runtime in `code_sha25
 
 Open a fresh client session and start with the engineering task. The installed guidance describes role selection, routing, database lookup, and the project's approval boundaries. Codex CLI's `debug prompt-input` displays prompt context. Live qualification requires observing a fresh client use the project instructions, router, skill, or database where the task calls for them.
 
+**Capture question.** The plan of `stage` holds the key `capture`. Its state is `not asked` with one question for the user: does this project record its events in its own folder `_local/`, on or off? Give the answer with `--capture on` or `--capture off`. `apply` then runs `eng_sk capture on` after the last managed write. Without an answer the setup changes no capture. An existing `.engineering-skills/capture.json` stays as it is. When this step fails, the finished setup stays, and the reply names the command for a retry. `project_upgrade.py stage` asks the same question. A disable and a rollback keep the capture files. See [Capture workflow evidence](../../docs/harness.md#capture-workflow-evidence).
+
 ## Run a task through Pi
 
 The extension `installers/multiclient/adapter/pi/engineering-skills.ts` connects one Pi session with the project. It needs no install. Start Pi in the project folder:

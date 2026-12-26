@@ -425,6 +425,7 @@ def stage_upgrade(args):
         'new_command_skills': sorted(new_commands), 'command_skill_conflicts': conflicts,
         'paths': [{'path': str(rel), 'before': before[str(rel)], 'after': fingerprint(shadow, rel)}
                   for rel in sorted(paths)],
+        'capture': setup.capture_plan(project, getattr(args, 'capture', None)),
     }
     if transition:
         plan['transition'] = {'data_root': args.data_root, 'canonical_files': canonical_status,
@@ -548,8 +549,10 @@ def execute(args):
         journal_path.unlink()
     finally:
         os.close(descriptor)
-    print(json.dumps({'status': 'APPLIED' if operation == 'apply' else 'ROLLED_BACK',
-                      'project': str(project), 'plan_id': token}))
+    result = {'status': 'APPLIED' if operation == 'apply' else 'ROLLED_BACK', 'project': str(project), 'plan_id': token}
+    if operation == 'apply':
+        result['capture'] = setup.set_capture(project, plan)
+    print(json.dumps(result))
 
 
 def main():
@@ -563,6 +566,7 @@ def main():
             stage.add_argument('--data-root', required=True)
         else:
             setup.add_command_skill_options(stage)
+        setup.add_capture_option(stage)
         stage.set_defaults(run=stage_upgrade)
     for name in ('apply', 'rollback', 'recover'):
         command = commands.add_parser(name)

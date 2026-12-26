@@ -65,6 +65,21 @@ class WorkflowUsageTests(unittest.TestCase):
         self.assertEqual(result["submissions"], 1)
         self.assertNotIn("other", json.dumps(result))
 
+    def test_uses_count_each_family_and_need_a_later_event_that_names_an_id(self):
+        use = lambda name, outcome, refs=(), given=(): incidents.emit(self.store, "use", family=name, name=name, outcome=outcome, total=len(refs),
+                                                                    elapsed_s=.1, refs=list(refs), input_refs=list(given))
+        before = self.run_cli()
+        use("search", "found", ["s-1"])
+        use("rule", "found", ["r-1", "r-2"])
+        use("search", "no match")
+        use("record", "found", ["r-2"], ["r-2"])
+        after = self.run_cli()
+        self.assertEqual(after["uses"], {
+            "search": dict(calls=2, outcomes={"found": 1, "no match": 1}, used_later=0, not_observed=2),
+            "rule": dict(calls=1, outcomes={"found": 1}, used_later=1, not_observed=0),
+            "record": dict(calls=1, outcomes={"found": 1}, used_later=0, not_observed=1)})
+        self.assertEqual((after["operations"], after["routes"], after["submissions"]), (before["operations"], before["routes"], before["submissions"]))
+
     def test_malformed_frame_surfaces_coverage_without_raw_content(self):
         incidents.emit(self.store, "submission", request_id="r1", goal_id="g1")
         with self.log.open("a", encoding="utf-8") as stream:

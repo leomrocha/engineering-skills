@@ -66,14 +66,14 @@ def system_status(store, state):
             "session": {key: value for key, value in state["sessions"].get(store.session, {}).items()
                         if key in settings},
         },
-        effective={key: effective[key] for key in (*settings, "locations")},
+        effective={key: effective[key] for key in (*settings, "locations", "vpn_confirmed")},
         restrictions=[
             {"rule": item["rule"],
              "source": "system policy" if item["source"] == "/etc/engineering-skills/policy.json"
              else "project policy" if Path(item["source"]).name == "policy.json"
              else "project or ancestor instructions",
              "path": source_path(store, item["source"]),
-             **{key: item[key] for key in ("state", "condition", "applies", "text") if key in item}}
+             **{key: item[key] for key in ("state", "condition", "applies", "text", "overridden") if key in item}}
             for item in effective["restrictions"]
         ],
         handlers={"terminal": "ACTIVE", "prompt_hook": prompt_hook_state(hook),
@@ -210,10 +210,6 @@ def handoff_receipt(command, scope, value, *, outcome=None):
                 reason = "mandatory policy"
             else:
                 reason = "effective project policy"
-        elif family == "vpn" and action == "off" and (rows := [
-                row for row in value["policy"]["restrictions"] if row["rule"] == restriction]):
-            # The preference is off, and an instruction file still asks for the confirmation of the work that it names.
-            reason = "mandatory policy for: " + "; ".join(row["condition"] for row in rows)
     elif command.handler == "local_model":
         requested = command.argument or action == "on"
         effective = value["settings"].get(action if command.argument else family)
@@ -478,12 +474,104 @@ def hook_reply(result):
     return dict(decision="block", reason=json.dumps(result, ensure_ascii=False))
 
 
-def prompt_hook(store, event):
-    from .planning import prompt_argument
+VPN_STORED = {
+    "on": "The launcher read this prompt and set the VPN check of the project to on.",
+    "off": "The launcher read this prompt and set the VPN check of the project to off.",
+    "confirmed": "The launcher read this prompt and recorded for the project that the VPN is connected.",
+}
 
+
+def vpn_prompt(store, prompt):
+    """Store the VPN setting that a prompt of the live discussion gives, or name an order of a file that nobody settled.
+
+    Return the sentence for the reply and the function that records that the reply holds it. An unreadable journal gives none.
+    Conversation without a VPN and without an order in a file reads no journal.
+    """
+    named_vpn = policy.VPN.search(prompt.casefold())
+    try:
+        if not named_vpn and not policy.vpn_orders(policy.resolve(store, store.empty())):
+            return "", None
+        state = store.snapshot()
+        effective = policy.resolve(store, state)
+        if not effective["harness"] or not components.effective(store, state, "hook", components.HOOK):
+            return "", None
+    except (ValueError, KeyError, TypeError, AttributeError, OSError):
+        return "", None
+    found = []
+    if named_vpn:
+        active = operations.INACTIVE_TEXT.sub(lambda quoted: " " * len(quoted[0]), prompt)
+        found = [setting for sentence in policy.vpn_sentences(active) if (setting := policy.vpn_setting(sentence))]
+    if found:
+        try:
+            with store.transaction() as state:
+                for setting in found:
+                    if setting == "confirmed":
+                        policy.confirm(store, state, source="prompt")
+                    elif state["preferences"].get("vpn") is not (setting == "on"):
+                        policy.change(store, state, "vpn", setting)
+                effective = policy.resolve(store, state)
+        except (ValueError, OSError) as error:
+            return f"The launcher could not save the VPN setting of this prompt: {error}.", None
+        shown = " ".join(VPN_STORED[setting] for setting in dict.fromkeys(found))
+        if "off" in found and effective["vpn"]:
+            shown += " A policy file still sets require_vpn, so the check stays on."
+        return shown, None
+    orders = policy.vpn_orders(effective)
+    if effective["vpn_confirmed"] or not orders:
+        return "", None
+    named = policy.digest(orders)
+    if state.get("vpn", {}).get("named") == named:
+        return "", None
+    sources = "; ".join(dict.fromkeys(
+        source_path(store, row["source"]) + (f' ({row["condition"]})' if "condition" in row else "") for row in orders))
+    mandatory = any(Path(row["source"]).name == "policy.json" for row in orders)
+
+    def record():
+        with store.transaction() as state:
+            state.setdefault("vpn", {})["named"] = named
+
+    sentence = (f'The VPN check is on, and no confirmation exists. Source: {operations.shortened(sources)}. '
+                "The user settles it once for the project, with a sentence such as `I am on the VPN`, with `eng_sk confirm-vpn`"
+                + (". " if mandatory else ", or with `/eng_sk_vpn off`. ") + "No background process asks about the VPN or waits for it.")
+    return sentence, record
+
+
+def prompt_hook(store, event):
+    """Answer one prompt of the live discussion. A VPN setting takes effect here, because the user gives it before a launch."""
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
+    if prompt.startswith("/eng_sk_") or catalogue.malformed_natural_family(prompt) or catalogue.similar_control(prompt):
+        return prompt_reply(store, event)
+    try:
+        catalogue.parse(prompt)
+        return prompt_reply(store, event)
+    except ValueError:
+        sentence, record = vpn_prompt(store, prompt)
+    if not sentence:
+        return prompt_reply(store, event)
+    with operations.hook_lead(sentence):
+        reply = prompt_reply(store, event) or operations.hook_context("")
+    if reply.get("decision") == "block":
+        # The sentence can use the bytes that a route needs, and it blocks no request.
+        plain = prompt_reply(store, event)
+        if plain.get("decision") != "block":
+            return plain
+        reply = hook_reply(dict(json.loads(plain["reason"]), vpn=sentence))
+        if operations.hook_size(reply) > operations.MAX_HOOK_BYTES:
+            return plain
+    if record:
+        try:
+            record()
+        except (ValueError, OSError):
+            pass  # The next prompt names the order again.
+    return reply
+
+
+def prompt_reply(store, event):
+    from .planning import prompt_argument
+
+    prompt = event["prompt"]
     if catalogue.recognized_family(prompt) == "plan":
         state = store.snapshot()
         active = components.effective(store, state, "hook", components.HOOK)
@@ -527,6 +615,9 @@ def prompt_hook(store, event):
             return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))
+    if command.family == "vpn" and command.effect == "write":
+        # The user gives this command in the live discussion, so it takes effect without the terminal.
+        return hook_reply(handoff_receipt(command, "project", control(store, prompt)))
     if command.host or command.effect == "write":
         result = dict(status="PREVIEW", family=command.family, action=command.action,
                       recovery="Use eng_sk menu in the trusted local terminal." if command.host
@@ -579,6 +670,8 @@ def invoke(store, args):
         given["data"] = read() if given.get("case") is None else None
     elif action == "recall":
         given["text"] = sys.stdin.read() if given.get("text") == "-" else given.get("text")
+    elif action == "capture":
+        given["reply"] = sys.stdin.read() if given["mode"] == "check" else None
     elif action == "record":
         given["data"] = read_exact()
     elif any(item["name"] == "data" for item in interface.offered(interface.find(action), "terminal")):

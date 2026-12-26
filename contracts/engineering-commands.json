@@ -47,19 +47,19 @@
       "id": "vpn",
       "slash": "/eng_sk_vpn",
       "handler": "policy",
-      "description": "Inspect or change the VPN confirmation setting.",
-      "menu_choices": "Set or show the VPN confirmation requirement.",
-      "scopes": ["project", "session"],
+      "description": "Inspect or change the VPN check of the project.",
+      "menu_choices": "Set or show the VPN check of the project.",
+      "scopes": ["project"],
       "result_fields": ["policy", "outstanding"],
       "recovery": "/eng_sk_vpn status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
       "chat_model_use": "UNKNOWN",
-      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
+      "authority": "The operator uses the local CLI for writes. The prompt hook applies on and off, because the user sets the VPN in the live discussion.",
       "routes": [
-        {"action": "on", "suffix": "on", "aliases": ["VPN CHECK ON"], "effect": "write", "summary": "Require confirmation for the research scope."},
-        {"action": "off", "suffix": "off", "aliases": ["VPN CHECK OFF"], "effect": "write", "summary": "Remove the optional confirmation preference. Mandatory policy still applies."},
-        {"action": "status", "suffix": "status", "aliases": ["VPN CHECK STATUS"], "summary": "Show the VPN confirmation setting."}
+        {"action": "on", "suffix": "on", "aliases": ["VPN CHECK ON"], "effect": "write", "summary": "Set the VPN check of the project to on. An earlier confirmation ends."},
+        {"action": "off", "suffix": "off", "aliases": ["VPN CHECK OFF"], "effect": "write", "summary": "Set the VPN check of the project to off. This setting overrides a sentence of an instruction file. A policy file with require_vpn keeps the check on."},
+        {"action": "status", "suffix": "status", "aliases": ["VPN CHECK STATUS"], "summary": "Show the VPN check and its confirmation."}
       ]
     },
     {
@@ -435,7 +435,7 @@
         {"name": "request_id", "type": "text", "required": false, "option": "--request-id", "exclusive": "filter", "found_by": ["recall"]},
         {"name": "goal_id", "type": "text", "required": false, "option": "--goal-id", "exclusive": "filter"}
       ],
-      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "missing_coverage"]},
+      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "uses", "missing_coverage"]},
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"}
       ],
@@ -443,6 +443,30 @@
       "interfaces": {
         "terminal": {"command": "eng_sk workflow-usage"},
         "action_service": {"absent": "It is a measurement of the operator."},
+        "library": {}
+      }
+    },
+    {
+      "name": "capture",
+      "summary": "turn the event capture on or off, show it, and turn events into entries of the project log",
+      "effect": "write",
+      "authorization": "The local user who owns the project state. It writes below _local and .engineering-skills of the project only.",
+      "inputs": [
+        {"name": "mode", "type": "text", "required": true, "argument": true, "choices": ["on", "off", "status", "collect", "check"], "help": "on creates the absent files; off keeps each file; collect adds the new events to the project log; check reads a reply of the assistant from standard input"},
+        {"name": "log", "type": "text", "required": false, "option": "--log", "help": "with on: folder of the project log below _local. The default is _local/project-log"},
+        {"name": "transcript", "type": "text", "required": false, "option": "--transcript", "help": "with collect: client transcript whose last reply the command checks"},
+        {"name": "before", "type": "text", "required": false, "option": "--before", "help": "with --transcript: time that leaves out each later reply"},
+        {"name": "reply", "type": "text", "required": false, "stdin": true, "note": "with check: the text of the reply"}
+      ],
+      "reply": {"fields": ["capture", "events", "path", "log", "waiting", "last_submission"], "varies": "collect gives collected, kinds, log and waiting. check gives total, findings, orders_read and logged"},
+      "refusals": [
+        {"when": "the folder stands outside _local", "reason": "project log must stay under _local"},
+        {"when": "collect runs and the setting names no project log", "reason": "the capture setting names no project log. eng_sk capture on --log FOLDER sets it"}
+      ],
+      "reads": ["capture setting", "capture file", "project log", "client transcript"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk capture on|off|status|collect|check"},
+        "action_service": {"absent": "The owner sets the capture at the trusted terminal."},
         "library": {}
       }
     },
@@ -777,17 +801,17 @@
     },
     {
       "name": "confirm-vpn",
-      "summary": "confirm the VPN for one research scope",
+      "summary": "record once for the project that the VPN is connected",
       "effect": "write",
       "authorization": "The local user who owns the project state. The call states that the user is on the VPN.",
       "inputs": [
-        {"name": "scope", "type": "text", "required": true, "argument": true}
+        {"name": "scope", "type": "text", "argument": true, "help": "a name of the work; the confirmation holds for the project"}
       ],
-      "reply": {"fields": ["confirmed_scope"]},
+      "reply": {"fields": ["confirmed", "confirmed_scope", "holds_for"]},
       "refusals": [],
       "reads": ["journal", "policy"],
       "interfaces": {
-        "terminal": {"command": "eng_sk confirm-vpn SCOPE"},
+        "terminal": {"command": "eng_sk confirm-vpn"},
         "action_service": {"absent": "The operator gives the input or the permission at the trusted terminal."},
         "library": {}
       }
@@ -798,7 +822,7 @@
       "effect": "run",
       "authorization": "The local user who owns the project state. The harness must be on. The model permission must be on, and a route, a budget and a rate must permit the request.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the model request with request_id, task and input"},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the model request with request_id, task and input; research_scope names web research, and the attempt records the VPN setting"},
         {"name": "resume", "type": "flag", "required": false, "option": "--resume"}
       ],
       "refusals": [

@@ -330,6 +330,296 @@ with m.directory(sys.argv[2]) as fd:
         self.assertEqual([name for name in fields if name in absent],['first_failing_step','counterexample'])
 
 
+class CompactionTests(unittest.TestCase):
+    """Compaction, compression, pointers and counters of a log with invented entries."""
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base=Path(self.tmp.name).resolve()
+        self.root=self.base/'log'
+        self.new_log(self.root)
+
+    def new_log(self,root):
+        log.create(root,dict(log.PLAIN_READER))
+        with log.directory(root) as fd:
+            store=log.load(fd)
+            store.state['compact_after']=0
+            store.save()
+
+    def cli(self,*args,data=None,error=False,root=None):
+        done=subprocess.run([sys.executable,'-B',SCRIPT,root or self.root,*map(str,args)],
+                            input=json.dumps(data),text=True,capture_output=True,timeout=20)
+        self.assertEqual(done.returncode,2 if error else 0,done.stderr or done.stdout)
+        return json.loads(done.stderr if error else done.stdout)
+
+    def add(self,text,root=None,**fields):
+        event=dict(dict(kind='failure',author='A',text=text,project='P',component='pump'),**fields)
+        with log.directory(root or self.root) as fd:
+            store=log.load(fd)
+            return store.append(event,log.tokenizer(store.state['reader']))['ref']
+
+    def close(self,root=None):
+        with log.directory(root or self.root) as fd:
+            log.load(fd).new_segment()
+
+    def compact(self,root=None):
+        return log.compact(root or self.root)
+
+    def groups(self,*args,root=None):
+        return self.cli('groups',*args,root=root)
+
+    def by_ref(self,ref,**args):
+        return next(g for g in self.groups(**args)['groups'] if ref in g['refs'])
+
+    def test_compaction_runs_without_a_closed_segment_and_writes_no_gzip(self):
+        for i in range(3):
+            self.add(f'Leak {i}.',cause='Seal wear',case=f'c{i}',outcome='not fixed')
+        reply=self.cli('compact')
+        self.assertEqual((reply['state'],reply['read'],reply['pointer'],len(reply['results'])),('compacted',3,'1:3',1))
+        self.assertFalse(list(self.root.glob('*.gz')))
+        self.assertEqual(self.cli('status')['settings']['jobs'],{})
+        group,=self.groups()['groups']
+        self.assertEqual((group['count'],group['refs'],group['states'],group['candidate']),
+                         (3,['1:1','1:2','1:3'],{'not fixed':3},True))
+        self.assertEqual(group['first'],self.cli('original','1:1')['date'])
+        self.assertEqual(group['last'],self.cli('original','1:3')['date'])
+        self.assertEqual(self.cli('compact')['state'],'nothing waits')
+
+    def test_entries_join_by_cause_case_text_and_link(self):
+        self.add('Oil on the floor.',cause='Seal  WEAR')
+        self.add('Pressure falls.',cause='seal wear')
+        self.add('Bearing hot.',case='bearing')
+        self.add('Bearing noise.',case='bearing')
+        self.add('Rotor touches the casing.')
+        self.add('rotor touches  the casing.')
+        self.add('Shaft bent.')
+        self.add('Coupling broken.',same_cause_as='1:7')
+        self.add('Paint missing.',subject='pump')
+        self.add('Label missing.',subject='pump')
+        self.compact()
+        self.assertEqual([g['refs'] for g in sorted(self.groups()['groups'],key=lambda g:log.position(g['refs'][0]))],
+                         [['1:1','1:2'],['1:3','1:4'],['1:5','1:6'],['1:7','1:8'],['1:9'],['1:10']])
+
+    def test_different_contexts_never_join(self):
+        for fields in (dict(units='bar'),dict(units='psi'),dict(conditions='80 C'),dict(component='valve'),dict(scope='LOCAL'),dict(project='Q')):
+            self.add('Pressure 5.',cause='Seal wear',case='same',**fields)
+        self.compact()
+        self.assertEqual([g['count'] for g in self.groups()['groups']],[1]*6)
+
+    def test_state_history_and_the_return_of_a_fixed_defect(self):
+        for outcome in ('not fixed','running','fixed','unclear wording'):
+            self.add('Step '+outcome,case='c',outcome=outcome,kind='correction')
+        self.compact()
+        defect,=self.groups()['groups'][0]['defects']
+        self.assertEqual((defect['state'],[h['state'] for h in defect['history']]),('fixed',['not fixed','running','fixed']))
+        group=self.groups()['groups'][0]
+        self.assertEqual((group['count'],group['candidate']),(1,False))
+        self.add('It leaks again.',case='c',outcome='not fixed')
+        self.compact()
+        group=self.groups()['groups'][0]
+        self.assertEqual((group['count'],group['states'],group['candidate']),(2,{'not fixed':1},True))
+        self.assertEqual([h['ref'] for h in group['defects'][0]['history']],['1:1','1:2','1:3','1:5'])
+        self.assertEqual((self.groups('--state','fixed')['total'],self.groups('--state','not fixed')['total']),(0,1))
+        self.assertIn('the states are',self.cli('groups','--state','open',error=True)['error'])
+
+    def test_a_test_and_a_decision_are_no_occurrence(self):
+        self.add('Leak.',case='c',outcome='not fixed')
+        self.add('Replay.',case='c',kind='test',outcome='not fixed')
+        self.add('Order a seal.',case='c',kind='decision')
+        self.compact()
+        self.assertEqual((self.groups()['groups'][0]['count'],self.groups()['groups'][0]['kinds']),
+                         (1,{'failure':1,'test':1,'decision':1}))
+
+    def test_a_repeated_event_counts_once_and_other_content_is_a_conflict(self):
+        self.add('Leak.',event_id='e1',cause='seal')
+        self.add('Noise.',event_id='e2',cause='bearing')
+        self.add('Leak.',event_id='e1',cause='seal')
+        self.compact()
+        self.add('Heat.',event_id='e2',cause='bearing')
+        self.add('Leak.',event_id='e1',cause='seal')
+        self.compact()
+        leak,noise=self.by_ref('1:1'),self.by_ref('1:2')
+        self.assertEqual((leak['count'],leak['duplicates'],leak['conflicts']),(1,['1:3','1:5'],[]))
+        self.assertEqual((noise['count'],noise['conflicts']),(2,[dict(event_id='e2',refs=['1:2','1:4'])]))
+
+    def test_joined_levels_give_the_groups_of_one_complete_compaction(self):
+        other=self.base/'other'
+        self.new_log(other)
+        states=('not fixed','fixed',None,'running')
+        for i in range(64):
+            fields=dict(cause=f'cause {i%5}',case=f'c{i%9}',event_id=f'e{i%50}')
+            if states[i%4]:
+                fields['outcome']=states[i%4]
+            for root in (self.root,other):
+                self.add(f'Text {i%50}.',root=root,**fields)
+            if i%20==19:
+                self.close()
+            self.compact()
+        self.compact(other)
+        results=self.cli('status')['settings']['results']
+        self.assertEqual([(r['level'],r['entries']) for r in results if not r['joined_into']],[(3,64)])
+        def shape(root):
+            order={ref:i for i,(ref,_) in enumerate(self.rows(root))}
+            return [(g['count'],g['cause'],g['states'],[order[r] for r in g['refs']],[order[r] for r in g['duplicates']],
+                     [(d['case'],d['state'],[order[h['ref']] for h in d['history']]) for d in g['defects']],g['candidate'])
+                    for g in self.groups(root=root)['groups']]
+        self.assertEqual(shape(self.root),shape(other))
+
+    def rows(self,root):
+        with log.directory(root) as fd:
+            return log.load(fd).after(None)
+
+    def test_a_stop_before_and_after_the_state_write(self):
+        self.add('Leak.',cause='seal')
+        with patch.object(log.Store,'save',side_effect=KeyboardInterrupt),self.assertRaises(KeyboardInterrupt):
+            log.compact(self.root)
+        status=self.cli('status')
+        self.assertEqual((len(status['leftovers']),status['readers']['readers']['compaction']['waiting']),(1,1))
+        self.assertEqual(self.cli('compact')['read'],1)
+        save=log.Store.save
+        def stopped(store):
+            save(store)
+            raise KeyboardInterrupt
+        self.add('Leak again.',cause='seal')
+        with patch.object(log.Store,'save',stopped),self.assertRaises(KeyboardInterrupt):
+            log.compact(self.root)
+        self.assertEqual(self.cli('compact')['state'],'nothing waits')
+        self.assertEqual(self.groups()['groups'][0]['count'],2)
+
+    def test_a_second_compaction_gives_running_and_an_append_continues(self):
+        self.add('Leak.',cause='seal')
+        after=log.Store.after
+        seen=[]
+        def during(store,pointer,limit=None):
+            rows=after(store,pointer,limit)
+            seen.append(self.cli('compact')['state'])
+            self.add('Leak during the compaction.',cause='seal')
+            return rows
+        with patch.object(log.Store,'after',during):
+            reply=log.compact(self.root)
+        self.assertEqual((seen,reply['read'],reply['pointer']),(['running'],1,'1:1'))
+        self.assertEqual(self.groups()['waiting'],1)
+        self.compact()
+        self.assertEqual(self.groups()['groups'][0]['count'],2)
+
+    def test_a_damaged_segment_stops_the_compaction_and_no_other_reader_position(self):
+        self.add('Leak.')
+        self.cli('advance','status','1:1')
+        self.close()
+        self.add('Noise.')
+        path=self.root/log.seg(1)
+        path.write_bytes(path.read_bytes().replace(b'Leak',b'Lead'))
+        self.assertIn(log.seg(1),self.cli('compact',error=True)['error'])
+        readers=self.cli('pointers')['readers']
+        self.assertEqual((readers['compaction']['pointer'],readers['compaction']['waiting'],readers['status']['waiting']),(None,2,1))
+        self.assertEqual(self.cli('read','status')['entries'][0]['text'],'Noise.')
+        self.assertEqual(self.add('Heat.'),'2:2')
+
+    def test_each_reader_has_its_own_pointer(self):
+        for i in range(5):
+            self.add(f'Entry {i}.')
+            if i==2:
+                self.close()
+        self.assertEqual(self.cli('advance','improvement','1:2')['waiting'],3)
+        readers=self.cli('pointers')
+        self.assertEqual((readers['last'],readers['entries'],{n:r['waiting'] for n,r in readers['readers'].items()}),
+                         ('2:2',5,dict(compaction=5,improvement=3,status=5,sharing=5)))
+        page=self.cli('read','improvement','--limit',2)
+        self.assertEqual(([e['ref'] for e in page['entries']],page['waiting'],page['next']),(['1:3','2:1'],3,'2:1'))
+        self.assertEqual(self.cli('pointers')['readers']['improvement']['pointer'],'1:2')
+        self.assertIn('--back',self.cli('advance','improvement','1:1',error=True)['error'])
+        self.assertEqual(self.cli('advance','improvement','1:1','--back')['waiting'],4)
+        for reader,ref in (('improvement','2:9'),('improvement','9:1'),('improvement','x'),('compaction','1:1'),('Bad Name','1:1')):
+            self.cli('advance',reader,ref,error=True)
+        self.assertEqual(self.cli('advance','weekly-report','2:2')['waiting'],0)
+        self.cli('configure','--compact-after',5)
+        self.assertEqual(self.cli('pointers')['behind'],['compaction','status','sharing'])
+
+    def test_compression_takes_only_segments_that_the_compaction_has_read(self):
+        self.add('Leak.')
+        self.close()
+        first=self.cli('compress-closed')
+        self.assertEqual((first['compressed'],first['skipped'][0]['segment']),([],1))
+        self.assertIn('pointer compaction',first['skipped'][0]['reason'])
+        self.compact()
+        self.add('Noise.')
+        self.close()
+        before=self.groups()['groups']
+        reply=self.cli('compress-closed')
+        self.assertEqual((reply['compressed'],[s['segment'] for s in reply['skipped']]),([1],[2]))
+        self.assertEqual(self.groups()['groups'],before)
+        self.assertTrue((self.root/log.seg(1)).exists())
+        self.assertEqual(self.cli('compress-closed')['skipped'][0]['reason'],'already compressed')
+
+    def test_an_append_starts_the_compaction_at_the_setting_only(self):
+        event=dict(kind='failure',author='A',text='Leak.')
+        self.assertNotIn('compaction',self.cli('append',data=event))
+        self.cli('configure','--compact-after',3)
+        self.assertNotIn('compaction',self.cli('append',data=event))
+        self.assertEqual(self.cli('append',data=event)['compaction'],'started')
+        for _ in range(200):
+            if self.cli('pointers')['readers']['compaction']['pointer']=='1:3':
+                break
+            time.sleep(.02)
+        self.assertEqual(self.groups()['groups'][0]['count'],3)
+
+    def test_a_log_of_the_earlier_format_needs_no_conversion_and_starts_nothing(self):
+        path=self.root/'state.json'
+        state=json.loads(path.read_text())
+        del state['compact_after']
+        path.write_text(json.dumps(state))
+        for i in range(101):
+            self.add('Leak.')
+        self.assertNotIn('compaction',self.cli('append',data=dict(kind='failure',author='A',text='Leak.')))
+        self.assertEqual(self.cli('pointers')['behind'],list(log.READERS))
+        self.assertEqual(self.cli('compact')['read'],102)
+
+    def test_groups_pages_state_the_total_and_the_next_call(self):
+        for i in range(5):
+            self.add(f'Fault {i} of part {i*7}.')
+        self.compact()
+        page=self.groups('--limit',2)
+        self.assertEqual((page['total'],page['shown'],page['next']),(5,2,2))
+        self.assertIn('2 of 5 groups',page['text'])
+        self.assertEqual([self.groups('--limit',2,'--after',4)[k] for k in ('shown','next')],[1,None])
+        self.assertEqual(self.groups('--limit','all')['shown'],5)
+
+    def test_near_proposes_similar_texts_and_joins_none(self):
+        self.add('The seal of the pump leaks at six bar.')
+        self.add('The seal of the pump leaks at nine bar.')
+        self.add('The motor stops.')
+        self.compact()
+        reply=self.groups()
+        self.assertEqual((reply['total'],[p['refs'] for p in reply['near']]),(3,[['1:1','1:2']]))
+
+    def test_preview_names_joined_results_and_a_changed_result_is_refused(self):
+        for i in range(4):
+            self.add(f'Fault {i}.')
+            self.compact()
+        plan=self.cli('preview')['plan']
+        names=[row['path'] for row in plan['items']+plan['blocked'] if row['path'].startswith('compaction-')]
+        self.assertEqual((len(names),{n[:13] for n in names}),(4,{'compaction-L0'}))
+        live=next(self.root.glob('compaction-L1-*'))
+        live.write_text(live.read_text().replace('Fault','Fxult'))
+        self.assertIn('changed compaction result',self.cli('groups',error=True)['error'])
+        self.assertEqual(self.add('Fault 9.'),'1:5')
+
+    def test_cause_and_link_need_the_written_form(self):
+        for fields in (dict(cause=''),dict(cause='two\nlines'),dict(cause='x'*2001),dict(cause=5),dict(same_cause_as='1'),dict(same_cause_as=None)):
+            with self.assertRaises(ValueError,msg=fields):
+                self.add('Leak.',**fields)
+        self.assertEqual(self.add('Leak.',cause='x'*2000),'1:1')
+
+    def test_a_relocated_log_keeps_results_and_pointers(self):
+        self.add('Leak.')
+        self.compact()
+        self.cli('advance','sharing','1:1')
+        target=self.base/'moved'
+        self.cli('relocate',target,'--approve-destination',target)
+        self.assertEqual(self.groups(root=target),self.groups())
+        self.assertEqual(self.cli('pointers',root=target)['readers']['sharing']['pointer'],'1:1')
+
+
 class LogbookTests(unittest.TestCase):
     """Cases on a logbook with a pinned knowledge snapshot: KB_TEST_DB, or a new database with invented rows."""
     def setUp(self):

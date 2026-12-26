@@ -9,7 +9,7 @@ from functools import lru_cache
 import json
 import subprocess
 
-from . import commands, operations, policy
+from . import commands, incidents, operations, policy
 from .state import require, unique_object
 
 SIDES = ("terminal", "action_service", "library")
@@ -360,8 +360,8 @@ def _evaluate(store, given, side):
 
 def _confirm_vpn(store, given, side):
     with store.transaction() as state:
-        policy.confirm(store, state, given["scope"])
-        return dict(confirmed_scope=given["scope"])
+        policy.confirm(store, state, given.get("scope"))
+        return dict(confirmed=True, confirmed_scope=given.get("scope"), holds_for="project")
 
 
 def _budget(store, given, side):
@@ -409,6 +409,12 @@ def _workflow_usage(store, given, side):
     return workflow_usage.report(store, state, request_id=given.get("request_id"), goal_id=given.get("goal_id"))
 
 
+def _capture(store, given, side):
+    from . import capture
+
+    return capture.run(store, given.pop("mode"), **given)
+
+
 def _recall(store, given, side):
     return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
                                   after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"),
@@ -440,6 +446,7 @@ def _procedure(name, *places):
 
 RUN = {
     "workflow-usage": _workflow_usage,
+    "capture": _capture,
     "control": _control,
     "budget": _budget,
     "reconcile": _reconcile,
@@ -489,7 +496,7 @@ def call(store, name, given=None, *, side="library"):
     require("absent" not in stated and name in RUN, f"{name} has no form for this interface. {stated.get('absent')}")
     given = inputs(name, given, side)
     try:
-        return operations.expose_conflict_notice(RUN[name](store, given, side))
+        return operations.expose_conflict_notice(incidents.observed(store, name, lambda: RUN[name](store, given, side), given))
     except REFUSALS as error:
         if side != "library":
             raise

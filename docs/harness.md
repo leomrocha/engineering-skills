@@ -8,13 +8,30 @@ The local operator runs `scripts/eng_sk.py` from the package or the project bind
 
 ## Capture workflow evidence
 
-The operator can record selected host submissions, router outcomes, interaction signals and operation outcomes in one owner-private Markdown file under the project’s existing `_local/` directory. This capture is optional and disabled when the configuration is absent or invalid. Create `.engineering-skills/capture.json` with owner-only permissions and point it at an existing owner-private, single-link Markdown file:
+The operator can record host submissions, router outcomes, interaction signals, operation outcomes and each use of stored knowledge in one owner-private Markdown file below the `_local/` folder of the project. A second step turns the events into entries of the [project log](#installation-and-controls). The capture is off without a valid setting. Turn it on, read its state and turn it off with one command each:
 
-```json
-{"enabled":true,"path":"_local/workflow-evidence.md"}
+```sh
+python -B .engineering-skills/run.py scripts/eng_sk.py capture on
+python -B .engineering-skills/run.py scripts/eng_sk.py capture status
+python -B .engineering-skills/run.py scripts/eng_sk.py capture off
 ```
 
-Set `enabled` to `false` to stop capture while retaining the file. The launcher appends complete framed events; it does not create the destination or store prompt text. Keep the configuration and destination private. Capture records identifiers and operational metadata, so review them before sharing.
+`capture on` creates each absent file with owner-only permissions: `.engineering-skills/capture.json`, `_local/workflow-evidence.md` and the project log `_local/project-log`. It keeps each existing file. `--log FOLDER` selects another project log below `_local/`. `capture off` keeps all files. `capture status` gives the count of `events`, the `log`, the events that `waiting` counts because no log entry step has read them, and the time of the `last_submission`. Without a submission, the prompt hook of the client sends no event.
+
+The setting `.engineering-skills/capture.json` holds four keys. `log` and `message_text` are optional:
+
+```json
+{"enabled":true,"path":"_local/workflow-evidence.md","log":"_local/project-log","message_text":false}
+```
+
+The capture stores no text of a prompt and no question. With `"message_text":true`, the owner lets the capture store the words of each message that gives a signal, and the words of the first place of each finding in a reply. A file that the owner writes by hand needs owner-only permissions and an existing single-link destination. Capture records identifiers and operational metadata, so review them before sharing.
+
+1. **Signals.** Fixed rules find a correction, a repeated order, missing work and an insult in the user's message, in English and in French. Quoted text, code and text that the client writes give no signal. A message in another language gives none.
+2. **Use.** Each call of `recall`, a procedure command and `status` gives one `use` event. The knowledge server writes no `use` event, so a search, a rule or an inference that a client requests from it is absent from the count. It holds the name, the outcome (`found`, `no match`, `incomplete` or `refused`), the total, the time in seconds, and the record IDs of the call and of the reply.
+3. **Reply check.** `capture check` reads a reply of the assistant from standard input and finds three cases: a sentence that says that a point waits for the owner without a direct `QUESTION:`, a point that a `decision` entry of the project log settles, and passive wording. The prompt hook checks the last reply before the prompt in the same way when the client names its transcript. The comparison with a decision uses shared words, so its entry has the outcome `not confirmed`.
+4. **Log entries.** `capture collect` adds one `interaction` entry for each message with a signal, one `failure` entry for each failed operation and each kind of finding, and one `correction` entry for a verified retry. A failure and its retries share one `case`. The prompt hook starts this step as a separate process after its reply. The project log stores the position of the last event with each entry, so a repeated or a stopped call adds no entry twice. The step starts the compaction of the project log when enough entries wait.
+
+A capture failure changes no reply of an operation. `capture collect` repeats a stopped step.
 
 Read aggregate evidence with the installed command:
 
@@ -24,7 +41,7 @@ python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --request-
 python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --goal-id GOAL_ID
 ```
 
-The command reads incident events and dispatch journal state. It makes no language-model request and performs no recovery. Filters are mutually exclusive. For the routes, `duration_ms` and `response_bytes` give a total only when each route event holds the value, and `UNKNOWN` in the other case. `observed_ms` and `observed_bytes` give the sum of the known values, and `timed` and `sized` give their count. `signal_languages` names the languages of the interaction signals: a message in another language gives no signal. The report names missing evidence coverage and log diagnostics; an absent category means its corresponding events were not captured or are unavailable, not that no such activity occurred. Event timestamps bound the capture interval, not host delivery time.
+The command reads incident events and dispatch journal state. It makes no language-model request and performs no recovery. Filters are mutually exclusive. For the routes, `duration_ms` and `response_bytes` give a total only when each route event holds the value, and `UNKNOWN` in the other case. `observed_ms` and `observed_bytes` give the sum of the known values, and `timed` and `sized` give their count. `signal_languages` names the languages of the interaction signals: a message in another language gives no signal. `uses` gives for each family the count of `calls`, the `outcomes`, and `used_later`: the calls with a record ID that a later event names. `not_observed` counts the other calls, and an agent can use a reply without such an event. The report names missing evidence coverage and log diagnostics; an absent category means its corresponding events were not captured or are unavailable, not that no such activity occurred. Event timestamps bound the capture interval, not host delivery time.
 
 The report links each captured operation event ID to a matching current-session job, available goal and procedure revision, expected and actual values, and compact evidence references. A missing or mismatched project, actor or session leaves job context unavailable. It groups repeated failure causes by operation, stage, procedure revision, input digest, cause and outcome while retaining every event ID and retry link. It marks identical verified operation inputs and outputs as suspected duplicate checks only when no retry link or reason appears. A reused calculation records `reused_from` and is not a duplicate check. A `VERIFIED` stage result records the caller's `reported_status` and no expected or actual value. The report marks each `VERIFIED` event without these values as `completion support unknown`. It reports completion mismatches and questions only when captured fields establish them; a question event can record `explicit_answer_available` and an evidence event ID without prompt text. Resource-use review reads a complete review record from `job.request.input.review_case` or from the input itself and calls the existing `scripts/package.py` `review_case` function in memory. Missing conditions or observed use remain `UNKNOWN`. The report does not inspect prompt text or infer absent events.
 
@@ -42,11 +59,30 @@ uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.p
 uv run --offline --no-sync python -B .engineering-skills/run.py scripts/eng_sk.py control 'VPN CHECK OFF'
 ```
 
-The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser reads each sentence that names a VPN in an instruction file, in English and French. An order or an obligation sets the requirement. A condition that names a work limits the requirement to this work: `Connect the VPN before each download from the supplier` holds a request whose `research_scope` shares a word with the condition, such as `supplier catalogue`. Another request goes on, and its attempt gives the condition in `vpn_notice`. A condition on web access, a search, research or external work holds each request with a `research_scope`. A condition on a state, a time, a place, a person or a reason, as in `Connect the VPN when you are not on site`, holds each of them too, because the launcher cannot check it. The same holds for a condition that names no separate work, as in `for our company`, `before any command` or `for all traffic`, and for a noun that the parser does not know. The condition of a second order, as in `The VPN is mandatory, and before a release tell the owner`, limits no VPN order. The field `applies` in `restrictions` states which requests the order holds. An order without a condition, `require_vpn` in a policy file and the setting of the user stay complete beside a conditional order. The row of a conditional order in `restrictions` gives `condition`, `applies` and `text`. A negation of the VPN, a free choice, an order to end the connection, a heading or a description sets none. The parser decides no other sentence, such as one in another language: this sentence sets none, and `restrictions` lists it with the rule `vpn_sentence`, the state `not decided`, its text and its file.
+The launcher stores versioned project state under the user’s `XDG_STATE_HOME/engineering-skills` or `~/.local/state/engineering-skills`. The user directory must remain private. Add `--session NAME` before the command to select a session. The launcher checks `/etc/engineering-skills/policy.json`, project `.engineering-skills/policy.json` and ancestor instructions at each effect. Use explicit policy for mandatory requirements. The parser reads each sentence that names a VPN in an instruction file, in English and French. An order or an obligation sets the VPN check to on, and [the setting of the user](#vpn-setting-of-the-live-discussion) overrides this sentence. No VPN order holds a request. A condition that names a work limits the check to this work: `Connect the VPN before each download from the supplier` concerns a request whose `research_scope` shares a word with the condition, such as `supplier catalogue`. A condition on web access, a search, research or external work concerns each request with a `research_scope`. A condition on a state, a time, a place, a person or a reason, as in `Connect the VPN when you are not on site`, concerns each of them too, because the launcher cannot check it. The same holds for a condition that names no separate work, as in `for our company`, `before any command` or `for all traffic`, and for a noun that the parser does not know. The condition of a second order, as in `The VPN is mandatory, and before a release tell the owner`, limits no VPN order. The field `applies` in `restrictions` states which requests the order concerns. An order without a condition and `require_vpn` in a policy file stay complete beside a conditional order. The row of a conditional order in `restrictions` gives `condition`, `applies` and `text`. An order that the setting of the user overrides has the field `overridden`. A negation of the VPN, a free choice, an order to end the connection, a heading or a description sets none. The parser decides no other sentence, such as one in another language: this sentence sets none, and `restrictions` lists it with the rule `vpn_sentence`, the state `not decided`, its text and its file.
 
 ```json
 {"require_vpn":true,"deny_llm":false,"require_harness":true,"locations":["local","host"]}
 ```
+
+### VPN setting of the live discussion
+
+The user sets the VPN once, in the live discussion before the launch of processes. The setting belongs to the project, and each session and each process that starts afterwards uses it. The first source of this list that states a value decides:
+
+1. `require_vpn` in a policy file. The check stays on.
+2. The setting of the user.
+3. An order in `AGENTS.md` of the project or of a folder above it.
+4. The default: off.
+
+The user has three ways. With an attached prompt hook, each one takes effect from the prompt:
+
+- A sentence: `Connect the VPN before web access` sets the check to on, and `Work without the VPN` sets it to off.
+- A confirmation: `I am on the VPN`, or `eng_sk confirm-vpn` in the terminal. One confirmation holds for the project until the next switch.
+- A command: `/eng_sk_vpn on`, `/eng_sk_vpn off`, `VPN CHECK ON` or `VPN CHECK OFF`, in the prompt or in the terminal.
+
+The hook reads complete sentences in English and French, and its reply names the setting that it stored. Quoted text, code, a question, a description and a VPN as the object of the work set nothing. When an order is on and nobody confirmed it, the first prompt gives its source and its condition once. A changed order gets one more sentence. `/eng_sk_hook off` gives no such sentence, and the hook then reads the commands only.
+
+No process asks about the VPN, waits for it or refuses a request because of it. Each model attempt records the setting in `vpn`: `off`, `on, confirmed` or `on, not confirmed`. A change of the setting during a request holds nothing. An order of the user that forbids web work keeps its complete effect.
 
 ### Command families
 
@@ -56,7 +92,7 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 |---|---|
 | `/eng_sk_harness status` | Turn the harness on or off, or show status. |
 | `/eng_sk_llm status` | Set model permission, stop requests, or restrict location. `stop` keeps the saved permission. `any` removes the location preference. |
-| `/eng_sk_vpn status` | Set or show the VPN confirmation requirement. |
+| `/eng_sk_vpn status` | Set or show the VPN check of the project. |
 | `/eng_sk_classifier status` | Turn the local request classifier on or off, or show status. |
 | `/eng_sk_vectors status` | Turn vector search on or off, select model or size, or show status. |
 | `/eng_sk_providers` | List, add, update, remove, enable, or disable model providers. |
@@ -76,7 +112,7 @@ Two operator commands measure and count. `eng_sk benchmark` runs the [benchmark]
 
 Use `eng_sk --session ID /eng_sk_harness status` for an explicit session. Project changes clear matching session overrides. Mandatory skill, hook and MCP rules can be stored in project `.engineering-skills/component-policy.json` or the system component policy. For example, `{"components":{"mcp":{"engineering-knowledge":false}}}` blocks the knowledge transport. Local evidence retrieval uses its own skill permissions.
 
-The prompt hook previews writes, including exact submitted lines. Use the trusted terminal for effects. A host that gives a model unrestricted access to the terminal or project state can bypass the operator boundary. Keep the operator terminal outside model execution.
+The prompt hook previews writes, including exact submitted lines. The VPN setting is the exception: it takes effect from the prompt. Use the trusted terminal for each other effect. A host that gives a model unrestricted access to the terminal or project state can bypass the operator boundary. Keep the operator terminal outside model execution.
 
 ### Contract of each operation
 
@@ -133,7 +169,7 @@ Find the operation with `procedure.find` or with the recall of procedures, then 
 
 ### Engineering Skills plugin mention
 
-Select `@engineering-skills` or `[@engineering-skills](plugin://engineering-skills@engineering-local-branch)` in a project whose instructions include the mention protocol. A bare mention requests the family menu. Add `/eng_sk_help llm` for one family or `/eng_sk_status` for the project summary. The status reply distinguishes saved preferences, effective settings and previews. It names the local policy source for a VPN override.
+Select `@engineering-skills` or `[@engineering-skills](plugin://engineering-skills@engineering-local-branch)` in a project whose instructions include the mention protocol. A bare mention requests the family menu. Add `/eng_sk_help llm` for one family or `/eng_sk_status` for the project summary. The status reply distinguishes saved preferences, effective settings and previews. It names the policy file that keeps the VPN check on.
 
 The mention supplies command guidance for other actions. Use `eng_sk menu` in the trusted project terminal to review and confirm changes. When the client cannot read the terminal, the mention can show the command families and report `LOCAL STATE UNKNOWN`.
 
@@ -201,7 +237,7 @@ When the project decision rules do not all fit, `recall_rules_omitted` gives the
 
 The active `UserPromptSubmit` route limits its serialized response to `4,096` UTF-8 bytes and eight skill references. The route puts obligation IDs before optional guidance. When the compact index, reference count, or response-size limit prevents compact context, the route returns a reason and full-route fallback. When a required component is disabled, the route blocks the dependent operation and keeps unrelated exact controls available. Follow the stated fallback under current policy. A source verification failure blocks the dependent route until the source can be verified; do not treat it as permission to use unverified content.
 
-Keep the complete applicable project `AGENTS.md` read. The full verified Router delivered at each eligible `SessionStart` lifecycle event stays outside the compact prompt limit. Each receiving context loads every body required by current policy, including after resume, fork, compaction, version change, and delegation. Pass source references and mandatory obligation IDs to a delegate; the receiving context resolves its own required sections.
+Keep the complete applicable project `AGENTS.md` read. The full verified Router delivered at each eligible `SessionStart` lifecycle event stays outside the compact prompt limit. Each receiving context loads every body required by current policy, including after resume, fork, compaction of the client context, version change, and delegation. Pass source references and mandatory obligation IDs to a delegate; the receiving context resolves its own required sections.
 
 The adapters do not return a receipt that proves a recipient saw a rendered body. Do not treat prompt text, `task_context`, a digest string, or a prior hook response as delivery evidence. A renderer can deduplicate controlled text only within one render and only when its in-memory ledger records text that renderer appended to that output. Start every later render with an empty ledger. When a hook is unavailable or untrusted, do not use its route; run the full route through the trusted project CLI or read the full installed/bound skill files, then bypass compact deduplication. The host must still enforce trust and permissions.
 
@@ -421,6 +457,7 @@ Run the demonstrations from a source checkout. They use invented records in a di
 uv run --offline --no-sync python -B benchmarks/task_recall.py
 uv run --offline --no-sync python -B benchmarks/source_recall.py
 uv run --offline --no-sync python -B benchmarks/clear_recall.py
+uv run --offline --no-sync python -B benchmarks/right_recall.py
 uv run --offline --no-sync python -B benchmarks/project_context.py
 ```
 
@@ -778,7 +815,7 @@ After enabling each parent and the deployment, and explicitly enabling model cal
 {"request_id":"review-1","task":"review","purpose":"locate unmatched inputs","output":"findings","data_class":"public","input":"Fixture text","deployment":"review-a"}
 ```
 
-Add `research_scope` for research requiring VPN confirmation. When a VPN order in an instruction file names another work, the request runs and `vpn_notice` gives the condition. Use `budget` with a JSON map of billing units to integer ceilings. A deployment needs a provider-enforced maximum charge in those units for a ceiling. Use `verified_cost` for measured cost per verified task and `priority` to compare different units. Unknown consumption remains unknown. The launcher records only attempts it sees. Include parent usage separately when evaluating a full workflow.
+Add `research_scope` for web research. The attempt records the VPN setting in `vpn`, and the setting holds no request. Use `budget` with a JSON map of billing units to integer ceilings. A deployment needs a provider-enforced maximum charge in those units for a ceiling. Use `verified_cost` for measured cost per verified task and `priority` to compare different units. Unknown consumption remains unknown. The launcher records only attempts it sees. Include parent usage separately when evaluating a full workflow.
 
 Replaying a request ID returns its journal record. After a timeout, obtain the provider receipt before `reconcile`. Supply `attempt_id`, `receipt` and `no_effect:true` only when the provider confirms zero effects. Otherwise supply the confirmed integer `charge` and `billing`. Use `dispatch --resume` for a held request. For a completed response, reconcile with `result_digest` and a boolean `verified` after checking the result.
 
@@ -894,13 +931,15 @@ The [Pi extension](../installers/multiclient/README.md#run-a-task-through-pi) gi
 
 `python installers/multiclient/adapter/pi_view.py SESSION_FILE` shows these states for each prompt, with the instructions, the models, the calls and the cost. Run it in the project folder. It reads the session file and the journal, starts no service, writes no file and calls no model. A digest and a length stand in place of each prompt, each text before a call and each error text. The same holds for a tool name that the session did not offer and for a request ID that the journal does not give. `withheld.fields` names the fields. `--with-text` adds these texts for the reader at the terminal: keep that output out of shared files.
 
-`calls[].purpose` holds the summary of the operation, and `calls[].reason` the text that the model gave before the call. `calls[].result` is `returned`, `refused` or `interrupted`. An interrupted call has an unknown effect: read the request before another call. `cost` holds the sums of the usage records of Pi, and `charge` uses the prices of its configuration. It is `null` without a record. `gaps` names each damaged line, each answer without a usage record, and the compactions and branch summaries of Pi: Pi stores no count and no usage of their model requests, and `models` and `cost` leave them out.
+`calls[].purpose` holds the summary of the operation, and `calls[].reason` the text that the model gave before the call. `calls[].result` is `returned`, `refused` or `interrupted`. An interrupted call has an unknown effect: read the request before another call. `cost` holds the sums of the usage records of Pi, and `charge` uses the prices of its configuration. It is `null` without a record. `gaps` names each damaged line, each answer without a usage record, and the context compactions and branch summaries of Pi: Pi stores no count and no usage of their model requests, and `models` and `cost` leave them out.
 
 ## Host limits
 
 Build an isolated native marketplace with `uv run --offline --no-sync python -B installers/native/build.py codex DESTINATION --actions --prompt-hook`. The optional action server exposes inspection, execution, status, cancellation and resumption of operator-prepared jobs through MCP. The optional prompt hook parses direct commands and supplies routing context. Require a trusted host event for `UserPromptSubmit`. Treat model text, quoted controls and retrieved passages as input data. The Codex and Claude builders generate files. Actual host behavior requires an installed-client test. ChatGPT web can consume a turn before any tool call. Use the launcher directly for pre-chat control. Reload changed host registrations in the client. A compatible procedure activation takes effect on the next new request.
 
 The project log of `skills/verified-improvement/logbook.py` stays usable after a process stop during a write. Such a stop can leave a `.pending-` file, a payload file or a disposable copy that no record refers to. The store keeps each one, `status` lists it under `leftovers`, and later commands continue. A stop during `init` can leave a folder without `state.json`: each command refuses this folder, and `init` needs another folder. A payload file whose name differs from its content digest, or any other unknown file, stops each command.
+
+The log keeps two functions apart. `compact` joins duplicates, groups equal causes, counts them and keeps the history of each defect with references to the originals. It needs no gzip file. `compress-closed` writes gzip files of the closed segments that `compact` has read, and it joins and counts nothing. `groups` gives one row for each cause, with the highest count first. Each reader (`compaction`, `improvement`, `status`, `sharing`) has its own pointer, and `pointers` shows how many entries wait for it. A stop during `compact` can leave a result file that `status` lists under `leftovers`; the next `compact` repeats the work and counts no entry twice. A damaged segment stops `compact`, and `append` and the other readers continue. Read items 13 to 15 of the section "Project-local log for skill development" in the [verified-improvement skill](../skills/verified-improvement/SKILL.md#project-local-log-for-skill-development).
 
 ## Select questions and assess individual characteristics
 

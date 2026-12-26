@@ -117,6 +117,57 @@ class IncidentTests(unittest.TestCase):
                 self.assertEqual([row["signal"] for row in incidents.signal_matches(prompt)], [signal])
         self.assertEqual(incidents.SIGNAL_LANGUAGES, ("en", "fr"))
 
+    def test_a_correction_without_an_insult_gives_a_signal(self):
+        for text in ("You were not supposed to touch the drawing.", "THE PUMP you added is NOT accepted", "I had already answered that question.",
+                     "This is not what we agreed.", "You have not shown the table.", "bbbut I want one pump, not two", "Nobody asked you to rename the folder.",
+                     "Why do you keep changing the units?!", "That is also a violation", "Your answer is wrong.", "Do what I ordered!",
+                     "Je n'ai jamais demandé de résumé.", "Tu n'as pas suivi ma consigne.", "Combien de fois dois-je le dire ?", "Ta réponse est fausse."):
+            with self.subTest(text=text):
+                self.assertTrue(incidents.signal_matches(text))
+
+    def test_technical_text_client_text_and_a_supplier_give_no_signal(self):
+        for text in ("You cannot weld aluminium to steel with this process.", "This is a violation of the minimum edge distance.",
+                     "I asked the supplier for the certificate.", "The controller ignored the command of the operator.",
+                     "But I want a tolerance of 0.1 mm on the bore.", "That is not the maximum load, it is the mean load.",
+                     "<bash-stdout>you ignored my order</bash-stdout>", "[Request interrupted by user for tool use]",
+                     "La mesure est fausse si le capteur est froid.", "Non, le palier est en bronze."):
+            with self.subTest(text=text):
+                self.assertEqual(incidents.signal_matches(text), [])
+
+    def test_references_hold_ids_only(self):
+        self.assertIsNotNone(incidents.emit(self.store, "use", refs=["rule-1", "kb.fact:2"], input_refs=[]))
+        for value in (["/home/user/file"], ["two words"], "rule-1", [3], [""], ["x" * 201]):
+            with self.subTest(value=value):
+                self.assertIsNone(incidents.emit(self.store, "use", refs=value))
+
+    def test_an_observed_call_keeps_its_reply_its_refusal_and_its_future(self):
+        from concurrent.futures import Future
+
+        reply = {"matches": [{"id": "rule-1"}], "total": 1}
+        self.assertIs(incidents.observed(self.store, "find_rules", lambda: reply, {"query": "secret"}), reply)
+        future = Future()
+        self.assertIs(incidents.observed(self.store, "answer_goal", lambda: future), future)
+        self.assertEqual(len(incidents.events(self.store)[0]), 1)
+        future.set_result({"conclusions": [], "status": "incomplete"})
+
+        def refuse():
+            raise ValueError("secret reason")
+
+        with self.assertRaisesRegex(ValueError, "secret reason"):
+            incidents.observed(self.store, "get", refuse, {"id": "rule-1"})
+        incidents.observed(self.store, "list_kbs", lambda: {})
+        rows = incidents.events(self.store)[0]
+        self.assertEqual([(row["family"], row["outcome"], row["total"], row["refs"], row["input_refs"]) for row in rows],
+                         [("rule", "found", 1, ["rule-1"], []), ("inference", "incomplete", 0, [], []), ("record", "refused", None, [], ["rule-1"])])
+        self.assertNotIn("secret", self.log.read_text())
+
+    def test_a_capture_error_and_a_capture_off_change_no_reply(self):
+        with patch.object(incidents, "emit", side_effect=RuntimeError("disk")):
+            self.assertEqual(incidents.observed(self.store, "get", lambda: 7), 7)
+        self.configure(False)
+        self.assertEqual(incidents.observed(self.store, "get", lambda: 8), 8)
+        self.assertEqual(self.log.read_bytes(), b"")
+
     def test_signal_rules_keep_offsets_and_ignore_quoted_examples(self):
         prompt = 'You used the wrong drawing. Example: "you are an idiot" I corrected you.'
         matches = incidents.signal_matches(prompt)

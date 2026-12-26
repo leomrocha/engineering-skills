@@ -18,6 +18,7 @@ import signal
 import sqlite3
 import stat
 import sys
+import unicodedata
 
 
 def encode(value):
@@ -44,6 +45,7 @@ def seg(number):
 # Names that a write creates before the state records them. A process stop between the two leaves the file.
 STAGED=re.compile(r'\.pending-[0-9a-f]{24}|disposable-[0-9a-f]{20}\.jsonl')
 PAYLOAD=re.compile(r'payload-([0-9a-f]{64})\.json')
+RESULT=re.compile(r'compaction-L\d+-\d+\.\d+-\d+\.\d+-([0-9a-f]{64})\.json')
 
 
 def update_limits(state, args):
@@ -52,6 +54,9 @@ def update_limits(state, args):
         if value is not None:
             check(value >= (0 if key == 'reserve' else 1), f'invalid {key}')
             state[key] = value
+    if getattr(args, 'compact_after', None) is not None:
+        check(args.compact_after >= 0, 'invalid compact-after')
+        state['compact_after'] = args.compact_after
 
 
 @contextlib.contextmanager
@@ -174,7 +179,9 @@ class Store:
         found = []
         for name in sorted(set(names) - recorded):
             payload = PAYLOAD.fullmatch(name)
-            if STAGED.fullmatch(name) or payload and payload[1] == digest(self.read(name)):
+            result = RESULT.fullmatch(name)
+            if (STAGED.fullmatch(name) or payload and payload[1] == digest(self.read(name))
+                    or result and result[1] == digest(self.read(name))):
                 found.append(name)
         return found
 
@@ -188,6 +195,7 @@ class Store:
         known.update(st['copies'])
         known.update(st['objects'])
         known.update(st['indexes'])
+        known.update((COMPACT_LEASE,*(r['name'] for r in st.get('results',[]))))
         for job in st['jobs']:
             known.update(('work-'+job+'.lock','handoff-'+job+'.json'))
         if st.get('intent'):
@@ -232,7 +240,8 @@ class Store:
         del self.state['intent']
         self.save()
 
-    def append(self, event, reader):
+    def append(self, event, reader, collected=None):
+        """Save one entry. `collected` is the position of a capture file, and one write stores it with the cursor."""
         validate_event(event)
         key=event.get('event_id')
         previous=self.state.get('last_event',{})
@@ -261,6 +270,8 @@ class Store:
         ordinal=c['count']+1
         intent=dict(kind='append',number=n,ordinal=ordinal,frame=data.decode(),tokens=tokens,
                     object=object_name,date=row['date'],event_id=key,event_hash=digest(encode(event)))
+        if collected is not None:
+            intent['collected']=collected
         self.state['intent']=intent
         # Payloads are durable before the intent can refer to them. A payload of a stopped
         # append stays in the store, and status lists it under leftovers.
@@ -325,6 +336,8 @@ class Store:
                  first=c['first'] or intent['date'],last=intent['date'])
         self.state['last_event']=dict(id=intent.get('event_id'),sha256=intent.get('event_hash'),
             receipt=dict(ref=f"{n}:{intent['ordinal']}",active=name,tokens=intent['tokens'],payload=intent['object']))
+        if 'collected' in intent:
+            self.state['collected']=intent['collected']
         del self.state['intent']
         self.save()
 
@@ -436,6 +449,103 @@ class Store:
             return gzip.decompress(self.read(name+'.gz'))
         return self.read(name)
 
+    def committed(self,n):
+        """The committed lines of one segment, after a check of the hash chain."""
+        name=seg(n)
+        c=self.state['cursors'][name]
+        if name in os.listdir(self.fd):
+            raw=self.read(name)[:c['bytes']]
+        else:
+            try:
+                raw=gzip.decompress(self.read(name+'.gz'))
+            except (EOFError,OSError,zlib.error) as error:
+                raise ValueError('damaged segment '+name+'.gz; the pointer stays') from error
+        lines=raw.splitlines(keepends=True)
+        chain=EMPTY
+        for line in lines:
+            chain=extend(chain,line)
+        check(len(lines)==c['count'] and chain==c['chain'],'damaged segment '+name+'; the pointer stays')
+        return lines
+
+    def after(self,pointer,limit=None):
+        """Each committed entry after a pointer, in the order of the log."""
+        start,skip=position(pointer)
+        found=[]
+        for n in range(max(1,start),self.state['active']+1):
+            if limit is not None and len(found)>=limit:
+                break
+            passed=skip if n==start else 0
+            if self.state['cursors'][seg(n)]['count']>passed:
+                for ordinal,line in enumerate(self.committed(n)[passed:],passed+1):
+                    row=self.blob(json.loads(line))
+                    validate_event(row,dated=True)
+                    found.append((f'{n}:{ordinal}',row))
+        return found if limit is None else found[:limit]
+
+    def waiting(self,pointer):
+        n,ordinal=position(pointer)
+        return sum(c['count'] for name,c in self.state['cursors'].items() if int(name[8:16])>n)+(
+            self.state['cursors'][seg(n)]['count']-ordinal if n else 0)
+
+    def last(self):
+        return next((f"{n}:{self.state['cursors'][seg(n)]['count']}" for n in range(self.state['active'],0,-1)
+                     if self.state['cursors'][seg(n)]['count']),None)
+
+    def pointer(self,reader):
+        return self.state.get('pointers',{}).get(reader,{}).get('ref')
+
+    def readers(self):
+        total=self.waiting(None)
+        stored=self.state.get('pointers',{})
+        rows={}
+        for name in (*READERS,*sorted(stored.keys()-set(READERS))):
+            ref=self.pointer(name)
+            waiting=self.waiting(ref)
+            rows[name]=dict(pointer=ref,read=total-waiting,waiting=waiting,moved=stored.get(name,{}).get('moved'))
+        mark=self.state.get('compact_after') or COMPACT_AFTER
+        return dict(last=self.last(),entries=total,behind=[n for n,r in rows.items() if r['waiting']>=mark],readers=rows)
+
+    def move(self,reader,ref):
+        self.state.setdefault('pointers',{})[reader]=dict(ref=ref,moved=now())
+
+    def result_rows(self,record):
+        """The rows of one stored compaction result, after a check of its digest."""
+        data=self.read(record['name'])
+        check(digest(data)==record['sha256'],'changed compaction result '+record['name'])
+        return unpack(json.loads(data)['groups'])
+
+    def live(self):
+        return [r for r in self.state.get('results',[]) if not r['joined_into']]
+
+    def joined_results(self,sizes):
+        """Removable and kept files of the results that a later compaction joined."""
+        items=[]
+        blocked=[]
+        records={r['name']:r for r in self.state.get('results',[])}
+        for name,record in sorted(records.items()):
+            if not record['joined_into'] or name not in sizes:
+                continue
+            target=record
+            while target['joined_into']:
+                target=records[target['joined_into']]
+            held={ref for row in self.result_rows(target) for ref in row_refs(row)}
+            if not {ref for row in self.result_rows(record) for ref in row_refs(row)}<=held:
+                reason='entries absent from the live result'
+            else:
+                try:
+                    with self.locked(name,optional=True) as lock:
+                        reason='in use' if lock is None else None
+                except (PermissionError,ValueError):
+                    # A host without Linux file leases keeps each joined result.
+                    reason='cleanup requires Linux file leases'
+            if reason:
+                blocked.append(dict(path=name,reason=reason))
+                continue
+            st=self.info(name)
+            items.append(dict(path=name,bytes=st.st_size,allocated_bytes=st.st_blocks*512,inode=st.st_ino,
+                              mtime_ns=st.st_mtime_ns,sha256=record['sha256'],backup=target['name']))
+        return items,blocked
+
     def preview(self):
         sizes=self.inspect()
         items=[]
@@ -452,7 +562,7 @@ class Store:
             elif not seal:
                 reason='only original'
             elif not job or job['state']!='success' or not job['improvement'] or job['improvement']['status']!='closed':
-                reason='unresolved compaction or improvement'
+                reason='unresolved handoff or improvement'
             elif not evidence_verified(job['improvement']):
                 reason='closed result without verified evidence'
             else:
@@ -477,6 +587,9 @@ class Store:
             st=self.info(name)
             items.append(dict(path=name,bytes=st.st_size,allocated_bytes=st.st_blocks*512,
                               inode=st.st_ino,mtime_ns=st.st_mtime_ns,sha256=seal['sha256'],backup=seg(n)+'.gz'))
+        more,kept=self.joined_results(sizes)
+        items+=more
+        blocked+=kept
         return dict(store=state['id'],state_sha256=digest(self.read('state.json')),
                     files=sizes,items=items,blocked=blocked,protected=self.protected(),
                     bytes=sum(i['bytes'] for i in items),allocated_bytes=sum(i['allocated_bytes'] for i in items))
@@ -489,7 +602,9 @@ class Store:
                 name = i['path']
                 check(os.path.samestat(self.info(name),os.fstat(fd)) and
                       digest(os.pread(fd, i['bytes'], 0)) == i['sha256'], 'changed cleanup target')
-                check(digest(self.read(i['backup'])) == self.state['archives'][i['backup'][:-3]]['compressed_sha256'],
+                backups = {r['name']: r['sha256'] for r in self.state.get('results', [])}
+                backups.update((n+'.gz', a['compressed_sha256']) for n, a in self.state['archives'].items())
+                check(digest(self.read(i['backup'])) == backups[i['backup']],
                       'backup no longer matches')
             for i,fd in handles:
                 check(os.path.samestat(self.info(i['path']), os.fstat(fd)), 'target replaced')
@@ -515,6 +630,25 @@ class Store:
 
 
 EMPTY=digest(b'')
+COMPACT_LEASE='compact.lock'
+# The readers that each log names. A caller can add a further one with `advance`.
+READERS=('compaction','improvement','status','sharing')
+COMPACT_AFTER=100
+JOIN=4      # live results of one level that join into one result of the next level
+PAGE=1000
+PLAIN_READER=dict(model='google/byt5-small',tokenizer='byt5',framing='independent-jsonl',
+                  context=65536,instructions=4096,inputs=8192,output=8192)
+STATES=('not started','not fixed','running','not confirmed','fixed','obsolete')
+ENDED=('fixed','obsolete')
+
+
+def position(ref):
+    """The segment and the ordinal of a reference. An absent pointer stands before the first entry."""
+    if ref is None:
+        return 0,0
+    match=re.fullmatch(r'([1-9]\d*):([1-9]\d*)',str(ref))
+    check(match,'invalid reference '+str(ref))
+    return int(match[1]),int(match[2])
 
 
 def cursor(st):
@@ -573,7 +707,7 @@ def validate_event(row,dated=False):
     check(row['kind'] in ('decision','failure','test','finding','interaction','correction','conflict'),'bad kind')
     check(row['scope'] in ('PROJECT','LOCAL','COMMON'),'invalid scope')
     allowed={'event_id','author','text','kind','scope','case','project','component','subject','conditions','units',
-             'versions','outcome','signal','refs','repair','original_needed','candidate','replay_tests','sources',*CANDIDATE_TEXT}
+             'versions','outcome','signal','refs','repair','original_needed','candidate','replay_tests','sources','cause','same_cause_as',*CANDIDATE_TEXT}
     if dated:
         allowed.add('date')
     check(not set(row)-allowed,'unrecognized event fields')
@@ -583,6 +717,11 @@ def validate_event(row,dated=False):
     for key in CANDIDATE_TEXT:
         if key in row:
             check(isinstance(row[key],str) and row[key].strip() and len(row[key])<=CANDIDATE_TEXT_LIMIT,'invalid '+key)
+    if 'cause' in row:
+        check(isinstance(row['cause'],str) and row['cause'].strip() and len(row['cause'].splitlines())==1
+              and len(row['cause'])<=CANDIDATE_TEXT_LIMIT,'invalid cause: one line of at most 2000 characters')
+    if 'same_cause_as' in row:
+        check(position(row['same_cause_as'])[0],'invalid same_cause_as')
     if row['kind']=='interaction':
         check(row.get('signal') in ('correction','repetition','insistence','confusion','unreadability','frustration'),
               'explicit user signal required')
@@ -616,6 +755,294 @@ def merge(records):
         key+=(b'' if row.get('subject') else row['ref'].encode())
         groups.setdefault(key,[]).append(row)
     return [dict(count=len(v),refs=[r['ref'] for r in v],occurrences=v) for v in groups.values()]
+
+
+CONTEXT=('project','scope','component','units','conditions')
+KEPT=('kind','case','cause','versions','outcome','signal','repair','candidate','same_cause_as')
+
+
+def normal(text):
+    return ' '.join(unicodedata.normalize('NFKC',text).casefold().split())
+
+
+def compact_row(ref,row):
+    """What a compaction result keeps of one entry. The original stays in its segment."""
+    content={k:v for k,v in row.items() if k!='date'}
+    return dict({k:row[k] for k in (*CONTEXT,*KEPT,'event_id') if row.get(k) is not None},ref=ref,date=row['date'],
+                sha256=digest(encode(content))[:32],text_sha256=digest(normal(row['text']).encode())[:32],
+                text=' '.join(row['text'].split())[:160])
+
+
+def row_refs(row):
+    return [row['ref'],*row.get('duplicates',[])]
+
+
+def unique_events(rows):
+    """Join each repeated event into its first entry. Return the rows and the references of each event ID with other content."""
+    kept=[]
+    first={}
+    contents={}
+    for row in sorted(rows,key=lambda r:position(r['ref'])):
+        ident=row.get('event_id')
+        if ident:
+            contents.setdefault(ident,{}).setdefault(row['sha256'],row['ref'])
+            earlier=first.get((ident,row['sha256']))
+            if earlier:
+                refs=set(row_refs(earlier)+row_refs(row))-{earlier['ref']}
+                earlier['duplicates']=sorted(refs,key=position)
+                continue
+        row=dict(row)
+        kept.append(row)
+        if ident:
+            first[ident,row['sha256']]=row
+    return kept,{ident:sorted(refs.values(),key=position) for ident,refs in contents.items() if len(refs)>1}
+
+
+def gather(rows):
+    """Lists of rows with one cause: one context, and a shared cause, case or complete text, or a link between two entries."""
+    parent=list(range(len(rows)))
+    def root(i):
+        while parent[i]!=i:
+            parent[i]=parent[parent[i]]
+            i=parent[i]
+        return i
+    seen={}
+    places={ref:i for i,row in enumerate(rows) for ref in row_refs(row)}
+    contexts=[encode([row.get(k) for k in CONTEXT]) for row in rows]
+    for i,row in enumerate(rows):
+        keys=[('text',row['text_sha256'])]
+        if row.get('cause'):
+            keys.append(('cause',normal(row['cause'])))
+        if row.get('case'):
+            keys.append(('case',row['case']))
+        links=[seen.setdefault((contexts[i],*key),i) for key in keys]
+        other=places.get(row.get('same_cause_as'))
+        if other is not None and contexts[other]==contexts[i]:
+            links.append(other)
+        for link in links:
+            a,b=sorted((root(i),root(link)))
+            parent[b]=a
+    groups={}
+    for i,row in enumerate(rows):
+        groups.setdefault(root(i),[]).append(row)
+    return list(groups.values())
+
+
+def pack(rows):
+    """The groups of a compaction result. A group states its context once, and `unpack` gives the rows back."""
+    return [dict(context={k:group[0][k] for k in CONTEXT if k in group[0]},**counted(group)[0],
+                 entries=[{k:v for k,v in row.items() if k not in CONTEXT} for row in group])
+            for group in gather(unique_events(rows)[0])]
+
+
+def unpack(groups):
+    return [dict(group['context'],**row) for group in groups for row in group['entries']]
+
+
+def counted(rows):
+    """The counter of one group, and its defects with the present state and the history of each one."""
+    defects={}
+    occurrences=[]
+    for row in rows:
+        key=row.get('case') or row['ref']
+        new=key not in defects
+        defect=defects.setdefault(key,dict(case=row.get('case'),state=None,history=[]))
+        value=normal(row['outcome']) if isinstance(row.get('outcome'),str) else None
+        state=value if value in STATES else None
+        before=defect['state']
+        # An entry without a state reports the defect again. A correction without a state does not.
+        again=state==before or (state is None and row['kind']!='correction') or (before in ENDED and state not in (*ENDED,None))
+        if row['kind'] not in ('test','decision') and (new or again):
+            occurrences.append(row)
+        if state:
+            defect['state']=state
+            defect['history'].append(dict(ref=row['ref'],date=row['date'],state=state))
+    dates=[row['date'] for row in occurrences]
+    return dict(count=len(dates),first=dates[0] if dates else None,last=dates[-1] if dates else None),list(defects.values())
+
+
+def cause_groups(rows):
+    """One reply row for each cause, with the highest count first."""
+    rows,conflicts=unique_events(rows)
+    found=[]
+    for group in gather(rows):
+        counter,defects=counted(group)
+        states={}
+        for defect in defects:
+            key=defect['state'] or 'no state'
+            states[key]=states.get(key,0)+1
+        kinds={}
+        for row in group:
+            kinds[row['kind']]=kinds.get(row['kind'],0)+1
+        found.append(dict(counter,cause=next((r['cause'] for r in group if r.get('cause')),group[0]['text']),
+            component=group[0].get('component'),context={k:group[0][k] for k in CONTEXT if k in group[0]},states=states,defects=defects,
+            refs=[r['ref'] for r in group],duplicates=[ref for r in group for ref in r.get('duplicates',[])],
+            conflicts=[dict(event_id=i,refs=conflicts[i]) for i in dict.fromkeys(r.get('event_id') for r in group) if i in conflicts],
+            kinds=kinds,candidate=any(r.get('candidate') for r in group) or
+                counter['count']>=2 and any(d['state'] not in ENDED for d in defects)))
+    found.sort(key=lambda g:position(g['refs'][0]))
+    found.sort(key=lambda g:-g['count'])
+    return found,rows
+
+
+def near(groups):
+    """Pairs of groups with one context and at least 0.6 of the words in common. A proposal: nothing joins them."""
+    words=[set(re.findall(r'\w+',normal(group['cause']))) for group in groups]
+    number={}
+    for found in words:
+        for word in found:
+            number[word]=number.get(word,0)+1
+    places={}
+    pairs=[]
+    for i,(group,found) in enumerate(zip(groups,words)):
+        # Two sets with this share have a common word among the rarest 0.4 of each one, so few pairs need a comparison.
+        rare=sorted(found,key=lambda word:(number[word],word))[:int(.4*len(found))+1]
+        context=encode(group['context'])
+        others=set()
+        for word in rare:
+            others.update(places.get((context,word),()))
+            places.setdefault((context,word),[]).append(i)
+        for j in sorted(others):
+            shared=len(found&words[j])/len(found|words[j])
+            if shared>=.6:
+                pairs.append(dict(refs=[groups[j]['refs'][0],group['refs'][0]],shared=round(shared,2)))
+    return pairs
+
+
+def signal_counts(rows):
+    signals={}
+    for row in rows:
+        if row.get('signal'):
+            item=signals.setdefault(row['signal'],dict(count=0,confirmed=0,unconfirmed=0,open=0,refs=[]))
+            item['count']+=1
+            if row.get('repair') in ('confirmed','unconfirmed','open'):
+                item[row['repair']]+=1
+            item['refs'].append(row['ref'])
+    return signals
+
+
+def result_file(store_id,level,rows,entries):
+    refs=sorted((ref for row in rows for ref in row_refs(row)),key=position)
+    first,last=refs[0],refs[-1]
+    data=encode(dict(store=store_id,level=level,first=first,last=last,entries=entries,groups=pack(rows)))
+    name=f"compaction-L{level}-{first.replace(':','.')}-{last.replace(':','.')}-{digest(data)}.json"
+    return data,dict(name=name,level=level,first=first,last=last,entries=entries,sha256=digest(data),joined_into=None)
+
+
+def compact(root):
+    """Read the entries after the pointer `compaction`, write one result, join small results and move the pointer."""
+    lease=None
+    readfd=None
+    try:
+        with directory(root) as fd:
+            store=load(fd)
+            store.inspect()
+            if COMPACT_LEASE not in os.listdir(fd):
+                store.put(COMPACT_LEASE,b'')
+            store.info(COMPACT_LEASE)
+            lease=os.open(COMPACT_LEASE,os.O_RDWR|os.O_NOFOLLOW,dir_fd=fd)
+            try:
+                fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                return dict(state='running',read=0,pointer=store.pointer('compaction'),results=[],joined=[])
+            store.recover()
+            readfd=os.open('.',os.O_RDONLY|os.O_DIRECTORY,dir_fd=fd)
+            view=Store(readfd)
+            view.state=json.loads(encode(store.state))
+        # The lease spans this phase. Writers append while it runs.
+        pointer=view.pointer('compaction')
+        entries=view.after(pointer)
+        if not entries:
+            return dict(state='nothing waits',read=0,pointer=pointer,results=[],joined=[])
+        data,record=result_file(view.state['id'],0,[compact_row(ref,row) for ref,row in entries],len(entries))
+        files=[(record['name'],data)]
+        contents={record['name']:data}
+        results=[dict(r) for r in view.state.get('results',[])]+[record]
+        joined=[]
+        level=0
+        while len(small:=[r for r in results if r['level']==level and not r['joined_into']])>=JOIN:
+            small=small[:JOIN]
+            rows=[row for r in small for row in
+                  (unpack(json.loads(contents[r['name']])['groups']) if r['name'] in contents else view.result_rows(r))]
+            data,record=result_file(view.state['id'],level+1,rows,sum(r['entries'] for r in small))
+            for r in small:
+                r['joined_into']=record['name']
+                joined.append(r['name'])
+            results.append(record)
+            files.append((record['name'],data))
+            contents[record['name']]=data
+            level+=1
+        with directory(root) as fd:
+            store=load(fd)
+            check(store.pointer('compaction')==pointer,'another program moved the pointer compaction')
+            store.room(sum(len(data) for _,data in files)+len(encode(results))+len(encode(store.state))+4096)
+            for name,data in files:
+                store.put(name,data)
+            # One write publishes the results and the pointer. A stop before it leaves files that no record names.
+            store.state['results']=results
+            store.move('compaction',entries[-1][0])
+            store.save()
+        return dict(state='compacted',read=len(entries),pointer=entries[-1][0],results=[name for name,_ in files],joined=joined)
+    finally:
+        for fd in (readfd,lease):
+            if fd is not None:
+                os.close(fd)
+
+
+def compaction_due(store):
+    mark=store.state.get('compact_after')
+    return bool(mark) and store.waiting(store.pointer('compaction'))>=mark
+
+
+def groups_reply(store,state,after,limit):
+    check(state is None or state in STATES,'unknown state; the states are '+', '.join(STATES))
+    check(after>=0,'invalid --after')
+    found,rows=cause_groups([row for record in store.live() for row in store.result_rows(record)])
+    pairs=near(found)
+    chosen=[g for g in found if state is None or state in g['states']]
+    page=chosen[after:] if limit is None else chosen[after:after+limit]
+    end=after+len(page)
+    more=end<len(chosen)
+    reply=dict(total=len(chosen),shown=len(page),next=end if more else None,pointer=store.pointer('compaction'),
+               waiting=store.waiting(store.pointer('compaction')),signals=signal_counts(rows),near=pairs,groups=page)
+    if more:
+        reply['text']=f"{len(page)} of {len(chosen)} groups. Next call: groups{f' --state {json.dumps(state)}' if state else ''} --after {end}"
+    return reply
+
+
+def compress_closed(store):
+    """Compress each closed segment that the pointer `compaction` has passed. A refused segment stops no other one."""
+    done=[]
+    skipped=[]
+    pending=store.state.get('pending_archive')
+    if pending:
+        done.append(store.finish_compress(int(pending['name'][8:16]))['segment'])
+        store.finish_boundary()
+    passed=position(store.pointer('compaction'))
+    for n in range(1,store.state['active']):
+        name=seg(n)
+        reason=None
+        if n in done:
+            continue
+        if name in store.state['archives']:
+            reason='already compressed'
+        elif passed<(n,store.state['cursors'][name]['count']):
+            reason='the pointer compaction has not passed this segment'
+        else:
+            try:
+                store.compress(n)
+                store.finish_boundary()
+            except (ValueError,OSError,KeyError,TypeError) as error:
+                reason=str(error)
+                store.state=load(store.fd).state
+                if store.state.get('pending_archive'):
+                    skipped.append(dict(segment=n,reason=reason))
+                    break
+        if reason:
+            skipped.append(dict(segment=n,reason=reason))
+        else:
+            done.append(n)
+    return dict(compressed=done,skipped=skipped)
 
 
 def salvage(store,n,seal):
@@ -785,13 +1212,6 @@ def build_handoff(store,job):
             if (row.get('project'),row.get('case'),row.get('component')) in context:
                 prior.append(row)
     all_rows=prior+records
-    signals={}
-    for row in records:
-        if row.get('signal'):
-            item=signals.setdefault(row['signal'],dict(count=0,confirmed=0,unconfirmed=0,open=0,refs=[]))
-            item['count']+=1
-            item[row['repair']]+=1
-            item['refs'].append(row['ref'])
     return dict(classification='PROJECT',store=store.state['id'],new=merge(records),prior=merge(prior),
                 reader_accounting=store.state['reader'],sources_and_versions=[
                     dict(ref=r['ref'],sources=r.get('sources'),versions=r['versions'])
@@ -801,7 +1221,7 @@ def build_handoff(store,job):
                 skill_candidates=[r for r in all_rows if r.get('candidate')=='skill'],
                 knowledge_candidates=[dict(r,resolution=source_resolution(r,store.state.get('kb')))
                                       for r in all_rows if r.get('candidate')=='knowledge'],
-                signals=signals,receipts=receipts,archive_count=len(receipts),
+                signals=signal_counts(records),receipts=receipts,archive_count=len(receipts),
                 complete_archives=sum(r['complete'] for r in receipts.values()),
                 affected_archives=[r['segment'] for r in receipts.values() if not r['complete']],
                 unreadable_percent=round(100*sum(r['unreadable'] for r in receipts.values())/
@@ -864,9 +1284,10 @@ def worker(root,key):
             os.close(lease)
 
 
-def dispatch(root,key):
+def dispatch(root,*command):
+    """Start one command of this log as a detached process. The caller waits for no result."""
     try:
-        subprocess.Popen([sys.executable,'-B',str(Path(__file__).resolve()),str(root),'worker',key],
+        subprocess.Popen([sys.executable,'-B',str(Path(__file__).resolve()),str(root),*command],
             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
             close_fds=True,start_new_session=True)
         return 'started'
@@ -876,7 +1297,7 @@ def dispatch(root,key):
 
 def relocate(store,dest,approval):
     check(dest.is_absolute() and str(dest)==approval and '..' not in dest.parts,'exact absolute approved destination required')
-    check(not any(j['state']=='processing' for j in store.state['jobs'].values()),'active compaction')
+    check(not any(j['state']=='processing' for j in store.state['jobs'].values()),'active worker')
     # Compare file identity, so no host needs the path of the open store folder.
     source=os.fstat(store.fd)
     check(not any(p.exists() and os.path.samestat(source,p.stat()) for p in (dest,*dest.parents)),
@@ -940,6 +1361,10 @@ def candidate(store,ref):
     return found
 
 
+def reader_name(name):
+    check(re.fullmatch(r'[a-z][a-z-]*',name),'a reader name holds lower-case letters and hyphens')
+
+
 def action(store,args):
     op=args.action
     state=store.state
@@ -949,15 +1374,38 @@ def action(store,args):
                  if sizes.get(name+'.gz')!=seal['compressed_bytes']]
         return dict(settings=state,files=sizes,used=sum(sizes.values()),available=store.free(),blocked_by=blocked,
                     protected=store.protected(),pending=state.get('intent') or state.get('pending_archive'),
-                    leftovers=store.leftovers(sizes))
+                    leftovers=store.leftovers(sizes),readers=store.readers())
     if op=='configure':
         update_limits(state,args)
         store.save()
-        return dict(budget=state['budget'],reserve=state['reserve'])
+        return dict(budget=state['budget'],reserve=state['reserve'],
+                    **{k:state[k] for k in ('compact_after',) if k in state})
     store.inspect()
     if op=='candidate':
         return candidate(store,args.ref)
+    if op=='pointers':
+        return store.readers()
+    if op=='groups':
+        return groups_reply(store,args.state,args.after,args.limit)
+    if op=='read':
+        reader_name(args.reader)
+        pointer=store.pointer(args.reader)
+        entries=[dict(row,ref=ref) for ref,row in store.after(pointer,args.limit)]
+        return dict(entries=entries,waiting=store.waiting(pointer),next=entries[-1]['ref'] if entries else None)
     store.recover()
+    if op=='advance':
+        reader_name(args.reader)
+        check(args.reader!='compaction','only compact moves the pointer compaction')
+        target=position(args.ref)
+        c=state['cursors'].get(seg(target[0]))
+        check(target[0] and c and target[1]<=c['count'],'unknown entry '+args.ref)
+        check(args.back or target>=position(store.pointer(args.reader)),
+              'the pointer stands after '+args.ref+'; --back moves it to an earlier entry')
+        store.move(args.reader,args.ref)
+        store.save()
+        return dict(reader=args.reader,**store.readers()['readers'][args.reader])
+    if op=='compress-closed':
+        return compress_closed(store)
     if state.get('pending_archive'):
         check(op=='compress' and seg(args.segment)==state['pending_archive']['name'],'a compression is pending')
         return store.finish_compress(args.segment)
@@ -1011,7 +1459,7 @@ def action(store,args):
         result=json.load(sys.stdin)
         check(job['state']=='success' and result['handoff']==job['handoff'] and
               all(isinstance(result.get(k),str) and result[k].strip() for k in ('owner','outcome','test_ref')),
-              'completed compaction and pinned improvement result required')
+              'completed handoff and pinned improvement result required')
         check(result.get('status') in ('open','failure','closed'),'explicit improvement status required')
         data=store.read('handoff-'+args.batch+'.json')
         check(digest(data)==job['handoff'],'changed handoff')
@@ -1064,6 +1512,32 @@ def action(store,args):
     return dict(filename='common-finding.zip',sha256=digest(data),base64=base64.b64encode(data).decode())
 
 
+def count(value):
+    if value=='all':
+        return None
+    number=int(value) if value.isdecimal() else 0
+    if number<1:
+        raise argparse.ArgumentTypeError('expected a positive number or all')
+    return number
+
+
+def create(root,config,kb=None,limits=None):
+    """Create a new log in a new folder and return its state."""
+    tokenizer(config)
+    with directory(root,True) as fd:
+        store=Store(fd)
+        store.state=dict(format=2,id=secrets.token_hex(16),active=1,budget=None,compact_after=COMPACT_AFTER,
+            reader=config,cursors={},archives={},copies={},holds={},objects={},order=[],indexes={},jobs={})
+        if kb:
+            store.state['kb']=kb
+        update_limits(store.state,limits or argparse.Namespace(budget=None,reserve=1_000_000_000))
+        store.room(len(encode(store.state))+512)
+        store.put(seg(1),b'')
+        store.state['cursors'][seg(1)]=cursor(store.info(seg(1)))
+        store.save()
+        return store.state
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('root',type=Path)
@@ -1072,12 +1546,28 @@ def main():
         sub=subs.add_parser(op)
         sub.add_argument('--budget',type=int)
         sub.add_argument('--reserve',type=int,default=1_000_000_000 if op=='init' else None)
+        sub.add_argument('--compact-after',type=int,metavar='N',
+                         help='waiting entries that start a compaction after an append; 0 starts none')
         if op=='init':
-            sub.add_argument('--reader',required=True,type=Path)
+            sub.add_argument('--reader',type=Path)
             sub.add_argument('--kb',type=Path)
             sub.add_argument('--kb-sha256')
     for op in ('close','status','append','index','preview','apply','extract','common-zip'):
         subs.add_parser(op)
+    subs.add_parser('compact',help='join duplicates, group equal causes and count them; compress nothing')
+    subs.add_parser('compress-closed',help='write gzip files of the closed segments that the compaction has read')
+    subs.add_parser('pointers',help='show the pointer and the waiting entries of each reader')
+    sub=subs.add_parser('groups',help='show each cause with its count, dates, defects and references')
+    sub.add_argument('--state')
+    sub.add_argument('--after',type=int,default=0,metavar='N')
+    sub.add_argument('--limit',type=count,default=PAGE,metavar='N|all')
+    sub=subs.add_parser('read',help='show the entries after the pointer of one reader; move no pointer')
+    sub.add_argument('reader')
+    sub.add_argument('--limit',type=count,default=PAGE,metavar='N|all')
+    sub=subs.add_parser('advance',help='store the pointer of one reader after its work')
+    sub.add_argument('reader')
+    sub.add_argument('ref')
+    sub.add_argument('--back',action='store_true')
     subs.add_parser('original').add_argument('ref')
     subs.add_parser('candidate',help='read one entry and its results; write nothing').add_argument('ref')
     for op in ('worker','improvement-start','result'):
@@ -1093,33 +1583,31 @@ def main():
     args=p.parse_args()
     if args.action=='worker':
         return worker(args.root,args.batch)
+    if args.action=='compact':
+        return compact(args.root)
     if args.action=='init':
-        config=json.loads(args.reader.read_bytes())
-        tokenizer(config)
+        kb=None
+        config=json.loads(args.reader.read_bytes()) if args.reader else dict(PLAIN_READER)
+        if args.kb or args.kb_sha256:
+            check(args.kb and args.kb_sha256,'both --kb and --kb-sha256 required')
+            with args.kb.open('rb') as stream:
+                check(hashlib.file_digest(stream,'sha256').hexdigest()==args.kb_sha256,'wrong knowledge snapshot digest')
+            kb=dict(path=str(args.kb.resolve()),sha256=args.kb_sha256)
+        return create(args.root,config,kb,args)
     queue=[]
-    with directory(args.root,args.action=='init') as fd:
-        if args.action=='init':
-            store=Store(fd)
-            store.state=dict(format=2,id=secrets.token_hex(16),active=1,budget=None,
-                reader=config,cursors={},archives={},copies={},holds={},objects={},order=[],indexes={},jobs={})
-            if args.kb or args.kb_sha256:
-                check(args.kb and args.kb_sha256,'both --kb and --kb-sha256 required')
-                with args.kb.open('rb') as stream:
-                    check(hashlib.file_digest(stream,'sha256').hexdigest()==args.kb_sha256,'wrong knowledge snapshot digest')
-                store.state['kb']=dict(path=str(args.kb.resolve()),sha256=args.kb_sha256)
-            update_limits(store.state,args)
-            store.room(len(encode(store.state))+512)
-            store.put(seg(1),b'')
-            store.state['cursors'][seg(1)]=cursor(store.info(seg(1)))
-            store.save()
-            return store.state
+    start=False
+    with directory(args.root) as fd:
         store=load(fd)
         result=action(store,args)
-        if args.action=='compress':
+        if args.action=='append':
+            start=compaction_due(store)
+        if args.action in ('compress','compress-closed'):
             store.finish_boundary()
             queue=[key for key,job in store.state['jobs'].items() if job['state']=='pending']
+    if start:
+        result=dict(result,compaction=dispatch(args.root,'compact'))
     if queue:
-        result=dict(result,dispatch={k:dispatch(args.root,k) for k in queue})
+        result=dict(result,dispatch={k:dispatch(args.root,'worker',k) for k in queue})
     return result
 
 

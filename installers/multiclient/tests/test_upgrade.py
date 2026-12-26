@@ -112,6 +112,21 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.assertEqual(b'owner file\r\n', (self.project / 'private.txt').read_bytes())
         self.assertEqual(self.marker.read_bytes(), self.secret)
 
+    def test_the_update_asks_the_capture_question_and_applies_the_answer(self):
+        self.preview()
+        plan = json.loads((self.stage / 'plan.json').read_text())
+        self.assertEqual(plan['capture']['state'], 'not asked')
+        shutil.rmtree(self.stage)
+        self.call(UPGRADE, 'stage', '--project', self.project, '--stage-dir', self.stage, '--runtime', RUNTIME, '--capture', 'on')
+        self.assertFalse((self.project / '_local').exists())
+        reply = json.loads(self.update('apply').stdout)
+        self.assertEqual((reply['status'], reply['capture']['state']), ('APPLIED', 'on'))
+        setting = self.project / '.engineering-skills/capture.json'
+        before = setting.read_bytes()
+        self.update('rollback')
+        self.assertEqual(setting.read_bytes(), before)
+        self.assertEqual(self.marker.read_bytes(), self.secret)
+
     def test_conflicts_abort_and_interrupted_update_recovers(self):
         self.preview()
         original = self.binding.read_bytes()

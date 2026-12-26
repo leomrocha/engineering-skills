@@ -1,0 +1,246 @@
+"""The event capture through its terminal command, in a separate project with its own home folder."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+PACKAGE = Path(__file__).resolve().parents[1]
+LOGBOOK = PACKAGE / "skills/verified-improvement/logbook.py"
+
+
+class CaptureTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        home = Path(temporary.name).resolve()
+        self.root = home / "plant"
+        self.root.mkdir()
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("ENGINEERING_SKILLS_")}
+        self.env.update(HOME=str(home), XDG_STATE_HOME=str(home / "state"), XDG_CONFIG_HOME=str(home / "config"))
+        self.config = self.root / ".engineering-skills/capture.json"
+        self.events_file = self.root / "_local/workflow-evidence.md"
+
+    def script(self, name, *arguments, text=None, code=0):
+        result = subprocess.run([sys.executable, "-B", str(PACKAGE / name), *map(str, arguments)], cwd=self.root, env=self.env,
+                                input=text, text=True, capture_output=True)
+        if code is not None:
+            self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result
+
+    def launcher(self, *arguments, text=None):
+        return json.loads(self.script("scripts/eng_sk.py", *arguments, text=text).stdout)
+
+    def prompt(self, words, **fields):
+        self.script("scripts/eng_sk.py", "hook", text=json.dumps(dict(hook_event_name="UserPromptSubmit", prompt=words, cwd=str(self.root), **fields)))
+
+    def rows(self):
+        return [json.loads(line[len("ENGSK-INCIDENT v1 "):-len(" END")]) for line in self.events_file.read_text().splitlines() if line]
+
+    def entries(self):
+        return json.loads(self.script(LOGBOOK, "_local/project-log", "read", "improvement").stdout)["entries"]
+
+    def add(self, **event):
+        base = dict(captured_at="2026-01-01T00:00:00+00:00", project=self.key(), session=None)
+        with self.events_file.open("a") as stream:
+            stream.write("ENGSK-INCIDENT v1 " + json.dumps(base | event) + " END\n")
+
+    def key(self):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); from harness.state import Store; print(Store().key)"
+        return subprocess.run([sys.executable, "-B", "-c", code, str(PACKAGE)], cwd=self.root, env=self.env, text=True,
+                              capture_output=True, check=True).stdout.strip()
+
+    def settle(self, count):
+        for _ in range(200):
+            if len(self.entries()) >= count and self.launcher("capture", "status")["waiting"] == 0:
+                return self.entries()
+            time.sleep(.05)
+        self.fail(f"the hook starts no complete collection: {self.entries()}")
+
+    # Setting
+
+    def test_on_creates_private_files_and_a_second_call_changes_nothing(self):
+        self.assertEqual(self.launcher("capture", "status")["capture"], "not configured")
+        first = self.launcher("capture", "on")
+        self.assertEqual((first["capture"], first["events"], first["waiting"], len(first["created"])), ("on", 0, 0, 3))
+        for path in (self.config, self.events_file):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.root / "_local/project-log").stat().st_mode & 0o777, 0o700)
+        before = self.config.read_bytes()
+        self.assertEqual(self.launcher("capture", "on")["created"], [])
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_off_keeps_the_files_and_records_no_event(self):
+        self.launcher("capture", "on")
+        self.prompt("I never asked for a second pump.")
+        self.settle(1)
+        before = self.events_file.read_bytes()
+        self.assertEqual(self.launcher("capture", "off")["capture"], "off")
+        self.prompt("I never asked for a third pump.")
+        self.launcher("recall", "pump")
+        self.assertEqual(self.events_file.read_bytes(), before)
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_on_uses_an_existing_log_and_keeps_its_entries_and_an_existing_event_file(self):
+        self.launcher("capture", "on")
+        self.script(LOGBOOK, "_local/project-log", "append", text=json.dumps(dict(
+            kind="decision", project="plant", component="pump", author="owner", text="Use one pump.")))
+        self.launcher("capture", "off")
+        value = json.loads(self.config.read_text())
+        self.config.write_text(json.dumps(dict(enabled=value["enabled"], path=value["path"])))
+        self.assertEqual(self.launcher("capture", "on")["log"], "_local/project-log")
+        self.assertEqual([row["text"] for row in self.entries()], ["Use one pump."])
+
+    def test_a_wrong_folder_gets_a_refusal_and_no_setting(self):
+        (self.root / "_local/notes").mkdir(parents=True, mode=0o700)
+        (self.root / "_local/notes/plan.md").write_text("plan")
+        for folder, reason in (("../log", "must stay under _local"), ("/tmp/log", "must stay under _local"), ("_local", "its own folder"),
+                               ("_local/notes", "holds no project log")):
+            with self.subTest(folder=folder):
+                result = self.script("scripts/eng_sk.py", "capture", "on", "--log", folder, code=None)
+                self.assertIn(reason, result.stdout + result.stderr)
+                self.assertFalse(self.config.exists())
+        os.symlink(self.root / "_local/notes", self.root / "_local/link")
+        result = self.script("scripts/eng_sk.py", "capture", "on", "--log", "_local/link/log", code=None)
+        self.assertIn("symbolic link", result.stdout + result.stderr)
+        self.assertEqual([path.name for path in (self.root / "_local/notes").iterdir()], ["plan.md"])
+
+    def test_status_names_an_absent_event_file_and_an_absent_log(self):
+        self.launcher("capture", "on")
+        self.events_file.rename(self.events_file.with_suffix(".old"))
+        self.assertEqual(self.launcher("capture", "status")["capture"], "unavailable")
+        self.events_file.with_suffix(".old").rename(self.events_file)
+        (self.root / "_local/project-log").rename(self.root / "_local/moved")
+        reply = self.launcher("capture", "status")
+        self.assertEqual((reply["capture"], reply["waiting"]), ("on", None))
+        self.assertIn("project log gives no state", reply["text"])
+
+    # Collection
+
+    def test_a_correction_becomes_one_open_interaction_without_its_words(self):
+        self.launcher("capture", "on")
+        self.prompt("You ignored my order. I never asked for a second pump.", session_id="s-1")
+        row, = self.settle(1)
+        self.assertEqual((row["kind"], row["signal"], row["repair"], row["project"]), ("interaction", "correction", "open", "plant"))
+        self.assertIn("s-1", row["text"])
+        self.assertNotIn("pump", json.dumps(row) + self.events_file.read_text())
+        self.assertEqual(self.launcher("capture", "collect")["collected"], 0)
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_the_owner_setting_stores_the_words(self):
+        self.launcher("capture", "on")
+        self.config.write_text(json.dumps(dict(json.loads(self.config.read_text()), message_text=True)))
+        self.prompt("You ignored my order.\nUse one pump.")
+        self.assertIn("Words of the message: You ignored my order. Use one pump.", self.settle(1)[0]["text"])
+
+    def test_a_question_and_a_technical_text_become_no_entry(self):
+        self.launcher("capture", "on")
+        for words in ("Which pump fits a flow of 12 l/min?", "The seal is wrong by 2 mm in revision B.", "Status of the work please?"):
+            self.prompt(words)
+        self.launcher("capture", "collect")
+        self.assertEqual(self.entries(), [])
+
+    def test_a_failure_its_retry_and_the_recovery_share_one_case(self):
+        self.launcher("capture", "on")
+        self.add(event_id="a1", kind="operation", operation="measure", status="FAILED", failure_code="timeout")
+        self.add(event_id="a2", kind="operation", operation="measure", status="BLOCKED", failure_code="timeout", retry_of="a1")
+        self.add(event_id="a3", kind="operation", operation="measure", status="VERIFIED", retry_of="a2")
+        self.add(event_id="b1", kind="operation", operation="measure", status="VERIFIED")
+        self.assertEqual(self.launcher("capture", "collect")["kinds"], {"failure": 2, "correction": 1})
+        rows = self.entries()
+        self.assertEqual([row["case"] for row in rows], ["a1"] * 3)
+        self.assertEqual([row.get("cause") for row in rows], ["measure: timeout", "measure: timeout", None])
+        self.assertEqual(rows[2]["outcome"], "fixed")
+
+    def test_another_project_and_an_incomplete_line_become_no_entry(self):
+        self.launcher("capture", "on")
+        self.add(event_id="other", project="another", kind="operation", operation="measure", status="FAILED")
+        with self.events_file.open("a") as stream:
+            stream.write('ENGSK-INCIDENT v1 {"event_id":"cut"')
+        self.assertEqual(self.launcher("capture", "collect")["collected"], 0)
+        with self.events_file.open("a") as stream:
+            stream.write("\n")
+        self.add(event_id="next", kind="operation", operation="measure", status="FAILED")
+        self.assertEqual(self.launcher("capture", "collect")["collected"], 1)
+
+    def test_parallel_collections_add_each_entry_once(self):
+        self.launcher("capture", "on")
+        for number in range(30):
+            self.add(event_id=f"e{number}", kind="operation", operation="measure", status="FAILED", failure_code="timeout")
+        calls = [subprocess.Popen([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), "capture", "collect"], cwd=self.root,
+                                  env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(3)]
+        replies = [call.communicate() for call in calls]
+        self.assertEqual([call.returncode for call in calls], [0, 0, 0], replies)
+        self.assertEqual(sum(json.loads(out)["collected"] for out, _ in replies), 30)
+        self.assertEqual(len({row["event_id"] for row in self.entries()}), 30)
+
+    def test_the_collection_starts_the_compaction_after_the_stored_count(self):
+        self.launcher("capture", "on")
+        for number in range(100):
+            self.add(event_id=f"e{number}", kind="operation", operation="measure", status="FAILED", failure_code="timeout")
+        self.assertIn("compaction", self.launcher("capture", "collect"))
+        groups = json.loads(self.script(LOGBOOK, "_local/project-log", "groups").stdout)
+        self.assertEqual([row["count"] for row in groups["groups"]], [100])
+
+    def test_a_setting_without_a_log_gets_a_refusal_and_the_capture_goes_on(self):
+        self.launcher("capture", "on")
+        self.config.write_text(json.dumps(dict(enabled=True, path="_local/workflow-evidence.md")))
+        self.prompt("I never asked for a second pump.")
+        result = self.script("scripts/eng_sk.py", "capture", "collect", code=None)
+        self.assertIn("names no project log", result.stdout + result.stderr)
+        self.assertIn("interaction.signal", {row["kind"] for row in self.rows()})
+
+    # Check of a reply
+
+    def test_the_check_finds_the_three_violations_and_logs_each_one(self):
+        self.launcher("capture", "on")
+        self.script(LOGBOOK, "_local/project-log", "append", text=json.dumps(dict(
+            kind="decision", project="plant", component="backup", author="owner", text="No copy of a database at any moment.")))
+        reply = self.launcher("capture", "check", text="The decision awaits the owner. The file was deleted.\n\nIs a copy of the db allowed?")
+        self.assertEqual([row["rule"] for row in reply["findings"]], ["waits-for-owner", "passive-wording", "settled-point"])
+        self.assertEqual((reply["findings"][2]["order"], reply["logged"], reply["orders_read"]), ("1:1", 3, 1))
+        self.launcher("capture", "collect")
+        rows = [row for row in self.entries() if row["component"] == "agent reply"]
+        self.assertEqual([row["outcome"] for row in rows], ["not fixed", "not fixed", "not confirmed"])
+        self.assertNotIn("awaits", self.events_file.read_text())
+
+    def test_the_check_accepts_a_direct_question_active_text_code_and_a_quote(self):
+        for text in ("QUESTION: Which limit does the search use, 100 or 1000?", "The program copies the file. The test passed.",
+                     "Run `git status`: \"the file was deleted\".", "The process waits for the lock."):
+            with self.subTest(text=text):
+                self.assertEqual(self.launcher("capture", "check", text=text)["total"], 0)
+        self.assertIn("No owner order", self.launcher("capture", "check", text="The test passed.")["text"])
+        empty = self.script("scripts/eng_sk.py", "capture", "check", text="", code=None)
+        self.assertIn("supply the text", empty.stdout + empty.stderr)
+
+    def test_the_hook_checks_the_last_reply_of_the_transcript(self):
+        self.launcher("capture", "on")
+        transcript = self.root / "session.jsonl"
+        row = lambda ident, when, words: json.dumps(dict(type="assistant", uuid=ident, timestamp=when, message=dict(
+            content=[dict(type="text", text=words)]))) + "\n"
+        transcript.write_text(row("r1", "2026-01-01T00:00:00Z", "3 decisions wait for you.") + row("r2", "2100-01-01T00:00:00Z", "The file was deleted."))
+        self.prompt("Which pump fits?", transcript_path=str(transcript))
+        entry, = self.settle(1)
+        self.assertEqual((entry["component"], entry["kind"]), ("agent reply", "failure"))
+        self.assertIn("waits for the owner", entry["cause"])
+
+    # Use of stored knowledge
+
+    def test_each_read_gives_one_use_event_with_ids_and_no_question(self):
+        self.launcher("capture", "on")
+        self.launcher("recall", "secret flow of the pump")
+        self.script("scripts/eng_sk_procedure.py", "find", "secret flow of the pump")
+        self.script("scripts/eng_sk.py", "status", "absent-request", code=None)
+        rows = [row for row in self.rows() if row["kind"] == "use"]
+        self.assertEqual([row["family"] for row in rows], ["recall", "procedure", "record"])
+        self.assertEqual(rows[2]["outcome"], "refused")
+        self.assertNotIn("secret", self.events_file.read_text())
+        uses = self.launcher("workflow-usage")["uses"]
+        self.assertEqual({name: row["calls"] for name, row in uses.items()}, {"recall": 1, "procedure": 1, "record": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

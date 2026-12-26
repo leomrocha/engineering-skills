@@ -25,6 +25,8 @@ title: Save and recall project evidence
 2. **Find it again.** `eng_sk recall "Harbor gate winch"` gives the record in `context.reported_work` and its causes in `context.failures`. The start text of a session names it too.
 3. **Check it before use.** The status is `REPORTED`: the launcher confirmed nothing. Read the named files and the commit, and run the check again before you use the result.
 
+To find a repeated defect, run `logbook.py project-log compact` and then `logbook.py project-log groups`. The reply gives each cause with its count, its first and last date, its present state and the references of the original entries.
+
 A logbook entry is an observation in a separate private folder, and a reader finds it by its segment and ordinal. A record of `eng_sk record` stands in the project journal beside the launcher tasks, and the recall finds it by its object.
 
 ## Find and apply a knowledge-base checklist

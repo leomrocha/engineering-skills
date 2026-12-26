@@ -354,15 +354,11 @@ class PolicyInputs(unittest.TestCase):
             store = Store(home / "project")
             state = store.snapshot()
 
-        def asks(scope):
-            try:
-                return policy.require_research(store, state, scope)
-            except ValueError as error:
-                return str(error)
-        return policy.resolve(store, state), asks
+        found = policy.resolve(store, state)
+        return found, lambda scope: policy.vpn_state(found, scope)
 
     def test_a_named_work_limits_the_vpn_order_to_this_work(self):
-        needed = "confirm VPN for this research scope"
+        needed = "on, not confirmed"
         for text, inside, outside in (
                 ("Connect the VPN before each download from the supplier.", "supplier catalogue", "bearing loads"),
                 ("The VPN is required for the archive portal.", "drawings of the archives", "pump prices"),
@@ -374,11 +370,10 @@ class PolicyInputs(unittest.TestCase):
                                  (False, "require_vpn", text, policy.VPN_NAMED_WORK))
                 self.assertIn(row["condition"], text)
                 self.assertEqual(asks(inside), needed)
-                notice, = asks(outside)
-                self.assertIn(row["condition"], notice)
+                self.assertEqual(asks(outside), "off")
 
     def test_an_order_without_a_checkable_condition_holds_for_each_scope(self):
-        needed = "confirm VPN for this research scope"
+        needed = "on, not confirmed"
         limited = "Connect the VPN before each download from the supplier.\n"
         for text, rules in (
                 ("The VPN is mandatory.\n", {}), ("Connect the VPN before web access.\n", {}),
@@ -407,7 +402,7 @@ class PolicyInputs(unittest.TestCase):
         self.assertEqual(policy.vpn_condition(text), "Before each download")
 
     def test_a_condition_that_names_no_separate_work_holds_each_scope(self):
-        needed = "confirm VPN for this research scope"
+        needed = "on, not confirmed"
         for text in ("The VPN is mandatory, and before a release tell the owner.", "The VPN is mandatory for our company.",
                      "The VPN is mandatory for this client.", "The VPN is mandatory for contributors.",
                      "The VPN is mandatory for all agents and tools.", "The VPN is mandatory for partners with access to the drawings.",
@@ -438,8 +433,7 @@ class PolicyInputs(unittest.TestCase):
             with self.subTest(text=text):
                 found, asks = self.policy_of(text + "\n")
                 self.assertEqual((found["vpn"], found["restrictions"][0]["applies"]), (False, policy.VPN_NAMED_WORK))
-                self.assertEqual(asks(inside), "confirm VPN for this research scope")
-                self.assertIn(found["restrictions"][0]["condition"], asks("bearing loads")[0])
+                self.assertEqual((asks(inside), asks("bearing loads")), ("on, not confirmed", "off"))
 
     def test_an_order_without_a_condition_adds_no_field_to_the_policy(self):
         found, _ = self.policy_of("The VPN is mandatory.\n")
@@ -463,6 +457,24 @@ class PolicyInputs(unittest.TestCase):
         for text in ("VPN: off", "# VPN", "Turn the VPN off after the download.", "Connect the VPN if you want.", "You may use a VPN.",
                      "The report describes the VPN of the customer.", "Never use the VPN before midnight.", "N'utilisez pas le VPN."):
             self.assertIs(policy.vpn_rule(text), False, text)
+
+    def test_a_sentence_of_the_user_gives_one_vpn_setting(self):
+        for setting, sentences in {
+                "on": ("Connect the VPN before web access.", "Always use the VPN.", "Never turn the VPN off.", "VPN: on",
+                       "Ask for the VPN before each download.", "Le VPN est obligatoire."),
+                "off": ("Work without the VPN.", "No VPN needed.", "Turn the VPN off.", "I don't need the VPN.", "VPN: off", "Pas besoin de VPN."),
+                "confirmed": ("I am on the VPN.", "The VPN is connected.", "OK, I am already on the VPN, start the download.",
+                              "Je suis sur le VPN."),
+                None: ("Is the VPN connected?", "If I am on the VPN, start.", "Design a site where the VPN is required for remote access.",
+                       "Add a rule: the VPN is mandatory.", "Turn off the VPN of the test bench.", "Write a test: the VPN is connected.",
+                       "The VPN client must be updated.", "Check the VPN.", "The VPN was connected yesterday.")}.items():
+            for sentence in sentences:
+                with self.subTest(sentence=sentence):
+                    self.assertEqual(policy.vpn_setting(sentence), setting)
+
+    def test_a_vpn_order_for_a_client_and_a_kept_vpn_set_the_requirement(self):
+        for text in ("Use the VPN for client work.", "Never turn the VPN off.", "Ask for the VPN before each download."):
+            self.assertIs(policy.vpn_rule(text), True, text)
 
     def test_a_long_vpn_line_is_read_in_a_short_time(self):
         start = time.process_time()
@@ -650,10 +662,11 @@ class Caller(unittest.TestCase):
             row, = found["restrictions"]
             self.assertEqual({key: row[key] for key in shown}, shown)
         off = self.cli("control", "/eng_sk_vpn off")
-        self.assertEqual({key: off["policy"]["restrictions"][0][key] for key in shown}, shown)
+        row, = off["policy"]["restrictions"]
+        self.assertEqual({key: row[key] for key in shown}, shown)
+        self.assertEqual(row["overridden"], "the user set the VPN check to off")
         receipt = cli.handoff_receipt(commands.parse("/eng_sk_vpn off"), "project", off)
-        self.assertEqual(receipt["effective"], False)
-        self.assertIn("before each upload to the archive", receipt["policy_reason"])
+        self.assertEqual((receipt["effective"], receipt["policy_reason"]), (False, None))
 
     def test_private_text_stays_in_the_journal_and_the_named_command_shows_it(self):
         secret = "/" + "home/someone/plans/"
