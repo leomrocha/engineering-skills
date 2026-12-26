@@ -66,7 +66,7 @@ class ShareTests(unittest.TestCase):
         done = subprocess.run([sys.executable, '-B', program, *map(str, args)], cwd=self.project, env=self.env, input=data,
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, code, done.stdout + done.stderr)
-        return json.loads(done.stdout or done.stderr) if code != 2 or program != SHARE else done.stderr
+        return json.loads(done.stdout or done.stderr) if code >= 0 and (code != 2 or program != SHARE) else done.stderr
 
     def package(self):
         path = self.work / 'base.zip'
@@ -162,7 +162,7 @@ class ShareTests(unittest.TestCase):
         path = 'docs/valve.md'
         self.assertEqual(self.write(patch=change('', 'Valve check.\n', path), paths=[path])['changed_paths'], [path])
         shutil.rmtree(self.out)
-        for name in ('../valve.md', '/valve.md', 'docs/../valve.md', '_local/valve.md', 'tmp/valve.md', './valve.md', ''):
+        for name in ('../valve.md', '/valve.md', 'docs/../valve.md', '_local/valve.md', 'docs/_local/valve.md', '_Local/valve.md', 'tmp/valve.md', 'TMP/valve.md', './valve.md', ''):
             with self.subTest(name=name):
                 reply = self.write(patch=change('', 'Valve check.\n', path), paths=[name], code=1)
                 self.assertIn('expected reviewed distribution paths', reply['reason'])
@@ -191,7 +191,7 @@ class ShareTests(unittest.TestCase):
             rows = share.private_text(dict(patch=share.patch_lines(change(old, new))), self.project)
             self.assertEqual([(row['line'], row['path']) for row in rows], [(line, PAGE)] if line == 7 else [(9, PAGE)])
         rows = share.private_text(dict(patch=share.patch_lines(change('', 'x\n', 'docs/plant_otter.md'))), self.project)
-        self.assertEqual([(row['line'], row['path']) for row in rows], [(2, 'docs/plant_otter.md')])
+        self.assertEqual([(row['line'], row['path']) for row in rows], [(2, None)])  # The path of the row would be the private text.
         reply = self.write(applicability='The plant otter only.', code=1)
         self.assertEqual([(row['file'], row['rule']) for row in reply['private']], [('text', 'the name of the project folder')])
 
@@ -203,6 +203,58 @@ class ShareTests(unittest.TestCase):
         for text in ('blueherons', 'blue heron2', 'a blue bird', 'the heron is blue'):
             self.assertFalse(found(text, 'Blue Heron'), text)
         self.assertTrue(found('Site Ne\u0301va', 'N\u00e9va'))
+        for text in ('blue\u2011heron', 'blue\u2013heron', 'blue.heron', 'blue\u200bheron', 'the\u200bblue heron', 'bl\u00adue heron', 'blue / heron',
+                     'https://blue%20heron.example.org', '\u8bf7\u770bblueheron\u7684'):
+            self.assertTrue(found(text, 'Blue Heron'), ascii(text))
+        self.assertTrue(found('STRASSE NORD', 'Stra\u00dfe Nord') and found('for C++ only', 'C++'))
+        self.assertFalse(found('the unit C', 'C++'))
+        with self.assertRaisesRegex(ValueError, 'private term is empty'):
+            found('text', '  ')
+
+    def test_a_name_in_a_script_without_spaces(self):
+        for term, text in (('\u84dd\u9e6d', '\u8bf7\u770b\u84dd\u9e6d\u7684\u9600\u95e8\u3002'), ('\u9752\u9dfa', '\u3053\u308c\u306f\u9752\u9dfa\u30d7\u30e9\u30f3\u30c8\u3067\u3059'),
+                           ('\ube14\ub8e8', '\ube14\ub8e8\uc758 \uac12'), ('\u0e19\u0e01', '\u0e14\u0e39\u0e19\u0e01\u0e2a\u0e35')):
+            with self.subTest(term=ascii(term)):
+                self.assertTrue(share.private_text(dict(text=text), self.project, [term]))
+                self.assertFalse(share.private_text(dict(text=text), self.project))
+                rule = 'the name of the project folder'
+                self.assertEqual([row['rule'] for row in share.private_text(dict(text=text), self.work / term)], [rule])
+        (self.work / 'home/.gitconfig').write_text('[user]\n\tname = \u84dd\u9e6d\n', encoding='utf-8')
+        row, = self.write(text=f'{TITLE}\n\n\u8bf7\u770b\u84dd\u9e6d\u7684\u3002\n', code=1)['private']
+        self.assertEqual((row['line'], row['rule']), (3, 'a name of this computer or of its user'))
+
+    def test_further_forms_of_a_path_an_address_and_an_access_value(self):
+        for rule, texts in ((share_rule('LOCAL'), ('open %2FUsers%2Fsample%2Fnotes', 'cc -I/Users/sample/include', r'see \\srv01\share\x', r'"\\\\srv01\\share"')),
+                            ('a network address', ('host fe80::1ff:fe23:4567:890a', 'ping 2a02:810d:0:1::7.', '[fd12:3456::1]:443', 'srv01.kiln.internal',
+                                                   'copy to kiln-nas.local.')),
+                            ('an access value', ('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijk',))):
+            for text in texts:
+                with self.subTest(text=text):
+                    self.assertEqual([row['rule'] for row in share.private_text(dict(text='ok\n' + text), self.project)], [rule])
+        text = 'Use 2001:db8::1 or ::1 at 10:20:30.\nrows[1000::2], self.local, threading.local(), std::fe\n100%25 of a%0Ab\n' + r're.sub(r"\\s\w", text)'
+        self.assertEqual(share.private_text(dict(text=text), self.project), [])
+
+    def test_the_project_above_a_subfolder_is_a_private_name(self):
+        for marker in ('.git', '.engineering-skills'):
+            with self.subTest(marker=marker):
+                project = self.work / f'grey-seal{marker}'
+                (project / marker).mkdir(parents=True)
+                (project / 'notes').mkdir()
+                self.assertTrue(share.private_text(dict(text=f'Seen in {project.name}.'), project / 'notes'))
+                rows = share.private_text(dict(text=f'See {project}/a.md'), project / 'notes')
+                self.assertIn((share_rule('OWN'), None), [(row['rule'], row['accept']) for row in rows])
+
+    def test_a_code_covers_each_private_name_of_its_line(self):
+        self.repository()
+        patch = change(OLD, OLD.replace('Store both values.', 'The pump of Acme Kiln works.'))
+        code = self.write('--private-term', 'works', patch=patch, code=1)['private'][0]['accept']
+        both = ('--private-term', 'works', '--private-term', 'Acme Kiln', '--accept')
+        row, = self.write(*both, code, patch=patch, code=1)['private']
+        self.write('--private-term', 'works', '--accept', code, patch=patch)
+        self.assertEqual(self.request()['state'], 'WAITING_FOR_APPROVAL')
+        self.assertEqual(self.request('--private-term', 'Acme Kiln', code=1)['private'], [row])
+        shutil.rmtree(self.out)
+        self.assertEqual(self.write(*both, row['accept'], patch=patch)['state'], 'WRITTEN')
 
     def test_a_code_accepts_one_line_and_the_own_path_has_none(self):
         line = 'The test server of the example is 10.20.30.40.'
@@ -285,6 +337,50 @@ class ShareTests(unittest.TestCase):
         self.program_gh()
         self.assertEqual(self.request('--approve', approval)['state'], 'OPENED')
 
+    def test_a_stop_after_gh_keeps_the_address_of_the_request(self):
+        self.repository()
+        self.write()
+        (self.bin / 'touch').symlink_to(shutil.which('touch'))
+        url, made = 'https://github.com/sample-org/sample-tools/pull/7', self.work / 'made'
+        self.program_gh(f'if [ -e {made} ]; then echo "a pull request already exists:" >&2; echo {url} >&2; exit 1; fi\ntouch {made}\nkill -9 $PPID')
+        self.approved()
+        self.move_branch()
+        approval = self.request()['approval']
+        self.call('pr', self.out, '--repository', 'sample-org/sample-tools', '--base', 'main', '--head', 'state-units', '--clone', self.clone,
+                  '--approve', approval, code=-9)
+        self.assertEqual(json.loads((self.out / 'share.json').read_text())['opened'], [])
+        reply = self.request('--approve', approval)
+        self.assertEqual((reply['state'], reply['url']), ('OPENED', url))
+        self.assertIn('did not compare', reply['note'])
+        self.assertEqual(self.request()['url'], url)
+
+    def test_the_approval_covers_the_remote(self):
+        self.repository()
+        self.write()
+        self.git('remote', 'add', 'other', self.work / 'elsewhere.git')
+        self.git('update-ref', 'refs/remotes/other/main', 'origin/main')
+        self.assertIn('approval belongs to another', self.request('--remote', 'other', '--approve', self.request()['approval'], code=1)['reason'])
+
+    def test_the_request_keeps_the_project_of_the_patch(self):
+        self.repository()
+        self.write()
+        project, self.project = self.project, self.clone
+        row, = self.request(head=f'fix-{project.name}', code=1)['private']
+        self.assertEqual((row['file'], row['rule']), ('branch', 'the name of the project folder'))
+        other = self.work / 'grey-seal'
+        other.mkdir()
+        self.assertTrue(self.request('--project', other, head='grey-seal-units', code=1)['private'])
+        self.assertTrue(self.request('--project', other, head=f'fix-{project.name}', code=1)['private'])
+
+    def test_the_log_encoding_of_the_clone_changes_nothing(self):
+        self.repository()
+        self.write(text='L\u00edmite \u00e9 30 s\n\nLa l\u00ednea.\n')
+        for name in ('logOutputEncoding', 'commitEncoding'):
+            self.git('config', f'i18n.{name}', 'ISO-8859-1')
+        commit = self.approved()['commit']
+        self.assertEqual(self.approved()['commit'], commit)
+        self.assertNotIn('encoding ', self.git('cat-file', 'commit', commit))
+
     def test_a_branch_with_another_commit_stops(self):
         self.repository()
         self.write()
@@ -363,6 +459,11 @@ class ShareTests(unittest.TestCase):
             shutil.copy(SKILL / name, alone)
             reply = self.call(store, 'extract', program=alone / 'logbook.py', data=review(clean))
             self.assertRegex(reply['privacy'], 'not checked: .*' + ('share.py' if name == 'logbook.py' else 'harness/library.py is absent'))
+            archive = self.call(store, 'common-zip', program=alone / 'logbook.py', data=review(clean))
+            self.assertEqual((archive['privacy'], archive['filename']), (reply['privacy'], 'common-finding.zip'))
+        self.assertNotIn('privacy', self.call(store, 'common-zip', program=tool, data=review(clean)))
+        text = '\u6570\u636e\u6765\u81ea\u84dd\u9e6d\u7684\u8bb0\u5f55\u3002'
+        self.assertIn('line 1: a private term', self.call(store, 'extract', program=tool, data=review(text, project='\u84dd\u9e6d'), code=2)['error'])
 
 
 def share_rule(name):

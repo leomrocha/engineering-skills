@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 from zipfile import BadZipFile, ZipFile
 
 HERE = Path(__file__).resolve().parent
@@ -27,9 +28,9 @@ HUNK = re.compile(r'@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
 
 
 class Refused(Exception):
-    def __init__(self, reason, private=None):
+    def __init__(self, reason, private=None, message=''):
         super().__init__(reason)
-        self.private = private
+        self.private, self.message = private, message
 
 
 def digest(data):
@@ -49,15 +50,61 @@ def checker():
 
 # Privacy test.
 
+# The scripts that write no space between words, or that join a particle to a name: the signs beside a name end no word there.
+UNSPACED = ('\u0e00-\u0fff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff'
+            '\U00020000-\U0003ffff')
+LINE_FORMS = (
+    ('path', re.compile(r'(?<![\w-])-[A-Za-z]+/(?:Users|home|root|private|Volumes|var/folders)/')),  # An option such as -I before a path.
+    ('path', re.compile(r'(?<![\w\\])(?:\\\\[A-Za-z][\w.$-]+\\[\w.$-]+|\\{4}[A-Za-z][\w.$-]+\\\\[\w.$-]+)')),  # A share of a server.
+    ('network address', re.compile(r'(?<![\w.@/-])(?:(?:[a-z0-9-]+\.)+(?:internal|lan|corp|intranet)|[a-z0-9-]*[0-9-][a-z0-9-]*\.local)(?![\w(-]|\.\w)', re.I)),
+    ('secret', re.compile(r'\beyJ[\w-]{8,}\.[\w-]{8,}\.')),  # A JSON web token.
+)
+NETWORK_6 = re.compile(r'(?<![\w:.])(?:[23][0-9a-f]{3}|f[c-f][0-9a-f]{2}):[0-9a-f:]+(?!\w)', re.I)
+
+
+def fold(text):
+    return unicodedata.normalize('NFKC', unicodedata.normalize('NFKC', text).casefold())
+
+
+def name_forms(text):
+    """The text for the search of a name: without a difference of the letter case, with and without its invisible signs."""
+    plain = fold(text)
+    return {plain, ''.join(sign for sign in plain if unicodedata.category(sign) != 'Cf')} if not plain.isascii() else {plain}
+
+
 def name_pattern(name):
-    """Match the words of a name with a space, a hyphen, an underscore or nothing between them."""
-    words = [re.escape(word) for word in re.split(r'[\s_-]+|(?<=[a-z0-9])(?=[A-Z])', unicodedata.normalize('NFKC', name)) if word]
-    return re.compile(r'(?<![^\W_])' + r'[\s_-]*'.join(words) + r'(?![^\W_])', re.IGNORECASE) if words else None
+    """Match the words of a name in a result of name_forms, with any signs that are no letter and no digit between them, or none."""
+    name = re.sub(r'^[\s._-]+|[\s._-]+$', '', unicodedata.normalize('NFKC', name))
+    words = [fold(word) for word in re.split(r'(?<=[^\W_])[\W_]+(?=[^\W_])|(?<=[a-z0-9])(?=[A-Z])', name) if word]
+    if not words:
+        return None
+    before, after = ('' if re.match(f'[{UNSPACED}]', sign) else edge for sign, edge in (
+        (words[0][0], rf'(?<![^\W_{UNSPACED}])'), (words[-1][-1], rf'(?![^\W_{UNSPACED}])')))
+    return re.compile(before + r'[\W_]*'.join(map(re.escape, words)) + after)
 
 
 def project_names(name):
     """The name of a project as a private term. A short name and the ID of this package are none."""
-    return [name] if len(name) >= 3 and re.sub(r'[\W_]', '', name).lower() != 'engineeringskills' else []
+    return [name] if len(name) >= (3 if name.isascii() else 2) and re.sub(r'[\W_]', '', name).lower() != 'engineeringskills' else []
+
+
+def project_folders(project):
+    """The folder, and the project above it that holds .git or .engineering-skills."""
+    project = Path(project).resolve()
+    root = next((path for path in (project, *project.parents) if any((path / name).exists() for name in ('.git', '.engineering-skills'))), project)
+    return list(dict.fromkeys((project, root)))
+
+
+def network_6(text):
+    """True for an IPv6 address of a network. The addresses for documentation and of the computer itself are none."""
+    for match in NETWORK_6.finditer(text):
+        value = match[0] if match[0].endswith('::') else match[0].rstrip(':')
+        try:
+            if ipaddress.IPv6Address(value) not in ipaddress.ip_network('2001:db8::/32'):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def private_text(files, project, terms=()):
@@ -70,28 +117,51 @@ def private_text(files, project, terms=()):
         sys.path.insert(0, str(ROOT))
     from harness.benchmark.render.scan import local_names, scan
     from harness.library import LOCAL, OWN, own_places, private_findings
-    project = Path(project).resolve()
+    if not all(map(name_pattern, terms)):
+        raise ValueError('a private term is empty')
+    folders = project_folders(project)
     names = [(name, 'a name of this computer or of its user') for name in local_names()]
-    names += [(name, 'the name of the project folder') for name in project_names(project.name)]
+    names += [(name, 'the name of the project folder') for folder in folders for name in project_names(folder.name)]
     names += [(term, 'a private term') for term in terms]
     patterns = [(pattern, rule) for name, rule in names if (pattern := name_pattern(name))]
     kinds = {'path': LOCAL, 'email address': 'an email address', 'network address': 'a network address', 'secret': 'an access value'}
-    places, rows = own_places(project), []
+    places, rows = sorted({place for folder in folders for place in own_places(folder)}), []
+
+    def findings(name, contents):
+        """{(line, rule): the patterns of the found names}, also for a text with percent signs such as %2F."""
+        found, decoded = {}, [unquote(content).replace('\n', ' ') for content in contents]
+        for lines in (contents, decoded) if decoded != contents else (contents,):
+            text = '\n'.join(lines)
+            for row in private_findings(name, text.encode(), places):
+                found.setdefault((row['line'], row['rule']), set())
+            for row in scan({name: text}, names=()):
+                if row['line'] and row['kind'] in kinds:
+                    found.setdefault((row['line'], kinds[row['kind']]), set())
+            for index, content in enumerate(lines, 1):
+                for kind, pattern in LINE_FORMS:
+                    if pattern.search(content):
+                        found.setdefault((index, kinds[kind]), set())
+                if network_6(content):
+                    found.setdefault((index, kinds['network address']), set())
+                forms = name_forms(content)
+                for pattern, rule in patterns:
+                    if any(map(pattern.search, forms)):
+                        found.setdefault((index, rule), set()).add(pattern.pattern)
+        return found
+
     for name, lines in files.items():
         if isinstance(lines, str):
             lines = [(number, None, line) for number, line in enumerate(lines.split('\n'), 1)]
-        text = '\n'.join(content for _, _, content in lines)
-        found = {(row['line'], row['rule']) for row in private_findings(name, text.encode(), places)}
-        found |= {(row['line'], kinds[row['kind']]) for row in scan({name: text}, names=()) if row['kind'] in kinds}
-        for index, (_, _, content) in enumerate(lines, 1):
-            plain = unicodedata.normalize('NFKC', content)
-            found |= {(index, rule) for pattern, rule in patterns if pattern.search(plain)}
-        for index, rule in sorted(found):
+        paths = list(dict.fromkeys(path for _, path, _ in lines if path))
+        hidden = {paths[index - 1] for index, _ in findings('path', paths)}
+        found = findings(name, [content for _, _, content in lines])
+        for (index, rule), matched in sorted(found.items(), key=lambda item: item[0]):
             if rule == LOCAL and (index, OWN) in found:
                 continue
             number, path, content = lines[index - 1]
-            rows.append(dict(file=name, line=number, path=path, rule=rule,
-                             accept=None if rule == OWN else digest(json.dumps([rule, content]).encode())[:16]))
+            # The code covers the line and each found name, so a new private term on the same line needs a new code.
+            rows.append(dict(file=name, line=number, path=None if path in hidden else path, rule=rule,
+                             accept=None if rule == OWN else digest(json.dumps([rule, content, *sorted(matched)]).encode())[:16]))
     return rows
 
 
@@ -173,15 +243,19 @@ def contribution_text(title, body, review, receipt, version, patch_sha256):
         f"- Local replay: {receipt['effect']}\n- SHA-256 of the patch: `{patch_sha256}`") if part) + '\n'
 
 
-def advice(terms):
-    return (f'The privacy test used {len(terms)} private terms. It finds no name of a person, a client or a project that nobody gave. '
+def advice(project, terms):
+    folders = [folder.name for folder in project_folders(project)]
+    short = [name for name in folders if len(name) < (3 if name.isascii() else 2)]
+    return (f"The privacy test used {len(terms)} private terms and the project folder {' and '.join(folders)}. "
+            + (f"It did not search {' and '.join(short)}: the name is too short. Give it with --private-term. " if short else '')
+            + 'It finds no name of a person, a client or a project that nobody gave. '
             f"Read {FILES['patch']} and {FILES['text']} before you share them. {FILES['receipt']} is private.")
 
 
 def write_patch(args):
     if os.path.lexists(args.out):
         raise Refused('OUT exists. Name a new folder')
-    data, review, project = args.patch.read_bytes(), json.loads(args.review.read_bytes()), args.project.resolve()
+    data, review, project = args.patch.read_bytes(), json.loads(args.review.read_bytes()), (args.project or Path()).resolve()
     text, title, body = reviewed_text(args.text)
     lines = patch_lines(decoded(data, 'the patch'))
     refuse_private(dict(patch=lines, text=text), project, args.private_term, args.accept)
@@ -199,7 +273,7 @@ def write_patch(args):
     stage = Path(tempfile.mkdtemp(prefix='.share-', dir=out.parent))
     try:
         for name, value in (('patch', data), ('text', content),
-                            ('receipt', encode(dict(record, private_terms=args.private_term, receipt=receipt, opened=[])))):
+                            ('receipt', encode(dict(record, project=str(project), private_terms=args.private_term, receipt=receipt, opened=[])))):
             (stage / FILES[name]).write_bytes(value)
         (stage / FILES['receipt']).chmod(0o600)
         if os.path.lexists(out):
@@ -209,7 +283,7 @@ def write_patch(args):
         shutil.rmtree(stage, ignore_errors=True)
     codes = {row['accept'] for row in accepted}
     return dict(state='WRITTEN', files={key: str(out / name) for key, name in FILES.items()}, **record,
-                unused_codes=[code for code in args.accept if code not in codes], review=advice(args.private_term))
+                unused_codes=[code for code in args.accept if code not in codes], review=advice(project, args.private_term))
 
 
 # Action pr.
@@ -223,7 +297,8 @@ def run(command, folder, *, data=None, env=None, passed=(0,)):
     done = subprocess.run(command, cwd=folder, input=data, capture_output=True, timeout=300,
                           env={**os.environ, 'TZ': 'UTC', 'GIT_TERMINAL_PROMPT': '0', 'GH_PROMPT_DISABLED': '1', **(env or {})})
     if done.returncode not in passed:
-        raise Refused(f"{' '.join(command[:2])}: {last_message(done.stderr.decode(errors='replace'))}")
+        message = done.stderr.decode(errors='replace')
+        raise Refused(f"{' '.join(command[:2])}: {last_message(message)}", message=message)
     return done.stdout
 
 
@@ -267,11 +342,11 @@ def make_branch(clone, base, branch, message, files, place):
     ref = f'refs/heads/{branch}'
     present = run(['git', 'rev-parse', '--verify', '--quiet', ref], clone, passed=(0, 1)).decode().strip()
     if present:
-        same = run(['git', 'log', '-1', '--no-show-signature', '--format=%T %P%n%B', present], clone).decode().rstrip('\n')
+        same = run(['git', 'log', '-1', '--no-show-signature', '--encoding=UTF-8', '--format=%T %P%n%B', present], clone).decode().rstrip('\n')
         if same != f'{tree} {base}\n{message}'.rstrip('\n'):
             raise Refused(f'the branch {branch} exists with other content. Name another branch')
         return present
-    commit = run(['git', 'commit-tree', tree, '-p', base], clone, data=message.encode(), env=ANONYMOUS).decode().strip()
+    commit = run(['git', '-c', 'i18n.commitEncoding=UTF-8', 'commit-tree', tree, '-p', base], clone, data=message.encode(), env=ANONYMOUS).decode().strip()
     run(['git', 'update-ref', ref, commit, '0' * len(commit)], clone, env=ANONYMOUS)
     return commit
 
@@ -284,11 +359,13 @@ def pull_request(args):
         if digest(value) != stored[f'{key}_sha256']:
             raise Refused(f'{FILES[key]} differs from {FILES["receipt"]}. Repeat the action patch with a review of the new content')
     branch, text = args.head.rpartition(':')[2], content.decode()
-    refuse_private(dict(patch=patch_lines(data.decode()), text=text), args.project,
-                   [*stored['private_terms'], *args.private_term], {row['accept'] for row in stored['accepted']})
-    # No action takes a code for a branch name. Another name solves the finding.
-    if rows := private_text(dict(branch=branch), args.project, [*stored['private_terms'], *args.private_term]):
-        raise Refused('private text in the name of the branch. Name another branch', [dict(row, line=None, accept=None) for row in rows])
+    terms = [*stored['private_terms'], *args.private_term]
+    # The clone can be the present folder, so the test keeps the project of the action patch.
+    for project in dict.fromkeys(str(path) for path in (stored.get('project', '.'), args.project) if path):
+        refuse_private(dict(patch=patch_lines(data.decode()), text=text), project, terms, {row['accept'] for row in stored['accepted']})
+        # No action takes a code for a branch name. Another name solves the finding.
+        if rows := private_text(dict(branch=branch), project, terms):
+            raise Refused('private text in the name of the branch. Name another branch', [dict(row, line=None, accept=None) for row in rows])
     title, _, body = text.partition('\n')
     title, body = title.strip(), body.strip('\n')
     target = dict(repository=args.repository, base=args.base, head=args.head)
@@ -303,7 +380,7 @@ def pull_request(args):
                clone, passed=(0, 1)).decode().strip()
     if not base:
         raise Refused(f'the clone holds no branch {args.remote}/{args.base}. Fetch it first')
-    approval = digest(json.dumps([target, base, title, body, stored['patch_sha256']], sort_keys=True).encode())
+    approval = digest(json.dumps([target, args.remote, base, title, body, stored['patch_sha256']], sort_keys=True).encode())
     result = dict(title=title, body=body, approval=approval)
     with tempfile.TemporaryDirectory() as place:
         files = patched_files(clone, base, data, stored['changed_paths'], place)
@@ -323,9 +400,17 @@ def pull_request(args):
         return dict(state='BRANCH_NOT_AT_REMOTE', **result, push=push)
     if there != commit:
         raise Refused(f'the branch {branch} of the remote {args.remote} holds another commit')
-    reply = run([program, 'pr', 'create', '--repo', args.repository, '--base', args.base, '--head', args.head,
-                 '--title', title, '--body-file', '-'], clone, data=body.encode()).decode(errors='replace')
-    url = next((line.strip() for line in reversed(reply.splitlines()) if re.match(r'\s*https?://\S+\s*$', line)), None)
+    try:
+        reply = run([program, 'pr', 'create', '--repo', args.repository, '--base', args.base, '--head', args.head,
+                     '--title', title, '--body-file', '-'], clone, data=body.encode()).decode(errors='replace')
+        url = next((line.strip() for line in reversed(reply.splitlines()) if re.match(r'\s*https?://\S+\s*$', line)), None)
+    except Refused as error:
+        # A stop after an earlier gh call leaves a pull request without its address in share.json. gh then names it.
+        address = re.search(rf'https?://\S+/{re.escape(args.repository)}/pull/\d+', error.message, re.I)
+        if not address or 'already exists' not in error.message:
+            raise
+        url = address[0]
+        result['note'] = 'gh reports that this pull request exists. The program did not compare its title and its text with the approved ones'
     stored['opened'].append(dict(target, approval=approval, commit=commit, url=url))
     fresh = out / (FILES['receipt'] + '.new')
     fresh.write_bytes(encode(stored))
@@ -358,7 +443,7 @@ def main():
     request.add_argument('--remote', default='origin', metavar='NAME')
     request.add_argument('--approve', metavar='DIGEST', help='the value approval of the reply without this option')
     for action in (write, request):
-        action.add_argument('--project', type=Path, default=Path(), metavar='DIR')
+        action.add_argument('--project', type=Path, metavar='DIR', help='default: the current folder for patch, the project of patch for pr')
         action.add_argument('--private-term', action='append', default=[], metavar='TEXT', help='a name that no shared text holds')
     args = parser.parse_args()
     for name in CALLER:

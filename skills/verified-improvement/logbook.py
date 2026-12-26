@@ -1764,7 +1764,8 @@ def action(store,args):
             bundle.writestr(zipfile.ZipInfo('handoff.txt'),'COMMON finding. Obtain explicit user approval before PR or MR submission.\n')
         data=buf.getvalue()
     import base64
-    return dict(filename='common-finding.zip',sha256=digest(data),base64=base64.b64encode(data).decode())
+    return dict(filename='common-finding.zip',sha256=digest(data),base64=base64.b64encode(data).decode(),
+                **{key:reviewed[key] for key in ('privacy',) if key in reviewed})
 
 
 def count(value):

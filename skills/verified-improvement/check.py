@@ -123,8 +123,8 @@ def invoke(root, args, program='scripts/package.py', options=('-IB',)):
 def new_path(name):
     """True for a relative path that a patch can create in the package. The changed paths then prove that it did."""
     path = PurePosixPath(name)
-    return (bool(path.parts) and str(path) == name and not path.is_absolute() and '..' not in path.parts
-            and path.parts[0] not in ('_local', 'tmp'))
+    parts = [part.casefold() for part in path.parts]  # A file system can ignore the letter case.
+    return bool(parts) and str(path) == name and not path.is_absolute() and not {'..', '_local'} & set(parts) and parts[0] != 'tmp'
 
 
 def replay_cases(review, names):
