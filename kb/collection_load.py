@@ -212,6 +212,7 @@ def read_layout(db):
     from postgres_writer import OWN_TABLES
     import sqlite_forms
     tables, left = sqlite_forms.layout(db)
+    tables.pop('kb_shared_base', None)          # the original shared records of a local variant (kb/publication.py) stay in its file
     left += sqlite_forms.resolve(tables)
     taken = sorted(set(tables) & set(OWN_TABLES))
     if taken:
@@ -874,6 +875,10 @@ def write_state(target, session, path, previous, generation):
         session.run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
         with session.unlimited():
             revision, state, refused = session.one('SELECT revision FROM kb_state'), state_mark(session), refused_count(session)
+        # The published rules, which a project activates before they answer.
+        rules = session.run("SELECT record_key,closed FROM kb_publication_member WHERE kind='rule' AND action='addition' ORDER BY member") if present(
+            session, 'kb_publication_member', session.schema) else []
+        candidates = dict(candidates=[[row['record_key'], row['closed']] for row in rules]) if rules else {}
         if new:
             replace_json(receipt, receipt_of(target.collection, revision, refreshed_at, 'none'))
         elif held is None:
@@ -899,7 +904,7 @@ def write_state(target, session, path, previous, generation):
             session.run('COMMIT')
             ident = secrets.randbits(31)
             db.execute(f'PRAGMA application_id={ident}')
-            facts = receipt_of(target.collection, revision, refreshed_at, state_mark=state, **file_facts(db, counts, refused))
+            facts = receipt_of(target.collection, revision, refreshed_at, state_mark=state, **file_facts(db, counts, refused), **candidates)
             size = db.execute('PRAGMA page_count').fetchone()[0] * db.execute('PRAGMA page_size').fetchone()[0]
             counter = int.from_bytes(found[24:28] if found else b'', 'big') + 1 & 0xFFFFFFFF
             mark = store.write_mark(bytes(24) + counter.to_bytes(4, 'big') + bytes(40) + ident.to_bytes(4, 'big'))
@@ -1434,6 +1439,8 @@ WRITES = {}
 
 def input_digest(args):
     """The SHA-256 of what a write command reads. The span files and the error lines of a folder belong to the command itself."""
+    if args.action == 'publish':
+        return storage_state.digest([args.action, file_sha256(args.file), args.audience, args.grant, args.release])
     if args.action != 'sources':
         return storage_state.digest([args.action, file_sha256(args.file), getattr(args, 'update', False), getattr(args, 'source_id', None)])
     files = [[path.relative_to(args.out).as_posix(), file_sha256(path)] for path in sorted(args.out.rglob('*')) if path.is_file()
@@ -1732,10 +1739,26 @@ class Kept:
 
 # An empty collection, vectors and the state
 
-def create(target, args):
+def empty_layer(target, session, generation):
+    """The empty tables of the present layer as the active collection, in the transaction of the caller."""
     import ontology
     import postgres_writer as writer
     import sqlite_forms
+    texts = [text for name in ('schema.sql', 'ontology.sql') for text in sqlite_forms.script((writer.ROOT / name).read_text())]
+    tables = {table['name']: table for text in texts if re.match(r'(?i)CREATE\s+TABLE', text) for table in [sqlite_forms.parse_table(text)]}
+    kinds = [(re.match(r'(?i)CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|VIEW)\s+(\w+)(?:\s+ON\s+(\w+))?', text), text) for text in texts]
+    origin = [(found[1].lower(), found[2], text, place, found[3] or found[2]) for place, (found, text) in enumerate(kinds, 1) if found]
+    new_schema(session, 'active')
+    session.run('INSERT INTO kb_state VALUES(%s,%s,%s,%s)', [target.collection, 'postgresql', generation, f'{generation}.0'])
+    writer.install(session, tables, tables, [row[2] for row in origin if row[0] == 'index'])
+    write_origin(session, [*origin, ('pragma', 'user_version', str(ontology.SCHEMA_VERSION), 0, None)])
+    session.run(writer.form('INSERT INTO {} VALUES(%s,%s,%s,NULL)', qualified(session, 'kb_collection')),
+                [target.collection, session.schema, f'{generation}.0'])
+
+
+def create(target, args):
+    import ontology
+    import postgres_writer as writer
     with session_of(target) as session:
         row = active_copy(session) if present(session, 'kb_collection') else None
         if row is not None:
@@ -1747,19 +1770,10 @@ def create(target, args):
         if not args.save:
             return dict(kb=target.kb, collection=target.collection, status='planned', writer=None, generation=generation, revision=None, saved=False)
         prepare(session)
-        texts = [text for name in ('schema.sql', 'ontology.sql') for text in sqlite_forms.script((writer.ROOT / name).read_text())]
-        tables = {table['name']: table for text in texts if re.match(r'(?i)CREATE\s+TABLE', text) for table in [sqlite_forms.parse_table(text)]}
-        kinds = [(re.match(r'(?i)CREATE\s+(?:UNIQUE\s+)?(TABLE|INDEX|VIEW)\s+(\w+)(?:\s+ON\s+(\w+))?', text), text) for text in texts]
-        origin = [(found[1].lower(), found[2], text, place, found[3] or found[2]) for place, (found, text) in enumerate(kinds, 1) if found]
         with session.transaction():
             if active_copy(session) is not None:
                 raise StoreFault('writer', f'another command made the collection {target.collection} during this call')
-            new_schema(session, 'active')
-            session.run('INSERT INTO kb_state VALUES(%s,%s,%s,%s)', [target.collection, 'postgresql', generation, f'{generation}.0'])
-            writer.install(session, tables, tables, [row[2] for row in origin if row[0] == 'index'])
-            write_origin(session, [*origin, ('pragma', 'user_version', str(ontology.SCHEMA_VERSION), 0, None)])
-            session.run(writer.form('INSERT INTO {} VALUES(%s,%s,%s,NULL)', qualified(session, 'kb_collection')),
-                        [target.collection, session.schema, f'{generation}.0'])
+            empty_layer(target, session, generation)
             grant(session, args.grant)
         session.generation = generation
         db = writer.ServerConnection(session)
@@ -1955,7 +1969,11 @@ def run(args):
 
 
 def main(argv=None):
-    args = command_parser().parse_args(argv)
+    return answer(run, command_parser().parse_args(argv))
+
+
+def answer(run, args):
+    """Print the reply or the fault of a command, and return its exit code."""
     try:
         reply, code = run(args)
     except StoreFault as fault:

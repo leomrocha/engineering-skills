@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "42fd5b9bb2a99e39123e4445435c6e5d34c7b019ac7e318ea594c52e27bc7c9b"
+    "sha256": "b0236e8df0f3dedf7e04e122ee9701eb0fc4e5d1db97a1b84dd16ddcbaaa79e6"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -325,6 +325,7 @@
     "kb/postgres_store.py",
     "kb/collection_load.py",
     "kb/postgres_writer.py",
+    "kb/publication.py",
     "kb/sqlite_forms.py",
     "kb/provider_live.py",
     "kb/fact_attestations.py",
@@ -2699,6 +2700,7 @@
     "tests/postgres_fixture.py",
     "tests/test_postgres_routing.py",
     "tests/test_postgres_loading.py",
+    "tests/test_publication.py",
     "tests/test_outage_recovery.py",
     "tests/test_collection_load.py",
     "tests/test_storage_routing.py",

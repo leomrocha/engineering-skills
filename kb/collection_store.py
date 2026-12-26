@@ -38,7 +38,7 @@ RECEIPT = 'engineering-skills-offline-copy'
 WRITER = 'engineering-skills-writer'
 WRITERS = ('sqlite', 'postgresql')
 CAUSES = ('absent', 'sample', 'receipt', 'outage', 'driver', 'profile', 'authentication', 'certificate', 'permission',
-          'schema', 'server', 'writer', 'identity', 'revision', 'operation')
+          'schema', 'server', 'writer', 'identity', 'revision', 'operation', 'release')
 FALLBACK_CAUSES = ('outage', 'identity', 'revision')        # the causes that permit an offline copy
 # The commands that an offline copy never gives: the server stays the writer.
 WRITE_OPERATIONS = ('load', 'withdraw', 'correct-literal', 'sources', 'vectors')
@@ -657,6 +657,10 @@ def open_collection(source, purpose='answer', *, options='', timeout=None):
     if purpose != 'check':
         db.execute(f"PRAGMA query_only={'OFF' if purpose == 'case' else 'ON'}")
         db.execute('PRAGMA trusted_schema=OFF')
+        if os.path.lexists(receipt_file(Path(source))):     # an offline copy: a published rule waits for the activation of the project
+            from publication import withhold_file
+            from resources import current_project
+            withhold_file(db, source, current_project())
     return db
 
 
@@ -857,6 +861,7 @@ class Storage:
                                                        'answers')) from None
             state.denied(route.collection, fault.cause)
             raise
+        server.project = self.project
         difference = state.difference(route.collection, server.identity, server.revision, self.later_copy(route, server.revision))
         if difference and self.eligible(route):
             server.close()

@@ -31,7 +31,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `impact`: reply with the dependents of a record. State: `works`. Test: `Equal`, `Restricted`.
 - `answer_goal`: reply with the proof of one statement. State: `works`. Test: `Equal`.
 - `consult_case`: reply with the conclusions of a case. State: `works`. Test: `Equal`.
-- `find_rules`: reply with the ranked text rules. State: `works`; the order uses the words, also with vector search on. Test: `Equal`.
+- `find_rules`: reply with the ranked text rules. A published rule without an activation is in `inactive_candidates` only. State: `works`; the order uses the words, also with vector search on. Test: `Equal`.
 - `discover`: reply with reviewed resources. State: `refused`. Test: none for this tool.
 - `select`: reply with the resources of a decision. State: `refused`. Test: none for this tool.
 - `get`: reply with one resource. State: `refused`. Test: `Refusals`.
@@ -67,6 +67,9 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.
 - `load`, `withdraw`, `correct-literal`, `sources`: the rules of `kb/ontology.py` and `kb/load_sources.py`. State: `works`; equal records on both stores. Test: `DirectWrites`.
 - `vectors`: stored vectors of a file. State: `works`. Test: `Vectors`.
+- `kb/publication.py publish`: selected records of a file or of a server collection go to a shared collection. State: `works` with a server as the destination. Test: `tests/test_publication.py`, `ReleaseTests`, `LibraryTests`.
+- `kb/publication.py received`, `activate`: the visible publications, and the rules that answer in one project. State: `works`. Test: `RightsTests`, `PublishTests`.
+- `kb/publication.py refresh`: a shared collection changes the file of a local variant. State: `works` for a file. Test: `RefreshTests`.
 - `kb/ingest_loop.py --kb ALIAS`: the source batches. State: `works`, also for two loops with their own work folders at one time. Test: `DirectWrites`.
 
 Each other writer changes SQLite files only. State: `not built`. `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py` and `kb/ingest_loop.py` refuse a file with another writer. The other commands find a file without a write permission.

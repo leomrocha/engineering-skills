@@ -217,6 +217,21 @@ flowchart LR
     server -->|answers| reader
 ```
 
+A project can publish selected records to a shared collection. The user reads the exact release first, and one transaction then writes the records, the rights and the receipt. A published rule answers in a project after its activation there. A refresh compares the original shared record, the present one and the local one. [Publish selected records](https://github.com/leomrocha/engineering-skills/blob/master/kb/RESOURCES.md#choose-the-storage-of-a-project)
+
+```mermaid
+flowchart LR
+    private["Private project: selected records and library members"] --> release["Release: content, sources, prerequisites, readers"]
+    release -->|a held member or a changed record| stop["No write: the reply names it"]
+    release -->|approved release, one transaction| shared[("Shared collection")]
+    shared -->|visible records| receiver["Second project"]
+    shared -->|published rules| candidate["Inactive candidates"]
+    candidate -->|activate| receiver
+    shared -->|refresh| compare{"Original, shared, local"}
+    compare -->|no local change| variant[("File of the local variant")]
+    compare -->|two changes| competing["Three values: the local record stays"]
+```
+
 ## 5. Project observations, calculations and reports
 
 Engineering Skills can supply a comparison procedure. The project supplies the drawing limits, measurement and units. For an inference that uses an encoded rule, the project schema keeps the run, observations, evaluated premises and conclusion together.

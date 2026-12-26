@@ -91,6 +91,8 @@ ONTOLOGY_TABLES=('kb_namespace','src_source_passage','kb_domain','kb_entity','kb
 ONTOLOGY_TABLES += ('src_occurrence_review', 'src_edition_evidence', 'src_review_gap')
 ONTOLOGY_TABLES += ('src_document_item', 'src_passage_link')
 ONTOLOGY_TABLES += ('src_fact_passage',)
+# The original records of a local variant of a shared collection (kb/publication.py refresh).
+SHARED_BASE_TABLES=('kb_shared_base',)
 # Tables of an earlier ontology layer. `init` of kb/ontology.py drops them, so public_only accepts them.
 # Tables that older databases hold: the removed triage tables, the removed digest table and the ontology tables before the
 # kb_, src_, tmp_build_ and hist_ prefixes.
@@ -119,7 +121,7 @@ def public_only(db):
              ('','_data','_idx','_content','_docsize','_config')}
     # SQLite keeps its own tables (sqlite_sequence, sqlite_stat1): no program can create a name with this prefix.
     names={name for name in names if not name.startswith('sqlite_')}
-    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES+MEDIA_TABLES+DISCOVERY_TABLES)-derived-{HISTORY_TABLE}
+    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES+MEDIA_TABLES+DISCOVERY_TABLES+SHARED_BASE_TABLES)-derived-{HISTORY_TABLE}
             -({'kb_merge_receipt'} if merge_receipt_contract(db) else set()),
             'expected a common knowledge database')
     validate_layout(db, names)

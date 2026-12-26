@@ -33,6 +33,7 @@ SSL_REQUEST = struct.pack('!ii', 8, 80877103)
 BASE_TABLES = ('source_document', 'document_edition', 'document_section', 'source_statement')
 ONTOLOGY_TABLES = ('src_source_passage', 'kb_fact')
 SEARCH_TABLE = 'kb_search_text'
+PUBLICATION = ('kb_publication', 'kb_publication_member')       # they hide rows of their own, and no record of the collection
 # Kind -> list tool, table and ID column of its records.
 KINDS = {'statement': ('statements', 'source_statement', 'statement_id'), 'passage': ('passages', 'src_source_passage', 'passage_id'),
          'fact': ('facts', 'kb_fact', 'fact_id')}
@@ -340,6 +341,7 @@ class Collection:
     def __init__(self, profile, collection, staged=None):
         """staged: the schema of a copy that no reader sees yet. kb/collection_load.py compares it with its file."""
         self.collection, self.profile = collection, profile['name']
+        self.project = None         # the project whose activations of published rules count; None: the project of this process
         self.session = session = Session(profile)
         try:
             rows = ([dict(usable=True, revision='', title=None, schema_name=staged, identity=None)] if staged else
@@ -359,8 +361,9 @@ class Collection:
                     self.fields.setdefault(column['name'], {})[column['field']] = column['type']
                 else:
                     self.hidden.add(column['name'])
-                if column['limited']:
+                if column['limited'] and column['name'] not in PUBLICATION:
                     self.limited.add(column['name'])
+            self.published = staged is None and PUBLICATION[1] in self.fields.keys() | self.hidden
             hidden = self.hidden
             needed = BASE_TABLES + (ONTOLOGY_TABLES if any(name in self.fields or name in hidden for name in ONTOLOGY_TABLES) else ())
             if any(name in hidden for name in needed):
@@ -386,6 +389,21 @@ class Collection:
     @property
     def requests(self):
         return self.session.requests
+
+    def activations(self):
+        """The digest of the activated rules of the project, or None for a collection without a publication. The token of the reader then holds
+        it too, because an activation gives other replies without a new revision."""
+        if not self.published:
+            return None
+        import publication
+        from catalog_search import _token
+        if self.project is None:
+            from resources import current_project
+            self.project = current_project()
+        active = publication.active_rules(self.project, self.collection, self.identity)
+        digest = _token(['activations', {name: sorted(filter(None, found)) for name, found in sorted(active.items())}])
+        self.token = _token([self.owner[0], digest]) if active else self.owner[0]
+        return digest
 
     def visible(self):
         """The count and two sums over the visible rows of each table with a row rule and of each view. Equal values and an equal revision
@@ -583,7 +601,7 @@ class WorkingCopy(sqlite3.Connection):
 
     @classmethod
     def of(cls, collection, place):
-        slot, key = (*collection.slot, str(place)), json.dumps([collection.owner, collection.visible()], sort_keys=True)
+        slot, key = (*collection.slot, str(place)), json.dumps([collection.owner, collection.visible(), collection.activations()], sort_keys=True)
         with COPIES_LOCK:
             copy = COPIES.pop(slot, None)
         if copy is not None and copy.key != key:        # no later call can use the records of an earlier revision or right
@@ -600,6 +618,7 @@ class WorkingCopy(sqlite3.Connection):
     def prepare(self, collection, place):
         from postgres_writer import OWN_TABLES
         self.collection, self.place, self.token = collection, place, collection.token
+        self.withheld = []          # the published rules without an activation of the project (kb/publication.py)
         self.row_factory = sqlite3.Row
         super().execute('PRAGMA foreign_keys=OFF')
         super().execute('PRAGMA trusted_schema=OFF')
@@ -679,6 +698,7 @@ class WorkingCopy(sqlite3.Connection):
             keys, indexes, links, *_ = layout()
             # A collection can lack a table. The records come before the links to them, so an interruption leaves no link to a hidden record.
             linked = [link for link in links.get(table, ()) if link[0] in self.members] if self.limited else []
+            published = table == 'kb_inference_rule' and self.collection.published
             self.arrive({parent for parent, *_ in linked} - {table})
             if table not in self.waiting:       # a link table brought it
                 continue
@@ -698,9 +718,14 @@ class WorkingCopy(sqlite3.Connection):
                     with suppress(sqlite3.OperationalError):        # a table of an earlier version can lack a column of an index
                         super().execute(sql)
                 self.cut(table, linked)
+                if published:
+                    import publication
+                    self.waiting.discard(table)
+                    publication.withhold_copy(self)
                 self.commit()
             except BaseException:
                 self.rollback()
+                self.waiting.add(table)
                 raise
             finally:
                 super().set_progress_handler(self.stop, STEPS)
