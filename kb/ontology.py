@@ -3564,6 +3564,76 @@ def _record(names, row, skip_null=True):
     return {k: v for k, v in zip(names, row) if not (skip_null and v is None)}
 
 
+def _selected(db, sql, params=()):
+    cursor = db.execute(sql, params)
+    return [c[0] for c in cursor.description], cursor.fetchall()
+
+
+def _table_records(db, sql, params=(), skip_null=True):
+    names, data = _selected(db, sql, params)
+    return [_record(names, r, skip_null) for r in data]
+
+
+def meaning_records(db, rest, params=()):
+    """The records of the list meanings. rest: the SQL text after FROM kb_meaning."""
+    found = _table_records(db, "SELECT meaning_id,entity_id,domain_id,definition,definitions,examples,definition_kind,authority,"
+                               "passage_id,reference_title,reference_uri,reference_edition,reference_locator,valid_from,valid_until "
+                               f"FROM kb_meaning {rest}", params)
+    for meaning in found:
+        meaning['definitions'] = definition_values(meaning.get('definition', ''), meaning['definitions'])
+        examples = json.loads(meaning.pop('examples'))
+        if examples:
+            meaning['examples'] = examples
+    return found
+
+
+def form_records(db, rest, params=()):
+    """The records of the list forms. rest: the SQL text after the join of kb_meaning_form mf and kb_lexical_form f."""
+    return _table_records(db, "SELECT mf.meaning_id,f.written_form,f.language,mf.form_type,mf.passage_id FROM kb_meaning_form mf "
+                              f"JOIN kb_lexical_form f USING(form_id) {rest}", params)
+
+
+def fact_records(db, rest='', params=()):
+    """[(fact ID, records of the list facts)] of asserted facts, one record for each supporting passage and the passage of kb_fact
+    first. rest: the SQL text after the condition on the origin."""
+    names, data = _selected(db, "SELECT fact_id,subject,predicate,object,object_kind,datatype,language,passage_id,valid_from,valid_until,"
+                                f"annotations FROM kb_fact WHERE origin='asserted' {rest}", params)
+    if not data:
+        return []
+    one = ('', ()) if len(data) > 1 else (' WHERE fact_id=?', (data[0][0],))
+    shared = {fid for fid, in db.execute(f'SELECT DISTINCT fact_id FROM {SUPPORT_TABLE}{one[0]}', one[1])} if has_support_table(db) else ()
+    found = []
+    for fact_id, *row in data:
+        record, records = _record(names[4:], row[3:]), []
+        for support in reasoning.fact_supports(db, fact_id) if fact_id in shared else (record,):
+            support = {**{k: v for k, v in record.items() if k not in reasoning.SUPPORT_COLUMNS},
+                       **{k: v for k, v in support.items() if v is not None and (k, v) != ('status', 'active')}}
+            if 'annotations' in support:
+                support['annotations'] = json.loads(support['annotations'])
+            records.append(dict(triple=list(row[:3]), **support))
+        found.append((fact_id, records))
+    return found
+
+
+def rule_records(db, rest, params=()):
+    """The records of the list rules. rest: the SQL text after FROM kb_inference_rule."""
+    names, data = _selected(db, "SELECT rule_id,version,kind,stratum,priority,condition,action,head_predicate,body_pattern,body_sql,"
+                                f"passage_id,status,valid_from,valid_until FROM kb_inference_rule {rest}", params)
+    found = []
+    for row in data:
+        record = _record(names, row)
+        pattern = record.pop('body_pattern', None)
+        if pattern:
+            record.pop('body_sql', None)
+            record.update(json.loads(pattern))
+        exceptions = _table_records(db, 'SELECT negated_predicate,description,passage_id FROM kb_rule_exception WHERE rule_id=? AND version=? '
+                                        'ORDER BY position', (record['rule_id'], record['version']))
+        if exceptions:
+            record['exceptions'] = exceptions
+        found.append(record)
+    return found
+
+
 def export_records(db):
     """The curated records of the layer as two load files: records (every list of `load` except occurrences)
     and occurrences. A `load` of both files into a new layer gives the same curated rows. Derived facts, traces,
@@ -3572,13 +3642,10 @@ def export_records(db):
     sorted by key, so two exports of one state are equal byte for byte.
     """
     def rows(sql, params=()):
-        cursor = db.execute(sql, params)
-        names = [c[0] for c in cursor.description]
-        return names, cursor.fetchall()
+        return _selected(db, sql, params)
 
     def table(sql, params=(), skip_null=True):
-        names, data = rows(sql, params)
-        return [_record(names, r, skip_null) for r in data]
+        return _table_records(db, sql, params, skip_null)
     require_json_columns(db)
     out = dict(namespaces=dict(db.execute(f"SELECT prefix,iri FROM kb_namespace WHERE prefix NOT IN "
                                           f"({','.join(repr(p) for p in NAMESPACES)}) ORDER BY prefix")))
@@ -3588,45 +3655,10 @@ def export_records(db):
                            'WHERE subject_id IS NULL OR subject_id<>domain_id ORDER BY domain_id')
     out['entities'] = table("SELECT entity_id,iri,kind,status,replaced_by,valid_from,valid_until FROM kb_entity "
                             "WHERE entity_id NOT IN (SELECT 'kb:'||statement_id FROM source_statement) ORDER BY entity_id")
-    out['meanings'] = table("SELECT meaning_id,entity_id,domain_id,definition,definitions,examples,definition_kind,authority,"
-                            "passage_id,reference_title,reference_uri,reference_edition,reference_locator,valid_from,valid_until "
-                            "FROM kb_meaning WHERE meaning_id NOT IN (SELECT 'mng:'||statement_id FROM source_statement) "
-                            "ORDER BY meaning_id")
-    for meaning in out['meanings']:
-        meaning['definitions'] = definition_values(meaning.get('definition', ''), meaning['definitions'])
-        examples = json.loads(meaning.pop('examples'))
-        if examples:
-            meaning['examples'] = examples
-    out['forms'] = table("SELECT mf.meaning_id,f.written_form,f.language,mf.form_type,mf.passage_id FROM kb_meaning_form mf "
-                         "JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id NOT IN "
-                         "(SELECT 'mng:'||statement_id FROM source_statement) ORDER BY 1,2,3,4")
-    names, data = rows("SELECT fact_id,subject,predicate,object,object_kind,datatype,language,passage_id,valid_from,valid_until,"
-                       "annotations FROM kb_fact WHERE origin='asserted' "
-                       "ORDER BY subject,predicate,object,object_kind,datatype,language")
-    shared = {fid for fid, in db.execute(f'SELECT DISTINCT fact_id FROM {SUPPORT_TABLE}')} if has_support_table(db) else ()
-    out['facts'] = []
-    for fact_id, *row in data:
-        record = _record(names[4:], row[3:])
-        for support in reasoning.fact_supports(db, fact_id) if fact_id in shared else (record,):
-            support = {**{k: v for k, v in record.items() if k not in reasoning.SUPPORT_COLUMNS},
-                       **{k: v for k, v in support.items() if v is not None and (k, v) != ('status', 'active')}}
-            if 'annotations' in support:
-                support['annotations'] = json.loads(support['annotations'])
-            out['facts'].append(dict(triple=list(row[:3]), **support))
-    out['rules'] = []
-    names, data = rows("SELECT rule_id,version,kind,stratum,priority,condition,action,head_predicate,body_pattern,body_sql,"
-                       "passage_id,status,valid_from,valid_until FROM kb_inference_rule WHERE kind='kb' ORDER BY rule_id,version")
-    for row in data:
-        record = _record(names, row)
-        pattern = record.pop('body_pattern', None)
-        if pattern:
-            record.pop('body_sql', None)
-            record.update(json.loads(pattern))
-        exceptions = table('SELECT negated_predicate,description,passage_id FROM kb_rule_exception WHERE rule_id=? AND version=? '
-                           'ORDER BY position', (record['rule_id'], record['version']))
-        if exceptions:
-            record['exceptions'] = exceptions
-        out['rules'].append(record)
+    out['meanings'] = meaning_records(db, "WHERE meaning_id NOT IN (SELECT 'mng:'||statement_id FROM source_statement) ORDER BY meaning_id")
+    out['forms'] = form_records(db, "WHERE mf.meaning_id NOT IN (SELECT 'mng:'||statement_id FROM source_statement) ORDER BY 1,2,3,4")
+    out['facts'] = [record for _, records in fact_records(db, 'ORDER BY subject,predicate,object,object_kind,datatype,language') for record in records]
+    out['rules'] = rule_records(db, "WHERE kind='kb' ORDER BY rule_id,version")
     out['extractions'] = table(f'SELECT {",".join(_columns(db, "src_extraction_record"))} FROM src_extraction_record '
                                'ORDER BY edition_id,tool,arguments')
     if decision_key_is_old(db):
