@@ -2330,7 +2330,8 @@ def counts(db):
 
 def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label=None, archive=None,
         add_domain=False, connect=None):
-    """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode).
+    """Run the steps. seed and load run in one transaction of the connection of ontology.open_db(db_path, mode). With mode
+    overwrite the replacement of the content is in the same transaction, so an error leaves the earlier content.
     connect: a function that opens another store in place of the file; db_path then gives the folder of kb.json only.
     Step seed takes the domain and its label from _stated_domain(db_path, domain, domain_label). Step load writes one line
     of OUT/errors.jsonl for each refused source and each note (load)."""
@@ -2354,6 +2355,9 @@ def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label
                     result.update({k: v for k, v in loaded.items() if v or k == 'passages_inserted'})
                 if db.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('foreign key check fails')
+            if mode == 'overwrite' and not connect:
+                db.end_whole()
+                result.update(replaced_rows=db.replaced_rows, archive=ontology.REPLACED_ROWS)
             if 'load' in steps:
                 error_document.clear(out, 'load')
                 for row in loaded['refused']:
@@ -2379,7 +2383,8 @@ def main():
     parser.add_argument('--domain-label')
     parser.add_argument('--add-domain', action='store_true',
                         help='add the row of --domain to a database that holds another domain')
-    parser.add_argument('--archive', type=Path, help='archive folder; MODE overwrite requires it')
+    parser.add_argument('--archive', type=Path, help='accepted with MODE overwrite and without an effect: no program writes a copy, and '
+                        'hist_replaced_row of the same file keeps the replaced rows')
     parser.add_argument('steps', nargs='*', choices=['spans', 'seed', 'load'])
     a = parser.parse_args()
     steps = a.steps or ['spans', 'seed', 'load']

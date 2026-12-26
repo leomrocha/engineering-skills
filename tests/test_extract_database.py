@@ -212,20 +212,43 @@ class ExtractDatabaseTest(unittest.TestCase):
         connection = self.logged_database()
         listing, out = write_list(self.tmp, [dict(id="w", path="src/w.db")]), self.tmp / "out"
         files = folder_state(self.src)
-        for refuse, link in ((False, extract.os.link), (True, mock.Mock(side_effect=OSError("no link")))):
-            with self.subTest(refuse=refuse), mock.patch.object(extract.os, "link", link):
-                entry = extract.main(listing, self.tmp / f"out-{refuse}")["files"][0]
+        # One read uses the index file of the program that writes. The other read finds the log without an index file.
+        for index in (True, False):
+            if not index:
+                kept = {name: (self.src / name).read_bytes() for name in ("w.db", "w.db-wal")}
+                connection.close()
+                for name in ("w.db", "w.db-wal"):
+                    (self.src / name).write_bytes(kept[name])
+                files = folder_state(self.src)
+            with self.subTest(index=index), mock.patch.object(extract.os, "link", mock.Mock(side_effect=AssertionError("a link"))):
+                entry = extract.main(listing, self.tmp / f"out-{index}")["files"][0]
                 self.assertEqual([(t["rows"], t["read"]) for t in entry["database"]["tables"]], [(3, 3)])
                 self.assertEqual(entry["log_sha256"], extract.sha256_file(self.src / "w.db-wal"))
                 self.assertNotIn("source_gaps", entry)
-                self.assertEqual([p.name for p in (self.tmp / f"out-{refuse}" / "rows").iterdir()], ["w.jsonl"])
-        self.assertEqual(folder_state(self.src), files)
+                self.assertEqual([p.name for p in (self.tmp / f"out-{index}" / "rows").iterdir()], ["w.jsonl"])
+                self.assertEqual(folder_state(self.src), files)
+        self.assertEqual({path.name for path in self.src.iterdir()}, {"w.db", "w.db-wal"})
         extract.main(listing, out)
         self.assertEqual(extract.main(listing, out)["kept"], ["w"])
+        connection = sqlite3.connect(self.src / "w.db")
+        self.addCleanup(connection.close)
         connection.execute("INSERT INTO t VALUES ('4')")
         connection.commit()
         again = extract.main(listing, out)
         self.assertEqual((again["extracted"], again["files"][0]["database"]["tables"][0]["read"]), (["w"], 4))
+
+    def test_a_log_without_the_right_to_write_gives_the_reason_and_no_second_file(self):
+        connection = self.logged_database()
+        kept = {name: (self.src / name).read_bytes() for name in ("w.db", "w.db-wal")}
+        connection.close()
+        for name, content in kept.items():
+            (self.src / name).write_bytes(content)
+            (self.src / name).chmod(0o400)
+        files = folder_state(self.src)
+        manifest = extract.main(write_list(self.tmp, [dict(id="w", path="src/w.db")]), self.tmp / "out")
+        self.assertIn("the right to write w.db", json.dumps(manifest))
+        self.assertEqual(folder_state(self.src), files)
+        self.assertEqual([p for p in (self.tmp / "out").rglob("w.db*")], [])
 
     def test_log_that_changes_during_the_read_gives_a_gap(self):
         self.logged_database()

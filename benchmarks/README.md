@@ -88,6 +88,8 @@ Run the command of `reproduce.md` with `--role outside`, or with `--role indepen
 | `skills` | The same, with the plugin of this checkout, its start hook and its knowledge server. The client removes the tools of the tested feature by name. |
 | `feature` | The same as `skills`, with the tools of the tested feature |
 
+The calls of one task at the levels `skills` and `feature` read one knowledge base file. The file is read-only, and `.engineering-skills/data.json` of each call names it. The runner compares its SHA-256 after each call. A changed file stops the run.
+
 This command makes model calls on the account of the user. `--list` and `--table` make none.
 
 ```sh

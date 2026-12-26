@@ -3211,15 +3211,16 @@ def change_tests(tree, files, tests):
 
 
 def copy_tracked(root, tree, revision='HEAD'):
-    """Write each tracked file of the commit revision (default HEAD) of the repository root into the folder tree, and
-    make tree a Git repository of its own (git apply in tree then reads the paths from tree). The copy holds no
+    """Write each tracked file of the commit revision (default HEAD) of the repository root into the folder tree, without
+    the databases kb/**/*.sqlite3: a knowledge base has one database file, and it stays in root. Make tree a Git repository of its own (git apply in tree then reads the paths from tree). The copy holds no
     uncommitted change of the working tree: the tests of a trial see the tree of the commit of the change (HEAD and the
     patch). The command reads the commit into a temporary index file beside tree; the index of root stays unchanged."""
     tree = Path(tree).resolve()
     tree.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, GIT_INDEX_FILE=str(tree.parent / 'trial.index'))
     try:
-        for args in (['read-tree', revision], ['checkout-index', '-a', '-f', f'--prefix={tree}/']):
+        for args in (['read-tree', revision], ['rm', '-r', '-q', '-f', '--cached', '--ignore-unmatch', '--', ':(top,glob)kb/**/*.sqlite3'],
+                     ['checkout-index', '-a', '-f', f'--prefix={tree}/']):
             done = subprocess.run(['git', '-C', str(root), *args], env=env, capture_output=True, text=True)
             if done.returncode != 0:
                 raise ValueError(f'git {" ".join(args)}: {done.stderr.strip()}')

@@ -25,6 +25,7 @@ from collection_store import Attempt, Storage, StoreFault
 from catalog_search import file_token
 import kb_stats_readers as readers
 import mcp_catalog
+import one_database
 from external_sources import registered_sources
 from harness import local_models
 from project_catalog import authorized_private, locator, project_binding, read_project_data
@@ -416,6 +417,29 @@ word_index_records vector_parts vector_records embeddings missing_embeddings emb
 PUBLIC_KEY = re.compile(r'[a-z][a-z0-9_-]{0,39}\Z')
 
 
+def database_copies(*, folders=(), paths=(), project=None, config=None, data_root=None):
+    """Each second file and each second name of a live database (one_database.copies). The live files are the files of the
+    scope and paths. folders: the folders of the search; the default is the project or the checkout."""
+    scope = scope_of(project, config, data_root)
+    live = [entry['path'] for entry in inventory(scope) if entry['path'] is not None and entry['code'] is None and entry['group'] != 'external']
+    for path in map(Path, paths):
+        if not path.is_file():
+            raise ValueError(f'{path}: no such file')
+    for folder in map(Path, folders):
+        if not folder.is_dir():
+            raise ValueError(f'{folder}: no such folder')
+    return one_database.copies([*live, *paths], folders or [scope['project'] or scope['data_root'] or ROOT])
+
+
+def copies_text(result):
+    lines = [f"{result['total']} copies of {len(result['live'])} live databases. The command removes nothing."]
+    lines += [f"- live: `{row['path']}`, {size(row['size_bytes'])}" for row in result['live']]
+    words = dict(equal_content='equal content', other_content='other content', second_name='second name')
+    lines += [f"- copy: `{row['path']}`, {size(row['size_bytes'])}, {words[row['relation']]} of `{row['live']}`" for row in result['copies']]
+    lines += [f"- not checked: `{row['path']}`: {row['reason']}" for row in result['not_checked']]
+    return '\n'.join(lines)
+
+
 def public_projection(result, *, small_group=SMALL_GROUP):
     """Copy the approved fields of the canonical collections. The result counts what it leaves out and names none of it."""
     canonical = set(mcp_catalog.read_config(mcp_catalog.CANONICAL_FILE))
@@ -665,7 +689,12 @@ def save(result, output):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='eng_sk kb-stats', description='Read-only statistics of the knowledge bases.')
     parser.add_argument('--db', action='append', metavar='ALIAS', help='observe one collection; repeat it for several')
-    parser.add_argument('--path', action='append', default=[], metavar='FILE', help='observe a store outside the catalog')
+    parser.add_argument('--path', action='extend', nargs='+', default=[], metavar='FILE',
+                        help='observe a store outside the catalog; with --copies: a further live database')
+    parser.add_argument('--copies', action='store_true',
+                        help='list each second file and each second name of a live database, with its size and its relation; removes nothing')
+    parser.add_argument('--in', dest='folders', action='extend', nargs='+', default=[], metavar='DIR',
+                        help='with --copies: a folder of the search (default: the project or the checkout)')
     parser.add_argument('--compare', nargs=2, metavar=('A', 'B'), help='compare two saved inventories; opens no store')
     parser.add_argument('--mode', choices=('fast', 'exact'), default='fast',
                         help='fast: storage, schema, row counts, index states; exact: every count')
@@ -682,6 +711,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.compare and (args.db or args.path):
         parser.error('--compare reads saved inventories; it takes no --db and no --path')
+    if args.folders and not args.copies:
+        parser.error('--in belongs to --copies')
+    if args.copies and (args.compare or args.db):
+        parser.error('--copies takes --in, --path, --project, --config, --data-root and --json')
+    if args.copies:
+        try:
+            result = database_copies(folders=args.folders, paths=args.path, project=args.project, config=args.config, data_root=args.data_root)
+        except (ValueError, OSError) as error:
+            print(f'kb-stats: {error}', file=sys.stderr)
+            return USAGE
+        sys.stdout.write((json.dumps(result, ensure_ascii=False, indent=2) if args.json else copies_text(result)) + '\n')
+        return OK
     if args.seconds is not None and not args.seconds > 0:
         parser.error('--seconds needs a number above 0')
     try:

@@ -1,12 +1,14 @@
 """SQLite storage adapter. Rule execution remains in knowledge.py."""
+from contextlib import closing
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
 from uuid import uuid4
 
-from row_write import add_time_columns, content_columns, write
+from row_write import TIME_COLUMNS, add_time_columns, content_columns, write
 
 ROOT = Path(__file__).resolve().parent
 KINDS = dict.fromkeys(('ECSS-VCD','IAEA-GOV','NSPE-COMP'),'requirement')
@@ -166,15 +168,57 @@ def migrate(db,source):
     return build(db,seed)
 
 
+def _rows(source,table,column,values):
+    """The columns and the rows of a table whose column holds one of values, with the row times that the table has."""
+    names=[row[1] for row in source.execute(f'PRAGMA main.table_info({table})')]
+    marks=json.dumps(sorted(set(values)))
+    return names,[tuple(row) for row in source.execute(
+        f"SELECT {','.join(names)} FROM main.{table} WHERE {column} IN (SELECT value FROM json_each(?)) ORDER BY rowid",(marks,))]
+
+
+def _copy_used_rows(db,source,result):
+    """Insert the rows of the knowledge base that the result used: each rule version of the proof with its premises, each
+    cited statement, each statement that withdraws one, and the document records of these statements."""
+    def take(table,column,values,keep=lambda row:True):
+        names,rows=_rows(source,table,column,values)
+        rows=[row for row in rows if keep(dict(zip(names,row)))]
+        present=set(content_columns(db,table))|set(TIME_COLUMNS)
+        used=[name for name in names if name in present]
+        db.executemany(f"INSERT INTO {table}({','.join(used)}) VALUES({','.join('?'*len(used))})",
+                       [[value for name,value in zip(names,row) if name in present] for row in rows])
+        return [dict(zip(names,row)) for row in rows]
+    cited={row['rule']['citation'] for row in result['proof']}
+    withdrawing={key for key, in source.execute(
+        """SELECT r.subject_id FROM statement_relationship r JOIN source_statement s ON s.statement_id=r.subject_id
+           WHERE r.predicate='supersedes' AND s.status='withdrawn' AND r.object_id IN (SELECT value FROM json_each(?))""",
+        (json.dumps(sorted(cited)),))}
+    statements=take('source_statement','statement_id',cited|withdrawing)
+    editions={row['edition_id'] for row in take('document_section','section_id',[row['section_id'] for row in statements])}
+    documents=[row['document_id'] for row in take('document_edition','edition_id',editions)]
+    take('source_document','document_id',documents)
+    take('acquisition_receipt','edition_id',editions)
+    known={row['statement_id'] for row in statements}
+    take('statement_relationship','subject_id',known,lambda row:row['object_id'] in known)
+    rules={(row['rule']['id'],row['rule']['version']) for row in result['proof']}
+    for table in ('rule_version','rule_premise'):
+        take(table,'rule_id',[key for key,_ in rules],lambda row:(row['rule_id'],row['version']) in rules)
+
+
 def save_run(project,source,result):
-    # A new project-local file pins the complete public rule and citation graph.
-    with project.open('xb'):
+    """Write the run file project: the inputs, the results, the digest of the knowledge base file, the ID, version and SHA-256
+    of each used rule, and the rows of _copy_used_rows. The file is a result and no knowledge base. Return the run ID.
+
+    The rows go to a temporary file of the folder, and the run file gets its name when they are complete."""
+    project=Path(project)
+    with project.open('xb'):        # the name of the run belongs to this call
         pass
+    part=project.with_name(f'.{project.name}.{uuid4().hex}.part')
     try:
-        with sqlite3.connect(project) as db:
-            source.backup(db)
-            db.execute('PRAGMA foreign_keys=ON')
+        with closing(sqlite3.connect(part)) as db, db:
+            db.executescript((ROOT/'schema.sql').read_text())
             db.executescript((ROOT/'project.sql').read_text())
+            db.execute('PRAGMA foreign_keys=OFF')
+            _copy_used_rows(db,source,result)
             case=result['inputs']
             run=uuid4().hex
             write(db,'inference_run',(run,case.get('case'),case.get('subject'),result['snapshot_sha256']))
@@ -186,10 +230,18 @@ def save_run(project,source,result):
             for row in result['proof']:
                 rule=row['rule']
                 key=(run,rule['id'],rule['version'])
+                text=json.dumps(rule,sort_keys=True,ensure_ascii=False,separators=(',',':'))
+                write(db,'used_rule',(*key,hashlib.sha256(text.encode()).hexdigest()))
                 write(db,'inference_conclusion',(*key,row['applicability'],row['result']))
                 for pred,state in row['premises'].items():
                     write(db,'evaluated_premise',(*key,pred,state))
+            if db.execute('PRAGMA foreign_key_check').fetchone():
+                raise ValueError('the run file breaks a foreign key')
+        os.replace(part,project)
         return run
     except BaseException:
         project.unlink(missing_ok=True)
         raise
+    finally:
+        for file in (part,Path(f'{part}-journal')):
+            file.unlink(missing_ok=True)

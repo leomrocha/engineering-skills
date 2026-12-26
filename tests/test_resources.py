@@ -49,6 +49,8 @@ class Resources(unittest.TestCase):
         return json.loads(r.stdout)
 
     def build(self,base,dest,rows,name,parent=None,override=None,ok=True,source_seed=None):
+        # Each fixture edition is a small file of its own, and the import writes into it.
+        if ok and dest!=base:dest.write_bytes(base.read_bytes())
         data=b''.join((json.dumps(r)+'\n').encode() for r in rows)
         src=self.folder/'rows';src.write_bytes(data)
         receipt=dict(snapshot=name,parent=parent,author='fixture-author',reviewer='fixture-reviewer',scope='COMMON',
@@ -56,7 +58,7 @@ class Resources(unittest.TestCase):
                      rights_basis='Only synthetic test data and original descriptions.',input_sha256=sha(data),base_sha256=sha(base.read_bytes()))
         review=self.folder/'review';review.write_text(json.dumps(dict(receipt,**(override or {}))))
         args = ['--source-seed', source_seed] if source_seed is not None else []
-        return self.cli('resources',base,'build',dest,src,review,*args,ok=ok)
+        return self.cli('resources',dest if ok else base,'build',dest if ok else base,src,review,*args,ok=ok)
 
     def q(self,op,**args):
         return self.cli('resources',self.common,op,data=args)
@@ -134,7 +136,7 @@ class Resources(unittest.TestCase):
             with self.subTest(args=args),self.assertRaisesRegex(ValueError,'limit|offset'):
                 query(con,'discover',dict(term='gauge',**args))
 
-    def test_append_reviewed_source_to_successor_only(self):
+    def test_append_reviewed_source_in_one_transaction(self):
         old_digest=sha(self.common.read_bytes())
         new=self.folder/'successor.sqlite3'
         seed=self.folder/'source-seed.json'
@@ -146,15 +148,19 @@ class Resources(unittest.TestCase):
         items=[dict(id='NewReference',rev=1,kind='reference',title='Read the new section',
                     scope='fixture',goal='review',source='SYN-REVIEWED')]
         self.build(self.common,new,items,'v2','v1',override=dict(source_seed_sha256=pin),ok=False)
-        args=['build',new,self.folder/'rows',self.folder/'review','--source-seed',seed]
+        self.assertEqual(sha(self.common.read_bytes()),old_digest)
+        args=['build',self.common,self.folder/'rows',self.folder/'review','--source-seed',seed]
         seed.write_text(seed.read_text()+' ')
         self.assertIn('digest differs',self.cli('resources',self.common,*args,ok=False))
-        self.assertFalse(new.exists())
         seed.write_text(seed.read_text()[:-1])
-        self.cli('resources',self.common,*args)
-        self.assertEqual(self.cli('resources',new,'get',data=dict(id='NewReference'))['source'],'SYN-REVIEWED')
+        refused=self.cli('resources',self.common,'build',new,*args[2:],ok=False)
+        self.assertIn('writes no second database file',refused)
+        self.assertIn(str(self.common),refused)
+        self.assertFalse(new.exists())
         self.assertEqual(sha(self.common.read_bytes()),old_digest)
-        self.assertEqual(self.cli('resources',self.common,'discover',data=dict(term='NewReference')),[])
+        self.assertEqual(self.cli('resources',self.common,*args)['database'],str(self.common))
+        self.assertEqual(self.cli('resources',self.common,'get',data=dict(id='NewReference'))['source'],'SYN-REVIEWED')
+        self.assertEqual(self.cli('resources',self.common,'get',data=dict(id='FixtureProtocol'))['rev'],1)
 
     def test_verify_provenance_checks_exact_edition_pins_without_writing(self):
         uri = 'urn:fixture:captured-pdf'
@@ -237,8 +243,9 @@ class Resources(unittest.TestCase):
     def test_review_restore_and_integrity(self):
         dest=self.folder/'bad.db'
         for change in ({'rights_checked':False},{'scope':'PRIVATE'},{'input_sha256':'wrong'}):
+            before=sha(self.base.read_bytes())
             self.build(self.base,dest,self.rows,'bad',override=change,ok=False)
-            self.assertFalse(dest.exists())
+            self.assertEqual((dest.exists(),sha(self.base.read_bytes())),(False,before))
         self.build(self.base,dest,[dict(self.rows[0],source='DBP-SE',kind='definition')],'bad',ok=False)
         self.build(self.base,dest,[dict(self.rows[0],links=[dict(relation='uses',target='private-secret',rev=1)])],'bad',ok=False)
         exchange=self.cli('catalog',self.common,'jsonl',raw=True)

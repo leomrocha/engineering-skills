@@ -2,14 +2,12 @@
 
 The query file tests/ontology-engineering/ontology_creation_competency_queries.sql holds one block for each question
 of ontology_creation_competency_expect.json, in the format that `kb/ontology.py cq` reads. The tests run each block
-on a shared test fixture from the knowledge base kb/ontology-engineering/ontology.sqlite3, at the as-of date of
+on the one database file kb/ontology-engineering/ontology.sqlite3, which they open read-only, at the as-of date of
 kb/ontology-engineering/checks.json, and compare the rows with the answer of the expectation file. The tests use the
-inputs of `kb/ontology.py gate`: the questions of level L1 run on the fixture without derived facts (section source of the
-gate), the questions of level L2 run on the same fixture after the build steps load-owl2rl and reason of kb/build.py (section
-derived of the gate). The knowledge base of the repository stays unchanged."""
+inputs of `kb/ontology.py gate`: the questions of level L1 run on the asserted facts (section source of the gate), the
+questions of level L2 run on the derived facts that the file holds (section derived of the gate)."""
 import json
 import re
-import shutil
 import sys
 from contextlib import closing
 from functools import cache
@@ -18,9 +16,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'kb'))
-sys.path.insert(0, str(ROOT / 'tests'))
-from db_fixture import ModuleFixture  # noqa: E402
-import build  # noqa: E402
 import ontology  # noqa: E402
 
 FOLDER = ROOT / 'tests' / 'ontology-engineering'
@@ -30,20 +25,15 @@ KB = ROOT / 'kb' / 'ontology-engineering'
 DB = KB / 'ontology.sqlite3'
 
 
-FIXTURE = ModuleFixture()
-
-
 @cache
 def source_results():
-    """Capture L1 observations before L2 changes the same fixture, in either test order."""
+    """The results of each question on the asserted facts of the file."""
     unittest.addModuleCleanup(source_results.cache_clear)
-    path = FIXTURE.writable(DB)
-    shutil.copyfile(KB / 'checks.json', path.with_name('checks.json'))
-    build.clear_derived_facts(path)
     expect = json.loads(EXPECT.read_text())
     blocks = read_blocks()
-    with closing(ontology.open_db(path, 'read')) as db:
-        ontology.use_as_of(db, json.loads(path.with_name('checks.json').read_text())['as_of'])
+    with closing(ontology.open_db(DB, 'read')) as db:
+        ontology.use_as_of(db, json.loads((KB / 'checks.json').read_text())['as_of'])
+        ontology.leave_out_derived(db)
         results = {result['id']: result for result in ontology.competency(db, QUERIES)}
         terms = {}
         for entry in expect:
@@ -100,8 +90,7 @@ class QueryFileTests(unittest.TestCase):
 
 
 class BuiltDatabaseTests(unittest.TestCase):
-    """The queries of level L1 on a shared test fixture from the knowledge base without derived facts (build step clear-derived), as in
-    section source of the gate. A failed comparison names a question that the query and the knowledge base do not
+    """The queries of level L1 on the asserted facts of the knowledge base, as in section source of the gate. A failed comparison names a question that the query and the knowledge base do not
     answer."""
 
     def test_each_query_returns_the_expected_answer(self):
@@ -120,19 +109,13 @@ class BuiltDatabaseTests(unittest.TestCase):
 
 
 class DerivedFactQueryTests(unittest.TestCase):
-    """The queries of level L2 on a shared test fixture from the knowledge base, with its checks.json, after the build steps
-    load-owl2rl and reason, as in section derived of the gate. The knowledge base of the repository stays
-    unchanged."""
+    """The queries of level L2 on the derived facts that the knowledge base holds, as in section derived of the gate."""
 
     @classmethod
     def setUpClass(cls):
-        source_results()
-        copy = FIXTURE.writable(DB)
-        for step in build.REASONING_STEPS:
-            build.run_step(step, copy, None, copy.parent, None)
-        cls.db = ontology.open_db(copy, 'read')
+        cls.db = ontology.open_db(DB, 'read')
         cls.addClassCleanup(cls.db.close)
-        ontology.use_as_of(cls.db, json.loads(copy.with_name('checks.json').read_text())['as_of'])
+        ontology.use_as_of(cls.db, json.loads((KB / 'checks.json').read_text())['as_of'])
         cls.expect = {entry['id']: entry for entry in json.loads(EXPECT.read_text())}
 
     def test_each_question_on_derived_facts_returns_the_expected_answer(self):

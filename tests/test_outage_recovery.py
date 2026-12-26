@@ -397,12 +397,18 @@ class Refresh(OutageCase):
         self.assertEqual(self.command('load', self.give(FACT), '--profile', 'readers', code=2)['cause'], 'permission')
         self.assertEqual(self.switch('--grant-offline', 'es_no_such_role', code=2)['cause'], 'permission')
 
-    def test_a_changed_copy_keeps_its_content_under_another_name(self):
+    def test_a_changed_copy_leaves_a_record_of_its_rows_and_no_second_database(self):
         with closing(sqlite3.connect(self.copy)) as db, db:
             db.execute("UPDATE source_statement SET scope='own note' WHERE statement_id='st-b'")
-        changed = self.copy.read_bytes()
         reply = self.refresh()
-        self.assertEqual((reply['previous'], Path(reply['changed_file']).read_bytes()), (None, changed))
+        record = Path(reply['changed_file'])
+        header, *rows = map(json.loads, record.read_text().splitlines())
+        self.assertEqual((reply['previous'], header['format'], header['file']), (None, 'kb-changed-copy', self.copy.name))
+        row = next(row for row in rows if row['table'] == 'source_statement' and row['key'] == {'statement_id': 'st-b'})
+        self.assertEqual(row['changed']['scope'], 'own note')
+        self.assertNotEqual(row['new']['scope'], 'own note')
+        self.assertEqual(self.copy.stat().st_nlink, 1)
+        self.assertEqual([path.name for path in record.parent.iterdir() if path.read_bytes()[:16] == b'SQLite format 3\0'], [self.copy.name])
         self.door.shut()
         self.assertEqual(self.read()['copy']['revision'], '1.1')
 

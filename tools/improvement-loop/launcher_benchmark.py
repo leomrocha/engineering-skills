@@ -408,14 +408,13 @@ def prepare_inputs(root, r, launch, check, side):
     tree.parent.mkdir(parents=True,exist_ok=True)
     improve.copy_tracked(root,tree,rev)
     # The project test runtime never needs host Git credentials, held-out material or .env files.
-    # Reject links in the snapshot before reading any copied KB data.
-    kb_databases = {p['kb']+'/ontology.sqlite3' for p,_ in plans}
+    # Reject links in the snapshot before reading any copied file. The snapshot holds no database (copy_tracked).
     private = []
     for p in tree.rglob('*'):
         rel = p.relative_to(tree)
         if p.is_symlink():
             raise ValueError(f'linked entry in probe source checkout: {rel}')
-        if p.is_file() and loop_sandbox.has_private_name(rel) and str(rel) not in kb_databases:
+        if p.is_file() and loop_sandbox.has_private_name(rel):
             private.append(p)
     for p in private:
         p.unlink()

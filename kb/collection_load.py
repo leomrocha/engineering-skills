@@ -36,6 +36,7 @@ import tempfile
 import uuid
 
 import collection_store as store
+import one_database
 from collection_store import StoreFault, file_sha256
 import storage_state
 
@@ -827,7 +828,7 @@ def export(target, to, *, offline=False):
             check_file(session, part)
             session.run('COMMIT')
             facts = dict(state_mark=mark, **file_facts(part, counts, refused))
-            kept, held = keep_changed(path, previous), fitting(path, previous)
+            kept, held = keep_changed(path, previous, part), fitting(path, previous)
             if held is not None:
                 facts['earlier'] = {name: value for name, value in held.items() if name not in ('format', 'version', 'collection', 'coverage', 'earlier')}
             receipt = write_receipt(part, target.collection, revision, to=path, refreshed_at=refreshed_at, **facts)
@@ -849,8 +850,9 @@ def export(target, to, *, offline=False):
     return dict(kb=target.kb, collection=target.collection, status='complete', file=str(path), revision=revision, tables=counts, restored_refused=restored,
                 kept_files=left, **({'kept_files_reason': 'the folder held these files with another content before the export, and the commands on the '
                                                           'exported file read them: name a folder of its own when they belong to another knowledge base'} if left else {}),
-                **({'changed_file': str(kept), 'changed_file_reason': 'the content of the earlier file differed from its receipt, so the command kept it under this '
-                                                                      'name'} if kept else {}))
+                **({'changed_file': str(kept), 'changed_file_reason': 'the content of the earlier file differed from its receipt. This record holds each row '
+                                                                      'that differs between the earlier file and the new one. No second database file exists'}
+                   if kept else {}))
 
 
 def held_folder(path):
@@ -900,13 +902,20 @@ def require_export(target, path, original):
     return receipt if path.exists() else None
 
 
-def keep_changed(path, receipt):
-    """Give a file whose content differs from its receipt a second name, so that no local change is lost. Return this name."""
+def keep_changed(path, receipt, part):
+    """Write a record of each row that differs between a file whose content differs from its receipt and the new file part,
+    so that no local change is lost. Return the record. A file that the program cannot read keeps its place."""
     if receipt is None or fitting(path, receipt) is not None:
         return None
-    found = path.with_name(f'{path.name}.changed-{file_sha256(path)[:12]}')
-    if not os.path.lexists(found):
-        os.link(path, found)
+    digest = file_sha256(path)
+    found = path.with_name(f'{path.name}.changed-{digest[:12]}.jsonl')
+    header = dict(format='kb-changed-copy', version=1, file=path.name, receipt_sha256=receipt.get('sha256'), found_sha256=digest,
+                  new_sha256=file_sha256(part), recorded_at=storage_state.now().isoformat(timespec='seconds'))
+    try:
+        one_database.write_changes(path, part, found, header)
+    except (sqlite3.Error, UnicodeDecodeError) as error:
+        raise StoreFault('receipt', f'{path.name} differs from its receipt, and the program cannot read its rows ({error}). The file stays in its place, '
+                                    'and the command wrote no new file: move it to another folder, then repeat the command') from error
     return found
 
 
@@ -1046,7 +1055,7 @@ def ready_for_an_outage(path):
 def remove_parts(path):
     """Remove the temporary files that an ended export to this path left."""
     for file in path.parent.glob('.*.part*') if path.parent.is_dir() else ():
-        found = re.fullmatch(rf'\.{{1,2}}{re.escape(path.name)}(?:\.writer\.json|\.copy\.json)?\.(\d+)\.part(?:-journal|\.copy\.json(?:\.\d+\.part)?)?', file.name)
+        found = re.fullmatch(rf'\.{{1,2}}{re.escape(path.name)}(?:\.writer\.json|\.copy\.json|\.changed-[0-9a-f]{{12}}\.jsonl)?\.(\d+)\.part(?:-journal|\.copy\.json(?:\.\d+\.part)?)?', file.name)
         if found and not running(int(found[1])):
             file.unlink(missing_ok=True)
 

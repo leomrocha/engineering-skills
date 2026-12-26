@@ -257,7 +257,13 @@ if '--disallowedTools' in args:
     tools = [name for name in tools if name not in value('--disallowedTools').split(',')]
 files = sorted(str(path.relative_to(Path.cwd())) for path in Path.cwd().rglob('*') if path.is_file())
 with (here / 'seen.jsonl').open('a') as file:
-    file.write(json.dumps(dict(args=args, prompt=prompt, files=files, cwd=os.getcwd(), env=sorted(os.environ))) + chr(10))
+    setting = Path.cwd() / '.engineering-skills/data.json'
+    inputs = json.loads(setting.read_text())['inputs'] if setting.is_file() else []
+    if plan.get('change') and inputs:
+        os.chmod(inputs[0], 0o600)
+        with open(inputs[0], 'ab') as base:
+            base.write(b' ')
+    file.write(json.dumps(dict(inputs=inputs, mode=[oct(os.stat(name).st_mode)[-3:] for name in inputs], args=args, prompt=prompt, files=files, cwd=os.getcwd(), env=sorted(os.environ))) + chr(10))
 plugins = [dict(name='x', path='builtin', source='x@builtin')]
 if plugin:
     plugins.append(dict(name='engineering-skills', path=value('--plugin-dir'), source='engineering-skills@inline'))
@@ -313,7 +319,8 @@ class Runs(unittest.TestCase):
         self.assertEqual(len({row['prompt'] for row in rows.values()}), 1)
         documents = [f'documents/{doc.name}.md' for doc in levels.documents_of(TASKS['fuse-load'])]
         self.assertEqual(rows['alone']['files'], sorted(documents))
-        self.assertEqual(rows['skills']['files'], sorted([*documents, 'kb/project.sqlite3']))
+        self.assertEqual(rows['skills']['files'], sorted([*documents, '.engineering-skills/catalog.lock', '.engineering-skills/data.json']))
+        self.assertEqual(len({tuple(row['inputs']) for row in rows.values() if row['inputs']}), 1)       # one file for each task
         self.assertEqual(rows['skills']['files'], rows['feature']['files'])
         for row in rows.values():
             self.assertFalse(Path(row['cwd']).is_relative_to(ROOT))
@@ -330,6 +337,17 @@ class Runs(unittest.TestCase):
         code, text, _ = self.run_levels('--models', 'm1', '--repetitions', '3')
         self.assertEqual(len(self.seen()), 9)
         self.assertNotIn('not measured', text)
+
+    def test_a_changed_knowledge_base_stops_the_run(self):
+        code, _, errors = self.run_levels('--models', 'm1', '--level', 'skills', '--repetitions', '2', '--concurrency', '1', change=True)
+        self.assertEqual((code, len(self.seen())), (2, 1))
+        self.assertIn('the knowledge base of the task fuse-load changed during this call', errors)
+        self.assertEqual(levels.saved(self.base / 'out'), {})
+
+    def test_repetitions_read_one_base(self):
+        code, _, errors = self.run_levels('--models', 'm1', '--level', 'skills', '--level', 'feature', '--repetitions', '2')
+        self.assertEqual(code, 0, errors)
+        self.assertEqual((len({tuple(row['inputs']) for row in self.seen()}), [row['mode'] for row in self.seen()]), (1, [['400']] * 4))
 
     def test_a_limit_of_the_account_stops_the_run_and_the_next_run_continues(self):
         args = ('--models', 'm1', 'm2', '--level', 'alone', '--repetitions', '2', '--concurrency', '1')

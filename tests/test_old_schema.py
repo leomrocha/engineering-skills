@@ -63,13 +63,14 @@ class OldSchemaHelperTests(unittest.TestCase):
         runtime = self.runtime(['engineering-package.json'])
         for _ in range(2):
             target = old_schema.add_runtime_database(runtime, source)
+        with self.assertRaisesRegex(ValueError, 'one database file'):
+            old_schema.add_runtime_database(runtime, old_schema.ROOT / 'kb/schema.sql')
         self.assertEqual(target, runtime / old_schema.RUNTIME_DATABASE)
         self.assertEqual(target.read_bytes(), source.read_bytes())
         files = json.loads((runtime / 'engineering-package.json').read_text())['files']
         self.assertEqual(files, ['engineering-package.json', old_schema.RUNTIME_DATABASE])
 
-    @unittest.mock.patch.object(old_schema, 'OLD_SCHEMA_DB', None)
-    def test_add_runtime_database_writes_the_synthetic_database_without_kb_test_db(self):
+    def test_add_runtime_database_writes_the_synthetic_database_by_default(self):
         runtime = self.runtime([])
         target = old_schema.add_runtime_database(runtime)
         with sqlite3.connect(target) as db:

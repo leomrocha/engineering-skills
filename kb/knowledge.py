@@ -105,10 +105,13 @@ def main():
     sub.add_parser('navigate').add_argument('id')
     inference=sub.add_parser('infer')
     inference.add_argument('case',type=Path)
-    inference.add_argument('--project-run',type=Path)
+    inference.add_argument('--project-run',type=Path,help='new file for the inputs, the results and the used rules with their citations')
     args = parser.parse_args()
     from settings import require_engineering_path
     require_engineering_path(args.db, allow_unified=args.action not in ('build','migrate-03'))
+    if args.action in ('build','migrate-03'):
+        from one_database import require_only
+        require_only(args.db, command='kb/knowledge.py --db {found} build --seed FILE')
     uri = args.db.resolve().as_uri() + ('?mode=rwc' if args.action in ('build','migrate-03') else '?mode=ro')
     with sqlite3.connect(uri,uri=True) as db:
         db.execute('PRAGMA foreign_keys=ON')

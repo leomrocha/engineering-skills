@@ -145,15 +145,16 @@ class Statements(Facts):
         self.store(fact('PA', valid_from='2010-01-01', valid_until='2015-01-01'), fact('PB'))
         for name in ('merge', 'update'):
             with self.subTest(name):
-                other, output = self.dir / f'{name}.sqlite3', self.dir / f'{name}-out.sqlite3'
+                other, into = self.dir / f'{name}.sqlite3', self.dir / f'{name}-into.sqlite3'
+                into.write_bytes(self.path.read_bytes())
                 create(other)
                 with closing(ontology.open_db(other, 'load')) as db:
                     ontology.load(db, dict(facts=[fact('PA', valid_from='2010-01-01', valid_until='2015-01-01'), fact('PA', valid_from='2020-01-01')]))
                 if name == 'merge':
-                    result = merge_kbs.merge(self.path, other, output)
+                    result = merge_kbs.merge(into, other)
                 else:
-                    result = update_kbs.update(self.path, other, '2020-01-01T00:00:00Z', output)
-                self.assertEqual({r[:1] + r[2:4] for r in self.rows_of(output)},
+                    result = update_kbs.update(into, other, '2020-01-01T00:00:00Z')
+                self.assertEqual({r[:1] + r[2:4] for r in self.rows_of(into)},
                                  {('PA', '2010-01-01', '2015-01-01'), ('PA', '2020-01-01', None), ('PB', None, None)}, result)
 
 

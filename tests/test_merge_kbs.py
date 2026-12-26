@@ -1,4 +1,4 @@
-"""Command merge-kbs of kb/merge_kbs.py: merge of two knowledge base databases into a new file."""
+"""Command merge-kbs of kb/merge_kbs.py: merge of one knowledge base database into another, in one transaction."""
 from contextlib import closing
 import hashlib
 import json
@@ -89,7 +89,6 @@ class MergeKbsTests(unittest.TestCase):
         self.dir = Path(temp.name)
         self.into = self.dir / 'into.sqlite3'
         self.source = self.dir / 'from.sqlite3'
-        self.output = self.dir / 'merged.sqlite3'
         build(self.into, 'psg:into', dict(
             entities=[dict(entity_id='ex:Pump', iri='http://example.org/Pump', kind='class'),
                       dict(entity_id='ex:Valve', iri='http://example.org/Valve', kind='class'),
@@ -123,23 +122,23 @@ class MergeKbsTests(unittest.TestCase):
             facts=[fact('ex:Pump', 'psg:from'), fact('ex:Motor', 'psg:from'), fact('ex:HoseCopy', 'psg:from')]))
 
     def merge(self):
-        return merge_kbs.merge(self.into, self.source, self.output)
+        return merge_kbs.merge(self.into, self.source)
 
-    def command(self, into=None):
+    def command(self, *more, into=None):
         return subprocess.run([sys.executable, '-B', MERGE_KBS, '--into', str(into or self.into), '--from',
-                               str(self.source), '--output', str(self.output)], capture_output=True, text=True)
+                               str(self.source), *map(str, more)], capture_output=True, text=True)
 
-    def test_inputs_stay_unchanged_and_the_output_is_a_new_file(self):
-        before = digest(self.into), digest(self.source)
+    def test_the_source_stays_unchanged_and_the_into_file_takes_the_rows(self):
+        before = digest(self.source)
         result = self.merge()
-        self.assertEqual((digest(self.into), digest(self.source)), before)
-        self.assertTrue(self.output.is_file())
-        self.assertEqual(result['output'], str(self.output))
+        self.assertEqual(digest(self.source), before)
+        self.assertEqual((result['output'], result['written']), (str(self.into), True))
         self.assertEqual(result['foreign_key_problems'], [])
+        self.assertEqual({path.name for path in self.dir.iterdir()}, {'into.sqlite3', 'from.sqlite3'})
 
     def test_shared_meaning_takes_the_new_language_and_keeps_its_first_definition(self):
         self.merge()
-        (definition, definitions), = rows(self.output,
+        (definition, definitions), = rows(self.into,
                                           "SELECT definition,definitions FROM kb_meaning WHERE meaning_id='m:pump'")
         self.assertEqual(definition, PUMP_EN['@value'])
         self.assertEqual(json.loads(definitions), [PUMP_EN, PUMP_FR])
@@ -148,13 +147,13 @@ class MergeKbsTests(unittest.TestCase):
         result = self.merge()
         self.assertIn(dict(table='src_source_passage', column='passage_id', **{'from': 'psg:from', 'into': 'psg:into'}),
                       result['remapped'])
-        self.assertEqual(rows(self.output, "SELECT passage_id FROM src_source_passage"), [('psg:into',)])
-        self.assertEqual(rows(self.output, "SELECT passage_id FROM kb_fact WHERE subject='ex:Motor'"),
+        self.assertEqual(rows(self.into, "SELECT passage_id FROM src_source_passage"), [('psg:into',)])
+        self.assertEqual(rows(self.into, "SELECT passage_id FROM kb_fact WHERE subject='ex:Motor'"),
                          [('psg:into',)])
-        self.assertEqual(rows(self.output, "SELECT count(*) FROM kb_fact WHERE subject='ex:Pump'"), [(1,)])
-        entities = {r[0] for r in rows(self.output, 'SELECT entity_id FROM kb_entity')}
+        self.assertEqual(rows(self.into, "SELECT count(*) FROM kb_fact WHERE subject='ex:Pump'"), [(1,)])
+        entities = {r[0] for r in rows(self.into, 'SELECT entity_id FROM kb_entity')}
         self.assertEqual(entities, {'ex:Pump', 'ex:Valve', 'ex:Hose', 'ex:Gate', 'ex:Motor'})
-        self.assertEqual(rows(self.output, "SELECT passage_id FROM kb_meaning WHERE meaning_id='m:motor'"),
+        self.assertEqual(rows(self.into, "SELECT passage_id FROM kb_meaning WHERE meaning_id='m:motor'"),
                          [('psg:into',)])
 
     def test_conflict_keeps_the_into_value_and_lists_both_values(self):
@@ -163,7 +162,7 @@ class MergeKbsTests(unittest.TestCase):
         self.assertEqual(len(conflicts), 1)
         self.assertEqual(conflicts[0]['key'], {'meaning_id': 'm:valve'})
         self.assertEqual(set(conflicts[0]['columns']), {'definitions'})
-        self.assertEqual(rows(self.output, "SELECT definition FROM kb_meaning WHERE meaning_id='m:valve'"),
+        self.assertEqual(rows(self.into, "SELECT definition FROM kb_meaning WHERE meaning_id='m:valve'"),
                          [('A device that controls a flow.',)])
         self.assertEqual(result['tables']['kb_meaning']['conflicts'], 1)
 
@@ -177,49 +176,57 @@ class MergeKbsTests(unittest.TestCase):
                            into=['m:pump'], entity_id='ex:Pump', domain_id='general'), links)
         self.assertEqual(len(links), 3)
 
-    def test_existing_output_and_same_input_give_an_error(self):
-        self.output.write_bytes(b'')
-        with self.assertRaisesRegex(ValueError, 'the file exists'):
-            self.merge()
-        self.assertEqual(self.output.read_bytes(), b'')
+    def test_another_output_writes_no_file_and_the_same_input_gives_an_error(self):
+        other = self.dir / 'other.sqlite3'
+        before = digest(self.into)
+        for content in (None, b'', b'text'):
+            with self.subTest(content=content):
+                if content is not None:
+                    other.write_bytes(content)
+                result = merge_kbs.merge(self.into, self.source, other)
+                self.assertEqual((result['written'], result['output'], digest(self.into)), (False, str(self.into), before))
+                self.assertIn(str(self.into), result['written_reason'])
+                self.assertEqual(result['tables']['kb_meaning']['conflicts'], 1)
+                self.assertEqual(other.read_bytes() if other.exists() else None, content)
         with self.assertRaisesRegex(ValueError, 'the same file'):
-            merge_kbs.merge(self.into, self.into, self.dir / 'other.sqlite3')
-        self.assertFalse((self.dir / 'other.sqlite3').exists())
+            merge_kbs.merge(self.into, self.into)
+        self.assertEqual(digest(self.into), before)
+        self.assertTrue(merge_kbs.merge(self.into, self.source, self.into)['written'])
 
     def test_command_line(self):
         done = self.command()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout)['totals']['remapped'], 1)
-        again = self.command()
-        self.assertEqual(again.returncode, 2)
-        self.assertIn('the file exists', json.loads(again.stderr)['error'])
+        again = self.command('--output', self.dir / 'other.sqlite3')
+        self.assertEqual((again.returncode, json.loads(again.stdout)['written']), (0, False), again.stderr)
+        self.assertFalse((self.dir / 'other.sqlite3').exists())
 
-    def test_into_file_that_is_no_database_leaves_no_output_file(self):
+    def test_into_file_that_is_no_database_stays_unchanged(self):
         text = self.dir / 'bad.sqlite3'
         text.write_text('no database\n' * 200)
         done = self.command(into=text)
         self.assertEqual(done.returncode, 2)
         self.assertIn('error', json.loads(done.stderr))
-        self.assertFalse(self.output.exists())
+        self.assertEqual(text.read_text(), 'no database\n' * 200)
         self.assertEqual(self.command().returncode, 0)
 
     def test_missing_input_file_gives_an_error(self):
         with self.assertRaisesRegex(ValueError, 'no such file'):
-            merge_kbs.merge(self.dir / 'missing.sqlite3', self.source, self.output)
-        self.assertFalse(self.output.exists())
+            merge_kbs.merge(self.dir / 'missing.sqlite3', self.source)
+        self.assertFalse((self.dir / 'missing.sqlite3').exists())
 
     def test_meaning_of_a_same_iri_entity_takes_the_into_entity(self):
         result = self.merge()
-        self.assertEqual(rows(self.output, "SELECT entity_id FROM kb_meaning WHERE meaning_id='m:hosecopy'"),
+        self.assertEqual(rows(self.into, "SELECT entity_id FROM kb_meaning WHERE meaning_id='m:hosecopy'"),
                          [('ex:Hose',)])
-        self.assertEqual(rows(self.output, "SELECT count(*) FROM kb_entity WHERE entity_id='ex:HoseCopy'"), [(0,)])
-        self.assertEqual(rows(self.output, "SELECT count(*) FROM kb_fact WHERE subject='ex:HoseCopy'"), [(1,)])
+        self.assertEqual(rows(self.into, "SELECT count(*) FROM kb_entity WHERE entity_id='ex:HoseCopy'"), [(0,)])
+        self.assertEqual(rows(self.into, "SELECT count(*) FROM kb_fact WHERE subject='ex:HoseCopy'"), [(1,)])
         self.assertEqual(result['foreign_key_problems'], [])
 
     def test_null_fillable_column_takes_the_from_value(self):
         execute(self.source, "UPDATE kb_entity SET valid_until='2030-01-01' WHERE entity_id='ex:Valve'")
         result = self.merge()
-        self.assertEqual(rows(self.output, "SELECT valid_until FROM kb_entity WHERE entity_id='ex:Valve'"),
+        self.assertEqual(rows(self.into, "SELECT valid_until FROM kb_entity WHERE entity_id='ex:Valve'"),
                          [('2030-01-01',)])
         self.assertEqual([c for c in result['conflicts'] if c['table'] == 'kb_entity'], [])
         self.assertEqual(result['tables']['kb_entity']['merged'], 1)
@@ -231,7 +238,7 @@ class MergeKbsTests(unittest.TestCase):
         execute(self.source, ("UPDATE kb_meaning SET examples=? WHERE meaning_id='m:pump'",
                               (json.dumps([ours, theirs]),)))
         self.merge()
-        (examples,), = rows(self.output, "SELECT examples FROM kb_meaning WHERE meaning_id='m:pump'")
+        (examples,), = rows(self.into, "SELECT examples FROM kb_meaning WHERE meaning_id='m:pump'")
         self.assertEqual(json.loads(examples), [ours, theirs])
 
     def test_remapped_record_with_other_content(self):
@@ -243,7 +250,7 @@ class MergeKbsTests(unittest.TestCase):
         self.assertEqual(conflict['key'], {'passage_id': 'psg:into'})
         self.assertEqual(conflict['reason'], 'the record of the from key psg:from has other values')
         self.assertEqual(conflict['columns'], {'summary': {'into': 'Into summary', 'from': 'From summary'}})
-        self.assertEqual(rows(self.output, 'SELECT passage_id,summary,span_sha256 FROM src_source_passage'),
+        self.assertEqual(rows(self.into, 'SELECT passage_id,summary,span_sha256 FROM src_source_passage'),
                          [('psg:into', 'Into summary', 'a' * 64)])
 
     def test_unique_failure_outside_the_remap_tables_is_a_conflict(self):
@@ -253,9 +260,9 @@ class MergeKbsTests(unittest.TestCase):
         conflict, = [c for c in result['conflicts'] if c['table'] == 'kb_namespace']
         self.assertEqual(conflict['key'], {'prefix': 'exa'})
         self.assertIn('UNIQUE', conflict['reason'])
-        self.assertEqual(rows(self.output, "SELECT count(*) FROM kb_namespace WHERE prefix='exa'"), [(0,)])
+        self.assertEqual(rows(self.into, "SELECT count(*) FROM kb_namespace WHERE prefix='exa'"), [(0,)])
 
-    def test_table_and_column_of_the_from_database_enter_the_output(self):
+    def test_table_and_column_of_the_from_database_enter_the_into_file(self):
         execute(self.source, 'CREATE TABLE extra_note(note_id TEXT PRIMARY KEY, text TEXT)',
                 "INSERT INTO extra_note(note_id,text) VALUES('n1','A note.')",
                 'ALTER TABLE kb_entity ADD COLUMN note TEXT',
@@ -263,8 +270,8 @@ class MergeKbsTests(unittest.TestCase):
         result = self.merge()
         self.assertIn('extra_note', result['created'])
         self.assertIn('kb_entity.note', result['columns_added'])
-        self.assertEqual(rows(self.output, 'SELECT note_id,text FROM extra_note'), [('n1', 'A note.')])
-        self.assertEqual(rows(self.output, "SELECT note FROM kb_entity WHERE entity_id='ex:Motor'"), [('new',)])
+        self.assertEqual(rows(self.into, 'SELECT note_id,text FROM extra_note'), [('n1', 'A note.')])
+        self.assertEqual(rows(self.into, "SELECT note FROM kb_entity WHERE entity_id='ex:Motor'"), [('new',)])
 
     def test_result_gives_the_index_and_mark_steps(self):
         result = self.merge()
@@ -274,11 +281,11 @@ class MergeKbsTests(unittest.TestCase):
 
     def check_upgrade(self, earlier):
         earlier_layer(earlier)
-        before = digest(self.into), digest(self.source)
+        before = digest(self.source)
         result = self.merge()
-        self.assertEqual((digest(self.into), digest(self.source)), before)
+        self.assertEqual(digest(self.source), before)
         self.assertTrue(result['marks_upgrade'])
-        with sqlite3.connect(self.output) as db:
+        with sqlite3.connect(self.into) as db:
             self.assertFalse(ontology.marks_upgrade_needed(db))
             self.assertNotIn('definition_status', [r[1] for r in db.execute('PRAGMA table_info(kb_meaning)')])
         self.assertEqual(result['foreign_key_problems'], [])
@@ -295,8 +302,8 @@ class MergeKbsTextTests(unittest.TestCase):
         skill = (ROOT / 'skills' / 'knowledge-curation' / 'SKILL.md').read_text(encoding='utf-8')
         start = skill.index('## Merge two engineering-skills knowledge bases')
         section = skill[start:skill.index('\n## ', start + 1)]
-        for text in ('Run a merge only on a user request', 'kb/merge_kbs.py --into DB --from DB --output DB',
-                     'keeps both input files unchanged', '`same_iri`', '`same_canonical_form`',
+        for text in ('Run a merge only on a user request', 'kb/merge_kbs.py --into DB --from DB',
+                     'writes into the file of `--into`', '`same_iri`', '`same_canonical_form`',
                      '`entity_has_meaning_in_domain`'):
             self.assertIn(text, section)
         manifest = json.loads((ROOT / 'engineering-package.json').read_text())

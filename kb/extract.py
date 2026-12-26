@@ -45,9 +45,9 @@ Commands (the first argument; the default is extract):
       .sqlite3, .sqlite, .db: database sources (database_rows). A file with the 16 bytes of the SQLite header
         gets class `structured`: the reader writes one row file OUT/rows/<id>.jsonl (write_row_file) and the
         manifest keys "rows", "rows_sha256", "database" and "database_gaps". A file without the header gets class
-        `unsupported` and the key class_reason "no SQLite header". Rules of the reader: read-only open (URI mode=ro
-        and immutable=1, or a hard link of the file and its write-ahead log: readable_database; query_only ON,
-        trusted_schema OFF, no extension); each object of type table of PRAGMA
+        `unsupported` and the key class_reason "no SQLite header". Rules of the reader: it
+        reads the file in its place and writes no second file (readable_database: URI mode=ro and immutable=1, or the
+        file with its write-ahead log; query_only ON, trusted_schema OFF, no extension); each object of type table of PRAGMA
         table_list of the schema main whose name does not start with sqlite_, in name order; no row of a virtual
         table, a shadow table, a view or an internal table; the columns of PRAGMA table_xinfo with hidden 0; row
         key: the declared primary key, else the first free name of rowid, _rowid_, oid; a rowid table with a NULL
@@ -744,23 +744,27 @@ def log_digest(src):
 
 
 @contextmanager
-def readable_database(src, folder=None):
-    """The URI of the SQLite file src for a read that changes no file of the source folder. Without a write-ahead log,
-    the URI names src with immutable=1. SQLite ignores the log of an immutable file, so a file with a log gets a hard
-    link of the file and of its log in a temporary folder inside folder; a copy replaces a link that the file system
-    refuses. SQLite writes its index file into that folder, and the context removes it."""
+def readable_database(src):
+    """A connection that reads the SQLite file src in its place, with the committed rows of its write-ahead log, and
+    changes no file of the source folder. The function writes no second file. Without a log, immutable=1 opens src.
+    With a log and its index file SRC-shm, another program can have src open, and mode=ro reads through this index.
+    With a log and no index file, a read with mode=ro creates SRC-shm. So the connection holds an exclusive lock, which
+    keeps the index in memory, writes no row (query_only) and leaves the log as it is when it closes. This read needs
+    the right to write src, because SQLite asks for it for the lock: without the right, sqlite3.Error states this."""
     src = Path(src).absolute()
     if _log_file(src) is None:
-        yield src.as_uri() + "?mode=ro&immutable=1"
-        return
-    with tempfile.TemporaryDirectory(dir=folder) as temporary:
-        linked = Path(temporary) / src.name
-        for source, target in ((src, linked), (_log_file(src), Path(str(linked) + "-wal"))):
-            try:
-                os.link(source, target)
-            except OSError:
-                shutil.copyfile(source, target)
-        yield linked.as_uri() + "?mode=ro"
+        mode = "?mode=ro&immutable=1"
+    else:
+        mode = "?mode=ro" if Path(str(src) + "-shm").exists() else "?mode=rw"
+    if mode == "?mode=rw" and not (os.access(src, os.W_OK) and os.access(_log_file(src), os.W_OK)):
+        raise sqlite3.OperationalError(f"the log {src.name}-wal holds rows, and SQLite reads them only with the right to "
+                                       f"write {src.name} and its log or with the index file {src.name}-shm")
+    with closing(sqlite3.connect(src.as_uri() + mode, uri=True)) as connection:
+        if mode == "?mode=rw":
+            connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+            connection.execute("PRAGMA locking_mode=EXCLUSIVE")
+        connection.execute("PRAGMA query_only=ON")
+        yield connection
 
 
 JOURNAL_HEADER = bytes.fromhex("d9d505f920a163d7")  # first 8 bytes of a rollback journal of an unfinished write
@@ -785,20 +789,17 @@ def is_knowledge_base(src):
     if src.suffix.lower() not in DATABASE_SUFFIXES or not src.is_file() or not has_database_header(src):
         return False
 
-    def holds_tables(uri):
+    def holds_tables(opened):
         try:
-            with closing(sqlite3.connect(uri, uri=True)) as connection:
+            with opened() as connection:
                 names = {name for name, in connection.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         except sqlite3.Error:
             return False
         return set(KB_TABLES) <= names
 
-    if holds_tables(src.absolute().as_uri() + "?mode=ro&immutable=1"):
-        return True
-    if _log_file(src) is None:
-        return False
-    with readable_database(src) as uri:
-        return holds_tables(uri)
+    main_file = src.absolute().as_uri() + "?mode=ro&immutable=1"
+    return holds_tables(lambda: closing(sqlite3.connect(main_file, uri=True))) or _log_file(src) is not None and holds_tables(
+        lambda: readable_database(src))
 
 
 def _quote(name):
@@ -851,7 +852,7 @@ def database_rows(src, target):
     src = Path(src)
     texts, before = _journal_gaps(src), log_digest(src)
     Path(target).parent.mkdir(parents=True, exist_ok=True)
-    with readable_database(src, Path(target).parent) as uri, closing(sqlite3.connect(uri, uri=True)) as connection:
+    with readable_database(src) as connection:
         connection.text_factory = lambda data: data.decode("utf-8", errors="replace")
         connection.execute("PRAGMA query_only=ON")
         connection.execute("PRAGMA trusted_schema=OFF")

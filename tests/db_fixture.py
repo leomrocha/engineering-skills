@@ -1,4 +1,4 @@
-"""Share one isolated, writable SQLite fixture across a module's mutating tests."""
+"""Share one isolated, writable SQLite fixture across a module's mutating tests. The source is a small invented database."""
 from contextlib import closing, contextmanager
 import fcntl
 import os
@@ -20,6 +20,8 @@ def _snapshot(source, target):
 def mutable_fixture(source):
     """Serialize mutating suites for this user. Keep only the lock between runs."""
     source = Path(source).resolve(strict=True)
+    if source.is_relative_to(Path(__file__).resolve().parents[1] / 'kb'):
+        raise ValueError(f'{source} is the one database file of a knowledge base: read it with mode=ro, or use an invented database')
     # Use a common lock even when different runners override TMPDIR.
     root = Path('/tmp') / f'engineering-db-fixture-{os.getuid()}'
     root.mkdir(mode=0o700, exist_ok=True)

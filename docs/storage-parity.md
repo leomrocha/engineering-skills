@@ -71,6 +71,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 
 Each other writer changes SQLite files only. State: `not built`. `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py` and `kb/ingest_loop.py` refuse a file with another writer. The other commands find a file without a write permission.
 
+- Each of them writes into the one file of the knowledge base in a transaction and creates no second file (`kb/one_database.py`). Test: `tests/test_one_database.py`.
 - Build and load: `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py`, `kb/rdfimport.py`, `kb/table_import.py`, `kb/passages.py`, `kb/ocr.py`, `kb/sssom.py`.
 - Change and merge: `kb/row_write.py`, `kb/merge_entities.py`, `kb/merge_kbs.py`, `kb/merge_labels.py`, `kb/promote.py`, `kb/update_kbs.py`, `kb/discovery.py`, `kb/improve.py`.
 - Private notes: `kb/resource_private.py`.

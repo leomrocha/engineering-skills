@@ -149,7 +149,8 @@ class Loop(LoopCase):
         self.give('S0', records('S0'))
         self.run_loop()
         for name in ('second', 'replacement', 'another'):
-            target = self.dir / name
+            target = self.dir / name / 'kb.sqlite3'
+            target.parent.mkdir()
             with closing(ontology.open_db(target, 'init')):
                 pass
             with self.assertRaisesRegex(ValueError, 'different database'):
@@ -182,7 +183,8 @@ class Loop(LoopCase):
         self.give('S0', records('S0'))
         self.run_loop()
         self.without_identity('S0')
-        target = self.dir / 'second'
+        target = self.dir / 'second/kb.sqlite3'
+        target.parent.mkdir()
         with closing(ontology.open_db(target, 'init')) as db, db:
             db.execute("INSERT OR IGNORE INTO kb_domain(domain_id,label) VALUES('general','General')")
         loop = ingest_loop.Loop(target, self.work, [self.list], self.errors)
