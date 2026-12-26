@@ -83,5 +83,68 @@
    "domain_id": "architecture-and-heritage",
    "label": "Architecture and built heritage"
   }
+ ],
+ "engine": [
+  {
+   "name": "search",
+   "kind": "files",
+   "paths": [
+    "kb/catalog_search.py",
+    "kb/catalog_ranking.py",
+    "kb/search_index.py",
+    "kb/search_recovery.py",
+    "kb/vector_index.py",
+    "kb/embedding.py",
+    "kb/mcp_catalog.py",
+    "kb/discovery.py",
+    "skills/knowledge-search"
+   ]
+  },
+  {
+   "name": "recall",
+   "kind": "files",
+   "paths": [
+    "harness/passages.py",
+    "harness/operations.py",
+    "harness/decision_memory.py",
+    "harness/reported_work.py"
+   ]
+  },
+  {
+   "name": "reasoning-and-inference",
+   "kind": "files",
+   "paths": [
+    "kb"
+   ]
+  },
+  {
+   "name": "harness",
+   "kind": "files",
+   "paths": [
+    "harness",
+    "scripts",
+    "contracts",
+    "installers",
+    "tools"
+   ]
+  },
+  {
+   "name": "skills",
+   "kind": "files",
+   "paths": [
+    "skills",
+    "profiles"
+   ]
+  },
+  {
+   "name": "documents",
+   "kind": "files",
+   "paths": [
+    "docs",
+    "README.md",
+    "DOCUMENTATION.md",
+    "reference"
+   ]
+  }
  ]
 }

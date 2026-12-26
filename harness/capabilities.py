@@ -51,6 +51,9 @@ ENTRY_POINTS = {
     "eng_sk report":
         ("harness/reporting.py", "report", "read-only", (*ROUTED_COMPONENTS, "engineering-format"), ("report-records",),
          ("report-request", "evidence-records"), ("engineering-report",)),
+    "repository part-end":
+        ("scripts/part_end.py", "part-end", "trusted-control", (components.ROUTER,), ("part-specification",),
+         ("part-specification", "test-commands"), ("part-end-receipt",)),
 }
 OWNER_FREE = {"status", "inventory"}
 ENTRY_FIELDS = {

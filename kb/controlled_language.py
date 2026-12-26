@@ -13,7 +13,17 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from row_write import write  # noqa: E402
+from resource_store import end_stopped_write  # noqa: E402
+
+# The one database file of the project for every snapshot. An earlier program wrote one file DIGEST.sqlite3 for each snapshot, and
+# these files stay readable.
+FILE = "issue9-snapshots.sqlite3"
+COLUMNS = {
+    "metadata": "key value",
+    "unit": "id kind locator parent payload source_page",
+    "reference": "src relation target",
+    "term": "label id",
+}
 
 
 class Failure(ValueError):
@@ -283,6 +293,65 @@ def snapshot(root, pin, name=None):
     return path
 
 
+def rows_digest(rows):
+    """The digest that names a snapshot: rows holds the rows of each table of COLUMNS."""
+    total = hashlib.sha256()
+    for table in COLUMNS:
+        for line in sorted(canonical([table, *row]) for row in rows[table]):
+            total.update(line.encode() + b"\n")
+    return total.hexdigest()
+
+
+@contextlib.contextmanager
+def open_snapshot(root, pin, name=None):
+    """A connection with the tables of COLUMNS of one snapshot, after the test of its digest. name: the configured file of
+    the snapshot. A snapshot of an earlier program has a file of its own."""
+    own = sha(pin) + ".sqlite3"
+    if name not in (None, own) or os.path.lexists(root / own):
+        with contextlib.closing(connect(snapshot(root, pin, name))) as db:
+            yield db
+        return
+    path = trusted(root / FILE)
+    end_stopped_write(path)
+    uri = path.resolve().as_uri() + "?mode=ro"
+    with contextlib.closing(sqlite3.connect(uri, uri=True, isolation_level=None)) as db:
+        try:
+            db.execute("BEGIN")
+            found = db.execute("SELECT number FROM snapshot WHERE snapshot=?", (pin,)).fetchone()
+            require(found, "snapshot_absent")
+            for table, names in COLUMNS.items():
+                db.execute(
+                    f"CREATE TEMP VIEW {table} AS SELECT {','.join('s.' + n for n in names.split())} FROM stored_{table} s "
+                    f"JOIN snapshot_row r ON r.row_id=s.row_id AND r.table_name='{table}' AND r.number={found[0]}"
+                )
+            rows = {table: db.execute("SELECT * FROM " + table) for table in COLUMNS}
+            require(rows_digest(rows) == pin, "snapshot_corrupt")
+        except sqlite3.DatabaseError as error:
+            raise Failure("snapshot_corrupt") from error
+        yield db
+
+
+def store_snapshot(db, rows):
+    """Write the rows of a snapshot into the open transaction of db and return its digest. A row that is there stays."""
+    pin = rows_digest(rows)
+    if db.execute("SELECT 1 FROM snapshot WHERE snapshot=?", (pin,)).fetchone():
+        return pin
+    number = db.execute("INSERT INTO snapshot(snapshot) VALUES(?)", (pin,)).lastrowid
+    for table, names in COLUMNS.items():
+        columns = ",".join(names.split())
+        for row in rows[table]:
+            key = digest(canonical(list(row)).encode())
+            db.execute(
+                f"INSERT OR IGNORE INTO stored_{table}(sha256,{columns}) VALUES(?{',?' * len(row)})",
+                (key, *row),
+            )
+            db.execute(
+                f"INSERT INTO snapshot_row SELECT ?,?,row_id FROM stored_{table} WHERE sha256=?",
+                (number, table, key),
+            )
+    return pin
+
+
 def metadata(db):
     return {k: json.loads(v) for k, v in db.execute("SELECT key,value FROM metadata")}
 
@@ -329,63 +398,52 @@ def build(root, req):
     meta["logical_digest"] = digest(
         canonical(sorted(units.values(), key=lambda u: u["id"])).encode()
     )
-    # Each build uses this one unfinished name, so a stopped build leaves no further file.
-    path = root / ".issue9-unfinished.sqlite3.part"
+    rows = {
+        "metadata": sorted((k, canonical(v)) for k, v in meta.items()),
+        "unit": [
+            (uid, u["kind"], u["locator"], u.get("parent"), canonical(u["data"]), canonical(u.get("source_page")))
+            for uid, u in sorted(units.items())
+        ],
+        "reference": sorted(
+            {(uid, r, t) for uid, u in units.items() for r, t in u.get("references", [])}
+        ),
+        "term": sorted(
+            (u["data"]["label"].casefold(), uid)
+            for uid, u in units.items()
+            if u["kind"] in ("word", "sense", "form", "technical_term", "index")
+            and u["data"].get("label")
+        ),
+    }
+    path = root / FILE
     held = os.open(
         root / "issue9-build.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600
     )
     fcntl.flock(held, fcntl.LOCK_EX)
     try:
-        for name in (path.name, path.name + "-journal"):
-            (root / name).unlink(missing_ok=True)
-        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        with contextlib.closing(sqlite3.connect(path)) as db:
-            db.executescript(Path(__file__).with_suffix(".sql").read_text())
-            with db:
-                write(db, "metadata", rows=sorted((k, canonical(v)) for k, v in meta.items()))
-                for uid, u in sorted(units.items()):
-                    write(
-                        db,
-                        "unit",
-                        (
-                            uid,
-                            u["kind"],
-                            u["locator"],
-                            u.get("parent"),
-                            canonical(u["data"]),
-                            canonical(u.get("source_page")),
-                        ),
-                    )
-                for uid, u in sorted(units.items()):
-                    if u["kind"] in (
-                        "word",
-                        "sense",
-                        "form",
-                        "technical_term",
-                        "index",
-                    ) and u["data"].get("label"):
-                        write(db, "term", (u["data"]["label"].casefold(), uid))
-                    write(
-                        db,
-                        "reference",
-                        rows=[(uid, r, t) for r, t in sorted(u.get("references", []))],
-                    )
-            require(
-                db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
-                "integrity_failure",
-            )
-        cfg, grant = authorize(root, req, "import")
-        check_scope(meta, req, cfg, grant)
-        pin = digest(path.read_bytes())
-        path.chmod(0o400)
-        dest = root / (pin + ".sqlite3")
-        if os.path.lexists(dest):
-            snapshot(root, pin)
-        else:
-            os.rename(path, dest)
+        new = not os.path.lexists(path)
+        if new:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        trusted(path)
+        try:
+            with contextlib.closing(sqlite3.connect(path, isolation_level=None, timeout=60)) as db:
+                db.execute("BEGIN IMMEDIATE")
+                for statement in Path(__file__).with_suffix(".sql").read_text().split(";"):
+                    db.execute(statement)
+                pin = store_snapshot(db, rows)
+                require(
+                    db.execute("PRAGMA integrity_check").fetchone() == ("ok",),
+                    "integrity_failure",
+                )
+                cfg, grant = authorize(root, req, "import")
+                check_scope(meta, req, cfg, grant)
+                db.execute("COMMIT")
+        except BaseException:
+            if new:
+                for name in (path.name, path.name + "-journal"):
+                    (root / name).unlink(missing_ok=True)
+            raise
         return {"snapshot": pin, **meta, "counts": inv["counts"]}
     finally:
-        path.unlink(missing_ok=True)
         os.close(held)
 
 
@@ -394,7 +452,7 @@ def select(root, req, operation):
     pin = req["snapshot"]
     names = cfg.get("snapshot_files", {})
     name = names.get(pin)
-    with contextlib.closing(connect(snapshot(root, pin, name))) as db:
+    with open_snapshot(root, pin, name) as db:
         meta = metadata(db)
     check_scope(meta, req, cfg, grant)
     require(meta.get("qualification") != "pending", "reconciliation_required")
@@ -408,14 +466,14 @@ def select(root, req, operation):
         # Authorize the pinned predecessor before hashing or opening its file.
         check_scope(previous, req, cfg, grant)
         old_name = names.get(previous["snapshot"], previous.get("file"))
-        with contextlib.closing(connect(snapshot(root, previous["snapshot"], old_name))) as old:
+        with open_snapshot(root, previous["snapshot"], old_name) as old:
             prior_meta = metadata(old)
             check_scope(prior_meta, req, cfg, grant)
             require(
                 all(previous.get(k) == v for k, v in prior_meta.items()),
                 "selection_conflict",
             )
-            with contextlib.closing(connect(snapshot(root, pin, name))) as new:
+            with open_snapshot(root, pin, name) as new:
                 for table in ("unit", "reference", "term"):
                     prior = set(old.execute("SELECT * FROM " + table))
                     require(
@@ -470,8 +528,7 @@ def lookup(root, req, cache=None, *, candidate=False):
     )
     if candidate or "file" in selected:
         check_scope(selected, req, cfg, grant)
-    path = snapshot(root, pin, selected.get("file"))
-    with contextlib.closing(connect(path)) as db:
+    with open_snapshot(root, pin, selected.get("file")) as db:
         meta = metadata(db)
         check_scope(meta, req, cfg, grant)
         if not candidate:

@@ -142,7 +142,7 @@ class Faults(Folder):
         self.assertEqual(rows(self.live, 'SELECT count(*) FROM resource_revision'), [(1,)])
 
 
-class Overwrite(Folder):
+class OverwriteHistory(Folder):
     def test_each_replaced_row_stays_as_a_row_and_an_equal_row_has_no_second_form(self):
         self.base(self.live, 'one', 'two')
         with closing(sqlite3.connect(self.live)) as db, db:
@@ -188,6 +188,28 @@ class SecondFile(Folder):
                 self.assertIn(str(self.live), done.stderr)
                 self.assertEqual({path.name: path.read_bytes() for path in self.dir.iterdir()}, before)
 
+    def test_a_restore_into_another_folder_names_the_existing_file(self):
+        home, other = self.dir / 'home', self.dir / 'other'
+        home.mkdir()
+        other.mkdir()
+        (home / 'sources.jsonl').write_text('')
+        live, stream = self.base(home / 'kb.sqlite3', 'one', 'two', 'three'), self.dir / 'stream.jsonl'
+        done = program('catalog.py', '--db', live, 'jsonl')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        stream.write_text(done.stdout)
+        with closing(sqlite3.connect(live)) as db, db:      # an earlier state of the file is a second file too
+            row_write.write(db, 'source_document', ('Dlater', 'Fixture', 'Later'), columns=('document_id', 'issuer', 'title'))
+        done = program('catalog.py', '--db', other / 'second.sqlite3', 'restore', stream)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn('no second database file', done.stderr)
+        self.assertIn(str(live), done.stderr)
+        self.assertEqual(list(other.iterdir()), [])
+        # Records of another knowledge base, and the records of a file that is gone, get their file.
+        live.rename(self.dir / 'away')
+        self.base(live, 'four')
+        self.assertEqual(program('catalog.py', '--db', other / 'second.sqlite3', 'restore', stream).returncode, 0)
+        self.assertEqual(rows(other / 'second.sqlite3', "SELECT count(*) FROM source_document WHERE document_id LIKE 'D%'"), [(3,)])
+
     def test_a_folder_of_no_knowledge_base_and_a_sample_stay_allowed(self):
         self.base(self.live, 'one')
         self.assertEqual(program('ontology.py', '--db', self.dir / 'other.sqlite3', 'init').returncode, 0)
@@ -222,36 +244,91 @@ class RunFile(Folder):
 
 
 class ChangeRecord(Folder):
-    def test_the_record_holds_each_difference(self):
-        mine, new = self.base(self.live, 'one', 'two', 'three'), self.dir / 'new.sqlite3'
-        new.write_bytes(mine.read_bytes())
-        with closing(sqlite3.connect(mine)) as db, db:
-            db.execute("UPDATE source_document SET title='own' WHERE document_id='Done'")
-            db.execute("DELETE FROM source_document WHERE document_id='Dtwo'")
-            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('Dmine','I','local')")
-            db.execute('CREATE TABLE own_note(body)')
-            db.executemany('INSERT INTO own_note VALUES(?)', [(b'\x00\xff',), ('text',), ('text',), (1,), (1.0,), (None,)])
+    def test_the_record_is_complete_at_its_place_or_absent(self):
         target = self.dir / 'kb.sqlite3.changed.jsonl'
-        count = one_database.write_changes(mine, new, target, dict(format='fixture'))
-        header, *found = map(json.loads, target.read_text().splitlines())
-        self.assertEqual((header, len(found)), (dict(format='fixture'), count))
-        documents = {row['key']['document_id']: (row['changed'] and row['changed']['title'], row['new'] and row['new']['title'].strip())
-                     for row in found if row['table'] == 'source_document'}
-        self.assertEqual(documents, dict(Done=('own', 'Guide one'), Dtwo=(None, 'Guide two'), Dmine=('local', None)))
-        notes = [row['changed']['body'] for row in found if row['table'] == 'own_note']
-        self.assertEqual(sorted(map(json.dumps, notes)), sorted(map(json.dumps, [{'blob': '00ff'}, 'text', 'text', 1, 1.0, None])))
-        self.assertIn(dict(type='table', name='own_note'), [row['key'] for row in found if row['table'] == 'sqlite_schema'])
+        for end, left in (('finish', [target.name]), ('drop', [])):
+            with self.subTest(end):
+                record = one_database.ChangeRecord(target, dict(format='fixture'))
+                record.add('own_note', dict(rowid=1), dict(body=b'\x00\xff', size=float('inf')), None)
+                self.assertFalse(target.exists())
+                getattr(record, end)()
+                self.assertEqual([path.name for path in self.dir.iterdir()], left)
+                if left:
+                    self.assertEqual(list(map(json.loads, target.read_text().splitlines())), [dict(format='fixture'), dict(
+                        table='own_note', key=dict(rowid=1), changed=dict(body={'blob': '00ff'}, size={'real': 'inf'}), new=None)])
+                    record.drop()       # the write that the record belongs to did not happen
+                    self.assertEqual(list(self.dir.iterdir()), [])
 
-    def test_equal_files_give_no_line_and_an_unreadable_file_gives_an_error_and_no_record(self):
+
+class Overwrite(Folder):
+    """An overwrite accepts each file that a load accepts, and loses no row."""
+
+    def overwrite(self, *statements):
         self.base(self.live, 'one')
-        target = self.dir / 'record.jsonl'
-        self.assertEqual(one_database.write_changes(self.live, self.live, target, {}), 0)
-        target.unlink()
-        broken = self.dir / 'broken.sqlite3'
-        broken.write_bytes(HEADER + b'x' * 5000)
-        with self.assertRaises(sqlite3.Error):
-            one_database.write_changes(broken, self.live, target, {})
-        self.assertEqual(sorted(path.name for path in self.dir.iterdir()), ['broken.sqlite3', 'kb.sqlite3'])
+        with closing(sqlite3.connect(self.live)) as db:
+            db.executescript(';'.join(statements))
+        done = program('ontology.py', '--db', self.live, '--overwrite', 'load', self.records('new.json', dict(entities=[dict(entity_id='ex:New', kind='class')])))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(program('ontology.py', '--db', self.live, 'load', self.dir / 'new.json').returncode, 0)
+        kept = {}
+        for table, record in rows(self.live, "SELECT table_name,record FROM hist_replaced_row WHERE table_name<>'sqlite_schema' ORDER BY 1,2"):
+            kept.setdefault(table, []).append(json.loads(record))
+        self.live.unlink()
+        return kept
+
+    def test_a_table_with_a_counter_statistics_and_names_with_quotes(self):
+        for name, table, statements in (
+                ('counter', 'seq', ('CREATE TABLE seq(a INTEGER PRIMARY KEY AUTOINCREMENT, b)', "INSERT INTO seq(b) VALUES('z')")),
+                ('statistics', 'note', ('CREATE TABLE note(b)', "INSERT INTO note VALUES('z')", 'ANALYZE')),
+                ('space', 'own notes', ('CREATE TABLE "own notes"(b)', """INSERT INTO "own notes" VALUES('z')""")),
+                ('dash', 'own-notes', ('CREATE TABLE "own-notes"(b)', """INSERT INTO "own-notes" VALUES('z')""")),
+                ('keyword', 'order', ('CREATE TABLE "order"(b)', """INSERT INTO "order" VALUES('z')""")),
+                ('quote', 'a"b', ('CREATE TABLE "a""b"(b)', """INSERT INTO "a""b" VALUES('z')"""))):
+            with self.subTest(name):
+                self.assertEqual([row['b'] for row in self.overwrite(*statements)[table]], ['z'])
+
+    def test_the_text_of_an_own_word_index_stays(self):
+        kept = self.overwrite('CREATE VIRTUAL TABLE own_fts USING fts5(body)', "INSERT INTO own_fts VALUES('own words')")
+        self.assertEqual(kept['own_fts'], [dict(rowid=1, body='own words')])
+        # An index without its text keeps the tables of its words.
+        kept = self.overwrite("CREATE VIRTUAL TABLE bare USING fts5(body, content='')", "INSERT INTO bare(rowid,body) VALUES(7,'own words')")
+        self.assertTrue(kept['bare_data'])
+        # The rows of the content table hold the text of an index that names it.
+        kept = self.overwrite('CREATE TABLE text(body)', "CREATE VIRTUAL TABLE linked USING fts5(body, content='text')", "INSERT INTO text VALUES('own words')")
+        self.assertEqual((kept['text'][0]['body'], [name for name in kept if name.startswith('linked')]), ('own words', []))
+
+    def test_the_work_grows_with_the_count_of_the_entities_and_the_check_of_each_row_stays(self):
+        steps = {}
+        for count in (500, 2000):
+            path = self.base(self.dir / f'n{count}.sqlite3', *(f'n{number}' for number in range(count)))
+            with closing(one_database.open_whole(path, foreign_keys=True)) as db:
+                seen = []
+                db.set_progress_handler(lambda: seen.append(1), 1000)
+                one_database.replace_content(db, 'fixture')
+                steps[count] = len(seen)
+                self.assertEqual(db.execute('PRAGMA foreign_keys').fetchone(), (1,))
+        self.assertLess(steps[2000], 8 * steps[500], steps)
+
+    def test_an_absent_reference_stops_the_overwrite(self):
+        self.base(self.live, 'one')
+        before = content(self.live)
+        done = program('ontology.py', '--db', self.live, '--overwrite', 'load', self.records('bad.json', dict(
+            entities=[dict(entity_id='ex:x', kind='class')], facts=[dict(triple=['ex:x', 'rdfs:label', 'x'], object_kind='literal', passage_id='absent')])))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(content(self.live), before)
+
+
+class StoppedWrite(Folder):
+    def test_a_read_only_reader_gets_the_earlier_content(self):
+        from resource_store import dbopen
+        self.base(self.live, *NAMES, more='x' * 200)
+        load = self.records('load.json', dict(entities=[dict(entity_id='ex:k', kind='class')]))
+        for fault in ('stop-in-the-middle', 'stop-before-the-end'):
+            with self.subTest(fault):
+                self.assertEqual(program('ontology.py', '--db', self.live, '--overwrite', 'load', load, fault=fault).returncode, -signal.SIGKILL)
+                self.assertTrue(Path(f'{self.live}-journal').exists())
+                with closing(dbopen(self.live)) as db:
+                    self.assertEqual(db.execute('SELECT count(*) FROM kb_entity').fetchone()[0], len(NAMES))
 
 
 class Copies(Folder):
@@ -268,6 +345,38 @@ class Copies(Folder):
                                *map(str, args)], capture_output=True, text=True, cwd=self.dir, env=dict(os.environ, XDG_CONFIG_HOME=str(self.dir / 'config')))
         self.assertEqual(done.returncode, code, done.stderr)
         return done.stdout
+
+    def test_the_rows_of_a_write_ahead_log_count(self):
+        second = self.place / 'second.sqlite3'
+        with closing(sqlite3.connect(second, isolation_level=None)) as db, closing(sqlite3.connect(self.live)) as live:
+            db.execute('PRAGMA journal_mode=WAL')
+            db.execute('PRAGMA wal_autocheckpoint=0')
+            for table in ('kb_entity', 'source_document'):
+                db.execute(live.execute('SELECT sql FROM sqlite_schema WHERE name=?', (table,)).fetchone()[0])
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('Done','Fixture','Guide')")
+            size = second.stat().st_size, Path(f'{second}-wal').stat().st_size
+            found = json.loads(self.stats('--in', self.place, '--json'))
+            self.assertEqual([(Path(row['path']).name, row['relation']) for row in found['copies']], [('second.sqlite3', 'other_content')])
+            self.assertEqual((second.stat().st_size, Path(f'{second}-wal').stat().st_size), size)
+        second.unlink()
+        # The shared row stands in the log of the live file.
+        self.base(self.place / 'other.sqlite3', 'later')
+        with closing(sqlite3.connect(self.live, isolation_level=None)) as live:
+            live.execute('PRAGMA journal_mode=WAL')
+            live.execute('PRAGMA wal_autocheckpoint=0')
+            live.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('Dlater','Fixture','Guide')")
+            found = json.loads(self.stats('--in', self.place, '--json'))
+            self.assertEqual([(Path(row['path']).name, row['relation']) for row in found['copies']], [('other.sqlite3', 'other_content')])
+
+    def test_a_long_search_names_its_progress(self):
+        said, before = [], one_database.PROGRESS_SECONDS
+        one_database.PROGRESS_SECONDS = 0
+        try:
+            one_database.copies([self.live], [self.dir], lambda count, place: said.append(count))
+        finally:
+            one_database.PROGRESS_SECONDS = before
+        self.assertEqual(said, list(range(1, len(said) + 1)))
+        self.assertGreater(len(said), 1)
 
     def test_each_relation_and_each_file_that_is_no_copy(self):
         data = self.live.read_bytes()
@@ -379,7 +488,7 @@ class Program(unittest.TestCase):
         'kb/vector_index.py': 'a part of a search index in the cache folder', 'kb/pdf_pages.py': 'an image of a page', 'kb/acquire.py': 'an acquired source',
         'kb/project_catalog.py': 'a JSON setting', 'kb/loop_sandbox.py': 'program files; has_private_name leaves each database out',
         'kb/ocr.py': 'a page image and its result', 'kb/improve.py': 'program files and source lists; prepare_probe leaves each database out',
-        'kb/extract.py': 'a document and its extraction', 'harness/comparison.py': 'a result file',
+        'kb/extract.py': 'a document and its extraction', 'harness/comparison.py': 'a result file', 'harness/library.py': 'a member file of a library',
         'harness/benchmark/suites/construction.py': 'an empty invented database', 'harness/benchmark/suites/_knowledge.py': 'a cache file',
         'harness/benchmark/suites/evidence.py': 'a PDF', 'harness/benchmark/suites/scale.py': 'an invented database of the run',
         'harness/benchmark/suites/existing.py': 'an invented database in memory', 'tools/improvement-loop/iteration_file.py': 'a JSON setting',

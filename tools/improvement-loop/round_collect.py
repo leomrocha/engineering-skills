@@ -6,9 +6,9 @@ LOOP_DIR/iteration-N/proposals/P-*.json. It writes WORK/rounds/round-ROUND/colle
   proposals        each proposal file P-K.json (K a number) with kb, iteration, the proposal object, applied (true
                    when P-K.apply.json of kb/improve.py apply holds the status applied or a file P-K.applied.json of
                    TOOLS/apply_proposal.py lies beside it) and apply_status (the status of P-K.apply.json, or null)
-  builder_findings each finding with the cause builder or unclassified and the status open or reopened
+  builder_findings each finding with the cause builder or unclassified and the status not fixed or reopened (open in a file of an earlier version)
   reopened         each finding with the status reopened
-  same_check       check names with open builder or unclassified findings in 2 or more knowledge bases or 2 or more
+  same_check       check names with not fixed builder or unclassified findings in 2 or more knowledge bases or 2 or more
                    targets (the key targets of the finding line: the target names; else the target text of the line
                    of iterations.jsonl of last_iteration)
   reports          the report.md and to-review.md files of the iterations
@@ -53,7 +53,7 @@ for name, kb in kbs.items():
         record = dict(finding, kb=name)
         if status == 'reopened':
             reopened.append(record)
-        if status in ('open', 'reopened') and cause in ('builder', 'unclassified'):
+        if status in ('not fixed', 'open', 'reopened') and cause in ('builder', 'unclassified'):
             builder.append(record)
             key = finding.get('key')
             check = finding.get('check') or (key[0] if isinstance(key, list) and key else str(key))

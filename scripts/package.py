@@ -693,9 +693,9 @@ def row_limit(value):
 
 
 def add_library_commands(commands):
-    parser = commands.add_parser('library', help='List, read, check, resolve, complete or pack one subject library')
+    parser = commands.add_parser('library', help='List, read, check, resolve, complete, pack, import or stage one subject library')
     actions = parser.add_subparsers(dest='library_action', required=True)
-    listing = actions.add_parser('catalogue', help='List the libraries of the package and of the project')
+    listing = actions.add_parser('catalogue', help='List the libraries of the package and of the project, and the imports')
     listing.add_argument('--subject', help='Select the libraries with these words in one subject')
     listing.add_argument('--limit', type=row_limit, help='Number of rows, or all. The default is all')
     listing.add_argument('--after', help='Cursor of an earlier reply')
@@ -714,8 +714,17 @@ def add_library_commands(commands):
     packing = actions.add_parser('build', help='Pack one library in an archive')
     packing.add_argument('id', metavar='LIBRARY', help='ID, manifest path or archive path')
     packing.add_argument('archive', type=Path)
+    packing.add_argument('--member', action='append', default=[], metavar='ID',
+                         help='Pack this member only, with the files that it needs. Repeat it for each member')
     packing.add_argument('--accept', action='append', default=[], metavar='CODE',
                          help='Accept one finding of private text by its code in the message. Repeat it for each finding')
+    receiving = actions.add_parser('import', help='Write the library of an archive in the project as an inactive candidate')
+    receiving.add_argument('id', metavar='ARCHIVE')
+    staging = actions.add_parser('stage', help='Test one procedure of a library and store it as an inactive revision')
+    staging.add_argument('id', metavar='LIBRARY', help='ID, manifest path or archive path')
+    staging.add_argument('member', metavar='MEMBER')
+    staging.add_argument('--use', action='append', default=[], metavar='LIBRARY',
+                         help='Choose a required library, as in resolve. Repeat it for each library')
 
 
 def library_command(args):
@@ -733,7 +742,11 @@ def library_command(args):
         return library.show_check(Store(), args.id, ROOT)
     if args.library_action == 'resolve':
         return library.resolve(Store(), args.id, ROOT, args.use, args.phase)
-    return library.build(Store(), args.id, args.archive, ROOT, write_archive, args.accept)
+    if args.library_action == 'import':
+        return library.receive(Store(), args.id, ROOT)
+    if args.library_action == 'stage':
+        return library.stage(Store(), args.id, args.member, ROOT, args.use)
+    return library.build(Store(), args.id, args.archive, ROOT, write_archive, args.accept, args.member)
 
 
 def main():

@@ -163,7 +163,7 @@ def iteration(ctx, index, round_number, launch=1, *, limits=None, add_sources=Tr
                 failures.append(end)
                 break
             positions = take(list(range(max(1, last["builder_open"]))), bound["builderTasks"],
-                             "builder-change task positions", "their findings stay open")
+                             "builder-change task positions", "their findings stay not fixed")
             count = len(positions)
             for item in positions:
                 role = ("writer", "reviewer", "fixer")[builder_round - 1]

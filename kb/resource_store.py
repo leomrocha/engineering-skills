@@ -1,4 +1,5 @@
 """Relational repository for reviewed, versioned common resources."""
+from contextlib import closing, suppress
 from datetime import datetime, date
 import hashlib
 import json
@@ -116,6 +117,8 @@ def public_only(db):
     names={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     derived={name+suffix for name in ('resource_fts','statement_fts','discovery_fts') for suffix in
              ('','_data','_idx','_content','_docsize','_config')}
+    # SQLite keeps its own tables (sqlite_sequence, sqlite_stat1): no program can create a name with this prefix.
+    names={name for name in names if not name.startswith('sqlite_')}
     require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES+MEDIA_TABLES+DISCOVERY_TABLES)-derived-{HISTORY_TABLE}
             -({'kb_merge_receipt'} if merge_receipt_contract(db) else set()),
             'expected a common knowledge database')
@@ -181,7 +184,18 @@ def verify_common(db,*,sealed=False):
         require(not db.execute('PRAGMA foreign_key_check').fetchone(),'broken common dependency')
 
 
+def end_stopped_write(path):
+    """Give a file the content of before a stopped write. The rollback journal FILE-journal of a stopped process closes the
+    file for each connection with mode=ro, and one connection with the right to write applies it. The write of a running
+    process holds its lock, so SQLite leaves its journal alone. A refusal stays for the caller: its read names it."""
+    if not Path(f'{path}-journal').exists():
+        return
+    with suppress(sqlite3.Error),closing(sqlite3.connect(Path(path).resolve().as_uri()+'?mode=rw',uri=True,timeout=1)) as db:
+        db.execute('SELECT 1 FROM sqlite_schema LIMIT 1').fetchone()
+
+
 def dbopen(path,mode='ro'):
+    end_stopped_write(path)
     db=sqlite3.connect(Path(path).resolve().as_uri()+'?mode='+mode,uri=True)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')

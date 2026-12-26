@@ -136,7 +136,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
     "refreshed_at": "2026-01-02T03:04:05+00:00", "coverage": "complete", "bytes": 1048576}
    ```
 
-   `kb/collection_load.py` writes this receipt for the file of a `switch`, of an `export` and of a `refresh`, with `sha256`. A reader compares the content with this digest: a changed file does not answer, and the cause is `receipt`. A receipt without `sha256` gets a test of the size, and `verified` names the test.
+   `kb/collection_load.py` writes this receipt for the file of a `switch`, of an `export` and of a `refresh`, with `sha256`. A reader compares the content with this digest: a changed file does not answer, and the cause is `receipt`. A receipt without `sha256` gets a test of the size, and `verified` names the test. During a refresh the receipt holds `write_mark`: the change counter and the application ID of the SQLite header after the write. The key `earlier` describes the content before the write.
 
    The receipt of an export also holds `scope` (tables and refused records), `operations` (supported and absent) and `contents`. `earlier` describes the file before a replacement that did not end.
 
@@ -221,7 +221,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
 9. **Return to a file.**
 
-   `export` writes the complete present state into a new file: records, refused records, views, triggers and word indexes. It compares the file with the server before the file gets its name. `switch --to sqlite` makes this file the writer when the server took no change after the export.
+   `export` writes the complete present state into one file: records, refused records, views, triggers and word indexes. It writes in one transaction and compares the content with the server before the commit. A repeated export to the same file writes the changed rows only. When the project has an exported offline copy at another place, `export` writes no byte and names this copy: `refresh` writes into it, and `switch --to sqlite --file` takes it. `switch --to sqlite` makes this file the writer when the server took no change after the export.
 
    ```sh
    uv run --extra postgresql python -B kb/collection_load.py export --kb software-engineering --to copies/software.sqlite3
@@ -235,7 +235,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
 10. **Refresh the offline copy, and return after an outage.**
 
-   `refresh` brings the offline copy to the present state of the server. It writes and compares a new file, and the earlier copy answers until the new one is complete. `--to FILE` names a new place and changes `offline_copy`. The original file of a `switch` is no target. No program of this package starts a refresh by itself.
+   `refresh` brings the offline copy to the present state of the server. It writes the changed rows into this file in one transaction and compares them with the server before the commit. The earlier content answers until the commit. After a stopped refresh, the next reader gets the earlier content back from the journal of SQLite, and this reader needs the right to write the file. Changed pages above 1 GiB go into the file before the commit, and a reader then waits for the end of the refresh. `--to FILE` names the first place and changes `offline_copy`. For another place, move the file with `FILE.copy.json` and `FILE.writer.json` first. The original file of a `switch` is no target. No program of this package starts a refresh by itself.
 
    ```sh
    uv run --extra postgresql python -B kb/collection_load.py refresh --kb software-engineering --to copies/software.sqlite3 --save
@@ -243,7 +243,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/resources.py storage check --kb software-engineering
    ```
 
-   The status `unchanged` means that the server holds the revision of the file: the receipt gets the new time only. When the content of the local file differs from its receipt, `changed_file` names a record `NAME.changed-SHA12.jsonl`: the digests, the time, and one line for each row that differs between the local file and the new one. No second database file stays. A local file that the program cannot read stops the refresh and stays in its place. A server with row rules for the role gives no copy, and the cause is `permission`.
+   The status `unchanged` means that the server holds the revision of the file: the receipt gets the new time only. When the content of the local file differs from its receipt, `changed_file` names a record `NAME.changed-SHA12.jsonl`: the digests, the time, the revision of the server, and one line for each row that differs between the local content and the new one. The refresh writes no second database file. A local file that the program cannot read stops the refresh and stays in its place. A server with row rules for the role gives no copy, and the cause is `permission`.
 
    After an outage, the first reply of the server holds `returned` with the start and the end of the outage, `pending_writes` and `settlement` (`complete` or `open`). The return of the service does not end the settlement: run `settle` for that. Before the return, the call compares the server, the database, the rights, the tables and the revision with the known state. `state` of `storage show` holds these values.
 

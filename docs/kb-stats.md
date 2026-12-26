@@ -33,7 +33,7 @@ Exit codes: 0 for a completed observation, 2 for a usage error, 3 for a store wi
 
 ## Copies of a database
 
-A knowledge base has one database file. `--copies` finds each file that breaks this rule. The command opens each file read-only, writes nothing and removes nothing.
+A knowledge base has one database file. `--copies` finds each file that breaks this rule. The command opens each file read-only, writes nothing and removes nothing. The rows of a write-ahead log count. During a long search, stderr names the count of the read files and the present folder every 10 seconds.
 
 - The live files are the files of the scope and each `--path`. `--in DIR` names a folder of the search. Without `--in`, the command searches the project or the checkout.
 - `second_name`: a hard link or a symbolic link to a live file.

@@ -1,4 +1,4 @@
-"""Qualify an exact reviewed routing patch in a disposable package installation."""
+"""Qualify an exact reviewed patch in a disposable package installation: the routing cases and the replay cases of its review."""
 import argparse
 import hashlib
 import json
@@ -115,9 +115,47 @@ def apply_patch(root, data, paths, reverse):
         raise ValueError('result differs from reviewed header change')
 
 
-def invoke(root, args):
-    return subprocess.run([sys.executable, '-IB', str(root / 'scripts/package.py'), *args],
+def invoke(root, args, program='scripts/package.py', options=('-IB',)):
+    return subprocess.run([sys.executable, *options, str(root / program), *args],
                           cwd=root, capture_output=True, text=True, timeout=15)
+
+
+def replay_cases(review, names):
+    """The optional cases of the review: each one runs a Python file of the package and states the exact exit code, and
+    the exact output when the key stdout exists."""
+    if 'replay' not in review:
+        return []
+    cases = review['replay']
+    if not isinstance(cases, list) or not cases:
+        raise ValueError('replay: expected a list of cases')
+    for case in cases:
+        if (not isinstance(case, dict) or not {'id', 'args', 'returncode'} <= case.keys() <= {'id', 'args', 'returncode', 'stdout'}
+                or not isinstance(case['id'], str) or not case['id'].strip() or type(case['returncode']) is not int
+                or not isinstance(case.get('stdout', ''), str) or not isinstance(case['args'], list) or not case['args']
+                or not all(isinstance(arg, str) for arg in case['args'])):
+            raise ValueError('replay: a case holds id, args, returncode and the optional stdout')
+        if case['args'][0] not in names or not case['args'][0].endswith('.py'):
+            raise ValueError(f"replay {case['id']}: args[0] is no Python file of the package")
+    if len({case['id'] for case in cases}) != len(cases):
+        raise ValueError('replay: the id of a case occurs two times')
+    return cases
+
+
+def run_replay(root, receipt, stage, cases):
+    """Run each replay case on the package of this stage. Return its exit code and its output by case."""
+    before, results = snapshot(root), {}
+    for case in cases:
+        try:
+            # A program of the package can import the files beside it, so its folder stays on the module path.
+            done = invoke(root, case['args'][1:], case['args'][0], ('-E', '-s', '-B'))
+            results[case['id']] = (done.returncode, done.stdout if 'stdout' in case else None)
+        except subprocess.TimeoutExpired:
+            results[case['id']] = None
+        expected = (case['returncode'], case.get('stdout'))
+        receipt['replay_cases'].append(dict(stage=stage, id=case['id'], passed=results[case['id']] == expected))
+        if snapshot(root) != before:
+            raise ValueError(f"replay {case['id']}: the case changed installation files")
+    return results
 
 
 def qualify(package, patch, review, receipt):
@@ -147,11 +185,19 @@ def qualify(package, patch, review, receipt):
         paths = set(review['paths'])
         if not paths or not paths <= before.keys():
             raise ValueError('expected reviewed distribution paths')
+        cases = replay_cases(review, before.keys())
         baseline = route_capability(root)
         receipt['baseline_route'] = baseline
         run_cases(root, receipt, 'original', baseline)
         if snapshot(root) != before:
             raise ValueError('original checks changed installation files')
+        gains = []
+        if cases:
+            receipt['replay_cases'] = []
+            original = run_replay(root, receipt, 'original', cases)
+            gains = [row['id'] for row in receipt['replay_cases'] if not row['passed']]
+            if not gains:
+                raise ValueError('replay: each case passes on the original package, so the patch shows no improvement')
         for reverse in (False, True):
             apply_patch(root, data, paths, reverse)
             after = snapshot(root)
@@ -166,8 +212,15 @@ def qualify(package, patch, review, receipt):
             run_cases(root, receipt, stage, expected)
             if snapshot(root) != after:
                 raise ValueError('case changed installation files')
+            if cases:
+                results = run_replay(root, receipt, stage, cases)
+                failed = [row['id'] for row in receipt['replay_cases'] if row['stage'] == stage and not row['passed']]
+                if not reverse and failed:
+                    raise ValueError(f"replay: cases fail on the patched package: {', '.join(failed)}")
+                if reverse and results != original:
+                    raise ValueError('replay: the results after the rollback differ from the original package')
         receipt.update(state='VERIFIED_LOCAL', review=review, rollback_exact=True,
-                       effect='route added' if baseline == 'absent' else 'no regression, no improvement shown')
+                       effect=f"improvement shown: {', '.join(gains)}" if gains else 'route added' if baseline == 'absent' else 'no regression, no improvement shown')
 
 
 def main():

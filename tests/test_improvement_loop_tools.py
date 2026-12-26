@@ -43,11 +43,26 @@ class ToolFilesTest(unittest.TestCase):
         result = subprocess.run([sys.executable, '-B', str(TOOLS / 'targets.py'), 'check',
                                  str(TOOLS / 'targets.json')], capture_output=True, text=True, cwd=ROOT)
         line = json.loads(result.stdout.strip().splitlines()[-1])
-        self.assertEqual((line['ok'], line['errors'], line['kbs'], line['targets']), (True, [], 3, 9))
+        self.assertEqual((line['ok'], line['errors'], line['kbs'], line['targets'], line['engine']), (True, [], 3, 9, 6))
         data = json.loads((TOOLS / 'targets.json').read_text(encoding='utf-8'))
         for kb in data['kbs']:
             for key in ('kb', 'db', 'build_out', 'loop_dir', 'staging', 'files_dir'):
                 self.assertFalse(str(kb[key] or '').startswith('/'), (kb['name'], key))
+
+    def test_the_engine_targets_are_optional_and_checked(self):
+        data = json.loads((TOOLS / 'targets.json').read_text(encoding='utf-8'))
+        first = data['engine'][0]
+        for engine, ok, reason in ((None, True, ''), ([dict(first, paths=['kb/absent.py'])], False, 'no tracked path'), ([first, first], False, 'occurs 2 times'),
+                                   ([dict(name='a', kind='domain', domain='x')], False, 'kind'), ([dict(first, paths=[])], False, 'paths'), ({}, False, 'no list')):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as folder:
+                given = {key: value for key, value in data.items() if key != 'engine'}
+                path = Path(folder) / 'targets.json'
+                path.write_text(json.dumps(given if engine is None else dict(given, engine=engine)), encoding='utf-8')
+                result = subprocess.run([sys.executable, '-B', str(TOOLS / 'targets.py'), 'check', str(path)],
+                                        capture_output=True, text=True, cwd=ROOT)
+                line = json.loads(result.stdout.strip().splitlines()[-1])
+                self.assertEqual((line['ok'], line['targets']), (ok, 9), result.stderr)
+                self.assertIn(reason, ' '.join(line['errors']))
 
     def test_run_config_names_roles_only(self):
         config = json.loads((TOOLS / 'run-config.json').read_text(encoding='utf-8'))

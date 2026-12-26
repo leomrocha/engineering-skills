@@ -28,6 +28,7 @@ class Relational(unittest.TestCase):
         stream.write_text(export)
         self.call('catalog.py','--db',dest,'restore',stream)
         self.assertEqual(self.call('catalog.py','--db',dest,'jsonl'),export)
+        self.assertEqual(self.call('catalog.py','--db',dest,'find','verification'),self.call('catalog.py','--db',source,'find','verification'))
         triples=self.call('catalog.py','--db',source,'triples')
         self.assertIn('<',triples)
         self.assertEqual(self.call('catalog.py','--db',dest,'triples'),triples)
@@ -76,10 +77,12 @@ class Relational(unittest.TestCase):
         self.assertEqual(undated,rows)
         export=self.work/'export.jsonl'
         export.write_text(self.call('catalog.py','--db',DB,'jsonl'))
+        # The tracked database is the one file of these records.
         db=self.work/'fresh.sqlite3'
-        self.call('catalog.py','--db',db,'restore',export)
-        self.assertEqual(self.call('catalog.py','--db',db,'find','verification'),
-                         self.call('catalog.py','--db',DB,'find','verification'))
+        done=subprocess.run([sys.executable,'-B',ROOT/'kb/catalog.py','--db',db,'restore',export],cwd=self.work,text=True,capture_output=True)
+        self.assertNotEqual(done.returncode,0)
+        self.assertIn(f'The records belong to the existing file {DB}',done.stderr)
+        self.assertFalse(db.exists())
 
     @needs_old_schema
     def test_the_tracked_export_holds_each_row_of_the_database(self):

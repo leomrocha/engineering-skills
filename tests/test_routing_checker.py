@@ -102,6 +102,44 @@ class RoutingCheckerTests(unittest.TestCase):
         self.assertIn('logbook',description)
         self.assertIn('routing',description)
 
+    def replayed(self, cases, after=None):
+        """A review with replay cases for a patch of the program that resolves a role."""
+        package,change,review=self.fixture(CURRENT,after or CURRENT.replace("json.dumps({'id':a.role})","json.dumps({'id':a.role.strip()})"))
+        return package,change,dict(review,replay=cases)
+
+    CASE=dict(id='role with a space',args=[CLI,'resolve',' architect '],returncode=0,stdout='{"id": "architect"}\n')
+    SAME=dict(id='plain role',args=[CLI,'resolve','architect'],returncode=0,stdout='{"id": "architect"}\n')
+
+    def test_replay_cases_show_the_improvement_and_the_rollback(self):
+        r=self.execute(self.replayed([self.CASE,self.SAME]),True)
+        self.assertEqual((r['effect'],r['state']),('improvement shown: role with a space','VERIFIED_LOCAL'))
+        self.assertEqual([(row['stage'],row['id'],row['passed']) for row in r['replay_cases']],
+                         [('original','role with a space',False),('original','plain role',True),('replay','role with a space',True),
+                          ('replay','plain role',True),('rollback','role with a space',False),('rollback','plain role',True)])
+        self.assertEqual(len(r['checks']),15)
+        code=dict(id='exit code',args=[CLI,'resolve'],returncode=0)
+        after=CURRENT.replace("add_argument('role')\nr=","add_argument('role',nargs='?')\nr=")
+        self.assertNotEqual(after,CURRENT)
+        self.assertEqual(self.execute(self.replayed([code],after),True)['effect'],'improvement shown: exit code')
+
+    def test_replay_without_a_gain_or_with_a_failure_blocks(self):
+        wrong=dict(self.CASE,stdout='other\n')
+        for cases,reason in (([self.SAME],'shows no improvement'),([self.CASE,wrong|dict(id='wrong')],'cases fail on the patched package: wrong'),
+                             ([],'expected a list'),([self.CASE]*2,'two times'),([dict(self.CASE,args=['absent.py'])],'no Python file'),
+                             ([dict(self.CASE,returncode='0')],'a case holds'),([dict(self.CASE,more=1)],'a case holds')):
+            with self.subTest(reason=reason):
+                r=self.execute(self.replayed(cases),False)
+                self.assertIn(reason,r['reason'])
+                self.assertNotIn('effect',r)
+
+    def test_a_replay_with_another_result_after_the_rollback_blocks(self):
+        real=checker.run_replay
+        def changed(root,receipt,stage,cases):
+            results=real(root,receipt,stage,cases)
+            return {} if stage=='rollback' else results
+        with patch.object(checker,'run_replay',side_effect=changed), self.assertRaisesRegex(ValueError,'after the rollback differ'):
+            checker.qualify(*self.replayed([self.CASE]),{'checks':[]})
+
     def test_malformed_and_nonobject_resolver_output(self):
         for output in ("print('broken-json')", "print('null')", "print('[]')"):
             with self.subTest(output=output):

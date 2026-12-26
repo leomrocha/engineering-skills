@@ -16,10 +16,11 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import time
 
 from file_cache import store as store_cache, stored_path
 from project_catalog import project_binding, write_project_file
-from resource_store import dbopen, parse_json
+from resource_store import dbopen, end_stopped_write, parse_json
 
 ROUTES = ('sqlite', 'postgresql', 'postgresql-or-offline-copy')
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
@@ -438,8 +439,47 @@ def file_digest(path):
     return value
 
 
+WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.6)     # seconds between two tests of a file that a refresh writes
+
+
+def write_mark(head):
+    """The text that names one write of a file: the change counter and the application ID of the first 100 bytes of SQLite. A
+    refresh gives each write its own random application ID, and each later write of any program raises the counter."""
+    return (head[24:28] + head[68:72]).hex()
+
+
+def describes(part, path):
+    """True when a part of a receipt describes the content of the file at path: its size, then its write_mark and its sha256."""
+    try:
+        with open(path, 'rb') as file:
+            head = file.read(100)
+            size = os.fstat(file.fileno()).st_size
+    except OSError:
+        return False
+    return (part.get('bytes') == size and ('write_mark' not in part or part['write_mark'] == write_mark(head))
+            and part.get('sha256', '') in ('', file_digest(path)))
+
+
 def offline_copy(route, samples=()):
-    """The receipt of a valid offline copy of a route. Another file raises a StoreFault with the cause absent, sample or receipt."""
+    """The receipt of a valid offline copy of a route. Another file raises a StoreFault with the cause absent, sample or receipt.
+
+    A refresh writes into the file in one transaction. A stopped refresh gives the earlier content back first, and a reader
+    that meets the end of a running one tests the file again."""
+    path = route.offline_copy
+    state = lambda: path and (path_stamp(path), path_stamp(receipt_file(path)))
+    for wait in (*WAITS, None):
+        if path is not None:
+            end_stopped_write(path)
+        before = state()
+        try:
+            return _offline_copy(route, samples)
+        except StoreFault as fault:
+            if fault.cause != 'receipt' or wait is None or before == state() and not os.path.exists(f'{path}-journal'):
+                raise
+        time.sleep(wait)
+
+
+def _offline_copy(route, samples):
     path = route.offline_copy
     if path is None:
         raise StoreFault('absent', 'the setting names no offline copy')
@@ -474,16 +514,16 @@ def offline_copy(route, samples=()):
     except (TypeError, ValueError):
         raise StoreFault('receipt', 'the receipt of the offline copy gives no valid time in refreshed_at') from None
     stamp = path_stamp(path)
-    # During a replacement the receipt names the new file and, in the key earlier, the file that it replaces.
+    # During a refresh the receipt names the new content and, in the key earlier, the content that it replaces.
     parts = [part for part in (receipt, receipt.get('earlier')) if isinstance(part, dict) and _text(part.get('revision'))
              and _text(part.get('refreshed_at')) and stamp
              and type(part.get('bytes')) is int and part['bytes'] == stamp[2]]
     if not parts:
         raise StoreFault('receipt', 'the size of the offline copy differs from its receipt')
-    found = next((part for part in parts if 'sha256' not in part or part['sha256'] == file_digest(path)), None)
+    found = next((part for part in parts if describes(part, path)), None)
     if found is None:
         raise StoreFault('receipt', 'the content of the offline copy differs from the SHA-256 of its receipt')
-    return dict(found, verified='sha256' if 'sha256' in found else 'size', stamp=stamp)
+    return dict(found, verified=next((test for test in ('sha256', 'write_mark') if test in found), 'size'), stamp=stamp)
 
 
 def connect_collection(profile, collection):

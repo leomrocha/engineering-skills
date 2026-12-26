@@ -671,8 +671,9 @@ JOIN=4      # live results of one level that join into one result of the next le
 PAGE=1000
 PLAIN_READER=dict(model='google/byt5-small',tokenizer='byt5',framing='independent-jsonl',
                   context=65536,instructions=4096,inputs=8192,output=8192)
-STATES=('not started','not fixed','running','not confirmed','fixed','obsolete')
+STATES=('not started','not fixed','running','not confirmed','partly fixed','fixed','obsolete')
 ENDED=('fixed','obsolete')
+REPAIRS=('confirmed','unconfirmed','not fixed','open')     # an earlier entry names the state not fixed with the word open
 
 
 def position(ref):
@@ -761,7 +762,7 @@ def validate_event(row,dated=False):
         refs=row.get('refs',{})
         check(isinstance(refs,dict) and isinstance(refs.get('request'),str) and refs['request'].strip()
               and not set(refs)-{'request','action','correction','result'},'request and typed refs required')
-        check(row.get('repair') in ('confirmed','unconfirmed','open'),'missing repair state')
+        check(row.get('repair') in REPAIRS,'missing repair state')
         if row['repair']=='confirmed':
             check(bool(refs.get('result')),'confirmation needs a result reference')
     if row.get('candidate')=='skill':
@@ -934,26 +935,53 @@ def unpack(groups):
     return [dict(group['context'],**row) for group in groups for row in group['entries']]
 
 
+def defect_state(row):
+    value=' '.join(row['outcome'].casefold().split()) if isinstance(row.get('outcome'),str) else None
+    return value if value in STATES else None
+
+
 def counted(rows):
-    """The counter of one group, and its defects with the present state and the history of each one."""
+    """The counter of one group, its defects with the present state and the history of each one, and each return after an end.
+
+    An entry without a case that ends its `same_cause_as` ends the defect of that entry, or each earlier defect without a case.
+    """
     defects={}
     occurrences=[]
+    returns=[]
+    ended=False
+    keys={}
+    named=set()    # a test or a decision without a state names no defect
     for row in rows:
         key=row.get('case') or row['ref']
+        state=defect_state(row)
+        linked=keys.get(row.get('same_cause_as')) if not row.get('case') and state in ENDED else None
+        keys.update((ref,linked or key) for ref in row_refs(row))
+        if linked:
+            for defect in [defects[linked]] if defects[linked]['case'] else [d for d in defects.values() if not d['case']]:
+                defect['state']=state
+                defect['history'].append(dict(ref=row['ref'],date=row['date'],state=state))
+            named.add(linked)
+            ended=True
+            continue
         new=key not in defects
         defect=defects.setdefault(key,dict(case=row.get('case'),state=None,history=[]))
-        value=' '.join(row['outcome'].casefold().split()) if isinstance(row.get('outcome'),str) else None
-        state=value if value in STATES else None
         before=defect['state']
         # An entry without a state reports the defect again. A correction without a state does not.
-        again=state==before or (state is None and row['kind']!='correction') or (before in ENDED and state not in (*ENDED,None))
+        # A second correction after a return is no occurrence.
+        again=(state==before and state not in ENDED) or (state is None and row['kind']!='correction') or (before in ENDED and state not in (*ENDED,None))
         if row['kind'] not in ('test','decision') and (new or again):
             occurrences.append(row)
+            named.add(key)
+            if ended and state not in ENDED:
+                returns.append(dict(ref=row['ref'],date=row['date'],case=row.get('case')))
+                ended=False
+        ended=ended or state in ENDED
         if state:
+            named.add(key)
             defect['state']=state
             defect['history'].append(dict(ref=row['ref'],date=row['date'],state=state))
     dates=[row['date'] for row in occurrences]
-    return dict(count=len(dates),first=dates[0] if dates else None,last=dates[-1] if dates else None),list(defects.values())
+    return dict(count=len(dates),first=dates[0] if dates else None,last=dates[-1] if dates else None),[d for key,d in defects.items() if key in named],returns
 
 
 def cause_groups(rows):
@@ -962,7 +990,7 @@ def cause_groups(rows):
     found=[]
     gathered,idle=gather(rows)
     for group in gathered:
-        counter,defects=counted(group)
+        counter,defects,returns=counted(group)
         states={}
         for defect in defects:
             key=defect['state'] or 'no state'
@@ -972,7 +1000,7 @@ def cause_groups(rows):
             kinds[row['kind']]=kinds.get(row['kind'],0)+1
         found.append(dict(counter,cause=next((r['cause'] for r in group if r.get('cause')),group[0]['text']),
             component=group[0].get('component'),components=list(dict.fromkeys(r['component'] for r in group if r.get('component'))),
-            context=shared_context(group),states=states,defects=defects,
+            context=shared_context(group),states=states,defects=defects,returns=returns,
             refs=[r['ref'] for r in group],duplicates=[ref for r in group for ref in r.get('duplicates',[])],
             conflicts=[dict(event_id=i,refs=conflicts[i]) for i in dict.fromkeys(r.get('event_id') for r in group) if i in conflicts],
             kinds=kinds,candidate=any(r.get('candidate') for r in group) or
@@ -1016,10 +1044,10 @@ def signal_counts(rows):
     signals={}
     for row in rows:
         if row.get('signal'):
-            item=signals.setdefault(row['signal'],dict(count=0,confirmed=0,unconfirmed=0,open=0,refs=[]))
+            item=signals.setdefault(row['signal'],{'count':0,'confirmed':0,'unconfirmed':0,'not fixed':0,'refs':[]})
             item['count']+=1
-            if row.get('repair') in ('confirmed','unconfirmed','open'):
-                item[row['repair']]+=1
+            if row.get('repair') in REPAIRS:
+                item['not fixed' if row['repair']=='open' else row['repair']]+=1
             item['refs'].append(row['ref'])
     return signals
 
@@ -1607,14 +1635,14 @@ def action(store,args):
         check(job['state']=='success' and result['handoff']==job['handoff'] and
               all(isinstance(result.get(k),str) and result[k].strip() for k in ('owner','outcome','test_ref')),
               'completed handoff and pinned improvement result required')
-        check(result.get('status') in ('open','failure','closed'),'explicit improvement status required')
+        check(result.get('status') in ('not fixed','open','failure','closed'),'explicit improvement status required')
         data=store.read('handoff-'+args.batch+'.json')
         check(digest(data)==job['handoff'],'changed handoff')
         work=json.loads(data)
         candidates={r['ref'] for k in ('knowledge_candidates','skill_candidates') for r in work[k]}
         dispositions=result.get('dispositions',{})
         check(isinstance(dispositions,dict) and set(dispositions)==candidates,'one disposition per candidate required')
-        check(all(d in ('pending','open','accepted','rejected') for d in dispositions.values()),'invalid disposition')
+        check(all(d in ('pending','not confirmed','open','accepted','rejected') for d in dispositions.values()),'invalid disposition')
         if result['status']=='closed':
             check(all(d in ('accepted','rejected') for d in dispositions.values()),'unresolved candidate')
             for row in work['knowledge_candidates']:

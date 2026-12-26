@@ -45,7 +45,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
 4. **Define a procedure**
 
-   A [subject library](libraries.md) can name the contract file as a member of kind `procedure`. Its manifest repeats no field of the contract.
+   A [subject library](libraries.md) can name the contract file as a member of kind `procedure`. Its manifest repeats no field of the contract. `library stage LIBRARY MEMBER` tests a contract with the files of its library, see [Share between two projects](libraries.md#share-between-two-projects).
 
    Add the optional object `definition` to a contract of `eng_sk stage` or to the specification of `eng_sk_procedure stage`. Every field of it is optional. A list `[]` is a statement: `"effects": []` says that the procedure has no effect. The code never fills an absent field. For a compiled resource, the record states `goal`, `inputs`, `outputs`, `steps` and `references`, so the definition cannot state them.
    ```json
@@ -211,3 +211,39 @@ The [operator launcher](harness.md) looks up a project operation when a request 
    `eng_sk cancel REQUEST_ID` ends the running step and starts no further step. After a process that ended, `eng_sk recover REQUEST_ID` and `eng_sk resume REQUEST_ID` continue after the last stored step.
 
    `uv run --offline --no-sync python -B benchmarks/partial_reuse.py` in the source checkout shows these cases with invented procedures.
+
+## End a part of a work plan
+
+`scripts/part_end.py` ends one part of a work plan in a source checkout. It runs eight steps in a fixed order and stops at the first absent proof. The [capability](../contracts/capabilities.json) `part-end` registers it, so `eng_sk_procedure find "end a part"` returns it.
+
+    uv run python -B scripts/part_end.py run SPEC --out DIR
+    uv run python -B scripts/part_end.py status --out DIR
+
+`SPEC` is a JSON file. A command is a list of texts. It starts in a clean copy of the commit without the databases `kb/**/*.sqlite3`, and it can hold `{copy}` (the clean copy) and `{root}` (the repository):
+
+```json
+{"part": "part 1", "commit": "HEAD", "checkpoint": "HEAD~1", "paths": ["program.py"],
+ "heldout": {"command": ["python3", "-B", "/private/cases.py", "{copy}"], "files": {"/private/cases.py": "SHA-256"}},
+ "suite": {"command": ["python3", "-B", "scripts/run_tests.py"]},
+ "repeat": [{"name": "modules that need the checkout", "command": ["python3", "-B", "{root}/scripts/run_tests.py", "{root}/{failed}"]}],
+ "tag": {"name": "part-1", "subject": "Result for the user", "text": "Requirement IDs and limits."},
+ "log": {"store": "_local/project-log", "project": "project-A", "cases": ["case-1"]},
+ "plan": {"file": "_local/PLAN.md", "old": "- part 1: running", "new": "- part 1: done"}}
+```
+
+| Step | Proof | Stops when |
+|---|---|---|
+| `copy` | The commit ID, the count of files and the digest of the archive | The commit gives no file |
+| `digests` | The Git ID of each file of `paths` | The working tree differs from the commit |
+| `held-out` | The exit code, the output and the digests of the frozen files before and after | A frozen file is absent or changed, or the command fails |
+| `suite` | The exit code, the output, the count of tests and `not_passed`: the modules that did not pass | The command fails and its report names no such module, or no test ran, or each test was skipped |
+| `repeat` | The same for each group, and a pass of each module of `not_passed`. An empty list needs `repeat_reason` | One group fails, or no group shows a pass of a module of `not_passed` |
+| `tag` | The annotated tag on the commit, without a personal name | The tag exists on another commit or with another text |
+| `log` | The reference of the entry with the state `fixed` for each case | The log holds no earlier entry of a case in the project, or the program cannot read or write the log |
+| `plan` | The file and the line | The line `old` does not occur exactly one time |
+
+A test that needs a database or Git does not pass in the clean copy. `scripts/run_tests.py` then ends with the exit code 1 and names each module on a line `NOT PASSED: MODULE`. The step `suite` accepts this report, and `repeat` must show a pass of each module, also through `scripts/run_tests.py`. The program accepts the exit code 1 of no other test runner. A word of a `repeat` command with `{failed}` stands one time for each of these modules. `{root}/{failed}` runs them in the repository, which holds the databases. A group with `{failed}` does not run when each module passed.
+
+The program reads the names of `cases` before the first step. A case without an entry of the project gives the exit code 2, and no step runs. An empty list `cases` appends nothing.
+
+Each step writes `DIR/steps/NAME.json`. After a correction, the same command keeps the valid proofs and continues at the first absent one. Another commit or another specification starts at the first step. Exit code 0: each step has its proof. Exit code 1: stopped, with `stopped_at` and `reason`. Exit code 2: wrong specification. The program pushes nothing and copies no database.

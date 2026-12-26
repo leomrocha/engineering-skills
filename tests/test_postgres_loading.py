@@ -592,7 +592,8 @@ class WayBack(LoadCase):
                         self.command('export', '--to', str(path))
                     done = subprocess.run([sys.executable, '-B', '-c', code, str(fixture.ROOT / 'kb'), step, 'export', '--kb', KB, '--profile', 'team',
                                            *self.project.places(), '--to', str(path)], cwd=self.project.root, env=self.project.environment(**DRIVER))
-                    self.assertEqual((done.returncode, path.exists()), (9, earlier))
+                    # The program writes the marker inside the transaction, and the file holds no content before the commit.
+                    self.assertEqual((done.returncode, path.exists()), (9, earlier or step == '.writer.json'))
                     other = path.with_name(f'.{path.name}.{os.getpid()}.part')
                     other.write_text('an export that runs')
                     self.assertEqual(self.command('export', '--to', str(path))['status'], 'complete')

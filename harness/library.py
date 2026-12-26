@@ -1,8 +1,9 @@
-"""Read, check, list, resolve, complete and pack one subject library.
+"""Read, check, list, resolve, complete, pack, import and stage one subject library.
 
-A library is a manifest and the files that it names. Its presence gives no right: this module runs no file of a library,
-imports none, writes no state and changes no permission. A procedure of a library runs after `eng_sk stage` and
-`eng_sk activate`. The form of the manifest stands in docs/libraries.md.
+A library is a manifest and the files that it names. Its presence gives no right. `receive` writes the files of an archive
+in a folder of the project and starts nothing. `stage` runs the test cases of one procedure through harness/registry.py and
+stores an inactive revision. A procedure runs for a request after `eng_sk activate`. No function changes a permission or
+activates a revision. The form of the manifest stands in docs/libraries.md.
 """
 
 import base64
@@ -20,6 +21,7 @@ import stat
 import struct
 import tempfile
 import tokenize
+from types import SimpleNamespace
 import unicodedata
 from zipfile import BadZipFile, ZipFile, is_zipfile
 import zlib
@@ -32,11 +34,14 @@ from .state import ACCESS_VALUE, digest, require, unique_object
 FORMAT = 1
 MANIFEST = "engineering-library.json"  # The manifest in the root of an archive.
 FOLDER = "engineering-libraries"  # The manifests of a project.
+IMPORTED = "imported"  # The folder in FOLDER with the libraries that `receive` wrote: ID/DIGEST16.
 PACKAGE = "engineering-package.json"
 KINDS = ("procedure", "rule", "knowledge", "terminology", "grammar", "example", "check", "reference", "skill", "profile")
 PHASES = ("use", "check", "build")
 DATABASES = (".sqlite", ".sqlite3", ".db")
 RESERVED = {".engineering-skills", ".git", "__pycache__", "node_modules"}
+# A client can read a file with one of these names in each folder of a project. Capital letters do not count.
+INSTRUCTIONS = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md"}
 AUTHORITY = "A library gives no permission. Stage and activate a procedure before a run."
 REVIEW = ("The program finds paths, access values and email addresses. It finds no name of a person, a project or a client. "
           "Read the files of the archive before you share it.")
@@ -79,8 +84,9 @@ def sha256(value, place):
 # An object: the required fields and the optional fields. A list with one object: a list of such objects.
 RIGHTS = ({}, dict(license=line, path=file_path, statement=line))
 SOURCE = (dict(id=line), dict(revision=reference_revision, locator=line))
+BASE = (dict(library=identifier, member=identifier), dict(version=line, digest=sha256))
 MEMBER = (dict(id=identifier, kind=one_of(KINDS), path=file_path),
-          dict(phase=one_of(PHASES), optional=boolean, rights=RIGHTS, sources=[SOURCE]))
+          dict(phase=one_of(PHASES), optional=boolean, rights=RIGHTS, sources=[SOURCE], base=BASE))
 REQUIREMENT = (dict(library=identifier),
                dict(versions=distinct, members=identifiers, phase=one_of(PHASES), optional=boolean, reason=line))
 INTERFACE = (dict(id=line), dict(revisions=ordinals))
@@ -162,9 +168,10 @@ def read_member(value, place, known, found):
         found["problems"].append(invalid)
         found["stops"].append(invalid)
     row = {name: stated.get(name) for form in MEMBER for name in form}
-    row.update(absent=[name for name in (*MEMBER[0], *MEMBER[1]) if name not in (value if type(value) is dict else ())],
-               invalid=bool(invalid))
-    for name in ("rights", "sources"):
+    # Most members have no base, so its absence is no missing item.
+    row.update(absent=[name for name in (*MEMBER[0], *MEMBER[1])
+                       if name != "base" and name not in (value if type(value) is dict else ())], invalid=bool(invalid))
+    for name in ("rights", "sources", "base"):
         if name in stated:
             form = MEMBER[1][name]
             row["absent"].extend(unstated(stated[name], form, name))
@@ -318,7 +325,8 @@ def candidate(origin, root, name):
     """Read one manifest file below a root. An unreadable one gives its reason."""
     row = dict(origin=origin, manifest=name, folder=Folder(root))
     try:
-        file_path(name, "manifest")
+        if origin != "imported":  # `imported` gives the name MANIFEST.
+            file_path(name, "manifest")
         raw = row["folder"].content(name)
         require(raw is not None, "the file is absent")
         row["library"] = read(raw)
@@ -341,17 +349,36 @@ def sources(store, package_root):
     return rows
 
 
-def libraries(store, package_root):
+def imported(store, path):
+    """Read one library that `receive` wrote. Its folder is its root, and `manifest` is relative to the project.
+    The folder names the ID and the digest. A manifest that differs from them is no import, and the row gives the reason."""
+    row = dict(candidate("imported", path.parent, MANIFEST), manifest=path.relative_to(store.project).as_posix(), path=path)
+    place = f"{path.parent.parent.name}/{path.parent.name}"
+    found = "library" in row and f"{row['library']['id']}/{row['library']['digest'][:16]}"
+    if found and found != place:
+        del row["library"]
+        row["reason"] = (f"the manifest changed after the import: it is {found}, and its folder is {place}. Remove the manifest "
+                         f"and repeat the import. Keep a changed definition in an own library of the project")
+    return row
+
+
+def imports(store):
+    """Return the imported libraries. They are candidates: `sources` does not hold them, so nothing selects one by itself."""
+    return [imported(store, path) for path in sorted((store.project / FOLDER / IMPORTED).glob(f"*/*/{MANIFEST}"))
+            if not any(part.startswith(".") for part in path.parts[-3:])]
+
+
+def libraries(store, package_root, *, candidates=False):
     """Return the readable libraries in the order of ID, version, origin and manifest, and the unreadable manifests.
 
-    Two manifests with one digest are one library. `also_in` names the further ones."""
+    Two manifests with one digest are one library. `also_in` names the further ones. `candidates` adds the imports."""
     kept, unreadable = {}, []
-    rows = sources(store, package_root)
+    rows = sources(store, package_root) + (imports(store) if candidates else [])
     for row in rows:
         if "library" not in row:
             unreadable.append({name: row[name] for name in ("manifest", "origin", "reason")})
     for row in sorted((row for row in rows if "library" in row), key=lambda row: (
-            row["library"]["id"], row["library"]["version"] or "", row["origin"], row["manifest"])):
+            row["library"]["id"], row["library"]["version"] or "", row["origin"] == "imported", row["origin"], row["manifest"])):
         first = kept.setdefault(row["library"]["digest"], row)
         if first is not row:
             first.setdefault("also_in", []).append(dict(manifest=row["manifest"], origin=row["origin"]))
@@ -389,15 +416,23 @@ def locate(store, name, package_root):
             require(raw is not None, f"the archive holds no {MANIFEST}")
             return dict(origin="archive", manifest=MANIFEST, folder=archive, library=read(raw))
         origin, root, path = manifest_root(path)
+        if path.name == MANIFEST and path.parent.parent.parent == store.project / FOLDER / IMPORTED:
+            row = imported(store, path)
+            require("library" in row, f"{row['manifest']}: {row.get('reason')}")
+            return row
         return dict(origin=origin, manifest=path.relative_to(root).as_posix(), folder=Folder(root), path=path,
                     library=read(path.read_bytes()))
     require(IDENTIFIER.fullmatch(name), "expected a library ID, an existing manifest or an existing archive")
     rows, unreadable = libraries(store, package_root)
     found = [row for row in rows if row["library"]["id"] == name]
     if not found:
+        rows = imports(store)
+        found = [row for row in rows if "library" in row and row["library"]["id"] == name]
+        unreadable += [row for row in rows if "library" not in row]
+    if not found:
         others = "".join(f". Unreadable: {row['manifest']} ({row['origin']}): {row['reason']}" for row in unreadable)
         raise ValueError(f"unknown library. List the IDs with: scripts/package.py library catalogue{others}")
-    places = "; ".join(f"{row['folder'].root / row['manifest']} "
+    places = "; ".join(f"{row.get('path') or row['folder'].root / row['manifest']} "
                        f"(version {row['library']['version'] or 'not stated'}, {row['origin']})" for row in found)
     require(len(found) == 1, f"{len(found)} different libraries have this ID. Give one manifest path: {places}")
     return found[0]
@@ -469,7 +504,8 @@ def database(name):
 
 
 def check(row, own_paths):
-    """Compare each file with its stated digest. Nothing of the library runs, and an archive stays closed on the disk."""
+    """Compare each file with its stated digest. Nothing of the library runs, and an archive stays closed on the disk.
+    Without `own_paths` the reply holds no search for private text."""
     library, folder = row["library"], row["folder"]
     states, members, usable, problems = {}, [], [], list(library["problems"])
     stops = list(library["stops"])  # The problems that stop an archive.
@@ -497,6 +533,13 @@ def check(row, own_paths):
     refused = [dict(place=f"files[{item['path']}]", rule=item["reason"]) for item in everything if "reason" in item]
     problems += refused
     stops += refused
+    unlisted = sorted(name for name in folder.names() if name not in library["files"])
+    complete = all(item["state"] == "complete" for item in members) and all(item["state"] == "match" for item in others)
+    result = dict(status="COMPLETE" if complete else "INCOMPLETE", id=library["id"], version=library["version"],
+                  digest=library["digest"], members=members, usable=usable, other_files=others, absent=library["absent"],
+                  problems=problems, stops=stops, unlisted=unlisted)
+    if own_paths is None:
+        return result
     findings, digests = private_findings(row["manifest"], library["raw"], own_paths), {}
     if not findings:  # An escape sequence of JSON can hide a text.
         findings = [dict(item, line=None) for item in private_findings(row["manifest"], manifest_bytes(library), own_paths)]
@@ -509,11 +552,7 @@ def check(row, own_paths):
     # The code of a finding changes with the content of its file. A path of this computer has no code.
     findings = [dict(item, accept=None if item["rule"] == OWN else
                      digest([item, digests.get(item["path"], library["digest"])])[:16]) for item in findings]
-    unlisted = sorted(name for name in folder.names() if name not in library["files"])
-    complete = all(item["state"] == "complete" for item in members) and all(item["state"] == "match" for item in others)
-    return dict(status="COMPLETE" if complete else "INCOMPLETE", id=library["id"], version=library["version"],
-                digest=library["digest"], members=members, usable=usable, other_files=others, absent=library["absent"],
-                problems=problems, stops=stops, unlisted=unlisted, private=findings)
+    return dict(result, private=findings)
 
 
 def licence_paths(library):
@@ -676,8 +715,8 @@ def subject_words(value):
 
 
 def catalogue(store, package_root, subject=None, *, limit=None, after=None):
-    """List the libraries of the package and of the project. Without a limit the reply holds every row."""
-    found, unreadable = libraries(store, package_root)
+    """List the libraries of the package and of the project, and the imports. Without a limit the reply holds every row."""
+    found, unreadable = libraries(store, package_root, candidates=True)
     rows = [summary(row) for row in found]
     subjects = sorted({name for row in rows for name in row["subjects"] or ()})
     if subject is not None:
@@ -737,14 +776,29 @@ def rights_table(folder, name):
         return False
 
 
+def base_state(store, package_root, base):
+    """Compare the base that a project variant states with the libraries of this computer, the imports included."""
+    rows = [row for row in (*sources(store, package_root), *imports(store))
+            if "library" in row and row["library"]["id"] == base["library"]]
+    found = [dict(version=row["library"]["version"], digest=row["library"]["digest"], origin=row["origin"],
+                  manifest=row["manifest"], member=any(
+                      member["id"] == base["member"] and not member["invalid"] for member in row["library"]["members"]))
+             for row in rows]
+    state = ("absent" if not found else "unknown" if "digest" not in base else
+             "present" if any(row["member"] and row["digest"] == base["digest"] for row in found) else "other")
+    return dict(state=state, found=found)
+
+
 def show(store, name, package_root):
     """Return the complete statements of one library."""
     row = locate(store, name, package_root)
     library, folder, members = row["library"], row["folder"], []
     problems = list(library["problems"])
     for member in library["members"]:
-        item = dict({key: value for key, value in member.items() if key != "invalid"},
+        item = dict({key: value for key, value in member.items() if key != "invalid" and (key != "base" or value)},
                     identity=None if member["id"] is None else f"{library['id']}/{member['id']}")
+        if member["base"]:
+            item["base_state"] = base_state(store, package_root, member["base"])
         if member["invalid"]:
             members.append(dict(item, state="invalid"))
             continue
@@ -1066,8 +1120,11 @@ class Resolver:
         path = Path(name).is_file()
         rows = [row for row in self.rows if not path and name == row["library"]["digest" if chosen and SHA256.fullmatch(name)
                                                                                else "id"]]
-        if not rows and chosen and not path and SHA256.fullmatch(name):
-            raise ValueError(f"no local library has the digest {name}")
+        if chosen and not path and SHA256.fullmatch(name):
+            given = self.candidate(name, rows)
+            if given:
+                return given
+            require(rows, f"no local library has the digest {name}")
         if len(rows) == 1:
             return next(item for item in self.providers(rows[0]["library"]["id"])
                         if item.digest == rows[0]["library"]["digest"])
@@ -1075,11 +1132,30 @@ class Resolver:
         known = next((item for item in self.rows if item["library"]["digest"] == row["library"]["digest"]), None)
         places = [] if known is None else [dict(origin=known["origin"], manifest=known["manifest"]), *known.get("also_in", ())]
         folder = row["folder"].root if isinstance(row["folder"], Folder) else None
-        provider = Provider(row, [place for place in places if (Path(self.root_of(place["origin"])).resolve(), place["manifest"])
-                                  != (folder, row["manifest"])])
+        return self.give(Provider(row, [place for place in places if (Path(self.root_of(place["origin"])).resolve(),
+                                                                      place["manifest"]) != (folder, row["manifest"])]))
+
+    def give(self, provider):
         provider = self.explicit.setdefault(provider.digest, provider)
         self.found.pop(provider.id, None)
         return provider
+
+    @cached_property
+    def imports(self):
+        return [row for row in imports(self.store) if "library" in row]
+
+    def candidate(self, wanted, rows):
+        """Return the import with a digest, or None when a library outside the imports has it with as few defects."""
+        def defects(provider):
+            return sum(bool(member["defects"]) for member in provider.members)
+
+        found = [Provider(row) for row in self.imports if row["library"]["digest"] == wanted]
+        if not found:
+            return None
+        if wanted in self.explicit:
+            return self.explicit[wanted]
+        best = min(found, key=defects)
+        return self.give(best) if not rows or defects(best) < defects(self.local(rows[0])) else None
 
     def option(self, value):
         """Return the library of one `--use`. The message of a refusal names this value."""
@@ -1234,6 +1310,10 @@ class Resolver:
 
         def add(library, kind, text, reasons, needs=()):
             problems.append(dict(library=library, kind=kind, text=text, needs=list(needs), reasons=reasons))
+            if kind in ("absent", "not_met", "conflict"):
+                problems[-1]["candidates"] = [
+                    dict(version=row["library"]["version"], digest=row["library"]["digest"], manifest=row["manifest"])
+                    for row in self.imports if row["library"]["id"] == library]
             words.add(dict(conflict="CONFLICT", absent="FAIL", not_met="FAIL", unknown="UNKNOWN", choice="INCONCLUSIVE")[kind])
 
         texts = dict(conflict="The requirements on {} disagree.", absent="No local library has the ID {}.",
@@ -1419,6 +1499,8 @@ def complete(name, *, write=False):
         result["note"] = (f"version {library['version']} now names other content. Raise the version when the earlier content is "
                           "in use.")
     if write and changed:
+        require(path.name != MANIFEST or [part.name for part in path.parents[2:4]] != [IMPORTED, FOLDER],
+                "an import keeps its manifest: the folder names its digest. Copy the files into an own library of the project")
         with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as stream:
             temporary = Path(stream.name)
             try:
@@ -1433,10 +1515,38 @@ def complete(name, *, write=False):
     return result
 
 
-def build(store, name, destination, package_root, write_archive, accept=()):
+def reserved(name):
+    """True for a path in a reserved folder. A file system can ignore capital letters, so they do not count."""
+    return not RESERVED.isdisjoint(part.casefold() for part in Path(name).parts)
+
+
+def selected(row, wanted):
+    """Return the library with the members that its owner selects and the files that they need, and the reply fields."""
+    library, folder, members, names = row["library"], row["folder"], [], set()
+    known = {member["id"] for member in library["members"] if not member["invalid"]}
+    unknown = [name for name in dict.fromkeys(wanted) if name not in known]
+    require(not unknown, f"no valid member has the ID {', '.join(map(quoted, unknown))}")
+    chosen = [not member["invalid"] and member["id"] in wanted for member in library["members"]]
+    for keep, stated, (_, files, licence, _) in zip(chosen, library["stated"]["members"], needed(library, folder)):
+        if keep:
+            members.append(stated)
+            names.update(files, [licence] if licence else [])
+    stated = dict(library["stated"], members=members)
+    if type(stated.get("files")) is dict:
+        stated["files"] = {name: value for name, value in stated["files"].items() if name in names}
+    # The own path of the manifest stays out: a finding counts the lines of the manifest that enters the archive.
+    return dict(row, manifest=MANIFEST, library=read(manifest_bytes(dict(stated=stated)))), dict(
+        members=[member["id"] for keep, member in zip(chosen, library["members"]) if keep],
+        omitted=[member["id"] for keep, member in zip(chosen, library["members"]) if not keep])
+
+
+def build(store, name, destination, package_root, write_archive, accept=(), members=()):
     """Pack the manifest and the files of one library. A refusal names each item with its rule and leaves no file.
-    `accept` holds the codes of the findings that the owner of the library read and accepts."""
-    row = locate(store, name, package_root)
+    `accept` holds the codes of the findings that the owner of the library read and accepts. `members` holds the IDs of the
+    members that the owner selects. Without them the archive holds each member."""
+    row, selection = locate(store, name, package_root), {}
+    if members:
+        row, selection = selected(row, members)
     library, folder = row["library"], row["folder"]
     result = check(row, own_places(store.project))
     stops, left_out, entries = [], [], [(MANIFEST, manifest_bytes(library))]
@@ -1451,7 +1561,7 @@ def build(store, name, destination, package_root, write_archive, accept=()):
             continue  # `problems` names it.
         if item["state"] in rules and not (item["state"] == "absent" and database(path) and item["stated"]):
             stops.append(f"{path}: {rules[item['state']]}")
-        elif RESERVED.intersection(Path(path).parts):
+        elif reserved(path):
             stops.append(f"{path}: the folder is reserved for local files")
         elif database(path):
             left_out.append(dict(path=path, reason="a database stays with its owner. The manifest keeps its digest"))
@@ -1476,7 +1586,146 @@ def build(store, name, destination, package_root, write_archive, accept=()):
                 version=library["version"], digest=library["digest"], files=len(entries), left_out=left_out,
                 absent=library["absent"], problems=result["problems"], unknown_fields=library["unknown_fields"],
                 accepted=accepted, unused_codes=[code for code in accept if code not in {item["accept"] for item in accepted}],
-                review=REVIEW)
+                review=REVIEW, **selection)
+
+
+# Import and stage.
+
+def publish(root, name, raw):
+    """Write one new file below a folder. Return False for an equal present file. A ValueError or OSError leaves it out."""
+    path = root / name
+    for parent in reversed(path.relative_to(root).parents[:-1]):
+        require(not (root / parent).is_symlink(), f"the folder {parent.as_posix()} is a link")
+    if not os.path.lexists(path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+            try:
+                os.link(stream.name, path)
+                return True
+            except FileExistsError:  # Another import wrote it now.
+                pass
+    require(not path.is_symlink() and path.is_file(), "the folder holds a link or a folder at this path")
+    require(path.read_bytes() == raw, "the folder holds another file at this path. The import leaves it")
+    return False
+
+
+def exact(library, folder, name):
+    """Return the content of one file of a library. A ValueError names the reason when it is absent or changed."""
+    raw = folder.content(name)
+    require(raw is not None, "the file is absent")
+    require(library["files"].get(name) in (None, digest(raw)), "the file differs from its stated digest")
+    return raw
+
+
+def enters(name):
+    """Refuse a path that no import writes."""
+    parts = Path(name).parts
+    require(parts[0].casefold() != MANIFEST, f"the name {MANIFEST} belongs to the manifest")
+    require(not reserved(name), "the folder is reserved for local files")
+    require(parts[-1].casefold() not in INSTRUCTIONS, "a client can read a file with this name as an instruction of the project")
+    require(not database(name), "a database stays with its owner")
+
+
+def selections(store, library, folder):
+    """Return the active revision of the operation of each procedure, or None and the reason of an unreadable journal."""
+    try:
+        active = store.snapshot()["active"]
+        rows = []
+        for member in library["members"]:
+            if member["invalid"] or member["kind"] != "procedure":
+                continue
+            try:
+                operation = (contract_of(folder, member["path"]) or {}).get("operation")
+            except (ValueError, OSError):  # `problems` names it.
+                operation = None
+            operation = operation if isinstance(operation, str) else None
+            rows.append(dict(member=member["id"], operation=operation, active=active.get(operation)))
+        return dict(selections=rows)
+    except (*EXPECTED_ERRORS, AttributeError) as error:
+        return dict(selections=None, selections_reason=f"unreadable journal: {error}")
+
+
+def receive(store, name, package_root):
+    """Write the library of an archive in its own folder of the project. It stays an inactive candidate.
+
+    The manifest comes last, so the catalogue shows no library whose files are still to come. A repeated import writes the
+    absent files only."""
+    path = Path(name)
+    require(path.is_file() and (is_zipfile(path) or path.suffix.lower() == ".zip"),
+            "expected an archive of: scripts/package.py library build")
+    row = locate(store, name, package_root)
+    library, archive = row["library"], row["folder"]
+    root = store.project / FOLDER / IMPORTED / library["id"] / library["digest"][:16]
+    for place in reversed([root, *root.parents][:4]):
+        shown = place.relative_to(store.project).as_posix()
+        require(not place.is_symlink(), f"{shown} is a link. The import writes in a folder of the project only")
+        require(place.is_dir() or not place.exists(), f"{shown} is no folder")
+    folder, left_out, written, present = Folder(root), [], 0, 0
+    wanted = {item for _, files, licence, _ in needed(library, archive) for item in (*files, *([licence] if licence else []))}
+    wanted |= set(library["files"])
+    for item in sorted(wanted):
+        try:
+            enters(item)
+            # A file of an earlier import stays, also when this archive is damaged.
+            if file_row(library, folder, item)["state"] == "match" and folder.direct(item):
+                present += 1
+                continue
+            new = publish(root, item, exact(library, archive, item))
+            written, present = written + new, present + (not new)
+        except (ValueError, OSError) as error:
+            left_out.append(dict(path=item, reason=cause(error)))
+    try:
+        new = publish(root, MANIFEST, manifest_bytes(library))
+        written, present = written + new, present + (not new)
+    except ValueError as error:
+        left_out.append(dict(path=MANIFEST, reason=str(error)))
+    place = f"{FOLDER}/{IMPORTED}/{library['id']}/{root.name}/{MANIFEST}"
+    result = check(dict(row, manifest=place, folder=folder), None)
+    others = [item for item in (*sources(store, package_root), *imports(store))
+              if "library" in item and item["library"]["id"] == library["id"] and item["manifest"] != place]
+    return dict(
+        status="INCOMPLETE" if left_out else result["status"],
+        state="unchanged" if not written else "completed" if present else "imported",
+        id=library["id"], version=library["version"], digest=library["digest"], manifest=place, members=result["members"],
+        usable=result["usable"], left_out=left_out, unlisted=sorted(set(archive.names()) - wanted), problems=result["problems"],
+        same_id=[dict(version=item["library"]["version"], digest=item["library"]["digest"], origin=item["origin"],
+                      manifest=item["manifest"]) for item in others],
+        **selections(store, library, folder), authority=AUTHORITY)
+
+
+def stage(store, name, member, package_root, use=()):
+    """Test one procedure of a library with its own files and store it as an inactive revision of this project."""
+    resolver = Resolver(store, package_root, name, use, ())
+    provider = resolver.given
+    library, folder = provider.library, provider.row["folder"]
+    require(member in provider.by_id, f"no valid member has the ID {quoted(member)}")
+    row = provider.members[provider.by_id[member]]
+    require(row["kind"] == "procedure", f"the member {member} has the kind {row['kind']}. A stage needs a procedure")
+    files = {}
+
+    def take(item):
+        try:
+            require(folder.direct(item), "the path is a link")
+            files[item] = exact(library, folder, item)
+        except (ValueError, OSError) as error:
+            raise ValueError(f"{item}: {cause(error)}") from None
+
+    take(row["path"])
+    contract = contract_of(SimpleNamespace(content=files.get), row["path"])
+    for item in (contract["entry"], *contract.get("dependencies", [])):
+        take(item)
+    requirement = resolver.reply()
+    try:
+        receipt = registry.stage(store, contract, files=files)
+    except KeyError as error:
+        raise ValueError(f"{row['path']}: {error.args[0]}: missing field") from None
+    return dict(receipt, operation=contract["operation"],
+                library=dict(id=library["id"], version=library["version"], digest=library["digest"], member=member),
+                active=store.snapshot()["active"].get(contract["operation"]),
+                requirements=dict(flags=requirement["flags"], problems=requirement["problems"]), authority=AUTHORITY)
 
 
 def verify_package(package_root, files):

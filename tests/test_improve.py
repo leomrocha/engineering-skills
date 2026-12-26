@@ -754,9 +754,9 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
         ])
         for line in lines:
             self.assertEqual((line['kb'], line['status'], line['first_iteration'], line['last_iteration'],
-                              line['closed_by']), ('kb/demo', 'open', 1, 1, None))
+                              line['closed_by']), ('kb/demo', 'not fixed', 1, 1, None))
         selection = self.repo.read('tmp/loop/iteration-1/select/selection.json')
-        self.assertEqual((selection['findings_per_iteration'], selection['open_in_target'], selection['reached']),
+        self.assertEqual((selection['findings_per_iteration'], selection['not_fixed_in_target'], selection['reached']),
                          (5, 9, 8))
         self.assertEqual([(r['check'], r['item'], r['affected'], r['input']) for r in selection['selected']], [
             ('source.cq.not_passed', 'CQ-DM-02', 1, [2]),
@@ -781,7 +781,7 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
             ('source.structure.entity_without_relation', 'ex:Alpha', [1]),
             ('source.structure.entity_without_relation', 'ex:Gamma', [2]),
         ])
-        self.assertEqual(selection['open_in_target'], 5)
+        self.assertEqual(selection['not_fixed_in_target'], 5)
         self.assertNotIn('notes', selection)
         findings = repo.read('tmp/loop/iteration-1/findings/findings.json')
         refs = {record['item']: record['refs']['passages'] for record in findings['records']
@@ -1744,14 +1744,14 @@ class CloseAndReportTest(MeasureRepoTestCase):
         first = self.repo.read('tmp/loop/iteration-1/close/close.json')
         self.assertEqual(self.keys(first['closed']), [FAILURE])
         self.assertEqual(first['closed'][0]['passages'], [])
-        self.assertEqual([(item['check'], item['item'], item['cited']) for item in first['open_without_passage']],
+        self.assertEqual([(item['check'], item['item'], item['cited']) for item in first['without_extracted_passage']],
                          [(*DELTA, ['psg:S-1:0001'])])
         self.assertEqual((first['reopened'], first['opened'], first['unmeasured']), ([], [], []))
         second = self.repo.read('tmp/loop/iteration-2/close/close.json')
         self.assertEqual(self.keys(second['closed']), [DELTA])
         self.assertEqual(second['closed'][0]['passages'], ['psg:S-1:0001'])
         self.assertEqual(self.keys(second['reopened']), [FAILURE])
-        self.assertEqual((second['open_without_passage'], second['opened'], second['no_record']), ([], [], []))
+        self.assertEqual((second['without_extracted_passage'], second['opened'], second['no_record']), ([], [], []))
         lines = {(line['check'], line['item']): line for line in self.repo.lines('tmp/loop/findings.jsonl')}
         self.assertEqual(sorted(lines), sorted([DELTA, FAILURE]))
         self.assertEqual({key: lines[DELTA][key] for key in ('status', 'closed_by', 'first_iteration')},
@@ -1763,7 +1763,7 @@ class CloseAndReportTest(MeasureRepoTestCase):
         self.assertEqual(list(report)[:len(improve.REPORT_SECTIONS)], report['sections'])
         self.assertEqual(self.keys(report['findings']['opened']), [FAILURE, DELTA])
         self.assertEqual(self.keys(report['findings']['closed']), [FAILURE])
-        self.assertEqual(self.keys(report['findings']['open_without_passage']), [DELTA])
+        self.assertEqual(self.keys(report['findings']['without_extracted_passage']), [DELTA])
         self.assertIn(dict(step='close', check='closure.cited_extracted_passage', finding=DELTA[0], item=DELTA[1],
                            cited=['psg:S-1:0001'],
                            records=[dict(record='kb_meaning:mD', cited=['psg:S-1:0001'], extracted=[])]),
@@ -1804,7 +1804,7 @@ class CloseAndReportTest(MeasureRepoTestCase):
         self.assertEqual(close['closed'], [])
         self.assertEqual(sorted(self.keys(close['unmeasured'])),
                          [('build.closure.decision_without_review', DECISION_ITEM), DELTA])
-        self.assertEqual({line['status'] for line in self.repo.lines('tmp/loop/findings.jsonl')}, {'open'})
+        self.assertEqual({line['status'] for line in self.repo.lines('tmp/loop/findings.jsonl')}, {'not fixed'})
         report = self.repo.read('tmp/loop/iteration-1/report.json')
         unavailable = {(item['step'], item['measure']) for item in report['missing_inputs']['unavailable_measures']}
         self.assertEqual(unavailable, {('measure-after', 'gate'), ('measure-after', 'competency_queries'),
@@ -1875,9 +1875,9 @@ class CloseAndReportTest(MeasureRepoTestCase):
         self.assertEqual(self.keys(close['closed']), [(decision, DECISION_ITEM)])
         self.assertEqual(close['closed'][0]['passages'], ['psg:S-2:0001'])
         self.assertEqual(self.keys(close['no_record']), [(decision, no_record)])
-        self.assertEqual((close['open_without_passage'], close['unmeasured']), ([], []))
+        self.assertEqual((close['without_extracted_passage'], close['unmeasured']), ([], []))
         lines = {json.dumps(line['item']): line['status'] for line in self.repo.lines('tmp/loop/findings.jsonl')}
-        self.assertEqual(lines, {json.dumps(DECISION_ITEM): 'closed', json.dumps(no_record): 'open'})
+        self.assertEqual(lines, {json.dumps(DECISION_ITEM): 'closed', json.dumps(no_record): 'not fixed'})
         report = self.repo.read('tmp/loop/iteration-1/report.json')
         self.assertEqual(self.keys(report['findings']['no_record']), [(decision, no_record)])
         self.assertIn(dict(step='close', check='closure.record_of_item', finding=decision, item=no_record),
@@ -1912,9 +1912,9 @@ class CloseAndReportTest(MeasureRepoTestCase):
         self.assertNotIn(DELTA, self.keys(close['closed']))
         self.assertEqual([(item['check'], item['item'], item['cause']) for item in close['no_iteration_record']],
                          [(*DELTA, 'no record of the item that the iteration added or changed')])
-        self.assertEqual((close['open_without_passage'], close['no_record']), ([], []))
+        self.assertEqual((close['without_extracted_passage'], close['no_record']), ([], []))
         lines = [line for line in self.repo.lines('tmp/loop/findings.jsonl') if (line['check'], line['item']) == DELTA]
-        self.assertEqual([(line['status'], line['closed_by']) for line in lines], [('open', None)])
+        self.assertEqual([(line['status'], line['closed_by']) for line in lines], [('not fixed', None)])
         report = self.repo.read('tmp/loop/iteration-1/report.json')
         self.assertEqual(self.keys(report['findings']['no_iteration_record']), [DELTA])
         self.assertIn(dict(step='close', check='closure.record_of_iteration', finding=DELTA[0], item=DELTA[1],
@@ -1969,11 +1969,11 @@ class CloseAndReportTest(MeasureRepoTestCase):
         close = self.repo.read('tmp/loop/iteration-1/close/close.json')
         self.assertNotIn(DELTA, self.keys(close['closed']))
         self.assertEqual([(item['check'], item['item'], item['cited'], item['records'])
-                          for item in close['open_without_passage']],
+                          for item in close['without_extracted_passage']],
                          [(*DELTA, ['psg:S-1:0001', 'psg:S-2:0001'],
                            [dict(record='kb_fact:f1', cited=['psg:S-2:0001'], extracted=[])])])
         lines = {(line['check'], line['item']): line['status'] for line in self.repo.lines('tmp/loop/findings.jsonl')}
-        self.assertEqual(lines[DELTA], 'open')
+        self.assertEqual(lines[DELTA], 'not fixed')
         report = self.repo.read('tmp/loop/iteration-1/report.json')
         listed = report['tasks']['tasks']
         self.assertEqual(listed[:2], [{key: task.get(key) for key in (

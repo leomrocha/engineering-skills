@@ -327,7 +327,7 @@ class Refresh(OutageCase):
         with closing(sqlite3.connect(self.copy)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM kb_lexical_form WHERE written_form='nouvel essai'").fetchone(), (0,))
             self.assertEqual({row[0] for row in db.execute("SELECT object FROM kb_fact WHERE subject='ex:Pool' AND predicate='ex:limit'")}, {'20', '30'})
-        self.assertEqual(loading.records(self.copy), loading.records(self.exported()))
+        self.assertEqual(self.command('compare', '--from', str(self.copy))['status'], 'equal')
 
     def test_three_subjects(self):
         rows = [('gear', 'A gear of 20 teeth drives the shaft.', '20 teeth'), ('seal', 'The seal holds 4 bar.', '4 bar')]
@@ -341,18 +341,102 @@ class Refresh(OutageCase):
                 self.assertEqual((reply['revision'], loading.records(copy)), ('1.0', loading.records(path)))
 
     def test_a_stop_at_each_step_leaves_a_copy_that_answers(self):
-        for number in range(1, 5):
-            with self.subTest(number):
+        for number, (name, count) in enumerate((('.copy.json', 1), ('.writer.json', 1), ('.copy.json', 2)), 1):
+            with self.subTest(name, count=count):
                 self.command('load', self.give(dict(entities=[dict(entity_id=f'ex:N{number}', kind='class')]), 'step.json'))
-                done = self.patched(f'left, replace = [{number}], os.replace\ndef stop(*args):\n  left[0] -= 1\n  if not left[0]: os._exit(9)\n  replace(*args)\n'
-                                    'os.replace = stop', 'refresh', '--save')
+                done = self.patched(f'left, replace = [{count}], os.replace\ndef stop(part, path):\n  left[0] -= str(path).endswith({name!r})\n'
+                                    '  if not left[0]: os._exit(9)\n  replace(part, path)\nos.replace = stop', 'refresh', '--save')
                 self.assertEqual(done.returncode, 9, done.stderr)
                 self.door.shut()
                 copy = self.read()['copy']
-                self.assertEqual((copy['name'], copy['verified']), ('offline_copy', 'sha256'))
+                # After the commit and before the last receipt, the counter and the ID of the write identify the content.
+                self.assertEqual((copy['name'], copy['verified']), ('offline_copy', 'write_mark' if count == 2 else 'sha256'))
                 self.door.open()
                 self.assertEqual(self.refresh()['revision'], f'1.{number + 1}')
         self.assertEqual([path.name for path in self.copy.parent.iterdir() if 'part' in path.name or 'changed' in path.name], [])
+
+    def databases(self):
+        """{name: rows of source_statement} of each database file in the folder of the copy."""
+        found = {}
+        for path in self.copy.parent.iterdir():
+            if path.read_bytes()[:16] == b'SQLite format 3\0':
+                with closing(sqlite3.connect(path)) as db:
+                    found[path.name] = db.execute('SELECT count(*) FROM source_statement').fetchone()[0]
+        return found
+
+    def test_a_killed_refresh_leaves_one_file_that_answers(self):
+        inode = self.copy.stat().st_ino
+        kill = 'import signal\nkill = lambda *args: os.kill(os.getpid(), signal.SIGKILL)\n'
+        for step, code in (('before the check', 'collection_load.check_file = kill'), ('before the receipt', 'collection_load.file_facts = kill'),
+                           ('with written pages', 'collection_load.CACHE_KIB, collection_load.check_file = 1, kill')):
+            with self.subTest(step):
+                done = self.patched(kill + code, 'refresh', '--save')
+                self.assertEqual(done.returncode, -9, done.stderr)
+                self.assertTrue(Path(f'{self.copy}-journal').exists())
+                self.door.shut()
+                copy = self.read()['copy']
+                self.assertEqual((copy['name'], copy['revision'], copy['verified']), ('offline_copy', '1.0', 'sha256'))
+                self.door.open()
+                self.assertEqual(self.databases(), {self.copy.name: 6})
+        self.assertEqual(self.refresh()['revision'], '1.1')
+        self.assertEqual((self.copy.stat().st_ino, self.databases()), (inode, {self.copy.name: 6}))
+
+    def test_a_running_refresh_writes_no_second_file_and_the_copy_answers(self):
+        seen = self.folder / 'seen'
+        done = self.patched('import sqlite3\ncheck = collection_load.check_file\ndef look(session, db):\n  check(session, db)\n'
+                            f'  folder, out = {str(self.copy.parent)!r}, []\n'
+                            '  for name in sorted(os.listdir(folder)):\n'
+                            "    with open(os.path.join(folder, name), 'rb') as file: out += [name] if file.read(16) == b'SQLite format 3\\0' else []\n"
+                            f"  text = subprocess.run([sys.executable, '-c', 'import sqlite3; print(sqlite3.connect(\"file:{self.copy}?mode=ro\", uri=True).execute("
+                            f"\"SELECT count(*) FROM kb_fact\").fetchone()[0])'], capture_output=True, text=True).stdout\n"
+                            f'  open({str(seen)!r}, "w").write(repr((out, text.strip().isdigit())))\n'
+                            'collection_load.check_file = look', 'refresh', '--save')
+        self.assertEqual((done.returncode, seen.read_text()), (0, repr(([self.copy.name], True))), done.stderr)
+
+    def test_a_fault_leaves_the_content_and_the_next_refresh_goes_on(self):
+        before = self.copy.read_bytes()
+        done = self.patched("def fault(*args): raise collection_load.StoreFault('server', 'invented')\ncollection_load.check_file = fault", 'refresh', '--save')
+        self.assertEqual((done.returncode, self.copy.read_bytes(), Path(f'{self.copy}-journal').exists()), (2, before, False), done.stderr)
+        new = self.folder / 'copies/sub/new.sqlite3'
+        self.copy.rename(self.folder / 'moved')
+        done = self.patched("def fault(*args): raise collection_load.StoreFault('server', 'invented')\ncollection_load.check_file = fault", 'refresh', '--save',
+                            '--to', str(new))
+        self.assertEqual((done.returncode, list(new.parent.iterdir())), (2, []), done.stderr)
+        done = self.patched('import signal\ncollection_load.check_file = lambda *args: os.kill(os.getpid(), signal.SIGKILL)', 'refresh', '--save', '--to', str(new))
+        self.assertEqual(done.returncode, -9, done.stderr)
+        self.assertEqual(self.refresh('--to', str(new))['revision'], '1.1')
+        self.assertEqual(self.command('compare', '--from', str(new))['status'], 'equal')
+
+    def test_an_export_beside_the_offline_copy_writes_no_byte(self):
+        self.refresh()
+        for args in (('export',), ('refresh', '--save')):
+            fault = self.command(*args, '--to', str(self.folder / 'second/x.sqlite3'), code=2)
+            self.assertEqual((fault['cause'], str(self.copy) in fault['error'], (self.folder / 'second').exists()), ('receipt', True, False))
+        # The file with its receipt can move to another place.
+        other = self.folder / 'second/x.sqlite3'
+        other.parent.mkdir()
+        for path in list(self.copy.parent.glob(self.copy.name + '*')):
+            path.rename(other.parent / path.name.replace(self.copy.name, other.name))
+        self.assertEqual(self.refresh('--to', str(other))['settings_changed'], True)
+
+    def test_an_unreadable_copy_and_a_copy_with_own_tables(self):
+        with closing(sqlite3.connect(self.copy)) as db:
+            db.executescript("""PRAGMA journal_mode=WAL; CREATE TABLE "own note"(body); INSERT INTO "own note" VALUES(x'00ff');
+                CREATE VIRTUAL TABLE own_fts USING fts5(body); INSERT INTO own_fts VALUES('own words'); DELETE FROM kb_fact;
+                CREATE TRIGGER own AFTER DELETE ON kb_fact BEGIN INSERT INTO "own note" VALUES('fired'); END;
+                DROP INDEX IF EXISTS kb_fact_subject; ALTER TABLE term_alias ADD COLUMN mine TEXT;""")
+        lines = [json.loads(line) for line in Path(self.refresh()['changed_file']).read_text().splitlines()[1:]]
+        found = {table: [row['changed'] for row in lines if row['table'] == table] for table in ('own note', 'own_fts')}
+        self.assertEqual(found, {'own note': [dict(body={'blob': '00ff'})], 'own_fts': [dict(rowid=1, body='own words')]})
+        self.assertTrue(all(row['changed'] is None for row in lines if row['table'] == 'kb_fact'))
+        self.assertIn(dict(type='trigger', name='own'), [row['key'] for row in lines if row['table'] == 'sqlite_schema'])
+        self.assertEqual(self.command('compare', '--from', str(self.copy))['status'], 'equal')
+        self.assertNotIn('own note', loading.records(self.copy))
+        self.command('load', self.give(dict(entities=[dict(entity_id='ex:Next', kind='class')]), 'next.json'))
+        self.copy.write_bytes(b'SQLite format 3\0' + b'x' * 5000)
+        before = sorted(self.copy.parent.iterdir())
+        fault = self.refresh(code=2)
+        self.assertEqual((fault['cause'], self.copy.stat().st_size, sorted(self.copy.parent.iterdir())), ('receipt', 5016, before))
 
     def test_a_write_during_the_export_does_not_stop_it(self):
         path = self.give(dict(entities=[dict(entity_id='ex:Later', kind='class')]), 'during.json')

@@ -116,6 +116,26 @@ def exchange(db):
             yield 'kb_merge_receipt',dict(row),['version']
 
 
+def require_no_copy(path,file):
+    """Stop before the first byte when the records of file belong to a knowledge base that has its database file already: a file in
+    a knowledge base folder of this checkout, of the data checkout, or beside path or file."""
+    from mcp_catalog import launch_paths
+    from one_database import file_of, neighbours
+    path=path.absolute()
+    if path.exists():
+        return
+    with file.open(encoding='utf-8') as stream:
+        keys={(row['table'],row['fields'][column]) for row in map(json.loads,stream)
+              for column in [dict(source_document='document_id',source_statement='statement_id').get(row.get('table'))] if column}
+    try:
+        data=launch_paths(None,None)[1]
+    except (ValueError,OSError):        # a damaged binding: the other folders remain
+        data=None
+    found=keys and file_of(keys,neighbours(ROOT,*([data/'kb'] if data else []),path.parent,path.parent.parent,file.absolute().parent))
+    if found:
+        raise ValueError(f'{path}: the command writes no second database file of a knowledge base. The records belong to the existing file {found}')
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--db',type=Path,required=True,help='database file')
@@ -133,6 +153,7 @@ def main():
     if a.cmd=='restore':
         from one_database import require_only
         require_only(a.db,command='kb/catalog.py --db {found} restore FILE')
+        require_no_copy(a.db,a.file)
     db=sqlite3.connect(a.db.resolve().as_uri()+('?mode=rwc' if a.cmd in ('restore','reindex') else '?mode=ro'),uri=True)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')

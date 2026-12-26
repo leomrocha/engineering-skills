@@ -213,7 +213,7 @@ the target with check, item, targets, closed_by, suspects, suspects_total and su
 commit of step start; an empty list when a commit is absent). The outputs of the step hold the count
 reopened_other_target.
 
-Step select (step_select): the command keeps the open and reopened findings of DIR/iteration-N/findings/findings.json
+Step select (step_select): the command keeps the not fixed and reopened findings of DIR/iteration-N/findings/findings.json
 without the cause imported that the input reaches (reached_by), orders them by the count of affected records (descending), then by the check
 name and the item key, and keeps the first findings_per_iteration findings. An input entry of kind sources reaches a
 finding whose records name a document of a source of the entry (RecordIndex.source_documents). An input entry of kind
@@ -228,7 +228,7 @@ builder names no build step. The first build step is the first of these steps in
 each agent step from the first build step on, the command writes DIR/iteration-N/content-change/STEP.json: the
 iteration, the knowledge base, the step, its prompt file (build.AGENT_PROMPTS), the database, the build folder, the
 input and the target of the iteration, and the key items. The key items holds the items of the input inside the
-target: each open or reopened finding of DIR/iteration-N/findings/findings.json (findings inside the target) that the
+target: each not fixed or reopened finding of DIR/iteration-N/findings/findings.json (findings inside the target) that the
 input reaches (reached_by) and whose build step is STEP, with its check name, item key, cause, count of affected
 records, status, records (refs), target and input indexes and the key selected (true for a finding of
 selection.json). The workflow script of the iteration gives each agent of the step this file. First build step:
@@ -306,11 +306,13 @@ Scope of a change (scope_check): kb_folders gives the folders of the files kb.js
 (git ls-files -co --exclude-standard). path_scope gives the folder name NAME of a knowledge base for a file in its
 folder or in tests/NAME/, src/NAME/ or sources/NAME/, else None. patch_scope gives ('kb', NAME) when each file of the
 patch gives the same NAME, else ('generic', None). Code derives the scope from the files of the patch and never takes a
-stored key. generic_evidence gives the lines of the findings files with the status open or reopened, and the lines of
+stored key. generic_evidence gives the lines of the findings files with the status not fixed or reopened, and the lines of
 the finding keys with each status, that have the same cause as a finding key (same_cause: the same check name for the
 cause content or unclassified, the same check name and item for the cause builder), and the sorted union of their
 targets. scope_errors gives an error for the scope generic when no finding key exists or when the evidence holds fewer
-than MIN_GENERIC_TARGETS targets; the text names the targets that code found and the rule GENERIC_RULE. For the scope
+than MIN_GENERIC_TARGETS targets; the text names the targets that code found and the rule GENERIC_RULE. One line of the
+check LOG_CHECK (an issue of the project log, kb/engine_loop.py) with the same item and at least MIN_OCCURRENCES in its
+key occurrences replaces the second target. The key affected of a line replaces none. For the scope
 kb, scope_errors gives an error when a finding key names another knowledge base than NAME.
 
 Command apply (apply_proposal): the command reads the proposal file FILE under a folder that Git ignores, checks its
@@ -323,11 +325,16 @@ working tree, then applies it on a copy of the tracked files in the folder P-K.a
 tests of the key tests and of the changed modules there. When the check and the tests pass, the command applies the
 patch to the working tree and commits it (apply_to_repo, commit lock) with exit code 0. When the check or a test fails,
 the command applies nothing (exit code 1). The command writes the result into P-K.apply.json beside the proposal, with
-the keys scope, kb, targets, findings (the findings files) and evidence (the lines of generic_evidence).
+the keys scope, kb, targets, occurrences, findings (the findings files) and evidence (the lines of generic_evidence).
+A proposal with a finding key of the check LOG_CHECK needs the key replay of kb/engine_loop.py propose with the SHA-256
+of its patch, and the command runs the tests before and after the change itself (replay). Before the apply, the command
+writes the status applying. A new call after a stop takes the commit of the patch, or reverses the patch and starts again.
+A proposal that names two issues of the project log is wrong input (one_issue_error).
 
 Command evidence (main_evidence): the command reads the findings files of the option --findings and prints one JSON
-line with check, item, targets (the targets of generic_evidence), lines (the count of lines) and generic_allowed (true
-for at least MIN_GENERIC_TARGETS targets). Without --item, the command compares the check name (cause content); with
+line with check, item, targets (the targets of generic_evidence), lines (the count of lines), occurrences (the count of
+the issue of the project log), generic_allowed and reason: targets (at least MIN_GENERIC_TARGETS targets), occurrences
+(at least MIN_OCCURRENCES of them) or null. Without --item, the command compares the check name (cause content); with
 --item, the check name and the item (cause builder). A findings file that does not exist gives the exit code 2.
 
 Step measure-after (step_measure_after): the measures of step measure again (function measure), with the same frozen
@@ -369,25 +376,25 @@ the record with its references finds a target entry), targets and closed_by. The
 close.json lists the reopened lines with in_target false; the key against names the changes of the iteration that
 they count against (against_of): content_change (true when content-change.json holds a command of kb/build.py) and
 commits (the commits of the applied changes of step builder-change). Code reverts no change for a reopened line. No
-finding comes from a block of the held-out file. An open or reopened line whose
+finding comes from a block of the held-out file. A not fixed or reopened line whose
 finding the measures no longer report gets the status closed and closed_by N, when a measure with a value covers its
-check name (measured_by). A measure with the value unavailable closes nothing: the line stays open (key unmeasured of
+check name (measured_by). A measure with the value unavailable closes nothing: the line stays not fixed (key unmeasured of
 close.json). Closure check (closure_records): a line with the cause content closes only when each record of its item
 cites a passage of src_source_passage whose edition has a row of src_extraction_record. The records of an item are
 the rows of kb_meaning of a text of the item, the lexical forms, occurrences, passages, sections, editions and
 documents that a text of the item names, and the asserted rows of kb_fact whose subject is a text of the item. When a
-record cites no such passage, the line stays open (key open_without_passage of close.json with the records without
+record cites no such passage, the line stays not fixed (key without_extracted_passage of close.json with the records without
 such a passage, section failed checks of the report). When the item names no record of the database, the line stays
-open (key no_record of close.json, section failed checks of the report). The check takes only the records that the
+not fixed (key no_record of close.json, section failed checks of the report). The check takes only the records that the
 iteration added or changed: a row of the record, or the rows of src_extraction_record of the edition of a passage
 that the record cites, have a content digest other than the digest of records-start.json of step start. The digest
 of the rows of src_extraction_record takes only the column text_sha256 (DIGEST_COLUMNS): the step verify-extraction
 of kb/build.py writes extracted_on, verified_on, tool_version and span_count again on each run. When the
-iteration added or changed no record of the item, the line stays open (key no_iteration_record of close.json,
-section failed checks of the report); a step start output without records-start.json keeps each such line open and
+iteration added or changed no record of the item, the line stays not fixed (key no_iteration_record of close.json,
+section failed checks of the report); a step start output without records-start.json keeps each such line not fixed and
 writes the cause into to-review.md. A line with the cause builder or
 unclassified closes by the measure alone. A finding of the measures after the change inside the target without a
-line gets a new line with the status open and the target name in targets (key opened of close.json). The command
+line gets a new line with the status not fixed and the target name in targets (key opened of close.json). The command
 writes DIR/iteration-N/close/close.json. The outputs of the step hold the count reopened_other_target. Only a measure
 closes a finding.
 
@@ -1306,7 +1313,8 @@ UNAVAILABLE = 'unavailable'
 NOT_DEFECT_LISTS = ('skipped_definitions', 'accepted_absence')
 # The keys of a gate check that state a result without a complete check: the measures and the report show them.
 GATE_INFORMATION = ('information', 'reason')
-OPEN_STATUSES = ('open', 'reopened')
+# The statuses of a finding that no iteration closed. A line of an earlier version holds open for not fixed.
+OPEN_STATUSES = ('not fixed', 'open', 'reopened')
 FAILED_TEST = re.compile(r'^(FAIL|ERROR): (\S+) \(([^)]*)\)', re.M)
 RAN_TESTS = re.compile(r'^Ran (\d+) tests? in ', re.M)
 TEST_COUNTS = re.compile(r'^(?:OK|FAILED) \(([^)]*)\)$', re.M)
@@ -2328,7 +2336,7 @@ def step_findings(context):
         if line is None:
             line = dict(check=record['check'], item=record['item'], kb=entry['kb'], cause=record['cause'],
                         affected=record['affected'], first_iteration=iteration, last_iteration=iteration,
-                        status='open', closed_by=None, targets=[name], reopened_by=None, reopen_count=0)
+                        status='not fixed', closed_by=None, targets=[name], reopened_by=None, reopen_count=0)
             lines.append(line)
             by_key[key] = line
             opened += 1
@@ -2382,7 +2390,7 @@ def input_scope(db, inputs):
 
 
 def step_select(context):
-    """Step select (module text): the open findings of the target that the input reaches, the failing competency
+    """Step select (module text): the not fixed findings of the target that the input reaches, the failing competency
     questions first, then in the order of the count of affected records, at most findings_per_iteration, into DIR/iteration-N/select/selection.json."""
     root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
     data = json.loads(Path(context['outputs']['findings']['findings']).read_text(encoding='utf-8'))
@@ -2407,7 +2415,7 @@ def step_select(context):
     selected = [{key: record[key] for key in ('check', 'item', 'cause', 'affected', 'status', 'target', 'input')}
                 for record in reached[:count]]
     write_json(folder / 'selection.json', dict(iteration=iteration, kb=entry['kb'], findings_per_iteration=count,
-                                               open_in_target=len(candidates), reached=len(reached),
+                                               not_fixed_in_target=len(candidates), reached=len(reached),
                                                selected=selected))
     return dict(selection=str(folder / 'selection.json'), selected=len(selected), reached=len(reached))
 
@@ -2641,7 +2649,7 @@ def builder_task(context, number, finding):
     """The task of the agents of finding number of step builder-change: the initial values of BUILDER_CHANGE_INITIAL
     (level 3, a code change; size 1 until the patch exists; origin initial: the task has no prompt file), or
     ESCALATED_LEVEL when an unsolved task of an earlier iteration (unsolved_tasks) worked on the same finding (the
-    finding stays open: that task did not solve it)."""
+    finding stays not fixed: that task did not solve it)."""
     level = BUILDER_CHANGE_INITIAL['level']
     key = dict(check=finding['check'], item=finding['item'])
     escalated = any(task.get('finding') == key
@@ -3052,8 +3060,16 @@ PROPOSAL_KEYS = ('proposal_id', 'iteration', 'finding', 'files', 'patch', 'tests
 # the folders of a knowledge base NAME besides its own folder, and the count of targets that a generic change needs.
 KB_SCOPE_FOLDERS = ('tests', 'src', 'sources')
 MIN_GENERIC_TARGETS = 2
+# A finding with the check LOG_CHECK is an issue of the project log (kb/engine_loop.py), and its key occurrences is the
+# count of the log. The key affected of a finding counts records and never occurrences.
+LOG_CHECK = 'log.issue'
+MIN_OCCURRENCES = 2
 GENERIC_RULE = ('a change of generic code, of a prompt file or of a generic rule file needs a finding with the same '
-                f'cause in at least {MIN_GENERIC_TARGETS} targets')
+                f'cause in at least {MIN_GENERIC_TARGETS} targets, or an issue of the project log with at least '
+                f'{MIN_OCCURRENCES} occurrences')
+# The folders of the tests of a change (loop_custody.test_search_roots), and the outcomes from the worst to the best.
+TEST_FOLDERS = ('tests', 'installers/multiclient/tests')
+OUTCOME_ORDER = ('error', 'failure', 'unexpected_success', 'skipped', 'expected_failure', 'passed')
 # Causes of a finding whose check name alone gives the same cause; each other cause needs the same check and item.
 CHECK_CAUSES = ('content', 'unclassified')
 # The commit lock of the process: one apply and one commit at a time (kb/IMPROVEMENT-LOOP.md, section "Git").
@@ -3301,10 +3317,10 @@ def test_items(keys):
             and isinstance(key.get('item'), str)]
 
 
-def trial(root, patch, files, tests, folder, required=()):
+def trial(root, patch, files, tests, folder, required=(), part=None):
     """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
     (copy_tracked), then run the tests of the change (change_tests) and the tests required of its finding (run_tests)
-    there. The copy leaves the working tree of root unchanged; the command removes the copy after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
+    there. part: the files of the patch that the command applies; it then runs the tests tests only. The copy leaves the working tree of root unchanged; the command removes the copy after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
     try:
         folder = loop_custody.local_path(root, folder)
         tree = loop_custody.local_path(root, folder / 'tree')
@@ -3317,17 +3333,53 @@ def trial(root, patch, files, tests, folder, required=()):
     folder.mkdir(parents=True, exist_ok=True)
     try:
         copy_tracked(root, tree)
-        check = git(tree, 'apply', '--check', str(Path(patch).resolve()))
-        if check.returncode != 0:
-            return dict(check=False, check_output=check.stderr.strip(), test_result=None)
-        made = git(tree, 'apply', str(Path(patch).resolve()))
-        if made.returncode != 0:
-            return dict(check=False, check_output=made.stderr.strip(), test_result=None)
-        return dict(check=True, check_output='',
-                    test_result=run_tests(tree, change_tests(tree, files, tests), folder / 'tests.txt', required))
+        commands = [['--check']]
+        if part is None or part:
+            commands.append([f'--include={name}' for name in part or ()])
+        for options in commands:
+            made = git(tree, 'apply', *options, str(Path(patch).resolve()))
+            if made.returncode != 0:
+                return dict(check=False, check_output=made.stderr.strip(), test_result=None)
+        ids = change_tests(tree, files, tests) if part is None else list(tests)
+        return dict(check=True, check_output='', test_result=run_tests(tree, ids, folder / 'tests.txt', required))
     finally:
         if tree.exists():
             shutil.rmtree(tree)
+
+
+def named_outcome(outcomes, item):
+    """The outcome of the named test item: a test, or the worst outcome of the tests of a class or a module."""
+    names = {benchmark.LOADER_TEST.sub('', name): outcome for name, outcome in (outcomes or {}).items()}
+    below = [outcome for name, outcome in names.items() if name == item or name.startswith(item + '.')]
+    return min(below, key=OUTCOME_ORDER.index) if below else benchmark.test_outcome(outcomes, item)
+
+
+def replay(root, patch, files, tests, folder):
+    """Run the tests of a change two times on a copy of HEAD (trial): with the test files of the patch only, then with
+    the complete patch. Result: before and after (test to outcome), patch_sha256, test_result (the second run) and cause:
+    None when a named test fails before the change and each named test passes after it, else the absent proof."""
+    part = [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
+    runs, cause = [], None
+    for number, options in enumerate((dict(part=part), {})):
+        tried = trial(root, patch, files, tests, Path(folder) / ('before', 'after')[number], **options)
+        result = tried['test_result'] or {}
+        runs.append(result)
+        if not tried['check']:
+            cause = f'git apply --check on a copy: {tried["check_output"]}'
+        elif result.get('outcomes') is None:
+            cause = result['reason']
+        if cause:
+            break
+    before, after = ({name: named_outcome(run.get('outcomes'), name) for name in tests} for run in [*runs, {}][:2])
+    text = ', '.join(f'{name}: {outcome}' for name, outcome in before.items())
+    if cause is None and not {'failure', 'error'} & set(before.values()):
+        cause = f'no named test fails before the change, so no test shows the cause ({text})'
+    elif cause is None:
+        absent = [f'{name}: {outcome}' for name, outcome in after.items() if outcome != 'passed']
+        cause = (f'a named test does not pass after the change ({", ".join(absent)})' if absent else
+                 None if runs[1]['passed'] else runs[1]['reason'])
+    return dict(before=before, after=after, patch_sha256=sha256(patch), cause=cause,
+                test_result=runs[1] if len(runs) > 1 else None)
 
 
 def commit_change(root, files, message):
@@ -3509,15 +3561,15 @@ def patch_scope(root, files):
 
 def same_cause(line, key):
     """True when the finding line line has the same cause as the finding key key: the same check name for a key with
-    a cause of CHECK_CAUSES, else the same check name and the same item."""
+    a cause of CHECK_CAUSES, else the same check name and the same item. An issue of the project log needs the same item."""
     if line.get('check') != key.get('check'):
         return False
-    return key.get('cause') in CHECK_CAUSES or pair_key(line.get('check'), line.get('item')) == pair_key(
+    return (key.get('cause') in CHECK_CAUSES and key.get('check') != LOG_CHECK) or pair_key(line.get('check'), line.get('item')) == pair_key(
         key.get('check'), key.get('item'))
 
 
 def generic_evidence(finding_keys, findings_files):
-    """The evidence of a generic change: the lines of the files findings_files with the status open or reopened, and
+    """The evidence of a generic change: the lines of the files findings_files with the status not fixed or reopened, and
     the lines of the finding keys with each status, that have the same cause as a finding key (same_cause). Result:
     (the lines, the sorted union of their targets)."""
     own = {finding_key(key.get('kb'), key.get('check'), key.get('item')) for key in finding_keys}
@@ -3533,29 +3585,45 @@ def generic_evidence(finding_keys, findings_files):
     return lines, targets
 
 
+def occurrences(lines):
+    """The highest count of occurrences of the evidence lines: issues of the project log that no change closed."""
+    return max((line['occurrences'] for line in lines if line.get('check') == LOG_CHECK
+                and line.get('status') in OPEN_STATUSES and positive_int(line.get('occurrences'))), default=0)
+
+
+def one_issue_error(items):
+    """The refusal of a change that names several issues of the project log, or None. Its test proves one of them only."""
+    items = list(dict.fromkeys(map(repr, items)))
+    if len(items) < 2:
+        return None
+    return (f'one change takes one issue, and this one names {len(items)}: {", ".join(items)}. For issues with '
+            f'one cause, append an entry with same_cause_as to the log, and findings joins them')
+
+
 def scope_check(root, files, finding_keys, findings_files):
     """The scope of the change with the files files (patch_scope; code never takes a stored scope) and its errors.
     Scope generic: an error when no finding key exists or when the evidence (generic_evidence) holds fewer than
-    MIN_GENERIC_TARGETS targets. Scope kb: an error when a finding key names another knowledge base than NAME. Result:
-    dict(scope, kb, targets, lines, errors)."""
+    MIN_GENERIC_TARGETS targets and fewer than MIN_OCCURRENCES occurrences of one issue of the project log. Scope kb: an error when a finding key names another knowledge base than NAME. Result:
+    dict(scope, kb, targets, occurrences, lines, errors)."""
     scope, name = patch_scope(root, files)
     lines, targets = generic_evidence(finding_keys, findings_files) if finding_keys else ([], [])
-    errors = []
+    errors, count = [], occurrences(lines)
     if scope == 'generic':
         found = ', '.join(targets) or 'no target'
         if not finding_keys:
             errors.append(f'scope generic: the change names no finding key (targets found: {found}): the key '
                           f'finding_keys is empty. An entry of this key holds kb, check, item and cause of a line of a '
                           f'findings file; {GENERIC_RULE}')
-        elif len(targets) < MIN_GENERIC_TARGETS:
-            errors.append(f'scope generic: code found the targets {found}; {GENERIC_RULE}')
+        elif len(targets) < MIN_GENERIC_TARGETS and count < MIN_OCCURRENCES:
+            seen = f' and the count {count} of occurrences' if count else ''
+            errors.append(f'scope generic: code found the targets {found}{seen}; {GENERIC_RULE}')
     else:
         other = sorted({str(key.get('kb')) for key in finding_keys
                         if not key.get('kb') or Path(str(key['kb'])).name != name})
         if other:
             errors.append(f'scope kb {name}: the finding keys name another knowledge base: {", ".join(other)}; a '
                           f'change in the folders of a knowledge base serves only the findings of that knowledge base')
-    return dict(scope=scope, kb=name, targets=targets, lines=lines, errors=errors)
+    return dict(scope=scope, kb=name, targets=targets, occurrences=count, lines=lines, errors=errors)
 
 
 def scope_errors(root, files, finding_keys, findings_files):
@@ -3589,9 +3657,9 @@ def set_cause_text(out, kb, check, item, text):
 
 
 def write_proposal(folder, number, iteration, change, files, patch_text, test_result, root, target_name,
-                   finding_keys):
+                   finding_keys, **more):
     """Write DIR/iteration-N/proposals/P-K.json and P-K.patch. Code writes the keys scope and kb from the files of the
-    patch (patch_scope), target_name, finding_keys and cause (the key cause of the change file). Result: the path of
+    patch (patch_scope), target_name, finding_keys and cause (the key cause of the change file). more: further keys. Result: the path of
     P-K.json."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -3601,7 +3669,7 @@ def write_proposal(folder, number, iteration, change, files, patch_text, test_re
     proposal = dict(proposal_id=f'P-{number}', iteration=iteration, finding=change['finding'], files=files,
                     patch=str(patch), tests=change['tests'], test_result=test_result, reason=change['reason'],
                     evidence=change['evidence'], scope=scope, kb=name, target_name=target_name,
-                    finding_keys=finding_keys, cause=change.get('cause'))
+                    finding_keys=finding_keys, cause=change.get('cause'), **more)
     write_json(folder / f'P-{number}.json', proposal)
     return folder / f'P-{number}.json'
 
@@ -3837,6 +3905,8 @@ def apply_proposal(root, path, findings=()):
         errors.append('the key finding_keys holds no list of objects')
     elif not all(isinstance(key.get('check'), str) and key['check'].strip() for key in keys):
         errors.append('the key finding_keys holds an object without check')
+    elif error := one_issue_error([key.get('item') for key in keys if key['check'] == LOG_CHECK]):
+        errors.append(error)
     findings_files = [Path(name).resolve() for name in findings]
     errors += [f'no findings file {name}' for name in findings_files if not name.is_file()]
     if errors:
@@ -3859,12 +3929,23 @@ def apply_proposal(root, path, findings=()):
             absent.append(str(name))
     scope = scope_check(root, files, keys, findings_files)
     folder = path.parent / f'{path.stem}.apply'
+    result_file = path.parent / f'{path.stem}.apply.json'
+    message = commit_message(proposal['iteration'], files, proposal['reason'], proposal.get('round'))
     result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now(),
-                  scope=scope['scope'], kb=scope['kb'], targets=scope['targets'],
+                  scope=scope['scope'], kb=scope['kb'], targets=scope['targets'], occurrences=scope['occurrences'],
                   findings=[str(name) for name in findings_files], absent_findings_files=absent,
                   evidence=scope['lines'])
+    earlier = stored_value(result_file) if result_file.is_file() else None
+    if isinstance(earlier, dict) and earlier.get('status') == 'applying':  # a stop during the apply
+        commit = commit_of_patch(root, patch, files, message, None)
+        if commit:
+            earlier.update(status='applied', commit=commit)
+            write_json(result_file, earlier)
+            return 0, earlier
+        undo_interrupted_apply(root, patch, files)
     check = git(root, 'apply', '--check', str(patch))
     dirty = dirty_error(root, files)
+    logged = any(key['check'] == LOG_CHECK for key in keys)
     if scope['errors']:
         result.update(status='refused', cause='; '.join(scope['errors'] + [
             f'the proposal names the findings file {name}, which is absent' for name in absent]))
@@ -3872,21 +3953,29 @@ def apply_proposal(root, path, findings=()):
         result.update(status='refused', cause=f'git apply --check: {check.stderr.strip()}')
     elif dirty:
         result.update(status='refused', cause=dirty)
+    elif logged and (not isinstance(proposal.get('replay'), dict)
+                     or proposal['replay'].get('patch_sha256') != sha256(patch)):
+        result.update(status='refused', cause='the key replay holds no test result of this patch before and after the '
+                      'change; kb/engine_loop.py propose writes it')
     else:
-        tried = trial(root, patch, files, proposal['tests'], folder, test_items(keys))
-        result['test_result'] = tried['test_result']
-        if not tried['check']:
-            result.update(status='refused', cause=f'git apply --check on a copy: {tried["check_output"]}')
-        elif not tried['test_result']['passed']:
-            result.update(status='refused', cause=tried['test_result']['reason'])
+        if logged:
+            again = replay(root, patch, files, proposal['tests'], folder)
+            result.update(test_result=again['test_result'], replay={key: again[key] for key in ('before', 'after')})
+            cause = again['cause']
         else:
+            tried = trial(root, patch, files, proposal['tests'], folder, test_items(keys))
+            result['test_result'] = tried['test_result']
+            cause = (f'git apply --check on a copy: {tried["check_output"]}' if not tried['check'] else
+                     None if tried['test_result']['passed'] else tried['test_result']['reason'])
+        if cause:
+            result.update(status='refused', cause=cause)
+        else:
+            write_json(result_file, dict(result, status='applying'))
             try:
-                result.update(status='applied', commit=apply_to_repo(
-                    root, patch, files, commit_message(proposal['iteration'], files, proposal['reason'],
-                                                             proposal.get('round'))))
+                result.update(status='applied', commit=apply_to_repo(root, patch, files, message))
             except ValueError as error:
                 result.update(status='refused', cause=str(error))
-    write_json(path.parent / f'{path.stem}.apply.json', result)
+    write_json(result_file, result)
     return (0 if result['status'] == 'applied' else 1), result
 
 
@@ -3912,8 +4001,8 @@ def main_apply(argv, root):
 
 
 def main_evidence(argv, root):
-    """Command evidence (module text): one JSON line with check, item, targets, lines (the count of lines) and
-    generic_allowed."""
+    """Command evidence (module text): one JSON line with check, item, targets, lines (the count of lines), occurrences,
+    generic_allowed and reason (targets, occurrences or null)."""
     parser = argparse.ArgumentParser(prog='improve.py evidence',
                                      description='Print the targets that hold a finding with the same cause.')
     parser.add_argument('--check', required=True, metavar='NAME', help='check name of the finding')
@@ -3932,8 +4021,10 @@ def main_evidence(argv, root):
         return 2
     key = dict(kb=None, check=a.check, item=item, cause='content' if a.item is None else 'builder')
     lines, targets = generic_evidence([key], a.findings)
-    print(paths.dumps(dict(check=a.check, item=item, targets=targets, lines=len(lines),
-                          generic_allowed=len(targets) >= MIN_GENERIC_TARGETS), ensure_ascii=False))
+    count = occurrences(lines)
+    reason = 'targets' if len(targets) >= MIN_GENERIC_TARGETS else 'occurrences' if count >= MIN_OCCURRENCES else None
+    print(paths.dumps(dict(check=a.check, item=item, targets=targets, lines=len(lines), occurrences=count,
+                          generic_allowed=reason is not None, reason=reason), ensure_ascii=False))
     return 0
 
 
@@ -4417,7 +4508,7 @@ def step_close(context):
     path = Path(context['out']) / 'findings.jsonl'
     lines = read_findings(path)
     result = dict(iteration=iteration, kb=entry['kb'], measured=measured, closed=[], reopened=[], opened=[],
-                  open_without_passage=[], no_record=[], no_iteration_record=[], unmeasured=[], test_not_passed=[],
+                  without_extracted_passage=[], no_record=[], no_iteration_record=[], unmeasured=[], test_not_passed=[],
                   reopened_other_target=[], against=against_of(context))
     start = read_json_file((context['outputs'].get('start') or {}).get('records'))
     start = start.get('digests') if isinstance(start, dict) else None
@@ -4471,7 +4562,7 @@ def step_close(context):
                 without = [record for record in records if not record['extracted']]
                 if without:
                     cited = sorted({passage for record in records for passage in record['cited']})
-                    result['open_without_passage'].append(dict(finding_brief(line), cited=cited, records=without))
+                    result['without_extracted_passage'].append(dict(finding_brief(line), cited=cited, records=without))
                     continue
                 extracted = sorted({passage for record in records for passage in record['extracted']})
             line.update(status='closed', closed_by=iteration)
@@ -4486,7 +4577,7 @@ def step_close(context):
                 continue
             line = dict(check=defect['check'], item=defect['item'], kb=entry['kb'], cause=defect['cause'],
                         affected=len(defect['rows']), first_iteration=iteration, last_iteration=iteration,
-                        status='open', closed_by=None, targets=[name], reopened_by=None, reopen_count=0)
+                        status='not fixed', closed_by=None, targets=[name], reopened_by=None, reopen_count=0)
             lines.append(line)
             result['opened'].append(finding_brief(line))
     finally:
@@ -4494,12 +4585,12 @@ def step_close(context):
     if start is None and result['no_iteration_record']:
         append_review(review_file(context), 'Step close: no content digests of the records at the start',
                       f'Iteration {iteration}: the output of step start names no file {RECORDS_START_FILE}. The '
-                      f'closure check keeps {len(result["no_iteration_record"])} findings with the cause content open '
+                      f'closure check keeps {len(result["no_iteration_record"])} findings with the cause content not fixed '
                       f'(key no_iteration_record of `{folder / CLOSE_FILE}`).')
     write_jsonl(path, lines)
     write_json(folder / CLOSE_FILE, result)
     return dict(close=str(folder / CLOSE_FILE), file=str(path),
-                **{key: len(result[key]) for key in ('closed', 'reopened', 'opened', 'open_without_passage',
+                **{key: len(result[key]) for key in ('closed', 'reopened', 'opened', 'without_extracted_passage',
                                                      'no_record', 'no_iteration_record', 'unmeasured',
                                                      'test_not_passed',
                                                      'reopened_other_target')})
@@ -4558,6 +4649,12 @@ def measure_summary(outputs):
                 errors=measures.get('errors', {}), not_stored=measures.get('not_stored', {}))
 
 
+def lines_without_passage(close):
+    """The list without_extracted_passage of close.json. A file of an earlier version names it open_without_passage."""
+    close = close or {}
+    return close.get('without_extracted_passage', close.get('open_without_passage', []))
+
+
 def failed_checks(summary, step, close):
     """The failed checks of the measure summary summary of the step step and the items of the closure check of
     close.json."""
@@ -4578,7 +4675,7 @@ def failed_checks(summary, step, close):
         tests = summary['tests']
         if isinstance(tests, dict) and any(tests.get(key) for key in FAILURE_COUNTS):
             failed.append(dict(step=step, check='tests', **{key: tests[key] for key in FAILURE_COUNTS if key in tests}))
-    for item in (close or {}).get('open_without_passage', []):
+    for item in lines_without_passage(close):
         failed.append(dict(step='close', check='closure.cited_extracted_passage', finding=item['check'],
                            item=item['item'], cited=item['cited'], records=item.get('records', [])))
     for item in (close or {}).get('no_record', []):
@@ -4586,7 +4683,7 @@ def failed_checks(summary, step, close):
     for item in (close or {}).get('test_not_passed', []):
         failed.append(dict(step='close', check='tests.outcome', finding=item['check'], item=item['item'],
                            outcome=item['outcome'],
-                           cause=f'the finding stays open: its test has the outcome {item["outcome"]}, not passed'))
+                           cause=f'the finding stays not fixed: its test has the outcome {item["outcome"]}, not passed'))
     for item in (close or {}).get('no_iteration_record', []):
         failed.append(dict(step='close', check='closure.record_of_iteration', finding=item['check'],
                            item=item['item'], cause=item['cause']))
@@ -4686,13 +4783,13 @@ def step_report(context):
                       closed=[finding_brief(record) for record in all_lines
                               if record.get('closed_by') == iteration and record['status'] == 'closed'],
                       reopened=reopened + (close or {}).get('reopened', []),
-                      open_without_passage=(close or {}).get('open_without_passage', []),
+                      without_extracted_passage=lines_without_passage(close),
                       no_record=(close or {}).get('no_record', []),
                       no_iteration_record=(close or {}).get('no_iteration_record', []),
                       unmeasured=(close or {}).get('unmeasured', []),
                       test_not_passed=(close or {}).get('test_not_passed', []),
-                      imported_open=sum(1 for record in all_lines if record.get('cause') == IMPORTED_CAUSE
-                                        and record['status'] in OPEN_STATUSES),
+                      imported_not_fixed=sum(1 for record in all_lines if record.get('cause') == IMPORTED_CAUSE
+                                             and record['status'] in OPEN_STATUSES),
                       reopened_other_target=dict(
                           findings=(findings or {}).get('reopened_other_target', []),
                           close=[dict(item, against=(close or {}).get('against'))

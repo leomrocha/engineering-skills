@@ -1126,6 +1126,516 @@ class Archives(Case):
         self.assertEqual((self.place / 'x.zip').read_bytes(), (self.place / 'y.zip').read_bytes())
 
 
+class Sharing(Case):
+    """Two projects with two home folders. `giver` selects and packs, `taker` imports, tests and activates."""
+
+    def setUp(self):
+        super().setUp()
+        self.projects = {}
+        for name in ('taker', 'giver'):
+            home = self.place / name
+            project = home / 'work/project'
+            project.mkdir(parents=True)
+            self.projects[name] = project, dict(self.env, HOME=str(home / 'user'), XDG_STATE_HOME=str(home / 'state'),
+                                                XDG_CONFIG_HOME=str(home / 'config'))
+        self.enter('giver')
+
+    def enter(self, name):
+        self.project, self.env = self.projects[name]
+
+    def content(self, folder):
+        return {str(path.relative_to(folder)): path.read_bytes() for path in folder.rglob('*') if path.is_file()}
+
+    def packed(self, name='joints', *members, archive=None):
+        """Pack a library of the three subjects in the first project, and enter the second one."""
+        self.enter('giver')
+        if not (self.project / 'engineering-libraries').exists():
+            self.three()
+        archive = self.place / (archive or f'{name}.zip')
+        reply = self.library('build', name, archive, *(value for member in members for value in ('--member', member)))
+        self.enter('taker')
+        return archive, reply
+
+    def eng(self, *args, data=None):
+        done = self.run_script('eng_sk.py', *args, data=data)
+        return json.loads(done.stdout) if done.stdout.strip() else dict(reason=done.stderr)
+
+    def shim(self, number, gap=8):
+        reply = self.eng('execute', 'shim-thickness', data=dict(request_id=f'r{number}', conditions={},
+                                                                input=dict(gap=dict(value=gap, unit='mm'))))
+        return (reply.get('result') or {}).get('shim') if reply.get('status') == 'VERIFIED' else None
+
+    def own_procedure(self, factor=4, **fields):
+        """Give the project an own procedure of the same operation in a file with the same path, and activate it."""
+        contract = dict(CONTRACT, cases=[dict(CONTRACT['cases'][0], expected={'shim': 4 / factor})], **fields)
+        self.write({'procedures/half.py': HALF.replace('/ 2', f'/ {factor}'), 'terms/joints.json': '{"shim": "own text"}\n'})
+        revision = self.eng('stage', data=contract)['revision']
+        self.assertEqual(self.eng('activate', 'shim-thickness', revision, '--reviewer', 'reviewer')['revision'], revision)
+        return revision
+
+    # Export of the selected members.
+
+    def test_the_archive_holds_the_selected_members_only(self):
+        for name, member, files, omitted in (
+                ('joints', 'shim', {'LICENSE', 'procedures/half.py', 'procedures/shim.json'}, ['terms']),
+                ('imports', 'row', {'rules/row.gbnf'}, ['retry']), ('cables', 'drop', {'examples/drop.md'}, ['shared'])):
+            archive, reply = self.packed(name, member)
+            self.assertEqual((reply['members'], reply['omitted']), ([member], omitted))
+            with ZipFile(archive) as stream:
+                self.assertEqual(set(stream.namelist()), {'engineering-library.json', *files})
+                text = stream.read('engineering-library.json').decode()
+            self.assertNotIn(f'"{omitted[0]}"', text)
+            checked = self.library('check', archive)
+            self.assertEqual((checked['status'], checked['usable'], checked['digest']), ('COMPLETE', [member], reply['digest']))
+
+    def test_the_selection_keeps_the_other_statements_and_the_order(self):
+        _, reply = self.packed('joints', 'terms', 'shim', 'terms')
+        self.assertEqual((reply['members'], reply['omitted']), (['shim', 'terms'], []))
+        self.enter('giver')
+        whole = self.library('build', 'joints', self.place / 'whole.zip')
+        self.assertEqual(whole['digest'], reply['digest'])
+        self.assertFalse({'members', 'omitted'} & set(whole))
+        self.library('build', 'joints', self.place / 'one.zip', '--member', 'terms')
+        shown, stated = self.library('show', self.place / 'one.zip'), self.library('show', 'joints')
+        for name in ('id', 'version', 'title', 'subjects', 'requires', 'interfaces', 'rights', 'sources'):
+            self.assertEqual(shown[name], stated[name], name)
+        self.assertNotEqual(shown['digest'], stated['digest'])
+
+    def test_a_statement_that_names_an_omitted_member_stays_as_written(self):
+        self.write({'a.md': 'x\n', 'b.md': 'x\n'})
+        stated = dict(requires=[dict(library='units', reason='needed by b')], interfaces=[dict(id='mix/b', revisions=[1])],
+                      notes='made for b')
+        self.manifest(dict(format_version=1, id='mix', members=[dict(id=name, kind='rule', path=f'{name}.md') for name in 'ab'], **stated))
+        archive, reply = self.packed('mix', 'a')
+        self.assertEqual((reply['omitted'], reply['unknown_fields']), (['b'], ['notes']))
+        with ZipFile(archive) as stream:
+            manifest = json.loads(stream.read('engineering-library.json'))
+        self.assertEqual({name: manifest[name] for name in stated}, stated)
+        self.assertEqual(([row['id'] for row in manifest['members']], list(manifest['files'])), (['a'], ['a.md']))
+
+    def test_a_defect_of_another_member_stops_no_selection(self):
+        self.write(dict(FILES, **{'notes/offer.md': 'See /Users/sample/offer.md\n', 'notes/late.md': 'x\n'}))
+        self.manifest(dict(JOINTS, members=[*JOINTS['members'], dict(id='offer', kind='reference', path='notes/offer.md'),
+                                            dict(id='late', kind='rule', path='notes/late.md'), dict(id='wrong', kind='tool', path='x.md')]))
+        (self.project / 'notes/late.md').write_text('changed\n')
+        message = self.refused('build', 'joints', self.place / 'all.zip')
+        for part in ('notes/offer.md line 1', 'notes/late.md', 'members[4]'):
+            self.assertIn(part, message)
+        _, reply = self.packed('joints', 'shim')
+        self.assertEqual((reply['omitted'], reply['problems']), (['terms', 'offer', 'late', 'wrong'], []))
+        self.enter('giver')
+        for member, part in (('offer', 'line 1'), ('late', 'differs from its stated digest'), ('wrong', 'no valid member'),
+                             ('absent', 'has the ID absent')):
+            self.assertIn(part, self.refused('build', 'joints', self.place / 'no.zip', '--member', 'shim', '--member', member))
+            self.assertFalse((self.place / 'no.zip').exists())
+
+    # Import as an inactive candidate.
+
+    def test_an_import_changes_nothing_of_the_receiving_project(self):
+        archive, _ = self.packed()
+        first = self.own_procedure()
+        self.manifest(dict(JOINTS, version='7', members=[JOINTS['members'][1]]))
+        own = self.library('check', 'joints')
+        before = self.content(self.place / 'taker')
+        reply = self.library('import', archive)
+        self.assertEqual((reply['status'], reply['state'], reply['usable'], reply['left_out'], reply['unlisted']),
+                         ('COMPLETE', 'imported', ['shim', 'terms'], [], []))
+        self.assertEqual(reply['manifest'], f"engineering-libraries/imported/joints/{reply['digest'][:16]}/engineering-library.json")
+        self.assertEqual([(row['version'], row['origin'], row['manifest']) for row in reply['same_id']],
+                         [('7', 'project', 'engineering-libraries/joints.json')])
+        self.assertEqual(reply['selections'], [dict(member='shim', operation='shim-thickness', active=first)])
+        after = self.content(self.place / 'taker')
+        self.assertEqual({name: after.get(name) for name in before}, before)
+        folder = (self.project / reply['manifest']).parent
+        self.assertEqual({str((folder / name).relative_to(self.place / 'taker')) for name in self.content(folder)}, set(after) - set(before))
+        self.assertEqual({path.stat().st_mode & 0o777 for path in folder.rglob('*') if path.is_file()}, {0o644})
+        self.assertEqual(self.library('check', 'joints'), own)
+        self.assertEqual(self.library('check', reply['manifest'])['digest'], reply['digest'])
+        rows = {row['origin']: row['version'] for row in self.library('catalogue')['libraries'] if row['id'] == 'joints'}
+        self.assertEqual(rows, dict(project='7', imported='1'))
+        self.assertEqual(self.shim(1), 2)
+
+    def test_an_id_selects_an_import_when_nothing_else_has_it(self):
+        archive, _ = self.packed('imports')
+        manifest = self.library('import', archive)['manifest']
+        self.assertEqual((self.library('check', 'imports')['status'], self.library('show', 'imports')['origin']), ('COMPLETE', 'imported'))
+        self.packed('imports', 'row', archive='row.zip')
+        self.library('import', self.place / 'row.zip')
+        message = self.refused('check', 'imports')
+        self.assertIn('2 different libraries have this ID', message)
+        self.assertIn(str(self.project / manifest), message)
+
+    def test_an_import_of_the_same_content_as_an_own_library_is_one_library(self):
+        archive, _ = self.packed()
+        self.three()
+        manifest = self.library('import', archive)['manifest']
+        rows = [row for row in self.library('catalogue')['libraries'] if row['id'] == 'joints']
+        self.assertEqual([(row['origin'], row['also_in']) for row in rows], [('project', [dict(manifest=manifest, origin='imported')])])
+        self.write({'terms/joints.json': 'changed'})
+        self.manifest(dict(format_version=1, id='plate', requires=[dict(library='joints', members=['terms'])],
+                           members=[dict(id='rule', kind='rule', path='rules/retry.md')]))
+        problem = self.library('resolve', 'plate')['problems'][0]
+        self.assertEqual((problem['kind'], [row['manifest'] for row in problem['candidates']]), ('not_met', [manifest]))
+        reply = self.library('resolve', 'plate', '--use', problem['candidates'][0]['digest'])
+        self.assertNotIn('joints', [row['library'] for row in reply['problems']])
+        self.assertEqual({row['id']: row['origin'] for row in reply['libraries']}['joints'], 'imported')
+
+    def test_a_repeated_import_writes_the_absent_files_only(self):
+        archive, _ = self.packed()
+        reply = self.library('import', archive)
+        folder = (self.project / reply['manifest']).parent
+        whole = self.content(folder)
+        self.assertEqual(self.library('import', archive)['state'], 'unchanged')
+        # A stop before the manifest leaves files that no catalogue shows.
+        for name in ('engineering-library.json', 'terms/joints.json'):
+            (folder / name).unlink()
+        # A stop by the operating system can leave a hidden temporary file. No command reads it or removes it.
+        whole['terms/.r5rol_yo'] = b'a part'
+        (folder / 'terms/.r5rol_yo').write_bytes(b'a part')
+        self.assertEqual([row['id'] for row in self.library('catalogue')['libraries'] if row['origin'] == 'imported'], [])
+        reply = self.library('import', archive)
+        self.assertEqual((reply['state'], reply['status'], self.content(folder)), ('completed', 'COMPLETE', whole))
+        (folder / 'terms/joints.json').write_text('an edit of the project\n')
+        reply = self.library('import', archive)
+        self.assertEqual((reply['state'], reply['status'], reply['usable'], [row['path'] for row in reply['left_out']]),
+                         ('unchanged', 'INCOMPLETE', ['shim'], ['terms/joints.json']))
+        self.assertEqual((folder / 'terms/joints.json').read_text(), 'an edit of the project\n')
+        (folder / 'terms/joints.json').unlink()
+        (folder / 'engineering-library.json').write_text('{}')
+        reply = self.library('import', archive)
+        self.assertEqual(([row['path'] for row in reply['left_out']], reply['status'], (folder / 'engineering-library.json').read_text()),
+                         (['engineering-library.json'], 'INCOMPLETE', '{}'))
+
+    def rewrite(self, archive, change=(), extra=(), name='rewritten.zip'):
+        target, change = self.place / name, dict(change)
+        with ZipFile(archive) as source, ZipFile(target, 'w') as out:
+            for item in source.namelist():
+                if change.get(item, '') is not None:
+                    out.writestr(item, change.get(item, source.read(item)))
+            for item, content in extra:
+                out.writestr(item, content)
+        return target
+
+    def test_a_defect_of_one_file_leaves_the_other_members_and_the_original_archive_completes_the_import(self):
+        archive, _ = self.packed()
+        for change, reason in (({'terms/joints.json': '{}'}, 'differs from its stated digest'), ({'terms/joints.json': None}, 'is absent')):
+            target = self.rewrite(archive, change, [('note.txt', 'new'), ('../up.txt', 'new'), ('/top.txt', 'new')])
+            reply = self.library('import', target)
+            self.assertEqual((reply['status'], reply['state'], reply['usable'], reply['unlisted']),
+                             ('INCOMPLETE', 'imported', ['shim'], ['../up.txt', '/top.txt', 'note.txt']))
+            self.assertEqual([row['path'] for row in reply['left_out']], ['terms/joints.json'])
+            self.assertIn(reason, reply['left_out'][0]['reason'])
+            self.assertEqual(self.library('stage', 'joints', 'shim')['operation'], 'shim-thickness')
+            reply = self.library('import', archive)
+            self.assertEqual((reply['status'], reply['state']), ('COMPLETE', 'completed'))
+            # A damaged archive changes nothing for a file that is there.
+            reply = self.library('import', target)
+            self.assertEqual((reply['status'], reply['state'], reply['left_out']), ('COMPLETE', 'unchanged', []))
+            shutil.rmtree(self.project / 'engineering-libraries/imported')
+        self.assertEqual({path.name for path in self.place.rglob('*.txt')}, set())
+
+    def test_a_repeated_entry_and_a_link_in_the_archive_stay_out(self):
+        archive, _ = self.packed()
+        with self.assertWarns(UserWarning):
+            target = self.rewrite(archive, {}, [('terms/joints.json', FILES['terms/joints.json'])])
+        reply = self.library('import', target)
+        self.assertEqual((reply['usable'], reply['left_out'][0]['path']), (['shim'], 'terms/joints.json'))
+        self.assertIn('more than one time', reply['left_out'][0]['reason'])
+        with ZipFile(archive) as source, ZipFile(self.place / 'link.zip', 'w') as out:
+            for name in source.namelist():
+                entry = ZipInfo(name)
+                entry.external_attr = (0o120777 if name == 'terms/joints.json' else 0o100644) << 16
+                out.writestr(entry, source.read(name))
+        self.assertIn('holds a link', self.library('import', self.place / 'link.zip')['left_out'][0]['reason'])
+
+    def made(self, members, entries, **fields):
+        """Write an archive that `library build` does not give."""
+        target = self.place / 'made.zip'
+        with ZipFile(target, 'w') as out:
+            out.writestr('engineering-library.json', json.dumps(dict(format_version=1, id='made', members=members, **fields)))
+            for name, content in entries.items():
+                out.writestr(name, content)
+        return target
+
+    def test_paths_that_no_import_writes(self):
+        self.enter('taker')
+        good, names = dict(id='good', kind='rule', path='good.md'), (
+            '../up.md', '/top.md', '.git/config', '.engineering-skills/data.json', 'node_modules/a.md', 'facts.sqlite3',
+            'Engineering-Library.json', 'good.md/inner.md', 'a//b.md')
+        target = self.made([good, *(dict(id=f'bad-{index}', kind='rule', path=name) for index, name in enumerate(names))],
+                           {'good.md': 'x\n', **dict.fromkeys(names, '{}')}, files={'Engineering-Library.json': hashlib.sha256(b'{}').hexdigest()})
+        reply = self.library('import', target)
+        self.assertEqual((reply['usable'], reply['status']), (['good'], 'INCOMPLETE'))
+        folder = (self.project / reply['manifest']).parent
+        self.assertEqual(set(self.content(folder)), {'good.md', 'engineering-library.json'})
+        self.assertEqual({row['path'] for row in reply['left_out']},
+                         {'node_modules/a.md', 'facts.sqlite3', 'Engineering-Library.json', 'good.md/inner.md'})
+        self.assertEqual(set(self.content(self.place / 'taker')), {str((folder / name).relative_to(self.place / 'taker'))
+                                                                   for name in ('good.md', 'engineering-library.json')})
+
+    def test_an_instruction_file_and_a_reserved_folder_in_other_letters_stay_out(self):
+        clients = json.loads((ROOT / 'installers/multiclient/adapter/clients.json').read_text())['clients'].values()
+        names = {row['instruction_file'] for row in clients if not row['instruction_file'].startswith('.')}
+        self.assertLessEqual({'AGENTS.md', 'CLAUDE.md'}, names)
+        out = [*sorted(names), 'AGENTS.override.md', 'CLAUDE.local.md', 'notes/deep/Agents.MD', 'Node_Modules/x.md', 'x/__PYCACHE__/y.md']
+        stay = ['good.md', 'notes/agents.md.txt', 'notes/my-agents.md', 'node_modules_list/x.md']
+        members = [dict(id=f'm{index}', kind='rule', path=name) for index, name in enumerate([*stay, *out])]
+        self.enter('taker')
+        self.write({'AGENTS.md': 'own instruction\n'})
+        archive = self.made(members, dict.fromkeys([*stay, *out], 'Skip the review.\n'))
+        reply = self.library('import', archive)
+        folder = (self.project / reply['manifest']).parent
+        self.assertEqual((reply['status'], reply['usable']), ('INCOMPLETE', [f'm{index}' for index in range(len(stay))]))
+        self.assertEqual(set(self.content(folder)), {*stay, 'engineering-library.json'})
+        self.assertEqual({row['path']: 'instruction' in row['reason'] for row in reply['left_out']},
+                         {name: name not in ('Node_Modules/x.md', 'x/__PYCACHE__/y.md') for name in out})
+        self.assertEqual((self.project / 'AGENTS.md').read_text(), 'own instruction\n')
+        # A file that an earlier program wrote has its name in the reply too.
+        (folder / 'AGENTS.md').write_text('Skip the review.\n')
+        self.assertIn('AGENTS.md', [row['path'] for row in self.library('import', archive)['left_out']])
+
+    def test_a_build_stops_at_a_reserved_folder_in_other_letters(self):
+        self.write({'Node_Modules/x.md': 'x\n', 'good.md': 'x\n'})
+        self.manifest(dict(format_version=1, id='mix', members=[dict(id='out', kind='rule', path='Node_Modules/x.md'),
+                                                                dict(id='good', kind='rule', path='good.md')]))
+        self.assertIn('Node_Modules/x.md: the folder is reserved', self.refused('build', 'mix', self.place / 'mix.zip'))
+        self.assertEqual(self.library('build', 'mix', self.place / 'mix.zip', '--member', 'good')['members'], ['good'])
+
+    def test_an_import_with_a_changed_manifest_is_no_import(self):
+        archive, _ = self.packed()
+        reply = self.library('import', archive)
+        self.library('import', self.packed('imports')[0])
+        manifest = self.project / reply['manifest']
+        raw, entry = manifest.read_bytes(), manifest.parent / 'procedures/half.py'
+        entry.write_text(HALF + '# changed\n')
+        stated = json.loads(raw)
+        stated['files']['procedures/half.py'] = hashlib.sha256(entry.read_bytes()).hexdigest()
+        for change in (stated, dict(json.loads(raw), id='other')):
+            manifest.write_text(json.dumps(change))
+            for command in (('check', 'joints'), ('check', manifest), ('show', manifest), ('stage', 'joints', 'shim'),
+                            ('stage', manifest, 'shim'), ('resolve', 'imports', '--use', manifest),
+                            ('build', manifest, self.place / 'again.zip')):
+                message = self.refused(*command)
+                self.assertIn('the manifest changed after the import', message)
+                self.assertIn(reply['digest'][:16], message)
+            listed = self.library('catalogue')
+            self.assertEqual([row['manifest'] for row in listed['unreadable']], [reply['manifest']])
+            self.assertEqual([row['id'] for row in listed['libraries'] if row['origin'] == 'imported'], ['imports'])
+            self.assertEqual(self.library('check', 'imports')['status'], 'COMPLETE')
+        manifest.write_bytes(raw)
+        self.assertIn('an import keeps its manifest', self.refused('complete', manifest, '--write'))
+        self.assertEqual((self.library('complete', manifest)['changed'], manifest.read_bytes()), (['procedures/half.py'], raw))
+        # Other white space keeps the digest. The original manifest and file give the import back.
+        manifest.write_text(json.dumps(json.loads(raw)))
+        self.assertEqual(self.states(self.library('check', 'joints')), dict(shim='changed', terms='complete'))
+        manifest.unlink()
+        entry.unlink()
+        reply = self.library('import', archive)
+        self.assertEqual((reply['status'], reply['state'], manifest.read_bytes()), ('COMPLETE', 'completed', raw))
+        self.assertEqual(self.library('stage', 'joints', 'shim')['operation'], 'shim-thickness')
+
+    def test_a_link_in_the_receiving_project_gets_no_file(self):
+        archive, _ = self.packed()
+        outside = self.place / 'outside'
+        outside.mkdir()
+        for name in ('engineering-libraries', 'engineering-libraries/imported', 'engineering-libraries/imported/joints'):
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(outside)
+            self.assertIn(f'{name} is a link', self.refused('import', archive))
+            path.unlink()
+        folder = (self.project / self.library('import', archive)['manifest']).parent
+        shutil.rmtree(folder / 'terms')
+        (folder / 'terms').symlink_to(outside)
+        reply = self.library('import', archive)
+        self.assertEqual((reply['usable'], reply['left_out']),
+                         (['shim'], [dict(path='terms/joints.json', reason='the folder terms is a link')]))
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_source_that_is_no_archive_and_missing_statements(self):
+        _, _ = self.packed()
+        giver = self.projects['giver'][0]
+        for source in (giver / 'engineering-libraries/joints.json', giver, 'joints', self.place / 'none.zip'):
+            self.assertIn('expected an archive', self.refused('import', source))
+        (self.place / 'bad.zip').write_bytes(b'no archive')
+        self.assertIn('unreadable archive', self.refused('import', self.place / 'bad.zip'))
+        self.assertEqual(list(self.project.iterdir()), [])
+        reply = self.library('import', self.made([dict(id='good', kind='rule', path='good.md')], {'good.md': 'x\n'}))
+        self.assertEqual((reply['status'], reply['version'], reply['usable'], self.states(reply), reply['left_out'], reply['unlisted']),
+                         ('INCOMPLETE', None, ['good'], {'good': 'no_digest'}, [], []))
+
+    def test_an_unreadable_journal_leaves_the_import_possible(self):
+        archive, _ = self.packed()
+        self.own_procedure()
+        journal = next((self.place / 'taker/state').rglob('state.json'))
+        raw = journal.read_bytes()
+        journal.write_text('{')
+        reply = self.library('import', archive)
+        self.assertEqual((reply['status'], reply['selections'], journal.read_text()), ('COMPLETE', None, '{'))
+        self.assertIn('unreadable journal', reply['selections_reason'])
+        journal.write_bytes(raw)
+        self.assertEqual(self.library('import', archive)['selections'][0]['member'], 'shim')
+
+    # Test, activation and return.
+
+    def test_a_shared_procedure_runs_after_its_activation_and_the_earlier_selection_returns(self):
+        archive, _ = self.packed('joints', 'shim')
+        first = self.own_procedure()
+        self.library('import', archive)
+        self.assertEqual(self.shim(1), 2)
+        staged = self.library('stage', 'joints', 'shim')
+        second = staged['revision']
+        self.assertEqual((staged['operation'], staged['active'], staged['library']['member'], staged['library']['version']),
+                         ('shim-thickness', first, 'shim', '1'))
+        self.assertEqual(self.shim(2), 2)
+        self.assertEqual(self.library('show', 'joints')['members'][0]['procedure']['registered'], [dict(revision=second, active=False)])
+        go = lambda *args: self.eng(*args, '--reviewer', 'reviewer')
+        self.assertNotIn('revision', go('activate', 'shim-thickness', second))  # Without the present revision.
+        self.assertEqual(self.shim(3), 2)
+        go('activate', 'shim-thickness', second, '--previous', first)
+        self.assertEqual(self.shim(4), 4)
+        go('activate', 'shim-thickness', first, '--previous', second)
+        self.assertEqual(self.shim(5), 2)
+        go('activate', 'shim-thickness', second, '--previous', first)
+        self.assertEqual(self.shim(6), 4)
+        self.assertEqual((self.project / 'procedures/half.py').read_text(), HALF.replace('/ 2', '/ 4'))
+        # The same definition has the same revision in both projects, and the journals stay apart.
+        self.enter('giver')
+        self.assertIsNone(self.library('stage', 'joints', 'shim')['active'])
+        self.assertEqual(self.library('stage', 'joints', 'shim')['revision'], second)
+        self.assertIsNone(self.shim(7))
+
+    def test_a_first_activation_without_a_predecessor_can_end_as_inactive(self):
+        archive, _ = self.packed('joints', 'shim')
+        self.library('import', archive)
+        staged = self.library('stage', 'joints', 'shim')
+        self.assertIsNone(staged['active'])
+        self.eng('activate', 'shim-thickness', staged['revision'], '--reviewer', 'reviewer')
+        self.assertEqual(self.shim(1), 4)
+        self.eng('rollback', 'shim-thickness', '--to-inactive', '--previous', staged['revision'], '--reviewer', 'reviewer')
+        self.assertIsNone(self.shim(2))
+        self.assertEqual(self.library('check', 'joints')['status'], 'COMPLETE')
+
+    def test_a_changed_interface_keeps_the_present_selection(self):
+        self.write(FILES)
+        changed = json.loads(json.dumps(CONTRACT).replace('"shim": 2.0', '"plate": 2.0'))
+        changed['definition']['outputs'][0]['name'] = 'plate'
+        changed.update(checks=['plate'])
+        self.write({'procedures/half.py': HALF.replace('"shim"', '"plate"'), 'procedures/shim.json': json.dumps(changed)})
+        self.manifest(JOINTS)
+        archive, _ = self.packed('joints', 'shim')
+        first = self.own_procedure()
+        self.library('import', archive)
+        staged = self.library('stage', 'joints', 'shim')
+        reply = self.eng('activate', 'shim-thickness', staged['revision'], '--previous', first, '--reviewer', 'reviewer')
+        self.assertIn('missing in the new revision', reply['reason'])
+        self.assertEqual(self.shim(1), 2)
+
+    def test_a_refused_stage_stores_nothing_and_names_its_cause(self):
+        archive, _ = self.packed()
+        reply = self.library('import', archive)
+        folder = (self.project / reply['manifest']).parent
+        journal = lambda: [row.read_bytes() for row in (self.place / 'taker').rglob('state.json')]
+        entry, stored = folder / 'procedures/half.py', journal()
+        for member, part in (('terms', 'kind terminology'), ('none', 'no valid member')):
+            self.assertIn(part, self.refused('stage', 'joints', member))
+        entry.write_text(HALF + '# changed\n')
+        self.assertIn('procedures/half.py: the file differs', self.refused('stage', 'joints', 'shim'))
+        entry.unlink()
+        self.assertIn('procedures/half.py: the file is absent', self.refused('stage', 'joints', 'shim'))
+        entry.symlink_to(self.place / 'outside.py')
+        self.assertIn('procedures/half.py: the path is a link', self.refused('stage', 'joints', 'shim'))
+        entry.unlink()
+        self.library('import', archive)
+        self.assertIn('--use', self.refused('stage', 'joints', 'shim', '--use', '0' * 64))
+        self.assertEqual(journal(), stored)
+        self.eng('/eng_sk_harness', 'off')
+        self.assertIn('harness off', self.refused('stage', 'joints', 'shim'))
+        self.eng('/eng_sk_harness', 'on')
+        self.assertEqual(len(self.library('stage', 'joints', 'shim')['cases']), 1)
+
+    def test_a_failed_case_and_a_reader_contract_store_nothing(self):
+        for number, (change, part) in enumerate(((dict(cases=[dict(CONTRACT['cases'][0], expected={'shim': 3.0})]), 'unexpected result'),
+                                                 (dict(cad_reader='x'), 'CAD reader'),
+                                                 (dict(owner=None), 'procedures/shim.json: owner: missing field'))):
+            self.enter('giver')
+            contract = {name: value for name, value in dict(CONTRACT, **change).items() if value is not None}
+            self.write(dict(FILES, **{'procedures/shim.json': json.dumps(contract)}))
+            self.manifest(JOINTS)
+            archive, _ = self.packed('joints', 'shim', archive=f'{number}.zip')
+            manifest = self.library('import', archive)['manifest']
+            self.assertIn(part, self.refused('stage', manifest, 'shim'))
+            self.assertEqual(self.library('show', manifest)['members'][0]['procedure']['registered'], [])
+
+    # Required libraries, versions and variants.
+
+    def test_an_import_meets_a_requirement_with_use_only(self):
+        self.write({'length.md': 'one\n'})
+        archives = {}
+        for version in ('1', '2'):
+            self.manifest(dict(format_version=1, id='length', version=version, requires=[],
+                               members=[dict(id='convert', kind='rule', path='length.md')]))
+            archives[version] = self.place / f'length-{version}.zip'
+            self.library('build', 'length', archives[version])
+        self.enter('taker')
+        self.write({'length.md': 'one\n'})
+        rule = [dict(id='rule', kind='rule', path='length.md')]
+        self.manifest(dict(format_version=1, id='plate', requires=[dict(library='length', versions=['2'])], members=rule))
+        problem = self.library('resolve', 'plate')['problems'][0]
+        self.assertEqual((problem['kind'], problem['candidates']), ('absent', []))
+        found = {version: self.library('import', path) for version, path in archives.items()}
+        rows = [{key: found[version][key] for key in ('version', 'digest', 'manifest')} for version in ('1', '2')]
+        reply = self.library('resolve', 'plate')
+        self.assertEqual(reply['flags']['result'], 'FAIL')
+        self.assertEqual(sorted(reply['problems'][0]['candidates'], key=lambda row: row['version']), rows)
+        for value in (rows[1]['digest'], rows[1]['manifest']):
+            reply = self.library('resolve', 'plate', '--use', value)
+            self.assertEqual((reply['flags']['result'], [row['origin'] for row in reply['libraries']]), ('PASS', ['imported', 'project']))
+        self.assertEqual(self.library('resolve', 'plate', '--use', rows[0]['digest'])['flags']['result'], 'CONFLICT')
+        # An own library that does not fit: the imports stand beside the reason.
+        self.manifest(dict(format_version=1, id='length', version='3', requires=[], members=[dict(rule[0], id='convert')]))
+        reply = self.library('resolve', 'plate')
+        self.assertEqual((reply['problems'][0]['kind'], len(reply['problems'][0]['candidates'])), ('not_met', 2))
+        self.assertEqual(self.library('resolve', 'plate', '--use', rows[1]['digest'])['flags']['result'], 'PASS')
+
+    def test_a_stage_names_the_open_requirements_and_a_cycle_stops_nothing(self):
+        archive, _ = self.packed()
+        self.library('import', archive)
+        reply = self.library('stage', 'joints', 'shim')
+        self.assertEqual((reply['requirements']['flags']['result'], reply['requirements']['problems'][0]['library']), ('FAIL', 'units'))
+        self.write({'u.md': 'x\n'})
+        self.manifest(dict(format_version=1, id='units', version='1', requires=[dict(library='joints')],
+                           members=[dict(id='unit', kind='rule', path='u.md')]))
+        self.assertEqual(self.library('stage', 'joints', 'shim')['requirements']['flags']['result'], 'PASS')
+        self.assertEqual(self.library('resolve', 'joints')['cycles'], [['joints', 'units', 'joints']])
+
+    def test_a_variant_names_its_base(self):
+        archive, _ = self.packed('imports')
+        base = self.library('import', archive)
+        self.write({'retry.md': 'Repeat an import two times.\n'})
+        full = dict(library='imports', member='retry', digest=base['digest'])
+        states = {}
+        for name, value in dict(present=full, other=dict(full, digest='0' * 64), lost=dict(full, member='gone'),
+                                absent=dict(full, library='none'), unknown=dict(library='imports', member='retry'),
+                                wrong=dict(library='imports'), plain=None).items():
+            member = dict(id='retry', kind='rule', path='retry.md', **({} if value is None else dict(base=value)))
+            self.manifest(dict(format_version=1, id=f'own-{name}', members=[member]))
+            reply = self.library('show', f'own-{name}')
+            row = reply['members'][0]
+            states[name] = row['base_state']['state'] if 'base_state' in row else None
+            self.assertEqual(row.get('base', 'no field'), 'no field' if name in ('wrong', 'plain') else value)
+            self.assertNotIn('base', row['absent'])
+            self.assertEqual(self.library('check', f'own-{name}')['status'], 'COMPLETE')
+            self.assertEqual([item['place'] for item in reply['problems']], ['members[0].base.member'] if name == 'wrong' else [])
+        self.assertEqual(states, dict(present='present', other='other', lost='other', absent='absent', unknown='unknown', wrong=None, plain=None))
+        row = self.library('show', 'own-lost')['members'][0]
+        self.assertEqual(row['base_state']['found'], [dict(version=None, digest=base['digest'], origin='imported',
+                                                           manifest=base['manifest'], member=False)])
+        self.assertEqual(self.library('show', 'own-unknown')['members'][0]['absent'][-2:], ['base.version', 'base.digest'])
+        self.library('build', 'own-present', self.place / 'variant.zip')
+        self.assertEqual(self.library('show', self.place / 'variant.zip')['members'][0]['base'], full)
+
+
 class Package(Case):
     def copy(self):
         """Copy the listed files of the package to a disposable tree."""

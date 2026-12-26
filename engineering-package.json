@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.020",
+  "version": "0.6.021",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "f4fece8c661d24bbded27ed11c0692716bd6ed2c38dfa1c6435d30a593fd0350"
+    "sha256": "29ae124bd6456defea545f5e6892a07a33a08c79426ea7f8d05d695a04368d9f"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -2553,6 +2553,7 @@
     "profiles/evidence.md",
     "profiles/specialists.md",
     "scripts/package.py",
+    "scripts/part_end.py",
     "skills/engineering-controlled-language/SKILL.md",
     "skills/engineering-controlled-language/audit.py",
     "skills/engineering-controlled-language/check.py",

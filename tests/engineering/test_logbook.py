@@ -680,6 +680,56 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual((valve['refs'],valve['context'],tank['refs']),(['1:3','1:4'],dict(project='P',scope='PROJECT'),['1:5']))
         self.assertEqual(self.cli('original','1:4')['component'],'pump')
 
+    def test_each_return_after_a_correction_is_in_the_group(self):
+        self.add('Leak.',case='leak',outcome='not fixed')
+        self.compact()
+        self.assertEqual(self.by_ref('1:1')['returns'],[])
+        self.add('Seal new.',case='leak',kind='correction',outcome='fixed')
+        self.add('Leak again.',case='leak')
+        self.add('Leak, more text.',case='leak')
+        self.add('Seal new again.',case='leak',kind='correction',outcome='fixed')
+        self.add('Run passed.',case='leak',kind='test')
+        self.add('Third leak.',case='leak',outcome='not fixed')
+        self.compact()
+        group=self.by_ref('1:1')
+        self.assertEqual([(row['ref'],row['case']) for row in group['returns']],[('1:3','leak'),('1:7','leak')])
+        self.assertEqual((group['count'],group['returns'][0]['date'][:4].isdigit()),(4,True))
+
+    def test_a_correction_ends_the_defect_that_same_cause_as_names(self):
+        for text in ('Pump dry.','Pump dry again.'):
+            self.add(text,cause='No water')
+        self.add('Other case.',cause='No water',case='c',outcome='not fixed')
+        self.add('Valve opened.',kind='correction',outcome='fixed',same_cause_as='1:1')
+        self.compact()
+        group=self.by_ref('1:1')
+        self.assertEqual(([defect['state'] for defect in group['defects']],group['count'],group['returns']),(['fixed','fixed','not fixed'],3,[]))
+        self.add('Third.',kind='correction',outcome='fixed',same_cause_as='1:3')
+        self.add('Pump dry.',cause='No water')
+        self.compact()
+        group=self.by_ref('1:1')
+        self.assertEqual((group['states'],[row['ref'] for row in group['returns']]),({'fixed':3,'no state':1},['1:6']))
+
+    def test_a_correction_of_a_decision_or_a_test_keeps_its_end_beside_a_later_return(self):
+        for number,(kind,case) in enumerate((('decision','limit'),('test',None))):
+            first=3*number+1
+            self.add(f'{kind} on the limit.',kind=kind,**(dict(case=case) if case else {}))
+            self.add(f'{kind} corrected.',kind='correction',outcome='fixed',same_cause_as=f'1:{first}')
+            self.add(f'{kind} wrong again.',case=f'return-{kind}',same_cause_as=f'1:{first}')
+            self.compact()
+            group=self.by_ref(f'1:{first}')
+            self.assertEqual([(defect['case'],defect['state'],[step['ref'] for step in defect['history']]) for defect in group['defects']],
+                             [(case,'fixed',[f'1:{first+1}']),(f'return-{kind}',None,[])])
+            self.assertEqual((group['count'],[row['ref'] for row in group['returns']]),(1,[f'1:{first+2}']))
+
+    def test_the_word_not_fixed_names_a_repair_and_the_word_of_an_earlier_version_stays_readable(self):
+        for number,repair in enumerate(('open','not fixed','unconfirmed')):
+            self.add(f'Text {number}.',kind='interaction',signal='correction',repair=repair,refs=dict(request=f'r{number}'))
+        with log.directory(self.root) as fd:
+            counts=log.signal_counts([dict(row,ref=ref) for ref,row in log.load(fd).after(None)])['correction']
+        self.assertEqual((counts['count'],counts['not fixed'],counts['unconfirmed'],'open' in counts),(3,2,1,False))
+        with self.assertRaisesRegex(ValueError,'missing repair state'):
+            self.add('Text.',kind='interaction',signal='correction',repair='other',refs=dict(request='r'))
+
     def test_a_link_without_effect_has_a_reason(self):
         self.add('Pressure 5.',units='bar')
         self.add('Pressure 6.',units='psi',same_cause_as='1:1')

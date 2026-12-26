@@ -2,9 +2,9 @@
 
 [Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
 
-A subject library groups procedures, rules, knowledge, terminology, grammars and examples of one subject. A manifest names the members, the digest of each file, the rights and the sources. You can list, check, resolve and pack a library without the engine.
+A subject library groups procedures, rules, knowledge, terminology, grammars and examples of one subject. A manifest names the members, the digest of each file, the rights and the sources. You can list, check, resolve, pack and import a library without the engine.
 
-A library gives no permission. No command of this page runs a file of a library, writes a journal or changes a permission. A procedure of a library runs after `eng_sk stage` and `eng_sk activate`. See [Reuse and compile engineering procedures](procedure.md).
+A library gives no permission. No command of this page changes a permission or activates a procedure. Only `library stage` runs a file of a library: it runs the test cases of one procedure in the isolated worker and stores an inactive revision in the journal. A procedure of a library runs for a request after a stage and `eng_sk activate`. See [Reuse and compile engineering procedures](procedure.md).
 
 ## Commands
 
@@ -20,22 +20,28 @@ library resolve joints
 library resolve joints --use unit-conversion --phase check
 library complete engineering-libraries/joints.json --write
 library build joints joints.zip
+library build joints shim.zip --member shim-thickness
+library import shim.zip
+library stage joints shim-thickness
 ```
 
 `LIBRARY` is an ID, a manifest path or an archive path. A value that names an existing file is a path. Each reply is one JSON object with exit code 0. A refusal is one line on standard error with exit code 2.
 
-- `catalogue` lists the libraries of the package and of the project. `--subject` selects a library when all words of the text stand in one of its subjects. A text without spaces between its words matches as one word. `subjects` lists the known subjects. The reply holds every row. `--limit` gives a page, and `next` gives the command for the next page. `unreadable` names each manifest that has no readable form, with the reason.
+- `catalogue` lists the libraries of the package and of the project, and the imports. `--subject` selects a library when all words of the text stand in one of its subjects. A text without spaces between its words matches as one word. `subjects` lists the known subjects. The reply holds every row. `--limit` gives a page, and `next` gives the command for the next page. `unreadable` names each manifest that has no readable form, and each import whose manifest changed, with the reason.
 - `show` gives the complete statements, and for a procedure the goal, inputs, outputs and interface of its contract. `registered` lists the revisions in the journal with the same contract and files.
 - `check` compares each file with its digest.
 - `resolve` finds the required libraries of a library on this computer, see [Required libraries](#required-libraries). It writes no file and downloads nothing.
 - `complete` computes `files` from the members and changes no other field. Without `--write` it only shows the result.
-- `build` writes an archive and the receipt `ARCHIVE.sha256`. It stops at a file that is `changed`, `absent` or without a digest, at an invalid member, at a link and at a private text, and it names each one. `--accept CODE` accepts one private text that the program found, see [Private text](#private-text). It overwrites nothing. The same library gives the same archive bytes.
+- `build` writes an archive and the receipt `ARCHIVE.sha256`. It stops at a file that is `changed`, `absent` or without a digest, at an invalid member, at a link and at a private text, and it names each one. `--accept CODE` accepts one private text that the program found, see [Private text](#private-text). It overwrites nothing. The same library gives the same archive bytes. `--member ID` packs the selected members only, see [Share between two projects](#share-between-two-projects).
+- `import` writes the library of an archive in its own folder of the project, as an inactive candidate.
+- `stage` tests one procedure of a library with the files of this library and stores an inactive revision in this project.
 
 ## Places
 
 - Project: each file `engineering-libraries/*.json`. Its paths are relative to the project directory.
 - Package: the manifests in the key `libraries` of `engineering-package.json`. Their paths are relative to the package root.
-- Archive: `engineering-library.json` in the root. Extract the archive into an empty directory to read or stage its files. The paths are relative to this directory.
+- Import: `engineering-libraries/imported/ID/DIGEST16/engineering-library.json`. `DIGEST16` is the first 16 characters of the digest of the library. The commands refuse an import whose manifest has another ID or digest than its folder. The paths are relative to this folder.
+- Archive: `engineering-library.json` in the root. The paths are relative to the root.
 
 Another manifest path has the folder of the manifest as its root. Two libraries can name the same file. A library of the package has no priority over a library of the project. When two different libraries have the same ID, the commands ask for a manifest path and give the complete path of each manifest. A link to a manifest in `engineering-libraries/` has the project directory as its root. Two manifests with the same digest are one library, and `also_in` names the second one.
 
@@ -64,6 +70,7 @@ Then run `library complete engineering-libraries/joints.json --write`. It adds `
 - `kind` is `procedure`, `rule`, `knowledge`, `terminology`, `grammar`, `example`, `check`, `reference`, `skill` or `profile`.
 - `phase` is `use` (a run or a reader needs the member), `check` (its checks need it) or `build` (its author needs it).
 - `rights` of a member replaces the rights of the library for this member. `path` names the licence text.
+- `base` of a member names the definition that this member changes, see [Project variant](#project-variant).
 - `files` holds the file of each member, each licence text, and the `entry` and `dependencies` of each contract. The manifest repeats no other field of a contract.
 - `requires` names the libraries that this library needs, and `interfaces` the interface revisions that it can use. See [Required libraries](#required-libraries).
 - The digest of a library covers all fields of the manifest. White space and the order of the keys do not change it.
@@ -77,14 +84,14 @@ After a change of a file, raise `version` and run `library complete` again.
 - `complete`: each file has its stated digest.
 - `changed`: a file differs. `stated` and `present` give the two digests. Get the original file, or run `library complete` when you accept the change.
 - `absent`: a file is not there. Get the file from the owner of the library.
-- `no_digest`: the manifest states no digest for a file. The member stays usable. Run `library complete`.
+- `no_digest`: the manifest states no digest for a file. The member stays usable. Run `library complete`. For an import, the owner of the library does it: `--write` refuses the manifest of an import.
 - `invalid`: the manifest states a wrong `id`, `kind` or `path` for this member, its contract is not readable, or a link leaves the library. `problems` names the place and the rule.
 
 A defect of the licence text gives the member its state, and the member stays in `usable`. A defect of one member leaves the other members usable. A wrong value in an optional field of the library or of a member removes this field only, and `problems` names it. A member with unreadable `rights` does not get the rights of the library. `unknown_fields` names a field that this version does not read. `other_files` lists the files in `files` that no member needs. For an archive, `unlisted` names the entries that the manifest does not list. `check` reads an archive without extraction.
 
 ## Required libraries
 
-`library resolve LIBRARY` follows `requires` from library to library. The providers are the libraries of the package, of the project and of `--use`. The program reads their files, runs none of them, and stores no choice.
+`library resolve LIBRARY` follows `requires` from library to library. The providers are the libraries of the package, of the project and of `--use`. An import is a provider only with `--use`. The program reads their files, runs none of them, and stores no choice.
 
 A row of `requires`:
 
@@ -122,13 +129,93 @@ One combination holds one library for each ID. The program chooses a library whe
 
 - `libraries`: the given library and each chosen library, with `paths` from the given library and the state of each member. `needed` marks the members that the requirements use. `registered` lists the stored revisions of a procedure and names the active one: such a procedure needs no new `eng_sk stage`.
 - `requirements`: each row of `requires` with its `path`, its `state` and all local `providers` with the reasons. `state` is `met`, `unknown`, `choice`, `absent`, `not_met`, `conflict` or `left_out`. `left_out` gives the cause: `optional`, `phase check`, `phase build` or `interface only`. `same_member` names members with the same ID in other libraries. An equal ID does not prove equal content.
-- `problems`: one row for each library with a problem.
+- `problems`: one row for each library with a problem. For `absent`, `not_met` and `conflict`, `candidates` lists the imports with this ID. Repeat the command with `--use` and the `digest` of a candidate.
 - `units`: the libraries that you share together, each unit after the units that it needs. Libraries that need each other are one unit.
 - `cycles`: the path of each cycle. A cycle is no error, because a library runs nothing. For each dependency in a cycle, the reply gives the shortest cycle.
 - `combination`: one digest for the chosen libraries, or `null` when a requirement has no library. Equal digests mean equal manifests. To get a combination again, give the digest of each library with `--use`.
 - `unused`: each `--use` that no requirement needs.
 
-`check` and `build` handle one library. They do not look for its required libraries.
+`check`, `build` and `import` handle one library. They do not look for its required libraries.
+
+## Share between two projects
+
+The owner of the first project selects the members and packs them. The second project imports the archive, tests the procedure and activates it. The commands work with files on this computer.
+
+```sh
+# First project
+library build joints shim.zip --member shim-thickness
+# Second project
+library import shim.zip
+library stage joints shim-thickness
+eng_sk activate shim-thickness NEW --previous OLD --reviewer REVIEWER
+# Return to the earlier revision
+eng_sk activate shim-thickness OLD --previous NEW --reviewer REVIEWER
+```
+
+`NEW` is `revision` in the reply of `library stage`, and `OLD` is `active`. When `active` is `null`, leave out `--previous`.
+
+Four kinds of information stay apart:
+
+- Shared definition: the files of a library. An archive holds it.
+- Project variant: a member of an own library with the field `base`. An archive holds it when its owner selects it.
+- Local binding: the active revision with its host in the journal, and `.engineering-skills/`. No archive holds it.
+- Project preference: the controls and the stored selections in the journal, and `--use` of a call. No archive holds it.
+
+### Select the members
+
+`--member ID` packs this member with the files and the licence text that it needs. Repeat the option for each member. The fields `members` and `files` of the archive hold the selected members only. The other statements of the library stay as you wrote them, and they can name an omitted member or a private matter: `title`, `subjects`, `requires` with its `reason`, `interfaces`, `sources`, `rights` and each field in `unknown_fields`. The program does not search them for the names of omitted members. Read these statements before you share the archive. A defect or a private text of another member stops nothing. `members` lists the packed members, and `omitted` the other ones: the receiver does not get this list. The archive has the ID and the version of the complete library and another digest. A finding in `engineering-library.json` counts the lines of the manifest of the archive.
+
+The contract of a procedure holds `owner`, `source`, `conditions` and test cases. They enter the archive as stated. Read them before you share the archive, see [Private text](#private-text).
+
+### Import the archive
+
+The import starts no program, writes no journal and changes no file outside its folder. An own library, file or procedure of the project stays as it is, also with the same ID or path.
+
+- `state`: `imported` for a new folder, `completed` when an earlier import had a part of the files, `unchanged` when the command wrote nothing.
+- `status`, `members` and `usable` have the meaning of `check` for the files in the folder.
+- `left_out` names each file that did not enter, with its reason. The other members stay usable. Get an intact archive and repeat the command: it writes only the absent files.
+- `unlisted` names the entries of the archive that the manifest does not need. They stay out.
+- `same_id` lists the other libraries of this computer with this ID.
+- `selections` gives the operation of each procedure and its present active revision. It is `null` with `selections_reason` when the journal is not readable.
+
+A file without a stated digest enters, and its state is `no_digest`. A database and a file in a reserved folder such as `node_modules` stay out. A file with the name `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md` or `GEMINI.md` stays out in each folder, because a client can read it as an instruction of the project. The owner of the library gives such a file another name. Capital letters do not count in these names. A file in the folder with other content stays, and `left_out` names it: it can be an edit of the project. Remove this file and repeat the import to get the shared content. The import refuses a link in place of its folder. A stop during the import leaves no visible library, because the manifest comes last. Repeat the command. A stop by the operating system can leave one hidden temporary file, such as `.r5rol_yo`, in a folder of the import. No command reads it, and a repeated import does not remove it. You can delete it when no import runs.
+
+An import is a candidate. An ID selects a library of the project or of the package first, and an import only when nothing else has this ID. When several imports have the ID, give the manifest path. `library resolve` uses an import only with `--use`. `eng_sk recall` can show a file of an import, and its path starts with `engineering-libraries/imported/`. A change of the manifest in the folder makes the import unreadable, and the reason names the two digests. Remove this manifest and repeat the import. To change a definition, write a [project variant](#project-variant). To remove an import, delete its folder. The stored revisions stay in the journal.
+
+### Test and activate the procedure
+
+`library stage LIBRARY MEMBER` takes the files from the library and not from the project. It refuses a file that is `changed`, `absent` or a link, and it stores nothing when a test case fails. The reply has the fields of `eng_sk stage` and these:
+
+- `library`: the ID, the version, the digest and the member.
+- `active`: the present active revision of the operation, or `null`. The stage does not change it.
+- `requirements`: the result of `library resolve` with the same `--use`. A `FAIL` does not stop the stage, because the requirement can concern another member. Read it before the activation.
+
+The same definition has the same revision in each project on the same host. Another host needs its own stage. The activation, its reviewer and the history belong to each project.
+
+Two commands return to an earlier revision:
+
+- `eng_sk activate OPERATION OLD --previous NEW --reviewer REVIEWER`: both revisions stay usable, and you can activate `NEW` again.
+- `eng_sk rollback OPERATION OLD --previous NEW --reviewer REVIEWER`: `NEW` stays stored and goes into quarantine. A later activation of `NEW` ends with `no eligible procedure`. `--to-inactive` in place of `OLD` ends a first activation without an earlier revision.
+
+A return changes the next runs only. It does not undo the external effects of an earlier run.
+
+### Project variant
+
+To change a shared definition, copy its files into the project, change the copy and name it in an own library. State the origin in the member:
+
+```json
+{"id": "shim-thickness", "kind": "procedure", "path": "procedures/shim.json",
+ "base": {"library": "joints", "member": "shim-thickness", "version": "1", "digest": "SHA-256 of the library"}}
+```
+
+`library` and `member` are required in `base`. A new version of the base never changes the variant. `library show` gives `base_state` with `found`, the libraries of this computer with this ID, and `state`:
+
+- `present`: a library has the stated digest and holds the member.
+- `other`: libraries have this ID, and none has the stated digest with this member.
+- `absent`: no library of this computer has this ID.
+- `unknown`: libraries have this ID, and the variant states no digest.
+
+The program does not compare the text of the variant with its base. A member without `base` gets no `base_state`.
 
 ## Private text
 
@@ -146,7 +233,7 @@ A finding can be wrong. For example, `/root/item` can be an XPath. Each finding 
 
 The program does not find these texts: another path of a computer such as `/opt/name`, a server share without a home folder, a home folder in an `http` address, and a drive path in a quoted text that looks like a line break, for example `"see C:\reports"`.
 
-The program finds no name of a person, a project or a client. Read the files of the archive before you share it.
+The program finds no name of a person, a project or a client. A contract holds `owner`, `source`, `conditions` and test cases. Read the files of the archive before you share it.
 
 A database (`.sqlite`, `.sqlite3`, `.db`) stays with its owner. `left_out` names it, the manifest keeps its digest, and `check` of the archive gives its members as `absent`. The program does not search a database for private text.
 

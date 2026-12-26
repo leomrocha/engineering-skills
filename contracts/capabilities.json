@@ -375,6 +375,40 @@
       "constraints": {
         "access": "read-only"
       }
+    },
+    {
+      "id": "part-end",
+      "operation": "part-end",
+      "trigger": "End one part of a work plan with a clean copy, digests, held-out cases, the suite, a tag, a log entry and a plan line",
+      "owner_profile": "independent-technical-reviewer",
+      "inputs": [
+        "part-specification",
+        "test-commands"
+      ],
+      "outputs": [
+        "part-end-receipt"
+      ],
+      "components": [
+        "engineering-router"
+      ],
+      "evidence": [
+        "part-specification"
+      ],
+      "prerequisites": [],
+      "entry_point": "repository part-end",
+      "checks": [
+        "step-order",
+        "proof-digest",
+        "tests-ran"
+      ],
+      "invalidation_keys": [
+        "commit",
+        "part-specification"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "trusted-control"
+      }
     }
   ]
 }

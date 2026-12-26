@@ -56,6 +56,7 @@ flowchart TB
     starter -.-> core
     core -->|list and check| own
     own -->|library build| single
+    single -->|library import, as an inactive candidate| own
     config -->|runtime and policy| core
     calls <-->|"terminal command, action tool or library call, with one contract"| core
     calls <-->|MCP query and evidence| reader
@@ -66,7 +67,7 @@ flowchart TB
     core -->|optional permitted dispatch| service["Model service"]
 ```
 
-A subject library names its members, their digests, rights and sources in one manifest. The package, a project and an archive use the same form. An archive holds one library without the engine. A library gives no permission. [Subject libraries](../libraries.md)
+A subject library names its members, their digests, rights and sources in one manifest. The package, a project and an archive use the same form. An archive holds one library, or the members that its owner selects, without the engine. An import is an inactive candidate. A library gives no permission. [Subject libraries](../libraries.md)
 
 A profile identifies the discipline. A skill supplies the procedure. A project binding selects the local runtime. The Model Context Protocol (MCP) gives a compatible client a way to query enabled knowledge collections. [Project setup and runtime](https://leomrocha.github.io/engineering-skills/architecture/overview.html)
 
@@ -202,7 +203,7 @@ erDiagram
     }
 ```
 
-The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. A knowledge base has one database file: each program writes into it in one transaction and creates no second file. One store takes the changes of a collection. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. During an outage a verified offline copy answers, and each reply names its revision and age. [Knowledge interfaces](../../kb/RESOURCES.md) · [Source tables](../../kb/schema.sql) · [Resource tables](../../kb/resources.sql) · [Ontology](../../kb/ontology.sql) · [Discovery index](../../kb/discovery.sql)
+The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. A knowledge base has one database file: each program writes into it in one transaction. A server collection has one offline copy, and an export and a refresh write into this file. One store takes the changes of a collection. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. During an outage a verified offline copy answers, and each reply names its revision and age. [Knowledge interfaces](../../kb/RESOURCES.md) · [Source tables](../../kb/schema.sql) · [Resource tables](../../kb/resources.sql) · [Ontology](../../kb/ontology.sql) · [Discovery index](../../kb/discovery.sql)
 
 ```mermaid
 flowchart LR
@@ -210,8 +211,8 @@ flowchart LR
     writer -->|SQLite| file[("Database file")]
     writer -->|PostgreSQL| server[("Collection on the server")]
     file -->|stage, compare, switch| server
-    server -->|export, switch| new[("New database file")]
-    server -->|refresh| offline[("Verified offline copy")]
+    server -->|export, refresh| offline[("Verified offline copy: one file, one transaction")]
+    offline -->|switch| writer
     offline -->|answers during an outage| reader["Reply with the copy, its revision and age"]
     server -->|answers| reader
 ```
@@ -259,7 +260,9 @@ flowchart TD
 
 With the capture on, the launcher records events in a private file of the project. `eng_sk capture collect` turns corrections, failures and recoveries into entries of the project log. The project log joins duplicates and counts each cause, and each reader has its own pointer. These files stay in the project. [Event capture](../harness.md#capture-workflow-evidence)
 
-The Verified Improvement patch checker exercises specific routing cases against a clean package. The reviewer also tests the changed skill's own task. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md)
+`kb/engine_loop.py` reads this log with the pointer `improvement`. An issue of the search, the recall, the reasoning, the harness, the skills or the documents becomes a finding, then a change with a test that fails before it and passes after it. The log then gets the state `fixed`, and a return of the issue shows in the report. [Issues of the project log](../../kb/IMPROVEMENT-LOOP.md#issues-of-the-project-log)
+
+The Verified Improvement patch checker exercises specific routing cases against a clean package. The review can add replay cases for another program of the package. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](../../skills/verified-improvement/SKILL.md)
 
 ## 7. Design sources and inspirations
 
