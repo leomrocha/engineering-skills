@@ -655,7 +655,9 @@ No iteration deletes a database of a knowledge base, a source file under `_local
     uv run python -B kb/loop_statistics.py [--root DIR] show [--file FILE] [--area A] [--target T] [--measure NAME] [--limit N|all]
     uv run python -B kb/loop_statistics.py [--root DIR] page [--file FILE] [--to DIR]
 
-The key `statistics` of `report.json` gives the rows. For a report without this key, the program takes the values from its other sections.
+The key `statistics` of `report.json` gives the iteration rows. For a report without this key, the program takes the values from its other sections.
+
+`build` also reads the DreamOn aggregate from `tmp/architecture-results/dreamon/cumulative.json` when it exists. The same SQLite file stores the aggregate in `dreamon_summary` with its schema version, source path and source SHA-256. The builder reads the report projection and does not open DreamOn's private working database. Run `show` without area, target or measure filters to read the project-wide aggregate under `dreamon.summary`. Ordinary work, improvement overhead and measurement coverage retain the definitions in the [DreamOn reporting guide](../docs/reporting.md#read-dreamon-iteration-and-cumulative-reports). If the next projection is unavailable, the build keeps the last readable aggregate and reports an invalid projection in `unreadable`. Regenerate the projection from the existing DreamOn ledger, then run `build` again.
 
 - `iteration`: identity, area (`knowledge` or `engine`), target, commit, start and end.
 - `measure`: name, moment (`before` or `after`), version of the definition, value, unit, number of cases, conditions, source file and its SHA-256. An absent value stays null, and `absent_cause` gives the cause. It never becomes 0.

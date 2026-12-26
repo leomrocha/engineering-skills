@@ -191,7 +191,7 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     if not router_host_enabled(store.project, (root / ROUTER, runtime / ROUTER), directory,
                                root if owner == "plugin" else None):
         return None
-    if "dreamon" in state:
+    if "dreamon" in state or "dreamon_stages" in state:
         from . import capture, dreamon
 
         if dreamon.automatic(state):

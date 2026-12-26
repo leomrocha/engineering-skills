@@ -9,6 +9,8 @@ Answer with command guidance only. Show the relevant exact example, its effect a
 
 A bound project without the program `eng_sk` has the same command in this form: `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/eng_sk.py /eng_sk_status`.
 
+Use `eng_sk /eng_sk_help dreamon` to show project DreamOn controls and their legacy area equivalents.
+
 - `/eng_sk_help` — Read command examples and their effects. Terminal: `eng_sk /eng_sk_help`.
 - `ENGINEERING HELP` — Read command examples and their effects. Terminal: `eng_sk control 'ENGINEERING HELP'`.
 - `/eng_sk_help harness` — Read command examples and their effects. Terminal: `eng_sk /eng_sk_help harness`.

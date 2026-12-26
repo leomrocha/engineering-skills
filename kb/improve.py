@@ -3311,7 +3311,14 @@ def run_tests(tree, ids, output, required=()):
     if context['sandbox'] or os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
         try:
             with running_record(['sandboxed tests', *ids], os.getpid(), 'trial', output):
-                result = loop_sandbox.run(tree, ids, timeout=context['limits'].get('trial'))
+                timeout = context['limits'].get('trial')
+                deadline = context.get('trial_deadline')
+                if deadline is not None:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise loop_sandbox.SandboxTimeout('DreamOn elapsed budget reached before the sandbox test', '')
+                    timeout = left if timeout is None else min(timeout, left)
+                result = loop_sandbox.run(tree, ids, timeout=timeout)
         except loop_sandbox.SandboxTimeout as error:
             Path(output).write_text(error.args[1], encoding='utf-8')
             return dict(ids=ids, returncode=None, ran=0, passed=False, output=str(output),
@@ -3466,7 +3473,7 @@ def revert_patch(root, patch, files):
     return '; '.join(errors) or None
 
 
-def apply_to_repo(root, patch, files, message):
+def apply_to_repo(root, patch, files, message, *, before_effect=None):
     """Under COMMIT_LOCK: refuse a file of the patch with uncommitted changes (dirty_error), check the patch with git
     apply --check, apply it to the working tree of root and commit the files (commit_change). Result: the commit.
     ValueError with the cause; a failed check applies nothing; a failed commit reverses the patch (revert_patch)."""
@@ -3477,6 +3484,8 @@ def apply_to_repo(root, patch, files, message):
         check = git(root, 'apply', '--check', str(Path(patch).resolve()))
         if check.returncode != 0:
             raise ValueError(f'git apply --check: {check.stderr.strip()}')
+        if before_effect is not None:
+            before_effect()
         made = git(root, 'apply', str(Path(patch).resolve()))
         if made.returncode != 0:
             raise ValueError(f'git apply: {made.stderr.strip()}')
@@ -3921,7 +3930,7 @@ def step_builder_change(context):
                 failed=sum(1 for change in changes if change['status'] == 'failed'))
 
 
-def apply_proposal(root, path, findings=()):
+def apply_proposal(root, path, findings=(), *, before_effect=None):
     """Command apply (module text): result (exit code, result dict). findings: the findings files of the option
     --findings. The command writes the result into P-K.apply.json beside the proposal file."""
     try:
@@ -3987,7 +3996,10 @@ def apply_proposal(root, path, findings=()):
             earlier.update(status='applied', commit=commit)
             write_json(result_file, earlier)
             return 0, earlier
-        undo_interrupted_apply(root, patch, files)
+        if before_effect is None:
+            undo_interrupted_apply(root, patch, files)
+        elif dirty_error(root, files):
+            raise Refusal(['DreamOn cannot reconcile uncommitted changes from the previous proposal receipt'])
     check = git(root, 'apply', '--check', str(patch))
     dirty = dirty_error(root, files)
     logged = any(key['check'] == LOG_CHECK for key in keys)
@@ -4003,7 +4015,7 @@ def apply_proposal(root, path, findings=()):
         result.update(status='refused', cause='the key replay holds no test result of this patch before and after the '
                       'change; kb/engine_loop.py propose writes it')
     else:
-        if logged:
+        if logged or before_effect is not None:
             again = replay(root, patch, files, proposal['tests'], folder)
             result.update(test_result=again['test_result'], replay={key: again[key] for key in ('before', 'after')})
             cause = again['cause']
@@ -4017,7 +4029,11 @@ def apply_proposal(root, path, findings=()):
         else:
             write_json(result_file, dict(result, status='applying'))
             try:
-                result.update(status='applied', commit=apply_to_repo(root, patch, files, message))
+                if before_effect is None:
+                    commit = apply_to_repo(root, patch, files, message)
+                else:
+                    commit = apply_to_repo(root, patch, files, message, before_effect=lambda: before_effect(result))
+                result.update(status='applied', commit=commit)
             except ValueError as error:
                 result.update(status='refused', cause=str(error))
     write_json(result_file, result)

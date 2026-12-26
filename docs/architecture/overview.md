@@ -79,7 +79,9 @@ Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to r
 
 ## Improve the project and its memory
 
-A user can turn on the improvement of an area with `eng_sk /eng_sk_dreamon on AREA`. The areas are `engine`, `project`, `memory` and `knowledge`, and each one is off after an installation. `run AREA` starts one iteration, and `review` shows its proposals. The automatic mode collects events and compacts the project log. It sends no model request. See [the DreamOn commands](../harness.md#improve-an-area-with-dreamon).
+Use `eng_sk /dreamon` for one improvement iteration. The [stage controls](../harness.md#improve-an-area-with-dreamon) separate capture, consolidation, analysis, proposals and implementation. The user alone can request repetition in the current manual launch. DreamOn writes local reports and checks a specific owner grant before any correction.
+
+With the legacy commands a user can turn on the improvement of an area with `eng_sk /eng_sk_dreamon on AREA`. The areas are `engine`, `project`, `memory` and `knowledge`, and each one is off after an installation. `run AREA` starts one iteration, and `review` shows its proposals. The automatic mode collects events and compacts the project log. It sends no model request. See [the DreamOn commands](../harness.md#improve-an-area-with-dreamon).
 
 ## Know where work runs
 

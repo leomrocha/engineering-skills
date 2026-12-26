@@ -89,3 +89,38 @@ def summarize(paths):
         missing=missing,
         duplicates=duplicates,
     )
+
+
+def observed(values, *, peak=False):
+    """Report a sum or maximum and its coverage, preserving unknown samples."""
+    samples = [value for value in values if value is not None]
+    if not samples:
+        total = None
+    elif peak:
+        total = max(samples)
+    elif all(type(value) is int for value in samples):
+        total = sum(samples)
+    else:
+        try:
+            total = math.fsum(samples)
+        except OverflowError:
+            total = None
+    return dict(observed=total, measured=len(samples), expected=len(values),
+                complete=bool(values) and len(samples) == len(values) and total is not None)
+
+
+def union_seconds(intervals):
+    """Measure covered wall time in one clock domain without counting overlaps."""
+    if not intervals:
+        return None
+    ordered = sorted(intervals)
+    start, end = ordered[0]
+    spans = []
+    for next_start, next_end in ordered[1:]:
+        if next_start > end:
+            spans.append(end - start)
+            start, end = next_start, next_end
+        else:
+            end = max(end, next_end)
+    spans.append(end - start)
+    return observed(spans)["observed"]

@@ -59,7 +59,8 @@ def settings(state):
 
 
 def automatic(state):
-    return any(row["on"] and row["auto"] for row in settings(state).values())
+    return (state.get("dreamon_stages", {}).get("enabled") is True
+            or any(row["on"] and row["auto"] for row in settings(state).values()))
 
 
 def change(store, action, area):

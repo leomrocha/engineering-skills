@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from harness import commands, policy
-from harness.cli import control, handoff_receipt, menu
+from harness.cli import control, handoff_receipt, main, menu, prompt_hook
 from harness.state import Store
 from installers.native import activate_local
 
@@ -42,11 +42,91 @@ class CommandCatalogue(unittest.TestCase):
                         cwd=self.root, text=True,
                     ))
                     self.assertEqual(args[:2], ["--session", "demo"])
-                    if family == "plan":
+                    if parsed.dreamon_args is not None:
+                        self.assertEqual(args[2:], example["terminal"][1:])
+                    elif family == "plan":
                         self.assertEqual(args[2:], ["plan", example["argument"]])
                     else:
                         self.assertEqual(args[2], "control")
                         self.assertEqual(commands.parse(args[3]), parsed)
+
+    def test_dreamon_project_controls_dispatch_and_keep_legacy_handler(self):
+        for line, args in (
+            ("/dreamon", []),
+            ("/dreamon run", ["run"]),
+            ("/dreamon on analyse engine", ["on", "analyse", "engine"]),
+            ("/dreamon review", ["review"]),
+            ("/dreamon report", ["report"]),
+            ("/dreamon fix project", ["fix", "project"]),
+        ):
+            with self.subTest(line=line), patch("harness.dreamon_run.command", create=True) as launch:
+                control(self.store, line)
+                launch.assert_called_once_with(self.store, args, manual=False, deliver=None)
+        with patch("harness.dreamon.control", return_value={"legacy": True}) as legacy:
+            self.assertEqual(control(self.store, "/eng_sk_dreamon run engine"), {"legacy": True})
+            legacy.assert_called_once_with(self.store, "run", "engine", None)
+
+    def test_dreamon_prompt_hook_refuses_repeat_and_previews_writes(self):
+        event = dict(hook_event_name="UserPromptSubmit")
+        with patch("harness.dreamon_run.command", create=True) as launch:
+            for prompt in ("/dreamon", "/dreamon on", "/dreamon implement"):
+                with self.subTest(prompt=prompt):
+                    result = prompt_hook(self.store, dict(event, prompt=prompt))
+                    self.assertEqual(json.loads(result["reason"])["status"], "PREVIEW")
+            for prompt in ("/dreamon run --iterations 3", "/dreamon run --until-idle", "/dreamon status"):
+                with self.subTest(prompt=prompt):
+                    result = prompt_hook(self.store, dict(event, prompt=prompt))
+                    self.assertEqual(json.loads(result["reason"])["status"], "BLOCKED")
+            for prompt in ("/dreamon invalid", "/dreamon capture\n/dreamon on"):
+                with self.subTest(prompt=prompt):
+                    result = prompt_hook(self.store, dict(event, prompt=prompt))
+                    self.assertEqual(result["decision"], "block")
+                    self.assertIn("/eng_sk_help dreamon", result["reason"])
+            launch.assert_not_called()
+
+    def test_dreamon_cli_manual_loop_requires_current_direct_terminal_confirmation(self):
+        fixtures = (
+            (["/dreamon", "run", "--iterations", "2"], True, True, True),
+            (["--session", "demo", "/dreamon", "run", "--until-idle"], True, True, True),
+            (["/dreamon", "run", "--until-idle"], True, False, False),
+            (["/dreamon", "run", "--until-idle"], False, True, False),
+            (["control", "/dreamon run --until-idle"], True, True, False),
+            (["/dreamon", "run"], True, True, False),
+        )
+        for argv, process, tty, expected in fixtures:
+            with self.subTest(argv=argv, process=process, tty=tty), \
+                    patch("harness.cli.Store", return_value=self.store), \
+                    patch("sys.argv", ["eng_sk", *argv]), \
+                    patch("sys.stdin.isatty", return_value=tty), \
+                    patch("sys.stderr.isatty", return_value=tty), \
+                    patch("harness.cli.confirm_dreamon", return_value=True) as confirm, \
+                    patch("harness.dreamon_run.command", create=True, return_value={"status": "IDLE"}) as launch, \
+                    patch("builtins.print"):
+                self.assertEqual(main(None if process else argv), 0)
+                self.assertIs(launch.call_args.kwargs["manual"], expected)
+                self.assertEqual(confirm.call_count, int(expected))
+                self.assertEqual(launch.call_args.kwargs["deliver"] is not None, expected)
+
+    def test_dreamon_menu_confirms_writes_and_grants_repeat_only_to_a_loop(self):
+        lines = ["/dreamon run --iterations 3", "/dreamon status", "/dreamon on",
+                 "/dreamon run --until-idle", "exit"]
+        with patch("sys.stdin.isatty", return_value=True), patch("sys.stdout.isatty", return_value=True), \
+                patch("builtins.input", side_effect=lines), patch("builtins.print"), \
+                patch("harness.cli.confirm_dreamon", side_effect=[False, True, True]) as confirm, \
+                patch("harness.dreamon_run.command", return_value={"status": "OK"}) as launch:
+            self.assertEqual(menu(self.store), 0)
+        self.assertEqual(confirm.call_count, 3)
+        self.assertEqual([(call.args[1], call.kwargs["manual"]) for call in launch.call_args_list],
+                         [(["status"], False), (["on"], False), (["run", "--until-idle"], True)])
+
+    def test_dreamon_cli_rejects_declined_confirmation(self):
+        with patch("harness.cli.Store", return_value=self.store), \
+                patch("sys.argv", ["eng_sk", "/dreamon", "run", "--iterations", "2"]), \
+                patch("sys.stdin.isatty", return_value=True), patch("sys.stderr.isatty", return_value=True), \
+                patch("harness.cli.confirm_dreamon", return_value=False), \
+                patch("harness.dreamon_run.command", create=True) as launch, patch("builtins.print"):
+            self.assertEqual(main(), 1)
+            launch.assert_not_called()
 
     def test_duplicate_invalid_prefix_and_unknown_handler_fail_validation(self):
         good = json.loads(commands.PATH.read_bytes())

@@ -1,0 +1,218 @@
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from kb.dreamon_report import REPORTS, render
+
+
+def run(identifier, *stages, stop="complete"):
+    return dict(id=identifier, area="engine", revision="abc123", stop=stop, stages=list(stages))
+
+
+def stage(name="capture", **fields):
+    return {"stage": name, "status": "complete", **fields}
+
+
+class DreamOnReportTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_direct_success_and_offline_render(self):
+        data = [run("first", stage(seconds=2, cpu_seconds=1, peak_kib=400, inputs=3, outputs=2))]
+        original = copy.deepcopy(data)
+        result = render(self.root, data)
+        metrics = result["stats"]["summary"]["work"]["improvement"]["metrics"]
+        self.assertEqual(metrics["inputs"], dict(observed=3, measured=1, expected=1, complete=True))
+        self.assertEqual(metrics["peak_kib"]["observed"], 400)
+        self.assertIn("abc123", result["markdown"])
+        self.assertEqual(data, original)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_shared_references_and_overlapping_attempts(self):
+        shared = {"id": "event-1", "kind": "event", "evidence": [{"ref": "journal/1"}]}
+        a = stage("capture", id="s1", seconds=8, peak_kib=200, started_at=1, finished_at=9,
+                  clock="host", records=[shared])
+        b = stage("consolidate", id="s2", seconds=5, peak_kib=150, started_at=6, finished_at=11,
+                  clock="host", records=[shared], evidence=["journal/1"])
+        summary = render(self.root, [run("first", a, b), run("second", a)])["stats"]["summary"]
+        self.assertEqual(summary["duplicated_stages"], 1)
+        self.assertEqual(summary["duplicated_records"], 1)
+        self.assertEqual(summary["evidence"], ["journal/1"])
+        resources = summary["work"]["improvement"]
+        self.assertEqual(resources["metrics"]["seconds"]["observed"], 13)
+        self.assertEqual(resources["wall_seconds"], {"host": 10})
+        self.assertEqual(resources["metrics"]["peak_kib"]["observed"], 200)
+
+    def test_repair_separates_ordinary_work_and_rebuilds_local_reports(self):
+        event = {"id": "try-1", "kind": "measurement", "work": "ordinary", "seconds": 9,
+                 "input_tokens": 10, "charge": 0.1, "currency": "USD", "rate_version": "v1",
+                 "charge_basis": "client_estimate", "prompt": "private text"}
+        goal = {"id": "outcome-1", "kind": "goal_outcome", "goal_id": "goal-1",
+                "eligible": True, "verified": True, "requested_at": 1, "verified_at": 15, "clock": "host"}
+        first = run("first", stage("analyse", seconds=1, records=[event]))
+        second = run("second", stage("implement", seconds=4, records=[goal]))
+        root_index = self.root / REPORTS.parent / "README.md"
+        root_index.parent.mkdir(parents=True)
+        root_index.write_text("# Existing index\n")
+        result = render(self.root, [first, second], persist=True)
+        summary = result["stats"]["summary"]
+        self.assertEqual(summary["work"]["ordinary"]["metrics"]["seconds"]["observed"], 9)
+        self.assertEqual(summary["work"]["improvement"]["metrics"]["seconds"]["observed"], 5)
+        self.assertEqual(summary["time_to_verified_success"], {"goal-1": 14})
+        self.assertEqual(summary["verified_goal_rate"], 1)
+        index = (self.root / result["paths"]["index"]).read_text()
+        self.assertIn("iterations/first.md", index)
+        self.assertIn("iterations/second.json", index)
+        persisted = (self.root / result["paths"]["cumulative_json"]).read_text()
+        self.assertEqual(json.loads(persisted), result["stats"])
+        self.assertNotIn("private text", persisted)
+        self.assertTrue(root_index.read_text().startswith("# Existing index\n"))
+        before = (self.root / result["paths"]["index"]).stat().st_mtime_ns
+        render(self.root, [first, second], persist=True)
+        self.assertEqual((self.root / result["paths"]["index"]).stat().st_mtime_ns, before)
+
+    def test_truncated_ledger_keeps_independent_stage_and_recovers(self):
+        observations = [run("damaged", None, stage(status="failed", inputs="2", records={"oops": True})),
+                        run("good", stage(inputs=5, outputs=0))]
+        summary = render(self.root, observations)["stats"]["summary"]
+        self.assertEqual(summary["malformed_stages"], 1)
+        self.assertEqual(summary["malformed_records"], 1)
+        self.assertEqual(summary["failures"], 1)
+        self.assertEqual(summary["work"]["improvement"]["metrics"]["inputs"],
+                         dict(observed=5, measured=1, expected=2, complete=False))
+        recovered = render(self.root, [run("damaged", stage(inputs=2)), observations[1]])
+        self.assertEqual(recovered["stats"]["summary"]["malformed_stages"], 0)
+
+    def test_conflicting_record_and_iteration_ids_are_excluded_from_totals(self):
+        a = {"id": "event", "kind": "event", "evidence": ["journal/a"]}
+        b = {"id": "event", "kind": "event", "evidence": ["journal/b"]}
+        collision = [run("same", stage(seconds=7)), run("same", stage(seconds=8))]
+        good = run("good", stage(seconds=1, records=[a, b]))
+        result = render(self.root, [*collision, good], persist=True)
+        summary = result["stats"]["summary"]
+        self.assertEqual(summary["conflicting_iterations"], ["same"])
+        self.assertEqual(summary["conflicting_records"], ["event"])
+        self.assertEqual(summary["records"], 0)
+        self.assertEqual(summary["work"]["improvement"]["metrics"]["seconds"]["observed"], 1)
+        self.assertTrue((self.root / REPORTS / "iterations/good.md").is_file())
+        self.assertFalse((self.root / REPORTS / "iterations/same.md").exists())
+        self.assertEqual(len(result["stats"]["iterations"]), 3)
+
+    def test_partial_charge_and_token_ledgers_retain_expense_for_failed_attempts(self):
+        charges = dict(charge=1.5, currency="USD", charge_basis="billed", rate_version="v1")
+        a = stage(status="failed", seconds=2, input_tokens=3, output_tokens=0, **charges)
+        b = stage(seconds=4, charge=3, currency="EUR", rate_version="v2", charge_basis="billed")
+        c = stage(seconds=1, charge=100, currency="USD")
+        result = render(self.root, [run("first", a, b, c, stop="failed")])
+        summary = result["stats"]["summary"]
+        improvement = summary["work"]["improvement"]
+        self.assertEqual(improvement["charges"]["measured"], 2)
+        self.assertEqual(improvement["charges"]["expected"], 3)
+        self.assertEqual([(group["currency"], group["observed"]) for group in improvement["charges"]["groups"]],
+                         [("EUR", 3), ("USD", 1.5)])
+        self.assertEqual(improvement["metrics"]["output_tokens"],
+                         dict(observed=0, measured=1, expected=3, complete=False))
+        self.assertIsNone(improvement["metrics"]["cached_tokens"]["observed"])
+        self.assertIsNone(summary["cost_per_verified_goal"])
+
+    def test_failed_output_path_preserves_existing_destination_and_can_retry(self):
+        outside = self.root / "other"
+        outside.mkdir()
+        control = outside / "README.md"
+        control.write_text("untouched")
+        base = self.root / REPORTS
+        base.parent.mkdir(parents=True)
+        base.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            render(self.root, [run("safe", stage())], persist=True)
+        self.assertEqual(control.read_text(), "untouched")
+        base.unlink()
+        self.assertTrue(render(self.root, [run("safe", stage())], persist=True)["paths"]["iteration"])
+
+    def test_empty_input_invalid_clock_and_identifier(self):
+        empty = render(self.root, [])["stats"]["summary"]
+        self.assertEqual(empty["iterations"], 0)
+        self.assertIsNone(empty["work"]["improvement"]["metrics"]["seconds"]["observed"])
+        invalid = stage(seconds=float("nan"), peak_kib=True, started_at=5, finished_at=4, clock="host")
+        result = render(self.root, [run("latest", invalid)])
+        metrics = result["stats"]["summary"]["work"]["improvement"]
+        self.assertEqual(metrics["wall_seconds"], {})
+        self.assertIsNone(metrics["metrics"]["seconds"]["observed"])
+        self.assertIsNone(metrics["metrics"]["peak_kib"]["observed"])
+        with self.assertRaises(ValueError):
+            render(self.root, [run("nested/unsafe", stage())], persist=True)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+
+    def test_pending_goal_and_dispatch_enrich_cumulative_metrics_without_double_charge(self):
+        goal = dict(id="goal:one", kind="goal_outcome", goal_id="g@1", eligible=True, evidence=["goal-start"])
+        attempt = dict(id="dispatch:one", kind="measurement", work="ordinary", calls=0,
+                       charge=None, unit="provider-credits", rate_version="rate4", charge_basis="billed",
+                       status="CLAIMED", dispatch_settled=False)
+        complete = dict(goal, verified=True, requested_at=2, verified_at=15, clock="unix",
+                        managed_attribution_complete=True, attribution_attempts=[attempt["id"]], evidence=["goal-end"])
+        settled = dict(attempt, charge=7, calls=1, status="VERIFIED", dispatch_settled=True, input_tokens=99)
+        for ledger in ([goal, attempt], [attempt, goal]):
+            first = run("pending", stage(records=ledger))
+            second = run("settled", stage(records=[complete, settled]))
+            for sequence in ([first, second], [second, first]):
+                summary = render(self.root, sequence)["stats"]["summary"]
+                self.assertEqual(summary["conflicting_records"], [])
+                self.assertEqual(summary["time_to_verified_success"], {"g@1": 13})
+                self.assertEqual(summary["managed_dispatch_cost_per_verified_goal"][0]["cost_per_verified_goal"], 7)
+                totals = summary["work"]["ordinary"]["metrics"]
+                self.assertEqual((totals["calls"]["observed"], totals["input_tokens"]["observed"]), (1, 99))
+                self.assertEqual(set(summary["evidence"]), {"goal-start", "goal-end"})
+
+    def test_conflicting_settled_attempts_and_goal_outcomes_stay_excluded(self):
+        attempt = dict(id="dispatch:one", kind="measurement", work="ordinary", dispatch_settled=True,
+                       status="VERIFIED", charge=3, unit="provider-credits", rate_version="rate4", charge_basis="billed")
+        goal = dict(id="goal:one", kind="goal_outcome", goal_id="g@1", eligible=True, verified=True)
+        other = dict(id="dispatch:two", kind="measurement", work="ordinary", charge=5,
+                     unit="provider-credits", rate_version="rate4", charge_basis="billed")
+        history = [run("first", stage(records=[attempt, goal])),
+                   run("second", stage(records=[dict(attempt, charge=99), dict(goal, verified=False), other]))]
+        summary = render(self.root, history)["stats"]["summary"]
+        self.assertEqual(summary["conflicting_records"], ["dispatch:one", "goal:one"])
+        self.assertEqual(summary["work"]["ordinary"]["charges"]["groups"][0]["observed"], 5)
+        self.assertIsNone(summary["verified_goal_rate"])
+
+    def test_ordinary_effect_comparisons_project_only_aggregate_quality(self):
+        effect = dict(baseline=dict(exposures=3, verified_successes=2, known_success_results=3),
+                      later=dict(exposures=4, recurrences=1, known_recurrence_results=4),
+                      recurrence_rate=0.25, baseline_ids=["private-baseline-id"], later_ids=["private-later-id"],
+                      excluded=[dict(id="private-exposure-id", reason="private failure reason")],
+                      next_cause="private cause", missing=["later recurrence results", "private gap"],
+                      comparisons=dict(success_rate=dict(baseline=2 / 3, later=0.75),
+                                       seconds_per_exposure=dict(baseline=12, later=10),
+                                       cost_per_exposure=dict(baseline=5, later=7, currency="EUR"),
+                                       private_metric=dict(baseline=5, later=7)))
+        finding = dict(id="f-1", revision="r-2", ordinary_effect=effect)
+        data = render(self.root, [run("first", stage(records=[finding])), run("second", stage(records=[finding]))])
+        aggregate, = data["stats"]["summary"]["ordinary_effects"]
+        self.assertEqual(aggregate["baseline"]["exposures"], 3)
+        self.assertEqual(aggregate["later"]["known_recurrence_results"], 4)
+        self.assertEqual(aggregate["recurrence_rate"], 0.25)
+        self.assertEqual(aggregate["excluded_count"], 1)
+        self.assertEqual(aggregate["comparisons"]["cost_per_exposure"]["currency"], "EUR")
+        self.assertEqual(aggregate["missing"], ["later recurrence results"])
+        self.assertIn("| Seconds per exposure | 12 | 10 | s |", data["cumulative_markdown"])
+        self.assertNotIn("private", json.dumps(data))
+
+    def test_invalid_comparisons_and_conflicting_effects_stay_unavailable(self):
+        effect = dict(later=dict(exposures=1), recurrence_rate=2,
+                      comparisons=dict(success_rate=dict(baseline=1, later=-1),
+                                       cost_per_exposure=dict(baseline=5, later=7, currency="private-units")))
+        finding = dict(id="f-1", revision="r-2", ordinary_effect=effect)
+        first = run("first", stage(records=[finding]))
+        projected, = render(self.root, [first])["stats"]["summary"]["ordinary_effects"]
+        self.assertIsNone(projected["recurrence_rate"])
+        self.assertEqual(projected["comparisons"], {})
+        changed = dict(finding, ordinary_effect=dict(effect, later=dict(exposures=2)))
+        result = render(self.root, [first, run("second", stage(records=[changed]))])
+        self.assertEqual(result["stats"]["summary"]["ordinary_effects"], [])
+        self.assertEqual(result["stats"]["summary"]["conflicting_ordinary_effects"], ["f-1@r-2"])

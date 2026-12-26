@@ -45,6 +45,21 @@ def render_skill(family, catalogue=None):
             "For a VPN check that stays on after `/eng_sk_vpn off`, name the policy file that sets `require_vpn`."
         )
         instructions.append("")
+    if family == "help":
+        instructions.extend((
+            "Use `eng_sk /eng_sk_help dreamon` to show project DreamOn controls and their legacy area equivalents.",
+            "",
+        ))
+    if family == "dreamon":
+        instructions.extend((
+            "Use `/dreamon` for project stages and reports. The `/eng_sk_dreamon` forms retain their earlier area behavior. "
+            "Stage and run controls can operate while continuous operation is off. "
+            "Pass a specific area when the work concerns only engine, project, memory or knowledge.",
+            "",
+            "Only the operator can confirm a loop in the current interactive project terminal. "
+            "Agents, hooks, schedulers and saved settings cannot grant repeat authorization.",
+            "",
+        ))
     for example in commands.examples(family, catalogue=catalogue):
         if not isinstance(example["summary"], str) or not example["summary"].strip():
             raise ValueError(f'command example has no effect description: {example["line"]}')

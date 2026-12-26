@@ -592,6 +592,40 @@ uv run --offline --no-sync python -B benchmarks/project_loop.py
 
 ## Improve an area with DreamOn
 
+Run `eng_sk /dreamon` or `eng_sk /dreamon run` to start or resume **one iteration**. Both commands consolidate existing evidence, analyse one cause, investigate and propose a correction, check authority, verify any effect, report and return. A resume consumes that iteration. The command leaves other causes in the queue. An empty queue gives an idle response. Capture runs separately.
+
+| Command after `eng_sk /dreamon` | Action |
+|---|---|
+| `on`, `off` | Start or stop continuous operation. Neither command starts an iteration. |
+| `on engine`, `off project` | Set an area override. The four areas are `engine`, `project`, `memory` and `knowledge`. |
+| `off analyse`, `on propose memory`, `on implement engine` | Set an automatic stage flag at project or area level. Area choices take precedence. |
+| `capture` | Collect pending events once. Preserve evidence and skip compaction. |
+| `consolidate` | Compact log entries, retain original references and save the current finding revisions. Compaction groups records. Compression encodes bytes and uses a separate storage policy. |
+| `analyse` | Rank current findings and examine one. Keep required repeat checks distinct. |
+| `propose` | Check causes, compare alternatives and record evidence gaps. |
+| `implement`, `fix` | Check an existing proposal and the [owner grant](dreamon-effects.md). Apply and verify the authorized correction once. |
+| `status`, `review` | Read saved choices, effective settings, cursors, budget and stop condition, or inspect evidence and decisions. |
+| `stats`, `report` | Read existing measures or render [Markdown and JSON](reporting.md). Use `report analyse` or `report ITERATION_ID` for one stage or iteration. |
+| `run --iterations 3`, `run --until-idle` | Confirm a loop at the interactive terminal for this launch only. Read each report before the next start. A stop, a budget limit, failed delivery or lack of distinct work ends the loop. |
+
+Append an area to limit a command, for example `eng_sk /dreamon analyse knowledge`. Manual stages work while continuous operation is off. They leave settings intact and never launch a prerequisite. When a stage lacks current input, inspect `review` and the named prerequisite. A changed finding needs consolidation. A failed implementation retains its evidence. Check the original receipt before retrying. Technical checks grant no publication rights and establish no physical capacity or user acceptance.
+
+### Continuous operation and evidence
+
+First activation enables capture, consolidation and deterministic analysis. Proposal and implementation each require a separate opt-in. Turning off capture or consolidation through DreamOn stops that scope. DreamOn preserves separate logging and explicit stage choices. Session and prompt hooks start the collector. Only fresh evidence can advance one automatic iteration. A backlog, a report or repeated delivery never authorizes another iteration. The project lock serializes work. Agents, schedules, saved settings and past sessions cannot grant a loop.
+
+DreamOn reads the project log, owned journal revisions, workflow checks, memory proposals and area `findings.jsonl` files. Engine source checkouts use `tmp/improvement-loop/loops/AREA`. Other projects use `_local/improvement-loop/AREA`. The project journal holds `dreamon_stages`. Its private sibling `dreamon.sqlite3` holds resumable work, area positions and iteration evidence. The [statistics reader](../kb/IMPROVEMENT-LOOP.md) uses the existing statistics database. Find the iteration reports under `tmp/architecture-results/dreamon/`. A failed report write leaves the SQLite evidence available through `report`.
+
+To complete a finding without editing its original line, put a JSON object in `AREA/investigations/ID.json`. Copy `id` and `finding_revision` from `review` for the filename and revision field respectively. Include `scope` and `investigation`. A tolerance, independent witness, protocol edition or other scope constraint in one observation requires matching evidence in the other. The [analysis module](../kb/dreamon_analysis.py) defines the scope fields, ordered cause checks and remedy fields. Each check needs a result and evidence. Keep source claims, reasoning, contradictions, alternatives, independent checks and recovery separate. Optional `context_retrieval`, `transfer` and `effect_review` records compare the current scope against earlier use. Only later ordinary work with equivalent requirements and an identified correction can supply evidence of recurrence. A conflicting edition, stage, discipline, timing or unit prevents automatic reuse.
+
+### DreamOn resources
+
+One project worker handles at most one cause per automatic launch. Each stage runs at most once per iteration. DreamOn dispatches no model calls and spends no provider tokens. It preserves original evidence. To restrict local work, use the owner-private file `dreamon-limits.json` beside the journal, mode `0600`. Set nonnegative ceilings for `seconds`, `cpu_seconds`, `peak_kib`, `storage_bytes` (working database growth), `findings` and `depth` (steps after consolidation). The last two require integers. `interval_seconds` sets the minimum automatic launch interval. Zero capacity stops work. DreamOn checks local consumption at stage boundaries and before a correction, and gives sandbox verification the remaining wall time. These checks do not impose operating system quotas on file I/O or memory. A budget stop preserves completed outputs. A missing price supplies no evidence of a zero ordinary-work charge.
+
+### Legacy area controls
+
+The following commands keep their original settings and area procedures. Legacy `auto on AREA` authorizes only collection and compaction.
+
 `/eng_sk_dreamon` turns the improvement of an area on or off and runs its iterations. Each area is off until the user turns it on.
 
 | Area | What improves | What one iteration does |

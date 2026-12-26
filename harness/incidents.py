@@ -597,7 +597,7 @@ def capture_hook(store, event, route, response_size):
         return None
     current = event.get("task_context", {}).get("current_task") if isinstance(event.get("task_context"), dict) else None
     request_id = None
-    goal_id = None
+    goal_fields = {}
     if isinstance(current, dict) and isinstance(current.get("request_id"), str):
         job = state.get("jobs", {}).get(current["request_id"])
         if (isinstance(job, dict) and job.get("session") == store.session and job.get("project") == store.key
@@ -605,15 +605,16 @@ def capture_hook(store, event, route, response_size):
             from .state import digest
             if current.get("receipt_digest") == digest(job):
                 request_id = job.get("request_id")
-                candidate_goal = job.get("goal_id")
-                if isinstance(candidate_goal, str) and candidate_goal in state.get("decision_goals", {}):
-                    goal_id = candidate_goal
+                from .operations import operation_goal_fields
+
+                goal_fields = operation_goal_fields(store, state, request_id)
     received = datetime.now(timezone.utc).isoformat()
     host_session = event.get("session_id") if isinstance(event.get("session_id"), str) else None
     source_event_id = event.get("event_id") if isinstance(event.get("event_id"), str) else None
     host_time = event.get("timestamp") if isinstance(event.get("timestamp"), str) else None
-    common = dict(host_session=host_session, source_event_id=source_event_id, request_id=request_id, goal_id=goal_id,
-                  delivery_identity="host_event_id" if source_event_id else "unavailable")
+    common = dict(host_session=host_session, source_event_id=source_event_id, request_id=request_id,
+                  delivery_identity="host_event_id" if source_event_id else "unavailable",
+                  **dict({"goal_id": None}, **goal_fields))
     signals = signal_matches(event["prompt"])
     words = " ".join("".join(char if char.isprintable() else " " for char in event["prompt"]).split())
     submission_id = _append_fd(log_fd, store, "submission", dict(received_at=received, host_time=host_time, **common,
@@ -623,9 +624,7 @@ def capture_hook(store, event, route, response_size):
     for signal in signals:
         fields = dict(signal=signal["signal"], severity=signal["severity"], ordinal=signal["ordinal"],
                       rule=signal["rule"], start=signal["start"], end=signal["end"],
-                      source_event_id=source_event_id, host_session=host_session, request_id=request_id,
-                      goal_id=goal_id, submission_event_id=submission_id,
-                      delivery_identity="host_event_id" if source_event_id else "unavailable")
+                      submission_event_id=submission_id, **common)
         if _append_fd(log_fd, store, "interaction.signal", fields) is None:
             print("incident capture gap: interaction signal append failed", file=sys.stderr, flush=True)
     started = time.monotonic()
@@ -634,10 +633,9 @@ def capture_hook(store, event, route, response_size):
         elapsed = round((time.monotonic() - started) * 1000)
         outcome = "blocked" if response.get("decision") == "block" else (
         "routed" if response.get("hookSpecificOutput") else "unrouted")
-        route_id = _append_fd(log_fd, store, "route", dict(source_event_id=source_event_id,
-            host_session=host_session, request_id=request_id, goal_id=goal_id, submission_event_id=submission_id,
-            delivery_identity="host_event_id" if source_event_id else "unavailable",
-            response_bytes=response_size(response), outcome=outcome, duration_ms=elapsed))
+        route_id = _append_fd(log_fd, store, "route", dict(
+            submission_event_id=submission_id, response_bytes=response_size(response),
+            outcome=outcome, duration_ms=elapsed, **common))
         if route_id is None:
             print("incident capture gap: route append failed", file=sys.stderr, flush=True)
         return response
@@ -645,7 +643,7 @@ def capture_hook(store, event, route, response_size):
         os.close(log_fd)
         transcript = event.get("transcript_path")
         automatic = False
-        if "dreamon" in state:
+        if "dreamon" in state or "dreamon_stages" in state:
             from . import dreamon
 
             automatic = dreamon.automatic(state)

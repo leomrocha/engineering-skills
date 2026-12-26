@@ -243,5 +243,69 @@ class PageTest(StatisticsCase):
             self.assertIn(part, text)
 
 
+class DreamOnStatisticsTest(StatisticsCase):
+    def projection(self, *runs):
+        from kb.dreamon_report import render
+        return render(self.root, list(runs), persist=True)['stats']
+
+    def test_build_reads_summary_only_and_show_keeps_filters_on_loop_rows(self):
+        self.write(report(1, measure()))
+        expected = self.projection(dict(id='sample-run', stages=[dict(stage='analyse', seconds=2)]))
+        result = self.call('build')
+        stored = self.call('show')['dreamon']
+        self.assertEqual(stored['summary'], expected['summary'])
+        self.assertEqual(stored['source_sha256'], result['dreamon']['source_sha256'])
+        self.assertNotIn('iterations', stored)
+        self.assertNotIn('dreamon', self.call('show', '--area', 'engine'))
+        self.assertEqual(len(self.rows('iteration')), 1)
+
+    def test_rebuild_updates_projection_and_retains_it_when_source_disappears(self):
+        self.projection(dict(id='first', stages=[]))
+        first = self.call('build')['dreamon']['source_sha256']
+        expected = self.projection(dict(id='first', stages=[]), dict(id='second', stages=[]))
+        current = self.call('build')['dreamon']['source_sha256']
+        self.assertNotEqual(first, current)
+        (self.root / statistics.DREAMON).unlink()
+        self.assertTrue(self.call('build')['dreamon']['retained'])
+        self.assertEqual(self.call('show')['dreamon']['summary'], expected['summary'])
+
+    def test_show_and_build_support_legacy_statistics_files(self):
+        self.write(report(1, measure()))
+        self.call('build')
+        with closing(sqlite3.connect(self.root / statistics.FILE)) as db:
+            db.execute('DROP TABLE dreamon_summary')
+        self.assertNotIn('dreamon', self.call('show'))
+        self.projection()
+        self.call('build')
+        self.assertEqual(self.call('show')['dreamon']['summary']['iterations'], 0)
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_invalid_projection_keeps_last_valid_snapshot_and_independent_measures(self):
+        self.projection(dict(id='first', stages=[]))
+        baseline = self.call('build')['dreamon']['source_sha256']
+        path = self.root / statistics.DREAMON
+        for damaged in ('{', '{"schema_version":2,"summary":{"iterations":1,"work":{}}}',
+                        '{"schema_version":1,"summary":{"iterations":1,"work":{}}}'):
+            with self.subTest(damaged=damaged):
+                path.write_text(damaged)
+                self.write(report(1, measure(value=8)))
+                reply = self.call('build', code=1)
+                self.assertEqual(reply['unreadable'][0]['path'], str(statistics.DREAMON))
+                self.assertEqual(reply['dreamon']['source_sha256'], baseline)
+                self.assertEqual(self.rows()[0]['value'], 8)
+        self.projection(dict(id='recovered', stages=[]))
+        self.assertNotEqual(self.call('build')['dreamon']['source_sha256'], baseline)
+
+    def test_indirect_projection_is_not_read(self):
+        self.projection(dict(id='first', stages=[]))
+        path = self.root / statistics.DREAMON
+        indirect = path.with_suffix('.copy')
+        path.rename(indirect)
+        path.symlink_to(indirect)
+        reply = self.call('build', code=1)
+        self.assertIn('symbolic link', reply['unreadable'][0]['reason'])
+        self.assertNotIn('dreamon', self.call('show'))
+
+
 if __name__ == '__main__':
     unittest.main()

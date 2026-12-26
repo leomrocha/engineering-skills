@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
@@ -129,9 +130,38 @@ def apply_command(store, state, command, record):
     raise ValueError("missing command handler")
 
 
+def dreamon_command(store, command, *, manual=False, deliver=None):
+    """Dispatch project DreamOn controls without changing the legacy area controls."""
+    from . import dreamon_run
+
+    return dreamon_run.command(store, list(command.dreamon_args), manual=manual, deliver=deliver)
+
+
+def dreamon_loop(command):
+    return command.action == "run" and any(word in {"--iterations", "--until-idle"} for word in command.dreamon_args)
+
+
+def confirm_dreamon(command, *, file):
+    """Ask the current operator to confirm the displayed command at the local terminal."""
+    confirmation = "apply " + secrets.token_hex(4)
+    print("DreamOn command: " + shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args]), file=file)
+    print(f"Type {confirmation} to confirm: ", end="", file=file, flush=True)
+    try:
+        return input() == confirmation
+    except EOFError:
+        return False
+
+
+def deliver_dreamon_iteration(report):
+    print(json.dumps({"dreamon_iteration": report}, ensure_ascii=False, allow_nan=False),
+          file=sys.stderr, flush=True)
+
+
 def control(store, command, record=None, *, preview_revision=None):
     command = catalogue.parse(command)
     require(record is None or command.accepts_record, "this command accepts no registration record")
+    if command.dreamon_args is not None:
+        return dreamon_command(store, command)
     if command.host:
         from installers.native.component_controls import preview
 
@@ -370,6 +400,15 @@ def menu(store):
                 confirm_host(host.rollback_preview(store, approval), lambda key: host.rollback(store, key))
                 continue
             command = catalogue.parse(line)
+            if command.dreamon_args is not None:
+                if command.effect == "write" and not confirm_dreamon(command, file=sys.stdout):
+                    print(json.dumps(dict(status="CANCELLED")))
+                    continue
+                manual = dreamon_loop(command)
+                value = dreamon_command(store, command, manual=manual,
+                                        deliver=deliver_dreamon_iteration if manual else None)
+                print(json.dumps(value, ensure_ascii=False, allow_nan=False))
+                continue
             if command.host:
                 from installers.native import component_controls as host
 
@@ -558,7 +597,8 @@ def prompt_hook(store, event):
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
-    if prompt.startswith("/eng_sk_") or catalogue.malformed_natural_family(prompt) or catalogue.similar_control(prompt):
+    if (prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt)
+            or catalogue.malformed_natural_family(prompt) or catalogue.similar_control(prompt)):
         return prompt_reply(store, event)
     try:
         catalogue.parse(prompt)
@@ -621,7 +661,7 @@ def prompt_reply(store, event):
     try:
         command = catalogue.parse(prompt)
     except ValueError:
-        if prompt.startswith("/eng_sk_") or catalogue.malformed_natural_family(prompt):
+        if prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt) or catalogue.malformed_natural_family(prompt):
             return dict(decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}")
         try:
             context = event.get("task_context")
@@ -636,6 +676,11 @@ def prompt_reply(store, event):
             return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))
+    if command.dreamon_args is not None:
+        if dreamon_loop(command):
+            return hook_reply(dict(status="BLOCKED", reason="Confirm a DreamOn loop in the trusted local terminal."))
+        if command.effect == "read":
+            return hook_reply(dict(status="BLOCKED", reason="Run this DreamOn reader in the local terminal."))
     if command.family == "vpn" and command.effect == "write":
         # The user gives this command in the live discussion, so it takes effect without the terminal.
         return hook_reply(handoff_receipt(command, "project", control(store, prompt)))
@@ -709,6 +754,8 @@ def slash_arguments(argv):
     """Read the form `eng_sk /eng_sk_status` from each start point, as the installed program does."""
     start = 2 if argv[:1] == ["--session"] else 0
     head, rest = argv[:start], argv[start:]
+    if rest[:1] == [catalogue.DREAMON_SLASH]:
+        return [*head, "control", shlex.join(rest)]
     if not rest or not rest[0].startswith("/eng_sk_"):
         return argv
     return [*head, "plan", *rest[1:]] if rest[0] == "/eng_sk_plan" else [*head, "control", " ".join(rest)]
@@ -766,7 +813,11 @@ def command_parser():
 
 
 def main(argv=None):
-    argv = slash_arguments(sys.argv[1:] if argv is None else list(argv))
+    process_entry = argv is None
+    raw_args = sys.argv[1:] if process_entry else list(argv)
+    first = 2 if raw_args[:1] == ["--session"] else 0
+    direct_dreamon = raw_args[first:first + 1] == [catalogue.DREAMON_SLASH]
+    argv = slash_arguments(raw_args)
     if argv[:1] == ["benchmark"]:
         from .benchmark.commands import main as benchmark
 
@@ -784,7 +835,18 @@ def main(argv=None):
         if args.action == "mcp":
             action_mcp.serve(store)
             return 0
-        value = invoke(store, args)
+        if direct_dreamon:
+            command = catalogue.parse(args.command)
+            manual = False
+            if (dreamon_loop(command) and process_entry and sys.stdin.isatty() and sys.stderr.isatty()):
+                if not confirm_dreamon(command, file=sys.stderr):
+                    print(json.dumps(dict(status="CANCELLED")))
+                    return 1
+                manual = True
+            value = dreamon_command(store, command, manual=manual,
+                                    deliver=deliver_dreamon_iteration if manual else None)
+        else:
+            value = invoke(store, args)
         value = operations.expose_conflict_notice(value)
         if args.action == "report" and args.view == "markdown":
             from .reporting import emit_markdown

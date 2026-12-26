@@ -1,0 +1,375 @@
+"""Launch the same commands as the operator in disposable projects."""
+from contextlib import closing
+import json
+import os
+from unittest import mock
+
+try:
+    from .test_dreamon import Project
+except ImportError:
+    from test_dreamon import Project
+
+from harness import capture, dreamon, dreamon_run as runner
+from harness.state import Store
+
+
+class StageTest(Project):
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, self.env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.store = Store(self.root)
+        self.path = self.root / "_local/improvement-loop/project/findings.jsonl"
+        self.path.parent.mkdir(parents=True)
+        capture.turn_on(self.store)
+
+    def cli(self, *args):
+        return self.eng("/dreamon", *args)
+
+    def call(self, *args, **opts):
+        return runner.command(self.store, args, **opts)
+
+    def supply(self, *names, **extra):
+        with self.path.open("a") as stream:
+            for name in names:
+                print(json.dumps(dict(item=name, check="fit", **extra)), file=stream)
+
+    def test_project_controls_and_overrides(self):
+        for area in ("engine", "memory", "knowledge"):
+            self.cli("off", "analyse", area)
+        enabled = self.cli("on")["effective"]
+        self.assertEqual(enabled["project"], dict(enabled=True, capture=True, consolidate=True,
+                                                  analyse=True, propose=False, implement=False))
+        self.assertFalse(any(enabled[a]["analyse"] for a in enabled if a != "project"))
+        self.cli("on", "propose", "project")
+        self.cli("off")
+        self.assertTrue(self.cli("on")["effective"]["project"]["propose"])
+        self.assertFalse(self.cli("status")["effective"]["project"]["implement"])
+        self.assertEqual(self.cli("review")["pending"], [])
+
+    def test_required_flags_and_independent_logging(self):
+        for name in ("capture", "consolidate", "project"):
+            self.call("on")
+            self.call("off", *([name, "project"] if name != "project" else [name]))
+            self.assertFalse(self.call("status")["effective"]["project"]["enabled"])
+            self.assertTrue(self.call("status")["effective"]["memory"]["enabled"])
+            self.call("on", "project")
+        self.call("off")
+        self.assertEqual(capture.status(self.store)["capture"], "on")
+
+    def test_isolated_stage_commands(self):
+        self.supply("first")
+        for stage in runner.STAGES:
+            response = self.cli(stage)
+            if stage == "capture":
+                self.assertEqual([s["stage"] for s in response["stages"]], [stage])
+                self.assertFalse(response["iterations"])
+            else:
+                self.assertEqual(response["iterations"][0]["stages"], [stage], response)
+        self.assertEqual(self.cli("fix")["iterations"][0]["stages"], ["implement"])
+        self.assertFalse(self.cli("status")["saved"])
+        self.assertEqual(self.cli("review")["pending"][0]["proposal"]["status"], "OPEN")
+        for command in ("review", "stats", "report", "status"):
+            before = self.files()
+            self.cli(command)
+            self.assertEqual(before, self.files())
+
+    def test_missing_and_stale_predecessors(self):
+        for stage in ("analyse", "propose", "implement", "fix"):
+            result = self.call(stage)
+            self.assertTrue(result["missing"])
+            self.assertFalse(result["iterations"])
+        self.supply("one")
+        self.call("consolidate")
+        self.path.write_text("")
+        for stage in ("analyse", "propose", "implement"):
+            self.assertIn("stale", str(self.call(stage)["missing"]))
+        self.supply("one")
+        self.assertTrue(self.call("analyse")["iterations"])
+
+    def test_bad_rows_do_not_hide_independent_work(self):
+        for bad in (b"{", b"[]", b"\xff", b'{"item":null}'):
+            with self.path.open("ab") as stream:
+                stream.write(bad + b"\n")
+        self.supply("survivor")
+        result = self.call("consolidate")
+        self.assertEqual(len(result["missing"]), 4)
+        self.assertEqual(self.call("analyse")["remaining"], 1)
+
+    def test_bare_explicit_and_area_each_run_one(self):
+        self.supply("joint", "hinge", "sensor", "pin")
+        for args in ([], ["run"], ["run", "project"]):
+            result = self.cli(*args)
+            self.assertEqual(len(result["iterations"]), 1, result)
+            self.assertEqual(result["iterations"][0]["stages"], list(runner.STAGES[1:]))
+            self.assertTrue(result["remaining"])
+        self.assertEqual(len(self.cli("report", "analyse")["stats"]["iterations"]), 3)
+
+    def test_real_log_and_compaction(self):
+        for i in range(3):
+            self.add(f"missed case {i}", case=f"test{i}")
+        self.assertTrue(self.cli("consolidate")["iterations"])
+        self.assertEqual(self.cli("consolidate")["iterations"], [])
+        self.assertTrue(self.cli("analyse")["iterations"])
+        self.assertTrue(self.cli("review")["pending"][0]["evidence"])
+
+    def test_automatic_capture_worker_and_fresh_trigger(self):
+        self.cli("on")
+        self.supply("one", "two", "three")
+        first = self.eng("capture", "collect", "--compact")["dreamon"]
+        self.assertEqual(first["iterations"][0]["stages"], ["consolidate", "analyse"])
+        self.assertFalse(self.eng("capture", "collect", "--compact")["dreamon"]["iterations"])
+        self.supply("self", origin="dreamon")
+        self.assertFalse(self.call("run", automatic=True)["iterations"])
+        self.supply("late")
+        self.assertEqual(len(self.call("run", automatic=True)["iterations"]), 1)
+        self.assertEqual(len(self.call("report")["stats"]["iterations"]), 2)
+
+    def test_legacy_auto_does_not_authorize_analysis(self):
+        dreamon.change(self.store, "on", "project")
+        dreamon.change(self.store, "auto_on", "project")
+        self.supply("one")
+        self.assertNotIn("dreamon", capture.run(self.store, "collect", compact=True))
+        self.assertEqual(self.call("review")["pending"], [])
+
+    def test_no_loop_by_default_or_invalid_count(self):
+        for invalid in ("0", "-1", "2.5", "1e2", "yes", " 1", "²"):
+            with self.assertRaises(ValueError):
+                self.call("run", "--iterations", invalid, manual=True)
+        for args in (["--until-idle", "--iterations", "2"], ["--until-idle", "2"], ["--iterations"]):
+            with self.assertRaises(ValueError):
+                self.call("run", *args, manual=True)
+        for options in ({}, {"automatic": True}, {"manual": True, "automatic": True}, {"manual": 1}):
+            with self.assertRaises(ValueError):
+                self.call("run", "--until-idle", **options)
+        self.assertEqual(self.call("review")["pending"], [])
+
+    def test_manual_loops_report_before_next(self):
+        for args, n in ((["--iterations", "1"], 1), (["--iterations", "10"], 3), (["--until-idle"], 3)):
+            seen = []
+            self.supply(*(str(args)+str(i) for i in range(3)))
+            def deliver(result):
+                self.assertEqual(self.call("report")["stats"]["iteration"]["id"], result["id"])
+                seen.append(result["id"])
+            result = self.call("run", *args, manual=True, deliver=deliver)
+            self.assertEqual(len(seen), n, result)
+            self.assertEqual(len(set(seen)), n)
+            self.assertEqual(self.call("status")["saved"], {})
+            if n == 1:
+                self.call("run", "--until-idle", manual=True)
+
+    def test_user_stop_and_report_failure(self):
+        self.supply("first", "second")
+        self.assertEqual(self.call("run", stop=lambda: True)["stop"], "user_stop")
+        self.assertEqual(self.call("review")["pending"], [])
+        def broken(result):
+            raise OSError("no space")
+        self.assertEqual(self.call("run", "--until-idle", manual=True, deliver=broken)["stop"], "report_failed")
+        self.assertEqual(len(self.call("report")["stats"]["iterations"]), 1)
+        self.assertEqual(self.call("status")["last_stop"], "report_failed")
+
+    def test_exhausted_and_invalid_limits(self):
+        self.supply("one")
+        self.call("on")
+        path = self.store.base / "dreamon-limits.json"
+        for key in ("seconds", "cpu_seconds", "storage_bytes", "peak_kib", "findings", "depth"):
+            path.write_text(json.dumps({key: 0}))
+            path.chmod(0o600)
+            self.assertEqual(self.call("run")["stop"], "budget_" + key)
+            self.assertEqual(self.call("review")["pending"], [])
+        for invalid in ({"depth": -1}, {"iterations": 3}, {"seconds": True}, {"findings": 1.5}):
+            path.write_text(json.dumps(invalid))
+            with self.assertRaises(ValueError):
+                self.call("run")
+        path.write_text("{}")
+        self.assertTrue(self.call("run")["iterations"])
+
+    def test_interruption_resumes_one(self):
+        self.supply("one", "two")
+        with mock.patch("kb.dreamon_analysis.propose", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.call("run")
+        with closing(runner.database(self.store, False)) as db:
+            prior = runner.history(db)[-1]
+        self.assertEqual(prior["stop"], "interrupted")
+        result = self.cli("run")
+        self.assertEqual([r["id"] for r in result["iterations"]], [prior["id"]])
+        self.assertEqual(result["iterations"][0]["stages"].count("analyse"), 1)
+
+    def test_manual_loop_counts_resumed_iteration_in_limit(self):
+        self.supply("first", "second", "third")
+        with mock.patch("kb.dreamon_analysis.propose", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.call("run")
+        prior = self.call("report")["stats"]["iteration"]["id"]
+        result = self.call("run", "--iterations", "2", manual=True)
+        self.assertEqual(len(result["iterations"]), 2)
+        self.assertEqual(result["iterations"][0]["id"], prior)
+        self.assertEqual(len(self.call("run")["iterations"]), 1)
+
+    def test_concurrent_launch_does_not_duplicate(self):
+        self.supply("one")
+        self.call("on")
+        with dreamon.only_run(self.store, "project"):
+            with self.assertRaises(ValueError):
+                self.call("run", automatic=True)
+        self.assertEqual(len(self.call("run", automatic=True)["iterations"]), 1)
+        self.assertFalse(self.call("run", automatic=True)["iterations"])
+
+
+    def test_evidence_from_existing_workflow_checks(self):
+        for kind, fields in [
+                ("operation", dict(status="VERIFIED", expected=2, actual=3)),
+                ("goal", dict(status="complete", remaining_count=1)),
+                ("question", dict(answer_available=True))]:
+            self.assertTrue(runner.incidents.emit(self.store, kind, **fields))
+        self.assertTrue(runner.incidents.emit(self.store, "operation", status="VERIFIED", origin="dreamon"))
+        result = self.call("consolidate")
+        self.assertEqual(result["remaining"], 3)
+        findings = self.call("review")["pending"]
+        self.assertEqual({r["finding"] for r in findings},
+                         {"unsupported completion", "premature completion", "unnecessary question"})
+        self.assertFalse(self.call("consolidate")["iterations"])
+
+    def test_later_results_reopen_only_the_affected_scope(self):
+        self.supply("stable")
+        self.supply("changed", scope={"discipline": "mechanical", "protocol_revision": 1})
+        self.call("run", "--until-idle", manual=True)
+        for new_revision in (2, 3, 4):
+            self.path.write_text("")
+            self.supply("stable")
+            self.supply("changed", scope={"discipline": "mechanical", "protocol_revision": new_revision})
+            self.assertEqual(len(self.call("run", "--until-idle", manual=True)["iterations"]), 1)
+            self.assertFalse(self.call("run")["iterations"])
+        self.assertEqual(self.call("stats")["stats"]["summary"]["iterations"], 5)
+
+    def test_alias_stage_and_scope_failures(self):
+        self.supply("a")
+        for stage in ("consolidate", "analyse", "propose"):
+            self.call(stage)
+        for verb in ("implement", "fix", "implement"):
+            result = self.call(verb)
+            self.assertEqual(result["stop"], "decision_required")
+            self.assertEqual(result["iterations"][0]["stages"], ["implement"])
+        for args in (["on", "loop"], ["off", "any"], ["run", "--until-idle", "engine", "memory"],
+                     ["status", "none"], ["capture", "twice"], ["loop"], ["report", "../"]):
+            with self.assertRaises(ValueError):
+                self.call(*args)
+
+    def test_trigger_does_not_spend_disabled_stages(self):
+        self.call("on")
+        self.call("off", "analyse")
+        self.supply("a")
+        self.assertEqual(self.call("run", automatic=True)["iterations"][0]["stages"], ["consolidate"])
+        self.call("on", "analyse")
+        self.call("on", "propose")
+        self.supply("b")
+        self.assertEqual(self.call("run", automatic=True)["iterations"][0]["stages"],
+                         ["consolidate", "analyse", "propose"])
+        self.call("on", "implement")
+        self.supply("c")
+        self.assertEqual(self.call("run", automatic=True)["stop"], "decision_required")
+        self.call("off")
+        self.assertEqual(self.call("run", automatic=True)["stop"], "off")
+
+    def test_launch_rechecks_scope_and_budget_in_loop(self):
+        self.supply("a", "b", "c")
+        self.call("on")
+        path = self.store.base / "dreamon-limits.json"
+        path.write_text('{"findings": 2}')
+        path.chmod(0o600)
+        result = self.call("run", "--until-idle", manual=True)
+        self.assertEqual(len(result["iterations"]), 2)
+        self.assertEqual(result["stop"], "budget_findings")
+        self.assertEqual(len(self.call("run")["iterations"]), 1)
+        self.assertEqual(self.call("run")["iterations"], [])
+
+    def test_record_conflicts_keep_independent_work(self):
+        for name in ("software", "mechanical", "electrical"):
+            self.supply(name, priority=1)
+            self.supply(name, priority=2)
+        self.supply("independent")
+        response = self.call("run")
+        self.assertEqual(len(response["missing"]), 4)
+        self.assertEqual([r["item"] for r in self.call("review")["pending"]], ["independent"])
+
+    def test_proposal_companion_rejects_stale_unknown_or_invalid_sources(self):
+        self.supply("owned")
+        self.call("consolidate")
+        row, = self.call("review")["pending"]
+        path = self.path.parent / "investigations" / (row["id"] + ".json")
+        path.parent.mkdir()
+        for bad in (None, {"finding_revision": "stale"}, {"finding_revision": row["finding_revision"], "grant": True}):
+            path.write_text(json.dumps(bad))
+            self.assertFalse(self.call("analyse")["iterations"])
+        path.write_text(json.dumps({"finding_revision": row["finding_revision"], "scope": {"units": "V"}}))
+        self.assertTrue(self.call("run")["iterations"])
+
+    def test_manual_single_verb_stays_off(self):
+        self.call("off")
+        self.supply("joint")
+        for action in runner.STAGES:
+            self.call(action)
+            self.assertFalse(self.call("status")["saved"]["enabled"])
+        self.assertEqual(self.call("review")["pending"][0]["position"], 3)
+
+
+    def test_explicit_capture_choice_survives_scope_change(self):
+        capture.turn_off(self.store)
+        self.call("on", "engine")
+        self.assertTrue(self.call("status")["effective"]["engine"]["capture"])
+        self.assertFalse(self.call("status")["effective"]["project"]["enabled"])
+        capture.run(self.store, "on")
+        self.call("off")
+        self.assertEqual(capture.status(self.store)["capture"], "on")
+        self.call("on", "knowledge")
+        self.assertFalse(self.call("status")["effective"]["engine"]["enabled"])
+        capture.run(self.store, "off")
+        self.assertFalse(self.call("status")["saved"]["enabled"])
+
+    def test_boundaries_between_capture_and_compaction(self):
+        for operation, status in (("analysis", "FAILED"), ("measure", "BLOCKED"), ("source", "FAILED")):
+            runner.incidents.emit(self.store, "operation", operation=operation, status=status)
+            with mock.patch.object(capture.logbook(), "compact", side_effect=AssertionError), mock.patch.object(
+                    capture.logbook(), "dispatch", side_effect=AssertionError):
+                result = self.call("capture")
+                self.assertEqual(result["iterations"][0]["stages"], ["capture"])
+                self.assertFalse(self.call("capture")["iterations"])
+        self.assertEqual(self.call("consolidate")["remaining"], 3)
+        self.assertEqual(self.call("review")["pending"][0]["position"], 1)
+
+    def test_owned_duties_and_independent_wait(self):
+        from harness import operations
+        requirements = {key: dict(requires=key, revision=2, unit="s", expected=10)
+                        for key in ("delay", "deadline", "witness", "unseen", "stale")}
+        operations.record_work(self.store, dict(id="timer", duties=requirements, observations={
+            "delay": dict(status="observed", revision=2, actual=9, unit="s", evidence="trace"),
+            "deadline": dict(status="observed", revision=2, actual=10, unit="ms", evidence="trace"),
+            "witness": dict(status="wait", revision=2, evidence="independent"),
+            "stale": dict(status="observed", revision=1, evidence="receipt")}))
+        self.call("consolidate")
+        rows = self.call("review")["pending"]
+        self.assertEqual({r["finding"] for r in rows}, {"result differs", "revision differs",
+                                                         "unit differs", "missing observation"})
+        self.assertTrue(all(r["journal"] == [dict(request="reported:timer", revision=1)] for r in rows))
+
+    def test_automatic_frequency_and_disabled_area(self):
+        self.call("on", "project")
+        self.supply("first")
+        self.call("run", automatic=True)
+        self.supply("next")
+        limits = self.store.base / "dreamon-limits.json"
+        limits.write_text('{"interval_seconds": 600}')
+        limits.chmod(0o600)
+        self.assertEqual(self.call("run", automatic=True)["stop"], "budget_interval_seconds")
+        self.assertEqual(self.call("run", "engine", automatic=True)["stop"], "off")
+        self.assertEqual(len(self.call("run")["iterations"]), 1)
+
+    def test_queue_and_checkpoints_share_a_transaction(self):
+        self.supply("one")
+        with mock.patch.object(runner, "checkpoint", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.call("run")
+        self.assertEqual(self.call("review")["pending"], [])
+        self.assertEqual(len(self.call("run")["iterations"]), 1)

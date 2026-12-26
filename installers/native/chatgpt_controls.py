@@ -34,7 +34,7 @@ def slash_examples(name, catalogue):
     seen = set()
     for example in commands.examples(name, catalogue=catalogue):
         line = example["line"]
-        if line.startswith("/eng_sk_") and line not in seen:
+        if line.startswith("/") and line not in seen:
             seen.add(line)
             yield example
 

@@ -17,7 +17,8 @@ HANDLERS = {
     "policy", "registry", "refresh", "routing", "usage", "plan", "help",
     "system_status", "component", "local_model", "dreamon",
 }
-ARGUMENTS = {None, "id", "registry_key", "family", "planning", "area"}
+ARGUMENTS = {None, "id", "registry_key", "family", "planning", "area", "dreamon_options"}
+DREAMON_SLASH = "/dreamon"
 AREAS = ("engine", "project", "memory", "knowledge")      # The areas of the command DreamOn.
 
 
@@ -30,6 +31,7 @@ class Command:
     effect: str
     accepts_record: bool
     host: bool = False
+    dreamon_args: tuple[str, ...] | None = None
 
 
 def load(path=PATH):
@@ -44,9 +46,17 @@ def load(path=PATH):
         require(family["handler"] in HANDLERS, "missing command handler")
         require(family["routes"], "missing command forms")
         for route in family["routes"]:
+            alternate = route.get("slash")
+            require(alternate is None or (name == "dreamon" and alternate == DREAMON_SLASH),
+                    "invalid alternate slash form")
             argument = route.get("argument")
+            require(argument != "dreamon_options" or alternate == DREAMON_SLASH,
+                    "invalid DreamOn options")
             require(argument in ARGUMENTS, "unsupported command argument")
             require(bool(route.get("example")) == bool(argument), "missing command example")
+            extra = route.get("extra_examples", [])
+            require(type(extra) is list and (not extra or argument == "dreamon_options")
+                    and all(type(value) is str and value for value in extra), "invalid alternate examples")
             require(route.get("effect", "read") in ("read", "write"), "invalid command effect")
             for alias in route.get("aliases", []):
                 require(alias == alias.upper() and not alias.startswith("/"),
@@ -67,7 +77,7 @@ def load(path=PATH):
 
 def spellings(family, route):
     suffix = route.get("suffix")
-    return (family["slash"] + (f" {suffix}" if suffix else ""), *route.get("aliases", ()))
+    return (route.get("slash", family["slash"]) + (f" {suffix}" if suffix else ""), *route.get("aliases", ()))
 
 
 FAMILIES = load()
@@ -89,7 +99,7 @@ def argument_for(line, form, kind, flag=None):
     if prefix != form:
         return None
     tail = line[len(form):]
-    if not kind:
+    if not kind or (kind == "dreamon_options" and not tail):
         return "" if not tail else None
     if not tail.startswith(" ") or not tail[1:] or tail[1:] != tail[1:].strip():
         return None
@@ -98,9 +108,15 @@ def argument_for(line, form, kind, flag=None):
         if not value.endswith(" " + flag):
             return None
         value = value.removesuffix(" " + flag)
+    if kind == "dreamon_options":
+        try:
+            if not shlex.split(value):
+                return None
+        except ValueError:
+            return None
     if kind == "id" and not IDENTIFIER.fullmatch(value):
         return None
-    if kind == "family" and value.removeprefix("/eng_sk_") not in FAMILIES:
+    if kind == "family" and help_family(value) not in FAMILIES:
         return None
     if kind == "area" and value not in AREAS:
         return None
@@ -112,9 +128,11 @@ def parse(line):
     for form, family, route in FORMS:
         argument = argument_for(line, form, route.get("argument"), route.get("flag"))
         if argument is not None:
+            dreamon_args = (tuple(shlex.split(line.removeprefix(DREAMON_SLASH)))
+                            if route.get("slash") == DREAMON_SLASH else None)
             return Command(family["id"], route["action"], argument or route.get("component"),
                            family["handler"], route.get("effect", "read"), route.get("record", False),
-                           route.get("host", False))
+                           route.get("host", False), dreamon_args)
     raise ValueError(f"unknown control or invalid arguments. {recovery(line)}")
 
 
@@ -122,10 +140,13 @@ def recognized_family(line):
     if not isinstance(line, str):
         return None
     token = line.split(maxsplit=1)
-    if token and line.startswith(token[0]) and token[0].startswith("/eng_sk_"):
-        name = token[0].removeprefix("/eng_sk_")
-        if name in FAMILIES:
-            return name
+    if token and line.startswith(token[0]):
+        if token[0] == DREAMON_SLASH:
+            return "dreamon"
+        if token[0].startswith("/eng_sk_"):
+            name = token[0].removeprefix("/eng_sk_")
+            if name in FAMILIES:
+                return name
     return None
 
 
@@ -170,19 +191,26 @@ def examples(name, *, catalogue=None):
     family = (FAMILIES if catalogue is None else catalogue)[name]
     for route in family["routes"]:
         for form in spellings(family, route):
-            argument = route.get("example")
-            values = [value for value in (argument, route.get("flag")) if value]
-            line = " ".join((form, *values))
-            terminal = (["eng_sk", form, argument] if family["handler"] == "plan" else
-                        ["eng_sk", *form.split(), *values]
-                        if form.startswith("/") else ["eng_sk", "control", line])
-            yield dict(line=line, terminal=terminal, action=route["action"], argument=argument or route.get("component"),
-                       host=route.get("host", False), summary=route.get("summary"))
+            arguments = (route.get("example"), *route.get("extra_examples", ()))
+            for argument in arguments:
+                values = [value for value in (argument, route.get("flag")) if value]
+                line = " ".join((form, *values))
+                terminal = (["eng_sk", form, argument] if family["handler"] == "plan" else
+                            ["eng_sk", *shlex.split(line)] if route.get("slash") == DREAMON_SLASH else
+                            ["eng_sk", *form.split(), *values]
+                            if form.startswith("/") else ["eng_sk", "control", line])
+                yield dict(line=line, terminal=terminal, action=route["action"],
+                           argument=argument or route.get("component"),
+                           host=route.get("host", False), summary=route.get("summary"))
+
+
+def help_family(name):
+    return "dreamon" if name == DREAMON_SLASH else name.removeprefix("/eng_sk_")
 
 
 def help_result(name=None):
     if name:
-        name = name.removeprefix("/eng_sk_")
+        name = help_family(name)
         family = FAMILIES[name]
         entry = {key: value for key, value in family.items() if key != "routes"}
         return {"families": [{**entry, "examples": list(examples(name))}]}

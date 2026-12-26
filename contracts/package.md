@@ -65,6 +65,8 @@ The Codex project setup selects the command entries with the normal full setup o
 
 The launcher recognizes exact command lines. The prompt hook previews writes. The trusted project terminal applies operator changes, and `eng_sk menu` requires a fresh confirmation. The package continues to expose `eng_sk_status(request_id)` for the MCP job status and uses `/eng_sk_status` for the system summary. Both MCP services retain separate project permission switches.
 
+The DreamOn command family includes both `/dreamon` project stage controls and `/eng_sk_dreamon` legacy area controls. The launcher forwards the project command arguments to `harness/dreamon_run.py`. Use `eng_sk /eng_sk_help dreamon` for the forms and their effects. The prompt hook previews writes and directs readers to the local terminal. Direct terminal and menu launches require a fresh interactive user confirmation for a loop. The library control, prompt hook and action service grant no repetition authority.
+
 The [ChatGPT controls builder](../docs/chatgpt-controls.md) emits a skills-only portable ZIP, individual skill folders and a Markdown command card. The operator carries commands and redacted receipts between the client and the local terminal.
 
 Codex SessionStart uses a separate owner and preference from UserPromptSubmit.

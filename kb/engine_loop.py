@@ -537,7 +537,7 @@ def record_fixed(log, line, group, proposal, stored, commit):
     return refs
 
 
-def command_apply(root, out, a):
+def command_apply(root, out, a, *, before_effect=None):
     with locked(out):
         try:
             path = loop_custody.local_path(root, improve.repo_path(root, a.proposal))
@@ -572,7 +572,7 @@ def command_apply(root, out, a):
         if commit is None:
             for line in found:
                 unfinished_line(lines, line['item'])
-            code, result = improve.apply_proposal(root, path)
+            code, result = improve.apply_proposal(root, path, before_effect=before_effect)
             if code:
                 return 1, dict(status='refused', commit=None, log_entry=None, cause=result['cause'])
             commit = result['commit']

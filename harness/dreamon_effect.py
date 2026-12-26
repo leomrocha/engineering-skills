@@ -1,0 +1,285 @@
+"""Revalidate a private DreamOn correction grant before using the existing apply paths."""
+from argparse import Namespace
+from datetime import datetime, timezone
+import fcntl
+import json
+import math
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+from time import monotonic
+
+from . import dreamon, policy
+from .state import digest, encode, private, require, save, unique_object
+
+
+AUTHORITY = "dreamon-authority.json"
+AREAS = ("engine", "project", "knowledge")
+CHECKS = ("failure", "unaffected", "counterexample", "caller")
+KEYS = {
+    "version", "area", "item", "revision", "head", "policy", "expires_at", "automatic",
+    "proposal", "proposal_sha256", "patch_sha256", "checks",
+}
+HEX = re.compile(r"[a-f0-9]{64}")
+
+
+def _modules():
+    # The existing apply programs share top-level imports when run as scripts.
+    folder = str(Path(__file__).resolve().parents[1] / "kb")
+    sys.path.insert(0, folder)
+    try:
+        import engine_loop
+        import improve
+        import loop_custody
+    finally:
+        sys.path.remove(folder)
+    return engine_loop, improve, loop_custody
+
+
+def _private_json(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(
+            stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+            and info.st_nlink == 1 and not info.st_mode & 0o077,
+            f"{path.name} must be a direct owner-private regular file",
+        )
+        return json.load(stream, object_pairs_hook=unique_object)
+
+
+def _held_lock(store, held):
+    require(type(held) is int, "implementation requires the active DreamOn project lock")
+    current = (store.base / dreamon.LOCK).lstat()
+    known = os.fstat(held)
+    require(stat.S_ISREG(current.st_mode) and (known.st_dev, known.st_ino) == (current.st_dev, current.st_ino),
+            "implementation requires the active DreamOn project lock")
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def policy_digest(store):
+    """Fingerprint current rules and stage controls without volatile journal counters."""
+    state = store.snapshot()
+    resolved = policy.resolve(store, state)
+    return digest(dict(
+        settings={key: value for key, value in resolved.items() if key not in ("generation", "revision")},
+        dreamon=state.get("dreamon_stages", {}),
+    ))
+
+
+def _grant(store, area, row, automatic):
+    try:
+        grant = _private_json(store.base / AUTHORITY)
+    except FileNotFoundError:
+        raise ValueError(f"{AUTHORITY} is absent") from None
+    require(type(grant) is dict and grant.keys() == KEYS and type(grant["version"]) is int and grant["version"] == 1,
+            "invalid DreamOn implementation grant")
+    require(grant["area"] == area and grant["item"] == row.get("item") is not None
+            and grant["revision"] == row.get("revision") is not None,
+            "grant does not match the current area, finding item and revision")
+    require(type(grant["automatic"]) is bool and (not automatic or grant["automatic"]),
+            "grant does not authorize automatic implementation")
+    require(isinstance(grant["expires_at"], str), "grant expiry needs an absolute UTC time")
+    expiry = datetime.fromisoformat(grant["expires_at"])
+    require(expiry.utcoffset() is not None and expiry.utcoffset().total_seconds() == 0,
+            "grant expiry needs an absolute UTC time")
+    require(expiry > datetime.now(timezone.utc), "DreamOn implementation grant expired")
+    state = store.snapshot()
+    resolved = policy.resolve(store, state)
+    require(resolved["harness"] and "local" in resolved["locations"], "current policy denies local implementation")
+    require(grant["policy"] == policy_digest(store), "current project policy differs from the grant")
+    if automatic:
+        from .dreamon_run import options
+
+        require(options(state, area)["implement"], "current settings disable automatic implementation")
+    return grant
+
+
+def _current_finding(store, area, row):
+    from .dreamon_run import evidence
+
+    current = evidence(store, [area], store.snapshot(), False, []).get((area, row.get("id")))
+    require(current is not None and current["revision"] == row["revision"],
+            "the finding revision differs from the current input")
+
+
+def _proposal(store, area, row, grant, improve, custody):
+    value = grant["proposal"]
+    require(isinstance(value, str) and not Path(value).is_absolute(), "grant needs a project-relative proposal path")
+    path = custody.local_path(store.project, value)
+    folder = custody.local_path(store.project, dreamon.loop_folder(store, area))
+    require(
+        re.fullmatch(r"P-[0-9]+\.json", path.name) and path.parent.name == "proposals"
+        and re.fullmatch(r"iteration-[0-9]+", path.parent.parent.name) and path.parents[2] == folder,
+        "proposal lies outside the area's iteration proposals",
+    )
+    improve.out_dir(store.project, folder)
+    require(all(isinstance(grant[key], str) and HEX.fullmatch(grant[key])
+                for key in ("proposal_sha256", "patch_sha256")), "invalid proposal or patch SHA-256")
+    raw = path.read_bytes()
+    require(digest(raw) == grant["proposal_sha256"], "proposal content differs from the grant")
+    proposal = json.loads(raw, object_pairs_hook=unique_object)
+    require(isinstance(proposal, dict) and set(improve.PROPOSAL_KEYS) <= proposal.keys(), "incomplete proposal")
+    patch = custody.sibling_patch(store.project, path, proposal["patch"])
+    patch_bytes = patch.read_bytes()
+    require(digest(patch_bytes) == grant["patch_sha256"], "patch content differs from the grant")
+    keys = proposal["finding_keys"]
+    require(isinstance(keys, list) and len(keys) == 1 and isinstance(keys[0], dict)
+            and all(keys[0].get(key) == row.get(key) for key in ("item", "check", "kb")),
+            "proposal finding key differs from the current finding")
+    require((keys[0].get("check") == improve.LOG_CHECK) == (area in ("engine", "project")),
+            "proposal finding key does not use this area's apply procedure")
+    # Keep scope evidence within the current project's normal area files.
+    additional = proposal.get("findings_files") or []
+    require(isinstance(additional, list) and all(
+        isinstance(name, str) and custody.local_path(store.project, name) == folder / "findings.jsonl"
+        for name in additional
+    ), "proposal names additional findings files")
+    files = improve.parse_patch(patch_bytes.decode())["files"]
+    require(bool(files) and sorted(files) == sorted(proposal["files"]), "patch destinations differ from the proposal")
+    errors = improve.path_errors(files) or custody.patch_file_errors(store.project, patch, files)
+    require(not errors, "; ".join(errors))
+    checks = grant["checks"]
+    tests = proposal["tests"]
+    require(isinstance(checks, dict) and checks.keys() == set(CHECKS)
+            and isinstance(tests, list) and all(isinstance(test, str) for test in tests)
+            and all(isinstance(check, str) and check.count(".") >= 2 and check in tests for check in checks.values())
+            and len(set(checks.values())) == len(CHECKS),
+            "grant requires distinct failure, unaffected, counterexample and caller unittest methods in the proposal")
+    for role in ("unaffected", "counterexample"):
+        module = checks[role].rsplit(".", 2)[0]
+        sources = [base.joinpath(*module.split(".")).with_suffix(".py")
+                   for base in custody.test_search_roots(store.project)]
+        sources = [source for source in sources if source.is_file()]
+        require(len(sources) == 1, f"protected {role} test needs one existing source")
+        source = str(sources[0].relative_to(store.project))
+        require(source not in files and improve.dirty_error(store.project, [source]) is None,
+                f"proposal changes the protected {role} test source")
+        custody.validate_test_id(store.project, checks[role])
+    return path, folder, proposal, patch, files
+
+
+def _verify_checks(result, checks):
+    replay = result.get("replay", {})
+    require(result.get("test_result", {}).get("isolation") in ("bwrap", "sandbox-exec"),
+            "proposal verification must use the existing test sandbox")
+    require(replay.get("before", {}).get(checks["failure"]) == "failure",
+            "the named failure test did not fail before the correction")
+    require(all(replay.get("after", {}).get(case) == "passed" for case in checks.values()),
+            "a required implementation test did not pass after the correction")
+    require(all(replay.get("before", {}).get(checks[role]) == "passed" for role in ("unaffected", "counterexample")),
+            "the protected tests did not pass before the correction")
+
+
+def _git_head(store):
+    require(dreamon.is_repository(store), "implementation requires the project Git root")
+    head = dreamon.git(store, "rev-parse", "--verify", "HEAD")
+    require(head.returncode == 0, "implementation requires a current Git HEAD")
+    return head.stdout.strip()
+
+
+def _receipt_path(store, area, row):
+    folder = private(store.base / "dreamon-effects")
+    return folder / (digest([area, row.get("item"), row.get("revision")]) + ".json")
+
+
+def _recover(store, receipt, path, proposal, patch, files, improve):
+    head = _git_head(store)
+    if head == receipt["head"]:
+        return None
+    parent = dreamon.git(store, "rev-parse", "--verify", "HEAD^")
+    require(parent.returncode == 0 and parent.stdout.strip() == receipt["head"],
+            "the interrupted change has an unrelated Git HEAD")
+    subject = improve.commit_message(proposal["iteration"], files, proposal["reason"], proposal.get("round"))
+    require(improve.commit_of_patch(store.project, patch, files, subject, None) == head,
+            "the interrupted change has no matching correction commit")
+    old = improve.stored_value(path.with_suffix(".apply.json")) or {}
+    return dict(status="applied", commit=head,
+                cause=None if old.get("status") == "applied" else "recovered commit from the interrupted apply receipt",
+                recovered=True)
+
+
+def implement(store, row, held, *, automatic=False, resource_check=None, remaining_seconds=None):
+    """Apply one authorized proposal, or reconcile its earlier effect within the same receipt."""
+    started = monotonic()
+    deadline = None
+    blocked_resource = None
+
+    def check_resources():
+        nonlocal blocked_resource
+        if deadline is not None and monotonic() >= deadline:
+            blocked_resource = "seconds"
+        elif resource_check is not None:
+            blocked_resource = resource_check()
+        require(blocked_resource != "user_stop", "DreamOn received a stop request before the Git effect")
+        require(blocked_resource is None, f"DreamOn implementation exhausted its {blocked_resource} budget")
+
+    engine, improve, custody = _modules()
+    area = row.get("area")
+    try:
+        require(area in AREAS, "this area has no supported correction apply procedure")
+        require(row.get("item") is not None and row.get("revision") is not None,
+                "implementation requires the finding item and revision")
+        _held_lock(store, held)
+        receipt_path = _receipt_path(store, area, row)
+        try:
+            earlier = _private_json(receipt_path)
+        except FileNotFoundError:
+            earlier = None
+        if earlier is not None and earlier.get("status") == "applied":
+            return earlier["result"]
+        if earlier is not None and earlier.get("status") == "applying":
+            # Use the original private receipt to reconcile an already committed effect.
+            original = earlier["grant"]
+            path, _, proposal, patch, files = _proposal(store, area, row, original, improve, custody)
+            recovered = _recover(store, earlier, path, proposal, patch, files, improve)
+            if recovered is not None:
+                save(receipt_path, encode(dict(earlier, status="applied", result=recovered)))
+                return recovered
+        require(remaining_seconds is None or (
+            type(remaining_seconds) in (float, int) and math.isfinite(remaining_seconds)
+        ), "remaining implementation seconds must be finite")
+        if remaining_seconds is not None:
+            deadline = started + remaining_seconds
+        check_resources()
+        grant = _grant(store, area, row, automatic)
+        _current_finding(store, area, row)
+        baseline = _git_head(store)
+        require(grant["head"] == baseline, "current Git HEAD differs from the grant")
+        path, folder, proposal, patch, files = _proposal(store, area, row, grant, improve, custody)
+
+        def before_effect(proof):
+            require(_grant(store, area, row, automatic) == grant, "implementation grant changed during verification")
+            require(_git_head(store) == baseline, "Git HEAD changed during verification")
+            _current_finding(store, area, row)
+            _proposal(store, area, row, grant, improve, custody)
+            _verify_checks(proof, grant["checks"])
+            check_resources()
+            save(receipt_path, encode(dict(status="applying", head=baseline, grant=grant,
+                                          verification=proof["replay"])))
+
+        with improve.child_context(sandbox=True, trial_deadline=deadline):
+            if area in ("engine", "project"):
+                _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
+                                                 before_effect=before_effect)
+            else:
+                _, result = improve.apply_proposal(store.project, path, before_effect=before_effect)
+        if result.get("status") == "applied":
+            applied = _private_json(receipt_path)
+            require(applied["status"] == "applying", "the apply path returned no guarded effect")
+            save(receipt_path, encode(dict(applied, status="applied", result=result)))
+        if result.get("status") == "refused" and deadline is not None and monotonic() >= deadline:
+            blocked_resource = blocked_resource or "seconds"
+        if blocked_resource is not None:
+            result["resource"] = blocked_resource
+        return result
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
+        result = dict(status="refused", commit=None, cause=str(error))
+        if blocked_resource is not None:
+            result["resource"] = blocked_resource
+        return result
+    except (engine.Stopped, improve.Refusal) as error:
+        reason = "; ".join(error.messages) if isinstance(error, improve.Refusal) else str(error)
+        return dict(status="refused", commit=None, cause=reason)

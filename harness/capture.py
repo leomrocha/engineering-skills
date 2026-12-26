@@ -232,7 +232,7 @@ def entries(rows, project, message_text=False):
                        outcome="not confirmed" if event["rule"] == "settled-point" else "not fixed", text=text), end
 
 
-def collect(store):
+def collect(store, *, dispatch=True):
     """Append one log entry for each new signal, failure, recovery and finding. A repeated call adds none."""
     setting = incidents.settings(store)
     if not setting["log"]:
@@ -287,7 +287,7 @@ def collect(store):
                   waiting=sum(end > reached for _, end in rows))
     if conflicts:
         result["conflicts"] = conflicts
-    if due:
+    if due and dispatch:
         result["compaction"] = book.dispatch(setting["log"], "compact")
     return result
 
@@ -381,10 +381,15 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         raise ValueError("--transcript belongs to eng_sk capture collect")
     if compact and mode != "collect":
         raise ValueError("--compact belongs to eng_sk capture collect")
-    if mode == "on":
-        return turn_on(store, log)
-    if mode == "off":
-        return turn_off(store)
+    if mode in ("on", "off"):
+        result = turn_on(store, log) if mode == "on" else turn_off(store)
+        if store.snapshot().get("dreamon_stages"):
+            with store.transaction() as state:
+                controls = state["dreamon_stages"]
+                controls.pop("owns_capture", None)
+                if mode == "off":
+                    controls["enabled"] = False
+        return result
     if mode == "status":
         return status(store)
     if mode == "check":
@@ -398,7 +403,14 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
             checked = check_reply(store, found[1], source=found[0])["logged"] if found else 0
         except (OSError, ValueError) as error:
             checked = f"The transcript gives no reply: {type(error).__name__}."
-    result = collect(store)
+    result = collect(store, dispatch=not compact)
+    if compact and store.snapshot().get("dreamon_stages", {}).get("enabled"):
+        from . import dreamon_run
+        try:
+            result["dreamon"] = dreamon_run.command(store, ["run"], automatic=True)
+        except dreamon_run.FAULTS as exc:
+            result["dreamon"] = dict(status="PARTIAL", reason=str(exc))
+        return result if transcript is None else dict(result, reply_findings=checked)
     if compact:
         done = logbook().compact(incidents.settings(store)["log"])
         result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))

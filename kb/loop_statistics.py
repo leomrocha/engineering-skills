@@ -4,8 +4,8 @@ Command: uv run python -B kb/loop_statistics.py [--root DIR] build [--loops DIR]
 Command: uv run python -B kb/loop_statistics.py [--root DIR] show [--file FILE] [--area A] [--target T] [--measure NAME] [--limit N|all]
 Command: uv run python -B kb/loop_statistics.py [--root DIR] page [--file FILE] [--to DIR]
 
-The file report.json of each iteration is the source, and cleanup.json is the source of the table cleanup. The SQLite file
-_local/improvement-statistics.sqlite3 holds their rows, so build can write it again. An absent value stays null with its cause.
+The files report.json and cleanup.json supply iteration rows. DreamOn supplies a cumulative JSON projection.
+The SQLite file _local/improvement-statistics.sqlite3 holds their rows. An absent value stays null with its cause.
 Each command prints one JSON object. Exit code 0: done. Exit code 1: incomplete, with the cause. Exit code 2: wrong input.
 """
 import argparse
@@ -23,7 +23,9 @@ PACKAGE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(PACKAGE), str(PACKAGE / 'kb')) if entry not in sys.path]
 
 import settings
+from kb.dreamon_report import REPORTS
 
+DREAMON = REPORTS / "cumulative.json"
 FILE = Path('_local/improvement-statistics.sqlite3')
 PAGE_FOLDER = Path('_local/improvement-statistics')
 REPORT, CLEANUP = 'report.json', 'cleanup.json'
@@ -55,6 +57,8 @@ CREATE TABLE IF NOT EXISTS change(iteration_id TEXT NOT NULL, position INTEGER N
   test TEXT, result TEXT, PRIMARY KEY(iteration_id, position));
 CREATE TABLE IF NOT EXISTS cleanup(iteration_id TEXT NOT NULL, class TEXT NOT NULL, files INTEGER, bytes INTEGER,
   source_file TEXT NOT NULL, source_sha256 TEXT NOT NULL, PRIMARY KEY(iteration_id, class));
+CREATE TABLE IF NOT EXISTS dreamon_summary(
+  source_file TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, schema_version INTEGER NOT NULL, summary TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS measure_name ON measure(name, moment);
 CREATE INDEX IF NOT EXISTS issue_ref ON issue(ref);
 """
@@ -287,6 +291,34 @@ def read_cleanup(root, path):
                            hashlib.sha256(data).hexdigest())
 
 
+def read_dreamon(root):
+    """Read the fixed DreamOn projection and retain only its aggregate summary."""
+    path = root / DREAMON
+    if path.resolve() != path:
+        raise ValueError('DreamOn projection uses a symbolic link')
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise ValueError('expected a regular DreamOn projection file')
+    data = path.read_bytes()
+    projection = read_object(data, DREAMON)
+    version = projection.get('schema_version')
+    summary = projection.get('summary')
+    if type(version) is not int or version != 1 or not isinstance(summary, dict) or not whole(summary.get('iterations')):
+        raise ValueError('unsupported DreamOn summary schema')
+    if not isinstance(summary.get('work'), dict) or set(summary['work']) != {'ordinary', 'improvement'}:
+        raise ValueError('DreamOn summary lacks ordinary or improvement work')
+    serialized = json.dumps(summary, allow_nan=False, ensure_ascii=True, sort_keys=True)
+    return str(DREAMON), hashlib.sha256(data).hexdigest(), version, serialized
+
+
+def stored_dreamon(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dreamon_summary'").fetchone():
+        return None
+    return db.execute('SELECT source_file, source_sha256, schema_version, summary '
+                      'FROM dreamon_summary WHERE source_file = ?', (str(DREAMON),)).fetchone()
+
+
 # The SQLite file
 
 @contextmanager
@@ -347,7 +379,12 @@ def build(root, folders, path):
         unreadable.append(dict(path=relative(root, file), reason=f'{type(error).__name__}: {error}'))
 
     path = Path(path)
+    snapshot, retained_dreamon = None, False
     with writer(path):
+        try:
+            snapshot = read_dreamon(Path(root).resolve())
+        except (OSError, ValueError, RecursionError) as error:
+            fault(Path(root) / DREAMON, error)
         for report in report_files(folders):
             try:
                 rows, _ = read_report(root, report)
@@ -373,6 +410,9 @@ def build(root, folders, path):
                             kept.append(name)
                         elif any(item['path'].startswith(name + '/report/') for item in unreadable):
                             next(rows for rows in tables if rows['iteration'][0]['iteration_id'] == name)['cleanup'] = old['cleanup']
+                    if snapshot is None:
+                        snapshot = stored_dreamon(db)
+                        retained_dreamon = snapshot is not None
             except sqlite3.DatabaseError as error:
                 fault(path, error)
                 damaged = True
@@ -385,10 +425,15 @@ def build(root, folders, path):
                     for table, items in rows.items():
                         insert(db, table, items)
                         counts[table] += len(items)
+                if snapshot is not None:
+                    db.execute('INSERT INTO dreamon_summary VALUES(?, ?, ?, ?)', snapshot)
         if damaged:         # the bytes of an unreadable file stay beside the new one
             os.replace(path, path.with_name(path.name + '.unreadable'))
         os.replace(part, path)
-    return dict(file=relative(root, path), rows=counts, unreadable=unreadable, kept_without_report=kept)
+    result = dict(file=relative(root, path), rows=counts, unreadable=unreadable, kept_without_report=kept)
+    if snapshot is not None:
+        result['dreamon'] = dict(source_file=snapshot[0], source_sha256=snapshot[1], retained=retained_dreamon)
+    return result
 
 
 # The comparison
@@ -465,14 +510,20 @@ def show(root, path, area=None, target=None, measure=None, limit=LIMIT):
                     for item in read(db, 'issue', 't.rowid') if (item['returns'] or 0) > 0]
         cleanup = [{'iteration': item['iteration_id'], 'area': item['area'], 'target': item['target'],
                     **{key: item[key] for key in ('class', 'files', 'bytes')}} for item in read(db, 'cleanup', 't.class')]
+        snapshot = stored_dreamon(db) if area is target is measure is None else None
     found = comparisons(measures)
     shown = [rows if limit is None else rows[:limit] for rows in (found, returned, cleanup)]
     options = ''.join(f' --{name} {json.dumps(value)}' for name, value in
                       (('area', area), ('target', target), ('measure', measure)) if value is not None)
     cut = any(len(part) < len(rows) for part, rows in zip(shown, (found, returned, cleanup)))
-    return dict(comparisons=shown[0], returned=shown[1], cleanup=shown[2], total=len(found), shown=len(shown[0]),
-                returned_total=len(returned), cleanup_total=len(cleanup),
-                next=f'show --file {json.dumps(relative(root, path))}{options} --limit all' if cut else None)
+    result = dict(comparisons=shown[0], returned=shown[1], cleanup=shown[2], total=len(found), shown=len(shown[0]),
+                  returned_total=len(returned), cleanup_total=len(cleanup),
+                  next=f'show --file {json.dumps(relative(root, path))}{options} --limit all' if cut else None)
+    if snapshot is not None:
+        source, digest, version, summary = snapshot
+        result['dreamon'] = dict(source_file=source, source_sha256=digest, schema_version=version,
+                                 summary=json.loads(summary))
+    return result
 
 
 # The page

@@ -407,3 +407,33 @@ When a caller supplies `scope_baseline`, keep its full investigation before pass
 Use separate check IDs for distinct observations. Several checks may identify one shared finding via `finding_id`. Each check must agree with the shared finding. If one duty needs different findings, record distinct checks for each interface under the same source and occurrence. An added finding never expands authority. Without a project baseline the comparison retains the existing partial-list behavior.
 
 The pipeline excludes its own generated coverage warnings when it checks required report text. A warning that names a missing subject cannot replace the finding.
+
+## Read DreamOn iteration and cumulative reports
+
+Use `eng_sk /dreamon report` to read Markdown or JSON statistics from DreamOn's stored stage observations. The command renders the existing ledger without running a stage. After DreamOn runs a stage or iteration, the local results index at `tmp/architecture-results/README.md` links to the DreamOn index, individual iterations and cumulative Markdown and JSON. If writing the report fails, use the read command to recover the view from saved stage observations.
+
+```mermaid
+flowchart LR
+  A[DreamOn stage caller] --> B[(Saved stage observations)]
+  B --> C[DreamOn report renderer]
+  C --> D[Iteration and cumulative Markdown and JSON]
+  D --> E[Local results index]
+```
+
+The report shows failed and interrupted attempts, outcomes, and measurement coverage. Stage durations sum the recorded attempts and can overlap. Wall coverage merges overlapping intervals only within the same clock. Peak memory reports the highest observed peak in KiB. Input, output and cached token classes have independent coverage. Charges retain currency, rate version and billing or estimate basis. Missing measurements appear as unavailable.
+
+For a caller that supplies observations, pass the ordered run ledger to `kb.dreamon_report.render(root, runs, persist=False)`. Each iteration has an `id`, `area`, `revision`, `stop` and `stages`. Use stable IDs across repeated delivery. Stages accept `seconds`, `cpu_seconds`, `peak_kib`, `inputs`, `outputs`, `records` and optional resource counters. Supply `started_at`, `finished_at` and a shared `clock` only for intervals with the same time basis. Use `kind="measurement"`, `work="ordinary"` and a stable attempt ID for ordinary work recorded inside a DreamOn stage. Use `kind="goal_outcome"`, a stable record ID, `goal_id`, `eligible` and `verified` for independently verified goal outcomes. Add `requested_at`, `verified_at` and `clock` when their time basis agrees.
+
+Pass public-safe IDs, model names and evidence locators. The renderer projects allowlisted fields and keeps record payloads out of Markdown and JSON. It reports conflicting identities and excludes those observations from aggregate values. An absent observation remains unknown. Review affected records in the saved ledger and render again after correction. The renderer does not determine lastingly improved work from technical checks or partial resource records.
+
+During analysis, the normal caller collects linked ordinary-work observations from the current project's authorized incident, journal, operation and managed dispatch records through `harness.dreamon_usage.observations(store, finding)`. Stable attempt references let cumulative reports count repeated observations once. Route duration and response size remain separate from operation duration and stage byte counters. The adapter excludes conflicting event identities. An absent model, counter or charge leaves that measurement unavailable.
+
+The goal time starts at an unambiguous linked submission and ends at the recorded completion supported by a matching verified goal revision. The managed dispatch cost per verified goal includes applicable failed attempts when every eligible goal in that report has a settled, exclusively attributed set of managed charges on the same recorded rate and billing-unit basis. This figure covers managed dispatch. The report leaves total cost per verified goal unavailable when host activity lacks a complete charge ledger.
+
+The host submission hook records the active goal revision when the current request receipt matches the saved request and the current owner goal names that request. A submission shared by several goals does not establish a separate start time for any one goal. The cumulative report reconciles compatible updates to ordinary goals and managed dispatch attempts. A later verified result or settled charge can complete an earlier partial record. Conflicting known results or settled charges remain visible as conflicts and do not enter aggregate totals.
+
+The runner measures logical input and output sizes from canonical JSON payloads in bytes. These values do not measure disk or network traffic. It records process CPU time including completed children and the largest process peak in KiB. Stage durations exclude final report rendering. The budget tracks growth of the private working database. Capture counts original entries and consolidation counts distinct current records. The ledger reports unavailable counters separately.
+
+For comparable ordinary work, `seconds_to_first_verified_success` measures each successful goal from request through first independent verification. A faster result requires equal cost and success rate. A lower cost per verified success requires equal success rate. A higher success fraction requires equal time or cost per exposure. DreamOn includes failed exposures in effort and cost per verified success. Without any success the denominator vanishes and the measure stays unavailable. An ordinary exposure duration alone cannot establish time to first verified success.
+
+The ordinary-work comparison reports the baseline and later exposure counts, verified success fractions, recurrence after the correction, and comparable time and cost per exposure. Each comparison retains its finding ID and input revision. The projection reports missing evidence and the count of excluded observations. It keeps exposure identifiers, free-text causes, and exclusion details in the original records.
