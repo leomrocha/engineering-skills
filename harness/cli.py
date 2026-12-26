@@ -212,7 +212,10 @@ def menu_state(name, status, state):
 
         stages = ", ".join(a for a in catalogue.AREAS if options(state, a)["enabled"]) or "off"
         legacy = ", ".join(a for a, row in dreamon.settings(state).items() if row["on"]) or "off"
-        return f"stage settings {stages}, legacy areas {legacy}"
+        from .dreamon_assistance import settings
+        methods = [a + " " + ", ".join(k + "=" + v["mode"] for k, v in settings(state, a).items())
+                   for a in catalogue.AREAS]
+        return f"stage settings {stages}, legacy areas {legacy}, agent assistance " + " / ".join(methods)
     if name in status["effective"]:
         return str(status["effective"][name]).lower()
     if name in local_models.OPTIONS:
@@ -408,6 +411,14 @@ def menu(store):
                 conflict_menu_action(store, state)
                 continue
             require(not re.search(r"[;&|`$<>\\]", line), "paste a command without shell syntax")
+            if line.startswith("/eng_sk_dreamon confirm "):
+                from .dreamon_assistance import confirm
+                def confirm_assistance(request):
+                    challenge = "apply " + secrets.token_hex(4)
+                    print(json.dumps(request))
+                    return input(f"Current agent, local references only, no additional charge. Type {challenge}: ") == challenge
+                print(json.dumps(confirm(store, line.split(" ", 2)[2], confirm_assistance)))
+                continue
             if line.startswith("rollback "):
                 from installers.native import component_controls as host
 

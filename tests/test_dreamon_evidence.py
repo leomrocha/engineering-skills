@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from harness import capture, dreamon_evidence, dreamon_run, reported_work
-from harness.state import Store
+from harness.state import Store, digest
 
 
 class JournalEvidenceTests(unittest.TestCase):
@@ -176,11 +176,65 @@ class JournalEvidenceTests(unittest.TestCase):
             [dict(good, authority="APPLY")],
             [dict(good, remedy_scope={})],
             [dict(good, scope={"different_scope": "wrong"})],
+            [dict(good, scope={"conditions": {"reading": {"private": True, "value": "fixture secret"}}})],
             [dict(good, verification_receipts=[{"result": "VERIFIED"}])],
         ):
             with self.subTest(review=review), self.assertRaises(ValueError):
                 dreamon_evidence.apply_reviews(source, review)
         self.assertEqual(source["observations"][0]["verification_receipts"], [])
+
+    def test_import_keeps_available_observations_when_nested_scope_is_restricted(self):
+        scope = {"component": "fixture", "conditions": {"setup": {"permitted": False, "text": "hidden setup"}}}
+        ident = self.journal("restricted", dict(failures=[{"failure": "omission", "scope": scope},
+                                                        {"failure": "independent failure"}]))
+        first, second = self.recover(self.link(ident))["observations"]
+        self.assertIsNone(first["scope"]["conditions"])
+        self.assertIn("scope_gap", first)
+        self.assertEqual(second["statement"], "independent failure")
+        self.assertNotIn("hidden setup", str(first))
+
+    def test_owner_proof_matches_final_scope_and_isolates_malformed_registration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.dict(os.environ, {"XDG_STATE_HOME": str(root / "state")}):
+                store = Store(root)
+                self.store = store
+                ident = self.journal("scoped", dict(failures=[{"failure": "wrong count", "correction": "measure again"}]))
+                source = self.recover(self.link(ident))
+                observation, = source["observations"]
+                scope = dict(requirement="count one object", component="fixture", revision="R1",
+                             conditions={"fixture": "assembled"})
+                item = dict(discipline="software", subject=scope["component"], requirement=scope["requirement"],
+                            conditions=scope["conditions"], software=dict(revision=scope["revision"],
+                                tickets=[dict(id="count", test="count", expected=1)]))
+
+                def count():
+                    return 1
+
+                key = dreamon_evidence.observe_check(store, observation["id"], scope, item, "count", "first", count)
+                state = store.snapshot()
+                proof = state["dreamon_checks"][key]
+                malformed = {k: v for k, v in proof.items() if k != "execution"} | {"scope": []}
+                state["dreamon_checks"][digest(malformed)] = malformed | {"execution": proof["execution"]}
+                unresolved = dreamon_evidence.finalize_checks(store, state, source)
+                receipt, = unresolved["observations"][0]["verification_receipts"]
+                self.assertEqual(receipt["properties"]["applicability"], "UNKNOWN")
+                dreamon_evidence.apply_reviews(source, [
+                    dict(observation_id=observation["id"], scope=scope, remedy_scope=scope, evidence="fixture.json")
+                ])
+                final = dreamon_evidence.finalize_checks(store, state, source)
+                receipt, = final["observations"][0]["verification_receipts"]
+                self.assertEqual(receipt["properties"]["applicability"], "MATCH")
+                self.assertEqual(receipt["result"], "PASS")
+                self.assertEqual(dreamon_evidence.finalize_checks(store, state, final), final)
+
+                def count():
+                    raise RuntimeError("unavailable")
+
+                dreamon_evidence.observe_check(store, observation["id"], scope, item, "count", "second", count)
+                final = dreamon_evidence.finalize_checks(store, store.snapshot(), source)
+                self.assertCountEqual([r["result"] for r in final["observations"][0]["verification_receipts"]],
+                                      ["PASS", "FAIL"])
 
     def test_capture_compaction_and_sqlite_replay_add_one_parent_once(self):
         with tempfile.TemporaryDirectory() as directory:

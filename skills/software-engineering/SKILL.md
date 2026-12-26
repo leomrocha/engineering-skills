@@ -121,3 +121,5 @@ Keep these four kinds of evidence apart and name the kind of each code fact:
 - An observed run, with the command, the tests that ran, the result and the commit.
 
 A name match alone supports no claim of a dependency. A read of the file text or the output of a compiler or a type checker supports the link. An observed run shows the behavior of the tests that ran at that commit only.
+
+Match each affected caller to its independent registered ticket, dependency inventory and execution receipt. A focused retry covers only its own assertions. Report the full suite separately. Preserve unaffected behavior and test recovery.

@@ -81,6 +81,8 @@ def change(store, action, area):
             rows[area]["auto"] = action == "auto_on"
         kept = {name: {key: True for key, value in row.items() if value} for name, row in rows.items() if row["on"]}
         if kept or "dreamon" in state:
+            if "agent_assistance" in state.get("dreamon", {}):
+                kept["agent_assistance"] = state["dreamon"]["agent_assistance"]
             state["dreamon"] = kept
     return dict(status="RECORDED", area=area, areas=rows)
 

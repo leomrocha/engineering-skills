@@ -2,6 +2,8 @@
 
 `/eng_sk_dreamon implement` and `/eng_sk_dreamon fix` use the same implementation path. A full run may reach that path once per iteration. The runner checks that the current investigation identifies a local repair with `status=REVIEW`, `action=REPAIR` and `implementation_candidate=true`. Research, procedure proposals, reuse and transfer each need a separate decision. A local repair grant authorizes none of those actions. The implementation path takes an existing proposal from the area's `iteration-N/proposals/P-K.json` folder. The proposal stage prepares a review record. It creates no authorization.
 
+The runner pins interrupted work separately from newer findings. Keep the reservation revision and the later correction checkpoint separate. A resume checks the original grant, patch, commit parent, content and ancestry. When delivery fails after the receiver might have accepted a result, check the delivery ID at that receiver before retrying. An unknown acknowledgment leaves delivery pending. Never repeat an effect to regenerate a report.
+
 ## Trace a direct report to a scoped correction
 
 Use `eng_sk /eng_sk_dreamon capture`, then `eng_sk /eng_sk_dreamon consolidate engine`. Inspect the original record with `eng_sk /eng_sk_dreamon review engine`. Follow [observation review](harness.md#review-a-previous-correction) for each unresolved cause. Supply the tracked component path, requirement, full Git input revision and conditions in the observation scope. Include every constraint that applies. A reviewer’s `PASS` entry alone cannot establish that a check ran.
@@ -48,3 +50,7 @@ When a call stops before the commit, retry `/eng_sk_dreamon implement` for the s
 When a call stops after the commit, the next call can verify the exact commit against the original receipt and patch. The bridge can report the earlier commit even after the grant expires. It never repeats that commit. If a receipt lacks valid evidence, preserve the files and compare the private receipt, original proposal and Git history before retrying. Independent review remains available. If the current Git HEAD or changed files cannot establish the previous effect, DreamOn reports the condition for review. The bridge does not reverse an ambiguous working-tree change. If the sandbox is unavailable, the bridge stops before applying the patch.
 
 DreamOn uses one elapsed-time budget for both sandbox runs. Each test run uses the remaining time or the existing sandbox test limit, whichever is smaller. DreamOn checks the caller's current budget again before writing the effect receipt and applying the patch. Receipt reconciliation can report an earlier commit after the budget runs out.
+
+### Challenge an assisted fix
+
+Set `requires_agent_review` on the remedy to request a counterexample from the current agent. The response must match the reviewed counterexample and the authorized check. DreamOn replays that check before committing. Setting `independent_agent_required` also requires review. This build cannot attest a separate host agent, so it holds that effect even when the current agent answers. Neither assistance nor a reply grants permission to apply a fix.

@@ -20,11 +20,14 @@ def _mapping(value):
     return value if isinstance(value, dict) else {}
 
 
-def _scope(item, ticket):
+def _scope(item, ticket, *, legacy=False):
     sw = item["software"]
     fields = ("id", "discipline", "subject", "requirement", "method", "conditions", "procedure_id", "procedure_revision")
+    software_fields = ("revision", "dependencies", "changed", "inventory")
+    if not legacy:
+        software_fields += ("tickets",)
     return digest([*[item.get(k) for k in fields],
-                   *[sw.get(k) for k in ("revision", "dependencies", "changed", "inventory")], ticket])
+                   *[sw.get(k) for k in software_fields], ticket])
 
 
 def observe(item, ticket_id, run_id, evidence, operation):
@@ -46,6 +49,54 @@ def observe(item, ticket_id, run_id, evidence, operation):
     except Exception as exc:
         row.update(state="error", reason=type(exc).__name__)
     return dict(row, receipt=digest(row))
+
+
+def owner_execution_ids(store):
+    """Resolve complete registrations from the owner journal. Requests cannot set this inventory."""
+    if store is None:
+        return set()
+    from .dreamon_evidence import registered_checks
+
+    return {entry["execution"]["receipt"] for _, entry in registered_checks(store, store.snapshot())
+            if "execution" in entry}
+
+
+def route_inventory_check(store):
+    """Derive the route section check scope from the package used by the local project."""
+    from scripts import package
+
+    manifest_path = package.route_path(store.project, "engineering-package.json", {"engineering-package.json"})
+    manifest = package.read(manifest_path)
+    component = package.ROUTE_SECTIONS
+    revision = manifest["route_sections"]["sha256"]
+    dependencies = sorted({"scripts/package.py", "engineering-package.json",
+                           *(row["path"] for row in package.indexed_components(manifest).values())})
+    callers = {component: dependencies, **{name: [] for name in dependencies}}
+    scope = dict(component=component, requirement="Verify the package route section inventory matches its sources",
+                 revision=revision, conditions={"operation": "verify_route_sections"}, dependencies=callers)
+
+    def verify_route_sections():
+        # A concurrent manifest change invalidates this exact operation.
+        require(package.read(manifest_path) == manifest, "package manifest changed")
+        verified = package.verify_route_sections(manifest, root=store.project)
+        require(package.read(manifest_path) == manifest, "package manifest changed")
+        return verified is not None
+
+    ticket = dict(id="route-section-inventory", caller=component, phase="packaging",
+                  test=verify_route_sections.__name__, expected=True)
+    item = dict(id=ticket["id"], subject=component, discipline="software", requirement=scope["requirement"],
+                conditions=scope["conditions"], software=dict(
+                    revision=revision, dependencies=callers, changed=[component], tickets=[ticket],
+                    inventory=dict(complete=True, revision=revision, evidence="engineering-package.json")))
+    return scope, item, ticket["id"], verify_route_sections
+
+
+def observe_route_inventory(store, observation_id, run_id):
+    """Run the package route section check against the project files and retain its receipt."""
+    from .dreamon_evidence import observe_check
+
+    scope, item, ticket_id, operation = route_inventory_check(store)
+    return observe_check(store, observation_id, scope, item, ticket_id, run_id, operation)
 
 
 def _impact(sw, gaps):
@@ -79,7 +130,7 @@ def _impact(sw, gaps):
                           "roots": [cause["stage_id"] for cause in r["causes"]]} for r in reached}
 
 
-def check(item):
+def check(item, *, verified_executions=None):
     """Return software evidence only. A complete inventory names its source and revision."""
     item = _mapping(item)
     sw = _mapping(item.get("software"))
@@ -125,7 +176,10 @@ def check(item):
     for phase in PHASES:
         if not any(t["phase"] == phase for t in tickets.values()):
             gaps.append("no ticket for " + phase)
-    pins = {k: _scope(item, t) for k, t in tickets.items()}
+    pins = {k: {_scope(item, t)} for k, t in tickets.items()}
+    if verified_executions is None:
+        for key, ticket in tickets.items():
+            pins[key].add(_scope(item, ticket, legacy=True))
     executions = defaultdict(dict)
     excluded = []
     for raw in sw.get("executions") if isinstance(sw.get("executions"), list) else []:
@@ -138,7 +192,7 @@ def check(item):
             excluded.append(dict(ticket=ident, run=run, reason="unlinked"))
             continue
         ticket = tickets[ident]
-        if (entry.get("revision") != revision or entry.get("scope") != pins[ident]
+        if (entry.get("revision") != revision or not _text(entry.get("scope")) or entry["scope"] not in pins[ident]
                 or entry.get("test") != ticket["test"]):
             excluded.append(dict(ticket=ident, run=run, reason="different revision or scope"))
             continue
@@ -147,6 +201,9 @@ def check(item):
                 {k: v for k, v in entry.items() if k != "receipt"})
                 or state not in ("ran", "error", "skipped") or (state == "ran" and "actual" not in entry)):
             gaps.append("incomplete execution for " + ident)
+            continue
+        if verified_executions is not None and entry["receipt"] not in verified_executions:
+            excluded.append(dict(ticket=ident, run=run, reason="execution has no matching owner registration"))
             continue
         executions[ident].setdefault(run, {})[entry["receipt"]] = entry
     evaluated = 0

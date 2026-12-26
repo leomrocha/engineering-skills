@@ -8,6 +8,8 @@ The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py 
 
 ## Report an engineering decision
 
+Give each item its subject, intended check and conclusion before its evidence. For a physical check, pin the quantity, units, method, operating conditions, procedure identifier and revision. Give the relevant reference frame, dates and tolerances. Identify each source and its locator. Compare the observation with an independent limit. For software, match the actual caller and full test inventory to owner records. A missing execution leaves the check unknown. The renderer filters restricted children before it prepares JSON, Markdown or drafting input. Inspect the permitted original when the report lacks evidence.
+
 Use `eng_sk report --view markdown < request.json`. Set `request_id`, `original_request` and `engineering_review` in the input. The [reviewer](../harness/engineering_review.py) compares independent obligations with supplied decisions before [the writer](../harness/decision_report.py) renders them. No second writer or provider call supports this path. The operator supplies authorized project knowledge, templates and history. A report never launches research or approves an action.
 
 This example deliberately omits one decision. The report names the transfer controller first, explains the purpose of the check and identifies the evidence gap for gate travel.

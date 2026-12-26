@@ -1386,9 +1386,9 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
         questions=sorted(questions.values(), key=lambda row: -row["candidates"]),
         usable=[reference(row) for row in rows if obstacle(row) is None],
         **partial, selection=selection, next=following)
-    if record and not result["matched"] and response["complete"]:
+    if not result["matched"] and response["complete"]:
         from .acquisition import method_gap
-        gap = method_gap(store, request["goal"], request["conditions"], revision)
+        gap = method_gap(store, request["goal"], request["conditions"], revision, allow_acquisition=record)
         if gap is not None:
             response["knowledge"] = gap
     return response

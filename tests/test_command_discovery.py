@@ -151,7 +151,8 @@ class GeneratedCommandSkills(unittest.TestCase):
             self.assertIn(f"name: {name}\n", file)
             self.assertIn(f'display_name: "{name}"', metadata)
             self.assertIn("policy:\n  allow_implicit_invocation: false", metadata)
-            self.assertIn("Terminal: 0 model requests.", metadata)
+            self.assertIn("Downstream usage varies." if family in ("dreamon", "knowledge")
+                          else "Terminal: 0 model requests.", metadata)
             self.assertIn("Chat model use is UNKNOWN", file)
             for example in commands.examples(family):
                 with self.subTest(line=example["line"]):

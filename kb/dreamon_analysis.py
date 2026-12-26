@@ -386,12 +386,21 @@ def _observation_disposition(observation):
                 comparison = remedy_comparison
         check = dict(comparison, outcome=receipt.get("result") if receipt.get("result") in
                      ("PASS", "FAIL", "CONFLICT", "INCONCLUSIVE", "UNKNOWN") else None)
-        check["authenticated"] = receipt.get("authenticated") is True
+        props = _mapping(receipt.get("properties"))
+        check["properties"] = props
+        check["verified"] = bool(props and props.get("origin") == "software_checks.observe"
+            and props.get("origin_verification") == "owner registration"
+            and props.get("integrity_verification") == "registration and execution digests"
+            and props.get("applicability") == "MATCH" and props.get("revision_compatibility") is True
+            and props.get("completeness") == "COMPLETE" and props.get("traceability")
+            and receipt["evidence"] == [props["traceability"]]
+            and receipt.get("observation_id") == observation.get("id")
+            and props.get("verification_result") == check["outcome"])
         if check not in checks:
             checks.append(check)
 
     outcomes = {check["outcome"] for check in checks if check["result"] == "MATCH"}
-    verified = any(check["authenticated"] and check["result"] == "MATCH" and check["outcome"] == "PASS"
+    verified = any(check["verified"] and check["result"] == "MATCH" and check["outcome"] == "PASS"
                    for check in checks)
     missing = scope_check["missing"]
     if observation.get("scope_conflicts"):
@@ -458,6 +467,23 @@ def analyse(records: list[dict]) -> list[dict]:
 def _supported_cause(investigation):
     """Return the first evidenced failure whose earlier checks all passed."""
     checks = _mapping(investigation.get("checks"))
+    dependencies = investigation.get("dependencies")
+    if type(dependencies) is dict:
+        decisions = []
+        def supported(step, path):
+            row = _mapping(checks.get(step))
+            parents = dependencies.get(step)
+            return (step not in path and isinstance(parents, list) and row.get("evidence")
+                    and all(isinstance(parent, str) and _mapping(checks.get(parent)).get("result") == "PASS"
+                            and supported(parent, path | {step}) for parent in parents))
+        for step, value in checks.items():
+            value = _mapping(value)
+            applies = value.get("applicability", "required")
+            eligible = applies == "required" or (applies == "conditional" and value.get("applies") is True)
+            result = value.get("result") if eligible and supported(step, set()) else None
+            decisions.append(dict(step=step, result=result, evidence=value.get("evidence"),
+                                  applicability=applies, reason=value.get("reason")))
+        return next((d["step"] for d in decisions if d["result"] == "FAIL"), None), decisions
     decisions = []
     for step in CAUSE_STEPS:
         value = _mapping(checks.get(step))
@@ -584,6 +610,8 @@ def propose(findings: list[dict]) -> list[dict]:
             status="OPEN" if action == "NO_ACTION" else "REVIEW",
             action=action, action_reason=reason, implementation_candidate=action == "REPAIR",
             authority="NONE", first_cause=cause, cause_checks=checks,
+            supported_causes=[item["step"] for item in checks if item["result"] == "FAIL"]
+            if "dependencies" in investigation else ([cause] if cause else []),
             open_causes=[] if cause else [check["step"] for check in checks if check["result"] != "PASS"],
             source_claims=investigation.get("source_claims"),
             reasoning=investigation.get("reasoning"), contradictions=contradictions, transfer=transfer,

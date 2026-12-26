@@ -232,6 +232,12 @@ The [merge checks](../../tools/kb-identity/merge-learning-checks.md) define comp
 3. Before disclosing material to a recipient or distributing original source material, check the evidence for that operation. Record actor or organization, recipient, purpose, scope, terms locator, evidence of eligibility and any expiry or revocation conditions. Confirm the current grant before reuse. The copy into the local collection, the extraction, the indexing and the records of a build carry no licence condition (section "Creating a knowledge base", item 7).
 4. If the record supports inspection only, retain permitted identification metadata and exercise the workflow with project-authored synthetic fixtures. A missing grant leaves the disclosure to a recipient and the distribution of original source material pending. Keep protected text, local paths and private decision records outside the package.
 
+## Resume a scoped knowledge request
+
+The five research modes govern dispatch through the same policy. In `dreamon` mode, a foreground request can queue eligible work. Only an authorized DreamOn investigation can dispatch it. A missing worker, a partial page or a revoked grant leaves the exact request pending. Resume at the stored cursor under current source scope and budget. A dispatch with an uncertain outcome requires reconciliation before retry. The ledger records measured usage for a withheld reply without retaining its candidate content.
+
+Keep the grants for acquisition, stage, ingest, index and promotion separate. Verify a reviewed answer through the original procedure lookup or the applicable ordinary reader with independent expected evidence. A private index check records index integrity and preserves conflicts.
+
 ## Extend a reviewed resource snapshot
 
 This section applies to a database of the resource schema (the tables of `kb/resources.sql`). A build with `kb/build.py` does not use this section.

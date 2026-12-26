@@ -8,7 +8,7 @@ same mapping. The caller retains earlier decisions and supplies current decision
 The optional disciplines and kbs maps restrict project settings by exact name.
 Each layer can deny effects with denied, restrict sources, reduce limits or require
 approval. Effects default to off. A project can select ask, off, manual, dreamon or
-on-demand. An explicit manual launch can use any enabled mode within its permissions.
+on-demand. A DreamOn restriction excludes foreground search at every policy layer.
 
 Only search uses external and network. Both must hold. The caller also checks host,
 delegation, privacy, licensing and network policy. A positive decision covers one
@@ -91,12 +91,14 @@ def resolve(settings, request):
     switches = {"external": False, "network": False}
     approved, refused = set(), set()
     need_acceptance = False
+    dreamon_search = False
     for name, layer in _layers(settings, request, errors):
         selected = layer.get("mode", mode)
         if selected not in MODES:
             errors.append("invalid mode at " + name)
             selected = "off"
         need_acceptance |= selected == "ask"
+        dreamon_search |= selected == "dreamon"
         if mode not in MODES or selected == "off":
             mode, origins["mode"] = "off", name
         elif selected != mode and mode != "off":
@@ -160,7 +162,7 @@ def resolve(settings, request):
         restrictions.append("ask requires explicit search approval")
     return dict(mode=mode, effects=effects, sources=sorted(sources), limits=limits,
                 approvals=sorted(approved), refusals=sorted(refused), origins=origins,
-                restrictions=restrictions, errors=errors, **switches)
+                restrictions=restrictions, errors=errors, dreamon_search=dreamon_search, **switches)
 
 
 def check(settings, request, effect, trigger, spent):
@@ -189,6 +191,8 @@ def check(settings, request, effect, trigger, spent):
             return decision("mode excludes this trigger")
     if effect != "diagnose" and (not request["sources"] or not set(request["sources"]).issubset(policy["sources"])):
         return decision("source outside permitted scope")
+    if effect == "search" and policy["dreamon_search"] and trigger != "dreamon":
+        return decision("search requires a DreamOn investigation")
     if effect == "search" and not (policy["external"] and policy["network"]):
         return decision("external access unavailable")
     if policy["effects"][effect] == "ask" and effect not in policy["approvals"]:

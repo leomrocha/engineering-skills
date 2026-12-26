@@ -94,7 +94,7 @@ class Rounds(Project):
         new = self.launch(replace(self.request, resume=True))
         self.assertEqual(new["runner"], old["runner"])
         self.assertEqual(len(new["result"]["iterations"]), 1)
-        self.assertEqual(new["result"]["stop"], "decision_required")
+        self.assertEqual(new["result"]["stop"], "evidence_required")
 
     def test_lock_policy_and_wrong_revision(self):
         with dreamon.only_run(self.s, "project"), self.assertRaises(ValueError):
@@ -272,3 +272,172 @@ class Rounds(Project):
             self.assertIsNone(runner.prior_receipt(db, "run", ["engine"], {"runner":None}, False, {}))
             runner.checkpoint(db, dict(id="fresh",action="run",area="engine",stop="interrupted"))
             self.assertEqual(runner.prior_receipt(db, "run", ["engine"], None, False, {})["id"], "fresh")
+
+    def test_newer_revision_remains_eligible_after_original_resume(self):
+        self.supply()
+        with mock.patch("kb.dreamon_analysis.propose", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.launch()
+        original = self.row()
+        with closing(runner.database(self.s, False)) as db:
+            prior = m.interrupted_input(db, original)
+        self.write("_local/improvement-loop/project/findings.jsonl",
+                   json.dumps(dict(item="gap", check="fit", occurrences=5)) + "\n")
+        runner.command(self.s, ["consolidate", "project"])
+        self.assertNotEqual(runner.command(self.s, ["review", "project"])["pending"][0]["revision"],
+                            prior["revision"])
+        resumed = self.launch(replace(self.request, resume=True))
+        self.assertEqual(resumed["runner"], original["runner"])
+        self.assertEqual(resumed["result"]["iterations"][0]["revision"], prior["revision"])
+        later = self.launch(replace(self.request, wave=5))
+        self.assertNotEqual(later["result"]["iterations"][0]["revision"], prior["revision"])
+
+    def test_other_invocation_cannot_advance_reserved_revision(self):
+        self.supply()
+        with mock.patch("kb.dreamon_analysis.propose", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.launch()
+        reserved = self.row()
+        with mock.patch("kb.dreamon_analysis.propose", side_effect=AssertionError):
+            runner.command(self.s, ["propose", "project"])
+            self.launch(replace(self.request, wave=5))
+        with closing(runner.database(self.s, False)) as db:
+            self.assertEqual(m.interrupted_input(db, reserved)["position"], 2)
+        resumed = self.launch(replace(self.request, resume=True))
+        self.assertEqual(resumed["runner"], reserved["runner"])
+
+    def test_delayed_area_permission_checks_before_opening_database(self):
+        self.supply()
+        self.settings(areas={"engine": {"enabled": False}, "knowledge": {"enabled": False},
+                             "memory": {"enabled": False}})
+        original = runner.run_budget
+
+        def revoke(store, automatic):
+            self.settings(areas={area: {"enabled": False} for area in runner.AREAS})
+            return original(store, automatic)
+
+        with mock.patch.object(runner, "run_budget", side_effect=revoke), mock.patch.object(
+                runner, "database", side_effect=AssertionError):
+            result = runner.command(self.s, ["background"], automatic=True)
+        self.assertEqual(result["stop"], "off")
+        self.assertTrue(self.launch()["runner"])
+
+    def test_selected_delivery_and_cumulative_corruption_coverage(self):
+        self.supply()
+        with closing(runner.database(self.s, True)) as db, db:
+            corrupt = db.execute("INSERT INTO runs VALUES(?,?)", ("bad", "damaged")).lastrowid
+        receiving = mock.Mock()
+        receipt = self.launch(deliver=receiving)
+        self.assertEqual(receipt["phase"], "delivered")
+        delivering = receiving.call_args.args[0]
+        self.assertEqual(delivering["delivery_id"], receipt["delivery"]["id"])
+        self.assertTrue((self.root / delivering["paths"]["iteration"]).is_file())
+        cumulative = runner.command(self.s, ["report"])
+        self.assertEqual(cumulative["stats"]["summary"]["unreadable_runs"], [corrupt])
+        self.assertIn("History coverage is incomplete", cumulative["markdown"])
+
+    def test_uncertain_delivery_uses_matching_acknowledgement_without_resend(self):
+        self.supply()
+
+        class Receiver:
+            recipient_id = "fixture-receiver"
+
+            def __init__(self):
+                self.ids = []
+
+            def __call__(self, report):
+                self.ids.append(report["delivery_id"])
+                raise OSError("receiver accepted and caller lost response")
+
+            def acknowledged(self, delivery_id):
+                return delivery_id in self.ids
+
+        receiver = Receiver()
+        with self.assertRaises(OSError):
+            self.launch(deliver=receiver)
+        pending = self.launch()
+        self.assertEqual(pending["phase"], "outcome")
+        self.assertEqual(pending["delivery"]["state"], "unknown")
+        complete = self.launch(deliver=receiver)
+        self.assertEqual(complete["phase"], "delivered")
+        self.assertEqual(receiver.ids, [complete["delivery"]["id"]])
+
+    def test_pin_distinct_checkpoint_under_existing_reservation(self):
+        self.supply()
+        reserve = replace(self.request, reserve_only=True)
+        before = self.launch(reserve)
+        self.assertEqual(before["phase"], "reserved")
+        self.git("commit", "--allow-empty", "-m", "correction checkpoint")
+        checkpoint = self.git("rev-parse", "HEAD")
+        pinned = self.launch(replace(reserve, resume=True, correction_checkpoint=checkpoint))
+        self.assertEqual(pinned["revision"], before["revision"])
+        self.assertEqual(pinned["checkpoint"], checkpoint)
+        self.assertNotEqual(pinned["revision"], pinned["checkpoint"])
+        result = self.launch(replace(self.request, resume=True))
+        self.assertEqual(result["id"], before["id"])
+        self.assertEqual(result["resulting_revision"], checkpoint)
+
+    def test_compaction_rechecks_area_before_publishing_cursor(self):
+        runner.incidents.emit(self.s, "operation", operation="fit", status="FAILED")
+        capture.collect(self.s, dispatch=False)
+        log = dreamon.log_folder(self.s)
+        book = capture.logbook()
+        with book.directory(log) as fd:
+            prior = book.load(fd).pointer("compaction")
+        result_file = book.result_file
+
+        def revoke(*args, **kwargs):
+            self.settings(areas={"project": {"enabled": False}})
+            return result_file(*args, **kwargs)
+
+        with mock.patch.object(book, "result_file", side_effect=revoke):
+            runner.command(self.s, ["background"], automatic=True)
+        with book.directory(log) as fd:
+            self.assertEqual(book.load(fd).pointer("compaction"), prior)
+        self.assertFalse(runner.command(self.s, ["review", "project"])["pending"])
+        self.settings(areas={"project": {"enabled": True}})
+        runner.command(self.s, ["background"], automatic=True)
+        with book.directory(log) as fd:
+            self.assertNotEqual(book.load(fd).pointer("compaction"), prior)
+
+    def test_known_absent_delivery_can_retry_the_same_receipt(self):
+        self.supply()
+
+        class Receiver:
+            recipient_id = "fixture-receiver"
+
+            def __init__(self):
+                self.ids = []
+
+            def __call__(self, report):
+                self.ids.append(report["delivery_id"])
+                if len(self.ids) == 1:
+                    raise OSError("receiver confirms no first delivery")
+
+            def acknowledged(self, delivery_id):
+                return False if self.ids == [delivery_id] else None
+
+        receiver = Receiver()
+        with self.assertRaises(OSError):
+            self.launch(deliver=receiver)
+        sent = self.launch(deliver=receiver)
+        self.assertEqual(sent["phase"], "delivered")
+        self.assertEqual(receiver.ids, [sent["delivery"]["id"]] * 2)
+
+    def test_delivery_callback_uses_projected_report_evidence(self):
+        from kb.dreamon_analysis import analyse
+
+        self.supply()
+        receiver = mock.Mock()
+
+        def hidden(rows):
+            results = analyse(rows)
+            results[0]["evidence"].append(dict(private=True, ref="restricted-child-reference"))
+            return results
+
+        with mock.patch("kb.dreamon_analysis.analyse", side_effect=hidden):
+            saved = self.launch(deliver=receiver)
+        sent = receiver.call_args.args[0]
+        self.assertIn("restricted-child-reference", json.dumps(saved["result"]["iterations"]))
+        self.assertNotIn("restricted-child-reference", json.dumps(sent))
+        self.assertTrue(sent["iterations"])

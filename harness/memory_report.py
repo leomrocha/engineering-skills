@@ -44,6 +44,8 @@ def _disposition(duty, seen, ident, position, order, observed, store, by_id):
         return "order_or_identity_gap"
     if not isinstance(call.get("refs"), list) or source not in call["refs"]:
         return "reference_gap"
+    if journal.digest([source, rev]) not in (call.get("returned_revisions") or []):
+        return "revision_gap"
     if (not journal.readable(seen.get("evidence")) or not journal.readable(seen.get("reason"))
             or seen.get("status") != "observed" or seen.get("retrieved") is not True):
         return "decision_gap"
@@ -100,8 +102,12 @@ def _direct(store, state, events, consolidated, milestones, detail, inventory, w
                 missing.append("check_evidence")
             trace = dict(event_id=key, revision=rev, collection=link, missing=missing,
                          decision_reason=reason, authority="NONE")
-            if isinstance(revision["given"].get("observations"), dict) and isinstance(given.get("duties"), dict):
-                for name, seen in revision["given"]["observations"].items():
+            current = revision["given"]
+            observations = current.get("observations")
+            observations = observations if isinstance(observations, dict) else {}
+            if isinstance(given.get("duties"), dict):
+                for name in (given["duties"] if "duties" in current else observations):
+                    seen = observations.get(name)
                     duty = given["duties"].get(name)
                     if isinstance(duty, dict) and duty.get("kind") == "memory":
                         duties.append((ident, duty, seen if isinstance(seen, dict) else {}, trace))

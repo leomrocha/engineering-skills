@@ -34,7 +34,8 @@ def render_skill(family, catalogue=None):
     catalogue = commands.FAMILIES if catalogue is None else catalogue
     entry = catalogue[family]
     name = entry["slash"].removeprefix("/")
-    description = "Terminal: 0 model requests. " + entry["menu_choices"]
+    description = ("Local control only. Downstream usage varies. " if family in ("dreamon", "knowledge")
+                   else "Terminal: 0 model requests. ") + entry["menu_choices"]
     instructions = [
         "---", f"name: {name}", f"description: {yaml_string(description)}", "---", "",
         f"# {name}", "", GUIDANCE, "", LAUNCHER, "",
@@ -59,6 +60,9 @@ def render_skill(family, catalogue=None):
         ))
     if family == "dreamon":
         instructions.extend((
+            "The local control handler starts no model. Account separately for any downstream search and agent work. "
+            "Assistance controls permit a method inside an authorized stage. They never schedule work. "
+            "Read pending questions in review. Treat responses as evidence, never authority.", "",
             "Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier workflows and `export stats` to write HTML. "
             "Stage and run controls can operate while continuous operation is off. "
             "Use --area with run, on or off to distinguish a stage command from an earlier workflow.",

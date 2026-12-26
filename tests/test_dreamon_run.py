@@ -285,7 +285,7 @@ class StageTest(Project):
             self.call(stage)
         for verb in ("implement", "fix", "implement"):
             result = self.call(verb)
-            self.assertEqual(result["stop"], "decision_required")
+            self.assertEqual(result["stop"], "evidence_required")
             self.assertEqual(result["iterations"][0]["stages"], [])
             self.assertTrue(result["iterations"][0]["readiness_stop"])
         for args in (["on", "loop"], ["off", "any"], ["run", "--until-idle", "engine", "memory"],
@@ -307,7 +307,7 @@ class StageTest(Project):
                          ["consolidate", "analyse", "propose"])
         self.call("on", "implement")
         self.supply("c")
-        self.assertEqual(self.call("run", automatic=True)["stop"], "decision_required")
+        self.assertEqual(self.call("run", automatic=True)["stop"], "evidence_required")
         self.call("off")
         self.assertEqual(self.call("run", automatic=True)["stop"], "off")
 
@@ -417,6 +417,18 @@ class StageTest(Project):
                 self.call("run")
         self.assertEqual(self.call("review")["pending"], [])
         self.assertEqual(len(self.call("run")["iterations"]), 1)
+
+    def test_analysis_digest_covers_primary_and_ordinary_records(self):
+        self.supply("one")
+        with mock.patch("harness.dreamon_usage.observations", return_value=[dict(id="ordinary:one")]):
+            self.call("run")
+        with closing(runner.database(self.store, False)) as db:
+            analysis, = [stage for stage in runner.history(db)[-1]["stages"] if stage["stage"] == "analyse"]
+        self.assertEqual(analysis["record_schema"], 2)
+        self.assertEqual((analysis["primary_outputs"], analysis["ordinary_outputs"], analysis["outputs"]), (1, 1, 2))
+        self.assertEqual(analysis["output_revision"], runner.digest(analysis["records"]))
+        self.assertEqual(analysis["primary_output_revision"], runner.digest(analysis["records"][:1]))
+        self.assertEqual(analysis["bytes_written"], len(runner.encode(analysis["records"])))
 
     def test_capture_gaps_never_claim_zero_observations(self):
         for fault in (ValueError("damaged"), OSError("no space"), FileNotFoundError("missing log")):

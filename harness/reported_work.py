@@ -241,6 +241,8 @@ def duty_checks(given):
             finding = "missing observation"
         elif "expected" in duty and (duty["expected"] is None or encode(duty["expected"]) != encode(seen["actual"])):
             finding = "result differs"
+        elif any(k in duty and duty[k] != seen.get(k) for k in ("quantity", "subject", "conditions", "frame")):
+            finding = "scope differs"
         elif duty.get("unit") is not None and duty["unit"] != seen.get("unit"):
             finding = "unit differs"
         else:
@@ -292,7 +294,7 @@ def unknown_fields(given):
     if type(given.get("checks")) is dict:
         found += [f"checks.{name}" for name in given["checks"] if name not in CHECKS]
     return found + [f"{name}[{place}].{key}" for name in PARTS for place, item in parts(given, name)
-                    for key in item if key not in PARTS[name] and (name, key) != ("failures", SAME_CAUSE)]
+                    for key in item if key not in PARTS[name] and not (name == "failures" and key in (SAME_CAUSE, "scope"))]
 
 
 def earlier_task(store, state, ident, name):
@@ -454,6 +456,24 @@ def record(store, value, *, private_text, allowed, command):
         result = dict(status=STATUS, id=ident, revision=len(entry["revisions"]), state=outcome, missing=absent,
                     unknown_fields=unknown_fields(found), **({"later_revisions": later} if later else {}),
                     authority="NONE", read=command(ident))
+        warnings = []
+        if outcome != "UNCHANGED":
+            for check in duty_checks(found):
+                if check["finding"] in ("scope differs", "revision differs", "result differs", "unit differs"):
+                    field = check["field"]
+                    key = list(found["duties"])[int(field[7:-1])]
+                    marker = digest([store.key, store.actor, store.session, ident, key,
+                                     found["duties"][key], found["observations"][key]])
+                    previous = state.setdefault("duty_notices", {})
+                    if marker not in previous:
+                        previous[marker] = result["revision"]
+                        warnings.append(dict(id=marker, duty=field, discrepancy=check["finding"],
+                                             evidence=event_key(store, ident, result["revision"]),
+                                             consequence="withhold dependent conclusion",
+                                             next_action="compare the duty and observation in this revision",
+                                             expires="when the duty or evidence changes"))
+        if warnings:
+            result["notices"] = warnings
     # Emit only committed revisions. The capture keeps no raw identifier or failure text.
     from . import incidents
     if outcome != "UNCHANGED" and incidents.enabled(store):

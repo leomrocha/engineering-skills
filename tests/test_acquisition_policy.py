@@ -69,9 +69,10 @@ class AcquisitionPolicy(unittest.TestCase):
                 accepted = mode != "off" and trigger in (mode, "manual")
                 self.assertEqual(self.check(scenario, "stage", trigger), accepted)
                 self.assertEqual(self.check(scenario, "queue", trigger), mode == "dreamon")
-                self.assertEqual(self.check(scenario, "search", trigger), accepted and mode != "ask")
+                search = accepted and not (mode == "dreamon" and trigger == "manual")
+                self.assertEqual(self.check(scenario, "search", trigger), search and mode != "ask")
                 settings["approvals"] = {request["key"]: ["search"]}
-                self.assertEqual(self.check(scenario, "search", trigger), accepted)
+                self.assertEqual(self.check(scenario, "search", trigger), search)
                 settings["effects"] = {}
                 for effect in policy.EFFECTS:
                     self.assertFalse(self.check(scenario, effect, trigger))
@@ -166,10 +167,10 @@ class AcquisitionPolicy(unittest.TestCase):
             mutated["key"] = policy.key(mutated)
             self.assertFalse(self.check((settings, mutated, spent), "search"))
 
-    def test_incompatible_automatic_triggers_share_only_manual_route(self):
+    def test_incompatible_automatic_triggers_do_not_bypass_dreamon(self):
         settings, request, _ = scenario = fixture("dreamon")
         settings["disciplines"] = {"mechanical": {"mode": "on-demand"}}
-        self.assertTrue(self.check(scenario, "search"))
+        self.assertFalse(self.check(scenario, "search"))
         self.assertFalse(self.check(scenario, "search", "dreamon"))
         self.assertFalse(self.check(scenario, "search", "on-demand"))
         self.assertEqual(policy.resolve(settings, request)["mode"], "manual")

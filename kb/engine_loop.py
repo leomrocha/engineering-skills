@@ -191,12 +191,14 @@ def relative(root, path):
     return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
 
 
-def import_observations(root, out, area, log, targets, findings):
+def import_observations(root, out, area, log, targets, findings, *, before_write=None):
     """Project exact owned observation identities into the existing ignored loop folder."""
     for name in ('engine.lock', 'engine.json', 'engine.json.part', 'findings.jsonl', 'findings.jsonl.part'):
         path = loop_custody.local_path(root, out / name)
         if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
             raise Stopped(f'unsafe observation import path {name}')
+    if before_write is not None:
+        before_write()
     with locked(out):
         settings = dict(area=area, log=relative(root, log), targets=relative(root, targets))
         previous = improve.stored_value(out / 'engine.json')
@@ -208,7 +210,11 @@ def import_observations(root, out, area, log, targets, findings):
         additions = [line for line in findings if line['item'] not in held]
         if additions:
             if previous is None:
+                if before_write is not None:
+                    before_write()
                 improve.write_json(out / 'engine.json', settings)
+            if before_write is not None:
+                before_write()
             improve.write_jsonl(path, lines + additions)
 
 
@@ -610,7 +616,10 @@ def command_apply(root, out, a, *, before_effect=None):
                 found.append(line)
         if error := improve.one_issue_error([line['item'] for line in found]):
             raise Stopped(error)
-        commit = applied_commit(root, path, proposal, patch, improve.parse_patch(patch.read_text(encoding='utf-8'))['files'])
+        # DreamOn checked its private receipt before reaching this path. Only
+        # the standalone command may use the legacy proposal receipt lookup.
+        commit = (applied_commit(root, path, proposal, patch, improve.parse_patch(
+            patch.read_text(encoding='utf-8'))['files']) if before_effect is None else None)
         if commit is None:
             for line in found:
                 unfinished_line(lines, line['item'])

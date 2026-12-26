@@ -156,7 +156,7 @@ def _safe_fields(fields):
         if key == "goal_revisions":
             if not _valid_goal_revisions(value):
                 raise ValueError("invalid shared goal revisions")
-        elif key in {"refs", "input_refs"}:
+        elif key in {"refs", "input_refs", "returned_revisions"}:
             if type(value) is not list or not all(map(_identifier, value)):
                 raise ValueError("invalid record references")
         elif isinstance(value, str):
@@ -302,6 +302,14 @@ def _identifiers(value, fields=_ID_FIELDS):
     return list(found)
 
 
+def _recall_revisions(reply):
+    from .state import digest
+    returned = reply.get("context", {}).get("reported_work", {}) if isinstance(reply, dict) else {}
+    rows = returned.get("items", []) if isinstance(returned, dict) else []
+    return [digest([r["task"], r["revision"]]) for r in rows
+            if isinstance(r, dict) and isinstance(r.get("task"), str) and type(r.get("revision")) is int]
+
+
 def _use(value):
     """Return the outcome and the total of one reply."""
     if type(value) is not dict:
@@ -330,7 +338,8 @@ def observed(store, name, run, given=None):
             given_id = (given or {}).get("request_id")
             fields = _ID_FIELDS | _MORE_IDS.get(family, set())
             emit(store, "use", family=family, name=name, outcome=outcome, total=total, elapsed_s=round(time.monotonic() - started, 3),
-                 refs=_identifiers(reply, fields), input_refs=_identifiers(given or {}, fields),
+                 refs=_identifiers(reply, fields),
+                 **({"returned_revisions": _recall_revisions(reply)} if family == "recall" else {}), input_refs=_identifiers(given or {}, fields),
                  **({"request_id": given_id} if _identifier(given_id) else {}))
         except Exception:
             pass

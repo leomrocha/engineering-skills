@@ -19,6 +19,24 @@ def _text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def _within_sources(value, allowed):
+    if isinstance(value, dict):
+        source = value.get("source")
+        if isinstance(source, str) and source not in allowed:
+            return False
+        return all(_within_sources(child, allowed) for child in value.values())
+    if isinstance(value, (list, tuple)):
+        return all(_within_sources(child, allowed) for child in value)
+    return True
+
+
+def allowed_candidate(item, request):
+    from .engineering_review import project_evidence
+
+    return (isinstance(item, dict) and item.get("source") in request["sources"]
+            and _within_sources(item, request["sources"]) and project_evidence(item) == item)
+
+
 def _gaps(item, request):
     """Keep the original passage intact and never infer an engineering unit."""
     missing = [k for k in _REQUIRED if not _text(item.get(k))]
@@ -67,6 +85,11 @@ def _prior(db, scope):
         except (ValueError, TypeError):
             rows.setdefault(key, {})[effect] = None
     return rows
+
+
+def _visible(rows, request):
+    return {key: parts for key, parts in rows.items() if not isinstance(parts.get("stage"), dict)
+            or allowed_candidate(parts["stage"], request)}
 
 
 def _write(db, scope, key, effect, body, permit, counts):
@@ -150,11 +173,11 @@ def run(db, request, candidates, action, permit):
         if not isinstance(item, dict):
             gaps.append(dict(missing=["candidate object"]))
             continue
-        if item.get("source") not in request["sources"]:
+        if not allowed_candidate(item, request):
             gaps.append(dict(missing=["source outside scope"]))
             continue
         supplied[digest(item)] = item
-    prior = _prior(db, scope)
+    prior = _visible(_prior(db, scope), request)
     if action == "integrate" and not supplied and not gaps:
         supplied = {key: row["stage"] for key, row in prior.items() if key in reviewed and "stage" in row}
     for key, item in supplied.items():
@@ -194,7 +217,7 @@ def run(db, request, candidates, action, permit):
             except sqlite3.Error as error:
                 gaps.append(dict(id=key, interrupted=effect, reason=type(error).__name__))
             break
-    rows = _prior(db, scope) if counts else prior
+    rows = _visible(_prior(db, scope), request) if counts else prior
     if action == "stage":
         for key, item in supplied.items():
             missing = _gaps(item, request)

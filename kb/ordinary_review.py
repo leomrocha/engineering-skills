@@ -53,6 +53,8 @@ def _problem(row, period, review, scope, outcome):
             or row.get("check_receipt") not in row["evidence"] or outcome.get("traceable") is not True
             or type(outcome.get("verified")) is not bool):
         return "local check receipt"
+    if "original_goal" in outcome and outcome["original_goal"] != row.get("goal_id"):
+        return "unrelated goal"
     start, elapsed = (_nonnegative(outcome.get(k)) for k in ("requested_at", "elapsed_seconds"))
     cutoff = _nonnegative(review.get("correction_at"))
     if (None in (start, elapsed, cutoff) or
@@ -81,6 +83,13 @@ def follow_up(source, receipts):
                 continue
             if "verified_success" in row and row["verified_success"] is not outcome["verified"]:
                 reasons.add("contradictory outcome")
+            if "original_goal" in outcome:
+                from harness.state import digest
+                charges = {k: row.get(k) for k in ("ordinary_cost", *COSTS, "currency", "cost_basis")}
+                if outcome.get("allocation") != digest(charges):
+                    reasons.add("missing allocation receipt")
+                    row = dict(row, ordinary_cost=None)
+                row = dict(row, recurrence=outcome.get("recurrence"), independent=outcome.get("independent"))
             elapsed = outcome["elapsed_seconds"]
             checked = dict(row, verified_success=outcome["verified"], elapsed_seconds=elapsed,
                            first_pass=outcome.get("first_pass"),

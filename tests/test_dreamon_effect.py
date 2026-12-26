@@ -148,6 +148,24 @@ class Grants(engine_fixture.EngineCase):
         self.assertEqual(result, self.effect())
         self.assertEqual(result["commit"], self.git("rev-parse", "HEAD^"))
 
+    def test_wrong_direct_child_with_expected_subject_and_files_refuses(self):
+        self.give()
+        result = self.effect()
+        self.verify_sandbox(result)
+        self.assertEqual(result["status"], "applied", result)
+        path = dreamon_effect._receipt_path(self.store, self.area, self.row)
+        private = json.loads(path.read_bytes())
+        subject = self.git("show", "-s", "--format=%s", result["commit"])
+        self.git("checkout", "--detach", self.head)
+        self.update_baseline("harness/torque.py", engine_fixture.FIXED + "# different content\n")
+        self.git("commit", "--amend", "-qm", subject)
+        wrong = self.git("rev-parse", "HEAD")
+        save(path, encode(private | {"result": result | {"commit": wrong}}))
+        self.assertIn("tree differs", self.effect()["cause"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), wrong)
+        save(path, encode(private))
+        self.assertIn("current history", self.effect()["cause"])
+
     def test_valid_local_grant_cannot_promote_a_transfer_or_research(self):
         from kb.dreamon_analysis import propose
         self.give_runner_grant()
@@ -390,7 +408,7 @@ class Grants(engine_fixture.EngineCase):
         with closing(dreamon_run.database(self.store, False)) as database:
             last = dreamon_run.history(database)[-1]
         self.assertTrue(last["readiness_stop"])
-        self.assertIn("proposal requires evidence or a decision", last["missing"])
+        self.assertIn("evidence_required", last["missing"])
 
     def test_runner_applies_a_reviewable_proposal(self):
         self.give_runner_grant()

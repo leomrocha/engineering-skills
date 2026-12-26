@@ -376,7 +376,8 @@ class CommandCatalogue(unittest.TestCase):
                 patch("builtins.input", side_effect=["/eng_sk_dreamon area on engine", "no", "/eng_sk_dreamon area on engine", "apply 1357abcd", "exit"]):
             self.assertEqual(menu(self.store), 0)
         printed = [str(args[0]) for args, _ in output.call_args_list if args]
-        self.assertEqual([line for line in printed if line.startswith("/eng_sk_dreamon")],
+        self.assertTrue(any("agent assistance" in line and "fix=on" in line for line in printed))
+        self.assertEqual([line.split(", agent assistance")[0] for line in printed if line.startswith("/eng_sk_dreamon")],
                          [f"/eng_sk_dreamon  stage settings off, legacy areas {value}" for value in ("off", "off", "engine")])
         self.assertIn(("dreamon area on", "RECORDED", True, True), [(row["action"], row["outcome"], row["requested"], row["effective"]) for row in
                                                               (json.loads(line) for line in printed if line.startswith('{"action"'))])

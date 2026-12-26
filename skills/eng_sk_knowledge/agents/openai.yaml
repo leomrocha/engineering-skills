@@ -1,5 +1,5 @@
 interface:
   display_name: "eng_sk_knowledge"
-  short_description: "Terminal: 0 model requests. Diagnose gaps and control knowledge acquisition."
+  short_description: "Local control only. Downstream usage varies. Diagnose gaps and control knowledge acquisition."
 policy:
   allow_implicit_invocation: false

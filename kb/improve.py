@@ -3994,12 +3994,12 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
                   evidence=scope['lines'])
     earlier = stored_value(result_file) if result_file.is_file() else None
     if isinstance(earlier, dict) and earlier.get('status') == 'applying':  # a stop during the apply
-        commit = commit_of_patch(root, patch, files, message, None)
-        if commit:
-            earlier.update(status='applied', commit=commit)
-            write_json(result_file, earlier)
-            return 0, earlier
         if before_effect is None:
+            commit = commit_of_patch(root, patch, files, message, None)
+            if commit:
+                earlier.update(status='applied', commit=commit)
+                write_json(result_file, earlier)
+                return 0, earlier
             undo_interrupted_apply(root, patch, files)
         elif dirty_error(root, files):
             raise Refusal(['DreamOn cannot reconcile uncommitted changes from the previous proposal receipt'])

@@ -46,6 +46,14 @@ def _observation(store, ident, revision, index, ref, event, item, given, compone
     read = reported_work.readable
     correction = read(item.get("correction"))
     scope = dict(requirement=None, revision=None, component=component, conditions=None)
+    links = item.get("scope")
+    scope_gap = {}
+    if type(links) is dict:
+        try:
+            explicit = _review_scope(links)
+            scope.update(explicit)
+        except ValueError:
+            scope_gap = {"scope_gap": "observation scope evidence unavailable"}
     return dict(
         id="observation:" + digest([store.key, ident, revision, index]),
         source=dict(project=store.key, record_id=ident, revision=revision, observation_index=index, log_ref=ref),
@@ -54,7 +62,7 @@ def _observation(store, ident, revision, index, ref, event, item, given, compone
         prior_remedy=dict(claim=correction, scope=dict(scope)) if correction else None,
         scope=scope, verification_receipts=[], correction_status="reported" if correction else "missing",
         target=None, commit=read(given.get("commit")), time=read(item.get("time")),
-        source_status="resolved", authority="NONE",
+        source_status="resolved", authority="NONE", **scope_gap,
     )
 
 
@@ -106,8 +114,12 @@ RESULTS = ("PASS", "FAIL", "CONFLICT", "INCONCLUSIVE", "UNKNOWN")
 
 
 def _review_scope(value):
+    from .engineering_review import project_evidence
+
     if type(value) is not dict or value.keys() - SCOPE_FIELDS:
         raise ValueError("invalid observation review scope")
+    if project_evidence(value) != value:
+        raise ValueError("observation review scope contains restricted evidence")
     for field in ("requirement", "revision", "component"):
         if value.get(field) is not None and not reported_work.readable(value[field]):
             raise ValueError("invalid observation review scope identity")
@@ -181,3 +193,147 @@ def apply_reviews(source, reviews):
     if applied:
         source["observations"] = [applied.get(row["id"], row) for row in observations]
     return source
+
+
+def observe_check(store, observation_id, scope, item, ticket_id, run_id, operation, *, permit=None):
+    """Only trusted host code supplies the callable and independent test inventory."""
+    from . import software_checks, policy
+    from .engineering_review import project_evidence
+    from .state import require
+    _review_scope(scope)
+    require(all(scope.get(k) for k in REMEDY_SCOPE) and observation_id and
+            scope["revision"] == item["software"]["revision"] and
+            scope["requirement"] == item["requirement"] and
+            scope["component"] == item["subject"] and
+            scope["conditions"] == item["conditions"] and
+            scope.get("dependencies") == item["software"].get("dependencies"), "wrong check scope")
+    def owner(state):
+        allowed = policy.resolve(store, state)
+        require(allowed["harness"] and "local" in allowed["locations"], "local check unavailable")
+        require(permit is None or permit() is None, "current policy denies the check")
+        return [store.key, store.actor, store.session]
+    principal = owner(store.snapshot())
+    ticket, = [t for t in item["software"]["tickets"] if t["id"] == ticket_id]
+    record = dict(version=1, principal=principal, observation=observation_id, scope=scope,
+                  expected=ticket["expected"], producer="software_checks.observe",
+                  operation=ticket["test"], run=run_id, ticket=ticket_id)
+    require(project_evidence(record) == record, "check registration contains restricted evidence")
+    key = digest(record)
+    with store.transaction() as state:
+        require(owner(state) == principal, "check owner changed")
+        checks = state.setdefault("dreamon_checks", {})
+        require(key not in checks, "check already registered")
+        checks[key] = record
+    require(owner(store.snapshot()) == principal, "check owner changed")
+    result = software_checks.observe(item, ticket_id, run_id, key, operation)
+    if project_evidence(result) != result:
+        result = {k: v for k, v in result.items() if k not in ("actual", "reason", "receipt")}
+        result.update(state="withheld", reason="execution evidence unavailable")
+        result["receipt"] = digest(result)
+    with store.transaction() as state:
+        require(owner(state) == principal and state["dreamon_checks"][key] == record,
+                "check registration changed")
+        state["dreamon_checks"][key] = dict(record, execution=result)
+    return key
+
+
+def registered_checks(store, state, observation_id=None):
+    """Read owner registrations and isolate invalid records from unrelated checks."""
+    from .engineering_review import project_evidence
+    from . import policy
+
+    keys = {"version", "principal", "observation", "scope", "expected", "producer", "operation", "run", "ticket"}
+    checks = state.get("dreamon_checks", {})
+    if not checks or not isinstance(checks, dict):
+        return
+    allowed = policy.resolve(store, state)
+    if not allowed["harness"] or "local" not in allowed["locations"]:
+        return
+    for key, entry in checks.items():
+        if (not isinstance(entry, dict) or (observation_id is not None
+                and entry.get("observation") != observation_id)):
+            continue
+        try:
+            proof = {k: v for k, v in entry.items() if k != "execution"}
+            if (proof.keys() != keys or entry["principal"] != [store.key, store.actor, store.session]
+                    or entry["producer"] != "software_checks.observe" or type(entry["version"]) is not int
+                    or entry["version"] != 1 or project_evidence(proof) != proof or digest(proof) != key):
+                continue
+            scope = _review_scope(entry["scope"])
+            if not all(scope.get(k) for k in REMEDY_SCOPE):
+                continue
+            if "execution" in entry:
+                execution = entry["execution"]
+                if (not isinstance(execution, dict) or execution.get("evidence") != key
+                        or project_evidence(execution) != execution
+                        or execution.get("receipt") != digest({k: v for k, v in execution.items() if k != "receipt"})
+                        or execution.get("test") != entry["operation"] or execution.get("ticket") != entry["ticket"]
+                        or execution.get("run") != entry["run"] or execution.get("revision") != scope["revision"]
+                        or execution.get("state") not in ("ran", "error", "skipped", "withheld")):
+                    continue
+        except (ValueError, KeyError, TypeError):
+            continue
+        yield key, entry
+
+
+def resolve_checks(store, state, observation):
+    """Derive results from the owner's registration and final reviewed scope."""
+    for key, entry in registered_checks(store, state, observation["id"]):
+        execution = entry.get("execution")
+        if execution is None:
+            continue
+        outcome = "UNDETERMINED"
+        if execution.get("state") == "ran" and "actual" in execution:
+            outcome = "PASS" if digest(execution["actual"]) == digest(entry["expected"]) else "FAIL"
+        elif execution.get("state") == "error":
+            outcome = "FAIL"
+        elif execution.get("state") == "withheld":
+            outcome = "UNKNOWN"
+        scope = entry["scope"]
+        props = dict(origin=entry["producer"], origin_verification="owner registration",
+                     integrity_verification="registration and execution digests", traceability=key,
+                     applicability="MATCH" if scope == observation["scope"] else "UNKNOWN",
+                     revision_compatibility=scope["revision"] == observation["scope"].get("revision"),
+                     validity="NO_DATE_IN_QUESTION", independence="UNKNOWN",
+                     completeness="COMPLETE" if outcome in ("PASS", "FAIL") else "INCOMPLETE",
+                     verification_result=outcome, confidence=None)
+        yield dict(scope=scope, evidence=[key], result=outcome, properties=props,
+                   method=entry["operation"], run=entry["run"], observation_id=observation["id"])
+
+
+def finalize_checks(store, state, source):
+    """Attach independent proof after applying the review of the original evidence."""
+    if not source.get("observations"):
+        return source
+    observations = []
+    for row in source["observations"]:
+        reported = [receipt for receipt in row.get("verification_receipts", [])
+                    if isinstance(receipt, dict) and "properties" not in receipt]
+        observations.append(dict(row, verification_receipts=[*reported, *resolve_checks(store, state, row)]))
+    return dict(source, observations=observations)
+
+
+def verify_route_observations(store, row, *, permit=None):
+    """Run the registered package verifier once when the reviewed duty exactly matches."""
+    from .software_checks import route_inventory_check
+    from scripts import package
+
+    observations = [observation for observation in row.get("observations", ())
+                    if observation.get("prior_remedy") and not observation.get("scope_conflicts")
+                    and observation.get("scope", {}).get("component") == package.ROUTE_SECTIONS]
+    if not observations or (permit is not None and permit() is not None):
+        return []
+    try:
+        scope, item, ticket_id, operation = route_inventory_check(store)
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    receipts = []
+    for observation in observations:
+        if scope != observation["scope"] or scope != observation["prior_remedy"].get("scope"):
+            continue
+        ident = observation["id"]
+        if any(record["scope"] == scope for _, record in registered_checks(store, store.snapshot(), ident)):
+            continue
+        run = digest([ident, scope, ticket_id])
+        receipts.append(observe_check(store, ident, scope, item, ticket_id, run, operation, permit=permit))
+    return receipts

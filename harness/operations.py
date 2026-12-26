@@ -75,6 +75,25 @@ def operation_incident(store, job, status, *, attempt_id=None, output_digest=Non
         fields["reported_status"] = reported_status
     if reused_from is not None:
         fields["reused_from"] = reused_from
+    conditions = (job.get("request") or {}).get("conditions")
+    if isinstance(conditions, dict) and isinstance(conditions.get("exposure_scope"), dict):
+        scope = conditions["exposure_scope"]
+        if scope.get("operation") == job["operation"] and scope.get("discipline") == conditions.get("domain"):
+            fields["scope_digest"] = digest(scope)
+            # A stage revision can name a document rather than a code commit.
+            # Only a clean checkout for the explicitly tracked component proves the code version.
+            component = scope.get("component")
+            if isinstance(component, str) and component and not component.startswith(("-", "/", ":")):
+                try:
+                    from . import dreamon
+                    if (project_file(store, component).is_file()
+                            and dreamon.git(store, "ls-files", "--error-unmatch", "--", component).returncode == 0
+                            and dreamon.git(store, "diff", "--quiet", "HEAD", "--", component).returncode == 0):
+                        revision = dreamon.git(store, "rev-parse", "--verify", "HEAD")
+                        if revision.returncode == 0:
+                            fields["artifact_revision"] = revision.stdout.strip()
+                except (OSError, ValueError):
+                    pass
     refs = job.get("operation_incident_refs", {})
     retry_of = refs.get("failure_event_id")
     if retry_of:
@@ -12558,6 +12577,9 @@ def is_report(state, ident):
 
 def record_work(store, value):
     """Record work that an agent did outside the launcher. The record is REPORTED and gives no authority."""
+    if isinstance(value, dict) and set(value) == {"dreamon_advice"}:
+        from .dreamon_assistance import receive
+        return receive(store, value["dreamon_advice"])
     return reported_work.record(
         store, value, private_text=PRIVATE_TEXT, command=lambda ident: task_status_command(store, ident),
         allowed=lambda state: require(resolve(store, state)["harness"], "harness off"))

@@ -6,9 +6,11 @@ import json
 import os
 import sqlite3
 import time
+import uuid
 
 from kb.acquisition_diagnosis import diagnose
 from . import acquisition_policy as rules, acquisition_store, incidents, policy
+from .engineering_review import project_evidence
 from .state import digest, encode, private, require, unique_object
 
 _WORKER = ContextVar("knowledge_worker", default=None)
@@ -68,6 +70,8 @@ def database(store, write=False):
             CREATE TABLE IF NOT EXISTS needs(id TEXT PRIMARY KEY, body BLOB, queued INTEGER);
             CREATE TABLE IF NOT EXISTS pages(id TEXT, cursor TEXT, status TEXT, body BLOB,
                                              PRIMARY KEY(id,cursor));
+            CREATE TABLE IF NOT EXISTS dispatches(id TEXT PRIMARY KEY, need TEXT, cursor TEXT,
+                                                  status TEXT, usage BLOB);
             """)
         yield db
 
@@ -85,96 +89,131 @@ def _needs(db):
             yield row["id"], json.loads(row["body"]), bool(row["queued"])
 
 
+def _dispatches(db, key):
+    if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE name='dispatches'").fetchone():
+        return []
+    return [dict(id=row["id"], status=row["status"], **json.loads(row["usage"])) for row in
+            db.execute("SELECT * FROM dispatches WHERE need=? ORDER BY rowid", (key,))]
+
+
+def _cost(db, key, pages):
+    attempts = [p for p in pages if not p.get("dispatch")] + _dispatches(db, key)
+    return {k: sum(p[k] for p in attempts) if all(p.get(k) is not None for p in attempts) else None
+            for k in rules.RESOURCES}
+
+
 def overview(store, action):
     config = settings(store)
+    if not policy.resolve(store, store.snapshot())["harness"]:
+        return dict(status="disabled")
     with database(store) as db:
         gaps = []
         counts = Counter(requests=0, pages=0, queued=0, attempts=0)
         for key, request, queued in _needs(db):
             effective = rules.resolve(config, request)
-            if effective["errors"] or not set(request["sources"]).issubset(effective["sources"]):
-                counts["inaccessible"] += 1
+            if (effective["errors"] or project_evidence(request) != request
+                    or not set(request["sources"]).issubset(effective["sources"])):
                 continue
             pages = _saved(db, key)
             check = acquisition_store.run(db, request, [], "verify", lambda _: False)
+            if not can_read(store, request):
+                continue
             counts[check["result"]] += 1
             counts["requests"] += 1
             counts["pages"] += len(pages)
             counts["queued"] += int(queued)
+            attempts = _dispatches(db, key)
+            for attempt in [p for p in pages if not p.get("dispatch")] + attempts:
+                counts["attempts"] += 1
+                counts["attempt_" + attempt["status"]] += 1
             if action == "report" or action == "gaps" and check["result"] != "PASS":
                 gaps.append(dict(key=key, requirement=request["requirement"], question=request["question"],
-                                 causes=diagnose(request)["causes"], queued=queued, result=check["result"], usage=_cost(pages),
-                                 attempts=[{k: v for k, v in p.items() if k != "candidates"} for p in pages]))
-        if db is not None:
-            for status, n in db.execute("SELECT status,count(*) FROM pages GROUP BY status"):
-                counts["attempts"] += n
-                counts["attempt_" + status] = n
+                                 causes=diagnose(request)["causes"], queued=queued, result=check["result"], usage=_cost(db, key, pages),
+                                 attempts=[{k: p[k] for k in ("status", *rules.RESOURCES) if k in p}
+                                           for p in pages if not p.get("dispatch")] + attempts))
         return dict(status="READ", counts=dict(counts), gaps=gaps,
                     settings=dict(project=store.key, mode=config.get("mode", "ask"), source=SETTINGS
                                   if (store.base / SETTINGS).exists() else "read-only default"))
 
 
-def _search(db, request, pages, adapter, permit, spent):
+def _search(db, request, adapter, permit, limits):
     key = request["key"]
-    cursor = pages[-1].get("next") if pages else ""
-    if pages and (pages[-1]["status"] != "partial" or not cursor):
-        return dict(status="reuse" if pages[-1]["status"] == "complete" else "reconcile",
-                    page=pages[-1]["status"])
-    if adapter is None:
-        return dict(status="missing_adapter")
+    attempt = uuid.uuid4().hex
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if not permit("search"):
+        pages = _saved(db, key)
+        cursor = pages[-1].get("next") if pages else ""
+        if pages and (pages[-1]["status"] != "partial" or not cursor):
+            return dict(status="reuse" if pages[-1]["status"] == "complete" else "reconcile")
+        spent = _cost(db, key, pages)
+        if not permit("search", used=spent):
             return dict(status="denied")
-        if not db.execute("INSERT OR IGNORE INTO pages VALUES(?,?,?,?)",
-                          (key, cursor, "reserved", encode({}))).rowcount:
-            return dict(status="joined")
-    if not permit("search"):
+        db.execute("INSERT OR IGNORE INTO needs VALUES(?,?,0)", (key, encode(request)))
+        db.execute("INSERT INTO pages VALUES(?,?,?,?)", (key, cursor, "dispatching", encode(dict(dispatch=attempt))))
+        db.execute("INSERT INTO dispatches VALUES(?,?,?,?,?)", (attempt, key, cursor, "dispatching", encode({})))
+    # An interrupted dispatch remains unknown until its adapter can prove the outcome.
+    # This check occurs after the database releases the reservation transaction and
+    # immediately before handing data to the adapter.
+    if not permit("search", used=spent):
         with db:
-            db.execute("DELETE FROM pages WHERE id=? AND cursor=? AND status='reserved'", (key, cursor))
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM pages WHERE id=? AND cursor=?", (key, cursor))
+            db.execute("DELETE FROM dispatches WHERE id=?", (attempt,))
         return dict(status="denied")
     start = time.monotonic()
+    measured = dict(calls=1, tokens=None, cost=None)
+    page = {}
     try:
         # Send only the authorized question and scope. No local journal or source evidence.
         reply = adapter({k: request[k] for k in ("key", "question", "sources", "conditions", "revision")},
-                        cursor, dict(spent))
+                        cursor, dict(limits))
+        for field in ("tokens", "cost"):
+            value = reply.get(field)
+            if rules._amount(field, value):
+                measured[field] = value
+        require(all(measured[field] is not None for field in ("tokens", "cost")), "missing usage")
         rows = reply["candidates"]
-        require(isinstance(rows, list) and all(isinstance(r, dict) and r.get("source") in request["sources"]
-                                               for r in rows), "out of scope")
+        require(isinstance(rows, list) and all(acquisition_store.allowed_candidate(row, request) for row in rows), "out of scope")
         complete = reply["complete"]
         continuation = reply.get("next")
         require(type(complete) is bool and (not continuation if complete else
                 isinstance(continuation, str) and continuation and continuation != cursor and
                 all(p["cursor"] != continuation for p in pages)), "inconsistent continuation")
-        values = {k: reply.get(k) for k in ("tokens", "cost")}
-        require(all(type(v) in (float, int) and 0 <= v < float("inf") for v in values.values()),
-                "missing usage")
-        require(type(values["tokens"]) is int, "invalid token count")
-        result = dict(candidates=rows, next=continuation, calls=1, **values)
-        encode(result)
+        page = dict(candidates=rows, next=continuation)
+        encode(page)
         status = "complete" if complete else "partial"
-    except Exception as exc:
+    except Exception:
         # A dispatched timeout has an unknown outcome. Never issue a blind retry.
-        result = dict(calls=1, error=type(exc).__name__)
         status = "uncertain"
-    result["seconds"] = time.monotonic() - start
-    if status != "uncertain" and any(result[k] > spent[k] for k in rules.RESOURCES):
-        status = "budget_exceeded"
+    measured["seconds"] = time.monotonic() - start
+    dispatch_limits = dict(limits)
     with db:
-        db.execute("UPDATE pages SET status=?,body=? WHERE id=? AND cursor=?",
-                   (status, encode(result), key, cursor))
-    return dict(status=status, **result)
+        db.execute("BEGIN IMMEDIATE")
+        permitted = permit("search", used=spent, reservation=True)
+        if not permitted:
+            status = "revoked"
+        elif any(measured[k] is not None and measured[k] > min(limits[k], dispatch_limits[k])
+                 for k in rules.RESOURCES):
+            status = "budget_exceeded"
+        db.execute("UPDATE dispatches SET status=?,usage=? WHERE id=?", (status, encode(measured), attempt))
+        if status == "revoked":
+            # Keep the attempt's unavoidable cost. Discard its unapproved reply and
+            # leave the original page cursor available to a later authorization.
+            db.execute("DELETE FROM pages WHERE id=? AND cursor=?", (key, cursor))
+        else:
+            body = page if status in ("complete", "partial") else {}
+            db.execute("UPDATE pages SET status=?,body=? WHERE id=? AND cursor=?",
+                       (status, encode(dict(body, dispatch=attempt)), key, cursor))
+    receipt = dict(id=attempt, status=status, **measured)
+    return dict(status=status, dispatch=receipt)
 
 
-def _cost(pages):
-    return {k: sum(p[k] for p in pages) if all(p.get(k) is not None for p in pages) else None
-            for k in ("calls", "seconds", "tokens", "cost")}
+def _candidates(pages, request):
+    return list({digest(c): c for p in pages if p["status"] in ("partial", "complete")
+                 for c in p.get("candidates", []) if acquisition_store.allowed_candidate(c, request)}.values())
 
 
-def _candidates(pages):
-    return list({digest(c): c for p in pages if p["status"] in ("partial", "complete") for c in p.get("candidates", [])}.values())
-
-def run(store, action, data=None, *, trigger="manual", adapter=None):
+def run(store, action, data=None, *, trigger="manual", adapter=None, budget=None, check=None):
     """The host binds a trusted, budget-aware search worker. CLI input cannot select code."""
     try:
         if adapter is None:
@@ -188,6 +227,8 @@ def run(store, action, data=None, *, trigger="manual", adapter=None):
         require(data.get("project", store.key) == store.key, "wrong project")
         request = {k: data[k] for k in FIELDS if k in data}
         request["project"] = store.key
+        if project_evidence(request) != request:
+            return dict(status="source_scope_error")
         if isinstance(request.get("conditions"), dict) and "date" in request["conditions"]:
             date = request["conditions"]["date"]
             require(request.setdefault("date", date) == date, "inconsistent validity dates")
@@ -211,18 +252,21 @@ def run(store, action, data=None, *, trigger="manual", adapter=None):
         if not accessible and action not in ("investigate",):
             return dict(result, status="source_scope_error")
         require(isinstance(supplied, list), "candidates must be a list")
-        if any(not isinstance(c, dict) or c.get("source") not in request["sources"] for c in supplied):
+        if any(not acquisition_store.allowed_candidate(c, request) for c in supplied):
             return dict(result, status="source_scope_error")
         with database(store) as db:
             prior = _saved(db, key) if accessible else []
             if prior:
                 diagnosis["proposal"] = None
+            spent = _cost(db, key, prior)
             known = db is not None and db.execute("SELECT id FROM needs WHERE id=?", (key,)).fetchone()
             if (db is not None and accessible and action in ("investigate", "search", "improve")
                     and not supplied and mode != "off"):
                 present = acquisition_store.run(db, request, [], "verify", lambda _: False)
                 if present["retrieved"]:
                     diagnosis["proposal"] = None
+                    if not can_read(store, request):
+                        return dict(status="source_scope_error", key=key)
                     if present["result"] == "PASS" and not present["gaps"]:
                         return dict(result, status="local_reuse", verification=present)
                     if present["result"] == "CONFLICT":
@@ -230,22 +274,38 @@ def run(store, action, data=None, *, trigger="manual", adapter=None):
             if action == "verify":
                 if db is None or not set(request["sources"]).issubset(current["sources"]):
                     return dict(result, status="no_accessible_index")
-                return dict(result, status="verification", verification=acquisition_store.run(
-                    db, request, supplied, "verify", lambda _: False))
-        spent = _cost(prior)
+                verification = acquisition_store.run(db, request, supplied, "verify", lambda _: False)
+                if not can_read(store, request):
+                    return dict(status="source_scope_error", key=key)
+                return dict(result, status="verification", verification=verification)
         limits = {}
-        def permit(effect):
-            snapshot = store.snapshot()
-            if not policy.resolve(store, snapshot)["harness"]:
+
+        def permit(effect, *, used=None, reservation=False):
+            try:
+                reason = check() if check is not None else None
+                if reason:
+                    result["denials"][effect] = reason
+                    return False
+                effective = policy.resolve(store, store.snapshot())
+                latest = settings(store)
+            except FAULTS:
+                result["denials"][effect] = "unavailable policy"
                 return False
-            latest = settings(store)
+            if not effective["harness"]:
+                result["denials"][effect] = "harness off"
+                return False
+            if (effect == "search" and ("external" not in effective["locations"] or
+                    policy.vpn_state(effective, request["question"]) == "on, not confirmed")
+                    or effect != "search" and "local" not in effective["locations"]):
+                result["denials"][effect] = "current project location or VPN policy"
+                return False
             if effect in ("authority", "procedure", "ingest", "index"):
                 if latest.get("reviewed", {}).get(key, []) != request.get("reviewed", []):
                     return False
                 if effect in ("authority", "procedure") and latest.get("promote", {}).get(key) != effect:
                     return False
-            total = dict(spent)
-            if total["seconds"] is not None:
+            total = dict(spent if used is None else used)
+            if not reservation and total["seconds"] is not None:
                 total["seconds"] += time.monotonic() - start
             decision = rules.check(latest, request, effect, trigger, total)
             if effect == "search" and not all(k in decision["remaining"] for k in rules.RESOURCES):
@@ -256,16 +316,41 @@ def run(store, action, data=None, *, trigger="manual", adapter=None):
                 result["denials"][effect] = decision["reason"]
                 return False
             if effect == "search":
-                limits.update(decision["remaining"])
+                remaining = decision["remaining"]
+                if budget is not None:
+                    try:
+                        caps = budget(reservation) if callable(budget) else budget
+                    except FAULTS:
+                        result["denials"][effect] = "unavailable investigation budget"
+                        return False
+                    if not isinstance(caps, dict):
+                        result["denials"][effect] = "invalid investigation budget"
+                        return False
+                    for resource in rules.RESOURCES:
+                        cap = caps.get(resource, 0)
+                        if cap is None:
+                            result["denials"][effect] = "unmeasured investigation usage for " + resource
+                            return False
+                        if not rules._amount(resource, cap):
+                            result["denials"][effect] = "invalid investigation budget"
+                            return False
+                        remaining[resource] = min(remaining[resource], cap)
+                    estimate = request.get("estimate", {}).get("search", {})
+                    if (remaining["calls"] < 1 or remaining["seconds"] <= 0
+                            or any(amount > remaining[resource] for resource, amount in estimate.items())
+                            or any(remaining[unit] == 0 and estimate.get(unit) != 0 for unit in ("tokens", "cost"))):
+                        result["denials"][effect] = "investigation budget exhausted"
+                        return False
+                limits.update(remaining)
             return True
 
         if known and "search" not in current["approvals"]:
             diagnosis["proposal"] = None
             result["status"] = "previous_request"
         eligible = diagnosis["eligible"] and mode != "off"
-        queue = eligible and trigger != "dreamon" and mode == "dreamon" and action == "investigate" and permit("queue")
+        queue = eligible and trigger != "dreamon" and mode == "dreamon" and permit("queue")
         log = action in ("investigate", "improve") and permit("diagnose")
-        local = supplied or _candidates(prior)
+        local = supplied or _candidates(prior, request)
         stage = action == "improve" and bool(local) and permit("stage")
         search = (action in ("search", "improve") and eligible and not supplied and
                   (not prior or prior[-1]["status"] == "partial") and permit("search"))
@@ -280,12 +365,13 @@ def run(store, action, data=None, *, trigger="manual", adapter=None):
         if not any((queue, log, stage, search and adapter is not None, integrate)):
             if supplied:
                 result["status"] = "supplied"
-            elif prior:
-                result.update(status="reuse" if prior[-1]["status"] == "complete" else "reconcile",
-                              usage=spent, continuation=prior[-1].get("next"), candidates=local)
             elif search:
                 result["status"] = "missing_adapter"
-            elif action == "integrate":
+            elif prior:
+                result["status"] = "reuse" if prior[-1]["status"] == "complete" else "waiting"
+            if prior and can_read(store, request):
+                result.update(usage=spent, continuation=prior[-1].get("next"), candidates=local)
+            elif action == "integrate" and not supplied:
                 result["status"] = "review_required"
             return result
         if integrate and not (stage or log or queue or search) and not (store.base / DB).exists():
@@ -293,48 +379,76 @@ def run(store, action, data=None, *, trigger="manual", adapter=None):
         with database(store, True) as db:
             if queue or log:
                 with db:
+                    db.execute("BEGIN IMMEDIATE")
                     queued = queue and permit("queue")
                     if queued or (log and permit("diagnose")):
                         db.execute("""INSERT INTO needs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET
                                       body=excluded.body,queued=MAX(needs.queued,excluded.queued)""", (key, encode(request), int(queued)))
                         result["status"] = "queued" if queued else "recorded"
-            if action == "investigate":
+            if action == "investigate" or result["status"] == "queued":
                 return result
             if search:
-                result["search"] = _search(db, request, prior, adapter, permit, limits)
-                if not set(request["sources"]).issubset(rules.resolve(settings(store), request)["sources"]):
-                    result.pop("search")
-                    return dict(result, status="source_scope_error")
-                result["status"] = result["search"]["status"]
+                if adapter is None:
+                    result["status"] = "missing_adapter"
+                else:
+                    outcome = _search(db, request, adapter, permit, limits)
+                    result["status"] = outcome["status"]
+                    result["search"] = {"status": outcome["status"]}
+                    if "dispatch" in outcome:
+                        result["dispatch"] = outcome["dispatch"]
                 prior = _saved(db, key)
-                spent = _cost(prior)
+                spent = _cost(db, key, prior)
                 start = time.monotonic()
-                local = _candidates(prior)
+                local = _candidates(prior, request)
+                if result["status"] == "revoked" or not can_read(store, request):
+                    return dict(status="revoked", key=key, denials=result["denials"], usage=spent,
+                                **{k: result[k] for k in ("dispatch",) if k in result})
             elif supplied:
                 result["status"] = "supplied"
             elif prior:
                 result["status"] = "reuse" if prior[-1]["status"] == "complete" else "reconcile"
+            if prior or "dispatch" in result:
+                result["usage"] = spent
             if prior:
-                result.update(usage=spent, continuation=prior[-1].get("next"))
+                result["continuation"] = prior[-1].get("next")
             if action == "search":
-                return dict(result, candidates=local)
+                return dict(result, candidates=local) if can_read(store, request) else dict(
+                    status="source_scope_error", key=key,
+                    **{k: result[k] for k in ("dispatch", "usage") if k in result})
             if prior and not supplied and prior[-1]["status"] != "complete":
                 integrate = False
             if action == "improve" and local and permit("stage"):
                 with db:
+                    db.execute("BEGIN IMMEDIATE")
                     result["stage"] = acquisition_store.run(db, request, local, "stage", permit)
             if integrate:
                 request.update(reviewed=config["reviewed"][key], promote=config.get("promote", {}).get(key))
                 with db:
+                    db.execute("BEGIN IMMEDIATE")
                     result["integration"] = acquisition_store.run(db, request, local, "integrate", permit)
             if trigger == "dreamon" and ((result.get("stage") and not result["stage"]["gaps"]) or
                                          (not local and result["status"] in ("complete", "reuse"))):
-                if permit("queue") and not result.get("continuation"):
+                if not result.get("continuation"):
                     with db:
-                        db.execute("UPDATE needs SET queued=0 WHERE id=?", (key,))
+                        db.execute("BEGIN IMMEDIATE")
+                        if permit("queue"):
+                            db.execute("UPDATE needs SET queued=0 WHERE id=?", (key,))
+            if any(k in result for k in ("stage", "integration")) and not can_read(store, request):
+                return dict(status="revoked", key=key, denials=result["denials"],
+                            **{k: result[k] for k in ("dispatch", "usage") if k in result})
             return result
     except FAULTS as exc:
         return dict(status="incomplete", error=type(exc).__name__, recovery="Check scope, private policy and stored evidence.")
+
+
+def can_read(store, request):
+    try:
+        current = rules.resolve(settings(store), request)
+        effective = policy.resolve(store, store.snapshot())
+        return (effective["harness"] and "local" in effective["locations"] and not current["errors"]
+                and set(request["sources"]).issubset(current["sources"]))
+    except FAULTS:
+        return False
 
 
 def findings(store):
@@ -348,12 +462,21 @@ def findings(store):
                            evidence=[key], occurrences=1, acquisition_key=key)
 
 
-def process(store, key, *, adapter=None):
+def process(store, key, *, adapter=None, budget=None, check=None):
     with database(store) as db:
         request = next((record for ident, record, queued in _needs(db) if queued and ident == key), None)
     if not request or rules.key(request) != key or rules.resolve(settings(store), request)["mode"] != "dreamon":
         return dict(status="stale")
-    return run(store, "improve", request, trigger="dreamon", adapter=adapter)
+    outcome = run(store, "improve", request, trigger="dreamon", adapter=adapter, budget=budget, check=check)
+    if outcome["status"] == "local_reuse":
+        with database(store, True) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if can_read(store, request) and (check is None or not check()) and rules.check(
+                    settings(store), request, "queue", "dreamon", dict.fromkeys(rules.RESOURCES, 0))["allowed"]:
+                db.execute("UPDATE needs SET queued=0 WHERE id=?", (key,))
+    with database(store) as db:
+        pending = db is not None and db.execute("SELECT queued FROM needs WHERE id=?", (key,)).fetchone()
+    return dict(outcome, pending=bool(pending and pending["queued"]))
 
 
 def needed(store, request, *, adapter=None):
@@ -367,14 +490,30 @@ def needed(store, request, *, adapter=None):
     return run(store, "improve" if mode == "on-demand" else "investigate",
                data, trigger="on-demand", adapter=adapter)
 
-def method_gap(store, goal, conditions, revision):
-    """Reuse the owner's evidence for this exact catalogue lookup only."""
+def method_gap(store, goal, conditions, revision, *, allow_acquisition=True):
+    """Read indexed sources for this exact scoped method question through its caller."""
     try:
         config = settings(store)
         identifier = digest([goal, conditions, revision])
         request = config.get("method_needs", {}).get(identifier)
-        if request and (request.get("requirement"), request.get("conditions"), request.get("revision")) == (
+        if not request or (request.get("requirement"), request.get("conditions"), request.get("revision")) != (
                 goal, conditions, revision):
-            return needed(store, request)
+            return None
+        request = dict(request)
+        request.setdefault("project", store.key)
+        if "date" in conditions:
+            require(request.setdefault("date", conditions["date"]) == conditions["date"], "inconsistent validity dates")
+        request.setdefault("key", rules.key(request))
+        if not can_read(store, request):
+            return dict(status="source_scope_error")
+        with database(store) as db:
+            if db is not None:
+                proof = acquisition_store.run(db, request, [], "verify", lambda _: False)
+                if not can_read(store, request) or settings(store).get("method_needs", {}).get(identifier) != config[
+                        "method_needs"][identifier]:
+                    return dict(status="source_scope_error")
+                if proof["retrieved"]:
+                    return dict(status="local_retrieval", scope=request["key"], revision=revision, verification=proof)
+        return needed(store, request) if allow_acquisition else dict(status="no_accessible_index")
     except FAULTS as exc:
         return dict(status="incomplete", error=type(exc).__name__)

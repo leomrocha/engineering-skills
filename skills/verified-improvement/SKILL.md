@@ -68,3 +68,5 @@ During engineering discussion, obtain write authorization. Use this private log 
 
 
 When reviewing an encoded procedure, attach the resource ID, record revision, snapshot, source statement, edition, locator and case result to the local replay record. Record the first failed or unresolved step. If the skill ignored available knowledge, produce a skill candidate and replay its installed role/mode path. If a required fact or branch is absent, send a knowledge candidate to knowledge-curation for source review. Keep user corrections and raw case records private. The tenth-compression batch and the three-checkpoint review keep their separate triggers.
+
+For each reported failure attach the applicable component, requirement, revision and conditions to its own scope. Reuse an existing check only when its registration, operation and result match. Read DreamOn questions through review. Return scoped advice through record. Keep the original result, counterexample, alternatives and independent caller proof. An advisory answer grants no effect.

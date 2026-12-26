@@ -127,6 +127,7 @@ def _log_state(setting):
 
 
 _REQUEST = "ENGINEERING_SKILLS_COLLECTOR_ID"
+_WORKER_TICKET = "ENGINEERING_SKILLS_COLLECTOR_WORKER_TICKET"
 _FAULTS = (OSError, sqlite3.Error, TypeError, KeyError, ValueError, RuntimeError)
 
 
@@ -202,6 +203,9 @@ def _finish(store, token, result=None, error=None):
     if not token:
         return
     result = result or {}
+    if error is None and (result.get("status") == "PARTIAL" or result.get("conflicts")
+                          or result.get("dreamon", {}).get("status") == "PARTIAL"):
+        error = "partial_collection"
     try:
         with _receipts(store, True) as db:
             db.execute("""UPDATE receipts SET finished=?, state=?, reply=?, collected=?, waiting=?, truncated=?, error=?
@@ -325,7 +329,7 @@ def entries(rows, project, message_text=False):
                        outcome="not confirmed" if event["rule"] == "settled-point" else "not fixed", text=text), end
 
 
-def collect(store, *, dispatch=True, accounting=None):
+def collect(store, *, dispatch=True, accounting=None, before_write=None):
     """Append one log entry for each new signal, failure, recovery and finding. A repeated call adds none."""
     setting = incidents.settings(store)
     if not setting["log"]:
@@ -341,9 +345,13 @@ def collect(store, *, dispatch=True, accounting=None):
 
     def open_log(work):
         with book.directory(setting["log"]) as fd:
+            if before_write is not None:
+                before_write()
             log = book.load(fd)
             log.inspect()
             log.recover()
+            if before_write is not None:
+                before_write()
             return work(log)
 
     for entry, end in entries(rows, Path(store.project).name, setting["message_text"]):
@@ -394,6 +402,8 @@ def collect(store, *, dispatch=True, accounting=None):
                           output_revision=digest(delivered), evidence=[ref for ref, _ in delivered],
                           bytes_read=reached-start, bytes_written=sum(len(encode(row)) for _, row in delivered))
     if due and dispatch:
+        if before_write is not None:
+            before_write()
         result["compaction"] = book.dispatch(setting["log"], "compact")
     return result
 
@@ -458,6 +468,11 @@ def last_reply(path, before=None, *, diagnostics=None):
             if limit and datetime.fromisoformat(row["timestamp"]) > limit:
                 info_out["reply_status"] = "outside_window"
                 continue
+            if (row.get("type") == "user" or
+                    row.get("type") == "response_item" and row["payload"].get("role") == "user" or
+                    row.get("type") == "event_msg" and row["payload"].get("type") in ("user_message", "task_started")):
+                info_out["reply_status"] = "no_current_reply"
+                return None
             if row.get("type") == "assistant":
                 message = row["message"]
             elif row.get("type") == "response_item" and row["payload"].get("role") == "assistant":
@@ -478,6 +493,8 @@ def last_reply(path, before=None, *, diagnostics=None):
                 if not isinstance(ident, str) or not incidents._identifier(ident):
                     ident = digest([os.fspath(path), row.get("timestamp"), message])
                 return ident, text
+            info_out["reply_status"] = "unsupported"
+            return None
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             info_out["reply_status"] = "unsupported"
     return None
@@ -488,6 +505,11 @@ def start_collect(store, transcript=None, before=None, compact=False, *, submiss
     if not incidents.enabled(store):
         return
     token = _request(store, "UserPromptSubmit" if before else "SessionStart", submission)
+    worker_ticket = ""
+    if compact:
+        from .dreamon_run import worker_ticket as ticket
+
+        worker_ticket = json.dumps(ticket(store)) if store.snapshot().get("dreamon_stages", {}).get("enabled") else ""
     command = [sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py")]
     if store.session:
         command += ["--session", str(store.session)]
@@ -500,7 +522,8 @@ def start_collect(store, transcript=None, before=None, compact=False, *, submiss
         command.append("--compact")
     try:
         subprocess.Popen(command, cwd=store.project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         close_fds=True, start_new_session=True, env={**os.environ, _REQUEST: token or ""})
+                         close_fds=True, start_new_session=True,
+                         env={**os.environ, _REQUEST: token or "", _WORKER_TICKET: worker_ticket})
     except _FAULTS as error:
         _finish(store, token, error=type(error).__name__)
         print(f"incident capture gap: collection start failed ({type(error).__name__})", file=sys.stderr, flush=True)
@@ -537,13 +560,14 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         _finish(store, token, dict(reply_status="checked"))
         return result
     token = os.environ.pop(_REQUEST, None)
+    worker_ticket = os.environ.pop(_WORKER_TICKET, None)
     if token is None and transcript is not None and incidents.enabled(store):
         token = _request(store, "capture collect")
     try:
         if token is not None and not incidents.enabled(store):
             _finish(store, token, error="capture_off_or_unavailable")
             return dict(status="SKIPPED", reason="capture_off_or_unavailable")
-        result = _collect_reply(store, transcript, before, compact)
+        result = _collect_reply(store, transcript, before, compact, worker_ticket=worker_ticket)
     except Exception as exc:
         _finish(store, token, error=type(exc).__name__)
         raise
@@ -551,7 +575,16 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
     return result
 
 
-def _collect_reply(store, transcript, before, compact):
+def _collect_reply(store, transcript, before, compact, *, worker_ticket=None):
+    if worker_ticket:
+        from . import dreamon_run
+
+        ticket = json.loads(worker_ticket)
+        current = dreamon_run.worker_ticket(store)
+        if current["capture"] != ticket.get("capture") or current["policy"] != ticket.get("policy"):
+            return dict(status="SKIPPED", reason="worker_superseded")
+    else:
+        ticket = None
     diagnostics = dict(reply_status="no_transcript")
     checked = None
     if transcript is not None:
@@ -561,17 +594,30 @@ def _collect_reply(store, transcript, before, compact):
         except (OSError, ValueError) as error:
             diagnostics["reply_status"] = "unavailable"
             checked = f"The transcript gives no reply: {type(error).__name__}."
-    if compact and store.snapshot().get("dreamon_stages", {}).get("enabled"):
+    if compact and (ticket is not None or worker_ticket is None and
+                    store.snapshot().get("dreamon_stages", {}).get("enabled")):
         from . import dreamon_run
 
-        result, measurement = dreamon_run.collect_once(store)
+        if ticket is None:
+            ticket = dreamon_run.worker_ticket(store)
+
+        def verify_capture():
+            current = dreamon_run.worker_ticket(store)
+            if (current["capture"] is None or current["capture"] != ticket["capture"]
+                    or current["policy"] != ticket["policy"]):
+                raise ValueError("collection permission changed")
+
+        result = dict(status="PARTIAL", reason="capture unavailable")
         try:
-            result["dreamon"] = dreamon_run.background(store, measurement)
+            with dreamon_run.dreamon.only_run(store, "project"):
+                verify_capture()
+                result, measurement = dreamon_run.collect_once(store, before_write=verify_capture)
+            result["dreamon"] = dreamon_run.background(store, measurement, ticket=ticket)
         except dreamon_run.FAULTS as exc:
-            result["dreamon"] = dict(status="PARTIAL", reason=str(exc))
+            result["dreamon"] = dict(status="PARTIAL", reason=type(exc).__name__)
         return result if transcript is None else dict(result, reply_findings=checked, **diagnostics)
     result = collect(store, dispatch=not compact)
-    if compact:
+    if compact and incidents.enabled(store):
         done = logbook().compact(incidents.settings(store)["log"])
         result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
     return result if transcript is None else dict(result, reply_findings=checked, **diagnostics)

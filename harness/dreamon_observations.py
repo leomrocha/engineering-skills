@@ -8,26 +8,12 @@ from .state import digest, require, unique_object
 
 
 def _confirmed(store, receipt, row):
-    """Match an actual guarded replay, including the caller and the correction commit."""
-    grant = receipt["grant"]
-    result = receipt["result"]
-    require(receipt["project"] == store.key and receipt["status"] == result["status"] == "applied"
-            and grant["area"] == row["area"] and grant["item"] == row["item"]
-            and grant["revision"] == row["revision"] and receipt["journal_links"] == row["journal_links"]
-            and grant["head"] == receipt["head"] and receipt["scope"]["component"] == row["component"]
-            and receipt["cause_key"] == row["cause_key"],
-            "effect receipt differs from the original scoped finding")
-    checks = grant["checks"]
-    require(set(checks) == set(dreamon_effect.CHECKS) and len(set(checks.values())) == 4,
-            "effect receipt lacks four independent checks")
-    dreamon_effect._verify_checks(dict(replay=receipt["verification"],
-                                       test_result=dict(isolation=receipt["isolation"])), checks)
-    commit = result["commit"]
-    require(isinstance(commit, str) and len(commit) in (40, 64)
-            and all(c in "0123456789abcdef" for c in commit), "invalid correction commit")
-    parent = dreamon.git(store, "rev-parse", "--verify", commit + "^")
-    require(parent.returncode == 0 and parent.stdout.strip() == grant["head"],
-            "correction commit differs from the checkpoint")
+    """Apply the same commit, scope, patch and ancestry proof as effect recovery."""
+    original = dict(row, id=digest([row.get("kb"), row.get("check"), row["item"]]),
+                    reservation=receipt.get("reservation"), runner=receipt.get("runner"))
+    require(row["scope"]["component"] == row["component"], "journal component differs from the effect")
+    commit = dreamon_effect.validate_receipt(store, original, receipt)
+    require(commit, "journal closure lacks a confirmed correction")
     return commit
 
 
@@ -46,7 +32,7 @@ def _target(root, component, targets, folders, engine, custody):
     return name
 
 
-def project(store, area, parents, compact, errors):
+def project(store, area, parents, compact, errors, *, before_write=None):
     """Return file-shaped findings only after reconstructing the exact owned inputs.
 
     Keep raw evidence in private state. A findings file supplies neither journal
@@ -97,14 +83,21 @@ def project(store, area, parents, compact, errors):
         rows, history = {}, defaultdict(list)
         path = custody.local_path(root, folder / "findings.jsonl")
         closed = set()
+        scopes = {obs["id"]: obs["scope"] for obs, _ in candidates}
         if path.exists():
             for old in improve.read_findings(path):
                 if not old.get("journal_links") or old.get("status") != "closed":
                     continue
                 try:
-                    row = dict(old, area=area, revision=old["effect_revision"])
-                    receipt = dreamon_effect._private_json(store.base / "dreamon-effects" /
-                        (digest([area, row["item"], row["revision"]]) + ".json"))
+                    applicable = [scopes[link["id"]] for link in old["journal_links"] if link["id"] in scopes]
+                    scope = old.get("effect_scope", applicable[0] if applicable else None)
+                    require(scope and all(value == scope for value in applicable), "original journal scope unavailable")
+                    before = {key: value for key, value in old.items() if key not in (
+                        "log_state", "commit", "effect_revision", "effect_scope", "tests", "proposal")}
+                    before["status"] = "not fixed"
+                    row = dict(old, area=area, revision=old["effect_revision"], scope=scope,
+                               finding_revision=digest(before))
+                    receipt = dreamon_effect.read_receipt(store, row)
                     commit = _confirmed(store, receipt, row)
                     require(commit == old["commit"], "commit differs from the effect receipt")
                     history[old["cause_key"]].append(dict(item=old["item"], commit=commit))
@@ -132,7 +125,7 @@ def project(store, area, parents, compact, errors):
             rows[item] = (line, observations)
         if rows and compact:
             engine.import_observations(root, folder, area, dreamon.log_folder(store), target_path,
-                                       [line for line, _ in rows.values()])
+                                       [line for line, _ in rows.values()], before_write=before_write)
         return rows, closed
     except (engine.Stopped, improve.Refusal) as exc:
         raise ValueError(str(exc)) from exc

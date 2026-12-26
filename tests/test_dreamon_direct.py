@@ -73,7 +73,7 @@ class DirectCorrection(fixture.EngineCase):
         self.assertFalse(result.get("missing"), result)
         return self.command("review")["pending"]
 
-    def investigate(self, rows):
+    def investigate(self, rows, *, assisted=False):
         self.row, = [row for row in rows if row.get("journal_links")]
         self.assertIsNone(self.row["kb"])
         self.assertEqual(self.row["check"], "log.issue")
@@ -87,6 +87,8 @@ class DirectCorrection(fixture.EngineCase):
                       protected_behavior="run below the limit", risk="false stop below the limit",
                       counterexample=CHECKS["counterexample"], independent_check=CHECKS["caller"],
                       recovery="Inspect the commit and the effect receipt.")
+        if assisted:
+            remedy["requires_agent_review"] = True
         checks = {}
         for step in CAUSE_STEPS:
             checks[step] = dict(result="FAIL" if step == "calculation" else "PASS",
@@ -102,9 +104,10 @@ class DirectCorrection(fixture.EngineCase):
         self.assertEqual(self.row["proposal"]["status"], "REVIEW", self.row)
         self.assertIn("leave behavior unchanged", self.row["proposal"]["alternatives"])
 
-    def prepare(self):
-        self.git("commit", "--allow-empty", "-qm", "Checkpoint the controller")
-        self.head = self.git("rev-parse", "HEAD")
+    def prepare(self, *, checkpoint=True):
+        if checkpoint:
+            self.git("commit", "--allow-empty", "-qm", "Checkpoint the controller")
+            self.head = self.git("rev-parse", "HEAD")
         change = self.change(self.row["item"], fixture.diff(COMPONENT, CODE, FIXED), list(CHECKS.values()))
         with fixture.engine_loop.improve.child_context(sandbox=True):
             _, reply = fixture.engine_loop.command_propose(self.root, self.out, Namespace(change=change))
@@ -137,6 +140,21 @@ class DirectCorrection(fixture.EngineCase):
         self.assertEqual(receipt["verification"]["after"], dict.fromkeys(CHECKS.values(), "passed"))
         self.assertEqual(self.lines()[self.row["item"]]["status"], "closed")
         return commit
+
+    def test_active_agent_counterexample_needs_independent_replay(self):
+        self.investigate(self.submit_and_review(), assisted=True)
+        self.prepare()
+        self.assertEqual(self.command("fix")["stop"], "independent_review_required")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        row, = [r for r in self.command("review")["pending"] if r.get("journal_links")]
+        req, = [q for q in row["assistance"] if q["stage"] == "fix"]
+        advice = dict(req, hypothesis="boundary", alternative="strict comparison",
+                      counterexample=CHECKS["counterexample"], consequence="false stop below threshold",
+                      assumptions="same input", model="fixture")
+        operations.record_work(self.store, {"dreamon_advice":advice})
+        self.apply_one()
+        decision = self.command("review")["decisions"][-1]["records"][0]
+        self.assertEqual(decision["fix_assistance"]["outcome"], "counterexample_verified")
 
     def test_owned_report_to_effect_and_late_duplicate(self):
         self.investigate(self.submit_and_review())
@@ -262,12 +280,19 @@ class DirectCorrection(fixture.EngineCase):
         from harness import dreamon_milestone
         with self.store.transaction() as state:
             state.setdefault("dreamon_stages", {})["automatic_full"] = False
-        self.investigate(self.submit_and_review())
-        self.prepare()
+        input_revision = self.head
 
-        def dispatch(resume):
-            request = dreamon_milestone.Milestone("trial", 4, self.head, resume=resume)
+        def dispatch(resume=False, **fields):
+            request = dreamon_milestone.Milestone("trial", 4, input_revision, resume=resume, **fields)
             return dreamon_run.command(self.store, ["run"], manual=True, milestone_request=request)
+
+        self.assertEqual(dispatch(reserve_only=True)["phase"], "reserved")
+        self.git("commit", "--allow-empty", "-qm", "Authorized correction checkpoint")
+        self.head = self.git("rev-parse", "HEAD")
+        pinned = dispatch(True, reserve_only=True, correction_checkpoint=self.head)
+        self.assertNotEqual(pinned["revision"], pinned["checkpoint"])
+        self.investigate(self.submit_and_review())
+        self.prepare(checkpoint=False)
 
         persist = dreamon_run.save_work
 
@@ -278,13 +303,15 @@ class DirectCorrection(fixture.EngineCase):
 
         with patch.object(dreamon_run, "save_work", side_effect=interrupt):
             with self.assertRaisesRegex(RuntimeError, "interrupted before progress"):
-                dispatch(False)
+                dispatch(True)
         commit = self.git("rev-parse", "HEAD")
         self.assertNotEqual(commit, self.head)
         self.authority.unlink()
         result = dispatch(True)
         self.assertEqual(result["phase"], "delivered")
         self.assertEqual(result["resulting_revision"], commit)
+        self.assertEqual(result["revision"], input_revision)
+        self.assertEqual(result["checkpoint"], self.head)
         self.assertEqual(result["generation"], 2)
         self.assertEqual(self.git("rev-parse", "HEAD"), commit)
         self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)

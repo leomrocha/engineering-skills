@@ -230,7 +230,7 @@ class Investigation(unittest.TestCase):
         observation = dict(scope=scope_pins, prior_remedy=dict(claim="existing remedy", scope=scope_pins),
                            verification_receipts=[dict(scope=scope_pins, result="PASS", evidence="receipt", authenticated=True)])
         for fields, missing in (
-            (dict(observations=[observation]), "new work beyond verified remedies"),
+            (dict(observations=[observation]), "observation evidence review"),
             (dict(observations=[dict(observation, verification_receipts=[])]), "observation evidence review"),
             (dict(observation_gaps=[{"reason": "unresolved ref"}]), "owned observation evidence"),
         ):
@@ -367,7 +367,11 @@ class ObservationDispositions(unittest.TestCase):
                          reported_cause="private cause", evidence=["private locator"], scope=pins), **changes)
 
     def proof(self, item, result="PASS", **changes):
-        return dict(result=result, evidence="private receipt", scope=dict(item["scope"], **changes), authenticated=True)
+        return dict(result=result, evidence=["check"], scope=dict(item["scope"], **changes),
+                    properties=dict(origin="software_checks.observe", origin_verification="owner registration",
+                                    integrity_verification="registration and execution digests", applicability="MATCH",
+                                    revision_compatibility=True, completeness="COMPLETE", traceability="check",
+                                    verification_result=result))
 
     def resolve(self, *items):
         finding, = analyse([record(observations=list(items), project="never a component")])

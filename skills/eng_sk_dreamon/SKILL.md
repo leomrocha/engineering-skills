@@ -1,6 +1,6 @@
 ---
 name: eng_sk_dreamon
-description: "Terminal: 0 model requests. DreamOn: improve the engine, the project, the memory or the knowledge bases."
+description: "Local control only. Downstream usage varies. DreamOn: improve the engine, the project, the memory or the knowledge bases."
 ---
 
 # eng_sk_dreamon
@@ -8,6 +8,8 @@ description: "Terminal: 0 model requests. DreamOn: improve the engine, the proje
 Answer with command guidance only. Show the relevant exact example, its effect and the terminal route. The operator runs the command in the project terminal. Apply host previews in `eng_sk menu`. The local control handler makes zero model requests. A skill attachment or free-text planning request can start a chat turn. Chat model use is UNKNOWN without measurement.
 
 A bound project without the program `eng_sk` has the same command in this form: `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" scripts/eng_sk.py /eng_sk_status`.
+
+The local control handler starts no model. Account separately for any downstream search and agent work. Assistance controls permit a method inside an authorized stage. They never schedule work. Read pending questions in review. Treat responses as evidence, never authority.
 
 Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier workflows and `export stats` to write HTML. Stage and run controls can operate while continuous operation is off. Use --area with run, on or off to distinguish a stage command from an earlier workflow.
 
@@ -21,9 +23,18 @@ Only the operator can confirm a loop in the current interactive project terminal
 - `/eng_sk_dreamon on` — Enable continuous operation without starting an iteration. Terminal: `eng_sk /eng_sk_dreamon on`.
 - `/eng_sk_dreamon on analyse engine` — Enable continuous operation for an area or enable a stage for the project or area. Terminal: `eng_sk /eng_sk_dreamon on analyse engine`.
 - `/eng_sk_dreamon on --area memory` — Enable continuous operation for an area or enable a stage for the project or area. Terminal: `eng_sk /eng_sk_dreamon on --area memory`.
+- `/eng_sk_dreamon on agents` — Set agent assistance to on. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon on agents`.
+- `/eng_sk_dreamon on assist-investigate` — Set agent assistance to on. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon on assist-investigate`.
+- `/eng_sk_dreamon on assist-propose` — Set agent assistance to on. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon on assist-propose`.
+- `/eng_sk_dreamon on assist-fix` — Set agent assistance to on. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon on assist-fix`.
+- `/eng_sk_dreamon on ask-assist-fix` — Set agent assistance to ask. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon on ask-assist-fix`.
 - `/eng_sk_dreamon off` — Stop automatic triggers and preserve recoverable progress. Terminal: `eng_sk /eng_sk_dreamon off`.
 - `/eng_sk_dreamon off propose engine` — Stop automatic operation for an area or disable a stage for the project or area. Terminal: `eng_sk /eng_sk_dreamon off propose engine`.
 - `/eng_sk_dreamon off --area memory` — Stop automatic operation for an area or disable a stage for the project or area. Terminal: `eng_sk /eng_sk_dreamon off --area memory`.
+- `/eng_sk_dreamon off agents` — Set agent assistance to off. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon off agents`.
+- `/eng_sk_dreamon off assist-investigate` — Set agent assistance to off. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon off assist-investigate`.
+- `/eng_sk_dreamon off assist-propose` — Set agent assistance to off. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon off assist-propose`.
+- `/eng_sk_dreamon off assist-fix` — Set agent assistance to off. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon off assist-fix`.
 - `/eng_sk_dreamon capture engine` — Capture available activity and pending events once. Terminal: `eng_sk /eng_sk_dreamon capture engine`.
 - `/eng_sk_dreamon consolidate engine` — Consolidate existing records once. Terminal: `eng_sk /eng_sk_dreamon consolidate engine`.
 - `/eng_sk_dreamon analyse engine` — Analyse existing consolidated evidence once. Terminal: `eng_sk /eng_sk_dreamon analyse engine`.

@@ -2,11 +2,16 @@
 
 A numerical result grants no physical validation, software verification or approval.
 """
+from collections import Counter
 from decimal import Decimal, DecimalException, Inexact, localcontext
 
 from kb.goal_comparison import _limit
+from kb.units import convert
 from .flags import flags
 from .state import digest
+
+SCOPE_FIELDS = ("quantity", "unit", "method", "conditions", "datum", "reference_frame",
+                "schedule", "exception", "edition", "tolerance")
 
 
 def _text(x):
@@ -74,7 +79,60 @@ def _conflict(limits):
     return lo > hi or (lo == hi and not (left and right))
 
 
-def check(item):
+def _limit_signatures(rows):
+    signatures = Counter()
+    for row in map(_mapping, rows):
+        scope = {k: v for k, v in row.items() if k != "value"}
+        signatures[(digest(scope), _decimal(row.get("value")))] += 1
+    return signatures
+
+
+def _duty_gaps(duty, procedure, observation, sources):
+    """Compare the governing procedure and its sources with the independent duty."""
+    gaps = []
+    scope = {k: procedure.get(k) for k in SCOPE_FIELDS}
+    scope.update(procedure_id=procedure.get("id"), procedure_revision=procedure.get("revision"))
+    mandatory = {"quantity", "unit", "method", "conditions", "procedure_id", "procedure_revision"}
+    for key, actual in scope.items():
+        if key in mandatory or key in duty or actual is not None:
+            if duty.get(key) is None or not _same(duty[key], actual):
+                gaps.append("inventory " + key + " differs from the procedure")
+    if observation.get("subject") != duty.get("subject"):
+        gaps.append("observation subject differs from the inventory")
+    for key in ("subject", "requirement"):
+        if procedure.get(key) != duty.get(key):
+            gaps.append("procedure " + key + " differs from the inventory")
+    expected, actual = duty.get("limits"), procedure.get("limits")
+    if not isinstance(expected, list) or not expected or not isinstance(actual, list):
+        gaps.append("independent governing limits")
+    elif _limit_signatures(expected) != _limit_signatures(actual):
+        gaps.append("procedure limits differ from the inventory")
+    for record in (procedure, observation, *(actual if isinstance(actual, list) else ())):
+        source = _mapping(record).get("source")
+        if not _text(source) or source not in sources:
+            gaps.append("physical source needs a registered locator")
+            break
+    if "exception_source" in procedure and (not _text(procedure["exception_source"])
+                                             or procedure["exception_source"] not in sources):
+        gaps.append("procedure exception source needs a registered locator")
+    return gaps
+
+
+def _converted(value, unit, target, *, difference=False):
+    if value is None:
+        return None
+    number = convert(value, unit, target, difference=difference)
+    if number is None:
+        return None
+    try:
+        with localcontext() as context:
+            context.traps[Inexact] = True
+            return Decimal(number.numerator) / Decimal(number.denominator)
+    except DecimalException:
+        return None
+
+
+def check(item, *, duty=None, sources=()):
     """Match the observation scope before judging each applicable bound."""
     item = _mapping(item)
     physical = _mapping(item.get("physical"))
@@ -101,13 +159,19 @@ def check(item):
         gaps.append("observation.calculation")
     if not _mapping(procedure.get("conditions")):
         gaps.append("procedure.conditions")
-    for key in ("revision", "unit", "quantity", "method", "conditions", "datum", "schedule", "exception"):
+    unit, target = obs.get("unit"), procedure.get("unit")
+    conversion = _mapping(obs.get("conversion"))
+    convert_units = (unit != target and _text(unit) and _text(target)
+                     and conversion == {"from": unit, "to": target})
+    for key in ("revision", *SCOPE_FIELDS):
+        if key == "unit" and convert_units:
+            continue
         if key in procedure or key in obs:
             if key not in obs or key not in procedure or not _same(obs[key], procedure[key]):
                 gaps.append("observation." + key + " differs from the procedure")
-            elif key in ("datum", "schedule", "exception") and not _text(obs[key]):
+            elif key in ("datum", "schedule", "exception", "edition") and not _text(obs[key]):
                 gaps.append("procedure." + key)
-    for key in ("method", "conditions", "datum", "schedule", "exception"):
+    for key in SCOPE_FIELDS:
         if key in item and not _same(item[key], procedure.get(key)):
             gaps.append("item." + key + " differs from the procedure")
     for key in ("id", "revision", "subject", "requirement"):
@@ -123,6 +187,8 @@ def check(item):
         gaps.append("procedure.exception_source")
     if any(v is None or isinstance(v, str) and not _text(v) for v in _mapping(procedure.get("conditions")).values()):
         gaps.append("procedure.conditions lacks a value")
+    if duty is not None:
+        gaps.extend(_duty_gaps(duty, procedure, obs, sources))
     bound_rows = procedure.get("limits")
     if not isinstance(bound_rows, list) or not bound_rows:
         gaps.append("procedure.limits")
@@ -137,6 +203,12 @@ def check(item):
         low, high = (_decimal(uncertainty.get(k, uncertainty.get("value"))) for k in ("lower", "upper"))
     else:
         low = high = _decimal(uncertainty)
+    if convert_units:
+        value = _converted(value, unit, target)
+        if value is None:
+            gaps.append("observation conversion unavailable")
+        low = _converted(low, unit, target, difference=True)
+        high = _converted(high, unit, target, difference=True)
     if low is None or high is None or low < 0 or high < 0:
         gaps.append("observation.uncertainty")
         low = high = None
@@ -154,7 +226,7 @@ def check(item):
             gaps.append(name + " validity for the question date")
             bound = None
         if any(key in rule and not _same(rule[key], procedure.get(key))
-               for key in ("unit", "quantity", "conditions", "discipline", "revision", "method", "schedule", "exception", "datum")):
+               for key in ("discipline", "revision", "subject", "requirement", *SCOPE_FIELDS)):
             gaps.append(name + " differs from the procedure")
             bound = None
         if rule.get("state", "SPECIFIED") != "SPECIFIED":

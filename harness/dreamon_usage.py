@@ -174,15 +174,21 @@ def _goal_rows(goals, events, dispatch, diagnostics):
         elif terminal:
             record["verified"] = False
         submissions = [row for row in relevant if row.get("kind") == "submission" and len(_owners(row)) == 1]
-        if "verified" in record and len(submissions) == 1 and not diagnostics:
+        original = goal.get("owner_instruction_ref")
+        starts = [event for event in submissions if original and original in
+                  (event["event_id"], event.get("source_event_id"))]
+        if "verified" in record and (len(starts) == 1 or len(submissions) == 1) and not diagnostics:
+            submissions = starts or submissions
             started = _num(submissions[0].get("received_at"))
             if started is None and (timestamp := workflow_usage._time(submissions[0].get("received_at"))):
                 started = _num(timestamp.timestamp())
             finished = _num(goal.get("completed"))
             if started is not None and finished is not None and started <= finished:
-                record.update(requested_at=started, elapsed_seconds=finished-started, clock="unix")
-                if verified:
-                    record["verified_at"] = finished
+                record["observed_interval_seconds"] = finished - started
+                if starts:
+                    record.update(requested_at=started, elapsed_seconds=finished-started, clock="unix")
+                    if verified:
+                        record["verified_at"] = finished
                 record["evidence"].append(submissions[0]["event_id"])
         linked = [row for row in related if (identifier, revision) in row["_owners"]]
         record["dispatch_attempts"] = [row["id"] for row in linked]
@@ -290,6 +296,41 @@ def _read(store, row):
     return selected, records
 
 
+def _correction(store, source):
+    """Match the original runner, verified Git change and application clock."""
+    from contextlib import closing
+    import sqlite3
+    import json
+    from . import dreamon_effect, dreamon_run
+    review = source["effect_review"]
+    runner = review.get("correction_runner")
+    if not isinstance(runner, str) or not re.fullmatch("[a-f0-9]{32}", runner):
+        return None
+    try:
+        with closing(dreamon_run.database(store, False)) as db:
+            record = db.execute("SELECT reservation,body FROM run_work WHERE runner=? AND position=4",
+                                (runner,)).fetchone()
+        if not record:
+            return None
+        row = dict(json.loads(record[1]), runner=runner, reservation=record[0])
+        if not row.get("scope") or row["scope"] != source.get("scope"):
+            return None
+        receipt = dreamon_effect.read_receipt(store, row)
+        commit = dreamon_effect.validate_receipt(store, row, receipt)
+        if (receipt.get("status") != "applied" or not commit or commit != review.get("correction_revision")
+                or receipt.get("applied_at") != review.get("correction_at") or not receipt.get("applied_at")):
+            return None
+        periods = {}
+        for side in ("baseline", "later"):
+            for exposure in review.get(side, []):
+                key = exposure["check_receipt"]
+                if periods.setdefault(key, side) != side:
+                    return None
+        return dict(baseline=receipt["head"], later=commit, periods=periods)
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error):
+        return None
+
+
 def follow_up(store, source):
     """Match only ordinary local goal checks in the current project, actor and session."""
     from kb import ordinary_review
@@ -298,6 +339,8 @@ def follow_up(store, source):
     receipts = {}
     if keys:
         events, records = _read(store, {"refs": sorted(keys)})
+        correction = _correction(store, source)
+        owner_goals = store.snapshot().get("decision_goals", {})
         by_id = {event["event_id"]: event for event in events}
         for outcome in records:
             if outcome.get("kind") != "goal_outcome" or not outcome.get("traceable"):
@@ -310,7 +353,24 @@ def follow_up(store, source):
                 if (event["kind"] == "goal" and event["event_id"] in keys and len(_owners(event)) == 1
                         and event.get("check_digest") == outcome["check_digest"]
                         and event.get("status") in (("complete",) if outcome["verified"] else ("partial", "failed"))):
-                    receipts[event["event_id"]] = outcome
+                    goal_id, revision = next(iter(_owners(event).items()))
+                    goal = owner_goals.get(goal_id, {})
+                    if goal.get("revision") != revision:
+                        continue
+                    # The verified job owns the scope and the applied correction. A review
+                    # cannot relabel a genuine outcome from another activity.
+                    matches = [op for op in linked if op.get("kind") == "operation"
+                               and op.get("request_id") == event.get("request_id")
+                               and op.get("status") in ("VERIFIED", "FAILED")]
+                    if not correction:
+                        continue
+                    side = correction["periods"].get(event["event_id"])
+                    pins = [op for op in matches if op.get("scope_digest") == digest(source.get("scope"))
+                            and op.get("artifact_revision") == correction.get(side)]
+                    if side and len(pins) == 1:
+                        receipts[event["event_id"]] = dict(outcome, original_goal=goal_id,
+                            recurrence=pins[0].get("recurrence"), independent=pins[0].get("independent"),
+                            allocation=pins[0].get("allocation_digest"))
     return ordinary_review.follow_up(source, receipts)
 
 

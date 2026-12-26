@@ -16,11 +16,15 @@ class Milestone:
     wave: int
     revision: str
     resume: bool = False
+    reserve_only: bool = False
+    correction_checkpoint: str | None = None
 
     def key(self, store):
         require(isinstance(self.sequence, str) and re.fullmatch(r"[A-Za-z0-9._-]+", self.sequence)
                 and type(self.wave) is int and self.wave > 0 and type(self.resume) is bool
-                and re.fullmatch(r"[0-9a-f]{40,64}", self.revision), "invalid milestone")
+                and type(self.reserve_only) is bool and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", self.revision)
+                and (self.correction_checkpoint is None or re.fullmatch(
+                    r"[0-9a-f]{40}|[0-9a-f]{64}", self.correction_checkpoint)), "invalid milestone")
         return digest([store.key, self.sequence, self.wave])
 
 
@@ -48,31 +52,33 @@ def advance(db, claim, **fields):
     db.execute("UPDATE milestones SET body=? WHERE id=?", (encode(claim), claim["id"]))
 
 
-def interrupted_input(db, claim):
+def interrupted_input(db, claim, *, outcome=False):
     saved = db.execute("SELECT body FROM runs WHERE id=?", (claim["runner"],)).fetchone()
     require(saved, "missing runner receipt")
     run = json.loads(saved[0])
-    require(run.get("reservation") == claim["id"] and run["stop"] == "interrupted",
+    require(run.get("reservation") == claim["id"] and (outcome or run["stop"] == "interrupted"),
             "reconcile runner identity")
-    work = db.execute("SELECT body,position FROM work WHERE area=? AND id=? AND revision=?",
-                      (run["area"], run["item"], run["revision"])).fetchone()
-    require(work, "reconcile interrupted work before resume")
-    return dict(json.loads(work[0]), position=work[1])
+    from .dreamon_run import pinned_work
+
+    return pinned_work(db, run, claim)
 
 
 def reconcile_revision(store, db, row, current):
-    """Allow a changed HEAD only for the exact guarded effect under recovery."""
-    from .dreamon_effect import _private_json, _receipt_path
+    """Match the reserved effect to the exact Git history before taking over."""
+    from .dreamon_effect import read_receipt, validate_receipt
+
     require(row["phase"] == "started" and row["runner"], "reconcile changed project revision before dispatch")
     work = interrupted_input(db, row)
     require(work["position"] in (3, 4), "revision changed before implementation")
-    effect = _private_json(_receipt_path(store, work["area"], work))
-    require(effect.get("reservation") == row["id"] and effect.get("project") == store.key
-            and effect["head"] == row["revision"] and effect["status"] in ("applying", "applied")
-            and dreamon.git(store, "rev-parse", "HEAD^").stdout.strip() == effect["head"],
-            "unrelated effect after interruption")
-    if effect["status"] == "applied":
-        require(effect["result"]["commit"] == current, "different effect revision")
+    work.update(reservation=row["id"], runner=row["runner"])
+    try:
+        effect = read_receipt(store, work)
+    except FileNotFoundError:
+        raise ValueError("revision changed and no matching effect receipt exists") from None
+    require(effect["head"] == (row["checkpoint"] or row["revision"]),
+            "effect checkpoint differs from the reserved correction checkpoint")
+    commit = validate_receipt(store, work, effect)
+    require(commit and head(store) == current, "unrelated effect after interruption")
 
 
 def claim_once(store, db, request, areas):
@@ -89,13 +95,28 @@ def claim_once(store, db, request, areas):
             db.execute("INSERT INTO milestones VALUES(?,?)", (key, encode(row)))
     require(row["revision"] == request.revision and row["areas"] == list(areas)
             and row["project"] == store.key and row["action"] == "run", "reservation mismatch")
-    if row["phase"] in ("complete", "delivered"):
+    if row["phase"] in ("complete", "delivered", "outcome") and not request.reserve_only:
+        require(request.correction_checkpoint in (None, row["checkpoint"]), "correction checkpoint mismatch")
+        return row
+    if request.correction_checkpoint is not None:
+        require(row["phase"] == "reserved" and request.reserve_only and request.resume,
+                "pin the correction checkpoint in the existing reservation before dispatch")
+        checkpoint = request.correction_checkpoint
+        require(head(store) == checkpoint and dreamon.git(
+            store, "merge-base", "--is-ancestor", row["revision"], checkpoint).returncode == 0,
+            "correction checkpoint must be the current descendant of the wave input")
+        require(row["checkpoint"] in (None, checkpoint), "correction checkpoint mismatch")
+        with db:
+            advance(db, row, checkpoint=checkpoint)
+    if request.reserve_only:
+        require(row["phase"] == "reserved", "reservation already started")
+        require(head(store) == (row["checkpoint"] or request.revision), "reservation revision changed")
         return row
     if row["phase"] == "started":
         require(request.resume, "interrupted milestone requires explicit recovery")
     if row["phase"] in ("reserved", "started"):
         current = head(store)
-        if current != request.revision:
+        if current != (row["checkpoint"] or request.revision):
             reconcile_revision(store, db, row, current)
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -103,53 +124,98 @@ def claim_once(store, db, request, areas):
         if row["phase"] == "reserved":
             fields.update(phase="started", started=time.time())
         advance(db, row, **fields)
+        if row["runner"]:
+            db.execute("UPDATE run_work SET generation=? WHERE runner=? AND reservation=? AND active=1",
+                       (row["generation"], row["runner"], row["id"]))
     return row
 
 
 def outcome(store, db, claim, result):
+    from .dreamon_effect import read_receipt, validate_receipt
+
     with db:
         effects = [record["receipt"] for run in result["iterations"] for stage in run["stages"]
-                   if stage["stage"] == "implement" for record in stage["records"] if record.get("receipt")]
+                   if stage["stage"] == "implement" for record in stage["records"]
+                   if record.get("receipt", {}).get("status") == "applied"]
         current = head(store)
-        if current != claim["revision"]:
-            require(any(r.get("commit") == current and r.get("status") == "applied" for r in effects),
-                    "reconcile unexpected revision change")
-        advance(db, claim, phase="outcome", result=result, resulting_revision=current,
-                checkpoint=claim["revision"] if any(r.get("status") == "applied" for r in effects) else None,
-                finished=time.time())
+        if effects:
+            work = interrupted_input(db, claim, outcome=True)
+            work.update(reservation=claim["id"], runner=claim["runner"])
+            proved = validate_receipt(store, work, read_receipt(store, work))
+            require(proved and all(effect["commit"] == proved for effect in effects),
+                    "reconcile unexpected correction commit")
+        elif current != (claim["checkpoint"] or claim["revision"]):
+            raise ValueError("reconcile unexpected revision change")
+        if claim["runner"]:
+            db.execute("UPDATE run_work SET active=0 WHERE runner=?", (claim["runner"],))
+        advance(db, claim, phase="outcome", result=result, resulting_revision=current, finished=time.time())
+
+
+def deliver_outcome(store, db, claim, deliver):
+    from .dreamon_run import _runs
+    from kb.dreamon_report import render
+
+    result = dict(claim["result"])
+    recipient = getattr(deliver, "recipient_id", None)
+    if not isinstance(recipient, str) or not recipient:
+        recipient = None
+    delivery = dict(claim.get("delivery") or {}, id=digest([store.key, claim["id"], claim["runner"]]))
+    if delivery.get("state") in ("dispatching", "unknown"):
+        acknowledgement = getattr(type(deliver), "acknowledged", None)
+        received = (acknowledgement(deliver, delivery["id"])
+                    if recipient and recipient == delivery.get("recipient") and callable(acknowledgement) else None)
+        require(received is None or type(received) is bool, "invalid delivery acknowledgement")
+        if received is not False:
+            delivery["state"] = "acknowledged" if received else "unknown"
+            with db:
+                advance(db, claim, phase="delivered" if received else "outcome", delivery=delivery, result=result)
+            return
+        require(deliver is not None, "missing original delivery receiver")
+    if claim["runner"]:
+        match = next(_runs(db, ident=claim["runner"]), None)
+        require(match and match["id"] == claim["runner"] and match.get("reservation") == claim["id"],
+                "reconcile selected runner receipt")
+        report = render(store.project, [match], persist=True, selected=True)
+        result["paths"] = report["paths"]
+    else:
+        report = render(store.project, [])
+    result["report"] = report["markdown"]
+    if deliver:
+        require(policy.resolve(store, store.snapshot())["harness"], "harness off before report delivery")
+        delivery.update(state="dispatching", recipient=recipient)
+        with db:
+            advance(db, claim, delivery=delivery, result=result)
+        public = {field: result[field] for field in ("status", "stop", "remaining", "paths", "report")
+                  if field in result}
+        public["iterations"] = report["stats"]["iterations"]
+        public["missing_count"] = len(result.get("missing", ()))
+        deliver(dict(public, delivery_id=delivery["id"], reservation=claim["id"]))
+        delivery["state"] = "acknowledged"
+    else:
+        delivery["state"] = "saved"
+    with db:
+        advance(db, claim, phase="delivered", delivery=delivery, result=result)
 
 
 def dispatch(store, db, request, areas, invoke, deliver):
-    from .dreamon_run import history
-    from kb.dreamon_report import render
-
     state = store.snapshot()
-    require(policy.resolve(store, state)["harness"] and not any(r["on"] and r["auto"] for r in dreamon.settings(state).values())
-            and state.get("dreamon_stages", {}).get("automatic_full") is False,
-            "controlled rounds require an explicit prohibition of automatic full dispatch")
+    require(policy.resolve(store, state)["harness"], "harness off")
+    previous = read(db, request.key(store))
+    if not previous or previous["phase"] in ("reserved", "started"):
+        require(not any(r["on"] and r["auto"] for r in dreamon.settings(state).values())
+                and state.get("dreamon_stages", {}).get("automatic_full") is False,
+                "controlled rounds require an explicit prohibition of automatic full dispatch")
     claim = claim_once(store, db, request, areas)
     if claim["phase"] == "started":
         if claim["runner"]:
-            run = db.execute("SELECT body FROM runs WHERE id=?", (claim["runner"],)).fetchone()
-            require(run and json.loads(run[0]).get("reservation") == claim["id"],
-                    "reconcile missing runner receipt")
+            interrupted_input(db, claim)
         result = invoke(claim)
+        if result.get("resume_required"):
+            return dict(claim, recovery=result)
         if claim["phase"] == "started":
             outcome(store, db, claim, result)
     if claim["phase"] == "outcome":
-        result = claim["result"]
-        if claim["runner"]:
-            runs = history(db)
-            match = next(r for r in runs if r["id"] == claim["runner"])
-            report = render(store.project, runs, persist=True)
-            result["paths"] = report["paths"]
-            result["report"] = (report if match is runs[-1] else render(store.project, [match]))["markdown"]
-        else:
-            result["report"] = render(store.project, [])["markdown"]
-        if deliver:
-            deliver(dict(result, reservation=claim["id"]))
-        with db:
-            advance(db, claim, phase="delivered", result=result)
+        deliver_outcome(store, db, claim, deliver)
     return claim
 
 

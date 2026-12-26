@@ -143,9 +143,12 @@ def stage_arguments(line):
         area = None
     if options:
         from .dreamon_run import STAGES
+        from .dreamon_assistance import FLAGS
 
         valid = (
-            verb in ("on", "off") and len(options) == 1 and options[0] in STAGES
+            verb in ("on", "off") and len(options) == 1 and (
+                options[0] in STAGES or options[0] in FLAGS or
+                verb == "on" and options[0].removeprefix("ask-") in FLAGS)
             or verb == "report" and len(options) == 1 and
             (options[0] in STAGES or re.fullmatch(r"[a-f0-9]{32}", options[0]))
             or verb == "run" and (options == ["--until-idle"] or
@@ -237,9 +240,13 @@ def examples(name, *, catalogue=None):
                             ["eng_sk", *shlex.split(line)] if route.get("mode") == "stage" else
                             ["eng_sk", *form.split(), *values]
                             if form.startswith("/") else ["eng_sk", "control", line])
+                summary = route.get("summary")
+                if name == "dreamon" and argument and (argument == "agents" or "assist-" in argument):
+                    mode = "ask" if argument.startswith("ask-") else route["action"]
+                    summary = f"Set agent assistance to {mode}. Keep stage scheduling and write authority unchanged."
                 yield dict(line=line, terminal=terminal, action=route["action"],
                            argument=argument or route.get("component"),
-                           host=route.get("host", False), summary=route.get("summary"))
+                           host=route.get("host", False), summary=summary)
 
 
 def help_family(name):

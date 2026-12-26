@@ -119,7 +119,7 @@ class MemoryReport(unittest.TestCase):
         entry = copy.deepcopy(self.record)
         self.state["reported_work"][source] = entry
         original = dict(self.event, event_id=reported_work.event_key(self.store, source, 1))
-        call = dict(event_id="lookup", kind="use", family="recall", refs=[source] if refs is None else refs)
+        call = dict(event_id="lookup", kind="use", family="recall", returned_revisions=[reported_work.digest([source, 1])], refs=[source] if refs is None else refs)
         self.given.update(duties=dict(d=dict(source=source, requires="earlier check", kind="memory", revision=revision)),
                           observations=dict(d=dict(status="observed", query="lookup", revision=revision, reason=reason,
                                                    retrieved=True, used=used, evidence="check")))

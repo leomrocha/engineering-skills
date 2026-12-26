@@ -1,5 +1,5 @@
 interface:
   display_name: "eng_sk_dreamon"
-  short_description: "Terminal: 0 model requests. DreamOn: improve the engine, the project, the memory or the knowledge bases."
+  short_description: "Local control only. Downstream usage varies. DreamOn: improve the engine, the project, the memory or the knowledge bases."
 policy:
   allow_implicit_invocation: false

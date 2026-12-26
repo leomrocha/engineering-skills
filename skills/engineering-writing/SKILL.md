@@ -128,3 +128,5 @@ Do not repeat unchanged task history. For a script-determined next action, run t
 5. Check the response and any actions taken against every applicable instruction in `AGENTS.md` before sending.
 6. Edit prose one section at a time, without a batch script. Read each section back and check it against every rule of the project instructions before the next section.
 7. After a correction, search the whole document for the same defect and fix each occurrence.
+
+Start each decision with its subject, intention and result. Select detail for the audience and discipline. Distinguish source evidence, inference, measured change and demonstrated benefit. Keep costs and timing unavailable when their starting event or allocation lacks proof.

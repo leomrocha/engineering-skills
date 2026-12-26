@@ -14,12 +14,14 @@ PROOF = dict(checks_expected=1, checks_passed=1, value_checks=1, check_digest="a
 def event(identifier, kind, request="req-1", **fields):
     if kind == "goal" and fields.get("status") == "complete":
         fields = {**PROOF, **fields}
+    if kind == "submission":
+        fields.setdefault("source_event_id", "original")
     return dict(event_id=identifier, kind=kind, project="project", session="session",
                 request_id=request, **fields)
 
 
 def goal(**extra):
-    return dict(project="project", actor="actor", session="session", revision=1,
+    return dict(project="project", actor="actor", session="session", revision=1, owner_instruction_ref="original",
                 request_refs=[dict(request_id="req-1")], completion_checks=[dict(id="value", expected=7)],
                 verification=PROOF, **extra)
 
@@ -245,10 +247,18 @@ class OrdinaryGoalReceipts(unittest.TestCase):
     def setUp(self):
         from test_ordinary_review import source
         self.source = source(baseline=[])
+        correction = patch.object(dreamon_usage, "_correction", return_value=dict(
+            periods={"new":"later"}, later="fix", baseline="old"))
+        correction.start()
+        self.addCleanup(correction.stop)
+        from harness.state import digest
+        self.source["effect_review"]["later"][0]["goal_id"] = "g"
         self.goal = goal(status="COMPLETED", completed=19)
         scope = dict(goal_id="g", goal_revision=1)
         self.events = [event("start", "submission", received_at=11, **scope),
                        event("op", "operation", attempt_id="a", status="VERIFIED",
+                             scope_digest=digest(self.source["scope"]), artifact_revision="fix",
+                             correction_at=10, recurrence=True,
                              input_digest="input", output_digest="output", **scope),
                        event("new", "goal", status="complete", remaining_count=0, **scope)]
 
@@ -313,6 +323,13 @@ class OrdinaryGoalReceipts(unittest.TestCase):
         self.assertEqual(self.read()["follow_up"]["later_exposures"], 0)
         self.events.pop()
         self.assertEqual(self.read()["follow_up"]["later_exposures"], 1)
+
+    def test_wrong_goal_operation_scope_or_revision_cannot_count_as_exposure(self):
+        for field in ("scope_digest", "artifact_revision", "request_id"):
+            with self.subTest(field=field), patch.dict(self.events[1], {field:"unrelated"}):
+                self.assertEqual(self.read()["follow_up"]["later_exposures"], 0)
+        self.source["effect_review"]["later"][0]["goal_id"] = "elsewhere"
+        self.assertEqual(self.read()["follow_up"]["later_exposures"], 0)
 
     def test_empty_receipts_skip_incident_read(self):
         for value in (None, {}, {"later": [None]}):

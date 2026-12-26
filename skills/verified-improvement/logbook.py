@@ -1144,7 +1144,7 @@ def damage(record,reason,state):
     return dict(result=record['name'],first=record['first'],last=record['last'],entries=record['entries'],reason=reason,state=state)
 
 
-def compact(root):
+def compact(root, *, before_write=None):
     """Read the entries after the pointer `compaction`, write one result, join small results and move the pointer.
 
     An absent or changed result file gets its rows from the original entries again. When these entries are damaged too, this
@@ -1154,6 +1154,8 @@ def compact(root):
     readfd=None
     try:
         with directory(root) as fd:
+            if before_write is not None:
+                before_write()
             store=load(fd)
             store.inspect()
             if COMPACT_LEASE not in os.listdir(fd):
@@ -1164,6 +1166,8 @@ def compact(root):
                 fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:
                 return dict(state='running',read=0,pointer=store.pointer('compaction'),results=[],joined=[])
+            if before_write is not None:
+                before_write()
             store.recover()
             readfd=os.open('.',os.O_RDONLY|os.O_DIRECTORY,dir_fd=fd)
             view=Store(readfd)
@@ -1213,11 +1217,15 @@ def compact(root):
             check(store.pointer('compaction')==pointer,'another program moved the pointer compaction')
             store.room(sum(len(data) for _,data in files)+len(encode(results))+len(encode(store.state))+4096)
             for name,data in files:
+                if before_write is not None:
+                    before_write()
                 store.put(name,data)
             # One write publishes the results and the pointer. A stop before it leaves files that no record names.
             store.state['results']=results
             if entries:
                 store.move('compaction',entries[-1][0])
+            if before_write is not None:
+                before_write()
             store.save()
         return reply
     finally:

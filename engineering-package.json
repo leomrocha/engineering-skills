@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "b3b163511d2271c1a591771b572c3c82d665928245a33ab4ba25186371b73d4c"
+    "sha256": "6b8dd27ea0b95225991c618b8691044b4b7899a1786430dce23b5ab668204d68"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -102,6 +102,9 @@
     "harness/decision_report.py",
     "harness/discipline_checks.py",
     "harness/software_checks.py",
+    "harness/dreamon_assistance.py",
+    "harness/knowledge_retrieval.py",
+    "harness/software_inventory.py",
     "harness/operations.py",
     "harness/passages.py",
     "harness/planning.py",
@@ -2787,6 +2790,9 @@
     "docs/discipline-checks.md",
     "kb/ordinary_review.py",
     "tests/test_ordinary_review.py",
+    "tests/test_dreamon_hybrid.py",
+    "tests/test_knowledge_retrieval.py",
+    "tests/test_software_inventory.py",
     "tests/test_goal_comparison.py",
     "tests/test_dreamon_report.py",
     "tests/test_dreamon_direct.py",

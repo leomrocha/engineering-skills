@@ -232,6 +232,10 @@ def _selection(record):
     if isinstance(proposal, dict) and proposal.get("action") in (
             "REUSE", "REPAIR", "CONTROLLED_RESEARCH", "PROCEDURE_PROPOSAL", "NO_ACTION"):
         result["choice"] = proposal["action"]
+        if proposal.get("disposition") in ("verified_remedy", "justified_no_action", "evidence_required",
+                "resolve_conflict", "check_grant", "observe_cost", "review_reuse", "review_controlled_research",
+                "review_procedure_proposal"):
+            result["disposition"] = proposal["disposition"]
     review = record.get("follow_up")
     if isinstance(review, dict) and review.get("decision") in ("REVIEW", "KEEP_OBSERVING"):
         result["follow_up"] = review["decision"]
@@ -244,6 +248,17 @@ def _selection(record):
 
 def _project(record):
     data = {field: _token(record.get(field)) for field in TEXT_FIELDS if field in record}
+    if record.get("record_schema") == 2:
+        data["record_schema"] = 2
+        for field in ("primary_outputs", "ordinary_outputs"):
+            data[field] = _number(record.get(field), count=True)
+        data["primary_output_revision"] = _token(record.get("primary_output_revision"))
+    elif record.get("stage") == "analyse" and record.get("output_revision"):
+        data["output_revision_coverage"] = "historical primary records"
+    delivery = record.get("delivery")
+    if (isinstance(delivery, dict) and delivery.get("state") in ("dispatching", "unknown", "acknowledged")
+            and isinstance(delivery.get("id"), str) and re.fullmatch("[0-9a-f]{64}", delivery["id"])):
+        data["delivery"] = dict(id=delivery["id"], state=delivery["state"])
     for field in METRICS + ("charge", "started_at", "finished_at"):
         if field in record:
             data[field] = _number(record[field], count=field in COUNT_FIELDS)
@@ -267,6 +282,14 @@ def _project(record):
     for key in ("goal_key", "check_digest"):
         if isinstance(record.get(key), str) and re.fullmatch("[a-f0-9]{64}", record[key]):
             data[key] = record[key]
+    if "observed_interval_seconds" in record:
+        data["observed_interval_seconds"] = _number(record["observed_interval_seconds"])
+    if isinstance(record.get("assistance"), list):
+        data["assistance"] = [{k: item[k] for k in ("stage", "outcome")}
+            for item in record["assistance"] if type(item) is dict
+            and item.get("stage") in ("investigate", "propose", "fix")
+            and item.get("outcome") in ("policy_off", "code_sufficient", "owner_confirmation",
+                                        "awaiting_agent", "advice_requires_check")]
     if "elapsed_seconds" in record:
         data["elapsed_seconds"] = _number(record["elapsed_seconds"])
     for key in ("traceable", "first_pass", "eligible", "verified", "managed_attribution_complete", "dispatch_settled"):
@@ -307,8 +330,11 @@ def _project(record):
 
 
 def _normalize(runs):
+    from harness.engineering_review import project_evidence
+
     iterations = []
-    for index, run in enumerate(runs):
+    for index, original in enumerate(runs):
+        run = project_evidence(original)
         if not isinstance(run, dict):
             continue
         row = _project(run)
@@ -351,7 +377,13 @@ def _normalize(runs):
             fields["records"] = [_project(record) for record in records if isinstance(record, dict)]
             row["stages"].append(fields)
         if row.get("readiness_stop"):
-            row["readiness_reason"] = "The proposal needs evidence or a decision before DreamOn can attempt a patch."
+            row["readiness_reason"] = {
+                "evidence_required": "DreamOn needs the next fact in the observation table before it can propose a repair.",
+                "verified_remedy": "A matching receipt supports the previous remedy. No new repair follows.",
+                "resolve_conflict": "Applicable evidence disagrees. Review the conflicting observations.",
+                "justified_no_action": "The investigation explains why the behavior should stay unchanged.",
+                "observe_cost": "The economic comparison needs ordinary cost observations.",
+            }.get(row.get("stop"), "The proposal needs evidence or a decision before DreamOn can attempt a patch.")
         consolidation = [stage for stage in row["stages"] if stage.get("stage") == "consolidate"]
         if len(consolidation) == 1 and (consolidation[0].get("status") or "").upper() == "COMPLETE":
             row["new_input_revisions"] = consolidation[0].get("outputs")
@@ -366,7 +398,9 @@ def _enrich_ordinary(earlier, later):
         return None
     dispatch = kind == "measurement" and earlier["id"].startswith("dispatch:")
     if kind != "goal_outcome" and not dispatch:
-        return None
+        if (not earlier.get("revision") or earlier.get("revision") != later.get("revision")
+                or kind in ("measurement", "journal_revision")):
+            return None
     result = dict(earlier)
     for key, value in later.items():
         current = result.get(key)
@@ -376,6 +410,10 @@ def _enrich_ordinary(earlier, later):
             result[key] = list(dict.fromkeys([*(current or []), *value]))
         elif current is None:
             result[key] = value
+        elif key == "selection" and isinstance(current, dict) and isinstance(value, dict):
+            if any(current[field] != value[field] for field in current.keys() & value.keys()):
+                return None
+            result[key] = {**current, **value}
         elif dispatch and key == "status" and current.upper() in UNSETTLED_STATUSES:
             result[key] = value
         elif dispatch and key == "status" and value.upper() in UNSETTLED_STATUSES:
@@ -399,6 +437,9 @@ def _distinct(rows, *, reconcile=False):
         if identity is None:
             unique.append(row)
             continue
+        if (reconcile and row.get("revision") and row.get("kind") not in
+                (None, "measurement", "goal_outcome", "journal_revision")):
+            identity = f"{identity}@{row['revision']}"
         group = groups.setdefault(identity, [])
         if row in group:
             duplicates += 1
@@ -455,7 +496,19 @@ def _goal_outcomes(records, *, incomplete=False):
     outcomes = defaultdict(list)
     for row in records:
         if row.get("kind") == "goal_outcome" and row.get("goal_id"):
-            outcomes[row["goal_id"]].append(row)
+            outcomes[row.get("goal_key") or row["goal_id"]].append(row)
+    for identity, rows in outcomes.items():
+        if len(rows) < 2:
+            continue
+        revisions = [r["goal_id"].rpartition("@")[2] for r in rows]
+        if all(r.isdecimal() for r in revisions) and len(set(revisions)) == len(revisions):
+            # Report current requirements once. Preserve all revision evidence and charges.
+            current = dict(rows[revisions.index(max(revisions, key=int))])
+            current["managed_attribution_complete"] = all(r.get("managed_attribution_complete") for r in rows)
+            current["attribution_attempts"] = list(dict.fromkeys(
+                key for r in rows for key in r.get("attribution_attempts", [])))
+            current["first_pass"] = None
+            outcomes[identity] = [current]
     verified = [rows[0] for rows in outcomes.values() if len(rows) == 1
                 and rows[0].get("eligible") is True and rows[0].get("verified") is True]
     eligible = sum(len(rows) == 1 and rows[0].get("eligible") is True for rows in outcomes.values())
@@ -687,6 +740,14 @@ def _markdown(title, iterations, summary):
     elif sources["observed"]:
         lines.extend(["The source receipt gives counts. The saved analysis gives no per-observation disposition, "
                       "verified prior remedy or responsible component.", ""])
+    assistance = Counter((request["stage"], request["outcome"]) for run in unique_runs
+                         for stage in run["stages"] if stage.get("stage") == "propose"
+                         for item in stage["records"] for request in item.get("assistance", []))
+    if assistance:
+        lines.extend(["## Agent assistance", "", "| Stage | Outcome | Decisions |", "|---|---|---:|"])
+        for (stage, outcome), count in sorted(assistance.items()):
+            lines.append(f"| {stage} | {outcome.replace('_', ' ')} | {count} |")
+        lines.extend(["", "Each row counts decisions. A request alone establishes no model use.", ""])
     for work, data in summary["work"].items():
         if not data["stages"]:
             lines.extend([f"## {work.capitalize()} work", "", "The ledger contains no observations for this work.", ""])
@@ -831,10 +892,12 @@ def _pair(root, base, content, stats):
            json.dumps(stats, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
 
 
-def render(root: Path, runs: list[dict], *, persist=False) -> dict:
+def render(root: Path, runs: list[dict], *, persist=False, selected=False, missing_rows=()) -> dict:
     """Render the ordered ledger. The last row supplies the immediate report."""
     iterations = _normalize(runs)
-    summary = _summary(iterations, len(runs) - len(iterations))
+    summary = _summary(iterations, len(runs) - len(iterations) + len(missing_rows))
+    if missing_rows:
+        summary["unreadable_runs"] = list(missing_rows)
     latest = iterations[-1] if iterations else None
     current = [latest] if latest else []
     current_summary = _summary(current)
@@ -842,9 +905,19 @@ def render(root: Path, runs: list[dict], *, persist=False) -> dict:
                  iteration_summary=current_summary)
     markdown = _markdown("DreamOn iteration", current, current_summary)
     cumulative = _markdown("DreamOn cumulative report", iterations, summary)
+    if missing_rows:
+        cumulative += "\nHistory coverage is incomplete. Unreadable run rows: " + ", ".join(
+            str(row) for row in missing_rows) + ".\n"
     result = dict(markdown=markdown, stats=stats, cumulative_markdown=cumulative)
     if persist:
         root = root.resolve()
+        if selected:
+            if latest is None or len(iterations) != 1 or not FILENAME_ID.fullmatch(latest["id"]):
+                raise ValueError("Selected DreamOn report requires one valid iteration")
+            base = REPORTS / "iterations" / latest["id"]
+            _pair(root, base, markdown, dict(schema_version=1, iteration=latest, summary=current_summary))
+            result["paths"] = dict(iteration=f"{base}.md", iteration_json=f"{base}.json")
+            return result
         bases = {}
         for run in iterations:
             key = run["id"]

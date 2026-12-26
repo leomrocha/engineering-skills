@@ -1,6 +1,6 @@
 ---
 name: eng_sk_knowledge
-description: "Terminal: 0 model requests. Diagnose gaps and control knowledge acquisition."
+description: "Local control only. Downstream usage varies. Diagnose gaps and control knowledge acquisition."
 ---
 
 # eng_sk_knowledge
