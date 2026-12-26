@@ -230,6 +230,8 @@ Each item of a list is a part of the request. The words decide, not the meaning.
 
 For a request such as “Review software architecture. Check bearing clearance on the drawing.” the hook returns a separate owner, skills and evidence obligation in each `goal_routes` entry. Read all entries, including any blocked decision. The first usable route supplies the top-level guidance. Retain the shared constraints and review any `unrouted_goals` separately. A programming tool alone does not assign a physical decision to software engineering. A new subject in a continuation requires its own context.
 
+A request to compare a modular monolith with microservices, propose a software architecture and plan its implementation gives three goals under the software engineer profile. The hook assigns each goal an ID within the task revision. `after` preserves the order of the requested results. `depends_on` names a prerequisite when the wording identifies one. The plan is a proposal and the route's `work.authority` remains `NONE`. `goal_evidence` lists each reference once and gives its applicability separately for every goal that matched it. A match does not establish that the consumer used the reference. If a necessary part does not fit, use the [scoped continuation](#find-earlier-work-by-its-object) before acting on that part. Independent permitted reads remain available.
+
 For example, “EXECUTE the IFC reconstruction correction” requests an authority check and the applicable procedure sections. Check the actual permission before editing. Carry the procedure's exclusions into the model inputs. A source may establish a profile while leaving its dimensions unknown. Use current project evidence to resolve the missing values and continue independent work. The hook supplies guidance and scoped references. Direct modeling scripts still own their input checks and failure records.
 
 The public `eng_sk route ROLE --mode MODE` command keeps full output as its default. Use `--detail compact` when a caller needs operation-specific context references. A compact route gives the selected operation, mode, owner, skill IDs, mandatory obligation IDs, package version, digest, and section references. Each section reference gives a skill ID, section, package revision, source path, byte bounds, and SHA-256. Resolve one requested section with `uv run --offline --no-sync python -B .engineering-skills/run.py scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. The resolver returns text only after it verifies the section digest against the package section map and current source bytes.
@@ -267,6 +269,14 @@ Use `eng_sk rollback OPERATION --to-inactive --previous CURRENT --reviewer REVIE
 Execute or resume a prepared request through the action service with optional `response_mode: compact`. Use `eng_sk_summary` or `eng_sk summary REQUEST_ID` to read the same compact result. Use `eng_sk_status` for the full record. It accepts `detail`, `since` and `reference`, as the terminal command does.
 
 ## Read task status and scoped recall
+
+### Expand a prompt interpretation
+
+A small interpretation fits in the prompt hook response. If the hook returns `resolution_required`, send `expand.arguments` to `eng_sk_recall`. The top-level expansion enumerates the result. An inventory entry opens its group, and a goal entry opens its exact record. Use the same project and session. Complete dependent actions only after reading the instructions and restrictions that apply to them.
+
+The terminal accepts the same continuation through `eng_sk --session SESSION recall --operation-version 1 --continuation HANDLE`. Omit `--session` for a hook with no session. Use `--group GROUP` or `--record RECORD` for a selected expansion, and use the exact cursor from the producer's `next.arguments.after` for subsequent pages. A large record can span several responses. Concatenate the decoded `base64-json-utf8` fragments in offset order, then parse the result as UTF-8 JSON. Expansion grants no permission and accepts no additional recall query or filter.
+
+The continuation expires after 15 minutes. A new prompt supersedes it. The reader checks the local actor, project, session, task state and policy before returning a page. An unavailable continuation blocks only actions that need its missing interpretation. The hook uses owner-private volatile storage when available and returns `unavailable` for an overflow when it cannot retain the interpretation there. A capture opt-out does not cause the hook to retain a prompt in the journal. Ordinary scoped recall retains its existing interface.
 
 ### Associative Memory and Retrieval Module
 

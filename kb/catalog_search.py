@@ -423,12 +423,28 @@ def compact_page(base, rows, key, *, wire_limit, diagnostic_tool=None, wrap=None
     def measured(value):
         return result_bytes(wrap(value) if wrap else value)
 
+    search = diagnostic_tool == 'search_kbs'
+    offsets = base.get('_match_offsets')
+    if offsets is not None:
+        base = {name: value for name, value in base.items() if name != '_match_offsets'}
     prior = base['page']
     offset = prior['offset']
+
     def reply(count):
-        more = count < len(rows) or prior.get('has_more', False)
+        trimmed = count < len(rows)
+        more = trimmed or prior.get('has_more', False)
+        following = offset + count if count and more else None
+        if search and not trimmed:
+            following = prior.get('next_offset') if more else None
+        elif offsets is not None and count and more:
+            following = offsets[count - 1] + 1
+        page = dict(prior, has_more=more, next_offset=following)
+        continuation_gap = search and more and (not prior.get('snapshot') or following is None or following <= offset)
+        if continuation_gap:
+            page.update(continuation='unavailable', reason='restart at offset 0 with the same query after resolving the source or page gap')
+        status = {'outcome': 'incomplete'} if continuation_gap else {}
         return dict(base, **(dates(count) if dates else {}), **{key: rows[:count]},
-                    page=dict(prior, has_more=more, next_offset=offset + count if count and more else None))
+                    page=page) | status
 
     def fits(count):
         return wire_limit is None or measured(reply(count)) <= wire_limit
@@ -452,11 +468,18 @@ def compact_page(base, rows, key, *, wire_limit, diagnostic_tool=None, wrap=None
                       page=dict(prior, has_more=False, next_offset=None, snapshot=None))
     if rows and prior.get('snapshot') and (len(rows) > 1 or prior.get('has_more')):
         # The blocked reference has its own lookup. The page continues with the reference after it.
-        diagnostic['page'] = dict(prior, has_more=True, next_offset=offset + 1)
+        following = offsets[0] + 1 if offsets is not None else offset + 1
+        diagnostic['page'] = dict(prior, has_more=True, next_offset=following)
+    if search and not prior.get('snapshot') and (len(rows) > 1 or prior.get('has_more')):
+        diagnostic['page'].update(has_more=True, continuation='unavailable')
     if measured(diagnostic) <= wire_limit:
         return diagnostic
+    if search:
+        # A caller cannot skip the blocked rank when the reply could not carry its exact lookup.
+        diagnostic['page'].update(next_offset=None, continuation='unavailable')
     diagnostic.update(blocked_reference={'identity_sha256': _token(locator)},
-                      next_lookup=dict(tool=diagnostic_tool, action='narrow query or use the known exact identity'))
+                      next_lookup=dict(tool=diagnostic_tool, action=('retry the same page with a larger reply_bytes'
+                                       if search else 'narrow query or use the known exact identity')))
     return diagnostic
 
 
@@ -549,7 +572,7 @@ def compact_search_result(result, wire_limit=SEARCH_WIRE_LIMIT, args=None):
         if least < len(words):
             result.update(absent_words=words[:least], absent_words_total=len(words))
     if result.get('gaps'):
-        result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'reason') if k in row} for row in result['gaps']]
+        result['gaps'] = [{k: row[k] for k in ('kb', 'kind', 'id', 'offset', 'reason') if k in row} for row in result['gaps']]
     related, recovery, dates = result.pop('related_rules', None), result.pop('recovery', None), shown_dates(result, rows)
     if recovery and not ({'recovery_limit', 'recovery_offset', 'source_id', 'edition_id'} & {
             name for name, value in (args or {}).items() if value is not None}):
@@ -2439,6 +2462,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     texts={};rows={}
     connections=list({id(db):db for db in databases.values()}.values())
     known={};matches=[];hydrate_gaps=[];wanted=asked(term)
+    match_offsets=[]
     model_places={}         # the places of the records of this page in the list of each model
     for alias,ranking in rankings.items():
         own={key for name,key,_ in page if name==alias} if ranking.models else ()
@@ -2456,7 +2480,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 rows[alias]={row['discovery_id']:row for row in describe_discoveries(databases[alias],ranking.match,chosen)}
             except sqlite3.Error:
                 continue        # each row below then reports its own gap
-        for alias,(kind,ident,revision),local_rank in page:
+        for place,(alias,(kind,ident,revision),local_rank) in enumerate(page,offset):
             ranking=rankings[alias];found=(kind,ident,revision);key=(alias,*found)
             mode=modes[alias]
             near=[dict(model=label,place=places[found],similarity=similarity[found])
@@ -2525,8 +2549,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 if validity:
                     item['record_state']=validity
                 matches.append(item);known[key]=record
+                match_offsets.append(place)
             except ERRORS as exc:
-                hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,reason=str(exc)))
+                hydrate_gaps.append(dict(kb=alias,kind=kind,id=ident,offset=place,reason=str(exc)))
     texts_held=[]
     try:
         with limited(connections,stopped):
@@ -2605,6 +2630,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
                           next_offset=offset+shown if has_more else None))
     if hydrate_gaps: result['gaps']=hydrate_gaps
+    if hydrate_gaps and args.get('detail')=='references':
+        match_offsets.extend(range(offset+len(page),offset+shown))
+        result['_match_offsets']=match_offsets
     if related: result['related_rules']=related_reply(related,args)
     return result
 

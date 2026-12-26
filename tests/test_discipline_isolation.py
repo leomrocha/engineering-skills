@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from test_method_selection import KNOWN, SCRIPT, amount, contract
 
-from harness import cli, operations, registry
+from harness import cli, disclosure, operations, registry
 from harness.state import Store
 
 
@@ -43,6 +43,70 @@ class Fixture(unittest.TestCase):
 
 
 class DisciplineRouting(Fixture):
+    def test_same_profession_retains_comparison_proposal_and_plan(self):
+        requests = (
+            "Discuss the trade-offs of a modular monolith versus microservices, then propose an architecture "
+            "for the service and a plan for implementation.",
+            "Compare a modular monolith with microservices. Propose a software architecture. "
+            "Plan its implementation. Do not implement it.",
+            "Discuss software architecture. Propose a software design and plan its implementation.",
+        )
+        for prompt in requests:
+            with self.subTest(prompt=prompt):
+                route = self.hook(prompt)
+                self.assertEqual(route["owner_profile"], "software-engineer")
+                self.assertEqual([goal["activity"] for goal in route["goal_routes"]], [
+                    "comparison" if ("Compare" in prompt or "trade-offs" in prompt) else "discussion",
+                    "architecture_design", "planning",
+                ])
+                self.assertEqual(route["work"]["authority"], "NONE")
+                self.assertEqual(len({goal["goal_id"] for goal in route["goal_routes"]}), 3)
+                if "Do not implement" in prompt:
+                    self.assertEqual(route["work"]["permissions"]["edit"]["state"], "refused")
+
+    def test_plan_order_does_not_invent_prerequisites(self):
+        route = self.hook("Review software architecture. Then plan the software implementation.")
+        first, second = route["goal_routes"]
+        self.assertEqual(second["after"], [first["goal_id"]])
+        self.assertEqual(second["depends_on"], [])
+
+    def test_plan_can_reference_the_explicitly_named_design(self):
+        route = self.hook("Propose a software architecture. Then plan its implementation.")
+        first, second = route["goal_routes"]
+        self.assertEqual(second["depends_on"], [first["goal_id"]])
+
+    def test_ambiguous_service_architecture_stays_unassigned(self):
+        self.assertIsNone(operations.classify_prompt("Propose an architecture for the service."))
+
+    def test_unresolved_sibling_stays_visible(self):
+        route = self.hook("Review software architecture. Plan the rollout of the service.")
+        self.assertEqual(len(route["goal_routes"]), 1)
+        self.assertEqual(route["unrouted_goals"], ["Plan the rollout of the service"])
+
+    def test_goal_recall_keeps_one_reference_and_each_scope_match(self):
+        def match(ident, eligibility):
+            return dict(reference=dict(kind="task", id=ident, revision="R1"),
+                        eligibility=eligibility, reason="fixture scope")
+
+        alternatives = match("alt", "ELIGIBLE")
+        candidates = [
+            dict(references=[alternatives], diagnostics=[]),
+            dict(references=[dict(alternatives, eligibility="CANDIDATE")], diagnostics=[]),
+            dict(references=[match("plan", "ELIGIBLE")], diagnostics=[]),
+        ]
+        prompt = (
+            "Compare a modular monolith with microservices. Propose a software architecture. Plan its implementation."
+        )
+        with (patch.object(operations, "related_recall", side_effect=candidates) as read,
+              patch.object(disclosure, "render", wraps=disclosure.render) as render):
+            self.hook(prompt)
+        self.assertEqual(read.call_count, 3)
+        payload = render.call_args.args[2]
+        evidence = {entry["reference"]["id"]: entry["goals"] for entry in payload["goal_evidence"]}
+        self.assertEqual({name: row["eligibility"] for name, row in evidence["alt"].items()},
+                         {"G1": "ELIGIBLE", "G2": "CANDIDATE"})
+        self.assertEqual(list(evidence["plan"]), ["G3"])
+
     def test_build_obligations_once_per_goal_per_render(self):
         original = operations.route_obligations
         mechanical = "Check bearing clearance on the drawing."

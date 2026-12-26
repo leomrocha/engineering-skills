@@ -1119,7 +1119,7 @@
     },
     {
       "name": "recall",
-      "summary": "find earlier work on the object that a request names, with its context",
+      "summary": "find earlier work on the object that a request names, with its context, or expand a pinned hook interpretation with operation version 1",
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on. A match gives no permission.",
       "inputs": [
@@ -1128,9 +1128,13 @@
         {"name": "operation", "type": "text", "required": false, "option": "--operation", "help": "operation of the request, for the owner rules"},
         {"name": "task", "type": "text", "required": false, "option": "--task", "help": "request ID of the current task"},
         {"name": "limit", "type": "count", "required": false, "option": "--limit", "help": "number of references of one page, or all. The default is 40 for the documents, 40 for the helpers and 200 for the other sources"},
-        {"name": "after", "type": "text", "required": false, "option": "--after", "help": "cursor of the previous page"}
+        {"name": "after", "type": "text", "required": false, "option": "--after", "help": "cursor of the previous page"},
+        {"name": "operation_version", "type": "text", "required": false, "option": "--operation-version", "choices": ["1"], "help": "version 1 expands a pinned hook interpretation. Omit for legacy recall"},
+        {"name": "continuation", "type": "text", "required": false, "option": "--continuation", "help": "opaque handle returned by the prompt hook"},
+        {"name": "group", "type": "text", "required": false, "option": "--group", "exclusive": "continuation-view", "help": "expand a named group of the pinned result"},
+        {"name": "record", "type": "text", "required": false, "option": "--record", "exclusive": "continuation-view", "help": "open one exact record from the pinned result"}
       ],
-      "reply": {"fields": ["status", "total", "offset", "references", "sources", "required", "context", "next"]},
+      "reply": {"fields": ["status", "total", "offset", "references", "sources", "required", "context", "next", "operation_version", "task_revision", "records", "has_more", "encoding", "selection"]},
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"},
         {"when": "the text is empty", "reason": "supply the text of the request"},

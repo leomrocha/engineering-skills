@@ -163,6 +163,12 @@ Apply this procedure to every development change, including fixes, removals and 
 
 Keep user documentation understandable without a source checkout. Keep implementation details and internal command contracts in the agent guide or the owning reference. Check repository and site links in their respective contexts.
 
+## Consume routed goals and paginated evidence
+
+Read `goal_routes` in the request's order. Use `goal_id` with `goal_revision`, preserve shared constraints, and review `unrouted_goals` separately. Use the `goal_evidence` matches to locate earlier work for each goal. Check its applicability before reuse and record actual use separately. Resolve a required action continuation through [`eng_sk recall` or `eng_sk_recall`](../harness.md#find-earlier-work-by-its-object) in the same project and session. If the continuation expired or the scope changed, keep the affected action paused and continue independent permitted work.
+
+For knowledge MCP search, follow the producer's checked snapshot and `next_offset` with the same reader and filters. Retain the earlier evidence at its own revision if an inaccessible rank or a missing continuation leaves the search incomplete. Use the [knowledge search and paging guidance](../../kb/RESOURCES.md) for the applicable recovery.
+
 ## Derive decisions before parallel report delivery
 
 Check [stage context and reuse](../stage-context.md) before relying on prior observations. Verify [decision evidence](../decision-evidence.md) before choosing an alternative. Compare both reports against independent evidence requirements and inspect common omissions.

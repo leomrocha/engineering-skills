@@ -29,15 +29,20 @@ class LocalExecutionIncidentTests(TestCase):
         for index, (action, outcome) in enumerate((("inspect", "VERIFIED"), ("measure", "FAILED"),
                                                    ("review", "INTERRUPTED")), 1):
             ident = action + "-1"
-            job = dict(request_id=ident, operation=action, input_digest=digest(index))
+            job = dict(request_id=ident, operation=action, input_digest=digest(index), request={"input": index})
             def owner(name, **changes):
                 record = dict(goal_id=name, revision=index, actor=self.store.actor, project=self.store.key,
-                              session=self.store.session, status="ACTIVE", request_refs=[dict(request_id=ident)])
+                              session=self.store.session, status="ACTIVE", permitted_operations=[action],
+                              request_refs=[dict(request_id=ident, operation=action,
+                                                 input_digest=job["input_digest"], request_digest=digest(job["request"]))])
                 return dict(record, **changes)
             goals = {key: owner(key) for key in ("first", "second")}
             goals.update(foreign=owner("foreign", project="elsewhere"),
-                         old=owner("old", status="COMPLETED"), unrelated=owner("unrelated", request_refs=[]))
-            state = dict(decision_goals=goals, attempts={})
+                         old=owner("old", status="COMPLETED"), unrelated=owner("unrelated", request_refs=[]),
+                         wrong=owner("wrong", request_refs=[dict(request_id=ident, operation=action,
+                                                                 input_digest=digest("changed"),
+                                                                 request_digest=digest(job["request"]))]))
+            state = dict(decision_goals=goals, jobs={ident: job}, attempts={})
             links = operations.operation_goal_fields(self.store, state, ident, ("first", index))
             self.assertEqual(links, dict(goal_revisions={"first":index, "second":index}))
             operations.operation_incident(self.store, job, outcome, elapsed_s=index, **links)
@@ -63,8 +68,9 @@ class LocalExecutionIncidentTests(TestCase):
                 dict(request_id="blocked-request", input={"length": 3}),
             )
         self.assertEqual(result["status"], "BLOCKED")
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]["kind"], "operation")
+        transitions = [event for event in calls if event["kind"] == "operation"]
+        self.assertEqual(len(transitions), 1)
+        self.assertEqual(calls[0], transitions[0])
         self.assertEqual(calls[0]["request_id"], "blocked-request")
         self.assertEqual(calls[0]["status"], "BLOCKED")
         self.assertEqual(calls[0]["expected"], "PENDING")

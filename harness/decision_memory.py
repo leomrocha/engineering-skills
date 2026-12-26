@@ -112,7 +112,7 @@ def applied_level(goal, preference=None, exception=None):
     return level, dict(by="default") if kind == "default" else dict(by="user", reference=reference)
 
 
-def record_selection(store, state, job, selected, reason, *, projection=None, goal=None):
+def record_selection(store, state, job, selected, reason, *, projection=None, goal=None, eligible_consumers=None):
     """Record in an open transaction that one stored receipt decides a request."""
     projection = _dict(projection)
     rule, rejected = _dict(projection.get("rule")), []
@@ -133,7 +133,9 @@ def record_selection(store, state, job, selected, reason, *, projection=None, go
     return record_decision(
         state, request_id=job.get("request_id"), goal_id=_dict(goal).get("goal_id"), goal_revision=_dict(goal).get("revision"),
         project=store.key, actor=store.actor, session=store.session, action="select", choice=selected.get("request_id"),
-        alternatives=rejected, reason=reason, input=dict(digest=job.get("input_digest"), revision=job.get("revision")),
+        alternatives=rejected, reason=reason,
+        input=dict(digest=job.get("input_digest"), revision=job.get("revision"),
+                   **({"eligible_consumers": eligible_consumers} if eligible_consumers else {})),
         rules=[dict(id=rule.get("field"), revision=rule.get("revision"), event_id=rule_event(state, rule))] if rule else [],
         sources=pins, level=level, level_set_by=by, missing=missing, warnings=[],
         flags=flags.flags(RESULTS.get(selected.get("status"), "UNDETERMINED"), missing, pins))

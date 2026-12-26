@@ -235,6 +235,8 @@ def failed(name, value):
         return False  # Each reply reaches the goal of the command, also the reply on a blocked request.
     if name == "evaluate":
         return not value.get("applicable")
+    if name == "recall" and "operation_version" in value:
+        return status == "UNAVAILABLE"
     if name == "delegate":
         return status != "READY" and value.get("result") != "PASS"
     if name == "recover" and status == "INTERRUPTED":
@@ -416,6 +418,14 @@ def _capture(store, given, side):
 
 
 def _recall(store, given, side):
+    if any(key in given for key in ("operation_version", "continuation", "group", "record")):
+        from . import disclosure
+
+        require(not (given.get("source") or any(key in given for key in ("text", "operation", "task", "limit"))),
+                "continuation cannot be combined with a recall query")
+        return disclosure.recall(store, store.snapshot(), operation_version=given.get("operation_version"),
+                                 continuation=given.get("continuation"), group=given.get("group"),
+                                 record=given.get("record"), after=given.get("after"))
     return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
                                   after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"),
                                   tool=form(find("recall"), side).get("tool"))

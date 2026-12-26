@@ -756,8 +756,11 @@ def invoke(store, args):
     action = args.action
     if action == "hook":
         event = read()
-        from . import incidents
+        from . import disclosure, incidents
 
+        if (isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit"
+                and isinstance(event.get("prompt"), str)):
+            disclosure.invalidate(store)
         captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size)
         return captured if captured is not None else prompt_hook(store, event)
     given = {name: value for name, value in vars(args).items() if name not in ("action", "session")}
@@ -766,7 +769,10 @@ def invoke(store, args):
     elif action == "plan":
         given["data"] = read() if given.get("case") is None else None
     elif action == "recall":
-        given["text"] = sys.stdin.read() if given.get("text") == "-" else given.get("text")
+        continuation = any(given.get(field) is not None
+                           for field in ("continuation", "operation_version", "group", "record"))
+        if given.get("text") == "-" and not continuation:
+            given["text"] = sys.stdin.read()
     elif action == "capture":
         given["reply"] = sys.stdin.read() if given["mode"] == "check" else None
     elif action == "record":
