@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
@@ -934,6 +935,51 @@ class CleanupTest(unittest.TestCase):
             self.assertTrue(db.is_file() and source.is_file())
             self.assertEqual(result['errors'], [])
             self.assertTrue((out / 'iteration-5' / 'report' / improve.CLEANUP_FILE).is_file())
+
+
+class ReportBeforeCleanupTest(unittest.TestCase):
+    """Step report writes the report, stores the measures and lists each file before it removes one."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve() / 'work'
+        self.out = self.root / 'tmp/loops/demo'
+        for number in range(1, 5):
+            (self.out / f'iteration-{number}/measure').mkdir(parents=True)
+            (self.out / f'iteration-{number}/measure/raw.txt').write_text('raw', encoding='utf-8')
+            add_line(self.out / 'iterations.jsonl', dict(iteration=number, start='2026-01-05T08:00:00Z', end=None))
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        environment = unittest.mock.patch.dict(os.environ, HOME=str(self.root.parent), XDG_CACHE_HOME=str(self.root.parent / 'cache'),
+                                               XDG_CONFIG_HOME=str(self.root.parent / 'config'))
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.raw = self.out / 'iteration-1/measure/raw.txt'
+        entry = dict(kb='kb/demo', db='kb/demo/demo.sqlite3', build_out='tmp/build', input=[], target=[], target_name='demo')
+        self.context = dict(root=self.root, out=self.out, iteration=4, entry=entry, outputs={}, round=None, target_name='demo',
+                            run_config={})
+
+    def test_the_report_and_the_list_exist_and_the_statistics_hold_the_iteration(self):
+        outputs = improve.step_report(self.context)
+        self.assertEqual((outputs['cleanup_status'], outputs['cleanup_bytes'], self.raw.exists()), ('done', 3, False))
+        folder = self.out / 'iteration-4'
+        report = json.loads((folder / 'report.json').read_text(encoding='utf-8'))
+        self.assertEqual({key: report['statistics']['iteration'][key] for key in ('area', 'target', 'number', 'start')},
+                         dict(area='knowledge', target='demo', number=4, start='2026-01-05T08:00:00Z'))
+        listed = json.loads((folder / 'report/cleanup-list.json').read_text(encoding='utf-8'))['items']
+        self.assertEqual([(row['path'], row['class']) for row in listed], [('tmp/loops/demo/iteration-1/measure/raw.txt', 'iteration-file')])
+        self.assertTrue((self.root / '_local/improvement-statistics.sqlite3').is_file())
+
+    def test_a_failed_write_of_the_report_keeps_the_raw_files(self):
+        (self.out / 'iteration-4/report.md').mkdir()
+        with self.assertRaises(OSError):
+            improve.step_report(self.context)
+        self.assertTrue(self.raw.is_file())
+
+    def test_a_stop_of_the_cleanup_keeps_the_report_and_names_the_cause(self):
+        (self.root / '_local/improvement-statistics.sqlite3').mkdir(parents=True)
+        outputs = improve.step_report(self.context)
+        self.assertEqual((outputs['cleanup_status'], self.raw.is_file(), Path(outputs['report']).is_file()), ('stopped', True, True))
+        self.assertIn('stopped at measures', (self.out / 'iteration-4/to-review.md').read_text(encoding='utf-8'))
 
 
 class ContentChangeTest(MeasureRepoTestCase):

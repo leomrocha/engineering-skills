@@ -268,6 +268,15 @@ class Indexes(Case):
                          ('unavailable', 'not_a_database'))
         self.assertEqual((row['state'], self.value(store, 'facts')), ('complete', 4))
 
+    def test_leftover_files_names_each_file_of_an_unknown_database(self):
+        cache = Path(os.environ['XDG_CACHE_HOME']) / 'engineering-skills'
+        for name in ('kb-checks/' + 'a' * 24 + '.json', 'kb-search/' + 'b' * 24 + '.sqlite3', 'models/m.sqlite3'):
+            (cache / name).parent.mkdir(parents=True, exist_ok=True)
+            (cache / name).write_bytes(b'xy')
+        found = {(row['folder'], row['path'].name[:24], row['bytes']) for row in kb_stats.leftover_files({'b' * 24})}
+        self.assertIn(('kb-checks', 'a' * 24, 2), found)
+        self.assertFalse([row for row in found if row[0] == 'models' or row[1] == 'b' * 24])
+
     def test_index_of_no_store_is_a_leftover(self):
         path = filled_store(self.folder / 'a.sqlite3')
         search_index.build_index(path)

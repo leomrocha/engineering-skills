@@ -262,6 +262,19 @@ With the capture on, the launcher records events in a private file of the projec
 
 `kb/engine_loop.py` reads this log with the pointer `improvement`. An issue of the search, the recall, the reasoning, the harness, the skills or the documents becomes a finding, then a change with a test that fails before it and passes after it. The log then gets the state `fixed`, and a return of the issue shows in the report. [Issues of the project log](../../kb/IMPROVEMENT-LOOP.md#issues-of-the-project-log)
 
+Each iteration ends with a cleanup of five steps. A step without its proof stops the cleanup, and each raw file stays. The reports stay the source of the statistics. [Cleanup and statistics](../../kb/IMPROVEMENT-LOOP.md#cleanup)
+
+```mermaid
+flowchart LR
+    compact["1. Compact the project log"] -->|pointer at the last entry| measures["2. Store the measures"]
+    measures -->|rows read again| report["3. Check the report files"]
+    report -->|SHA-256 of both files| list["4. List each file with class and reason"]
+    list -->|SHA-256 of the list| remove["5. Remove the listed files"]
+    measures --> statistics[("Statistics: one SQLite file in _local/")]
+    remove -->|files and bytes of each class| statistics
+    statistics --> page["Local page: measures, regressions, returned issues, removed bytes"]
+```
+
 The Verified Improvement patch checker exercises specific routing cases against a clean package. The review can add replay cases for another program of the package. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md)
 
 ## 7. Design sources and inspirations

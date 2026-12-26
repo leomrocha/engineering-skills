@@ -1,6 +1,6 @@
-"""Page content as blocks, with one writer for Markdown and one for the HTML source of the Jekyll site.
+"""Page content as blocks, with a writer for Markdown, for the HTML source of the Jekyll site and for one local HTML file.
 
-Both writers read the same blocks, so a Markdown report and its site page show the same values. Every text is data:
+Each writer reads the same blocks, so a Markdown report and its site page show the same values. Every text is data:
 each writer escapes it. Only a Link, a Code and a Chart carry markup.
 """
 from dataclasses import dataclass
@@ -153,11 +153,9 @@ def relative(path):
     return "{{ '" + path + "' | relative_url }}"
 
 
-def source(page, permalink, base, names, navigation=()):
-    """Front matter and HTML. base: site path of the page set. names: page key to path below base."""
-    def address(path):
-        return relative(base + path)
-
+def html_blocks(page, address, site, names, image, navigation=()):
+    """HTML of the blocks of one page. address: path of a file of the page set to a link. site: site path to a link, or None.
+    names: page key to path. image: (name, alternative text) to the markup of a chart."""
     def part(value):
         if isinstance(value, Code):
             return f'<code>{escape(value.text)}</code>'
@@ -174,8 +172,10 @@ def source(page, permalink, base, names, navigation=()):
             target = address(names[value.page]) + anchor
         elif value.file:
             target = address(value.file)
+        elif site is None:          # a local page has no site
+            return f'<bdi>{escape(value.text)}</bdi>'
         else:
-            target = relative(value.site) + anchor
+            target = site(value.site) + anchor
         return f'<a href="{target}"><bdi>{escape(value.text)}</bdi></a>'
 
     def cell(value):
@@ -206,7 +206,48 @@ def source(page, permalink, base, names, navigation=()):
         elif kind == 'command':
             out.append(f'<pre tabindex="0"><code>{escape(block[1])}</code></pre>')
         elif kind == 'chart':
-            target = address(f'charts/{block[1]}')
-            out.append(f'<p><a href="{target}"><img src="{target}" alt="{escape(block[2])}"></a></p>')
+            out.append(image(block[1], block[2]))
+    return '\n'.join(out) + '\n'
+
+
+def source(page, permalink, base, names, navigation=()):
+    """Front matter and HTML. base: site path of the page set. names: page key to path below base."""
+    def address(path):
+        return relative(base + path)
+
+    def image(name, text):
+        target = address(f'charts/{name}')
+        return f'<p><a href="{target}"><img src="{target}" alt="{escape(text)}"></a></p>'
+
+    body = html_blocks(page, address, relative, names, image, navigation)
     title = ' '.join(clean(page.title).split()).replace('\\', '\\\\').replace('"', '\\"').replace('{', '(').replace('}', ')')
-    return f'---\nlayout: default\ntitle: "{title}"\npermalink: {permalink}\n---\n' + '\n'.join(out) + '\n'
+    return f'---\nlayout: default\ntitle: "{title}"\npermalink: {permalink}\n---\n' + body
+
+
+# One local HTML file
+
+STYLE = ('body{font-family:sans-serif;margin:1rem auto;max-width:75rem;padding:0 1rem;color:#111;background:#fff}'
+         'table{border-collapse:collapse}caption{text-align:left;font-weight:bold}'
+         'th,td{border:1px solid #888;padding:.25rem .5rem;text-align:left;vertical-align:top}.table{overflow-x:auto}'
+         'svg{max-width:100%;height:auto}')
+
+
+def local_html(pages, drawings):
+    """One HTML document that needs no network and no other file. drawings: name of a chart block to its SVG text."""
+    numbers = {name: number for number, name in enumerate(drawings, 1)}
+
+    def image(name, text):
+        if name not in drawings:
+            return f'<p>{escape(text)}: not available</p>'
+        drawing = drawings[name]
+        for ident in ('t', 'd', 'hatch'):       # an ID names one element of the document
+            drawing = drawing.replace(f' id="{ident}"', f' id="{ident}-{numbers[name]}"')
+        drawing = drawing.replace(' aria-labelledby="t d"', ' aria-labelledby="t-{0} d-{0}"'.format(numbers[name]))
+        return f'<div>{drawing.replace("url(#hatch)", f"url(#hatch-{numbers[name]})")}</div>'
+
+    names = {page.key: '#' + anchored(f'page-{page.key}') for page in pages}
+    body = ''.join(f'<section id="{names[page.key][1:]}">\n'
+                   + html_blocks(page, lambda path: escape(path), None, names, image) + '</section>\n' for page in pages)
+    return ('<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            f'<title>{escape(pages[0].title)}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n{body}</body>\n</html>\n')
