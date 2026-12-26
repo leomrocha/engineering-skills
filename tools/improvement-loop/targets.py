@@ -1,7 +1,8 @@
 """Check targets.json or print its counts.
 
 Usage: uv run python -B TOOLS/targets.py check|count TARGETS
-check prints one JSON line: ok, errors (texts), kbs, targets. count prints the same line without the checks of paths."""
+check prints one JSON line: ok, errors (texts), kbs, targets, engine (the count of the optional targets of the key engine,
+which kb/engine_loop.py reads: unique names, the kind files and tracked paths). count prints the same line without the checks of paths."""
 import sys
 
 from common import ROOT, emit, read_json
@@ -38,5 +39,10 @@ for target in data['targets']:
     if target.get('name') in seen:
         errors.append(f"targets entry {target.get('name')}: the name occurs 2 times")
     seen.add(target.get('name'))
-emit(dict(ok=not errors, errors=errors, kbs=len(data['kbs']), targets=len(data['targets'])))
+if 'engine' in data:
+    import engine_loop
+    errors += engine_loop.engine_errors(data, ROOT if mode == 'check' else None)
+engine = data.get('engine')
+emit(dict(ok=not errors, errors=errors, kbs=len(data['kbs']), targets=len(data['targets']),
+          engine=len(engine) if isinstance(engine, list) else 0))
 sys.exit(0 if not errors else 2)

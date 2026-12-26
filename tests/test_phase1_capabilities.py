@@ -26,7 +26,7 @@ INTERFACE = dict(type="length", object="fixture-A", version="R1", units="mm",
 FAMILIES = {
     "status", "installed-inventory", "catalog-search", "catalog-dependency-expansion",
     "pinned-compatibility", "cad-ifc-reader", "cad-projection-reader", "cad-fit-reader",
-    "planning", "planned-operation", "report-rendering",
+    "planning", "planned-operation", "report-rendering", "part-end",
 }
 CAD = "cad-ocs-engineering"
 MODELING = ("existing-model", "parameter-change", "script", "service", "guided-skill")

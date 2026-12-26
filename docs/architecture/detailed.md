@@ -259,7 +259,9 @@ flowchart TD
 
 With the capture on, the launcher records events in a private file of the project. `eng_sk capture collect` turns corrections, failures and recoveries into entries of the project log. The project log joins duplicates and counts each cause, and each reader has its own pointer. These files stay in the project. [Event capture](../harness.md#capture-workflow-evidence)
 
-The Verified Improvement patch checker exercises specific routing cases against a clean package. The reviewer also tests the changed skill's own task. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md)
+`kb/engine_loop.py` reads this log with the pointer `improvement`. An issue of the search, the recall, the reasoning, the harness, the skills or the documents becomes a finding, then a change with a test that fails before it and passes after it. The log then gets the state `fixed`, and a return of the issue shows in the report. [Issues of the project log](../../kb/IMPROVEMENT-LOOP.md#issues-of-the-project-log)
+
+The Verified Improvement patch checker exercises specific routing cases against a clean package. The review can add replay cases for another program of the package. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md)
 
 ## 7. Design sources and inspirations
 

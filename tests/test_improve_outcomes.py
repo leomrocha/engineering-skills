@@ -109,7 +109,7 @@ class CloseOutcomeTest(OutcomeTestCase):
         close = self.close(SKIPS)[2]
         rows = [row for row in improve.failed_checks(None, 'measure-after', close) if row['check'] == 'tests.outcome']
         self.assertEqual([(row['item'], row['outcome']) for row in rows], [(FINDING, 'skipped')])
-        self.assertIn('stays open: its test has the outcome skipped', rows[0]['cause'])
+        self.assertIn('stays not fixed: its test has the outcome skipped', rows[0]['cause'])
 
     def test_repaired_module_and_class_close_their_finding(self):
         fixture = 'test_demo.A.setUpClass'

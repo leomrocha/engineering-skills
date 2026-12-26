@@ -365,7 +365,7 @@ const drive = async (d) => {
       builderRounds += 1
       if (builderRounds > LIMIT.builderRounds) { await fail(d.name, `Step builder-change waits after ${LIMIT.builderRounds} rounds`, 'The step has 1 work round, 1 review and 1 fix. The iteration ends here; its open tasks stay open findings.'); end = 'builder-change round limit'; break }
       const open = [...Array(Math.max(1, st.builder_open || 1)).keys()]
-      const k = builderRounds === 1 ? (await take(d.name, open, LIMIT.builderTasks, 'open tasks of step builder-change (positions)', 'Their findings stay open.')).length
+      const k = builderRounds === 1 ? (await take(d.name, open, LIMIT.builderTasks, 'open tasks of step builder-change (positions)', 'Their findings stay not fixed.')).length
         : Math.min(open.length, LIMIT.builderTasks)
       const tasks = []
       for (let i = 0; i < k; i++) tasks.push(builderAgent(d, i, k, builderRounds))

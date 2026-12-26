@@ -186,19 +186,39 @@ class ScopeTest(test_improve.MeasureRepoTestCase):
             dict(check=FAILURE[0], item='other', kb='kb/other', cause='builder', status='open', targets=['D'])])
         code, out, err = self.call('evidence', '--check', 'source.closure.x', '--findings', str(first), str(second))
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out), dict(check='source.closure.x', item=None, targets=['A', 'B'], lines=2,
-                                               generic_allowed=True))
+        self.assertEqual(json.loads(out), dict(check='source.closure.x', item=None, targets=['A', 'B'], lines=2, occurrences=0,
+                                               generic_allowed=True, reason='targets'))
         code, out, err = self.call('evidence', '--check', FAILURE[0], '--item', json.dumps(FAILURE[1]),
                                    '--findings', str(first), str(second))
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out), dict(check=FAILURE[0], item=FAILURE[1], targets=[], lines=0,
-                                               generic_allowed=False))
+        self.assertEqual(json.loads(out), dict(check=FAILURE[0], item=FAILURE[1], targets=[], lines=0, occurrences=0,
+                                               generic_allowed=False, reason=None))
         lines, targets = improve.generic_evidence(
             [dict(kb='kb/demo', check=FAILURE[0], item=FAILURE[1], cause='builder')], [first, second])
         self.assertEqual(([line['status'] for line in lines], targets), (['closed'], ['C']))
         code, _, err = self.call('evidence', '--check', 'x.y', '--findings', str(self.repo.root / 'tmp/none.jsonl'))
         self.assertEqual(code, 2)
         self.assertIn('no findings file', err)
+
+    def test_a_repeated_issue_of_the_project_log_permits_a_generic_change(self):
+        def line(**fields):
+            return dict(dict(check='log.issue', item='i', kb=None, cause='builder', status='not fixed', targets=['harness'],
+                             occurrences=2, affected=2), **fields)
+        key = dict(kb=None, check='log.issue', item='i', cause='builder')
+        for given, permitted, count in (
+                ([line()], True, 2), ([line(status='reopened', occurrences=7)], True, 7), ([line(occurrences=1)], False, 1),
+                ([line(occurrences=1, affected=9)], False, 1), ([line(occurrences=1), line(item='other', occurrences=9)], False, 1),
+                ([line(occurrences=1, targets=['harness', 'search'])], True, 1), ([line(occurrences=None)], False, 0)):
+            with self.subTest(given=given):
+                path = self.findings_file('log', given)
+                result = improve.scope_check(self.repo.root, ['kb/improve.py'], [key], [path])
+                self.assertEqual((not result['errors'], result['occurrences']), (permitted, count))
+                code, out, err = self.call('evidence', '--check', 'log.issue', '--item', '"i"', '--findings', str(path))
+                self.assertEqual((code, json.loads(out)['generic_allowed'], json.loads(out)['occurrences']), (0, permitted, count), err)
+        # The count of the affected records of a knowledge base finding is no occurrence.
+        path = self.findings_file('kb', [line(check='source.closure.x', kb='kb/demo', affected=9)])
+        result = improve.scope_check(self.repo.root, ['kb/improve.py'], [dict(key, check='source.closure.x', kb='kb/demo')], [path])
+        self.assertEqual((len(result['errors']), result['occurrences']), (1, 0))
 
 
 if __name__ == '__main__':

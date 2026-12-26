@@ -18,7 +18,7 @@ Kinds:
                       premise
   faulty_rule         rules that the reasoner leaves out
   failing_test        test modules with a failure in the last measure
-  open_finding        open findings of the loop, by check
+  open_finding        findings of the loop with the status not fixed or reopened, by check
   source_gap          source locations without a resolution (src_review_gap)
   vocabulary_gap      records without a definition or another vocabulary part, by record table
 """
@@ -86,7 +86,7 @@ def _loop_gaps(loop, db, add):
         checks = {}
         for line in path.read_text(encoding='utf-8').splitlines():
             row = json.loads(line) if line.strip() else {}
-            if row.get('status') in ('open', 'reopened') and not row['check'].endswith('.cq.not_passed'):
+            if row.get('status') in ('not fixed', 'open', 'reopened') and not row['check'].endswith('.cq.not_passed'):
                 checks.setdefault(row['check'], []).append(row['item'])
         for check, items in checks.items():
             add('open_finding', len(items), items, check=check)

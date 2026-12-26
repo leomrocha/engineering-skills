@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "8455bcd43d5cdd7e53da02ceef563238b6cf636494840ff9989f2741d87120a5"
+    "sha256": "0169a72763ee8335056a441df10be08e33be6310ca3f912f72d7af624fc03497"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -2553,6 +2553,7 @@
     "profiles/evidence.md",
     "profiles/specialists.md",
     "scripts/package.py",
+    "scripts/part_end.py",
     "skills/engineering-controlled-language/SKILL.md",
     "skills/engineering-controlled-language/audit.py",
     "skills/engineering-controlled-language/check.py",

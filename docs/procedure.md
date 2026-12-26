@@ -211,3 +211,35 @@ The [operator launcher](harness.md) looks up a project operation when a request 
    `eng_sk cancel REQUEST_ID` ends the running step and starts no further step. After a process that ended, `eng_sk recover REQUEST_ID` and `eng_sk resume REQUEST_ID` continue after the last stored step.
 
    `uv run --offline --no-sync python -B benchmarks/partial_reuse.py` in the source checkout shows these cases with invented procedures.
+
+## End a part of a work plan
+
+`scripts/part_end.py` ends one part of a work plan in a source checkout. It runs eight steps in a fixed order and stops at the first absent proof. The [capability](../contracts/capabilities.json) `part-end` registers it, so `eng_sk_procedure find "end a part"` returns it.
+
+    uv run python -B scripts/part_end.py run SPEC --out DIR
+    uv run python -B scripts/part_end.py status --out DIR
+
+`SPEC` is a JSON file. A command is a list of texts. It starts in a clean copy of the commit without the databases `kb/**/*.sqlite3`, and it can hold `{copy}` (the clean copy) and `{root}` (the repository):
+
+```json
+{"part": "part 1", "commit": "HEAD", "checkpoint": "HEAD~1", "paths": ["program.py"],
+ "heldout": {"command": ["python3", "-B", "/private/cases.py", "{copy}"], "files": {"/private/cases.py": "SHA-256"}},
+ "suite": {"command": ["python3", "-B", "scripts/run_tests.py"]},
+ "repeat": [{"name": "tests under load", "command": ["python3", "-B", "-m", "unittest", "tests/test_program.py"]}],
+ "tag": {"name": "part-1", "subject": "Result for the user", "text": "Requirement IDs and limits."},
+ "log": {"store": "_local/project-log", "project": "project-A", "cases": ["case-1"]},
+ "plan": {"file": "_local/PLAN.md", "old": "- part 1: running", "new": "- part 1: done"}}
+```
+
+| Step | Proof | Stops when |
+|---|---|---|
+| `copy` | The commit ID, the count of files and the digest of the archive | The commit gives no file |
+| `digests` | The Git ID of each file of `paths` | The working tree differs from the commit |
+| `held-out` | The exit code, the output and the digests of the frozen files before and after | A frozen file is absent or changed, or the command fails |
+| `suite` | The exit code, the output and the count of tests | The command fails, or no test ran, or each test was skipped |
+| `repeat` | The same for each group that failed before. An empty list needs `repeat_reason` | One group fails |
+| `tag` | The annotated tag on the commit, without a personal name | The tag exists on another commit or with another text |
+| `log` | The reference of the entry with the state `fixed` for each case | The program cannot read or write the log |
+| `plan` | The file and the line | The line `old` does not occur exactly one time |
+
+Each step writes `DIR/steps/NAME.json`. After a correction, the same command keeps the valid proofs and continues at the first absent one. Another commit or another specification starts at the first step. Exit code 0: each step has its proof. Exit code 1: stopped, with `stopped_at` and `reason`. Exit code 2: wrong specification. The program pushes nothing and copies no database.

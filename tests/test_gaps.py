@@ -55,14 +55,14 @@ class GapTests(unittest.TestCase):
         self.measure('measure', ['Q9'], iteration=10)
         self.measure('measure-after', ['Q2'], ['test_a.Case.test_x', 'test_a.Case.test_y'], iteration=10)
         write(self.root / 'loop/findings.jsonl', '\n'.join(json.dumps(dict(check=check, item=item, status=status)) for check, item, status in (
-            ('source.closure.x', 'a', 'open'), ('source.closure.x', 'b', 'reopened'), ('source.closure.x', 'c', 'closed'),
+            ('source.closure.x', 'a', 'open'), ('source.closure.x', 'd', 'not fixed'), ('source.closure.x', 'b', 'reopened'), ('source.closure.x', 'c', 'closed'),
             ('source.cq.not_passed', 'Q2', 'open'))))
         groups = self.groups()
         self.assertEqual((groups[0]['kind'], groups[0]['items'], groups[0]['measure']),
                          ('failing_question', ['Q2'], 'iteration-10/measure-after'))
         found = {row['kind']: row for row in groups}
         self.assertEqual((found['failing_test']['count'], found['failing_test']['items']), (2, ['test_a']))
-        self.assertEqual((found['open_finding']['count'], found['open_finding']['items']), (2, ['a', 'b']))
+        self.assertEqual((found['open_finding']['count'], found['open_finding']['items']), (3, ['a', 'd', 'b']))
         self.assertEqual(found['stale_reasoning']['items'], ['no reasoning run'])
         self.assertTrue(all(row['closed_by'] for row in groups))
 
