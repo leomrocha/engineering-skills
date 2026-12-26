@@ -43,6 +43,10 @@ python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --goal-id 
 
 The observation window includes reads. Use `read_timing` for the whole selection and `read_timing.by_family` for each family. Compare `timed` with `calls`. The report sums known durations in `observed_s` and gives `elapsed_s` only with complete timing. Concurrent reads can overlap. These sums measure work, not time to success.
 
+`dispatch_usage.by_model` groups attempts by response model, provider model version when available, deployment revision, billing unit and rate version. The current launcher can identify the deployment while the provider model version remains unknown. Each metric in `coverage` counts observations out of `attempts`. Use `observed` for partial sums. The report gives complete totals only when every attempt supplies the metric.
+
+`cost_per_verified` divides the group's entire charge, including paid failures, by its verified dispatch count. It requires a known model, deployment, billing unit and rate version, final outcomes, complete charges and at least one verified dispatch. A single goal can require several dispatches. Compare goal costs only with separate evidence of equivalent tasks and successful outcomes.
+
 The command reads incident events and dispatch journal state. It makes no language-model request and performs no recovery. Filters are mutually exclusive. For the routes, `duration_ms` and `response_bytes` give a total only when each route event holds the value, and `UNKNOWN` in the other case. `observed_ms` and `observed_bytes` give the sum of the known values, and `timed` and `sized` give their count. `signal_languages` names the languages of the interaction signals: a message in another language gives no signal. `uses` gives for each family the count of `calls`, the `outcomes`, and `used_later`: the calls with a record ID that a later event names. `not_observed` counts the other calls, and an agent can use a reply without such an event. The report names missing evidence coverage and log diagnostics; an absent category means its corresponding events were not captured or are unavailable, not that no such activity occurred. Event timestamps bound the capture interval, not host delivery time.
 
 The report links each captured operation event ID to a matching current-session job, available goal and procedure revision, expected and actual values, and compact evidence references. A missing or mismatched project, actor or session leaves job context unavailable. It groups the repeated failure causes of the captured events by operation, stage, procedure revision, input digest, cause and outcome while retaining every event ID and retry link. It marks identical verified operation inputs and outputs as suspected duplicate checks only when no retry link or reason appears. A reused calculation records `reused_from` and is not a duplicate check. A `VERIFIED` stage result records the caller's `reported_status` and no expected or actual value. The report marks each `VERIFIED` event without these values as `completion support unknown`. It reports completion mismatches and questions only when captured fields establish them; a question event can record `explicit_answer_available` and an evidence event ID without prompt text. Resource-use review reads a complete review record from `job.request.input.review_case` or from the input itself and calls the existing `scripts/package.py` `review_case` function in memory. Missing conditions or observed use remain `UNKNOWN`. The report does not inspect prompt text or infer absent events.
@@ -219,6 +223,8 @@ The hook shows only the stated permissions. When the texts do not fit in the rep
 Each item of a list is a part of the request. The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
 
 ### Follow compact prompt routes
+
+For a request such as “Review software architecture. Check bearing clearance on the drawing.” the hook returns a separate owner, skills and evidence obligation in each `goal_routes` entry. Read all entries, including any blocked decision. The first usable route supplies the top-level guidance. Retain the shared constraints and review any `unrouted_goals` separately. A programming tool alone does not assign a physical decision to software engineering. A new subject in a continuation requires its own context.
 
 For example, “EXECUTE the IFC reconstruction correction” requests an authority check and the applicable procedure sections. Check the actual permission before editing. Carry the procedure's exclusions into the model inputs. A source may establish a profile while leaving its dimensions unknown. Use current project evidence to resolve the missing values and continue independent work. The hook supplies guidance and scoped references. Direct modeling scripts still own their input checks and failure records.
 
@@ -503,6 +509,8 @@ printf '%s' '{"id": "winch-angle", "object": "Harbor gate winch", "goal": "Stop 
 | `continues` | the ID of the earlier task or record |
 | `replaces` | optional: the ID of the record or task whose result is no longer valid, or a list of IDs |
 | `steps` | optional: the steps of the work in their order. A step is a text, or an object with `run` and one command |
+| `discipline`, `protocol`, `protocol_revision` | optional text identifiers for the scope of a decision |
+| `duties`, `observations` | optional maps with the same duty IDs. Each duty names what the decision requires. Each observation states what happened and cites its evidence. |
 | `corrects` | the number of the revision that the writer read |
 
 An item of `failures`, `decisions` or `counterexamples` can be a text. The text is then the `failure`, the `decision` or the `reason`. The text of a failure is never its cause. An item of `failures` can hold `same_cause_as`: the ID of a record that states the same cause in other words. `missing` names no absent optional field.
@@ -536,11 +544,27 @@ uv run --offline --no-sync python -B benchmarks/reported_work.py
 
 This demonstration in the source checkout uses an invented record in a disposable project.
 
+#### Check the evidence for each decision
+
+Use `eng_sk record` for work outside the launcher. For example, this synthetic record needs a source and a calculation.
+
+```json
+{"id":"trial-a","object":"Cable drop","duties":{"source":{"requires":"load rule"},"calculation":{"requires":"voltage drop","unit":"V"}},"observations":{"source":{"status":"no match","evidence":"search 7","inventory_match":true,"retrieved":false}}}
+```
+
+Read `eng_sk workflow-usage --request-id reported:trial-a`. The first duty identifies a retrieval miss. The second lacks an observation. Neither establishes that the knowledge base lacks the rule. Use the original record to resolve each numbered duty. Send the complete revised observation map with the same record ID after recovery.
+
+An observation needs `status` and `evidence`. For `observed`, compare any explicit duty `expected`, `unit` and `revision` with `actual`, `unit` and `revision`. This comparison checks exact values only. Keep tolerances and engineering acceptance in the governing method. Record `wait`, `excluded` or `refused` with reasons. For any discrepancy, supply only facts the evidence establishes. Record resource availability in `available`, inventory presence in `inventory_match`, retrieval and use in `retrieved` and `used`, and execution and delivery in `executed` and `delivered`. Only a complete inventory check with `coverage` equal to `complete` and an `inventory_revision` supports absence within that inventory. Preserve alternative causes, conflicting sources and the next check in the record. The launcher grants no authority from these reports.
+
+`decision_coverage` also compares active and completed goals with their own stored requests, checks and targets. It reports gaps independently of event capture. A matching job shows stored evidence only. It cannot certify current validity. Capture counts new revisions and sends a finding for a revision with new failure entries. It omits record text and ignores unchanged retries. Check the journal when capture fails.
+
 ### Store a correction of the user
 
 When a message of the user corrects the assistant, the prompt hook adds the field `store_correction` to its reply. The field gives the command and the fields of the record. The agent reads the value in the message, sends the record at once, and the next recall gives it. The hook stores nothing and needs no event capture. The rules read English and French, and they miss some corrections. For example, "That is wrong." alone gives no field. The field takes the place of references to earlier work when the reply is full. It never takes the place of an owner rule or a conflict.
 
 ### Answer a proposal from repeated work
+
+The reader separates explicit disciplines, protocol revisions and method identities. A complete group also requires the same object. Incomplete scope permits a text match for review only. `review_only` marks these cases. No group authorizes adoption. Earlier decisions retain their original proposal IDs. New IDs include scope, so check the evidence before carrying an earlier decision forward.
 
 `proposals` of `eng_sk workflow-usage` compares the records and the tasks of the session. It writes nothing and activates nothing.
 
@@ -598,6 +622,7 @@ The third command gives `"status": "DONE"` and the path of the report. The fourt
 
 **Reply of `run`.** `status` has one of these values:
 
+- `IDLE` means the engine or project has no open finding and no unfinished iteration. The command creates no empty iteration. Inspect `damaged` and `without_target` before concluding that the log contains no issues.
 - `STARTED`: a new iteration of `engine` or `project` started. `next` gives the commands for the first issue and for the end. Example: iteration 2 after the end of iteration 1.
 - `CONTINUED`: the last iteration had no end, and the command read the log again. Example: a second `run engine` before the command `end`.
 - `WAITING_FOR_AGENTS`: a step of `knowledge` waits for the files in `waiting_for`. Example: an agent must check 100 decisions. Repeat the command when the files exist.
@@ -607,6 +632,8 @@ The third command gives `"status": "DONE"` and the path of the report. The fourt
 `run` starts no agent and sends no model request. `agents` is the maximum agent count that `kb/improve.py` prints before its work. `run` applies no change: `apply` stays a command of the user, and `APPLY_CHANGES` of `.env` decides for `knowledge`. An area that is off, a harness that is off and a second start give the exit code 2 before a program starts.
 
 **One iteration at a time.** A project runs one iteration at a time. A second `run` names the running area. The system frees the lock when the last program ends, so a stopped command needs no repair: repeat `run AREA`.
+
+**Measurement.** Read the engine or project report for the development interval, applied proposals and candidate test coverage. The memory report includes missing duty evidence. [The improvement loop](../kb/IMPROVEMENT-LOOP.md) defines the limits of these measurements.
 
 **Files.** The iterations stand in `_local/improvement-loop/AREA`, and in `tmp/improvement-loop/loops/AREA` when the project holds `tools/improvement-loop/targets.json`. Git must ignore the folder. `project` writes `targets.json` there one time, and you can edit it. `knowledge` reads `iteration.json` there: write its [input](../kb/IMPROVEMENT-LOOP.md#iteration-input) before the first run. It also reads `run-config.json` when you add this file. An iteration keeps a copy of both files in `inputs/`, so an edit belongs to the next iteration. The [cleanup](../kb/IMPROVEMENT-LOOP.md#cleanup) at the end of an iteration removes files of earlier iterations and the files that the cleanup policy of the project names.
 

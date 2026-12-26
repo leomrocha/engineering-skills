@@ -140,6 +140,14 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 
    `searches` compares each search with the present catalogue. `CHANGED` names the matched candidates that are new, gone or in another state. `eng_sk stage`, `activate` and `rollback` give the same rows in `affected_searches`. An earlier search without a match is then in the list with its new candidate. Run the command in `repeat` to store the new result. `history` keeps the earlier result and the earlier selection. When `affected_searches` has the status `UNKNOWN`, the change is stored and the read of the searches failed: run `eng_sk_procedure searches`.
 
+   For an active local method with `definition.prerequisites` or `definition.selection`, include the ID of the chosen search in `procedure_search` on the request to `prepare` or `execute`. For example, the synthetic shim fixture in [the protocol tests](../tests/test_discipline_isolation.py) uses `eng_sk_procedure find -` with the goal `shim-sizing`, the joint type, the gap and inspection evidence. After the owner chooses the method, the request has this form.
+
+   ```json
+   {"request_id":"shim-1","procedure_search":"0123456789abcdef","conditions":{"joint":"flange"},"input":{"gap":{"value":4,"unit":"mm"}}}
+   ```
+
+   Use the actual search ID. The fixture returns `2 mm` only with matching conditions, input, active revision and positive evidence for the prerequisite. A changed input needs a new search and choice. An unknown observation holds the dependent calculation. A declared limit alone does not impose a protocol on direct execution. Name mandatory checks in the prerequisites or selection conditions. The launcher checks what the caller supplies. It cannot certify an inspection or the elapsed physical test period.
+
    Recovery after a refusal:
 
    - `open condition`: answer the condition and send the goal again. The answers give a new search ID.

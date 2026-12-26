@@ -143,6 +143,27 @@ class SettingsTest(Project):
 
 
 class RunTest(Project):
+    def test_idle_issues_preserve_history_and_wait_for_real_work(self):
+        self.repository(engine=True)
+        self.eng("capture", "on")
+        for area in ("engine", "project"):
+            self.dreamon(f"on {area}")
+            reply = self.dreamon(f"run {area}")
+            self.assertEqual((reply["status"], reply["iteration"], reply["next"]), ("IDLE", None, []))
+            self.assertFalse((self.root / reply["folder"] / "iterations.jsonl").exists())
+        self.add("New evidence", case="one")
+        first = self.dreamon("run engine")
+        self.assertEqual(first["status"], "STARTED")
+        self.run_program(LOGBOOK, "_local/project-log", "append", text=json.dumps(dict(
+            kind="correction", author="tester", project="plant", component="pump/limit.py",
+            outcome="fixed", case="one", text="Correction with proof.")))
+        closing = self.dreamon("run engine")
+        self.assertEqual((closing["status"], closing["total"], len(closing["next"])), ("CONTINUED", 0, 1))
+        subprocess.run(shlex.split(closing["next"][0]), cwd=self.root, env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.dreamon("run engine")["status"], "IDLE")
+        self.add("New case", case="second")
+        self.assertEqual(self.dreamon("run engine")["iteration"], 2)
+
     def test_a_refusal_before_the_start_writes_no_file(self):
         self.repository(engine=True)
         self.dreamon("on engine")

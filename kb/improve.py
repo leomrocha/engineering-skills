@@ -3356,10 +3356,13 @@ def test_items(keys):
             and isinstance(key.get('item'), str)]
 
 
-def trial(root, patch, files, tests, folder, required=(), part=None):
+def trial(root, patch, files, tests, folder, required=(), part=None, *, precheck=True):
     """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
     (copy_tracked), then run the tests of the change (change_tests) and the tests required of its finding (run_tests)
-    there. part: the files of the patch that the command applies; it then runs the tests tests only. The copy leaves the working tree of root unchanged; the command removes the copy after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
+    there. part: the files of the patch that the command applies; it then runs the named tests only. A partial
+    application always checks the whole patch first. With precheck=False, the full application validates the
+    patch as it applies it. The copy leaves the working tree of root unchanged. The command removes the copy
+    after the trial. Result: check (true or false), check_output, test_result (null when the patch fails)."""
     try:
         folder = loop_custody.local_path(root, folder)
         tree = loop_custody.local_path(root, folder / 'tree')
@@ -3372,7 +3375,7 @@ def trial(root, patch, files, tests, folder, required=(), part=None):
     folder.mkdir(parents=True, exist_ok=True)
     try:
         copy_tracked(root, tree)
-        commands = [['--check']]
+        commands = [['--check']] if precheck or part is not None else []
         if part is None or part:
             commands.append([f'--include={name}' for name in part or ()])
         for options in commands:
@@ -3380,7 +3383,10 @@ def trial(root, patch, files, tests, folder, required=(), part=None):
             if made.returncode != 0:
                 return dict(check=False, check_output=made.stderr.strip(), test_result=None)
         ids = change_tests(tree, files, tests) if part is None else list(tests)
-        return dict(check=True, check_output='', test_result=run_tests(tree, ids, folder / 'tests.txt', required))
+        start = time.monotonic()
+        result = run_tests(tree, ids, folder / 'tests.txt', required)
+        result['elapsed_s'] = time.monotonic() - start
+        return dict(check=True, check_output='', test_result=result)
     finally:
         if tree.exists():
             shutil.rmtree(tree)
@@ -3399,12 +3405,12 @@ def replay(root, patch, files, tests, folder):
     None when a named test fails before the change and each named test passes after it, else the absent proof."""
     part = [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
     runs, cause = [], None
-    for number, options in enumerate((dict(part=part), {})):
+    for number, options in enumerate((dict(part=part), dict(precheck=False))):
         tried = trial(root, patch, files, tests, Path(folder) / ('before', 'after')[number], **options)
         result = tried['test_result'] or {}
         runs.append(result)
         if not tried['check']:
-            cause = f'git apply --check on a copy: {tried["check_output"]}'
+            cause = f'git apply on a copy: {tried["check_output"]}'
         elif result.get('outcomes') is None:
             cause = result['reason']
         if cause:

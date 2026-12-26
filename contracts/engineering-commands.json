@@ -461,7 +461,7 @@
         {"name": "request_id", "type": "text", "required": false, "option": "--request-id", "exclusive": "filter", "found_by": ["recall"]},
         {"name": "goal_id", "type": "text", "required": false, "option": "--goal-id", "exclusive": "filter"}
       ],
-      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "uses", "proposals", "missing_coverage"]},
+      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "uses", "read_timing", "decision_coverage", "reported_revisions", "proposals", "missing_coverage"]},
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"}
       ],
@@ -920,7 +920,7 @@
       "authorization": "The local user who owns the project state. The harness must be on.",
       "inputs": [
         {"name": "operation", "type": "text", "required": true, "argument": true, "found_by": ["procedure.find", "recall"]},
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the request: request_id and input, with conditions, output_path, previous_digest, stage_ref, recheck and questions when they apply"}
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the request: request_id and input, with conditions, procedure_search, output_path, previous_digest, stage_ref, recheck and questions when they apply"}
       ],
       "reply": {"fields": ["status"], "varies": "a job record holds further fields for its state"},
       "refusals": [
@@ -942,7 +942,7 @@
       "authorization": "The local user who owns the project state. The harness must be on. The active procedure, its components, the policy and each goal are checked again before the run. The reply gives a stored verified result without a run, also with the harness off.",
       "inputs": [
         {"name": "operation", "type": "text", "required": false, "argument": true, "found_by": ["procedure.find", "recall"]},
-        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the request: request_id and input, with conditions, output_path, previous_digest, stage_ref, recheck and questions when they apply"},
+        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the request: request_id and input, with conditions, procedure_search, output_path, previous_digest, stage_ref, recheck and questions when they apply"},
         {"name": "request_id", "type": "text", "required": false, "found_by": ["recall"], "note": "the ID of a prepared request"},
         {"name": "response_mode", "type": "text", "required": false, "choices": ["compact", "full"], "default": "full", "note": "compact gives the reply of the operation summary"}
       ],

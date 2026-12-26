@@ -204,6 +204,11 @@ def entries(rows, project, message_text=False):
                 text += f" Words of the message: {messages[ident]}"
             yield dict(base, kind="interaction", component="user message", event_id=ident, signal=signal, repair="open",
                        refs=dict(request=ident), outcome="not confirmed", text=text), end
+        elif (kind == "work.reported" and event.get("status") == "REPORTED"
+              and type(event.get("failures")) is int and event["failures"] > 0):
+            yield dict(base, kind="finding", component="reported work", event_id=event["event_id"],
+                       outcome="not confirmed", text=f"The writer reported {event['failures']} failures. "
+                       f"Check the journal before assigning a cause. Event: {event['event_id']}."), end
         elif kind == "operation" and event["event_id"] in failures:
             name, code = event.get("operation") or "without a name", event.get("failure_code")
             entry = dict(base, kind="failure", component=str(name), event_id=event["event_id"], case=failures[event["event_id"]],

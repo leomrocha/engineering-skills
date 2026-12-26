@@ -412,12 +412,11 @@ class ProposalTests(test_reported_work.Reported):
         self.assertEqual(self.proposals("--request-id", "reported:b"), [again])
         self.assertEqual(self.proposals("--request-id", "reported:none"), [])
 
-    def test_a_task_of_the_launcher_counts_beside_a_record(self):
+    def test_a_record_without_the_launchers_method_cannot_confirm_its_cause(self):
         self.add("run-1", "FAILED", "the exporter uses inches")
         self.write(self.state)
         self.record(id="b", object="Gear", failures=[dict(cause="The exporter uses inches")])
-        rule, = self.proposals()
-        self.assertEqual(set(rule["tasks"]), {"run-1", "reported:b"})
+        self.assertEqual(self.proposals(), [])
 
     def test_an_answered_proposal_gives_the_decision_and_stands_last(self):
         for number in range(3):

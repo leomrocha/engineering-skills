@@ -4,6 +4,7 @@ A record is REPORTED: the launcher ran nothing and compared nothing. It never en
 reuses, resumes or checks a task reads it. The journal keeps each revision as the writer gave it.
 """
 
+from collections import Counter
 import os
 import re
 import time
@@ -32,6 +33,11 @@ FIELDS = {
 }
 # Fields that a writer adds only when they apply. An absent one is no gap.
 OPTIONAL = {
+    "discipline": "the engineering discipline of the decision",
+    "protocol": "the applicable procedure",
+    "protocol_revision": "the applicable procedure revision",
+    "duties": "the checks that the decision needs",
+    "observations": "evidence of each check",
     "replaces": "the mark of the replaced result in the recall",
     "steps": "the proposal of a script or a procedure from repeated work",
 }
@@ -159,6 +165,15 @@ def work_steps(given):
 def _optional_gaps(given, known):
     """Name each value of an optional field that has no effect."""
     affects, found = OPTIONAL["replaces"], []
+    for key in ("discipline", "protocol", "protocol_revision"):
+        if key in given:
+            found.extend(_text_gap(key, OPTIONAL[key], given[key]))
+    for key in ("duties", "observations"):
+        if key in given and type(given[key]) is not dict:
+            found.append(_gap(key, OPTIONAL[key], "expected an object keyed by duty ID"))
+    for row in duty_checks(given):
+        if row["finding"] in ("missing observation", "invalid duty", "missing evidence", "unmatched observation"):
+            found.append(_gap(row["field"], OPTIONAL["duties"], row["finding"]))
     value = given.get("replaces")
     for place, item in enumerate(value if type(value) is list else [] if value is None else [value]):
         label = f"replaces[{place}]" if type(value) is list else "replaces"
@@ -180,6 +195,57 @@ def _optional_gaps(given, known):
             elif not known(name):
                 found.append(_gap(label, affects, UNKNOWN_TASK, name))
     return found
+
+
+def discrepancy(seen):
+    """Localize the first observed break. Each stage needs explicit evidence about the previous stage."""
+    if seen.get("available") is False:
+        return "resource unavailable"
+    if seen.get("inventory_match") is False:
+        if seen.get("coverage") == "complete" and readable(seen.get("inventory_revision")):
+            return "absent from stated inventory"
+        return "inventory coverage unresolved"
+    if seen.get("inventory_match") is True and seen.get("retrieved") is False:
+        return "retrieval missed existing resource"
+    if seen.get("retrieved") is True and seen.get("used") is False:
+        return "resource not used"
+    if seen.get("executed") is True and seen.get("delivered") is False:
+        return "missing handoff"
+    return "review discrepancy"
+
+
+def duty_checks(given):
+    """Compare explicit duties with reported observations. A discrepancy never proves a cause."""
+    duties, observations = (given.get(key) if type(given.get(key)) is dict else {}
+                            for key in ("duties", "observations"))
+    for index, key in enumerate(dict.fromkeys((*duties, *observations))):
+        duty, seen = duties.get(key), observations.get(key)
+        seen = seen if type(seen) is dict else {}
+        status = readable(seen.get("status"))
+        if key not in duties:
+            finding = "unmatched observation"
+        elif not readable(key) or type(duty) is not dict or not readable(duty.get("requires")):
+            finding = "invalid duty"
+        elif not status:
+            finding = "missing observation"
+        elif not readable(seen.get("evidence")):
+            finding = "missing evidence"
+        elif duty.get("revision") is not None and duty["revision"] != seen.get("revision"):
+            finding = "revision differs"
+        elif status in ("wait", "excluded", "refused"):
+            finding = "awaiting condition" if status == "wait" else "review applicability"
+        elif status != "observed" or any(seen.get(key) is False for key in
+                                        ("available", "inventory_match", "retrieved", "used", "executed", "delivered")):
+            finding = discrepancy(seen)
+        elif "expected" in duty and ("actual" not in seen or seen["actual"] is None):
+            finding = "missing observation"
+        elif "expected" in duty and (duty["expected"] is None or encode(duty["expected"]) != encode(seen["actual"])):
+            finding = "result differs"
+        elif duty.get("unit") is not None and duty["unit"] != seen.get("unit"):
+            finding = "unit differs"
+        else:
+            finding = "evidence reported"
+        yield dict(field=f"duties[{index}]", finding=finding)
 
 
 def missing(given, known=lambda name: True):
@@ -333,6 +399,16 @@ def replacements(store, state):
     return marks, list({circle[0]: circle for ident in links if (circle := member.get(ident))}.values())
 
 
+def failure_items(given):
+    """Match repeated submissions by symptom and cause, independently of corrections and timestamps."""
+    found = Counter()
+    for _, item in parts(given, "failures"):
+        fields = tuple(readable(item.get(field)) for field in ("failure", "cause", "code"))
+        if any(fields):
+            found[fields] += 1
+    return found
+
+
 def record(store, value, *, private_text, allowed, command):
     """Store one reported record or one more revision of it. Absent information refuses nothing."""
     require(type(value) is dict, "supply one JSON object")
@@ -357,6 +433,7 @@ def record(store, value, *, private_text, allowed, command):
             # Without an ID, an equal content is a repeated call. It cancels no later correction.
             same = not named or digest(present(entry)) == digest(present({"revisions": [*entry["revisions"], {"given": given}]}))
             outcome = "UNCHANGED" if same else "CORRECTED"
+        prior = failure_items(present(entry)) if "failures" in given else Counter()
         last = len(entry["revisions"])
         valid = type(corrects) is int and 0 < corrects <= last
         if outcome != "UNCHANGED":
@@ -370,9 +447,15 @@ def record(store, value, *, private_text, allowed, command):
             absent.append(_gap("corrects", "the order of the corrections", "the record had no revision with this number"))
         if name := withheld_object(found, private_text):
             absent.append(_gap("object", FIELDS["object"], name))
-        return dict(status=STATUS, id=ident, revision=len(entry["revisions"]), state=outcome, missing=absent,
+        result = dict(status=STATUS, id=ident, revision=len(entry["revisions"]), state=outcome, missing=absent,
                     unknown_fields=unknown_fields(found), **({"later_revisions": later} if later else {}),
                     authority="NONE", read=command(ident))
+    # Emit only committed revisions. The capture keeps no raw identifier or failure text.
+    from . import incidents
+    if outcome != "UNCHANGED" and incidents.enabled(store):
+        incidents.emit(store, "work.reported", event_id=digest([store.key, store.session, ident, result["revision"]]),
+                       revision=result["revision"], failures=sum((failure_items(given) - prior).values()), status=STATUS)
+    return result
 
 
 def withheld_object(given, private_text):

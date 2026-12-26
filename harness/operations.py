@@ -2119,6 +2119,8 @@ SOFTWARE_SUBJECT = re.compile(
     r"python implementation|software (?:architecture|design|product|requirements?|interface|implementation|"
     r"maintenance|verification))\b", re.I
 )
+TOOL_CLAUSE = re.compile(r"\b(?:using|with|via|through|by|against|(?:implemented|calculated|computed) in|from)\b", re.I)
+PHYSICAL_PURPOSE = re.compile(r"\bto\s+(?:assess|check|compare|determine|evaluate|verify)\b", re.I)
 # Software is the object of a sentence when a request verb opens the sentence and no preposition, second object,
 # negation or specialist cue stands between the verb and "software". A noun after "software" can make it a modifier.
 SOFTWARE_OBJECT = re.compile(
@@ -2137,20 +2139,17 @@ STEP_FORMAT = (
 
 
 def discipline(prompt, context=None):
+    subject = TOOL_CLAUSE.split(prompt, maxsplit=1)[0]
     roles = [r for r in package.manifest()["components"] if r["kind"] == "profile"]
     for role in roles:
-        if any(re.search(r"\b" + re.escape(value) + r"\b", prompt, re.I)
+        if any(re.search(r"\b" + re.escape(value) + r"\b", subject, re.I)
                for value in (role["id"], role["name"])):
             return role["id"]
-    if isinstance(context, dict) and CONTINUATION.search(prompt):
-        prior_role = context.get("discipline")
-        if prior_role in {role["id"] for role in roles}:
-            return prior_role
-        if isinstance(context.get("subject"), str):
-            prior_role = discipline(context["subject"])
-            if prior_role:
-                return prior_role
-    if SOFTWARE_SUBJECT.search(prompt) or SOFTWARE_OBJECT.search(prompt):
+    if purpose := PHYSICAL_PURPOSE.search(prompt):
+        purpose_role = discipline(prompt[purpose.end():])
+        if purpose_role and purpose_role not in {"software-engineer", "independent-technical-reviewer"}:
+            return purpose_role
+    if SOFTWARE_SUBJECT.search(subject) or SOFTWARE_OBJECT.search(subject):
         return "software-engineer"
     for label, role in (
         ("mechanical", "mechanical-engineer"),
@@ -2182,11 +2181,21 @@ def discipline(prompt, context=None):
         ("structural|load case", "structural-engineer"),
         ("simulation", "simulation-expert"),
         ("knowledge base|ontology", "knowledge-base-curator"),
-        (SOFTWARE, "software-engineer"),
-        ("engineering", "independent-technical-reviewer"),
+        ("shim|flange|mechanical fit", "mechanical-engineer"),
+        ("voltage (?:drop|loss)|supply cable", "electrical-engineer"),
     ):
         if re.search(r"\b(?:" + keywords + r")\b", prompt, re.I):
             return role
+    if re.search(r"\b(?:" + SOFTWARE + r")\b", subject, re.I):
+        return "software-engineer"
+    if isinstance(context, dict) and CONTINUATION.search(prompt):
+        prior_role = context.get("discipline")
+        if prior_role in {role["id"] for role in roles}:
+            return prior_role
+        if isinstance(context.get("subject"), str):
+            return discipline(context["subject"])
+    if re.search(r"\bengineering\b", prompt, re.I):
+        return "independent-technical-reviewer"
     return None
 
 
@@ -2293,6 +2302,16 @@ def stop_parts(clause):
             start = joined.end()
     return [part for part in (*parts, clause[start:].strip()) if part]
 RESUME_REQUEST = re.compile(r"^(?:please\s+)?(?:continue|resume|carry on)\b", re.I)
+GOAL_ACTION = re.compile(r"(?:please\s+)?(?:audit|assess|calculate|check|compare|design|determine|discuss|"
+                         r"evaluate|execute|explain|fix|inspect|plan|review|verify)\b", re.I)
+GOAL_SUBJECT = (
+    r"(?:an?\s+|the\s+)?(?:software\s+(?:architecture|design|requirements?|implementation)|source code|"
+    r"(?:mechanical|electrical|structural|architectural)\s+design|(?:structural\s+)?load case|"
+    r"bearing clearance|shim thickness|voltage (?:drop|loss))\b"
+)
+GOAL_JOIN = re.compile(
+    rf"(?:,\s*|\s+)(?:and(?: then)?|then)\s+(?={GOAL_ACTION.pattern}|{GOAL_SUBJECT})", re.I,
+)
 ROLE_ORDER = re.compile(
     r"^(?:please\s+)?(?:use|assign|select)\s+(?P<roles>.+?)"
     r"\s+(?:(?:as\s+(?:the\s+)?reviewer\s+)?to\s+|for\s+)(?P<subject>.+)$", re.I
@@ -2764,7 +2783,7 @@ def continuation_decision(context, profiles, constraints, excluded_owners):
     )
 
 
-def classify_prompt(prompt, context=None):
+def classify_prompt(prompt, context=None, *, separate=True):
     """Classify a literal request. This function grants no operation authority."""
     clauses, constraints, original = active_clauses(prompt)
     excluded_owners = set()
@@ -2842,6 +2861,8 @@ def classify_prompt(prompt, context=None):
 
     if stop_clauses:
         constraints.extend(stop_clauses)
+        if rest and "goal_routes" in rest:
+            return dict(rest, constraints=list(dict.fromkeys((*constraints, *rest["constraints"]))))
         clauses = retained_clauses
     if not clauses:
         return None
@@ -2851,6 +2872,31 @@ def classify_prompt(prompt, context=None):
     if re.match(r"^(?:please\s+)?(?:correction|correct (?:the )?wording)\b", start, re.I):
         return decision("correction", "correct wording", "read-only", "previous answer", "wording-correction",
                         "Apply the wording correction to the previous answer.")
+    profiles = profile_names()
+    for action in constraint_actions(constraints):
+        match = ROLE_CONSTRAINT.fullmatch(action)
+        if match and (excluded := profiles.get(profile_phrase(match["role"]))):
+            excluded_owners.add(excluded)
+    if separate and not (LOAD_ORDER.fullmatch(start) or stop_clauses):
+        requests = []
+        for raw in original:
+            boundaries = [match.span() for match in GOAL_JOIN.finditer(masked_text(raw))]
+            starts = [0, *(end for _, end in boundaries)]
+            ends = [*(begin for begin, _ in boundaries), len(raw)]
+            action = GOAL_ACTION.match(raw)
+            for begin, end in zip(starts, ends):
+                request = raw[begin:end].strip()
+                if begin and action and not GOAL_ACTION.match(request):
+                    request = f"{action[0]} {request}"
+                requests.append(request)
+        if len(requests) > 1:
+            routes = [classify_prompt(item, context, separate=False) for item in requests]
+            engineering = [row for row in routes if row and row["owner_profile"] and row["mode"] != "wait"]
+            if len({row["owner_profile"] for row in engineering}) > 1:
+                # Only split known engineering goals. Global constraints still apply to every goal.
+                goals = [(item, row) for item, row in zip(requests, routes) if row in engineering]
+                unrouted = [item for item, row in zip(requests, routes) if row not in engineering]
+                return dict(engineering[0], constraints=constraints, goal_routes=goals, unrouted_goals=unrouted)
     if re.search(r"\b(?:report|show|give|check|what is|what's)\s+(?:me\s+)?(?:the\s+)?status\b", active, re.I):
         return decision("status", "read test status" if re.search(r"\btests?\b", active, re.I) else "read status",
                         "read-only", "status receipts", "status-request",
@@ -2859,16 +2905,25 @@ def classify_prompt(prompt, context=None):
                  r"|\b(?:list|show)\b[^.\n]*\binstalled\b[^.\n]*\b(?:skills|components)\b", active, re.I):
         return decision("inventory", "list installed skills", "read-only", "installed inventory",
                         "installed-inventory-request", "Inspect installed component inventory only.")
-
-    profiles = profile_names()
-    for action in constraint_actions(constraints):
-        match = ROLE_CONSTRAINT.fullmatch(action)
-        if match and (excluded := profiles.get(profile_phrase(match["role"]))):
-            excluded_owners.add(excluded)
     if RESUME_REQUEST.match(start):
         if context is None:
-            # The host gives no task to compare. The prompt goes on like each other request without a route.
+            # The host gives no task to compare.
             return None
+        target = RESUME_REQUEST.sub("", start, count=1).strip(" ,")
+        target = re.sub(r"^(?:with|on|to)\s+", "", target, flags=re.I)
+        current = context.get("current_task") if isinstance(context, dict) else None
+        previous = current.get("owner") if isinstance(current, dict) else None
+        owner = discipline(target)
+        if owner and owner != previous and owner != "independent-technical-reviewer":
+            named = re.sub(r"^(?:an?|the)\s+", "", target, flags=re.I)
+            fresh = classify_prompt(". ".join((named, *original[1:])), separate=False)
+            if fresh and fresh["mode"] != "wait":
+                return decision(fresh["intent"], fresh["operation"], fresh["mode"], fresh["evidence_obligation"],
+                                "new-discipline-in-continuation", fresh["next_action"], owner=fresh["owner_profile"],
+                                subject=fresh["subject"], readers=fresh["readers"], skills=fresh["skills"])
+            return decision("continuation", "block dependent continuation", "blocked", "current task scope",
+                            "continuation-target-discipline-changed",
+                            "Identify the decision for the newly named discipline.", owner=owner, subject=target)
         return continuation_decision(context, profiles, constraints, excluded_owners)
 
     load = LOAD_ORDER.fullmatch(start)
@@ -2905,14 +2960,15 @@ def classify_prompt(prompt, context=None):
     step = re.search(STEP_FORMAT, subject, re.I)
     load_case = re.search(r"\b(?:structural\s+load|load\s+case|cas\s+de\s+charges?)\b", subject, re.I)
     clearance = re.search(r"\bbearing\s+clearance\b|\bjeu\s+(?:du|des|de)\s+(?:roulements?|paliers?)\b", subject, re.I)
-    if SOFTWARE_OBJECT.search(subject):
-        inferred = discipline(subject)
+    inferred = discipline(subject)
+    if inferred == "software-engineer" and (SOFTWARE_SUBJECT.search(TOOL_CLAUSE.split(subject, maxsplit=1)[0])
+                                              or SOFTWARE_OBJECT.search(subject)):
+        load_case = clearance = step = None
     elif load_case:
         inferred = "structural-engineer"
     elif clearance:
         inferred = "mechanical-engineer"
     else:
-        inferred = discipline(subject)
         if inferred == "independent-technical-reviewer" and not explicit:
             inferred = None
         if not explicit and FRENCH_REVIEW.match(subject):
@@ -2939,7 +2995,7 @@ def classify_prompt(prompt, context=None):
             owner=explicit or "cad-expert", subject=start, skills=tuple(RECONSTRUCTION_SECTIONS),
         )
     if re.match(r"^(?:please\s+)?(?:fix|repair)\b", subject, re.I):
-        owner = context_owner if context_owner in profiles.values() else None
+        owner = owner or (context_owner if context_owner in profiles.values() else None)
         return decision("execution", "request implementation execution", "authority-check",
                         "trusted authorization and responsible engineer", "free-text-implementation-request",
                         "Identify the responsible engineer and check trusted authorization before implementation.",
@@ -2987,7 +3043,7 @@ def classify_prompt(prompt, context=None):
     audit_request = AUDIT_REQUEST.match(subject)
     audit = audit_request or load_case or clearance or step
     if not audit and not explicit and not re.search(
-        r"^(?:please\s+)?(?:explain|discuss|revise|update|design|develop)\b"
+        r"^(?:please\s+)?(?:explain|discuss|revise|update|design|develop|calculate|determine|assess|evaluate)\b"
         r"|^(?:tractor|product|machine|mechanical|electrical|structural|architectural|software)\s+(?:design|architecture)$",
         subject, re.I
     ):
@@ -3110,6 +3166,11 @@ def fit_work(forms, build):
 
 
 def compact_route(selected, *, store=None, state=None, found=None):
+    return _compact_route(selected, route_obligations(selected, found), store=store, state=state, found=found)
+
+
+def _compact_route(selected, idents, *, store, state, found):
+    """Use only the obligations computed for this selection in this render. Recheck permissions and sources."""
     from .requests import obligation_rows
 
     m = package.manifest()
@@ -3123,7 +3184,6 @@ def compact_route(selected, *, store=None, state=None, found=None):
     references = package.compact_references(
         m, role, mode, skills, operation=selected["operation"], subject=selected["subject"],
     )
-    idents = route_obligations(selected, found)
     payload = dict(selected, detail="compact", package_version=m["version"], obligation_ids=idents,
                    work=dict(**(found or dict(kinds=[], permissions={})), obligations=obligation_rows(idents), authority="NONE"),
                    skills=[] if mode == "wait" else list(skills), skill_references=references)
@@ -3262,6 +3322,59 @@ def current_recall_task(store, state, selected, context):
 def refresh_route_digest(route):
     if "digest" in route:
         route["digest"] = digest({key: value for key, value in route.items() if key != "digest"})
+
+
+def render_goal_routes(store, state, selected):
+    """Keep independent goals usable when a sibling needs a different or unavailable procedure."""
+    constraints = selected["constraints"]
+    actions = tuple(constraint_actions(constraints))
+    profiles = profile_names()
+    routes = []
+    for request, route in selected["goal_routes"]:
+        route = dict(route, constraints=constraints)
+        found = request_work(". ".join((request, *constraints)))
+        obligations = route_obligations(route, found)
+        try:
+            excluded = any(
+                (match := ROLE_CONSTRAINT.fullmatch(action))
+                and profiles.get(profile_phrase(match["role"])) == route["owner_profile"]
+                for action in actions
+            )
+            require(not excluded, "owner-excluded-by-constraint")
+            require(route["mode"] != "local-retrieval" or not any(map(RETRIEVAL_CONSTRAINT.match, actions)),
+                    "retrieval-conflicts-with-constraint")
+            if route["mode"] in package.ROUTE_MODES:
+                route = _compact_route(route, obligations, store=store, state=state, found=found)
+            else:
+                components.require_skills(store, state, components.ROUTER, *route["skills"])
+        except (ValueError, KeyError, package.RouteSourceError, package.RouteSectionError) as error:
+            route = dict(route, mode="blocked", reason=safe_failure(error)["reason"])
+        routes.append((request, dict(route, obligation_ids=obligations), found))
+
+    request, lead, work = next((item for item in routes if item[1]["mode"] != "blocked"), routes[0])
+    fields = ("owner_profile", "mode", "operation", "evidence_obligation", "skills", "obligation_ids", "reason")
+    goals = [dict(request=request, **{key: row[key] for key in fields}) for request, row, _ in routes]
+    guidance = "Route each request with the shared constraints to retrieve its verified procedure sections."
+    work = work_forms(work, lead["obligation_ids"], ". ".join((request, *constraints)), listed=True)[-1]
+    payload = dict(lead, goal_routes=goals, goal_route_guidance=guidance, work=work, **HOOK_CORRECTION.get())
+    if selected["unrouted_goals"]:
+        payload["unrouted_goals"] = selected["unrouted_goals"]
+
+    def render(row):
+        refresh_route_digest(row)
+        if lead["mode"] == "blocked":
+            return dict(decision="block", reason=encode(dict(status="BLOCKED", reason=lead["reason"], route=row)).decode())
+        return hook_context("Routing decision: " + encode(row).decode())
+
+    reply = render(payload)
+    if hook_size(reply) <= MAX_HOOK_BYTES:
+        return reply
+    fields = {"detail", "digest", "package_version", "skill_references"}
+    payload = {key: value for key, value in payload.items() if key not in fields}
+    reply = render(payload)
+    if hook_size(reply) <= MAX_HOOK_BYTES:
+        return reply
+    return hook_fallback(lead, "compact-byte-limit", permitted=False)
 
 
 _UNCLASSIFIED = object()
@@ -3567,6 +3680,8 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     effective = resolve(store, state)
     if not effective["harness"]:
         return {}
+    if "goal_routes" in selected:
+        return render_goal_routes(store, state, selected)
     role = selected["owner_profile"]
     mode = selected["mode"]
     request = selected.get("subject") or "" if prompt is None else prompt
@@ -3593,9 +3708,9 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
 
     try:
         if mode in package.ROUTE_MODES:
-            selected = compact_route(selected, store=store, state=state, found=found)
+            selected = _compact_route(selected, obligations, store=store, state=state, found=found)
         else:
-            selected["obligation_ids"] = route_obligations(selected, found)
+            selected["obligation_ids"] = obligations
             components.require_skills(store, state, components.ROUTER, *selected["skills"])
             if mode == "authority-check" and selected["operation"] == RECONSTRUCTION:
                 require("local" in effective["locations"], "local harness unavailable")
@@ -3737,6 +3852,7 @@ def execution_key(job, snapshot):
         job["input_digest"], job["evidence_digest"], job["revision"], snapshot["host"],
         job["policy_revision"], job["request"].get("conditions", {}), assignment,
         job.get("stage_context", {}).get("scope"),
+        *([job["request"]["procedure_search"]] if "procedure_search" in job["request"] else []),
     ])
 
 
@@ -3768,12 +3884,14 @@ def calculation_basis(state, job, contract, shared):
         procedure=job.get("revision"), policy=job.get("policy_revision"),
         route=[ref.get("route_id"), ref.get("route_revision")], artifact_revision=ref.get("artifact_revision"),
         prerequisites=authorization.get("dependency_pins"),
+        **({"procedure_search": job["request"]["procedure_search"]} if "procedure_search" in job["request"] else {}),
     )
 
 
 def basis_differences(state, contract, current, earlier):
     """Name the parts that differ. A part of the scope has its own name and not the one of its input field."""
-    names = [name for name in current if name != "input" and digest(current[name]) != digest(earlier[name])]
+    names = [name for name in dict.fromkeys((*current, *earlier))
+             if name != "input" and digest(current.get(name)) != digest(earlier.get(name))]
     if "procedure" in names:
         first, second = (state["stages"].get(row["procedure"]) or {} for row in (current, earlier))
         if first.get("host") != second.get("host"):
@@ -6804,6 +6922,8 @@ def execute_next(op):
 
 
 def prepare(store, op, request):
+    from . import procedure
+
     require(
         not request.keys()
         - {
@@ -6815,6 +6935,7 @@ def prepare(store, op, request):
             "stage_ref",
             "recheck",
             "questions",
+            "procedure_search",
         },
         "unexpected operation input",
     )
@@ -6845,6 +6966,8 @@ def prepare(store, op, request):
             .get(op, "local")
         )
         active = state["stages"].get(state["active"].get(op), {}).get("contract", {})
+        if "procedure_search" in request:
+            require(active and runner == "local", "procedure_search requires an active local procedure")
         components.require_skills(store, state, components.ROUTER)
         components.require_reader(store, state, op, reviewed=bool(active.get("cad_reader")))
         require_local_stage(active, policy, op, request.get("stage_ref"))
@@ -7114,6 +7237,8 @@ def prepare(store, op, request):
     job["evidence_contract_digest"] = evidence_contract_digest
     retry_valid = False
     try:
+        if revision is not None:
+            procedure.require_protocol(store, state, revision, snapshot, request)
         job["route"] = route(contract["role"], "local-retrieval", store=store)
         reader = contract.get("cad_reader")
         if reader:
@@ -7367,6 +7492,8 @@ def route_difference(job, old, new):
 
 
 def check(store, state, job, *, dispatch=True, observations=None):
+    from . import procedure
+
     check_identity(store, job)
     policy = resolve(store, state)
     require(policy["harness"], "harness off")
@@ -7401,6 +7528,7 @@ def check(store, state, job, *, dispatch=True, observations=None):
         job.get("stage_ref"),
     )
     require(digest(job["request"]["input"]) == job["input_digest"], "input changed")
+    procedure.require_protocol(store, state, job["revision"], snapshot, job["request"])
     components.require_reader(store, state, job["operation"], reviewed=bool(snapshot["contract"].get("cad_reader")))
     current = route(snapshot["contract"]["role"], "local-retrieval", store=store, state=state)
     prepared, old = job.get("route_digest", digest(job.get("route"))), job_route(state, job)

@@ -800,6 +800,11 @@ def describe(store, state, revision, snapshot):
                      stated_in={}, defects=[f"unreadable contract: {error}"])
         found["absent"] = missing_fields(found["fields"])
     problems.extend(found["defects"])
+    conditions = found["fields"]["conditions"]
+    if type(conditions) is not dict:
+        problems.append("procedure conditions are not declared")
+    elif any(value is None for value in conditions.values()):
+        problems.append("open procedure conditions: " + ", ".join(name for name, value in conditions.items() if value is None))
     if snapshot.get("host") != registry.host():
         problems.append("host changed. Stage and check this procedure again")
     own = list(problems)
@@ -958,6 +963,11 @@ def equality(name, value):
     return f"{name} = {json.dumps(value, ensure_ascii=False, sort_keys=True)}"
 
 
+def protocol_conditions(row):
+    """Return each authored prerequisite or selection condition, in declaration order."""
+    return [*(row.get("prerequisites") or ()), *(row.get("selection") or ())]
+
+
 def stated_conditions(row, request):
     """Return {condition: (verdict, evidence)} of one described procedure or capability, and its missing inputs.
 
@@ -982,7 +992,10 @@ def stated_conditions(row, request):
         same = encode(value) == encode(expected) if present else None
         record(equality(label, expected), same, f"the request gives {equality(label, value)}" if present else None)
 
-    own = row["conditions"] if type(row["conditions"]) is dict else {}
+    own = row["conditions"]
+    if type(own) is not dict:
+        record("procedure conditions are declared", None, None)
+        own = {}
     for name, expected in own.items():
         compare(name, expected, name in given, given.get(name))
     needed = row.get("require_input")
@@ -994,7 +1007,7 @@ def stated_conditions(row, request):
         if name not in own:
             record(f"{row['id']} holds for {equality(name, given[name])}", None, None)
     limits = row.get("limits")
-    for item in [*(row.get("prerequisites") or ()), *(row.get("selection") or ()),
+    for item in [*protocol_conditions(row),
                  *(limits if type(limits) is list else [] if limits is None else [limits])]:
         item = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False, sort_keys=True)
         if item.strip():
@@ -1256,6 +1269,39 @@ def stored_search(store, state, search):
     require(search in found, f"unknown search {search}. List the searches with: "
                              + shlex.join(command_line(store.session, "searches")))
     return found[search]
+
+
+def require_protocol(store, state, revision, snapshot, request):
+    """Require the selected method and its protocol evidence before a local run."""
+    contract = snapshot["contract"]
+    definition = registry.definition(contract)
+    needed = protocol_conditions(definition)
+    conditions = contract.get("conditions")
+    require(type(conditions) is dict, "procedure conditions are not declared")
+    open_scope = [name for name, value in conditions.items() if value is None]
+    require(not open_scope, "open procedure conditions: " + ", ".join(open_scope))
+    search = request.get("procedure_search")
+    if "procedure_search" not in request:
+        require(not needed, "open protocol conditions: " + ". ".join(needed) +
+                ". Supply a selected procedure search with evidence in procedure_search.")
+        return
+    require(isinstance(search, str) and re.fullmatch(r"[0-9a-f]{16}", search),
+            "procedure_search: expected a stored search ID")
+    record = stored_search(store, state, search)
+    selection = record.get("selection") or {}
+    require(selection.get("kind") == "procedure" and selection.get("id") == contract["operation"]
+            and selection.get("revision") == revision, "procedure_search: selection differs from the active method revision")
+    require(encode(record["conditions"]) == encode(request.get("conditions", {}))
+            and encode(record["input"]) == encode(request["input"]),
+            "procedure_search: conditions or input differ from the selected search")
+    row = dict(statement(snapshot)["fields"], kind="procedure", id=contract["operation"],
+               require_input=contract.get("require_input"))
+    stated, _ = stated_conditions(row, record)
+    answers = [answer for answer in record["answers"] if answer["condition"] in stated]
+    assessed = applicability(stated, read_answers(answers, stated.keys()), strict=True)
+    require(assessed["state"] == "applies",
+            "protocol evidence does not establish: " + ". ".join(
+                item["condition"] for item in (*assessed["differs"], *assessed["unknown"])))
 
 
 def selection_view(store, state, record, rows):

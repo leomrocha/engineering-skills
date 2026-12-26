@@ -285,8 +285,11 @@ def run_issues(area):
         out = relative(store, folder)
         before = last_iteration(folder)
         reply = call(program_words(store, ENGINE, "findings", "--out", out, "--area", area, "--log", relative(store, log_folder(store)),
-                                   "--targets", targets, "--limit", ISSUES), store, held)
+                                   "--targets", targets, "--limit", ISSUES, "--if-needed"), store, held)
         after = last_iteration(folder)
+        if not reply["total"] and (not after or after.get("end")):
+            return dict(status="IDLE", iteration=None, issues=[], total=0, next=[],
+                        without_target=reply["without_target_total"], damaged=reply["damaged"])
         steps = [shown_command(store, ENGINE, "end", "--out", out)]
         if reply["findings"]:
             steps = [shown_command(store, ENGINE, "brief", "--out", out, "--item", reply["findings"][0]["item"]),
@@ -335,13 +338,14 @@ def run_memory(store, folder, held):
         missing.append(dict(source="project log", reason="the project has no project log. eng_sk capture on creates it"))
     state = operations.readable_journal(store, store.snapshot())
     found = workflow_usage.proposals(store, state)
+    coverage = workflow_usage.decision_coverage(store, state)
     rows = found["proposals"]
     records = sum(isinstance(job, dict) and operations.own_job(store, job) for job in state["jobs"].values())
     values = dict(repeated_causes=(sum(row["kind"] == "rule" for row in rows), "causes"),
                   proposals_without_answer=(sum(row["decided"] is None for row in rows), "proposals"))
     number, end = line["iteration"], clock()
     report = dict(identity=dict(area="memory", iteration=number, start=line["start"], end=end, commit=line["commit"]),
-                  collected=collected, compaction=compaction, records=records, missing=missing, **found,
+                  collected=collected, compaction=compaction, records=records, missing=missing, decision_coverage=coverage, **found,
                   statistics=dict(iteration=dict(area="memory", target=folder.name, number=number, commit=line["commit"], start=line["start"],
                                                  end=end),
                                   measure=[measure(name, value, unit, records) for name, (value, unit) in values.items()], issue=[], change=[]))
@@ -352,6 +356,13 @@ def run_memory(store, folder, held):
             *(f"- `{name}`: {value} {unit}" for name, (value, unit) in values.items()),
             *(f"- Missing: {row['source']}. {row['reason']}" for row in missing), "", "## Proposals", "",
             *([f"- `{row['id']}`, {row['kind']}, {row['count']} times: {row['text']}" for row in rows] or ["None."])]
+    text += ["", "## Decision evidence", "",
+             f"Stored results match {coverage['matching_job']} of {coverage['declared']} declared checks and targets.",
+             f"The journal contains {len(coverage['reported'])} reports with duty fields and "
+             f"{coverage['without_duties']} without them and {coverage['unreadable']} unreadable records or collections. "
+             "This comparison cannot establish current engineering validity.",
+             *(f"- Goal `{row['goal']}`, request `{row['request_id']}` — {row['status']}" for row in coverage["gaps"]),
+             *(f"- `{work['task']}`, {row['field']} — {row['finding']}" for work in coverage["reported"] for row in work["checks"])]
     save(place / "report.md", ("\n".join(text) + "\n").encode())
     line["end"] = end
     write_lines(path, lines)

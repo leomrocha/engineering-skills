@@ -421,6 +421,55 @@ class ProposalTest(EngineCase):
         self.unchanged()
 
 
+class DevelopmentMeasures(unittest.TestCase):
+    def test_summary_separates_log_outcomes_and_proposal_application(self):
+        identity = dict(iteration=1, area="engine")
+        for state, commit, refs, limits in [
+                ("fixed", "abc", ["1:1", "1:2"], []), ("fixed", None, ["1:1", "1:2"], ["one target"]),
+                ("not fixed", None, [], ["missing check", "wrong scope"]),
+                ("partly fixed", None, None, None), ("obsolete", None, [], []),
+                ("not fixed", "abc", ["1:1", "1:3"], []), ("fixed", "def", [], None)]:
+            issue = dict(item="test", state=state, ref="1:1", log_refs=refs, count_before=None, count_after=1, returns=0)
+            change = dict(proposal="path", cause="bad output", test="test_effect", blocks_apply=limits,
+                          result="applied" if commit else "proposal", commit=commit)
+            summary = engine_loop.report_text(dict(identity=identity, statistics=dict(measure=[]),
+                                                   issues=[issue], changes=[change]))
+            self.assertIn(f'marks {int(state == "fixed")} of 1', summary)
+            self.assertIn(f'applied {int(bool(commit))} of 1', summary)
+            self.assertIn("Project log entries", summary)
+            self.assertIn("not measured", summary)
+            self.assertEqual(summary.count("Application limit"), len(limits or []))
+        empty = engine_loop.report_text(dict(identity=identity, statistics=dict(measure=[]), issues=[], changes=[]))
+        self.assertIn('no proposals', empty)
+        self.assertIn('no issues', empty)
+
+    def metrics(self, start, end, tests):
+        return {r['name']: r for r in engine_loop.development_measures(
+            start, end, [dict(result='proposal'), dict(result='applied')], tests)}
+
+    def test_elapsed_includes_waits_but_no_fabricated_time(self):
+        start = '2026-01-01T10:00:00Z'
+        for end, expected in [('2026-01-01T10:01:00Z', 60), (start, 0), ('2026-01-01T11:00:02.5+01:00', 2.5),
+                              (None, None), ('invalid', None), ('2025-01-01T10:00:00Z', None),
+                              ('2026-01-01T12:30:45', None)]:
+            with self.subTest(end=end):
+                result = self.metrics(start, end, [])
+                self.assertEqual(result['development_elapsed_s']['value'], expected)
+                self.assertEqual(result['applied_proposals']['value'], 1)
+                self.assertIsNone(result['candidate_ran']['value'])
+
+    def test_accounting_preserves_partial_coverage_and_no_duplicate_successes(self):
+        good = dict(ran=3, passed_count=2, skipped=0, elapsed_s=1.5)
+        for other in (good, dict(good, ran=5), dict(good, ran=0), {}, None, dict(ran=True), dict(ran=-1),
+                      dict(ran=float('nan'))):
+            with self.subTest(other=other):
+                rows = self.metrics(None, None, [good, other])
+                complete = isinstance(other, dict) and 'passed_count' in other
+                self.assertEqual(rows['candidate_ran']['value'], 3 + other['ran'] if complete else None)
+                self.assertEqual(rows['candidate_passed_count']['value'], 4 if complete else None)
+                self.assertEqual(rows['candidate_elapsed_s']['conditions']['recorded'], 2 if complete else 1)
+
+
 class EndTest(EngineCase):
     def setUp(self):
         super().setUp()
@@ -484,15 +533,42 @@ class SandboxTest(EngineCase):
     def test_the_default_runs_both_tests_in_the_sandbox(self):
         self.repeated()
         self.findings()
-        reply = self.call('propose', '--change', self.change(), code=None)
+        # Keep the fixture HOME for the launcher and give only the uv runtime check
+        # the home directory that holds the active project interpreter.
+        code = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv.pop(1))
+runtime_home = Path(sys.argv.pop(1))
+import engine_loop
+
+sandbox = engine_loop.improve.loop_sandbox
+check_uv_runtime = sandbox.project_uv_runtime
+
+def check_with_runtime_home(base):
+    with patch.object(Path, 'home', return_value=runtime_home):
+        return check_uv_runtime(base)
+
+sandbox.project_uv_runtime = check_with_runtime_home
+sys.exit(engine_loop.main(sys.argv[1:]))
+"""
+        done = subprocess.run([sys.executable, '-B', '-c', code, str(PROGRAM.parent), str(Path.home()),
+                               '--root', str(self.root), 'propose', '--out', str(self.out),
+                               '--change', str(self.change())],
+                              env=self.env, capture_output=True, text=True)
+        self.assertIn(done.returncode, (0, 1), done.stdout + done.stderr)
+        reply = json.loads(done.stdout)
         if 'the test sandbox is not available' in (reply['cause'] or ''):
-            # No test runs outside the sandbox without the option --no-sandbox, so no proposal exists.
+            self.assertEqual(done.returncode, 1)
             self.assertEqual((reply['status'], reply['before']), ('refused', {EQUAL: None}))
             self.assertFalse((self.out / 'iteration-1/proposals').exists())
             self.skipTest(reply['cause'])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual((reply['before'], reply['after']), ({EQUAL: 'failure'}, {EQUAL: 'passed'}))
         stored = json.loads(Path(reply['proposal']).read_text())
-        self.assertNotEqual(stored['test_result']['isolation'], 'none')
+        self.assertEqual(stored['test_result']['isolation'], 'sandbox-exec' if sys.platform == 'darwin' else 'bwrap')
 
 
 if __name__ == '__main__':
