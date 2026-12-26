@@ -595,9 +595,9 @@ After a stop, repeat the cleanup with the command `run`. A file of the earlier l
     uv run python -B kb/loop_cleanup.py [--root DIR] list --out DIR [--policy FILE] [--log DIR] [--limit N|all]
     uv run python -B kb/loop_cleanup.py [--root DIR] run --out DIR [--policy FILE] [--log DIR]
 
-`list` shows the files and changes none. `run` works on the highest `iteration-N` of `DIR`. Exit code 0: done. Exit code 1: stopped or incomplete, with the cause. Exit code 2: wrong input.
+`list` shows the files and changes none. `run` works on the highest `iteration-N` of `DIR` that holds `report.json`, so a stopped cleanup has its repeat also after the next `findings`. Exit code 0: done. Exit code 1: stopped or incomplete, with the cause. Exit code 2: wrong input.
 
-`cleanup.json` holds each removed path with `bytes`, `class` and `reason`, the sums of each class (`classes`), the proofs (`steps`), the counts of the files that stay for each reason (`stays`) and `errors`.
+`cleanup.json` holds each removed path with `bytes`, `class` and `reason`, the sums of each class (`classes`), the proofs (`steps`), the counts of the files that stay for each reason (`stays`), the folders that the program cannot read (`unread_folders`) and `errors`.
 
 **Classes.**
 
@@ -615,7 +615,9 @@ After a stop, repeat the cleanup with the command `run`. A file of the earlier l
 
 **Files that stay.** The reason stands in `stays`.
 
-- A file that a record or a program names. Records are the tracked text files, the text files below `tmp/` and `_local/`, the entries of the project log and the messages of the tags. A named folder below a direct child of `tmp/` or `_local/` protects its files. A record of the same place protects nothing, and the lists of the cleanup are no records.
+- A file that a record or a program names. Records are the tracked text files, the text files below `tmp/` and `_local/` with each name ending and without one, the entries of the project log and the messages of the tags. A file with a zero byte in its first 8,192 bytes is no text, except UTF-16 text with its byte order mark. Capital letters make no difference between two paths. A named folder below a direct child of `tmp/` or `_local/` protects its files. A record of the same place protects nothing, and the lists of the cleanup are no records.
+- A database that a catalog names. When a catalog is not readable, each SQLite file stays.
+- Each file below `tmp/` and `_local/`, when the program cannot read a record or a folder of the repository. Each index, when it cannot read a folder below the parent folder of the repository or below `database_roots`. An unreadable folder of the temporary folders stops nothing, because other programs own such folders: `unread_folders` names it.
 - A file of a running workflow: a process holds the file or its place, a command line or a working folder names it, or the place changed in the last `min_age_hours` hours. The program asks `lsof` and `ps`. Without them, only the class `iteration-file` goes. For this class, only a process that holds the file counts.
 - A tracked file, a symbolic link, its target, and a path of `never`.
 - An index of a closed knowledge base (`closed`), an index above `largest_index_bytes`, and each index and each group of equal files when the repository has no policy file of its own.
@@ -624,7 +626,7 @@ The first line of `DIR/iterations.jsonl` gives the start of the loop. An entry o
 
 **Policy.** `tools/improvement-loop/cleanup.json` holds `min_age_hours`, `duplicate_min_bytes`, `largest_index_bytes`, `places` (`path` below `tmp/` and `class`: `commit-copy`, `test-cache` or `temporary-log`), `never`, `not_records` (files that name paths and protect none) and `database_roots`. `*` stays inside one part of a path. The optional file `_local/cleanup.json` of the user adds protection: `never`, `closed` (the first characters of the names of cache files) and `database_roots`.
 
-**Limits.** An index whose database lies outside the searched folders goes, and the next search builds it again: add the folder to `database_roots`. A path that a program joins from several texts names no file. `lsof` can hide the processes of another user. The cleanup reads each text file below `tmp/` and `_local/`, so it needs minutes when these folders hold gigabytes.
+**Limits.** An index whose database lies outside the searched folders goes, and the next search builds it again: add the folder to `database_roots`. A path that a program joins from several texts names no file. A saved reply of `list` below `tmp/` or `_local/` names each listed file, so these files stay: `not_records` takes such a file. `lsof` can hide the processes of another user. The cleanup reads each text file below `tmp/` and `_local/`, so it needs minutes when these folders hold gigabytes.
 
 No iteration deletes a database of a knowledge base, a source file under `_local/sources/` or a source list. With `IMPROVEMENT_LOOP_PRESERVE_HISTORY=1` the cleanup removes nothing.
 

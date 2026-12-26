@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -215,6 +216,63 @@ class ClassTest(CleanupCase):
         self.assertEqual(self.listed()[0], {})
 
 
+    def databases(self):
+        """A live database below tmp/ and an older file with equal bytes."""
+        live = self.write('tmp/data/plant/live.sqlite3')
+        live.unlink()
+        with contextlib.closing(sqlite3.connect(live)) as db:
+            db.execute('CREATE TABLE seal(size)')
+            db.commit()
+        copy = self.write('tmp/a/copy.sqlite3', live.read_bytes())
+        os.utime(copy, (1_000_000, 1_000_000))
+        return live, copy
+
+    def test_a_database_of_a_catalog_stays_and_its_copy_goes(self):
+        live, copy = self.databases()
+        self.goes('tmp/data/plant/live.sqlite3', 'duplicate')
+        self.write('.engineering-skills/data.json', json.dumps(dict(catalog='catalog.json')))
+        self.write('catalog.json', json.dumps(dict(plant='tmp/data/plant/live.sqlite3')))
+        self.stays('tmp/data/plant/live.sqlite3', 'a catalog names this database')
+        self.assertEqual([row['class'] for row in self.call('run')['classes']], ['duplicate'])
+        self.assertEqual((live.is_file(), copy.exists()), (True, False))
+
+    def test_an_unreadable_catalog_keeps_each_database_and_no_other_file(self):
+        self.databases()
+        for name in ('tmp/a/1.bin', 'tmp/b/2.bin'):
+            self.write(name, b'd' * BIG)
+        self.write('.engineering-skills/data.json', json.dumps(dict(catalog='catalog.json')))
+        self.write('catalog.json', '{')
+        items, stays = self.listed()
+        self.assertEqual(set(items.values()), {'duplicate'})
+        self.assertEqual(len(items), 1)
+        for name in ('tmp/data/plant/live.sqlite3', 'tmp/a/copy.sqlite3'):
+            self.assertIn('the catalog of the knowledge bases is not readable', stays[name])
+
+    def test_an_unreadable_folder_keeps_the_index_only_where_a_database_can_stand(self):
+        index = self.cached()
+        other = self.base / 'temporary/service'
+        for folder, kept in ((other, False), (self.root / 'data', True)):
+            folder.mkdir()
+            folder.chmod(0)
+            self.addCleanup(folder.chmod, 0o700)
+            if os.access(folder, os.R_OK):
+                self.skipTest('this user reads each folder')
+            if folder == other:
+                # The parent folder of the repository holds the temporary folder of a test in no other case.
+                self.assertFalse(other.is_relative_to(self.root.parent))
+            reply = self.call('list')
+            self.assertEqual(str(index) in [row['path'] for row in reply['items']], not kept)
+            self.assertIn(folder.name, [Path(row['path']).name for row in reply['unread_folders']])
+        self.stays(str(index), 'can hold its database and is not readable')
+
+    def test_a_link_in_the_cache_stays(self):
+        index = self.cached()
+        real = self.base / 'real.sqlite3'
+        index.rename(real)
+        index.symlink_to(real)
+        self.stays(str(index), 'a symbolic link')
+
+
 class CacheFileCase(CleanupCase):
     def setUp(self):
         super().setUp()
@@ -233,6 +291,46 @@ class RecordTest(CacheFileCase):
                 record = self.write(name, text)
                 self.stays(self.file, loop_cleanup.NAMED)
                 record.unlink()
+
+    def test_each_name_ending_and_encoding_of_a_text_is_a_record(self):
+        texts = {'use': b'#!/bin/sh\ncat %s\n', 'a.html': b'<a href="../%s">', 'a.mjs': b'read("%s")', 'a.log': b'\x1b[32m%s\x1b[0m',
+                 'A.MD': b'%s', 'a.jsonl': b'"\\u001b[32m%s\\u001b[0m"', 'a.yml': b'file: %s', 'a.utf16': None}
+        for name, text in texts.items():
+            with self.subTest(name=name):
+                record = self.write(f'_local/{name}', self.file.encode('utf-16') if text is None else text % self.file.encode())
+                self.stays(self.file, loop_cleanup.NAMED)
+                record.unlink()
+        self.write('_local/a.bin', b'\0' + self.file.encode())
+        os.mkfifo(self.root / '_local/pipe')
+        self.goes(self.file, 'test-cache')
+
+    def test_a_path_beside_another_script_or_with_capital_letters(self):
+        for text in (f'\u8a3c\u62e0\u306f{self.file}\u3067\u3059\u3002', f'{self.file}\u060c \u0627', self.file.upper(), f'a\u00a0{self.file}\u00a0b'):
+            for form in (text, json.dumps(text)):
+                with self.subTest(form=form):
+                    self.write('_local/a.md', form)
+                    self.stays(self.file, loop_cleanup.NAMED)
+
+    def test_each_form_of_a_special_sign(self):
+        files = ['/w/tmp/my data/r.bin', '/w/tmp/pi\u00e8ce/r.bin', '/w/tmp/ma\u00df/r.bin', '/w/tmp/\u8a66\u9a13/r.bin']
+        names = loop_cleanup.Names('/w', files, [])
+        for number, texts in enumerate(((r'cat tmp/my\ data/r.bin', '(../my%20data/r.bin)', 'tmp/MY Data/r.bin'),
+                                        ('tmp/PI\u00c8CE/r.bin', 'tmp/pie\u0300ce/r.bin', r'tmp/pi\u00E8ce/r.bin', 'tmp/pi%C3%A8ce/r.bin'),
+                                        ('tmp/ma\u00df/r.bin', 'tmp/MA\u00df/r.bin'), ('tmp/\u8a66\u9a13/r.bin',))):
+            for text in texts:
+                with self.subTest(text=text):
+                    self.assertEqual(names.of(text.encode(), '/w/tmp/n'), {files[number]})
+
+    def test_an_unreadable_folder_keeps_the_work_files(self):
+        folder = self.write('_local/notes/a.md', self.file).parent
+        folder.chmod(0)
+        self.addCleanup(folder.chmod, 0o700)
+        if os.access(folder, os.R_OK):
+            self.skipTest('this user reads each folder')
+        self.stays(self.file, '_local/notes can hold a record and is not readable')
+        reply = self.call('run')
+        self.assertEqual((reply['removed'], (self.root / self.file).is_file()), (0, True))
+        self.assertEqual([row['path'] for row in json.loads((self.root / reply['cleanup']).read_text())['unread_folders']], ['_local/notes'])
 
     def test_the_log_a_tag_and_a_tracked_file_name_a_file(self):
         self.git('-c', 'tag.gpgsign=false', 'tag', '-a', 'r1', '-m', f'evidence {self.file}')
@@ -298,6 +396,21 @@ class ExclusionTest(CacheFileCase):
         os.utime(path, (1_000_000, 1_000_000))
         self.policy(min_age_hours=3)
         self.stays(self.file, 'a change in the last 3 hours')
+
+    def test_a_held_file_with_an_accent_or_a_backslash_stays_in_the_c_locale(self):
+        for name in ('tmp/parts/a/cache/cl\u00e9.bin', 'tmp/parts/a/cache/a\\x.bin'):
+            path = self.write(name)
+            for place in (dict(stdin=path.open('rb'), cwd=self.base), dict(stdin=subprocess.DEVNULL, cwd=self.base, args=[str(path)])):
+                with self.subTest(name=name, place=place):
+                    process = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', *place.pop('args', [])], **place)
+                    try:
+                        time.sleep(0.3)
+                        self.stays(name, 'a process uses it', env=dict(self.env, LC_ALL='C', LANG='C'))
+                    finally:
+                        process.kill()
+                        process.wait()
+                        if hasattr(place['stdin'], 'close'):
+                            place['stdin'].close()
 
     def test_without_lsof_only_iteration_files_go(self):
         programs = self.base / 'programs'
@@ -374,6 +487,17 @@ class StepTest(CleanupCase):
         self.assertIn('leaks', self.stopped('measures')['reason'])
         (self.out / 'iteration-1/report.json').unlink()
         self.stopped('measures')
+
+    def test_a_wrong_report_stops_the_cleanup_with_its_reason(self):
+        self.report(value=2 ** 70)
+        self.assertIn('64 bits', self.stopped('measures')['reason'])
+        (self.out / 'iteration-1/report.json').write_text(json.dumps(dict(identity=dict(iteration=1), findings=dict(reopened=['x']))))
+        self.assertIn('wrong type', self.stopped('measures')['reason'])
+
+    def test_run_repeats_the_cleanup_of_the_last_iteration_with_a_report(self):
+        (self.out / 'iteration-2/start').mkdir(parents=True)
+        reply = self.call('run')
+        self.assertEqual((reply['status'], reply['removed'], Path(reply['cleanup']).parts[-3]), ('done', 1, 'iteration-1'))
 
     def test_a_stop_at_the_report(self):
         (self.out / 'iteration-1/report.md').unlink()

@@ -85,7 +85,7 @@ def within(root, path):
 def read_object(data, name):
     try:
         value = json.loads(data)
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         raise ValueError(f'{name} holds no JSON: {error}') from None
     if not isinstance(value, dict):
         raise ValueError(f'{name} holds no JSON object')
@@ -95,11 +95,12 @@ def read_object(data, name):
 # The rows of one report
 
 def whole(value):
-    return isinstance(value, int) and not isinstance(value, bool)
+    """An integer that a cell of SQLite holds."""
+    return isinstance(value, int) and not isinstance(value, bool) and -2 ** 63 <= value < 2 ** 63
 
 
 def number(value):
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    return whole(value) or isinstance(value, float) and math.isfinite(value)
 
 
 def row(name, moment, value, unit, cases, conditions, better, cause=None):
@@ -186,7 +187,10 @@ def rows_of_report(report, iteration_id=None, source=None, digest=None):
     """The rows of the tables iteration, measure, issue and change of one report.
 
     The key statistics gives them, else the sections of a report of an earlier version. ValueError names a wrong row."""
-    statistics = report['statistics'] if 'statistics' in report else derived(report)
+    try:
+        statistics = report['statistics'] if 'statistics' in report else derived(report)
+    except (AttributeError, TypeError) as error:
+        raise ValueError(f'a section of the report has a wrong type: {error}') from None
     if not isinstance(statistics, dict):
         raise ValueError('statistics is no object')
     head = statistics.get('iteration')
@@ -212,16 +216,16 @@ def rows_of_report(report, iteration_id=None, source=None, digest=None):
             raise ValueError(f'{text}: a second row with this name and moment')
         seen.add((name, moment))
         if value is not None and not number(value):
-            raise ValueError(f'{text}: the value {value!r} is no number')
+            raise ValueError(f'{text}: the value {value!r} is no number of 64 bits')
         if item.get('cases') is not None and not whole(item['cases']):
-            raise ValueError(f'{text}: the count of the cases {item["cases"]!r} is no integer')
+            raise ValueError(f'{text}: the count of the cases {item["cases"]!r} is no integer of 64 bits')
         if item.get('conditions') is not None and not isinstance(item['conditions'], dict):
             raise ValueError(f'{text}: the conditions are no object')
         if item.get('better') not in (None, 'lower', 'higher'):
             raise ValueError(f'{text}: better is {item["better"]!r} and not lower, higher or null')
         version = item.get('definition_version')
         if version is not None and not isinstance(version, str) and not number(version):
-            raise ValueError(f'{text}: the version of the definition is no number and no text')
+            raise ValueError(f'{text}: the version of the definition is no number of 64 bits and no text')
         result['measure'].append(dict(
             iteration_id=iteration_id, name=name, moment=moment, definition_version=version, value=value, unit=cell(item.get('unit')),
             cases=item.get('cases'), conditions=None if item.get('conditions') is None else cell(item['conditions']),
@@ -232,13 +236,23 @@ def rows_of_report(report, iteration_id=None, source=None, digest=None):
             raise ValueError(f'issue {item.get("ref")!r}: an issue needs the reference of its group')
         for key in ('count_before', 'count_after', 'returns'):
             if item.get(key) is not None and not whole(item[key]):
-                raise ValueError(f'issue {item["ref"]!r}: {key} is no integer')
+                raise ValueError(f'issue {item["ref"]!r}: {key} is no integer of 64 bits')
         result['issue'].append(dict(iteration_id=iteration_id, ref=item['ref'], count_before=item.get('count_before'),
                                     count_after=item.get('count_after'), returns=item.get('returns'), state=cell(item.get('state'))))
     for position, item in enumerate(lists['change'], 1):
         result['change'].append(dict(iteration_id=iteration_id, position=position, commit_id=cell(item.get('commit')),
                                      **{key: cell(item.get(key)) for key in ('proposal', 'cause', 'test', 'result')}))
-    return result
+    return encoded(result)
+
+
+def encoded(tables):
+    """The rows. ValueError names a text that SQLite cannot store: JSON permits one half of a surrogate pair."""
+    for table, rows in tables.items():
+        for item in rows:
+            for key, value in item.items():
+                if isinstance(value, str) and any('\ud800' <= sign <= '\udfff' for sign in value):
+                    raise ValueError(f'{table}: {key} holds a text without a UTF-8 form: {ascii(value)}')
+    return tables
 
 
 def rows_of_cleanup(cleanup, iteration_id, source, digest):
@@ -254,8 +268,10 @@ def rows_of_cleanup(cleanup, iteration_id, source, digest):
             isinstance(item, dict) and isinstance(item.get('class'), str)
             and all(item.get(key) is None or whole(item[key]) for key in ('files', 'bytes')) for item in classes):
         raise ValueError('cleanup.json holds a wrong list classes')
-    return [{'iteration_id': iteration_id, 'class': item['class'], 'files': item.get('files'), 'bytes': item.get('bytes'),
-             'source_file': source, 'source_sha256': digest} for item in classes]
+    if len({item['class'] for item in classes}) < len(classes):
+        raise ValueError('cleanup.json names one class two times')
+    return encoded(dict(cleanup=[{'iteration_id': iteration_id, 'class': item['class'], 'files': item.get('files'),
+                                  'bytes': item.get('bytes'), 'source_file': source, 'source_sha256': digest} for item in classes]))['cleanup']
 
 
 def read_report(root, path):

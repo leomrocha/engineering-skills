@@ -9,6 +9,7 @@
   {"path": "tmp/architecture-results/*/cache", "class": "test-cache"}
  ],
  "never": ["_local/code-reviews", "tmp/test-cache", "tmp/worktrees", "tmp/build-*"],
- "not_records": ["tmp/dreamon/cache-list.json", "tmp/dreamon/cache-cleanup.json", "tmp/dreamon/copies-of-commit.json"],
+ "not_records": ["tmp/dreamon/cache-list.json", "tmp/dreamon/cache-cleanup.json", "tmp/dreamon/copies-of-commit.json",
+                 "tmp/architecture-results/*/real-list.log", "tmp/architecture-results/*/*/real-list.log"],
  "database_roots": []
 }

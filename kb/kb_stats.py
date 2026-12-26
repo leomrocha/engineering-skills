@@ -141,14 +141,15 @@ def server_store(copy):
 def leftover_files(known):
     """Each file of the user cache whose name belongs to no path of known: dict(path, bytes, folder).
 
-    known: the first 24 characters of the SHA-256 of the resolved path of each database. The name of a file starts with them."""
+    known: the first 24 characters of the SHA-256 of the resolved path of each database. The name of a file starts with them.
+    A symbolic link counts with the bytes of its target."""
     found = []
     for name in ('kb-search', 'kb-vectors', 'kb-checks'):
         folder = local_models.cache_folder() / name
         for item in sorted(folder.iterdir()) if folder.is_dir() else []:
             try:
-                if item.name[:24] not in known and stat.S_ISREG(item.lstat().st_mode):
-                    found.append(dict(path=item, bytes=item.lstat().st_size, folder=name))
+                if item.name[:24] not in known and stat.S_ISREG(item.stat().st_mode):
+                    found.append(dict(path=item, bytes=item.stat().st_size, folder=name))
             except OSError:
                 continue
     return found

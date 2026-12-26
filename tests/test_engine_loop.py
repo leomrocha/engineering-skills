@@ -465,6 +465,17 @@ class EndTest(EngineCase):
         self.assertEqual([(row['value'], row['absent_cause']) for row in measures if row['moment'] == 'before'],
                          [(None, 'the iteration stored no counts at its start')] * 3)
 
+    def test_a_wrong_policy_file_stops_end_before_the_iteration_has_its_end(self):
+        self.repeated()
+        self.findings()
+        policy = self.root / '_local/cleanup.json'
+        policy.write_text('{"closd": []}')
+        self.assertIn('closd unknown', self.call('end', code=2)['cause'])
+        self.assertEqual([row['end'] for row in self.records()], [None])
+        policy.unlink()
+        reply = self.call('end')
+        self.assertEqual((reply['status'], reply['iteration']), ('done', 1))
+
     def test_end_needs_findings(self):
         self.assertIn('findings writes it', self.call('end', code=2)['cause'])
 

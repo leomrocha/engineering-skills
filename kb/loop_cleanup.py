@@ -9,9 +9,11 @@ kb/engine_loop.py call end_iteration. Each command prints one JSON object. Exit 
 incomplete, with the cause. Exit code 2: wrong input.
 
 A file stays when a proof is absent: a record names it, a process holds it, its place changed in the last hours, or a program
-that shows this is absent. The reply and cleanup-list.json give the reason of each file that stays.
+that shows this is absent. The reply and cleanup-list.json give the reason of each file that stays, and unread_folders names
+each folder that the program cannot read.
 """
 import argparse
+import codecs
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 import fcntl
@@ -54,7 +56,6 @@ CLASSES = ('iteration-file', *PLACES, 'stale-index', 'log-segment', 'duplicate')
 DEFAULTS = {'min_age_hours': 3, 'duplicate_min_bytes': 1_000_000, 'largest_index_bytes': 1_000_000, 'places': [], 'never': [],
             'not_records': [], 'database_roots': []}
 OWN_KEYS = ('never', 'closed', 'database_roots')
-RECORD_SUFFIXES = ('.md', '.txt', '.json', '.jsonl', '.py', '.js', '.sh', '.toml', '.yaml', '.csv')
 SIDE_FILES = ('-wal', '-journal', '-shm')
 MANY_BYTES = 200_000_000        # above it, several processes read the records
 NO_POLICY = 'the repository has no cleanup policy of its own'
@@ -131,7 +132,9 @@ def program_lines(*command):
     """The output lines of a program that shows the processes, or None when it is absent or shows nothing."""
     if shutil.which(command[0]) is None:
         return None
-    lines = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL).stdout.decode('utf-8', 'surrogateescape').splitlines()
+    # In the C locale, ps and lsof write codes in place of the bytes of an accent.
+    lines = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL='C.UTF-8')
+                           ).stdout.decode('utf-8', 'surrogateescape').splitlines()
     return lines or None
 
 
@@ -150,10 +153,11 @@ class Processes:
             elif line[:1] == 'f':
                 kind = line[1:]
             elif line[:1] == 'n' and line[1:2] == '/' and pid != os.getpid():
+                plain = os.fsdecode(logbook.lsof_name(os.fsencode(line[1:])))
                 if kind == 'cwd':
-                    self.folders[pid] = line[1:]
+                    self.folders[pid] = plain
                 else:
-                    self.held.add(line[1:])
+                    self.held |= {line[1:], plain}
         rows = {}
         for line in listed or []:
             found = re.match(r'\s*(\d+)\s+(\d+)\s(.*)', line)
@@ -177,18 +181,32 @@ class Processes:
 DELIMITER = r'\s"\'`<>|()\[\]{},;*?=\\:#'
 TOKEN = re.compile(rb'[^\s"\'`<>|()\[\]{},;*?=\\:#\x00]+')
 SPECIAL = re.compile(rf'[{DELIMITER}]|[^\x00-\x7f]')
-ESCAPE = re.compile(rb'\\[nrtfb]')     # an earlier backslash of the same escape is a delimiter
+# Escapes of a text and the colors of a terminal. An earlier backslash of the same escape is a delimiter.
+ESCAPE = re.compile(rb'(?:\x1b|\\u001[bB]|\\x1[bB]|\\033)\[[0-9;]*[A-Za-z]|\\(?:[nrtfb]|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2})')
 VARIABLE = re.compile(r'^\$\w+/')
+ASCII_PART = re.compile(rb'[\x21-\x7e]+')      # a path can stand directly beside the signs of another script
 
 
-def spellings(name):
-    """The bytes of a name in a text: UTF-8 and the escapes of JSON, in both normal forms."""
-    found = set()
+def fold(name):
+    """A path for a comparison. Capital letters and the two forms of an accent count as equal, as on a volume of macOS."""
+    return name.lower() if name.isascii() else unicodedata.normalize('NFC', name).casefold()
+
+
+def spelled(name):
+    """The pattern of a name in the bytes of a text: UTF-8 and the escapes of JSON, of a link and of a shell, in both normal
+    forms, with small and capital letters."""
+    forms = []
     for form in ('NFC', 'NFD'):
-        text = unicodedata.normalize(form, name)
-        found |= {text.encode('utf-8', 'surrogateescape'), json.dumps(text).strip('"').encode(),
-                  json.dumps(text, ensure_ascii=False).strip('"').encode('utf-8', 'surrogateescape')}
-    return found
+        text = b''
+        for char in unicodedata.normalize(form, name):
+            signs = {spell for sign in (char, char.lower(), char.upper())
+                     for spell in (sign.encode('utf-8', 'surrogateescape'), json.dumps(sign)[1:-1].encode())}
+            if SPECIAL.search(char):
+                signs |= {b''.join(b'%%%02X' % byte for byte in sign) for sign in signs if b'\\' not in sign}
+                signs |= {b'\\' + sign for sign in signs if len(sign) == 1}
+            text += b'(?:' + b'|'.join(map(re.escape, sorted(signs))) + b')' if len(signs) > 1 else re.escape(*signs)
+        forms.append(text)
+    return b'|'.join(dict.fromkeys(forms))
 
 
 class Names:
@@ -196,17 +214,19 @@ class Names:
 
     def __init__(self, root, files, folders):
         self.root, self.home = str(root), str(Path.home())
-        self.paths = dict.fromkeys(files, 'file') | dict.fromkeys(folders, 'folder')
+        self.paths, special = {}, {}
+        for kind, names in (('file', files), ('folder', folders)):
+            for path in names:
+                self.paths.setdefault(fold(path), []).append((path, kind))
+                for part in path.removeprefix(self.root + '/').split('/'):
+                    if SPECIAL.search(part):
+                        special.setdefault(part, set()).add(path)
         self.last = {os.path.basename(path).encode('utf-8', 'surrogateescape') for path in self.paths}
-        self.special = {}
-        for path in self.paths:
-            for part in path.removeprefix(self.root + '/').split('/'):
-                if SPECIAL.search(part):
-                    for text in spellings(part):
-                        self.special.setdefault(text, part)
         # The tokens end at a special character of the root path, so each text gets the path without the root.
-        self.roots = sorted(spellings(self.root + '/'), key=len, reverse=True) if SPECIAL.search(self.root) else []
-        self.direct = re.compile(b'|'.join(map(re.escape, sorted(self.special, key=len, reverse=True)))) if self.special else None
+        self.own_root = re.compile(spelled(self.root + '/'), re.IGNORECASE) if SPECIAL.search(self.root) else None
+        # The longest plain word of a part stands in each of its forms, and the search for it needs less time than the pattern.
+        self.special = [(max(re.findall('[a-z0-9]*', part.lower()), key=len).encode(), re.compile(spelled(part), re.IGNORECASE), paths)
+                        for part, paths in special.items()]
 
     def resolve(self, token, base):
         """The searched paths that a token of a record in the folder base names."""
@@ -227,27 +247,29 @@ class Names:
             folder = os.path.dirname(folder)
         found = set()
         for place in places:
-            kind = self.paths.get(os.path.normpath(place))
-            if kind == 'file' or kind == 'folder' and not bare:     # one word without a slash names a file only
-                found.add(os.path.normpath(place))
+            for path, kind in self.paths.get(fold(os.path.normpath(place)), ()):
+                if kind == 'file' or not bare:     # one word without a slash names a file only
+                    found.add(path)
         return found
 
     def of(self, data, base):
         """The searched paths that the bytes of one record name. A path with a special character counts for each path that
         holds the same part."""
-        if b'\\' in data:
-            data = ESCAPE.sub(b' ', data).replace(b'\\/', b'/')
-        for name in self.roots:
-            data = data.replace(name, b' ')
         found = set()
+        if self.special:
+            small = data.lower()
+            for word, form, paths in self.special:
+                if word in small and form.search(data):
+                    found |= paths
+        if b'\\' in data or b'\x1b' in data:
+            data = ESCAPE.sub(b' ', data).replace(b'\\/', b'/')
+        if self.own_root:
+            data = self.own_root.sub(b' ', data)
         for token in set(TOKEN.findall(data)):
-            for form in {token, token.rstrip(b'.!')}:
-                if form.rstrip(b'/').rpartition(b'/')[2] in self.last:
-                    found |= self.resolve(form.decode('utf-8', 'surrogateescape'), base)
-        if self.direct:
-            parts = {self.special[text] for text in self.direct.findall(data)}
-            if parts:
-                found |= {path for path in self.paths if parts & set(path.split('/'))}
+            for text in {token} if token.isascii() else {token, *ASCII_PART.findall(token)}:
+                for form in {text, text.rstrip(b'.!')}:
+                    if form.rstrip(b'/').rpartition(b'/')[2].lower() in self.last:
+                        found |= self.resolve(form.decode('utf-8', 'surrogateescape'), base)
         return found
 
 
@@ -271,14 +293,20 @@ def start_worker(names, parent):
 
 
 def search_file(path):
-    """(record, named paths, reason why the record is not readable)."""
+    """(record, named paths, reason why the record is not readable). A file with a zero byte at its start is no text."""
     try:
         with open(path, 'rb') as stream:
-            data = stream.read()
+            data = stream.read(8192)
+            wide = data[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)
+            if b'\0' in data and not wide:
+                return path, set(), None
+            data += stream.read()
     except FileNotFoundError:
         return path, set(), None
     except OSError as error:
         return path, set(), str(error)
+    if wide:
+        data = data.decode('utf-16', 'replace').encode('utf-8')
     return path, SEARCH.of(data, os.path.dirname(path)), None
 
 
@@ -317,6 +345,14 @@ def identity(path):
     return [row.st_dev, row.st_ino, row.st_size, row.st_mtime_ns]
 
 
+def is_database(path):
+    try:
+        with open(path, 'rb') as stream:
+            return stream.read(16) == b'SQLite format 3\0'
+    except OSError:
+        return True
+
+
 def file_digest(path):
     with open(path, 'rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -326,15 +362,28 @@ def below(path, folder):
     return path == folder or path.startswith(folder.rstrip('/') + '/')
 
 
-def tree_files(top):
-    """(plain files, symbolic links, folders) of a path. The walk follows no symbolic link."""
+def noted(unread):
+    """The reply to an error of os.walk: add the folder that the program cannot read. An absent folder holds no file."""
+    def note(error):
+        if not isinstance(error, FileNotFoundError):
+            unread[str(error.filename)] = error.strerror
+    return note
+
+
+def database_name(name):
+    return 'sqlite' in name.lower() or name.lower().endswith('.db')
+
+
+def tree_files(top, unread=None):
+    """(plain files, symbolic links, folders) of a path. The walk follows no symbolic link. unread gets each folder that the
+    program cannot read."""
     top = str(top)
     files, links, folders = [], [], []
     if os.path.islink(top):
         return files, [top], folders
     if not os.path.isdir(top):
         return [top] if os.path.lexists(top) else files, links, folders
-    for folder, names, plain in os.walk(top):
+    for folder, names, plain in os.walk(top, onerror=noted({} if unread is None else unread)):
         folders.append(folder)
         links += [os.path.join(folder, name) for name in names if os.path.islink(os.path.join(folder, name))]
         for name in plain:
@@ -372,6 +421,8 @@ class Selection:
         self.items, self.stays, self.repositories = {}, {}, {}
         self.places = {}            # path of a file to the folder of its place
         self.running = set()        # files that a running workflow can change
+        self.unread = {}            # folder that the program cannot read to the reason
+        self.catalog = None
         self.now = time.time()
         self.processes = Processes()
 
@@ -478,6 +529,8 @@ class Selection:
                 reason = 'a closed knowledge base'
             elif any(os.path.islink(path) for path in (folder, folder.parent)):
                 reason = 'a symbolic link leads to this folder'
+            elif any(os.path.islink(row['path']) for row in group):
+                reason = 'a symbolic link'
             elif any(row['bytes'] > self.policy['largest_index_bytes'] for row in group):
                 reason = 'larger than the largest index that the cleanup removes'
             else:
@@ -498,8 +551,13 @@ class Selection:
                     self.add(row['path'], 'stale-index', 'the searched folders hold no database with the digest of this name',
                              row['path'])
 
-    def databases(self):
-        """The first 24 characters of the digest of each known database path, and the reason why the list is incomplete."""
+    def catalogs(self):
+        """The database paths of the catalogs, and the reason why the list is incomplete."""
+        if self.catalog is None:
+            self.catalog = self.read_catalogs()
+        return self.catalog
+
+    def read_catalogs(self):
         import kb_stats
         from external_sources import registered_sources
         paths = set()
@@ -515,19 +573,33 @@ class Selection:
                     paths |= {item['path'] for item in registered_sources(scope['project'], data['providers']).values()}
         except (OSError, ValueError, KeyError) as error:
             return set(), f'the catalog of the knowledge bases is not readable: {error}'
-        roots = [self.root.parent, Path(tempfile.gettempdir()), Path('/tmp')]
+        return paths, None
+
+    def databases(self):
+        """The first 24 characters of the digest of each known database path, and the reason why the list is incomplete."""
+        found, fault = self.catalogs()
+        if fault:
+            return set(), fault
+        paths, roots = set(found), [self.root.parent]
         for value in self.policy['database_roots']:
             folder = loop_statistics.within(self.root, value)
             if not folder.is_dir():
                 return set(), f'the folder {value} of database_roots is absent'
             roots.append(folder)
-        roots = {folder.resolve() for folder in roots if folder.is_dir()}
+        # Other programs own folders of the temporary folders. Only an unreadable folder of the other places stops the class.
+        needed = [str(folder.resolve()) for folder in roots]
+        roots = {folder.resolve() for folder in (*roots, Path(tempfile.gettempdir()), Path('/tmp')) if folder.is_dir()}
+        unread = {}
         for top in roots:
             if any(top != other and top.is_relative_to(other) for other in roots):
                 continue
-            for folder, names, files in os.walk(top):
+            for folder, names, files in os.walk(top, onerror=noted(unread)):
                 names[:] = [name for name in names if name != '.git']
-                paths |= {os.path.join(folder, name) for name in files if 'sqlite' in name or name.endswith('.db')}
+                paths |= {os.path.join(folder, name) for name in files if database_name(name)}
+        self.unread.update(unread)
+        for folder, reason in unread.items():
+            if any(below(folder, top) for top in needed):
+                return set(), f'the folder {self.name(folder)} can hold its database and is not readable: {reason}'
         return {hashlib.sha256(str(Path(path).resolve()).encode('utf-8', 'surrogateescape')).hexdigest()[:24] for path in paths}, None
 
     def log_files(self, keep=()):
@@ -611,13 +683,14 @@ class Selection:
     def protect(self):
         """Move each protected file from items to stays, and add the class duplicate."""
         tree, links, records = [], [], []
+        unread = {}
         for name in ('tmp', '_local'):
-            files, found, _ = tree_files(self.root / name)
+            files, found, _ = tree_files(self.root / name, unread)
             tree += files
             links += found
         for name in sorted(os.listdir(self.root)):
             if name not in ('tmp', '_local', '.git'):
-                links += tree_files(self.root / name)[1]
+                links += tree_files(self.root / name, unread)[1]
         targets = {target for link in links if not below(str(self.root), target := os.path.realpath(link))}
         cache = str(Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache').resolve())
         tracked = {str(self.root / name) for name in git_names(self.root)}
@@ -625,18 +698,26 @@ class Selection:
         sizes, candidates = {}, set(self.items)
         for path in tree:
             try:
-                size = os.lstat(path).st_size
+                row = os.lstat(path)
             except FileNotFoundError:
                 continue
-            if size >= limit:
-                sizes.setdefault(size, []).append(path)
-            if path.endswith(RECORD_SUFFIXES) and path not in tracked and not self.no_record(self.name(path)):
-                records.append((path, size))
+            except OSError as error:
+                unread[path] = error.strerror
+                continue
+            if not stat.S_ISREG(row.st_mode):
+                continue
+            if row.st_size >= limit:
+                sizes.setdefault(row.st_size, []).append(path)
+            if path not in tracked and self.is_record(path):
+                records.append((path, row.st_size))
         candidates |= {path for paths in sizes.values() if len(paths) > 1 for path in paths}
         for path in tracked:
-            if path.endswith(RECORD_SUFFIXES) and os.path.isfile(path) and not os.path.islink(path) and not self.no_record(self.name(path)):
+            if os.path.isfile(path) and not os.path.islink(path) and self.is_record(path):
                 records.append((path, os.path.getsize(path)))
-        named = self.named(candidates, records) if candidates else {}
+        self.unread.update(unread)
+        named = self.named(candidates, records, unread) if candidates else {}
+        found, fault = self.catalogs() if candidates else (set(), None)
+        live = {fold(os.path.realpath(path)) for path in found}
 
         def stable(path):
             if path in tracked:
@@ -645,6 +726,10 @@ class Selection:
                 return 'the policy keeps this path'
             if any(path == target or not below(path, cache) and below(path, target) for target in targets):
                 return 'the target of a symbolic link'
+            if fold(path) in live:
+                return 'a catalog names this database'
+            if fault and is_database(path):
+                return fault
             return named.get(path)
 
         for path, item in list(self.items.items()):
@@ -660,14 +745,18 @@ class Selection:
         self.kept_segments = segments
         self.duplicates(tree, stable)
 
+    def is_record(self, path):
+        """The program opens no database as a record."""
+        return not database_name(os.path.basename(path)) and not self.no_record(self.name(path))
+
     def no_record(self, name):
         if name.endswith((f'/report/{improve.CLEANUP_FILE}', f'/report/{LIST}')) and name.split('/')[-3].startswith('iteration-'):
             return True
         # The policy names its places, and that name protects none of them.
         return str(self.root / name) in self.policy['files'] or any(matches(pattern, name) for pattern in self.policy['not_records'])
 
-    def named(self, candidates, records):
-        """The reason of each candidate that a record, a program or a command line names."""
+    def named(self, candidates, records, unread):
+        """The reason of each candidate that a record, a program or a command line names. unread: folders with unknown records."""
         folders = {}
         for path in candidates:
             place = self.places.get(path)
@@ -682,7 +771,9 @@ class Selection:
                 folders.setdefault(folder, []).append(path)
                 folder = os.path.dirname(folder)
         names = Names(self.root, candidates, folders)
-        found, unreadable = {}, None
+        found = {}
+        unreadable = next((f'the folder {self.name(folder)} can hold a record and is not readable: {reason}'
+                           for folder, reason in unread.items()), None)
 
         def take(record, paths, process=False):
             for path in paths:
@@ -728,6 +819,9 @@ class Selection:
         except (OSError, ValueError, KeyError, TypeError) as error:
             return b''.join(parts), f'the project log is not readable: {error}'
         return b'\n'.join(parts), None
+
+    def unread_folders(self):
+        return [dict(path=self.name(path), reason=reason) for path, reason in sorted(self.unread.items())]
 
     def select(self):
         self.iteration_files()
@@ -987,8 +1081,9 @@ def end_iteration(root, out, iteration, context=None, log=None, policy=None):
                         found = Selection(root, out, iteration, context or improve.stored_context(root, out, iteration), rules, log)
                         items, stays = found.select()
                         state.update(kept_before_loop=found.kept_before_loop, stays=reasons(stays))
+                        state['unread_folders'] = found.unread_folders()
                         improve.write_json(list_file, dict(iteration=iteration, at=improve.now(), items=items, stays=stays,
-                                                           classes=sums(items)))
+                                                           classes=sums(items), unread_folders=state['unread_folders']))
                         # The file gives the rows of the removal, so the removal takes the listed files only.
                         return 'done', dict(file=relative(root, list_file), sha256=file_digest(list_file), files=len(items),
                                             build_folder=(found.context.get('entry') or {}).get('build_out'))
@@ -1034,7 +1129,10 @@ def exit_code(reply):
 
 
 def last_iteration(out):
-    return max((int(path.name[10:]) for path in out.glob('iteration-*') if path.name[10:].isdecimal()), default=None)
+    """The highest iteration with a report. A later iteration without a report still runs. Without a report, the highest one."""
+    numbers = [int(path.name[10:]) for path in out.glob('iteration-*') if path.name[10:].isdecimal()]
+    ended = [number for number in numbers if (out / f'iteration-{number}' / improve.REPORT_FILE).is_file()]
+    return max(ended or numbers, default=None)
 
 
 def command_list(root, out, a):
@@ -1049,7 +1147,7 @@ def command_list(root, out, a):
         options = ''.join(f' {name} {shlex.quote(str(value))}' for name, value in (('--policy', a.policy), ('--log', a.log)) if value)
         more = f'list --out {shlex.quote(relative(root, out))}{options} --limit all'
     return 0, dict(status='listed', items=shown[0], stays=shown[1], classes=sums(items), total=len(items), shown=len(shown[0]),
-                   next=more, stays_total=len(stays), stays_reasons=reasons(stays))
+                   next=more, stays_total=len(stays), stays_reasons=reasons(stays), unread_folders=found.unread_folders())
 
 
 def command_run(root, out, a):

@@ -119,6 +119,23 @@ class BuildTest(StatisticsCase):
         self.assertEqual([Path(name).name for name in reply['kept_without_report']], ['iteration-1'])
         self.assertEqual(len(self.rows()), 2)
 
+    def test_no_wrong_value_of_one_report_stops_the_others(self):
+        self.write(report(1, measure()))
+        wrong = [json.dumps(value) for value in (
+            report(2, measure(value=2 ** 70)), report(2, measure(value=10 ** 400)), report(2, measure(cases=2 ** 63)),
+            report(2, measure(definition_version=2 ** 64)), report(2, measure(unit='\ud800')),
+            dict(identity=dict(iteration=2), findings=dict(reopened=['x'])), dict(identity=dict(iteration=2), findings=dict(reopened=5)))]
+        for text in (*wrong, '[' * 200_000):
+            with self.subTest(text=text[:200]):
+                self.write(text, number=2)
+                reply = self.call('build', code=1)
+                self.assertEqual([Path(row['path']).parent.name for row in reply['unreadable']], ['iteration-2'])
+                self.assertEqual([row['value'] for row in self.rows()], [measure()['value']])
+        self.write(report(2, measure(value=2 ** 63 - 1)), cleanup=dict(classes=[{'class': 'duplicate', 'files': 1, 'bytes': 1}] * 2))
+        reply = self.call('build', code=1)
+        self.assertEqual([Path(row['path']).name for row in reply['unreadable']], ['cleanup.json'])
+        self.assertEqual([row['value'] for row in self.rows()], [measure()['value'], 2 ** 63 - 1])
+
     def test_a_damaged_file_stays_beside_the_new_one(self):
         self.write(report(1, measure()))
         file = self.root / statistics.FILE

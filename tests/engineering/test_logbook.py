@@ -845,6 +845,16 @@ class CompactedOriginalTests(unittest.TestCase):
         self.assertEqual(self.reason(),'absent archive')
         self.assertTrue(self.segment.is_file())
 
+    def test_a_holder_counts_below_a_folder_with_an_accent_in_the_c_locale(self):
+        self.cli('compact')
+        place=self.root.parent/'pi\u00e8ce\\x'
+        place.mkdir()
+        self.root=self.root.rename(place/'log')
+        env=dict(os.environ,LC_ALL='C',LANG='C')
+        self.assertEqual(self.reason(env=env),None)
+        with (self.root/self.segment.name).open('rb'):
+            self.assertEqual(self.reason(env=env),'in use')
+
     @unittest.skipIf(sys.platform.startswith('linux'),'Linux uses a file lease and no lsof')
     def test_without_lsof_the_segment_stays_with_the_reason(self):
         self.cli('compact')

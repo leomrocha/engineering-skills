@@ -670,6 +670,7 @@ def command_end(root, out, a):
     import loop_cleanup
     if not (out / 'findings.jsonl').is_file():
         raise improve.Refusal([f'no findings file {out / "findings.jsonl"}; findings writes it'])
+    loop_cleanup.read_policy(root)      # a wrong policy file stops the command before the iteration has its end
     with locked(out):
         number, folder = iteration_folder(out)
         log, targets = settings_of(root, out)
