@@ -10,8 +10,10 @@ import re
 from tempfile import NamedTemporaryFile
 
 try:
+    from .dreamon_analysis import OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
     from .wave_metrics import observed, union_seconds
 except ImportError:  # Callers that put kb on sys.path use top-level modules.
+    from dreamon_analysis import OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
     from wave_metrics import observed, union_seconds
 
 
@@ -20,7 +22,7 @@ REPORTS = RESULTS / "dreamon"
 FILENAME_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 COUNT_FIELDS = (
     "inputs", "outputs", "received", "examined", "unique", "duplicates", "excluded",
-    "pending", "failed", "calls", "retries", "input_tokens", "output_tokens",
+    "pending", "diagnostics", "calls", "retries", "input_tokens", "output_tokens",
     "cached_tokens", "bytes_read", "bytes_written", "bytes_retained", "bytes_transferred",
     "peak_kib", "remaining", "occurrences", "response_bytes", "route_ms",
 )
@@ -31,6 +33,23 @@ TEXT_FIELDS = ("action", "id", "area", "stage", "status", "revision", "output_re
                "goal_id", "attempt_id", "iteration_id", "wave_id", "kind", "work", "commit", "unit",
                "measurement_status", "deployment_revision")
 FAILED = {"failed", "fail", "error", "interrupted", "timeout", "aborted", "cancelled"}
+LEGACY_READINESS = "proposal requires evidence or a decision"
+OBSERVATION_ID = re.compile(r"observation:[0-9a-f]{64}\Z")
+OBSERVATION_STAGES = ("analyse", "propose")
+DISPOSITIONS = {
+    "VERIFIED_REMEDY": "An applicable check supports the reported remedy.",
+    "CLAIMED_REMEDY": "The source reports a remedy and lacks applicable passing proof.",
+    "NO_REMEDY": "The source reports a cause and supplies no remedy.",
+    "CONFLICT": "Applicable checks give conflicting results.",
+    "UNRESOLVED": "The source lacks evidence or a reported cause.",
+}
+NEXT_FACTS = (
+    *REMEDY_SCOPE, *OBSERVATION_CONSTRAINTS,
+    *("remedy scope." + field for field in (*REMEDY_SCOPE, *OBSERVATION_CONSTRAINTS)),
+    "resolve conflicting verification results", "resolve conflicting scope", "remedy scope agreement",
+    "explain failed verification", "applicable passing verification", "check the reported cause",
+    "observation evidence", "reported cause",
+)
 PUBLIC_EFFECT_REASONS = {
     "current Git HEAD differs from the grant",
     "current policy denies local implementation",
@@ -123,6 +142,46 @@ def _ordinary_effect(value):
                 if isinstance(missing, list) else [])
 
 
+def _public_dispositions(values):
+    """Expose typed observation facts. The private ledger owns payload and component text."""
+    if not isinstance(values, list):
+        return None
+    dispositions = {}
+    conflicts = set()
+    for value in values:
+        if not isinstance(value, dict):
+            continue
+        index = _number(value.get("observation_index"), count=True)
+        identity = value.get("observation_id")
+        if not isinstance(identity, str) or not OBSERVATION_ID.fullmatch(identity):
+            identity = None
+        if index is None and identity is None:
+            continue
+        key = identity if identity is not None else index
+        code = value.get("disposition")
+        next_fact = value.get("next_fact")
+        code = code if isinstance(code, str) and code in DISPOSITIONS else None
+        row = dict(observation_id=identity, observation_index=index, disposition=code,
+                   reason=DISPOSITIONS.get(code),
+                   next_fact=next_fact if isinstance(next_fact, str) and next_fact in NEXT_FACTS else None,
+                   component_status="private" if value.get("component") else "unavailable",
+                   authority="NONE")
+        for field in ("has_source_statement", "has_reported_cause", "has_observation_evidence"):
+            entry = value.get(field)
+            row[field] = entry if type(entry) is bool else None
+        if key in dispositions and dispositions[key] != row:
+            conflicts.add(key)
+        dispositions[key] = row
+    for key in conflicts:
+        row = dispositions[key]
+        row.update(disposition="CONFLICT", has_observation_evidence=None,
+                   reason="The ledger disagrees on the disposition of this observation.",
+                   next_fact="resolve conflicting source records")
+    return sorted(dispositions.values(), key=lambda row: (
+        row["observation_index"] is None, row["observation_index"] or 0, row["observation_id"] or "",
+    ))
+
+
 def _project(record):
     data = {field: _token(record.get(field)) for field in TEXT_FIELDS if field in record}
     for field in METRICS + ("charge", "started_at", "finished_at"):
@@ -137,6 +196,11 @@ def _project(record):
         data["storage_bytes_delta"] = record["storage_bytes"]
     if isinstance(record.get("missing"), list):
         data["missing_count"] = len(record["missing"])
+    elif "missing_count" in record:
+        data["missing_count"] = _number(record["missing_count"], count=True)
+    dispositions = _public_dispositions(record.get("observation_dispositions"))
+    if dispositions:
+        data["observation_dispositions"] = dispositions
     for key in ("eligible", "verified", "managed_attribution_complete", "dispatch_settled"):
         if type(record.get(key)) is bool:
             data[key] = record[key]
@@ -157,14 +221,15 @@ def _project(record):
         data["ordinary_effect"] = effect
     receipt = record.get("receipt")
     if isinstance(receipt, dict):
-        data["receipt"] = {key: _token(receipt.get(key)) for key in ("status", "commit", "cause", "reason")
-                           if key in receipt}
+        data["receipt"] = {key: _token(receipt.get(key)) for key in ("status", "commit") if key in receipt}
         for key in ("cause", "reason"):
             value = receipt.get(key)
             if isinstance(value, str) and value in PUBLIC_EFFECT_REASONS:
                 data["receipt"][key] = value
         if isinstance(receipt.get("remaining"), list):
             data["receipt"]["remaining_count"] = len(receipt["remaining"])
+        elif "remaining_count" in receipt:
+            data["receipt"]["remaining_count"] = _number(receipt["remaining_count"], count=True)
         if any(isinstance(receipt.get(key), str) and not data["receipt"].get(key) for key in ("cause", "reason")):
             data["receipt"]["reason_detail"] = "See the saved implementation receipt"
     return data
@@ -176,6 +241,8 @@ def _normalize(runs):
         if not isinstance(run, dict):
             continue
         row = _project(run)
+        if run.get("readiness_stop") is True:
+            row["readiness_stop"] = True
         rows = run.get("stages")
         row["malformed_stages"] = 0
         row["stages"] = []
@@ -188,6 +255,16 @@ def _normalize(runs):
                 row["malformed_stages"] += 1
                 continue
             fields = _project(stage)
+            if type(stage.get("execution_error")) is bool:
+                fields["execution_error"] = stage["execution_error"]
+            if "diagnostics" not in fields and "failed" in stage:
+                # Earlier runners called their diagnostic counter "failed".
+                fields["diagnostics"] = _number(stage["failed"], count=True)
+            if (run.get("stop") == "decision_required" and stage.get("stage") == "implement"
+                    and stage.get("status") == "PARTIAL" and stage.get("outputs") == 0
+                    and stage.get("records") == [] and stage.get("missing") == [LEGACY_READINESS]):
+                fields["readiness_only"] = True
+                row["readiness_stop"] = True
             if stage.get("stage") == "capture" and "capture" in stage and "counter_source" not in stage:
                 # Earlier runners counted a placeholder list. Keep the original receipt intact.
                 for field in ("inputs", "received", "examined", "bytes_read", "bytes_written"):
@@ -202,6 +279,11 @@ def _normalize(runs):
             fields["malformed_records"] += sum(not isinstance(record, dict) for record in records)
             fields["records"] = [_project(record) for record in records if isinstance(record, dict)]
             row["stages"].append(fields)
+        if row.get("readiness_stop"):
+            row["readiness_reason"] = "The proposal needs evidence or a decision before DreamOn can attempt a patch."
+        consolidation = [stage for stage in row["stages"] if stage.get("stage") == "consolidate"]
+        if len(consolidation) == 1 and (consolidation[0].get("status") or "").upper() == "COMPLETE":
+            row["new_input_revisions"] = consolidation[0].get("outputs")
         iterations.append(row)
     return iterations
 
@@ -337,6 +419,40 @@ def _goal_outcomes(records):
                 cost_per_verified_goal=None)
 
 
+def _source_coverage(records):
+    """Count linked journal observations once across stages and ledger replays."""
+    journals, _, conflicts = _distinct(record for record in records if record.get("kind") == "journal_revision")
+    counts = [None] * len(conflicts)
+    journal_refs = {ref for record in records if record.get("kind") == "journal_revision"
+                    for ref in record.get("evidence", [])}
+    counts.extend(record.get("occurrences") for record in journals)
+    unlinked = {}
+    for record in records:
+        if record.get("kind") in ("journal_revision", "measurement", "goal_outcome") or record.get("receipt"):
+            continue
+        if journal_refs.intersection(record.get("evidence", [])):
+            continue
+        key = (record.get("id"), record.get("revision"))
+        observations = record.get("observation_dispositions")
+        if observations:
+            unlinked.setdefault(key, set()).update(row["observation_id"] or row["observation_index"]
+                                                 for row in observations)
+        else:
+            unlinked.setdefault(key, set())
+    counts.extend(len(indexes) or None for indexes in unlinked.values())
+    return observed(counts)
+
+
+def _effect_coverage(stages):
+    receipts = [record["receipt"] for stage in stages if stage.get("stage") == "implement"
+                for record in stage["records"] if record.get("receipt")]
+    commits = {receipt["commit"] for receipt in receipts
+               if receipt.get("status") == "applied" and receipt.get("commit")}
+    return dict(verified_effects=len(commits), effect_receipts=len(receipts),
+                unconfirmed_effect_receipts=sum(receipt.get("status") == "applied" and not receipt.get("commit")
+                                                or not receipt.get("status") for receipt in receipts))
+
+
 def _summary(iterations, malformed_iterations=0):
     runs, repeated_runs, conflicting_runs = _distinct(iterations)
     all_stages = [stage for run in runs for stage in run["stages"]]
@@ -355,9 +471,22 @@ def _summary(iterations, malformed_iterations=0):
     ordinary = [stage for stage in stages if stage["work"] == "ordinary"]
     ordinary.extend(record for record in records if record.get("work") == "ordinary"
                     and record.get("kind") == "measurement" and record.get("id"))
+    sources = _source_coverage([
+        record for stage in stages if stage.get("stage") in OBSERVATION_STAGES for record in stage["records"]
+    ])
     return dict(iterations=len(runs), duplicated_iterations=repeated_runs,
                 conflicting_iterations=conflicting_runs, malformed_iterations=malformed_iterations,
+                source_observations=sources["observed"], source_observation_coverage=sources,
                 stage_attempts=len(stages), duplicated_stages=repeated_stages,
+                readiness_stops=sum(run.get("readiness_stop") is True for run in runs),
+                readiness_only_stages=sum(stage.get("readiness_only") is True for stage in stages),
+                execution_errors=sum(stage.get("execution_error") is True
+                                     or ("execution_error" not in stage and (stage.get("status") or "").lower()
+                                         in {"failed", "fail", "error"})
+                                     for stage in stages),
+                partial_stages=sum((stage.get("status") or "").upper() == "PARTIAL" for stage in stages),
+                unknown_stage_statuses=sum(not stage.get("status") for stage in stages),
+                **_effect_coverage(stages),
                 conflicting_stages=conflicting_stages,
                 malformed_stages=sum(run["malformed_stages"] for run in runs),
                 failures=sum((stage.get("status") or "").lower() in FAILED for stage in stages),
@@ -383,22 +512,70 @@ def _markdown(title, iterations, summary):
         name = latest.get("action") or "review"
         area = latest.get("area") or "unspecified area"
         reason = latest.get("stop") or "no stop reason"
-        changed = sum(row.get("receipt", {}).get("status") == "applied"
-                      for stage in latest["stages"] for row in stage["records"])
-        intention = (f"DreamOn examined {_cell(area)} work during the latest {_cell(name)}. "
-                     f"It recorded {changed} verified corrections. "
-                     f"Stop condition — {_cell(reason.replace('_', ' '))}. "
-                     f"Remaining items — {_cell(latest.get('remaining'))}.")
+        remaining = latest.get("remaining")
+        new_input = latest.get("new_input_revisions")
+        input_text = (
+            "Consolidation found no new input revisions." if new_input == 0 else
+            f"Consolidation found {_cell(new_input)} new input revisions." if new_input is not None else
+            "The ledger gives no new input revision count."
+        )
+        pending = (
+            "The queue had no pending work." if remaining == 0 else
+            f"The queue retained {_cell(remaining)} pending items." if remaining is not None else
+            "The ledger gives no pending work count."
+        )
+        intention = (f"DreamOn reviewed {_cell(area)} work during {_cell(name)} to identify evidence, decisions and verified effects. "
+                     f"Stop condition — {_cell(reason.replace('_', ' '))}. {input_text} {pending}")
+        if latest.get("readiness_stop"):
+            intention += " " + latest["readiness_reason"]
     else:
         intention = "DreamOn found no iteration evidence for this selection."
+    sources = summary["source_observation_coverage"]
     lines = [f"# {title}", "", intention, "",
+             f"Source observations — {_cell(summary['source_observations'])} "
+             f"({sources['measured']}/{sources['expected']} analysed source groups with counts). "
              f"Iterations — {summary['iterations']}. Stage attempts — {summary['stage_attempts']}. "
+             f"Readiness stops — {summary['readiness_stops']}. Execution errors — {summary['execution_errors']}. "
+             f"Verified effects — {summary['verified_effects']}.",
              f"Failed or interrupted attempts — {summary['failures']}. "
-             f"Partial attempts — {summary['stage_statuses'].get('PARTIAL', 0)}.",
+             f"Partial attempts — {summary['partial_stages']}.",
              f"The report counts {summary['records']} distinct stage records and "
              f"{len(summary['evidence'])} distinct evidence references.", "",
              "Stage duration sums can include overlapping work. Wall coverage uses the union of intervals "
              "within each recorded clock. Peak memory uses the maximum observed value.", ""]
+    if summary["readiness_only_stages"]:
+        lines.extend(["Older receipts include the proposal readiness check as a partial implementation "
+                      "stage invocation. The check stopped before any patch attempt.", ""])
+    if summary["unknown_stage_statuses"] or summary["unconfirmed_effect_receipts"]:
+        lines.extend([f"Stages without a recorded status — {summary['unknown_stage_statuses']}. "
+                      f"Effect receipts without a confirmed result — {summary['unconfirmed_effect_receipts']}.", ""])
+    dispositions = {}
+    unique_runs, _, _ = _distinct(iterations)
+    for run in unique_runs:
+        for stage in run["stages"]:
+            if stage.get("stage") not in OBSERVATION_STAGES:
+                continue
+            for record in stage["records"]:
+                for item in record.get("observation_dispositions", []):
+                    locator = item["observation_id"] or item["observation_index"]
+                    key = (run["id"], record.get("id"), record.get("revision"), locator)
+                    dispositions[key] = item
+    if dispositions:
+        lines.extend(["## Source observations and prior remedies", "",
+                      "| Iteration | Finding | Source observation | Evidence | Component | Prior remedy or resolution | Next eligible fact |",
+                      "|---|---|---|---|---|---|---|"])
+        for (identity, finding, _, _), item in dispositions.items():
+            evidence = {True: "Source evidence available", False: "Source evidence missing"}.get(
+                item.get("has_observation_evidence"))
+            component = {"private": "See saved observation", "unavailable": "Unavailable"}.get(
+                item.get("component_status"))
+            locator = item["observation_id"] or item["observation_index"]
+            cells = (identity, finding, locator, evidence, component, item.get("reason"), item.get("next_fact"))
+            lines.append("| " + " | ".join(map(_cell, cells)) + " |")
+        lines.extend(["", "Observation dispositions confer no implementation authority.", ""])
+    elif sources["observed"]:
+        lines.extend(["The source receipt gives counts. The saved analysis gives no per-observation disposition, "
+                      "verified prior remedy or responsible component.", ""])
     for work, data in summary["work"].items():
         if not data["stages"]:
             lines.extend([f"## {work.capitalize()} work", "", "The ledger contains no observations for this work.", ""])
@@ -522,8 +699,10 @@ def render(root: Path, runs: list[dict], *, persist=False) -> dict:
     summary = _summary(iterations, len(runs) - len(iterations))
     latest = iterations[-1] if iterations else None
     current = [latest] if latest else []
-    stats = dict(schema_version=1, iteration=latest, iterations=iterations, summary=summary)
-    markdown = _markdown("DreamOn iteration", current, _summary(current))
+    current_summary = _summary(current)
+    stats = dict(schema_version=1, iteration=latest, iterations=iterations, summary=summary,
+                 iteration_summary=current_summary)
+    markdown = _markdown("DreamOn iteration", current, current_summary)
     cumulative = _markdown("DreamOn cumulative report", iterations, summary)
     result = dict(markdown=markdown, stats=stats, cumulative_markdown=cumulative)
     if persist:

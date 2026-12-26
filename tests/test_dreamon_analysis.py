@@ -113,10 +113,10 @@ class Investigation(unittest.TestCase):
         return proposed["proposal"]
 
     def test_first_evidenced_decision_distinguishes_knowledge_setup_and_retrieval(self):
-        for failure, earlier in [
-            ("knowledge", ()), ("configuration", ("knowledge", "inventory", "access")),
-            ("retrieval", ("knowledge", "inventory", "access", "configuration")),
-        ]:
+        order = ("knowledge", "inventory", "access", "configuration", "retrieval",
+                 "selection", "calculation", "tool", "execution")
+        for failure in ("knowledge", "access", "configuration", "retrieval", "selection", "execution"):
+            earlier = order[:order.index(failure)]
             with self.subTest(failure=failure):
                 checks = {step: self.check("PASS") for step in earlier}
                 proposal = self.proposal(checks | {failure: self.check("FAIL")})
@@ -134,6 +134,28 @@ class Investigation(unittest.TestCase):
         proposal = self.proposal({"knowledge": self.check("CONFLICT")})
         self.assertEqual("OPEN", proposal["status"])
         self.assertEqual("knowledge", proposal["contradictions"][0]["step"])
+
+    def test_keeps_later_conflicting_evidence_beside_first_failure(self):
+        proposal = self.proposal({"knowledge": self.check("FAIL"), "execution": self.check("CONFLICT")},
+                                 investigation={"contradictions": ["sources disagree on setup"]})
+        self.assertEqual(proposal["first_cause"], "knowledge")
+        self.assertEqual(proposal["status"], "OPEN")
+        self.assertEqual(proposal["contradictions"][0], "sources disagree on setup")
+        self.assertEqual(proposal["contradictions"][1]["step"], "execution")
+
+    def test_verified_remedy_and_unresolved_source_each_hold_parent_proposal(self):
+        scope_pins = dict(component="environment", requirement="preflight", revision="R1", conditions="offline")
+        observation = dict(scope=scope_pins, prior_remedy=dict(claim="existing remedy", scope=scope_pins),
+                           verification_receipts=[dict(scope=scope_pins, result="PASS", evidence="receipt")])
+        for fields, missing in (
+            (dict(observations=[observation]), "new work beyond verified remedies"),
+            (dict(observations=[dict(observation, verification_receipts=[])]), "observation evidence review"),
+            (dict(observation_gaps=[{"reason": "unresolved ref"}]), "owned observation evidence"),
+        ):
+            with self.subTest(missing=missing):
+                proposal = self.proposal({"knowledge": self.check("FAIL")}, **fields)
+                self.assertEqual((proposal["status"], proposal["authority"]), ("OPEN", "NONE"))
+                self.assertIn(missing, proposal["missing"])
 
     def test_prior_proposal_requires_matching_cause_and_full_scope(self):
         old = record("prior", scope=scope(), cause="knowledge")
@@ -250,3 +272,98 @@ class OrdinaryUse(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ObservationDispositions(unittest.TestCase):
+    def item(self, index, **changes):
+        pins = dict(requirement="environment preflight", revision="R1", component="metadata cache",
+                    conditions={"network": "offline"}, dependencies=["D1"])
+        return dict(dict(source={"observation_index": index}, statement="private statement",
+                         reported_cause="private cause", evidence=["private locator"], scope=pins), **changes)
+
+    def proof(self, item, result="PASS", **changes):
+        return dict(result=result, evidence="private receipt", scope=dict(item["scope"], **changes))
+
+    def resolve(self, *items):
+        finding, = analyse([record(observations=list(items), project="never a component")])
+        proposal, = propose([finding])
+        self.assertEqual(finding["observation_dispositions"], proposal["observation_dispositions"])
+        self.assertEqual(proposal["proposal"]["authority"], "NONE")
+        rows = finding["observation_dispositions"]
+        for row in rows:
+            self.assertEqual(row["authority"], "NONE")
+            self.assertNotIn("private", repr(row))
+        return rows
+
+    def test_one_parent_distinguishes_verified_claimed_and_unremedied_observations(self):
+        verified, claimed, unremedied, unresolved = [self.item(index) for index in range(4)]
+        for row in (verified, claimed):
+            row["prior_remedy"] = dict(claim="private remedy", scope=row["scope"])
+        proof = self.proof(verified)
+        verified["verification_receipts"] = [proof, proof]
+        unresolved.update(reported_cause=None, scope={})
+        rows = self.resolve(verified, claimed, unremedied, unresolved)
+        self.assertEqual([row["observation_index"] for row in rows], list(range(4)))
+        self.assertEqual([row["disposition"] for row in rows],
+                         ["VERIFIED_REMEDY", "CLAIMED_REMEDY", "NO_REMEDY", "UNRESOLVED"])
+        self.assertEqual(len(rows[0]["verification_scope_checks"]), 1)
+        self.assertIsNone(rows[3]["component"])
+
+    def test_reject_proof_with_a_different_requirement_revision_component_condition_or_dependency(self):
+        item = self.item(0)
+        item["scope"].update(discipline="software", operation="check", units="count",
+                             timing="preflight", protocol_revision="v1")
+        item["prior_remedy"] = dict(claim="private remedy", scope=item["scope"])
+        for field in item["scope"]:
+            with self.subTest(field=field):
+                item["verification_receipts"] = [self.proof(item, **{field: "different"})]
+                row, = self.resolve(item)
+                self.assertEqual(row["disposition"], "CLAIMED_REMEDY")
+                self.assertEqual(row["verification_scope_checks"][0]["changed"], [field])
+        item["verification_receipts"] = [self.proof(item)]
+        row, = self.resolve(item)
+        self.assertEqual(row["disposition"], "VERIFIED_REMEDY")
+
+    def test_conflicting_applicable_receipts_leave_only_the_affected_observation_open(self):
+        conflict, independent = self.item(0), self.item(1)
+        for item in (conflict, independent):
+            item["prior_remedy"] = dict(claim="private remedy", scope=item["scope"])
+        conflict["verification_receipts"] = [self.proof(conflict), self.proof(conflict, "FAIL")]
+        independent["verification_receipts"] = [self.proof(independent), self.proof(independent, "FAIL", revision="R0")]
+        rows = self.resolve(conflict, independent)
+        self.assertEqual([row["disposition"] for row in rows], ["CONFLICT", "VERIFIED_REMEDY"])
+        self.assertEqual(rows[0]["next_fact"], "resolve conflicting verification results")
+
+    def test_review_scope_disagreement_cannot_credit_otherwise_matching_proof(self):
+        item = self.item(0, scope_conflicts=[dict(field="component", source="private one", review="private two")])
+        item["prior_remedy"] = dict(claim="private remedy", scope=item["scope"])
+        item["verification_receipts"] = [self.proof(item)]
+        row, = self.resolve(item)
+        self.assertEqual(row["disposition"], "CONFLICT")
+        self.assertEqual(row["next_fact"], "resolve conflicting scope")
+
+    def test_missing_component_proof_and_conflicting_remedy_scope_preserve_claim(self):
+        item = self.item(0)
+        item["prior_remedy"] = dict(claim="private remedy", scope=dict(item["scope"], revision="R0"))
+        item["verification_receipts"] = [self.proof(item)]
+        row, = self.resolve(item)
+        self.assertEqual(row["disposition"], "CLAIMED_REMEDY")
+        self.assertEqual(row["next_fact"], "remedy scope agreement")
+        item["scope"]["component"] = None
+        row, = self.resolve(item)
+        self.assertEqual(row["next_fact"], "component")
+        self.assertIsNone(row["component"])
+        item = self.item(1)
+        item["prior_remedy"] = dict(claim="private remedy", scope=item["scope"])
+        item["verification_receipts"] = [dict(self.proof(item), evidence=None)]
+        row, = self.resolve(item)
+        self.assertEqual(row["next_fact"], "applicable passing verification")
+        self.assertEqual(row["verification_scope_checks"], [])
+
+    def test_same_index_in_separate_source_revisions_retains_distinct_observation_ids(self):
+        rows = self.resolve(self.item(0, id="first"), self.item(0, id="second"))
+        self.assertEqual([(row["observation_id"], row["observation_index"]) for row in rows],
+                         [("first", 0), ("second", 0)])
+
+    def test_empty_observation_input_preserves_legacy_proposal(self):
+        self.assertEqual(self.resolve(), [])

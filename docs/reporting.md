@@ -420,6 +420,18 @@ flowchart LR
   D --> E[Local results index]
 ```
 
+The report starts with the work area, review purpose, stop condition and pending work. Consolidation can find zero new input revisions while the queue still contains pending work. An older receipt with no usable counter shows unavailable. Each analysed observation can show the evidence status, prior remedy, responsible component availability and the fact needed before the next action. Use the private observation for the component and exact source text when the report refers to it. A disposition gives no implementation authority.
+
+The CLI, Markdown and JSON use the same counters. For example, an older report can show four stage attempts, one partial stage, one readiness stop, zero execution errors and zero verified effects. The old implementation stage entered the readiness check and stopped before the patch path. New runs stop at the readiness check before recording an implementation stage. Compare the selected iteration with `iteration_summary` and the cumulative or selected stage ledger with `summary`.
+
+| Counter | Counted items |
+|---|---|
+| Source observations | Observations in analysed source groups. The report counts a linked journal revision once across attempts. It shows how many source groups supply counts and leaves unavailable counts unknown. |
+| Stage attempts | Distinct recorded stage invocations, including a partial invocation in an older receipt. |
+| Readiness stops | Distinct iteration receipts in which an open proposal stopped implementation. |
+| Execution errors | Distinct stage attempts that recorded an exception or an error status. Reported gaps and readiness diagnostics have their own counters. |
+| Verified effects | Distinct commits that applied implementation receipts identify. Recovering a receipt for the same commit adds no effect. |
+
 The report shows failed and interrupted attempts, outcomes, and measurement coverage. Stage durations sum the recorded attempts and can overlap. Wall coverage merges overlapping intervals only within the same clock. Peak memory reports the highest observed peak in KiB. Input, output and cached token classes have independent coverage. Charges retain currency, rate version and billing or estimate basis. Missing measurements appear as unavailable.
 
 For a caller that supplies observations, pass the ordered run ledger to `kb.dreamon_report.render(root, runs, persist=False)`. Each iteration has an `id`, `area`, `revision`, `stop` and `stages`. Use stable IDs across repeated delivery. Stages accept `seconds`, `cpu_seconds`, `peak_kib`, `inputs`, `outputs`, `records` and optional resource counters. Supply `started_at`, `finished_at` and a shared `clock` only for intervals with the same time basis. Use `kind="measurement"`, `work="ordinary"` and a stable attempt ID for ordinary work recorded inside a DreamOn stage. Use `kind="goal_outcome"`, a stable record ID, `goal_id`, `eligible` and `verified` for independently verified goal outcomes. Add `requested_at`, `verified_at` and `clock` when their time basis agrees.

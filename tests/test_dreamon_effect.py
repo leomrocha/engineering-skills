@@ -301,12 +301,11 @@ class Grants(engine_fixture.EngineCase):
         result = dreamon_run.command(self.store, ["run", "engine"])
         self.assertEqual(1, len(result["iterations"]), result)
         self.unchanged()
-        self.assertFalse(any(run["id"] for run in result["iterations"] if "implement" not in run["stages"]), result)
+        self.assertNotIn("implement", result["iterations"][0]["stages"])
         with closing(dreamon_run.database(self.store, False)) as database:
             last = dreamon_run.history(database)[-1]
-        stage = next(stage for stage in last["stages"] if stage["stage"] == "implement")
-        self.assertEqual([], stage["records"])
-        self.assertIn("proposal requires evidence or a decision", stage["missing"])
+        self.assertTrue(last["readiness_stop"])
+        self.assertIn("proposal requires evidence or a decision", last["missing"])
 
     def test_runner_applies_a_reviewable_proposal(self):
         self.give_runner_grant()

@@ -416,6 +416,8 @@ The tests of a patch run in the sandbox of `kb/loop_sandbox.py`, in the loop and
 
 ### Issues of the project log
 
+The [DreamOn observation review](../docs/harness.md#review-a-previous-correction) keeps individual journal observations under their original finding. A remedy claim and a scoped verification receipt have different meanings. Neither grants authority to change the engine.
+
 The program `kb/engine_loop.py` takes an issue of the project log (`skills/verified-improvement/logbook.py`) from the first entry to a tested change of the engine: search, recall, reasoning and inference, harness, skills and documents. It uses the findings file, the proposal and the command `apply` of this section. It opens no database of a knowledge base. Each command prints one JSON object. Exit code 0: done. Exit code 1: refused, with the key `cause`. Exit code 2: wrong input. The option `--root DIR` names the repository of the change. `DIR` of `--out` lies under `tmp/` or `_local/`. The command [`/eng_sk_dreamon run engine`](../docs/harness.md#improve-an-area-with-dreamon) starts `findings` with these options.
 
 The option `--area` names what the loop improves: `engine`, the default, or `project`. `DIR` keeps this name, and the report and the statistics show it. Each area has its own pointer: `improvement` for `engine` and `improvement-project` for `project`. One `DIR` holds one area.

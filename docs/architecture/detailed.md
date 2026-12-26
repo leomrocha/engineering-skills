@@ -308,12 +308,17 @@ flowchart LR
     Capture --> Log[("Original project events")]
     Log --> Compact["Consolidate evidence"]
     User["Manual single run"] --> Compact
-    Compact --> Work[("Private SQLite progress and evidence")]
+    Compact --> Resolve["Match event, journal revision and failure index"]
+    Journal[("Owned project journal")] --> Resolve
+    Resolve --> Work[("Private SQLite progress and evidence")]
+    Review["Revision-specific investigation"] --> Work
     Work --> Analyse["Analyse one cause"]
     Analyse --> Propose["Investigate and compare remedies"]
-    Propose --> Gate{"Current grant and sandbox proof?"}
+    Propose --> Ready{"Does evidence support review?"}
+    Ready -->|No| Report["Report and return"]
+    Ready -->|Yes| Gate{"Current grant and sandbox proof?"}
     Gate -->|Yes| Apply["Apply once and reconcile receipt"]
-    Gate -->|No| Report["Report and return"]
+    Gate -->|No| Report
     Apply --> Report
     Report --> Files[("Local Markdown and JSON")]
 ```

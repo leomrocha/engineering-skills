@@ -22,6 +22,12 @@ PROPOSAL_FIELDS = (
 )
 RISK_TYPES = ("correctness", "authority", "privacy", "recovery")
 EXPENSE_FIELDS = ("currency", "basis")
+REMEDY_SCOPE = ("component", "requirement", "revision", "conditions")
+
+
+OBSERVATION_CONSTRAINTS = (*SCOPE_FIELDS, "tolerances", "tolerance", "stage", "witness", "source_revision",
+                "policy", "expiry", "method", "protocol", "object", "edition", "time_basis",
+                "operating_conditions")
 
 
 def _mapping(value):
@@ -46,10 +52,7 @@ def _nonnegative(value):
 def _compare_scope(first, second, fields=SCOPE_FIELDS):
     first, second = _mapping(first), _mapping(second)
     # Optional constraints become mandatory as soon as either source names them.
-    fields = (*fields, *(key for key in ("tolerances", "tolerance", "stage", "witness",
-                                         "source_revision", "policy", "expiry", "method", "protocol",
-                                         "object", "edition", "time_basis", "operating_conditions")
-                         if key not in fields and (key in first or key in second)))
+    fields = (*fields, *(key for key in OBSERVATION_CONSTRAINTS if key not in fields and (key in first or key in second)))
     missing = [key for key in fields if not all(_provided(scope.get(key)) for scope in (first, second))]
     changed = [key for key in fields if key not in missing and first[key] != second[key]]
     return dict(result="DIFFERENT" if changed else "UNKNOWN" if missing else "MATCH",
@@ -268,6 +271,74 @@ def rank_inputs(records: list[dict]) -> list[dict]:
     return [row["original"] for row in _perform_ranking(sortable)]
 
 
+def _observation_disposition(observation):
+    """Review structured local evidence without exporting source or remedy text."""
+    scope = _mapping(observation.get("scope"))
+    source = _mapping(observation.get("source"))
+    remedy = _mapping(observation.get("prior_remedy"))
+    claim = _provided(remedy.get("claim"))
+    scope_check = _compare_scope(scope, scope, REMEDY_SCOPE)
+    remedy_scope = _compare_scope(scope, remedy.get("scope"), REMEDY_SCOPE) if claim else None
+    checks = []
+    receipts = observation.get("verification_receipts")
+    for value in receipts if isinstance(receipts, list) else ():
+        receipt = _mapping(value)
+        if not receipt.get("evidence"):
+            continue
+        comparison = _compare_scope(scope, receipt.get("scope"), REMEDY_SCOPE)
+        if claim and remedy_scope["result"] == "MATCH":
+            remedy_comparison = _compare_scope(remedy.get("scope"), receipt.get("scope"), REMEDY_SCOPE)
+            if remedy_comparison["result"] != "MATCH" and comparison["result"] == "MATCH":
+                comparison = remedy_comparison
+        check = dict(comparison, outcome=receipt.get("result") if receipt.get("result") in
+                     ("PASS", "FAIL", "CONFLICT", "INCONCLUSIVE", "UNKNOWN") else None)
+        if check not in checks:
+            checks.append(check)
+
+    outcomes = {check["outcome"] for check in checks if check["result"] == "MATCH"}
+    missing = scope_check["missing"]
+    if observation.get("scope_conflicts"):
+        disposition, reason = "CONFLICT", "The source and review disagree on the observation scope."
+        next_fact = "resolve conflicting scope"
+    elif "CONFLICT" in outcomes or {"PASS", "FAIL"} <= outcomes:
+        disposition, reason = "CONFLICT", "Applicable verification receipts report conflicting results."
+        next_fact = "resolve conflicting verification results"
+    elif claim and remedy_scope["result"] == "MATCH" and "PASS" in outcomes:
+        disposition, reason = "VERIFIED_REMEDY", "An applicable verification receipt supports the reported remedy."
+        next_fact = None
+    elif claim:
+        disposition, reason = "CLAIMED_REMEDY", "The source reports a remedy without applicable passing verification."
+        if missing:
+            next_fact = missing[0]
+        elif remedy_scope["changed"]:
+            next_fact = "remedy scope agreement"
+        elif remedy_scope["missing"]:
+            next_fact = "remedy scope." + remedy_scope["missing"][0]
+        elif "FAIL" in outcomes:
+            next_fact = "explain failed verification"
+        else:
+            next_fact = "applicable passing verification"
+    elif observation.get("evidence") and _provided(observation.get("reported_cause")):
+        disposition, reason = "NO_REMEDY", "The source reports a cause and supplies no remedy."
+        next_fact = missing[0] if missing else "check the reported cause"
+    else:
+        disposition, reason = "UNRESOLVED", "The observation lacks a supported account of the failure."
+        next_fact = "observation evidence" if not observation.get("evidence") else "reported cause"
+    return dict(observation_id=observation.get("id"), observation_index=source.get("observation_index"),
+                disposition=disposition,
+                reason=reason, component=scope.get("component"), next_fact=next_fact, authority="NONE",
+                has_source_statement=_provided(observation.get("statement")),
+                has_reported_cause=_provided(observation.get("reported_cause")),
+                has_observation_evidence=_provided(observation.get("evidence")),
+                verification_scope_checks=checks)
+
+
+def _observation_dispositions(record):
+    observations = record.get("observations")
+    return [_observation_disposition(observation) for observation in observations
+            if isinstance(observation, dict)] if isinstance(observations, list) else []
+
+
 def analyse(records: list[dict]) -> list[dict]:
     """Rank consolidated findings while preserving record IDs and original evidence."""
     findings = []
@@ -282,6 +353,7 @@ def analyse(records: list[dict]) -> list[dict]:
         row["analysis_coverage"] = dict(information="INCOMPLETE" if missing else "COMPLETE", missing=missing)
         row["context_review"] = _context_review(row.get("context_retrieval"))
         row["ordinary_effect"] = _effect_review(row.get("effect_review"), row.get("scope"))
+        row["observation_dispositions"] = _observation_dispositions(row)
         findings.append(row)
     return _perform_ranking(findings)
 
@@ -292,12 +364,11 @@ def _supported_cause(investigation):
     decisions = []
     for step in CAUSE_STEPS:
         value = _mapping(checks.get(step))
-        result = value.get("result") if value.get("evidence") else None
-        if result == "FAIL" and all(earlier["result"] == "PASS" for earlier in decisions):
-            decisions.append(dict(step=step, result=result, evidence=value["evidence"]))
-            return step, decisions
-        decisions.append(dict(step=step, result=result, evidence=value.get("evidence")))
-    return None, decisions
+        evidence = value.get("evidence")
+        decisions.append(dict(step=step, result=value.get("result") if evidence else None, evidence=evidence))
+    first_nonpass = next((check for check in decisions if check["result"] != "PASS"), {})
+    cause = first_nonpass.get("step") if first_nonpass.get("result") == "FAIL" else None
+    return cause, decisions
 
 
 def _transfer_review(transfer, target):
@@ -346,9 +417,19 @@ def propose(findings: list[dict]) -> list[dict]:
             missing.append("alternative remedies")
         if transfer and transfer["status"] != "REVIEW":
             missing.append("applicable transfer evidence")
-        contradictions = investigation.get("contradictions") or [
-            check for check in checks if check["result"] == "CONFLICT"
-        ]
+        supplied = investigation.get("contradictions")
+        contradictions = list(supplied) if isinstance(supplied, list) else [supplied] if supplied else []
+        contradictions.extend(check for check in checks if check["result"] == "CONFLICT")
+        dispositions = _observation_dispositions(row)
+        row["observation_dispositions"] = dispositions
+        if row.get("observation_gaps"):
+            missing.append("owned observation evidence")
+        if dispositions:
+            if all(item["disposition"] == "VERIFIED_REMEDY" for item in dispositions):
+                missing.append("new work beyond verified remedies")
+            elif any(item["disposition"] in ("CONFLICT", "CLAIMED_REMEDY", "UNRESOLVED")
+                     for item in dispositions):
+                missing.append("observation evidence review")
         row["proposal"] = dict(
             status="REVIEW" if not missing and not contradictions else "OPEN",
             authority="NONE", first_cause=cause, cause_checks=checks,

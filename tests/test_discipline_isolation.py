@@ -245,3 +245,81 @@ class ProtocolGate(Fixture):
         refusal = self.run_cli("eng_sk_procedure", "choose", with_answer["search"], ident,
                                "--reason", "the old record is present", code=2)
         self.assertIn("open procedure conditions: joint", refusal["reason"])
+
+
+class DisciplineLimits(unittest.TestCase):
+    cases = (
+        ("bearing fit", "radial clearance", "mm", "minimum", 0.1, "assembled joint at 20 C"),
+        ("supply cable", "voltage drop", "mV", "maximum", 20, "4 mA steady load"),
+    )
+
+    def inputs(self, case, reading):
+        subject, quantity, unit, bound, limit, conditions = case
+        basis = dict(scope=subject, conditions=conditions)
+        row = dict(id=subject, subject=subject, identity=subject, scope_role="target",
+                   function="Maintain " + quantity, check="Read the observation and governing limit.",
+                   consequence="The characteristic can exceed its limit.", interfaces="affected assembly",
+                   limit_check=dict(observed=subject + "/observed", limit=subject + "/limit", bound=bound,
+                                    unit=unit, application=dict(mode=conditions)), **basis)
+        claims = [dict(id=subject + "/" + key, value=value, use="numeric", quantity=quantity, unit=unit,
+                       applicability=basis, source=dict(id=key, locator=subject, revision="A"))
+                  for key, value in (("observed", reading), ("limit", limit))]
+        return row, claims
+
+    def assess(self, mechanical, electrical):
+        from harness.decisions import produce_characteristic_delivery
+
+        rows, evidence = zip(mechanical, electrical)
+        claims = [claim for group in evidence for claim in group]
+        investigation = dict(claims=claims, transfer=dict(numeric=dict(
+            status="AVAILABLE", claim_ids=[claim["id"] for claim in claims])))
+        return produce_characteristic_delivery(investigation, dict(characteristics=list(rows)))
+
+    def test_exact_limit_uses_discipline_specific_bound(self):
+        for clearance, drop, outcomes in (
+            (0.1, 20, ("PASS", "PASS")),
+            (0.09, 19, ("FAIL", "PASS")),
+            (0.11, 21, ("PASS", "FAIL")),
+        ):
+            with self.subTest(clearance=clearance, drop=drop):
+                result = self.assess(self.inputs(self.cases[0], clearance), self.inputs(self.cases[1], drop))
+                self.assertEqual(tuple(row["verdict"] for row in result), outcomes)
+
+    def test_missing_unit_wrong_quantity_or_wrong_condition_leaves_other_discipline_available(self):
+        electrical = self.inputs(self.cases[1], 19)
+        for changes in (dict(unit=None), dict(unit="mV", quantity="voltage drop"),
+                        dict(applicability=dict(scope="bearing fit", conditions="unassembled at 20 C"))):
+            with self.subTest(changes=changes):
+                mechanical = self.inputs(self.cases[0], 0.1)
+                mechanical[1][0].update(changes)
+                fit, cable = self.assess(mechanical, electrical)
+                self.assertEqual(fit["verdict"], "UNKNOWN")
+                self.assertEqual(cable["verdict"], "PASS")
+                recovered, cable = self.assess(self.inputs(self.cases[0], 0.1), electrical)
+                self.assertEqual((recovered["verdict"], cable["verdict"]), ("PASS", "PASS"))
+
+    def test_edition_or_discipline_mismatch_rejects_transfer_of_the_method(self):
+        from kb.dreamon_analysis import propose
+
+        software = dict(discipline="software", operation="check dependencies", units="count",
+                        conditions="offline", timing="before test", protocol_revision="a",
+                        requirement="import required extras", dependencies=["uv"], edition="A")
+        mechanical = dict(discipline="mechanical", operation="check clearance", units="mm",
+                          conditions="assembled at 20 C", timing="after assembly", protocol_revision="a",
+                          requirement="minimum radial clearance", dependencies=["drawing A"], edition="A")
+        electrical = dict(discipline="electrical", operation="check voltage drop", units="mV",
+                          conditions="4 mA steady load", timing="under load", protocol_revision="a",
+                          requirement="maximum voltage drop", dependencies=["limit A"], edition="A")
+        for origin, target, expected in (
+            (software, mechanical, "UNSUPPORTED"),
+            (software, electrical, "UNSUPPORTED"),
+            (mechanical, dict(mechanical, edition="B"), "UNSUPPORTED"),
+            (electrical, dict(electrical, edition="B"), "UNSUPPORTED"),
+            (mechanical, mechanical, "REVIEW"), (electrical, electrical, "REVIEW"),
+        ):
+            with self.subTest(origin=origin, target=target):
+                row, = propose([dict(scope=target, transfer=dict(source_scope=origin, evidence=["local fixture"]))])
+                transfer = row["proposal"]["transfer"]
+                self.assertEqual(transfer["status"], expected)
+                if expected == "REVIEW":
+                    self.assertEqual(transfer["generalization"], "OPEN")

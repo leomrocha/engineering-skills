@@ -4,8 +4,9 @@ from collections import Counter
 import json
 import math
 import os
-import stat
+import re
 import resource
+import stat
 import sqlite3
 import sys
 import time
@@ -81,11 +82,29 @@ def database(store, write):
     return db
 
 
-def history(db, area=None):
+def _runs(db, area=None, *, ident=None, newest=False):
+    """Filter before decoding when a caller names a single receipt."""
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='runs'").fetchone():
-        return []
-    return [r for (body,) in db.execute("SELECT body FROM runs ORDER BY rowid")
-            if (r := json.loads(body)) and (not area or r["area"] == area)]
+        return
+    if ident is not None:
+        rows = db.execute("SELECT body FROM runs WHERE id=?", (ident,))
+    else:
+        rows = db.execute("SELECT body FROM runs ORDER BY rowid DESC" if newest
+                          else "SELECT body FROM runs ORDER BY rowid")
+    for body, in rows:
+        run = json.loads(body)
+        if run and (not area or run["area"] == area):
+            yield run
+
+
+def history(db, area=None):
+    return list(_runs(db, area))
+
+
+def _next(row):
+    if row.get("eligible") is False or (row["position"] == 3 and row.get("proposal", {}).get("status") != "REVIEW"):
+        return "review"
+    return STAGES[row["position"]+1]
 
 
 def pending(db, areas):
@@ -101,9 +120,9 @@ def inspect(store, action, area, selector):
     state = store.snapshot()
     areas = [area] if area else AREAS
     with closing(database(store, False)) as db:
-        runs = history(db, area)
-        queue = pending(db, areas)
         if action == "status":
+            queue = pending(db, areas)
+            latest = next(_runs(db, area, newest=True), {})
             saved = state.get(KEY, {})
             readers = {}
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='progress'").fetchone():
@@ -125,19 +144,21 @@ def inspect(store, action, area, selector):
             return dict(status="OK", saved=saved, effective=effective, legacy=dreamon.settings(state),
                         source="project journal and area overrides", readers=readers, missing=missing,
                         remaining=len(queue), current=current, resources=resource_policy,
-                        last_stop=runs[-1]["stop"] if runs else None,
-                        stages=[dict(id=r["id"], next=STAGES[r["position"]+1]) for r in queue])
+                        last_stop=latest.get("stop"),
+                        stages=[dict(id=r["id"], next=_next(r)) for r in queue])
         if action == "review":
-            return dict(status="OK", pending=queue, decisions=[s for r in runs for s in r["stages"]
-                                                               if s["stage"] == "implement"])
+            decisions = [stage for run in _runs(db, area) for stage in run["stages"]
+                         if stage["stage"] == "implement"]
+            return dict(status="OK", pending=pending(db, areas), decisions=decisions)
+        selected_id = selector if selector and selector not in STAGES else None
+        runs = list(_runs(db, area, ident=selected_id))
         if selector in STAGES:
             runs = [dict(r, stages=[s for s in r["stages"] if s["stage"] == selector]) for r in runs
                     if any(s["stage"] == selector for s in r["stages"])]
         elif selector:
-            runs = [r for r in runs if r["id"] == selector]
             require(runs, "unknown DreamOn iteration")
         report = render(store.project, runs)
-        if action == "report" and not selector:
+        if action == "report" and not selected_id:
             report["markdown"] = report["cumulative_markdown"]
         return dict(status="OK", **(report if action == "report" else {"stats": report["stats"]}))
 
@@ -198,8 +219,18 @@ def groups(store, state, errors):
     with dreamon.open_log(store) as (book, log):
         data = book.groups_reply(log, None, 0, None)
         links = dict(journal_links(store, state))
-        event_ids = {ref: row["event_id"] for ref, row in log.after(None) if row.get("event_id")}
-        refs = {ref: links[key] for ref, key in event_ids.items() if key in links}
+        event_ids, reported = {}, {}
+        for ref, row in log.after(None):
+            if row.get("event_id"):
+                event_ids[ref] = row["event_id"]
+            if row.get("kind") == "finding" and row.get("component") == "reported work":
+                # Older collectors stored the delta only in this exact generated sentence.
+                count = re.fullmatch(r"The writer reported ([0-9]+) failures\. Check the journal before "
+                                     r"assigning a cause\. Event: " + re.escape(str(row.get("event_id"))) + r"\.",
+                                     str(row.get("text")))
+                reported[ref] = int(count[1]) if count else None
+        refs = {ref: dict(links[key], capture_count=reported[ref])
+                for ref, key in event_ids.items() if key in links and ref in reported}
     errors.extend(data["damaged"])
     result = []
     for group in data["groups"]:
@@ -208,7 +239,8 @@ def groups(store, state, errors):
         if not group["defects"] and not group["candidate"]:
             continue
         result.append(dict(group, id=group["refs"][0], kind="failure", occurrences=group["count"],
-                           journal=[refs[k] for k in group["refs"] if k in refs],
+                           unresolved_journal_refs=[k for k in group["refs"] if k in reported and k not in refs],
+                           journal=[dict(refs[k], log_ref=k, event_id=event_ids[k]) for k in group["refs"] if k in refs],
                            evidence=group["refs"] + [event_ids[k] for k in group["refs"] if k in event_ids]))
     return result
 
@@ -252,12 +284,48 @@ def ordinary_findings(store, state, errors):
                    kind="repeat", occurrences=len(repeat["event_ids"]), refs=[])
 
 
+def attach_investigation(folder, source, ident):
+    # Only caller-generated digests may name files. Journal IDs can contain path separators.
+    details = folder / "investigations" / (ident + ".json")
+    if details.exists() or details.is_symlink():
+        require(details.resolve() == details and details.is_file(), "unsafe investigation file")
+        extra = json.loads(details.read_bytes(), object_pairs_hook=unique_object)
+        require(isinstance(extra, dict) and extra.keys() <= {
+            "finding_revision", "scope", "investigation", "transfer", "effect_review", "context_retrieval",
+            "observation_reviews"
+        } and extra.get("finding_revision") == source["finding_revision"], "stale investigation")
+        if "observation_reviews" in extra:
+            from .dreamon_evidence import apply_reviews
+            require(source.get("observations"), "no journal observation to review")
+            apply_reviews(source, extra.pop("observation_reviews"))
+        source.update(extra)
+
+
+def local_source(store, state, area, row):
+    from .dreamon_evidence import enrich
+    source = dict(row)
+    if row.get("journal") or row.get("unresolved_journal_refs"):
+        source = enrich(store, source, state)
+    ident = digest([area, source["kind"], source["id"]])
+    source.update(finding_revision=digest(source), investigation_id=ident)
+    try:
+        attach_investigation(store.project / dreamon.loop_folder(store, area), source, ident)
+    except FAULTS as exc:
+        # Keep the original observations visible even if a companion cannot supply proof.
+        source["investigation_error"] = str(exc)
+        source["eligible"] = False
+    return source
+
+
 def sources(store, area, state, common, errors):
     """Use saved evidence only. A malformed row does not discard its neighbours."""
     if area == "memory":
         for row in workflow_usage.proposals(store, state)["proposals"]:
             if row["decided"] is None:
-                yield dict(row, evidence=row["tasks"], occurrences=row["count"])
+                try:
+                    yield local_source(store, state, area, dict(row, evidence=row["tasks"], occurrences=row["count"]))
+                except FAULTS as exc:
+                    errors.append(f"memory source {row['id']}: {exc}")
         return
     folder = store.project / dreamon.loop_folder(store, area)
     path = folder / "findings.jsonl"
@@ -275,22 +343,22 @@ def sources(store, area, state, common, errors):
                     ident = digest([row.get("kb"), row.get("check"), row["item"]])
                     source = dict(row, id=ident, kind=row.get("kind", "failure"), finding_revision=digest(row),
                                   evidence=row.get("evidence") or [dreamon.relative(store, path) + "#" + str(n)])
-                    details = folder / "investigations" / (ident + ".json")
-                    if details.exists() or details.is_symlink():
-                        require(details.resolve() == details and details.is_file(), "unsafe investigation file")
-                        extra = json.loads(details.read_bytes(), object_pairs_hook=unique_object)
-                        require(isinstance(extra, dict) and extra.keys() <= {
-                            "finding_revision", "scope", "investigation", "transfer", "effect_review", "context_retrieval"
-                        } and extra.get("finding_revision") == source["finding_revision"], "stale investigation")
-                        source.update(extra)
+                    # A file cannot assert ownership of a private journal entry or its disposition.
+                    for reserved in ("observations", "observation_dispositions", "investigation_id", "investigation_error"):
+                        source.pop(reserved, None)
+                    attach_investigation(folder, source, ident)
                     yield source
                 except FAULTS as exc:
                     errors.append(f"{path.name} line {n}: {exc}")
     if area == ("engine" if (store.project / dreamon.TARGETS).is_file() else "project"):
-        yield from ordinary_findings(store, state, errors)
-        for row in common:
-            if not covered.intersection(row["refs"]):
-                yield row
+        from itertools import chain
+        for row in chain(ordinary_findings(store, state, errors), common):
+            if covered.intersection(row["refs"]):
+                continue
+            try:
+                yield local_source(store, state, area, row)
+            except FAULTS as exc:
+                errors.append(f"source {row['id']}: {exc}")
 
 
 def evidence(store, areas, state, compact, errors):
@@ -313,6 +381,8 @@ def evidence(store, areas, state, compact, errors):
             for source in sources(store, area, state, common, errors):
                 try:
                     ident = str(source["id"])
+                    if source.get("investigation_error"):
+                        errors.append(f"source {ident}: {source['investigation_error']}")
                     # Imported evidence can never supply an effect receipt or stage position.
                     clean = {k: v for k, v in source.items() if k not in
                              ("position", "fresh", "proposal", "receipt", "revision", "ranking",
@@ -508,8 +578,13 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 if (key := exhausted(store, start, budget, count, depth)):
                     reason = "budget_" + key
                     break
+                if stage == "implement" and row.get("proposal", {}).get("status") != "REVIEW":
+                    run["readiness_stop"] = True
+                    reason = "decision_required"
+                    errors.append("proposal requires evidence or a decision")
+                    break
                 before, timestamp = usage(store), time.time()
-                missing, records = [], []
+                missing, records, execution_error = [], [], False
                 try:
                     require(policy.resolve(store, state)["harness"], "harness off")
                     if stage == "analyse":
@@ -517,7 +592,6 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     elif stage == "propose":
                         records = propose([row])
                     else:
-                        require(row["proposal"]["status"] == "REVIEW", "proposal requires evidence or a decision")
                         from .dreamon_effect import implement
 
                         def check():
@@ -536,6 +610,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     if not records:
                         missing.append("no eligible output")
                 except FAULTS as exc:
+                    execution_error = True
                     missing.append(str(exc))
                 ordinary = []
                 if stage == "analyse":
@@ -544,7 +619,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         ordinary = observations(store, row)
                     except FAULTS as exc:
                         errors.append("ordinary evidence: " + str(exc))
-                measurement = observe(stage, [row], before, timestamp, store, missing, records)
+                measurement = observe(stage, [row], before, timestamp, store, missing, records,
+                                      execution_error=execution_error)
                 measurement["records"] = [*records, *ordinary]
                 run["stages"].append(measurement)
                 with db:
@@ -570,7 +646,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         try:
             report = render(store.project, history(db), persist=True)
             result = dict(id=run["id"], area=area, stop=reason, report=report["markdown"],
-                          paths=report["paths"], stages=[s["stage"] for s in run["stages"]])
+                          readiness_stop=run.get("readiness_stop", False), paths=report["paths"], stages=[s["stage"] for s in run["stages"]])
             results.append(result)
             if deliver:
                 deliver(result)

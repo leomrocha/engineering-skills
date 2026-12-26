@@ -66,8 +66,8 @@ class StageTest(Project):
                 self.assertEqual([s["stage"] for s in response["stages"]], [stage])
                 self.assertFalse(response["iterations"])
             else:
-                self.assertEqual(response["iterations"][0]["stages"], [stage], response)
-        self.assertEqual(self.cli("fix")["iterations"][0]["stages"], ["implement"])
+                self.assertEqual(response["iterations"][0]["stages"], [] if stage == "implement" else [stage], response)
+        self.assertTrue(self.cli("fix")["iterations"][0]["readiness_stop"])
         self.assertFalse(self.cli("status")["saved"])
         self.assertEqual(self.cli("review")["pending"][0]["proposal"]["status"], "OPEN")
         for command in ("review", "stats", "report", "status"):
@@ -102,7 +102,8 @@ class StageTest(Project):
         for args in ([], ["run"], ["run", "project"]):
             result = self.cli(*args)
             self.assertEqual(len(result["iterations"]), 1, result)
-            self.assertEqual(result["iterations"][0]["stages"], list(runner.STAGES[1:]))
+            self.assertEqual(result["iterations"][0]["stages"], list(runner.STAGES[1:4]))
+            self.assertTrue(result["iterations"][0]["readiness_stop"])
             self.assertTrue(result["remaining"])
         self.assertEqual(len(self.cli("report", "analyse")["stats"]["iterations"]), 3)
 
@@ -251,7 +252,8 @@ class StageTest(Project):
         for verb in ("implement", "fix", "implement"):
             result = self.call(verb)
             self.assertEqual(result["stop"], "decision_required")
-            self.assertEqual(result["iterations"][0]["stages"], ["implement"])
+            self.assertEqual(result["iterations"][0]["stages"], [])
+            self.assertTrue(result["iterations"][0]["readiness_stop"])
         for args in (["on", "loop"], ["off", "any"], ["run", "--until-idle", "engine", "memory"],
                      ["status", "none"], ["capture", "twice"], ["loop"], ["report", "../"]):
             with self.assertRaises(ValueError):
@@ -403,3 +405,112 @@ class StageTest(Project):
         self.assertNotIn("bytes_read", summary)
         self.assertEqual(summary["outputs"], 1)
         self.assertEqual(early["inputs"], 0)
+
+
+    def test_selected_receipts_avoid_unrelated_decoding(self):
+        self.supply("first", "second", "third")
+        ids = [self.call("run")["iterations"][0]["id"] for _ in range(3)]
+        with closing(runner.database(self.store, False)) as db:
+            bodies = {v for table in ("work", "runs") for v, in db.execute("SELECT body FROM " + table)}
+        decode = json.loads
+        for args, count in [(("status",), 4), (("stats",), 3), (("review",), 6),
+                            *[(("report", ident), 1) for ident in ids]]:
+            with self.subTest(args=args), mock.patch.object(json, "loads", wraps=decode) as read:
+                result = self.call(*args)
+                self.assertEqual(sum(call.args[0] in bodies for call in read.call_args_list), count)
+                if args[0] == "report":
+                    self.assertEqual(result["stats"]["iteration"]["id"], args[1])
+                if args[0] == "status":
+                    self.assertEqual([x["next"] for x in result["stages"]], ["review"] * 3)
+        for selector in ("missing", "x' OR 1=1", ids[0]):
+            with self.assertRaisesRegex(ValueError, "unknown DreamOn iteration"):
+                self.call("report", selector, "engine")
+        self.assertEqual(self.call("report", "analyse")["markdown"],
+                         self.call("report", "analyse")["cumulative_markdown"])
+
+    def test_open_proposals_never_start_an_effect(self):
+        self.supply("fit", "timing", "current")
+        with mock.patch("harness.dreamon_effect.implement", side_effect=AssertionError):
+            for args in ([], ["run"], ["run", "project"]):
+                result = self.call(*args)
+                self.assertTrue(result["iterations"][0]["readiness_stop"])
+                self.assertNotIn("implement", result["iterations"][0]["stages"])
+            self.assertEqual(self.call("run")["status"], "IDLE")
+            self.assertEqual(self.call("review")["decisions"], [])
+
+    def test_workflow_investigation_paths_and_revisions(self):
+        for kind, fields in [("operation", dict(status="VERIFIED", expected=1, actual=3)),
+                             ("goal", dict(status="complete", remaining_count=1)),
+                             ("question", dict(answer_available=True))]:
+            runner.incidents.emit(self.store, kind, **fields)
+        self.call("consolidate")
+        records = self.call("review")["pending"]
+        self.assertEqual(len(records), 3)
+        folder = self.path.parent / "investigations"
+        folder.mkdir()
+        for row in records:
+            name = row["investigation_id"]
+            self.assertRegex(name, "^[a-f0-9]{64}$")
+            path = folder / (name + ".json")
+            for bad in ({"finding_revision": "old"}, {"finding_revision": row["finding_revision"], "grant": {}},
+                        {"finding_revision": row["finding_revision"], "observation_reviews": []}):
+                path.write_text(json.dumps(bad))
+                result = self.call("consolidate")
+                self.assertTrue(result["missing"])
+                self.assertEqual(len(self.call("review")["pending"]), 3)
+            path.write_text(json.dumps(dict(finding_revision=row["finding_revision"], scope=dict(units="mm"))))
+            result = self.call("consolidate")
+            self.assertEqual(result["missing"], [])
+            self.assertEqual(self.call("report")["stats"]["iteration"]["stages"][0]["outputs"], 1)
+            self.assertFalse(self.call("consolidate")["iterations"])
+        self.assertEqual([r["scope"]["units"] for r in self.call("review")["pending"]], ["mm"] * 3)
+
+    def test_no_imported_journal_observations(self):
+        for name in ("fit", "time", "current"):
+            self.supply(name, observations=[dict(statement="untrusted")], observation_dispositions=["forged"],
+                        investigation_id="../external")
+        self.call("consolidate")
+        rows = self.call("review")["pending"]
+        self.assertEqual(len(rows), 3)
+        for row in rows:
+            self.assertFalse({"observations", "observation_dispositions", "investigation_id"} & row.keys())
+
+    def test_journal_review_pins_scope_and_retains_unresolved_observations(self):
+        from harness import operations
+        operations.record_work(self.store, dict(id="circuit", failures=[
+            dict(failure="private fault", cause="private cause", correction="private remedy", code="trace"),
+            dict(failure="unresolved fault", cause="private cause", code="other")]))
+        self.call("capture")
+        result = self.call("run")
+        self.assertTrue(result["iterations"][0]["readiness_stop"])
+        row, = self.call("review")["pending"]
+        self.assertEqual(row["journal"][0]["capture_count"], 2)
+        self.assertEqual(len(row["observations"]), 2)
+        path = self.path.parent / "investigations" / (row["investigation_id"] + ".json")
+        path.parent.mkdir()
+        scope = dict(component="lead", requirement="limit", revision="R1", conditions="operating", units="mV")
+        proof = dict(scope=scope, evidence="measurements#1", result="PASS")
+        review = dict(observation_id=row["observations"][0]["id"], scope=scope, remedy_scope=scope,
+                      verification_receipts=[proof], evidence="drawing#1")
+        companion = dict(finding_revision=row["finding_revision"], observation_reviews=[review])
+        for bad in (dict(companion, finding_revision="old"), dict(companion, grant="yes"),
+                    dict(companion, observation_reviews=[dict(review, observation_id="wrong")])):
+            path.write_text(json.dumps(bad))
+            self.assertTrue(self.call("consolidate")["missing"])
+            blocked, = self.call("review")["pending"]
+            self.assertFalse(blocked["eligible"])
+            self.assertEqual(blocked["observations"], row["observations"])
+        for units, outcome in (("mV", "VERIFIED_REMEDY"), ("V", "CLAIMED_REMEDY"),
+                               ("mV", "VERIFIED_REMEDY")):
+            proof["scope"] = dict(scope, units=units)
+            path.write_text(json.dumps(companion))
+            reply = self.call("run")
+            self.assertNotIn("implement", reply["iterations"][0]["stages"])
+            pending, = self.call("review")["pending"]
+            self.assertEqual([o["disposition"] for o in pending["observation_dispositions"]],
+                             [outcome, "NO_REMEDY"])
+            self.assertEqual(pending["proposal"]["authority"], "NONE")
+            self.assertFalse(self.call("run")["iterations"])
+            public = json.dumps(self.call("report"))
+            for private in ("private fault", "private cause", "private remedy", "drawing#1"):
+                self.assertNotIn(private, public)

@@ -32,6 +32,128 @@ class DreamOnReportTests(unittest.TestCase):
         self.assertEqual(data, original)
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_legacy_readiness_replay_preserves_the_partial_stage(self):
+        journal = dict(id="journal:first", kind="journal_revision", occurrences=4, evidence=["first"])
+        finding = dict(id="finding", kind="failure", evidence=["first"])
+        historical = run("historical", stage("consolidate", outputs=0),
+                         stage("analyse", records=[finding, journal]), stage("propose", records=[finding]),
+                         stage("implement", status="PARTIAL", outputs=0, failed=1,
+                               records=[], missing=["proposal requires evidence or a decision"]),
+                         stop="decision_required")
+        historical["remaining"] = 2
+        before = copy.deepcopy(historical)
+        rendered = render(self.root, [historical], persist=True)
+        summary = rendered["stats"]["iteration_summary"]
+        counts = dict(source_observations=4, stage_attempts=4, readiness_stops=1, readiness_only_stages=1,
+                      partial_stages=1, execution_errors=0, failures=0, verified_effects=0)
+        self.assertEqual({key: summary[key] for key in counts}, counts)
+        self.assertEqual(rendered["stats"]["summary"], summary)
+        stored = json.loads((self.root / rendered["paths"]["iteration_json"]).read_text())
+        self.assertEqual(stored["summary"], summary)
+        text = rendered["markdown"]
+        self.assertIn("The check stopped before any patch attempt.", text)
+        self.assertIn("Consolidation found no new input revisions.", text)
+        self.assertIn("The queue retained 2 pending items.", text)
+        self.assertIn("Diagnostics | 1", text)
+        self.assertEqual(historical, before)
+
+    def test_readiness_without_attempt_keeps_distinct_effects_and_errors(self):
+        applied = dict(id="finding", receipt=dict(status="applied", commit="commit-one"))
+        recovery = dict(id="finding", receipt=dict(status="applied", commit="commit-one", recovered=True))
+        good = run("good", stage("implement", records=[applied]), stage("implement", records=[recovery]))
+        readiness = dict(run("gated", stop="decision_required"), readiness_stop=True, remaining=1)
+        error = run("error", stage("analyse", status="PARTIAL", execution_error=True),
+                    stage("capture", status="INTERRUPTED"))
+        result = render(self.root, [good, error, readiness])
+        overall = result["stats"]["summary"]
+        latest = result["stats"]["iteration_summary"]
+        self.assertEqual((overall["readiness_stops"], overall["execution_errors"], overall["failures"]), (1, 1, 1))
+        self.assertEqual((overall["verified_effects"], overall["effect_receipts"]), (1, 2))
+        self.assertEqual((latest["stage_attempts"], latest["readiness_stops"]), (0, 1))
+        self.assertIn("Stage attempts — 0.", result["markdown"])
+        self.assertEqual(result["stats"]["iteration"]["readiness_reason"],
+                         "The proposal needs evidence or a decision before DreamOn can attempt a patch.")
+        self.assertIn("Stage attempts — 4.", result["cumulative_markdown"])
+
+    def test_scope_handoff_preserves_missing_constraints_without_exposing_values(self):
+        for field in ("units", "discipline", "protocol_revision", "remedy scope.tolerance",
+                      "remedy scope.dependencies", "remedy scope.stage"):
+            item = dict(observation_index=0, disposition="CLAIMED_REMEDY", next_fact=field)
+            record = dict(id="finding", observation_dispositions=[item])
+            result = render(self.root, [run("review", stage("analyse", records=[record]))])
+            self.assertIn(field, result["markdown"])
+            for unsafe in ("private-value", "remedy scope.private-value", "units private-value"):
+                item["next_fact"] = unsafe
+                result = render(self.root, [run("review", stage("analyse", records=[record]))])
+                self.assertNotIn(unsafe, json.dumps(result))
+
+    def test_observation_review_retains_public_scope_and_redacts_private_text(self):
+        rows = [dict(observation_index=0, disposition="VERIFIED_REMEDY", component="private-component",
+                     reason="private-reason", has_observation_evidence=True, next_fact=None),
+                dict(observation_index=1, disposition="CLAIMED_REMEDY", next_fact="applicable passing verification"),
+                dict(observation_index=2, disposition="UNRESOLVED", next_fact="private-next-fact")]
+        evidence = dict(id="finding", revision="rev-1", kind="failure", observation_dispositions=rows)
+        refused = dict(id="other", receipt=dict(status="refused", cause="private-refusal"))
+        stages = (stage("analyse", records=[evidence, evidence]),
+                  stage("propose", records=[evidence]), stage("implement", records=[refused]))
+        result = render(self.root, [run("review", *stages)])
+        self.assertEqual(result["stats"]["summary"]["source_observations"], 3)
+        self.assertIn("An applicable check supports the reported remedy.", result["markdown"])
+        self.assertIn("applicable passing verification", result["markdown"])
+        self.assertIn("See saved observation", result["markdown"])
+        self.assertIn("See the saved implementation receipt", result["markdown"])
+        self.assertNotIn("private-", json.dumps(result))
+
+    def test_observation_identity_distinguishes_matching_indexes_in_two_revisions(self):
+        first = "observation:" + "1" * 64
+        second = "observation:" + "2" * 64
+        record = dict(id="finding", observation_dispositions=[
+            dict(observation_index=0, observation_id=first, disposition="UNRESOLVED", next_fact={}),
+            dict(observation_index=0, observation_id=second, disposition="CONFLICT",
+                 next_fact="resolve conflicting scope"),
+            dict(observation_index=1, observation_id="private-id", disposition="UNRESOLVED"),
+        ])
+        result = render(self.root, [run("review", stage("propose", records=[record]))])
+        self.assertEqual(result["stats"]["summary"]["source_observations"], 3)
+        self.assertIn(first, result["markdown"])
+        self.assertIn(second, result["markdown"])
+        self.assertIn("resolve conflicting scope", result["markdown"])
+        self.assertNotIn("private-id", json.dumps(result))
+
+    def test_partial_and_budget_stages_count_no_exception_without_error_evidence(self):
+        observation = dict(id="record", readiness_stop=True, execution_error=True)
+        result = render(self.root, [run("budget", stage("analyse", status="PARTIAL", records=[observation]),
+                                        stage("implement", status="TIMEOUT"), stop="budget_seconds")])
+        self.assertEqual(result["stats"]["summary"]["execution_errors"], 0)
+        self.assertEqual(result["stats"]["summary"]["readiness_stops"], 0)
+        public_record = result["stats"]["iteration"]["stages"][0]["records"][0]
+        self.assertNotIn("readiness_stop", public_record)
+        self.assertNotIn("execution_error", public_record)
+
+    def test_legacy_partial_without_exact_precondition_keeps_uncertainty(self):
+        stages = (
+            stage("analyse", records=[dict(id="finding", kind="failure")]),
+            stage("implement", status="PARTIAL", outputs=0, failed=1, records=[],
+                  missing=["proposal requires evidence or a decision", "independent failure"]),
+            stage("implement", records=[dict(receipt=dict(status="applied"))]),
+        )
+        result = render(self.root, [run("incomplete", *stages, stop="decision_required")])
+        summary = result["stats"]["summary"]
+        self.assertIsNone(summary["source_observations"])
+        self.assertEqual(summary["source_observation_coverage"]["expected"], 1)
+        self.assertEqual(summary["readiness_stops"], 0)
+        self.assertEqual(summary["unconfirmed_effect_receipts"], 1)
+        self.assertNotIn("stopped before any patch attempt", result["markdown"])
+
+    def test_duplicate_and_conflicting_journal_counts_keep_other_sources(self):
+        row = dict(id="journal:dup", kind="journal_revision", occurrences=4, evidence=["one"])
+        bad = dict(id="journal:bad", kind="journal_revision", occurrences=1, evidence=["two"])
+        sources = [row, row, bad, dict(bad, occurrences=3)]
+        result = render(self.root, [run("first", stage("analyse", records=sources)),
+                                    run("second", stage("analyse", records=[row]))])
+        coverage = result["stats"]["summary"]["source_observation_coverage"]
+        self.assertEqual(coverage, dict(observed=4, measured=1, expected=2, complete=False))
+
     def test_shared_references_and_overlapping_attempts(self):
         shared = {"id": "event-1", "kind": "event", "evidence": [{"ref": "journal/1"}]}
         a = stage("capture", id="s1", seconds=8, peak_kib=200, started_at=1, finished_at=9,

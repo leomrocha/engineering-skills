@@ -29,7 +29,7 @@ Only the operator can confirm a loop in the current interactive project terminal
 - `/dreamon implement engine` — Apply eligible proposals and verify their effects once. Terminal: `eng_sk /dreamon implement engine`.
 - `/dreamon fix engine` — Use the same implementation path and checks as implement. Terminal: `eng_sk /dreamon fix engine`.
 - `/dreamon status engine` — Show saved and effective settings, sources, stage, remaining resources, reader positions, unresolved work and stop reasons. Terminal: `eng_sk /dreamon status engine`.
-- `/dreamon review engine` — Read findings, proposals, evidence, counterexamples and decisions. Terminal: `eng_sk /dreamon review engine`.
+- `/dreamon review engine` — Inspect private observations, prior remedies, missing evidence and decisions without starting another iteration. Terminal: `eng_sk /dreamon review engine`.
 - `/dreamon stats engine` — Read measures, coverage, expenditure, improvements and regressions. Terminal: `eng_sk /dreamon stats engine`.
 - `/dreamon report` — Render cumulative evidence in Markdown and JSON. Terminal: `eng_sk /dreamon report`.
 - `/dreamon report engine` — Render existing evidence for an area, named stage or recorded iteration ID in Markdown and JSON. Terminal: `eng_sk /dreamon report engine`.
