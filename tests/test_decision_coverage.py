@@ -9,6 +9,20 @@ import test_capture
 
 
 class Coverage(unittest.TestCase):
+    def test_revision_keys_require_the_owned_record(self):
+        store = SimpleNamespace(session="s", actor="a", key="p")
+        ident = "reported:case"
+        entry = dict(project="p", actor="a", session="s", revisions=[
+            dict(revision=n, given={}, recorded_at=0) for n in range(1, 4)])
+        def keys(row, name=ident):
+            return workflow_usage._revision_keys(store, {"reported_work": {ident: row}}, name)
+        for n in range(1, 4):
+            self.assertEqual(keys(entry)[digest(["p", "s", ident, n])], n)
+        for key in ("actor", "project", "session", "revisions"):
+            self.assertEqual(keys(dict(entry, **{key: "different"})), {})
+        for name in (None, "case", "reported:missing"):
+            self.assertEqual(keys(entry, name), {})
+
     def finding(self, requirement, observation):
         given = dict(duties={"check": dict(requires="measurement", **requirement)}, observations={"check": observation})
         return next(reported_work.duty_checks(given))["finding"]
@@ -132,6 +146,10 @@ class JournalCapture(unittest.TestCase):
         self.send(failures=["another failure"])
         self.assertEqual(self.launcher("capture", "collect")["collected"], 1)
         self.assertEqual(len([r for r in self.rows() if r["kind"] == "work.reported"]), 3)
+        scoped = self.launcher("workflow-usage", "--request-id", "reported:probe")
+        self.assertEqual(scoped["reported_revisions"], 3)
+        self.assertEqual([link["revision"] for link in scoped["reported_links"]], [1, 2, 3])
+        self.assertNotIn("private", json.dumps(scoped["reported_links"]))
 
     def test_capture_is_optional(self):
         for mode in ("absent", "off", "missing destination"):

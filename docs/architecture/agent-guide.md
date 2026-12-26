@@ -55,7 +55,7 @@ C4Container
     Rel(findings, report, "Supplies the same engineering revision")
     Rel(host, owner, "Delivers the ordinary report independently")
     Rel(report, owner, "Returns the comparison document through the caller")
-    Rel(launcher, capture, "Reads events and compares journal evidence with declared duties")
+    Rel(launcher, capture, "Matches reported revision digests and compares journal evidence with declared duties")
     Rel(launcher, projectlog, "Adds one entry for each signal, failure, recovery and finding, and compacts the log when an area has the automatic mode")
     Rel(launcher, service, "Dispatches only on a permitted route")
 ```

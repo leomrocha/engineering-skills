@@ -33,6 +33,8 @@ The capture stores no text of a prompt and no question. With `"message_text":tru
 
 A capture failure changes no reply of an operation. `capture collect` repeats a stopped step. `capture collect --compact` also compacts the project log when an entry waits.
 
+Use `eng_sk workflow-usage --request-id reported:ID` to match a journal record to its capture events. Compare `reported_links` with the event ID in the project log. Only the matching project, actor, session and revision can supply the link. An empty list gives no evidence about the cause or responsible file.
+
 Read aggregate evidence with the installed command:
 
 ```sh

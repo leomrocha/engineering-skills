@@ -399,6 +399,10 @@ def replacements(store, state):
     return marks, list({circle[0]: circle for ident in links if (circle := member.get(ident))}.values())
 
 
+def event_key(store, ident, revision):
+    return digest([store.key, store.session, ident, revision])
+
+
 def failure_items(given):
     """Match repeated submissions by symptom and cause, independently of corrections and timestamps."""
     found = Counter()
@@ -453,7 +457,7 @@ def record(store, value, *, private_text, allowed, command):
     # Emit only committed revisions. The capture keeps no raw identifier or failure text.
     from . import incidents
     if outcome != "UNCHANGED" and incidents.enabled(store):
-        incidents.emit(store, "work.reported", event_id=digest([store.key, store.session, ident, result["revision"]]),
+        incidents.emit(store, "work.reported", event_id=event_key(store, ident, result["revision"]),
                        revision=result["revision"], failures=sum((failure_items(given) - prior).values()), status=STATUS)
     return result
 

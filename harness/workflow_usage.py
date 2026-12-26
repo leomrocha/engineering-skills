@@ -17,8 +17,22 @@ def _time(value):
         return None
 
 
+def _revision_keys(store, state, request_id):
+    """Resolve only a requested journal record owned by this caller."""
+    if not request_id or not request_id.startswith(reported_work.PREFIX):
+        return {}
+    try:
+        entry = reported_work.check_entry(reported_work.entries(state).get(request_id))
+        if reported_work.owned(store, entry):
+            return {reported_work.event_key(store, request_id, n): n for n in range(1, len(entry["revisions"]) + 1)}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return {}
+
+
 def report(store, state, *, request_id=None, goal_id=None):
     rows, diagnostics = incidents.events(store)
+    revisions = _revision_keys(store, state, request_id)
     # events() already collapses exact duplicates within a project and session.
     counts = Counter(row["event_id"] for row in rows
                      if row.get("project") == store.key and row.get("session") == store.session)
@@ -32,7 +46,11 @@ def report(store, state, *, request_id=None, goal_id=None):
     for row in rows:
         if row.get("project") != store.key or row.get("session") != store.session:
             continue
-        if request_id is not None and row.get("request_id") != request_id:
+        if request_id is not None and row.get("kind") == "work.reported":
+            number = row.get("revision")
+            if type(number) is not int or revisions.get(row["event_id"]) != number:
+                continue
+        elif request_id is not None and row.get("request_id") != request_id:
             continue
         if goal_id is not None:
             row_goal = row.get("goal_id")
@@ -192,6 +210,8 @@ def report(store, state, *, request_id=None, goal_id=None):
         "capture": {"active": capture_active, "status": capture_state},
         "decision_coverage": decision_coverage(store, state, {request_id} if request_id else None, goal_id),
         "reported_revisions": sum(row.get("kind") == "work.reported" for row in selected),
+        "reported_links": [dict(event_id=row["event_id"], revision=row["revision"]) for row in selected
+                           if revisions and row.get("kind") == "work.reported"],
         "goal_outcomes": [{"goal_id": row.get("goal_id"), "revision": row.get("goal_revision"),
                            "status": row.get("status", "UNKNOWN"),
                            "remaining_count": row.get("remaining_count", "UNKNOWN")}
