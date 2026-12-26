@@ -51,7 +51,7 @@ The tasks of the three levels have their [own description](cases/levels/README.m
 
 `uv run --offline --no-sync python -B benchmarks/collection_move.py` moves an invented knowledge base from a file to a PostgreSQL server and back, and prints the time of each step. `ENG_SK_TEST_POSTGRES` and `ENG_SK_TEST_POSTGRES_PASSWORD_FILE` name a disposable server. Without them the command shows the plan of the copy and a load into the file.
 
-`uv run --offline --no-sync python -B benchmarks/server_search.py` asks 36 questions with a known answer, and 22 further calls, to three invented files and to the same collections on that server. It prints the places of the right records, the median time and each reply that differs. Without the variables it asks the files only. `benchmarks/cases/storage/README.md` describes the cases.
+`uv run --offline --no-sync python -B benchmarks/server_search.py` asks 36 questions with a known answer, and 25 further calls, to three invented files and to the same collections on that server. It prints the places of the right records, the median time and each reply that differs. Without the variables it asks the files only. `benchmarks/cases/storage/README.md` describes the cases.
 
 `uv run --offline --no-sync python -B benchmarks/search_replies.py` shows a search of invented records: the first full search beside a second larger file, the text of each reference, a request with typing errors, the records that depend on a passage, and two refusals. Exit code 0 means that each reply is the expected one, and `--source DIRECTORY` selects another source tree.
 

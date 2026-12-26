@@ -1065,6 +1065,8 @@ INDEX_ACTIONS = {
     'exact-order-incomplete': 'Repeat the query with one alias in sources and with one record kind in kinds.',
     'postgresql': None,                 # reason names the cause and the value that a server collection does not support
     'deadline-exceeded': None,          # search_bounded names the found matches and the query without a time limit
+    'word-count-incomplete': ('Repeat the same query: the server process continues the count. The same query with time_limit 0 waits for '
+                              'its end. A new process starts the count again.'),
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'semantic-off': 'The operator runs "eng_sk /eng_sk_vectors on". Until then, repeat the query with mode auto.',
@@ -1097,6 +1099,8 @@ def index_action(state):
         return None
     if index == 'stale-with-changes':
         return ('No step is necessary for this query. The offline build makes the index current: ' + INDEX_BUILD)
+    if 'word-count-incomplete' in state.get('indexes', []):
+        return INDEX_ACTIONS['word-count-incomplete']
     causes = state.get('index_causes') or ([state['index_cause']] if state.get('index_cause') else [])
     unbuilt = {'missing', 'unavailable'} if 'stale-with-changes' in state.get('indexes', []) else {
         'missing', 'stale', 'unavailable'}
@@ -1893,6 +1897,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if 'private_records' in info.get('tools',[]):
                 return bool(dispatch(databases,'private_candidates',{'term':word,'kb':other,'limit':1})['result'])
             held=search_recovery.holds_word(databases[other],word,late)
+        if held is False and getattr(databases[other],'partial',None): held=None        # this call counted a part of its words
         if held is None and not late():
             kinds=sorted(search_recovery.supported_kinds(info)-{'discovery','private'})
             rows,state=bounded_fallback(databases[other],other,dict(ask,kinds=kinds),step_end) if kinds else ([],dict(outcome='complete'))
@@ -1988,6 +1993,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         def correct():
             """Search the nearest stored words for the words of the request that the source does not hold."""
             nonlocal corrected,fixed
+            if getattr(db,'partial',None): return           # an unfinished count proves no absent word
             if '"' in term or not term.strip() or args.get('_typed') or whole(word_rules) or match and whole(match['rules']):
                 return
             now=time.monotonic();step_end=now+max(0,source_deadline[0]-now)/4
@@ -2107,6 +2113,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     fallback_reasons.append(lexical_state['fallback_reason'])
             parts.append((lexical_state.get('index','unavailable'),
                           'complete' if lexical_state.get('outcome','complete')=='complete' else 'incomplete'))
+        if getattr(db,'partial',None) and lexical_state.get('index')=='ready':
+            counted,visible=db.partial
+            skip('word-count-incomplete',f'the time limit ended the first count of the words after {counted} of {visible} records. The matches '
+                 'are complete for the typed words. bm25 uses the mean text length of the counted records, so the order can differ from the '
+                 'order of a complete count, and no word gets a correction')
         if mode in {'auto','hybrid'} and (not word_kinds or lexical_state.get('index') in {'ready','stale-with-changes'}): correct()
         first=join() if fixed else {}
         vectors=semantic_state=further=None;answers=[];vector_kinds=[]
@@ -2328,6 +2339,13 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         try:
             if server is not None:
                 if term.strip(): server.searchable()
+                if len(selected)>1 and source_deadline[0]<math.inf and db.statistics is None and mode!='semantic' and not server.denied:
+                    # The first read of a collection does not take the time of its source. Each later source keeps its time.
+                    share=source_deadline[0]-time.monotonic();until=deadline-share*(len(selected)-place)
+                    source_deadline[0]=max(source_deadline[0],until+share)
+                    server.session.within(source_deadline[0]-time.monotonic())
+                    if until>time.monotonic(): db.first_read(until,cancelled)
+                    source_deadline[0]=min(deadline,time.monotonic()+share)
                 if source_deadline[0]<math.inf: server.session.within(source_deadline[0]-time.monotonic())
             key=stamp=None
             private_source='private_records' in info.get('tools',[])
