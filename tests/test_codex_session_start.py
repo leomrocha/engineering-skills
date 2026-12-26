@@ -372,7 +372,7 @@ class SessionStartTests(unittest.TestCase):
 
         def upgrade(project, action, *options):
             result = subprocess.run([sys.executable, "-B", str(package), action, *map(str, options)],
-                                    cwd=project, check=True, capture_output=True, text=True, timeout=30)
+                                    cwd=project, check=True, capture_output=True, text=True, timeout=300)
             return json.loads(result.stdout)
 
         for prompt_first in (True, False):

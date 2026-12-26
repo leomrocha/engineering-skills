@@ -6,7 +6,7 @@ The functions that read a file read the WorkingCopy, so both stores have one def
 kb/RESOURCES.md, section "Choose the storage of a project", describes the tables that a server must hold.
 """
 from collections import Counter, OrderedDict
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 import functools
 import hashlib
 import importlib.util
@@ -45,7 +45,8 @@ COUNTS = {'documents': 'source_document', 'editions': 'document_edition', 'secti
 STATEMENT_TEXTS = ('statement_id', 'alias', 'subject')
 UNSENDABLE = re.compile('[\0\ud800-\udfff]')
 ENVIRONMENT = threading.Lock()
-# The working copies that one process keeps for its next calls. With a row rule, each call compares the visible rows on the server first.
+# The working copies that one process keeps for its next calls: one for each collection, identity and place. The copy of a new revision
+# or of a changed right takes the place of the earlier one. With a row rule, each call compares the visible rows on the server first.
 COPIES_KEPT = 20
 COPIES = OrderedDict()
 COPIES_LOCK = threading.Lock()
@@ -53,6 +54,9 @@ COPIES_LOCK = threading.Lock()
 RECORD_TABLES = {'source_document', 'document_edition', 'document_section', 'source_statement', 'src_source_passage', 'src_document_item', 'subject',
                  'kb_domain', 'kb_entity', 'kb_lexical_form', 'kb_meaning', 'kb_fact', 'kb_inference_rule', 'kb_reasoning_run', 'rule_version',
                  'resource_revision', 'resource_snapshot', 'media_reference'}
+# The tables of the texts that the word index holds (_documents of kb/search_index.py).
+TEXT_TABLES = {'source_statement', 'term_alias', 'statement_subject', 'subject', 'subject_alias', 'src_source_passage', 'kb_fact', 'kb_meaning',
+               'kb_meaning_form', 'kb_lexical_form'}
 # Columns outside the key of a table that name the other end of a link.
 LINK_COLUMNS = {'kb_fact_premise': {'premise_fact_id'}, 'kb_fact_trace': {'rule_id', 'version'}, 'src_entity_occurrence': {'passage_id', 'meaning_id'},
                 'src_passage_link': {'passage_id', 'target_passage_id', 'target_entity_id', 'target_document_id', 'target_item_id'}}
@@ -376,6 +380,7 @@ class Collection:
         from catalog_search import _token
         self.token = _token(['postgresql', collection, *(profile[name] for name in ('host', 'port', 'database', 'schema')), self.revision])
         self.database = None
+        self.slot = [collection, *(profile[name] for name in ('host', 'port', 'database', 'schema', 'user'))]
         self.owner = [self.token, profile['user'], {name: list(fields) for name, fields in self.fields.items()}, sorted(self.limited), sorted(self.hidden)]
 
     @property
@@ -548,6 +553,26 @@ def layout():
 HALTED, STEPS = 'interrupted', 10000        # the text of SQLite for a statement that a handler ends, and the steps between two calls of it
 
 
+class WordForms(dict):
+    """The form of each character in a word of FTS5, for str.translate: a space for a character that stands in no word.
+
+    FTS5 itself gives the forms, because its Unicode version and its classes differ from those of Python. One question asks for the 256
+    characters of a block."""
+
+    def __missing__(self, code):
+        block = [number for number in range(code & ~255, (code | 255) + 1) if number and not 0xd800 <= number < 0xe000]
+        with closing(sqlite3.connect(':memory:')) as db:
+            search_index._schema(db)
+            db.execute("CREATE VIRTUAL TABLE temp.form USING fts5vocab(main, search_fts, 'instance')")
+            db.executemany('INSERT INTO search_fts(rowid,body) VALUES(?,?)', ((number, f'x{chr(number)}x') for number in block))
+            found = dict(db.execute('SELECT doc,term FROM temp.form WHERE "offset"=0'))
+        self.update((number, ' ' if found[number] == 'x' else found[number][1:-1]) for number in block)
+        return self.setdefault(code, ' ')
+
+
+WORD_FORMS = WordForms()
+
+
 class WorkingCopy(sqlite3.Connection):
     """The visible records of one server collection in an SQLite database in memory. It never reaches the disk.
 
@@ -558,15 +583,18 @@ class WorkingCopy(sqlite3.Connection):
 
     @classmethod
     def of(cls, collection, place):
-        key = json.dumps([collection.owner, collection.visible(), str(place)], sort_keys=True)
+        slot, key = (*collection.slot, str(place)), json.dumps([collection.owner, collection.visible()], sort_keys=True)
         with COPIES_LOCK:
-            copy = COPIES.pop(key, None)
+            copy = COPIES.pop(slot, None)
+        if copy is not None and copy.key != key:        # no later call can use the records of an earlier revision or right
+            copy.end()
+            copy = None
         if copy is None:
             copy = sqlite3.connect(':memory:', factory=cls, check_same_thread=False)
             copy.prepare(collection, place)
         elif SEARCH_TABLE in collection.limited:
             copy.parts = set()          # the next search asks for its candidates again
-        copy.key, copy.collection = key, collection
+        copy.slot, copy.key, copy.collection, copy.partial = slot, key, collection, None
         return copy
 
     def prepare(self, collection, place):
@@ -599,6 +627,8 @@ class WorkingCopy(sqlite3.Connection):
                 self.members[view] = set().union(*(self.members[name] for name in used))
         self.commit()
         self.documents, self.index, self.parts, self.statistics, self.counting, self.trigrams = {}, None, set(), None, None, False
+        # partial: the counted and the visible records when this call uses an unfinished count. named: search_term holds each word.
+        self.partial, self.named = None, False
 
     @property
     def keep(self):
@@ -607,18 +637,24 @@ class WorkingCopy(sqlite3.Connection):
 
     def leave(self):
         """End the use of this copy in one call."""
-        self.stop = None
+        self.set_progress_handler(None, 0)
         if self.collection.revision and not self.in_transaction:
             self.collection = None
             with COPIES_LOCK:
-                COPIES[self.key] = self
-                ended = [COPIES.popitem(last=False)[1] for _ in range(len(COPIES) - COPIES_KEPT)]
+                ended = [COPIES.pop(self.slot)] if self.slot in COPIES else []      # a call at the same time left its own copy
+                COPIES[self.slot] = self
+                ended += [COPIES.popitem(last=False)[1] for _ in range(len(COPIES) - COPIES_KEPT)]
         else:
             ended = [self]
         for copy in ended:
-            if copy.index is not None:
-                copy.index.end()
-            copy.close()
+            copy.end()
+
+    def end(self):
+        """Free the records and the word index."""
+        if self.index is not None:
+            self.index.end()
+        self.close()
+        self.documents, self.values, self.statistics, self.counting = {}, {}, None, None
 
     # Records
 
@@ -640,11 +676,14 @@ class WorkingCopy(sqlite3.Connection):
     def arrive(self, tables):
         for table in sorted(tables & self.waiting):
             self.halt()
+            keys, indexes, links, *_ = layout()
+            # A collection can lack a table. The records come before the links to them, so an interruption leaves no link to a hidden record.
+            linked = [link for link in links.get(table, ()) if link[0] in self.members] if self.limited else []
+            self.arrive({parent for parent, *_ in linked} - {table})
             if table not in self.waiting:       # a link table brought it
                 continue
             if self.in_transaction:
                 raise RuntimeError(f'the table {table} cannot arrive during a transaction')
-            keys, indexes, links, *_ = layout()
             fields = list(self.collection.fields[table])
             key = [name for name in keys.get(table, ()) if name in fields]
             order = ['rowid'] if 'rowid' in fields else key
@@ -652,20 +691,23 @@ class WorkingCopy(sqlite3.Connection):
             rows = self.collection.session.run(
                 f"SELECT {','.join(map(named, fields))} FROM {named(table)}" + (f" ORDER BY {','.join(map(column, order))}" if order else ''), tuples=True)
             names = ','.join('rowid' if name == 'rowid' else named(name) for name in fields)
-            self.executemany(f"INSERT INTO {named(table)}({names}) VALUES({','.join('?' * len(fields))})", rows)
-            self.commit()
+            super().set_progress_handler(None, 0)       # a table arrives complete or not at all
+            try:
+                self.executemany(f"INSERT INTO {named(table)}({names}) VALUES({','.join('?' * len(fields))})", rows)
+                for sql in ([f"CREATE INDEX {named('key_' + table)} ON {named(table)}({','.join(map(named, key))})"] if key else []) + indexes.get(table, []):
+                    with suppress(sqlite3.OperationalError):        # a table of an earlier version can lack a column of an index
+                        super().execute(sql)
+                self.cut(table, linked)
+                self.commit()
+            except BaseException:
+                self.rollback()
+                raise
+            finally:
+                super().set_progress_handler(self.stop, STEPS)
             self.waiting.discard(table)
-            for sql in ([f"CREATE INDEX {named('key_' + table)} ON {named(table)}({','.join(map(named, key))})"] if key else []) + indexes.get(table, []):
-                with suppress(sqlite3.OperationalError):        # a table of an earlier version can lack a column of an index
-                    super().execute(sql)
-            if self.limited:
-                self.cut(table, links.get(table, ()))
-            self.commit()
 
     def cut(self, table, links):
         """Remove the rows of a link table that point to a record without a visible row."""
-        links = [link for link in links if link[0] in self.members]     # the collection can lack a table
-        self.arrive({parent for parent, *_ in links})
         for parent, columns, targets in links:
             held = ' AND '.join(f't.{named(target)}={named(table)}.{named(column)}' for column, target in zip(columns, targets))
             absent = ' AND '.join(f'{named(column)} IS NOT NULL' for column in columns) + f' AND NOT EXISTS (SELECT 1 FROM {named(parent)} t WHERE {held})'
@@ -694,15 +736,16 @@ class WorkingCopy(sqlite3.Connection):
 
         A call whose time ends keeps the counted part, and the next call goes on from there."""
         if self.statistics is None:
+            self.arrive(TEXT_TABLES)        # before the count, because an interrupted table ends the iterator
             if self.counting is None:
-                self.counting = search_index._documents(self), [0, 0, 0, Counter()]
+                self.counting = search_index._documents(self, kinds=tuple(KINDS)), [0, 0, 0, Counter()]
             documents, counts = self.counting
             super().set_progress_handler(None, 0)       # an interrupted statement ends the iterator
             try:
                 while part := list(itertools.islice(documents, 1024)):
                     for document in part:
-                        texts = [_normalize(str(value)) for value in document[5:10]]
-                        found = [word for text in texts for word in WORD.findall(text)]
+                        texts = [_normalize(str(value)) for value in document[5:10] if value]
+                        found = ' '.join(texts).translate(WORD_FORMS).split()
                         counts[0] += 1
                         counts[1] += len(found)
                         counts[2] += sum(len(text) - 2 for text in texts if len(text) > 2)
@@ -720,25 +763,68 @@ class WorkingCopy(sqlite3.Connection):
             self.statistics, self.counting = tuple(counts), None
         return self.statistics
 
+    def count_until(self, end):
+        """Count the words until a time. The finished part stays for the next step and for the next call. True: the count is complete."""
+        before = self.stop
+        self.set_progress_handler(lambda: int(time.monotonic() > end or before is not None and before()), STEPS)
+        try:
+            self.count_words()
+        except sqlite3.OperationalError as error:
+            if str(error) != HALTED or before is not None and before():
+                raise
+        finally:
+            self.set_progress_handler(before, STEPS)
+        return self.statistics is not None
+
+    def first_read(self, end, cancelled):
+        """Bring the texts and count their words until a time. The search goes on with the finished part."""
+        with suppress(sqlite3.OperationalError):        # the next step of a cancelled call stops too
+            self.set_progress_handler(lambda: int(cancelled()), STEPS)
+            try:
+                self.count_until(end)
+            finally:
+                self.set_progress_handler(None, 0)
+
+    def estimate(self, end):
+        """Count the words in half of the time that is left. When records stay without a count, this call uses the mean text length of the
+        counted records. The number of the visible records and the number of the records with a searched word are exact in each case."""
+        if self.statistics is None and self.partial is None:
+            self.arrive(TEXT_TABLES)
+            if not self.count_until((time.monotonic() + end) / 2):
+                self.partial = self.counting[1][0], sum(self.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
+                                                        for _, table, _ in KINDS.values() if table in self.members)
+
     def words(self):
         """The index of the documents that the searches of this copy asked for. Its totals count each visible document."""
+        if self.partial is None:
+            self.count_words()
         if self.index is None:
-            held = self.count_words()[3]
             self.index = sqlite3.connect(':memory:', factory=WordIndex, check_same_thread=False)
             search_index._schema(self.index)
-            self.index.executemany('INSERT INTO search_term VALUES(?,?)', held.items())
+        if not self.named and self.partial is None:
+            self.index.execute('DELETE FROM search_term')
+            self.index.executemany('INSERT INTO search_term VALUES(?,?)', self.statistics[3].items())
+            self.named = True
             self.total()
         return self.index
 
     def total(self):
         """Write the totals of all visible documents into the index: bm25 of FTS5 and word_weights of kb/catalog_search.py read them."""
-        count, words, trigrams, _ = self.count_words()
-        self.index.commit()
+        index = self.index
+        index.execute("DELETE FROM search_meta WHERE kind=''")
+        if self.partial is None:
+            count, words, trigrams, _ = self.statistics
+        else:
+            counted, count = self.partial
+            words, trigrams = (round(number * count / max(counted, 1)) for number in self.counting[1][1:3])
+            index.execute('DELETE FROM search_term')        # the index holds each record with a searched word, so these numbers are exact
+            index.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
+        index.commit()
         if count > len(self.documents):
-            self.index.execute("INSERT INTO search_meta(rowid,kind,ident) VALUES(?,'','')", (count,))
+            index.execute("INSERT INTO search_meta(rowid,kind,ident) VALUES(?,'','')", (count,))
         for table, tokens in (('search_fts', words), ('search_tri', trigrams)):
-            self.index.execute(f'UPDATE {table}_data SET block=? WHERE id=1', (b''.join(map(varint, (count, tokens, 0, 0, 0, 0))),))
-        self.index.commit()
+            index.execute(f'UPDATE {table}_data SET block=? WHERE id=1', (b''.join(map(varint, (count, tokens, 0, 0, 0, 0))),))
+        index.commit()
 
     def hold(self, parts=(), records=None, trigrams=False):
         """Bring each visible document with one of the parts into the index, and each document of records ({kind: IDs}). The part '' brings all."""
@@ -758,7 +844,7 @@ class WorkingCopy(sqlite3.Connection):
         if only is not None:
             only = {kind: absent for kind, ids in only.items() if (absent := {ident for ident in ids if (kind, ident) not in self.documents})}
         new = [] if only == {} else [document for document in search_index._documents(self, only, tuple(KINDS)) if document[:2] not in self.documents]
-        if new or trigrams and not self.trigrams:
+        if new or trigrams and not self.trigrams or self.partial and wanted:
             texts = 'INSERT INTO {}(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)'
             index.execute("DELETE FROM search_meta WHERE kind=''")
             try:
@@ -898,14 +984,16 @@ def searcher():
 
     def searched(source, alias, args, deadline=None, *, changes=False):
         cancelled, before = args.get('_cancel_event'), source.stop
-        source.stop = lambda: deadline is not None and time.monotonic() > deadline or cancelled is not None and cancelled.is_set()
+        source.set_progress_handler(lambda: int(deadline is not None and time.monotonic() > deadline or cancelled is not None and cancelled.is_set()), STEPS)
         try:
             term, mode = args.get('term', ''), args.get('mode') or 'auto'
+            if deadline not in (None, math.inf) and mode != 'typo':     # the mode typo compares each stored word
+                source.estimate(deadline)
             source.hold(parts_of(source, args), trigrams=mode in ('substring', 'wildcard', 'runs') or
                         mode in ('auto', 'question') and isinstance(term, str) and any(map(_unspaced, WORD.findall(_normalize(term)))))
             return match_keys(source, alias, args, deadline)
         finally:
-            source.stop = before
+            source.set_progress_handler(before, STEPS)
 
     def found_with(source, match):
         source.hold(re.findall(r'"([^"]+)"', match))

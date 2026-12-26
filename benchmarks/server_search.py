@@ -48,6 +48,8 @@ CALLS = [
         dict(id='o1', triple=['me:P9', 'rdf:type', 'me:Pump'], origin='log', evidence_id='log-1'),
         dict(id='o2', triple=['me:P9', 'me:state', 'me:Hot'], origin='log', evidence_id='log-1')])),
 ]
+# An exact read of a server collection holds record_sha256. An exact read of a file holds it with source_revision only.
+EXACT = {'statement_source', 'passage_source', 'fact_record'}
 # These keys name the store, its revision or its speed, and differ between two equal collections.
 STORE_KEYS = {'copy', 'revision', 'source_revision', 'snapshot', 'cache_identity', 'index', 'indexes', 'method', 'elapsed_ms', 'seconds'}
 
@@ -62,6 +64,20 @@ def plain(reply):
         return {key: plain(value) for key, value in reply.items()
                 if key not in STORE_KEYS or key == 'revision' and not (isinstance(value, str) and len(value) == 64)}
     return [plain(value) for value in reply] if isinstance(reply, list) else reply
+
+
+def compared(tool, file, server):
+    """The two replies of one call for the comparison, without the keys of the store and without the known difference of an exact read."""
+    if tool in EXACT and isinstance(file, dict) and isinstance(server, dict) and 'record_sha256' not in file:
+        server = {key: value for key, value in server.items() if key != 'record_sha256'}
+    return plain(file), plain(server)
+
+
+def exact_reads(path, alias):
+    """One exact read of each kind: the first statement, passage and fact of a file. (title, tool, arguments)"""
+    with closing(sqlite3.connect(path)) as db:
+        return [(f'exact {tool}', tool, dict(kb=alias, id=db.execute(f'SELECT min({key}) FROM {table}').fetchone()[0])) for tool, key, table in (
+            ('statement_source', 'statement_id', 'source_statement'), ('passage_source', 'passage_id', 'src_source_passage'), ('fact_record', 'fact_id', 'kb_fact'))]
 
 
 def make(project, path, subject, more=0):
@@ -177,7 +193,8 @@ def main():
     reason = fixture.server_reason()
     place = Place(args.more, server=not reason)
     try:
-        calls = questions() + [(name, given) for _, name, given in CALLS]
+        further = CALLS + exact_reads(place.files[SE], SE)
+        calls = questions() + [(name, given) for _, name, given in further]
         file, times = place.ask(calls)
         rows = [('file', file, times)]
         if not reason:
@@ -191,8 +208,9 @@ def main():
             print('no server: ' + reason)
             return 0
         server = rows[1][1]
-        titles = [f'{alias}: {text}' for alias, text, _ in QUESTIONS] + [title for title, *_ in CALLS]
-        different = [title for title, one, other in zip(titles, file, server) if plain(one) != plain(other)]
+        titles = [f'{alias}: {text}' for alias, text, _ in QUESTIONS] + [title for title, *_ in further]
+        pairs = [compared(name, one, other) for (name, _), one, other in zip(calls, file, server)]
+        different = [title for title, (one, other) in zip(titles, pairs) if one != other]
         ids = lambda reply: [row['id'] for row in reply['matches']]
         print(f'equal order: {sum(ids(a) == ids(b) for a, b in zip(file, server[:len(QUESTIONS)]))} of {len(QUESTIONS)} questions')
         print(f'equal replies without the keys of the store: {len(calls) - len(different)} of {len(calls)}')

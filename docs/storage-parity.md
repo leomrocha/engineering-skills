@@ -19,13 +19,13 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 ## Tools of the knowledge server
 
 - `list_kbs`: reply with one row for each alias. State: `works`. Test: `tests/test_postgres_routing.py`, `Access`.
-- `search_kbs`: reply with matches, source states and a page. State: `works` for the kinds statement, passage, fact and rule, for each mode and for the filters of these kinds. The matches, their order, `bm25`, the word corrections and the suggestions equal those of the file with a word index. The table `kb_search_text` must hold each text that kb/RESOURCES.md names. The kinds `resource`, `discovery` and `media` give `incomplete` with `kinds_not_supported`. The modes `semantic` and `hybrid` need the user setting, the extension `vector` and loaded vectors; a further model of `vector_models` has no vectors on the server. Test: `tests/test_postgres_reasoning.py`, `Equal`, `Larger`, `Restricted`, `Vectors`, and `Parity`, `Refusals`.
+- `search_kbs`: reply with matches, source states and a page. State: `works` for the kinds statement, passage, fact and rule, for each mode and for the filters of these kinds. The matches, their order, `bm25`, the word corrections and the suggestions equal those of the file with a word index. A first search whose time ends gives `word-count-incomplete` or `deadline-exceeded`. The table `kb_search_text` must hold each text that kb/RESOURCES.md names. The kinds `resource`, `discovery` and `media` give `incomplete` with `kinds_not_supported`. The modes `semantic` and `hybrid` need the user setting, the extension `vector` and loaded vectors; a further model of `vector_models` has no vectors on the server. Test: `tests/test_postgres_reasoning.py`, `Equal`, `Larger`, `Restricted`, `Vectors`, and `Parity`, `Refusals`.
 - `statements`: reply with a page of statements. State: `works`. Test: `Parity`.
 - `passages`: reply with a page of passages. State: `works`. Test: `Parity`.
 - `facts`: reply with a page of facts. State: `works`, with proof, attestations, conflicts and `time_limit`. Test: `Parity`, `Equal`.
 - `statement_source`: reply with one statement and its edition. State: `works`. Test: `Parity`.
 - `passage_source`: reply with one passage and its edition. State: `works`. Test: `Parity`.
-- `fact_record`: reply with one fact. State: `works`. A role with a row rule gets the freshness `unknown` for a derived fact. Test: `Parity`, `Restricted`.
+- `fact_record`: reply with one fact. State: `works`. The three exact reads `statement_source`, `passage_source` and `fact_record` of a server also hold `revision` and `record_sha256`. The digest equals the digest of the file. A role with a row rule gets the freshness `unknown` for a derived fact. Test: `Parity`, `Restricted`.
 - `search_autocomplete`: reply with written forms of the word index. State: `works`. Test: `Equal`, `Restricted`.
 - `meanings`: reply with meanings of a written form. State: `works` for a collection with meanings. Test: `Equal`, `Restricted`.
 - `impact`: reply with the dependents of a record. State: `works`. Test: `Equal`, `Restricted`.
