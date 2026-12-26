@@ -56,6 +56,7 @@ flowchart TB
     starter -.-> core
     core -->|list and check| own
     own -->|library build| single
+    single -->|library import, as an inactive candidate| own
     config -->|runtime and policy| core
     calls <-->|"terminal command, action tool or library call, with one contract"| core
     calls <-->|MCP query and evidence| reader
@@ -66,7 +67,7 @@ flowchart TB
     core -->|optional permitted dispatch| service["Model service"]
 ```
 
-A subject library names its members, their digests, rights and sources in one manifest. The package, a project and an archive use the same form. An archive holds one library without the engine. A library gives no permission. [Subject libraries](https://github.com/leomrocha/engineering-skills/blob/master/docs/libraries.md)
+A subject library names its members, their digests, rights and sources in one manifest. The package, a project and an archive use the same form. An archive holds one library, or the members that its owner selects, without the engine. An import is an inactive candidate. A library gives no permission. [Subject libraries](https://github.com/leomrocha/engineering-skills/blob/master/docs/libraries.md)
 
 A profile identifies the discipline. A skill supplies the procedure. A project binding selects the local runtime. The Model Context Protocol (MCP) gives a compatible client a way to query enabled knowledge collections. [Project setup and runtime](https://leomrocha.github.io/engineering-skills/architecture/overview.html)
 
