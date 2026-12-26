@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from harness.benchmark import model, statistics  # noqa: E402
-from harness.benchmark.render import charts, export, scan  # noqa: E402
+from harness.benchmark.render import charts, doc, export, scan  # noqa: E402
 from harness.benchmark.render.view import collect  # noqa: E402
 from harness.benchmark.renderer import Run  # noqa: E402
 from harness.benchmark.runner import render  # noqa: E402
@@ -290,6 +290,23 @@ class Pages(Temporary):
         self.assertIn('\u2068', drawing)
         lines = ''.join(re.findall('\u2068(.*?)\u2069', drawing))
         self.assertEqual(lines.count(title), 2)       # the panel heading and the direct label
+
+    def test_one_local_file_holds_its_charts_with_separate_ids(self):
+        page = doc.Page('index', 'Title <x>')
+        page.text(doc.Link('site', site='/a/'), doc.Link('own', page='index'))
+        drawings = {}
+        for name in ('1', '2'):
+            page.chart(name, 'text')
+            drawings[name] = charts.bars('t', [dict(title='m', unit='s', direction='lower', rows=[dict(label='a', value=1, baseline=True)])])[0]
+        page.chart('3', 'absent')
+        text = doc.local_html([page], drawings)
+        ids = re.findall(r' id="([^"]+)"', text)
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual((text.count('<svg'), text.count('url(#hatch-1)'), text.count('url(#hatch-2)')), (2, 1, 1))
+        self.assertIn('Title &lt;x&gt;', text)
+        self.assertIn('absent: not available', text)
+        self.assertIn('<a href="#page-index">', text)
+        self.assertNotIn('relative_url', text)
 
     def test_a_higher_cost_reads_as_an_increase(self):
         folder = self.run_folder(records=(100, 400))

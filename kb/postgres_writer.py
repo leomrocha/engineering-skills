@@ -31,8 +31,9 @@ LATE = 'ES001'
 LOCK_SECONDS = 120
 # The tables of a collection schema that hold no record of the file.
 OWN_TABLES = ('kb_search_text', 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
-              'kb_operation')
-PRIVATE_TABLES = ('kb_refused', 'kb_origin', 'kb_batch', 'kb_change', 'kb_operation')
+              'kb_operation', 'kb_publication', 'kb_publication_member')
+# grant() gives no right on these tables. PUBLICATION_TABLES gives a reader its columns.
+PRIVATE_TABLES = ('kb_refused', 'kb_origin', 'kb_batch', 'kb_change', 'kb_operation', 'kb_publication', 'kb_publication_member')
 # Further columns of a change that name its search texts: a deleted row does not give them later.
 CHANGE_COLUMNS = {'kb_meaning': ('entity_id',), 'media_segment': ('media_reference_id',)}
 RECORDS = {'source_statement': ('statement', 'statement_id'), 'src_source_passage': ('passage', 'passage_id'), 'kb_fact': ('fact', 'fact_id'),
@@ -69,6 +70,37 @@ OPERATION_TABLE = """
 CREATE TABLE IF NOT EXISTS {0}.kb_operation(operation_id text NOT NULL, command text NOT NULL, input_sha256 text NOT NULL, base_revision text NOT NULL,
   revision text NOT NULL, ended boolean NOT NULL, committed_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(operation_id, revision));"""
 STATE_TABLES += OPERATION_TABLE
+# The releases of kb/publication.py. A reader gets a member row when the row rules of its record show this record, and a publication
+# with a visible member. The columns audience, release_sha256 and before are for the owner of the tables only.
+PUBLICATION_TABLES = """
+CREATE TABLE {0}.kb_publication(publication_id text PRIMARY KEY, publisher text NOT NULL, audience jsonb NOT NULL, base_revision text,
+  revision text NOT NULL, release_sha256 text NOT NULL, checks jsonb NOT NULL, replaces text, published_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE {0}.kb_publication_member(publication_id text NOT NULL REFERENCES {0}.kb_publication, position bigint NOT NULL, member text NOT NULL,
+  kind text NOT NULL, record_key jsonb NOT NULL, action text NOT NULL, sha256 text, closed jsonb NOT NULL, before jsonb, content bytea,
+  PRIMARY KEY(publication_id, member));
+CREATE FUNCTION {0}.kb_member_visible(kind text, record_key jsonb) RETURNS boolean STABLE LANGUAGE plpgsql AS $$
+DECLARE place text[]; found boolean;
+BEGIN
+  IF kind = 'library' THEN RETURN true; END IF;
+  place := CASE kind WHEN 'fact' THEN ARRAY['kb_fact', 'fact_id'] WHEN 'meaning' THEN ARRAY['kb_meaning', 'meaning_id']
+    WHEN 'entity' THEN ARRAY['kb_entity', 'entity_id'] WHEN 'domain' THEN ARRAY['kb_domain', 'domain_id']
+    WHEN 'passage' THEN ARRAY['src_source_passage', 'passage_id'] WHEN 'statement' THEN ARRAY['source_statement', 'statement_id']
+    WHEN 'rule' THEN ARRAY['kb_inference_rule', 'rule_id'] END;
+  IF place IS NULL THEN RETURN false; END IF;
+  EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I=$1' || CASE kind WHEN 'rule' THEN ' AND version=$2' ELSE ' AND $2 IS NULL' END || ')',
+    {1}, place[1], place[2]) INTO found USING record_key ->> 0, (record_key ->> 1)::bigint;
+  RETURN found;
+EXCEPTION WHEN insufficient_privilege THEN RETURN false;
+END $$;
+ALTER TABLE {0}.kb_publication ENABLE ROW LEVEL SECURITY;
+ALTER TABLE {0}.kb_publication_member ENABLE ROW LEVEL SECURITY;
+CREATE POLICY kb_visible ON {0}.kb_publication_member FOR SELECT USING ({0}.kb_member_visible(kind, record_key));
+CREATE POLICY kb_visible ON {0}.kb_publication FOR SELECT USING (EXISTS (SELECT 1 FROM {0}.kb_publication_member m
+  WHERE m.publication_id = kb_publication.publication_id));
+CREATE POLICY kb_written ON {0}.kb_publication_member FOR INSERT WITH CHECK (true);
+CREATE POLICY kb_written ON {0}.kb_publication FOR INSERT WITH CHECK (true);
+GRANT SELECT(publication_id, publisher, base_revision, revision, checks, replaces, published_at) ON {0}.kb_publication TO PUBLIC;
+GRANT SELECT(publication_id, member, kind, record_key, action, sha256, closed, content) ON {0}.kb_publication_member TO PUBLIC;"""
 
 # The functions of SQLite that a CHECK or a statement of the load path uses. kb_key keeps an entry of a unique index short:
 # PostgreSQL refuses an index entry above about 2,700 bytes.
@@ -866,6 +898,7 @@ class ServerConnection:
         self.skipped, self.closed_statements, self.skipped_dates, self.replaced_rows = {}, [], [], None
         self.total_changes, self.in_transaction, self.revision, self.as_of, self.further = 0, False, None, None, {}
         self.known, self.version = None, 0
+        self.always = False         # True: a transaction without a changed record gets a revision too
         self.operation = None       # the write command of kb/collection_load.py whose receipt each transaction writes
         self.read_layout()
 
@@ -1106,7 +1139,7 @@ class ServerConnection:
         if self.revision is None:
             return
         changes = [(row[0], row[1]) for row in self.send('SELECT DISTINCT table_name,record_key FROM kb_change WHERE revision=%s', [self.revision]).rows]
-        if not changes:
+        if not changes and not self.always:
             return
         texts, records = dependents(self, changes)
         for kind, ids in texts.items():

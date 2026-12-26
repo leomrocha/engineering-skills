@@ -795,6 +795,80 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual(self.cli('pointers',root=target)['readers']['sharing']['pointer'],'1:1')
 
 
+class CompactedOriginalTests(unittest.TestCase):
+    """A segment goes when the compaction has read it and its gzip file holds the same bytes."""
+    def setUp(self):
+        folder=tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root=Path(folder.name).resolve()/'log'
+        self.cli('init','--reserve','0')
+        for text in ('first','second'):
+            self.cli('append',data=dict(kind='finding',author='A',text=text))
+            self.cli('close')
+        self.cli('compress',1)
+        self.segment=self.root/log.seg(1)
+
+    def cli(self,*args,data=None,error=False,env=None):
+        done=subprocess.run([sys.executable,'-B',SCRIPT,self.root,*map(str,args)],input=json.dumps(data),text=True,
+                            capture_output=True,timeout=20,env=env)
+        self.assertEqual(done.returncode,2 if error else 0,done.stderr or done.stdout)
+        return json.loads(done.stderr if error else done.stdout)
+
+    def reason(self,**options):
+        plan=self.cli('preview',**options)['plan']
+        found={row['path']:row['reason'] for row in plan['blocked']}|{row['path']:None for row in plan['items']}
+        return found[self.segment.name]
+
+    def test_the_compaction_releases_a_compressed_segment_and_the_entry_stays(self):
+        self.assertEqual(self.reason(),'unresolved handoff or improvement')
+        self.cli('compact')
+        self.assertEqual(self.reason(),None)
+        plan=self.cli('preview')
+        self.assertEqual([row['path'] for row in plan['plan']['items']],[self.segment.name])
+        self.assertEqual(self.cli('apply',data=plan)['removed'],[self.segment.name])
+        self.assertEqual(self.cli('original','1:1')['text'],'first')
+        self.assertTrue((self.root/log.seg(2)).is_file())
+
+    def test_an_investigation_a_holder_and_a_changed_archive_keep_the_segment(self):
+        self.cli('compact')
+        self.cli('hold',1,'case')
+        self.assertEqual(self.reason(),'open investigation')
+        self.cli('release',1,'case')
+        plan=self.cli('preview')
+        with self.segment.open('rb'):
+            self.assertEqual(self.reason(),'in use')
+            self.cli('apply',data=plan,error=True)
+        packed=self.root/(self.segment.name+'.gz')
+        packed.write_bytes(packed.read_bytes()+b'x')
+        self.assertEqual(self.reason(),'archive changed')
+        packed.unlink()
+        self.assertEqual(self.reason(),'absent archive')
+        self.assertTrue(self.segment.is_file())
+
+    def test_a_holder_counts_below_a_folder_with_an_accent_in_the_c_locale(self):
+        self.cli('compact')
+        place=self.root.parent/'pi\u00e8ce\\x'
+        place.mkdir()
+        self.root=self.root.rename(place/'log')
+        env=dict(os.environ,LC_ALL='C',LANG='C')
+        self.assertEqual(self.reason(env=env),None)
+        with (self.root/self.segment.name).open('rb'):
+            self.assertEqual(self.reason(env=env),'in use')
+
+    @unittest.skipIf(sys.platform.startswith('linux'),'Linux uses a file lease and no lsof')
+    def test_without_lsof_the_segment_stays_with_the_reason(self):
+        self.cli('compact')
+        self.assertEqual(self.reason(env=dict(os.environ,PATH='/absent')),log.NO_HOLDERS)
+
+    def test_the_caller_keeps_a_file(self):
+        self.cli('compact')
+        with log.directory(self.root) as fd:
+            store=log.load(fd)
+            plan=store.preview([self.segment.name])
+            self.assertEqual((plan['items'],plan['keep']),([],[self.segment.name]))
+            self.assertEqual(store.apply(plan)['removed'],[])
+
+
 class LogbookTests(unittest.TestCase):
     """Cases on a logbook with a pinned knowledge snapshot: KB_TEST_DB, or a new database with invented rows."""
     def setUp(self):
@@ -1038,7 +1112,6 @@ print(m.worker(sys.argv[2],'1'))"""
         self.assertEqual(self.cli('worker',1)['state'],'success')
         self.assertEqual(self.cli('status')['settings']['jobs']['1']['attempts'],1)
 
-    @unittest.skipUnless(sys.platform.startswith('linux'), 'logbook cleanup needs Linux file leases (F_SETLEASE)')
     def test_cleanup_protected_refs_stale_open_damage_and_relocation(self):
         job=self.batch()
         self.close_result(job)
@@ -1096,7 +1169,6 @@ print(m.worker(sys.argv[2],'1'))"""
         self.assertIn('legacy 0.4.4',self.cli('append',data=self.event(),error=True)['error'])
         self.assertEqual(state.read_bytes(),saved)
 
-    @unittest.skipUnless(sys.platform.startswith('linux'), 'logbook cleanup needs Linux file leases (F_SETLEASE)')
     def test_unreadable_archive_retention_retry_and_payload_guard(self):
         groups=[[self.event(text='nested '*1000)]]+[[self.event()]]*9
         self.batch(groups,dispatch=False)

@@ -435,7 +435,7 @@
         {"name": "request_id", "type": "text", "required": false, "option": "--request-id", "exclusive": "filter", "found_by": ["recall"]},
         {"name": "goal_id", "type": "text", "required": false, "option": "--goal-id", "exclusive": "filter"}
       ],
-      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "uses", "missing_coverage"]},
+      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "uses", "proposals", "missing_coverage"]},
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"}
       ],

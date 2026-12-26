@@ -6,7 +6,7 @@ from pathlib import Path
 import math
 import runpy
 
-from . import dispatch, incidents
+from . import dispatch, incidents, reported_work
 
 
 def _time(value):
@@ -204,6 +204,7 @@ def report(store, state, *, request_id=None, goal_id=None):
         "event_links": event_links,
         "repeated_causes": repeated_causes,
         "repeated_checks": repeated_checks,
+        **proposals(store, state, allowed_requests),
         "completion_findings": completion_findings,
         "question_findings": question_findings,
         "resource_reviews": resource_reviews,
@@ -221,6 +222,81 @@ def report(store, state, *, request_id=None, goal_id=None):
         "missing_coverage": missing,
         "conflicts": sorted(relevant_conflicts),
     }
+
+
+ANSWER = "proposal-"     # The ID of the record that answers a proposal: this text and the ID of the proposal.
+
+
+def proposals(store, state, requests=None):
+    """Return one proposal for each repeated cause and each repeated list of steps in the records and tasks of the caller.
+
+    A cause of two or more runs gives a `rule`. Equal steps in equal order of two or more records give a `script` when each
+    step is a command, and a `procedure` in the other case. `requests` keeps the proposals that name one of these tasks.
+    The function writes nothing and activates nothing. `proposals_withheld` counts the tasks with a text that no reply shows.
+    """
+    from . import operations
+
+    state = operations.readable_journal(store, {"jobs": {}, "active": {}, **state})
+    jobs = {ident: job for ident, job in state["jobs"].items() if isinstance(job, dict) and operations.own_job(store, job)}
+    replaced, found, withheld = reported_work.replacements(store, state)[0], [], set()
+
+    def add(kind, key, tasks, count, text, against=()):
+        ident = operations.digest([kind, key])[:16]
+        later = [f"{name} is replaced by {', '.join(row['task'] for row in replaced[name])}" for name in tasks if name in replaced]
+        found.append(dict(id=ident, kind=kind, tasks=tasks, count=count, text=text, against=[*against, *later],
+                          decided=_decided(jobs.get(reported_work.PREFIX + ANSWER + ident), operations), authority="NONE"))
+
+    attempts = {}
+    for ident, job in jobs.items():
+        try:
+            attempts[ident] = operations.attempt_causes(ident, job)
+        except operations.RECORD_ERRORS:
+            continue    # The recall names each defective record.
+        if any(isinstance(value := row.get("gap"), str) and operations.withheld_text(job, value)
+               for row in (job, *operations.failed_attempts(job)[0])):
+            withheld.add(ident)
+    for group in operations.failure_groups(store, jobs, attempts):
+        if group["cause"] is None or group["runs"] < 2:
+            continue
+        corrections = group.get("corrections", [])
+        add("rule", operations.cause_form(group["cause"]), group["tasks"], group["runs"],
+            f"Before the work, check this cause: {'; '.join(group.get('causes', [group['cause']]))}. "
+            + (f"Recorded correction: {' | '.join(corrections)}." if corrections else "No record gives a correction."),
+            ["the records give different corrections: " + " | ".join(corrections)] if len(corrections) > 1 else ())
+
+    groups = defaultdict(list)
+    for ident, job in jobs.items():
+        if not reported_work.is_view(job):
+            continue
+        hidden = reported_work.readable_parts(job["reported"], operations.PRIVATE_TEXT)[1]
+        if any(name.startswith(("failures", "steps")) for name in hidden):
+            withheld.add(ident)
+        if (steps := reported_work.work_steps(job["reported"])) and not any(name.startswith("steps") for name in hidden):
+            # Two commands that differ in a letter are two commands.
+            groups[tuple((name, value if name == "run" else operations.cause_form(value)) for name, value in steps)].append(ident)
+    for key, tasks in groups.items():
+        if len(tasks) < 2:
+            continue
+        tasks.sort(key=lambda ident: (operations.first_clock(jobs[ident]), ident))
+        steps = reported_work.work_steps(jobs[tasks[0]]["reported"])
+        script = all(name == "run" for name, _ in steps)
+        listed = "; ".join(f"{place}. {value.removesuffix('.')}" for place, (_, value) in enumerate(steps, 1))
+        add("script" if script else "procedure", key, tasks, len(tasks),
+            f"{len(tasks)} records hold these {'commands' if script else 'steps'} in this order: {listed}")
+    if requests is not None:
+        found = [row for row in found if requests & set(row["tasks"])]
+        withheld &= requests
+    found.sort(key=lambda row: (row["decided"] is not None, -row["count"], row["kind"], row["id"]))
+    return dict(proposals=found, **({"proposals_withheld": len(withheld)} if withheld else {}))
+
+
+def _decided(answer, operations):
+    """Return the last decision of the record that answers a proposal, or None."""
+    if answer is None or not reported_work.is_view(answer):
+        return None
+    shown = reported_work.readable_parts(answer["reported"], operations.PRIVATE_TEXT)[0]
+    rows = [item for _, item in reported_work.parts(shown, "decisions") if reported_work.readable(item.get("decision"))]
+    return dict(rows[-1], task=answer["request_id"], revision=answer["revision"]) if rows else None
 
 
 def _uses(calls, rows):

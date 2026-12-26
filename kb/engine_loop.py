@@ -5,6 +5,7 @@ Command: uv run python -B kb/engine_loop.py [--root DIR] brief --out DIR --item 
 Command: uv run python -B kb/engine_loop.py [--root DIR] propose --out DIR --change FILE [--no-sandbox]
 Command: uv run python -B kb/engine_loop.py [--root DIR] apply --out DIR --proposal FILE [--no-sandbox]
 Command: uv run python -B kb/engine_loop.py [--root DIR] report --out DIR [--limit N|all]
+Command: uv run python -B kb/engine_loop.py [--root DIR] end --out DIR
 
 --root is the Git repository of the change. DIR of --out lies under tmp/ or _local/ of it, and Git ignores DIR. Each command
 prints one JSON object. Exit code 0: done. Exit code 1: refused, with the key cause. Exit code 2: wrong input.
@@ -12,7 +13,9 @@ prints one JSON object. Exit code 0: done. Exit code 1: refused, with the key ca
 findings compacts the log (skills/verified-improvement/logbook.py), reads all its groups, writes DIR/findings.jsonl and then
 moves the pointer improvement. A stop between both writes repeats the read and changes no line. brief writes the task of the
 agent text skills/knowledge-curation/agents/verified-improvement.md. propose tests a change before and after its patch and
-writes a proposal. apply tests it again, commits it and appends the state fixed to the log. report shows each issue.
+writes a proposal. apply tests it again, commits it and appends the state fixed to the log. report shows each issue and
+writes nothing. end reads the waiting entries, writes report.json and report.md of the iteration, sets its end in
+DIR/iterations.jsonl and runs the cleanup (kb/loop_cleanup.py). The next findings then starts the next iteration.
 """
 import argparse
 from collections import Counter
@@ -303,10 +306,42 @@ def state_of(line):
     return line.get('log_state') or STATUS_STATE.get(line.get('status'), 'not fixed')
 
 
+def iteration_lines(out):
+    return improve.read_jsonl(out / 'iterations.jsonl')
+
+
+def highest_folder(out):
+    return max((int(path.name[10:]) for path in out.glob('iteration-*') if path.name[10:].isdecimal()), default=None)
+
+
 def iteration_folder(out):
-    numbers = [int(path.name[10:]) for path in out.glob('iteration-*') if path.name[10:].isdecimal()]
-    number = max(numbers, default=1)
+    """The number and the folder of the iteration without an end. A folder of an earlier version has no line, and its highest
+    iteration continues."""
+    lines = iteration_lines(out)
+    if lines and lines[-1].get('end'):
+        raise Stopped(f'iteration {lines[-1]["iteration"]} has its end; findings starts the next one')
+    number = lines[-1]['iteration'] if lines else highest_folder(out) or 1
     return number, out / f'iteration-{number}'
+
+
+def issue_counts(lines):
+    return {str(line['item']): dict(ref=(line.get('refs') or [line['item']])[0], count=line.get('occurrences'),
+                                    returns=line.get('reopen_count') or 0, state=state_of(line)) for line in issues(lines)}
+
+
+def start_iteration(root, out, lines):
+    """Append the line of a new iteration when the last one has its end or no line exists, and store the counts of its start."""
+    path, records = out / 'iterations.jsonl', iteration_lines(out)
+    if records and not records[-1].get('end'):
+        return
+    earlier = highest_folder(out)
+    if not records and earlier is not None:         # an earlier version started this iteration and stored no start
+        improve.write_jsonl(path, [dict(iteration=earlier, start=None, end=None, commit=None)])
+        return
+    number = (records[-1]['iteration'] if records else 0) + 1
+    improve.write_json(out / f'iteration-{number}/start/issues.json', issue_counts(lines))
+    head = improve.git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').stdout.strip() or None
+    improve.write_jsonl(path, [*records, dict(iteration=number, start=improve.now(), end=None, commit=head)])
 
 
 def next_number(folder, pattern):
@@ -318,6 +353,7 @@ def command_findings(root, out, a):
     with locked(out):
         log, targets = settings_of(root, out, a.log, a.targets)
         reply, lines, _ = import_groups(root, out, log, targets)
+        start_iteration(root, out, lines)
     rows = sorted((line for line in issues(lines) if line['status'] in improve.OPEN_STATUSES), key=rank)
     command = f'findings --out {relative(root, out)}'
     shown, more = page([dict(item=line['item'], status=line['status'], state=state_of(line),
@@ -574,8 +610,84 @@ def command_report(root, out, a):
                    text='\n'.join(text))
 
 
+def engine_report(root, out, number, folder, line, lines, end):
+    """The report of one iteration: its issues, its changes and the statistics (kb/loop_statistics.py)."""
+    import loop_statistics
+    stored = improve.stored_value(folder / 'start/issues.json')
+    before, after = stored or {}, issue_counts(lines)
+    log = next((item['log'] for item in issues(lines) if item.get('log')), None)
+    found = {str(item['item']): item for item in issues(lines)}
+    rows = [dict(item=item, ref=now['ref'], state=now['state'], count_before=before.get(item, {}).get('count'), count_after=now['count'],
+                 returns=now['returns'], targets=found[item]['targets'], component=found[item].get('component'),
+                 commit=found[item].get('commit')) for item, now in after.items()]
+    changes = []
+    for path in sorted((folder / 'proposals').glob('P-*.json')):
+        proposal = improve.stored_value(path)
+        if proposal is None or path.name.endswith('.apply.json'):
+            continue
+        name = relative(root, path)
+        commit = next((item.get('commit') for item in found.values() if item.get('proposal') == name), None)
+        changes.append(dict(commit=commit, proposal=name, cause=proposal.get('cause'), test=', '.join(proposal.get('tests') or []),
+                            result='applied' if commit else 'proposal'))
+    counted = dict(repeated_issues=lambda item: (item['count'] or 0) >= improve.MIN_OCCURRENCES,
+                   returned_issues=lambda item: item['returns'] > 0, findings_not_fixed=lambda item: item['state'] not in logbook.ENDED)
+    measures = [loop_statistics.row(name, moment, None if values is None else sum(map(test, values.values())), 'issues', 1,
+                                    dict(log=log) if log else None, 'lower', 'the iteration stored no counts at its start')
+                for name, test in counted.items() for moment, values in (('before', stored), ('after', after))]
+    commit = improve.git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').stdout.strip() or None
+    return dict(
+        identity=dict(area='engine', iteration=number, commit_at_start=line.get('commit'), commit_at_end=commit, start=line.get('start'),
+                      end=end),
+        issues=rows, changes=changes,
+        statistics=dict(
+            iteration=dict(area='engine', target=out.name, number=number, commit=commit, start=line.get('start'), end=end),
+            measure=measures + [loop_statistics.row('level_1_tasks_by_program', 'after', None, 'ratio', None, None, 'higher',
+                                                    loop_statistics.NOT_MEASURED)] + loop_statistics.without_source(),
+            issue=[{key: item[key] for key in ('ref', 'count_before', 'count_after', 'returns', 'state')} for item in rows],
+            change=changes))
+
+
+def report_text(report):
+    def text(value):
+        return 'not measured' if value is None else improve.report_value(value)
+
+    lines = [f'# Report of iteration {report["identity"]["iteration"]} of the engine loop', '', '## 1. Identity', '']
+    lines += [f'- `{key}`: {text(value)}' for key, value in report['identity'].items()]
+    lines += ['', '## 2. Measures', '']
+    lines += [f'- `{item["name"]}`, {item["moment"]}: {text(item["value"])}' + (f' {item["unit"]}' if item['value'] is not None else
+              f' ({item["absent_cause"]})') for item in report['statistics']['measure']]
+    lines += ['', '## 3. Changes', '']
+    lines += [f'- `{item["proposal"]}`: {item["result"]}, commit {item["commit"] or "absent"}. Cause: {item["cause"]}'
+              for item in report['changes']] or ['None.']
+    lines += ['', '## 4. Issues', '']
+    lines += [f'- `{item["item"]}`: {item["state"]}, {text(item["count_before"])} occurrences before and {text(item["count_after"])} '
+              f'after, returned {item["returns"]} times.' for item in report['issues']] or ['None.']
+    return '\n'.join(lines) + '\n'
+
+
+def command_end(root, out, a):
+    # Import at the call: kb/loop_cleanup.py imports this module.
+    import loop_cleanup
+    if not (out / 'findings.jsonl').is_file():
+        raise improve.Refusal([f'no findings file {out / "findings.jsonl"}; findings writes it'])
+    loop_cleanup.read_policy(root)      # a wrong policy file stops the command before the iteration has its end
+    with locked(out):
+        number, folder = iteration_folder(out)
+        log, targets = settings_of(root, out)
+        _, lines, _ = import_groups(root, out, log, targets)
+        records = iteration_lines(out) or [dict(iteration=number, start=None, end=None, commit=None)]
+        end = improve.now()
+        report = engine_report(root, out, number, folder, records[-1], lines, end)
+        improve.write_json(folder / improve.REPORT_FILE, report)
+        (folder / improve.REPORT_TEXT).write_text(report_text(report), encoding='utf-8')
+        records[-1]['end'] = end
+        improve.write_jsonl(out / 'iterations.jsonl', records)
+        reply = loop_cleanup.end_iteration(root, out, number, log=log)
+    return loop_cleanup.exit_code(reply), dict(reply, iteration=number, report=relative(root, folder / improve.REPORT_TEXT))
+
+
 COMMANDS = dict(findings=command_findings, brief=command_brief, propose=command_propose, apply=command_apply,
-                report=command_report)
+                report=command_report, end=command_end)
 
 
 def main(argv=None):

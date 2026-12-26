@@ -118,7 +118,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    With a storage file, each source row and each reply of a tool with `kb` holds `copy`: `name` (`complete_file`, `sample_file`, `postgresql`, `offline_copy` or null), `collection`, `revision`, `reason` and `cause`. A null `name` means that no copy answered. `list_kbs` and the storage commands add `passed_over`, the copies that did not answer.
 
-   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema`, `server`, `writer`, `identity`, `revision` and `operation`. `outage` permits an offline copy. `identity` (another server or database answers) and `revision` (the server holds an earlier revision than the last known one or than the offline copy) permit it too. After a refused login or a denied access, no offline copy answers until the server accepts this identity again. The answer to a command of `kb/collection_load.py` counts as the answer to a read. An identity that can read and has no right to write or to keep a copy keeps its offline copy. An identity without the right to read the table `kb_search_text` uses the exact tools of the server, and no offline copy answers it. `permission` has one text for an absent collection and for a collection without a right.
+   Causes: `absent`, `sample`, `receipt`, `outage`, `driver`, `profile`, `authentication`, `certificate`, `permission`, `schema`, `server`, `writer`, `identity`, `revision`, `operation` and `release`. `outage` permits an offline copy. `identity` (another server or database answers) and `revision` (the server holds an earlier revision than the last known one or than the offline copy) permit it too. After a refused login or a denied access, no offline copy answers until the server accepts this identity again. The answer to a command of `kb/collection_load.py` counts as the answer to a read. An identity that can read and has no right to write or to keep a copy keeps its offline copy. An identity without the right to read the table `kb_search_text` uses the exact tools of the server, and no offline copy answers it. `permission` has one text for an absent collection and for a collection without a right.
 
    A change of the file has effect at the next call. A page snapshot of the earlier choice is refused. A call that finds no answer tries the profile once, and the other collections of this profile get the same cause. The time to the next test grows from `test_first_seconds` to `test_most_seconds`, with a random part. `storage check` tests at once. After a statement without an answer, the call also tests the address, for `connect_seconds` at most.
 
@@ -255,6 +255,73 @@ A project reads its collections from SQLite files. A project without `.engineeri
    ```
 
    The state stands in the folder `engineering-skills/storage` of `XDG_STATE_HOME` (default `~/.local/state`), with the mode 600. It holds no address and no role. A runtime of an earlier version refuses a `storage.json` with `permitted_age_hours` and a profile with `test_first_seconds` or `test_most_seconds`: remove these keys before a return to it.
+
+
+11. **Publish selected records to a shared collection.**
+
+   `kb/publication.py publish` shows one release of a private project, and writes exactly the release that you approved. The selection names the records:
+
+   ```json
+   {"publish": {"rules": ["RULE_ID"], "facts": ["FACT_ID"]}, "library": {"name": "LIBRARY", "members": ["MEMBER_ID"]}}
+   ```
+
+   `publish` also takes `meanings`, `entities`, `domains`, `passages` and `statements`. `--audience PROFILE` names a reader: a profile of the user file. `--grant ROLE` names a role without a profile. A new `--collection` starts empty, and `storage.json` keeps its bytes.
+
+   ```sh
+   uv run --extra postgresql python -B kb/publication.py publish selection.json --kb software-engineering --profile team --collection team --audience readers
+   uv run --extra postgresql python -B kb/publication.py publish selection.json --kb software-engineering --profile team --collection team --audience readers --release TOKEN --save
+   ```
+
+   Read the reply of the first call, then give the value of its key `release` as `TOKEN`. A file with this reply is permitted too.
+
+   - `members`: the action (`addition`, `revision`, `withdrawal`, `reference` or `derived`), the content, the present record, the source with its rights, and the effects. `reference` means that the collection holds an equal record. A derived fact goes as its rule and its premises, and each reader computes it.
+   - `prerequisites`: each thing that a member needs and the release does not hold. The command adds none of them. A private premise below a selected fact holds this fact. A required library that your project holds, and that neither the package nor the collection holds, has the state `not_selected` and holds nothing: publish it too, or the receiver gets a library without it.
+   - `private_text`: the place of a private path, address or key. The member is held, and the reply shows no text.
+   - `withheld`: a text that stays in the project. The text of a passage goes out when the selection names the passage, and the text of a statement when it names the statement and the passage.
+   - A restricted source: the text of a passage or a statement is held when `rights` states a restriction. Examples: `"redistribution": false`, `"status": "restricted"` or the words `internal use only`. A fact, a rule or a meaning of this source names the restriction in `effects`. The command judges no other licence text: read `rights`.
+   - `sets`: the members that a separate selection can publish. The command never makes a release smaller.
+   - `audience`: the check with the identity of each reader. A profile without a connection gives `UNKNOWN`, and a role without a profile `UNDETERMINED`. The check runs again after the write. A reader that cannot read a member gives `FAIL` with `not_visible`, and `flags` then gives `FAIL` too. The publication is complete, and the exit code is 0.
+
+   The right to read belongs to a complete collection. An audience with fewer readers than the collection has is held: use another collection.
+
+   `--save` checks the rights, the release and the collection again, and writes all records, the rights and the receipt in one transaction. A changed record of the release gives the status `changed` with `target_changes`, and no write. After a lost answer, repeat the same call: `settled` is true, and `publication_id` names the one publication. Exit code 1 means that the reply names a held, changed or competing item.
+
+   To correct a record, publish it again. To withdraw it, select `{"withdraw": {"facts": ["FACT_ID"]}, "valid_until": "2026-03-01"}`. Without a date, a rule gets the status `withdrawn`, and a fact leaves the collection: the publication keeps its content for the publisher. An earlier version of the rule keeps its end date in each project that used the withdrawn version, and `effects` names it. `{"withdraw": {"publication": "PUBLICATION_ID"}}` ends each member of one publication and gives each revised record its earlier content. An earlier rule version then has no end date again. A member that a later write changed is held. To give a withdrawn library again, publish it again.
+
+   `received` gives the publisher the receipt: `checks`, and `audience` with the result of each reader. The reading after the write enters the receipt directly after the transaction. A command that stops between them leaves `UNDETERMINED` for the check `recipient`. Another reader gets no result of the readers, because this result tells that a hidden record exists.
+
+
+12. **Receive a publication.**
+
+   ```sh
+   uv run --extra postgresql python -B kb/publication.py received --kb software-engineering
+   uv run --extra postgresql python -B kb/publication.py activate --kb software-engineering --publication PUBLICATION_ID --save
+   ```
+
+   A published rule is an inactive candidate in each project, and it answers no question. `find_rules` then gives the count `inactive_candidates`. `activate` lets the rules of one publication answer in this project. `.engineering-skills/activations.json` keeps the choice with the SHA-256 of each rule: another text or version is a new candidate. A rule version ends in this project with the first later version that the project uses. An activation gives no right on the server. A rule of `switch`, `stage` or `load` needs no activation. `received --save` writes the shared members of a subject library below `engineering-libraries/imported/`. `collection_load.py export` and `switch --to sqlite` name the rules without an activation in `inactive_candidates`: the file holds them, and they answer in a project that uses the file without its receipt, or after the switch. A runtime of an earlier version shows a published rule as active.
+
+   `received` shows the records that your role can read. The server cannot check the right to a removed record, so the list leaves its withdrawal out.
+
+
+13. **Refresh a local variant of a shared collection.**
+
+   ```sh
+   uv run --extra postgresql python -B kb/publication.py refresh --kb software-engineering --profile readers --collection team
+   uv run --extra postgresql python -B kb/publication.py refresh --kb software-engineering --profile readers --collection team --save
+   ```
+
+   This command writes into the file of the project, and the file stays the writer. `kb/collection_load.py refresh` of point 10 writes an offline copy. The table `kb_shared_base` of the file holds the original shared records.
+
+   - `applied`: the shared record changed and the local one did not, or the record is new.
+   - `kept_local`: only the local record changed.
+   - `competing`: both changed. The local record stays, and the reply holds `original`, `shared` and `local`. Without a stored original, `original_state` is `unknown`.
+   - `contradictions`: facts with one subject and predicate and different objects. Each fact stays.
+   - `not_visible`: a record that left the collection or that your role cannot read any more. The local record stays.
+   - `inactive_candidates`: published rules without an activation. The file gets none of them.
+   - `held`: a record whose needed record your role cannot read.
+   - `affected_decisions`: the decisions of the project that name one of these records.
+
+   `--shared-revision REVISION` compares with this revision only. After a later write the status is `changed`, and the file keeps its bytes.
 
 ## Query several knowledge bases through one MCP server
 

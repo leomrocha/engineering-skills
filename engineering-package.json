@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.021",
+  "version": "0.6.022",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "29ae124bd6456defea545f5e6892a07a33a08c79426ea7f8d05d695a04368d9f"
+    "sha256": "c51ee2edf02d069621f6ce3f5870cdf6140819d377fc9327d204057448afa333"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -312,6 +312,15 @@
     "kb/select_passages.py",
     "kb/text_passages.py",
     "kb/gaps.py",
+    "kb/improve.py",
+    "kb/engine_loop.py",
+    "kb/loop_cleanup.py",
+    "kb/loop_custody.py",
+    "kb/loop_sandbox.py",
+    "kb/loop_statistics.py",
+    "tools/improvement-loop/cleanup.json",
+    "tools/improvement-loop/custody.json",
+    "tools/improvement-loop/run-config.json",
     "kb/reasoning.py",
     "kb/rule_evaluation.py",
     "kb/relational.py",
@@ -325,6 +334,7 @@
     "kb/postgres_store.py",
     "kb/collection_load.py",
     "kb/postgres_writer.py",
+    "kb/publication.py",
     "kb/sqlite_forms.py",
     "kb/provider_live.py",
     "kb/fact_attestations.py",
@@ -2606,6 +2616,7 @@
     "skills/verified-improvement/SKILL.md",
     "skills/verified-improvement/check.py",
     "skills/verified-improvement/logbook.py",
+    "skills/verified-improvement/share.py",
     "tools/reasoning/equality.py",
     "tools/kb-identity/committed_merge.py",
     "tools/kb-identity/comparison_inputs.py",
@@ -2699,6 +2710,7 @@
     "tests/postgres_fixture.py",
     "tests/test_postgres_routing.py",
     "tests/test_postgres_loading.py",
+    "tests/test_publication.py",
     "tests/test_outage_recovery.py",
     "tests/test_collection_load.py",
     "tests/test_storage_routing.py",

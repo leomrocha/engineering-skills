@@ -24,6 +24,8 @@ title: Save and recall project evidence
 1. **Send the record.** After direct work, send one JSON object with the object, the goal, the result, the checks and the failures with their causes to `eng_sk record`. Leave out each value that you do not know: the reply names it in `missing`. [Fields and example](harness.md#record-work-outside-the-launcher)
 2. **Find it again.** `eng_sk recall "Harbor gate winch"` gives the record in `context.reported_work` and its causes in `context.failures`. The start text of a session names it too.
 3. **Check it before use.** The status is `REPORTED`: the launcher confirmed nothing. Read the named files and the commit, and run the check again before you use the result.
+4. **Replace a result.** After new work with another result, send a new record with `replaces` and the ID of the earlier one. Both records stay. The recall gives the later one first and marks the earlier one with `replaced_by`. To correct one record, send the changed fields with the same `id`.
+5. **Use repeated work.** Give the steps of the work in `steps`. `eng_sk workflow-usage` then gives `proposals`: a rule from a cause that returns, a script from equal commands, or a procedure from equal steps. Answer one with a record whose `id` is `proposal-` and the ID of the proposal. [Proposals](harness.md#answer-a-proposal-from-repeated-work)
 
 To find a repeated defect, run `logbook.py project-log compact` and then `logbook.py project-log groups`. The reply gives each cause with its count, its first and last date, its present state and the references of the original entries.
 

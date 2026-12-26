@@ -1,6 +1,6 @@
 [project]
 name = "engineering-skills"
-version = "0.6.021"
+version = "0.6.022"
 requires-python = ">=3.12"
 dependencies = [
     "docling>=2.157.0",

@@ -31,7 +31,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `impact`: reply with the dependents of a record. State: `works`. Test: `Equal`, `Restricted`.
 - `answer_goal`: reply with the proof of one statement. State: `works`. Test: `Equal`.
 - `consult_case`: reply with the conclusions of a case. State: `works`. Test: `Equal`.
-- `find_rules`: reply with the ranked text rules. State: `works`; the order uses the words, also with vector search on. Test: `Equal`.
+- `find_rules`: reply with the ranked text rules. A published rule without an activation is in `inactive_candidates` only. State: `works`; the order uses the words, also with vector search on. Test: `Equal`.
 - `discover`: reply with reviewed resources. State: `refused`. Test: none for this tool.
 - `select`: reply with the resources of a decision. State: `refused`. Test: none for this tool.
 - `get`: reply with one resource. State: `refused`. Test: `Refusals`.
@@ -61,12 +61,15 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 `kb/collection_load.py` writes the store that is the writer of a collection. Test: `tests/test_postgres_loading.py` for the server and `tests/test_collection_load.py` for a file.
 
 - `stage`, `compare`: copy a file to the server and compare it. State: `works`. Test: `Stage`.
-- `switch`, `export`: change the writer in both directions. State: `works`. Test: `Writer`, `WayBack`.
+- `switch`, `export`: change the writer in both directions. State: `works`. A published rule without an activation is in `inactive_candidates` of the reply, and it answers from the file after the switch. Test: `Writer`, `WayBack`, `ReleaseTests` of `tests/test_publication.py`.
 - `refresh`: brings the offline copy to the present state. State: `works`. Test: `tests/test_outage_recovery.py`, `Refresh`.
 - `settle` and `--operation-id`: the receipt of a write without an answer. State: `works` for `load`, `withdraw`, `correct-literal` and `sources` on the server; a file keeps no receipt. `stage`, `switch`, `create` and `vectors` compare the present state at a repeated call. `kb/ingest_loop.py` uses its own work state. Test: `tests/test_outage_recovery.py`, `OpenWrites`.
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.
 - `load`, `withdraw`, `correct-literal`, `sources`: the rules of `kb/ontology.py` and `kb/load_sources.py`. State: `works`; equal records on both stores. Test: `DirectWrites`.
 - `vectors`: stored vectors of a file. State: `works`. Test: `Vectors`.
+- `kb/publication.py publish`: selected records of a file or of a server collection go to a shared collection. State: `works` with a server as the destination. Test: `tests/test_publication.py`, `ReleaseTests`, `LibraryTests`.
+- `kb/publication.py received`, `activate`: the visible publications, and the rules that answer in one project. State: `works`. Test: `RightsTests`, `PublishTests`.
+- `kb/publication.py refresh`: a shared collection changes the file of a local variant. State: `works` for a file. Test: `RefreshTests`.
 - `kb/ingest_loop.py --kb ALIAS`: the source batches. State: `works`, also for two loops with their own work folders at one time. Test: `DirectWrites`.
 
 Each other writer changes SQLite files only. State: `not built`. `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py` and `kb/ingest_loop.py` refuse a file with another writer. The other commands find a file without a write permission.

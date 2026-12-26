@@ -217,6 +217,21 @@ flowchart LR
     server -->|answers| reader
 ```
 
+A project can publish selected records to a shared collection. The user reads the exact release first, and one transaction then writes the records, the rights and the receipt. A published rule answers in a project after its activation there. A refresh compares the original shared record, the present one and the local one. [Publish selected records](../../kb/RESOURCES.md#choose-the-storage-of-a-project)
+
+```mermaid
+flowchart LR
+    private["Private project: selected records and library members"] --> release["Release: content, sources, prerequisites, readers"]
+    release -->|a held member or a changed record| stop["No write: the reply names it"]
+    release -->|approved release, one transaction| shared[("Shared collection")]
+    shared -->|visible records| receiver["Second project"]
+    shared -->|published rules| candidate["Inactive candidates"]
+    candidate -->|activate| receiver
+    shared -->|refresh| compare{"Original, shared, local"}
+    compare -->|no local change| variant[("File of the local variant")]
+    compare -->|two changes| competing["Three values: the local record stays"]
+```
+
 ## 5. Project observations, calculations and reports
 
 Engineering Skills can supply a comparison procedure. The project supplies the drawing limits, measurement and units. For an inference that uses an encoded rule, the project schema keeps the run, observations, evaluated premises and conclusion together.
@@ -255,14 +270,52 @@ flowchart TD
     review --> test["Replay applicable checks and keep local receipt"]
     test --> submit{"Owner chooses to submit?"}
     submit -->|Keep local| keep
-    submit -->|Submit| shared["Share reviewed change"]
+    submit -->|Submit| privacy{"Privacy test of patch and text"}
+    privacy -->|Private text: file, line, rule| select
+    privacy -->|No finding| patch["Patch file, text and private receipt"]
+    patch -->|User sends the file| shared["Shared change"]
+    patch --> approve{"User approves the exact text and diff?"}
+    approve -->|No| keep
+    approve -->|Yes| branch["Commit and new branch in the local clone"]
+    branch -->|gh absent| form["User pushes and fills the web form"]
+    branch -->|gh present| push["User pushes, then gh opens the pull request"]
+    form --> shared
+    push --> shared
 ```
 
 With the capture on, the launcher records events in a private file of the project. `eng_sk capture collect` turns corrections, failures and recoveries into entries of the project log. The project log joins duplicates and counts each cause, and each reader has its own pointer. These files stay in the project. [Event capture](../harness.md#capture-workflow-evidence)
 
 `kb/engine_loop.py` reads this log with the pointer `improvement`. An issue of the search, the recall, the reasoning, the harness, the skills or the documents becomes a finding, then a change with a test that fails before it and passes after it. The log then gets the state `fixed`, and a return of the issue shows in the report. [Issues of the project log](../../kb/IMPROVEMENT-LOOP.md#issues-of-the-project-log)
 
-The Verified Improvement patch checker exercises specific routing cases against a clean package. The review can add replay cases for another program of the package. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](../../skills/verified-improvement/SKILL.md)
+The loop also works in the project of a user. `kb/improve.py --root PROJECT targets` reads the project catalogue and gives each knowledge base file inside the project as a target. It names each other entry with its reason. The records of the agents improve the memory: a correction stands in the next recall, a later result marks the earlier one, and repeated work gives a proposal without authority. [Loop in the project of a user](../../kb/IMPROVEMENT-LOOP.md#loop-in-the-project-of-a-user) · [Records of the agents](../harness.md#record-work-outside-the-launcher)
+
+```mermaid
+flowchart LR
+    catalogue["Catalogue of the project"] -->|files inside the project| targets["Targets and left_out"]
+    targets --> loop["Improvement loop: --root PROJECT"]
+    loop --> bases[("Knowledge bases of the project")]
+    correction["Correction, new result, steps"] -->|eng_sk record| memory[("Records: each one stays")]
+    memory -->|replaced_by, joined causes| recall["Next recall"]
+    memory -->|two or more equal records| proposal["Proposal: rule, script or procedure"]
+    proposal -->|decision of the user| memory
+```
+
+Each iteration ends with a cleanup of five steps. A step without its proof stops the cleanup, and each raw file stays. The reports stay the source of the statistics. [Cleanup and statistics](../../kb/IMPROVEMENT-LOOP.md#cleanup)
+
+```mermaid
+flowchart LR
+    compact["1. Compact the project log"] -->|pointer at the last entry| measures["2. Store the measures"]
+    measures -->|rows read again| report["3. Check the report files"]
+    report -->|SHA-256 of both files| list["4. List each file with class and reason"]
+    list -->|SHA-256 of the list| remove["5. Remove the listed files"]
+    measures --> statistics[("Statistics: one SQLite file in _local/")]
+    remove -->|files and bytes of each class| statistics
+    statistics --> page["Local page: measures, regressions, returned issues, removed bytes"]
+```
+
+The Verified Improvement patch checker exercises specific routing cases against a clean package. The review can add replay cases for another program of the package. A successful replay records a local result. Submission remains a separate choice.
+
+`skills/verified-improvement/share.py` does the steps after this choice. The action `patch` runs the privacy test and the patch checker, and writes the patch file and its text. The action `pr` shows the exact text and diff. After the approval of the user it makes a commit and a branch in a local clone. It opens the pull request with the program `gh`, or gives the address of the web form. The program never pushes. The privacy test finds no private name that nobody gave. [Verified Improvement procedure](../../skills/verified-improvement/SKILL.md)
 
 ## 7. Design sources and inspirations
 

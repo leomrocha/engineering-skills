@@ -5,6 +5,13 @@ Command: uv run python -B kb/improve.py apply --proposal FILE [--findings FILE].
 Command: uv run python -B kb/improve.py evidence --check NAME [--item JSON] --findings FILE...
 Command: uv run python -B kb/improve.py round --round-file FILE --run-config FILE --out RDIR [--skip TEXT | --close TEXT]
 Command: uv run python -B kb/improve.py round-check --round-file FILE --out RDIR [--run-config FILE]
+Command: uv run python -B kb/improve.py --root DIR [any command above without uv run python -B kb/improve.py]
+Command: uv run python -B kb/improve.py [--root DIR] targets
+--root stands before the other words and names the Git repository of the loop, for example the project of a user (default:
+the repository of this program). Each relative path of the iteration file, of the round file and of --out starts at DIR.
+The program looks for a relative file of an option in the working folder first, then in DIR. The files .env and .env.local
+of DIR give APPLY_CHANGES. targets prints the knowledge bases of the project as JSON with the keys kbs, targets and
+left_out (kb/project_catalog.py project_targets) and writes nothing.
 The options --iteration, --run-config and --out have no default value.
 --iteration is the iteration file (section "Iteration file and command" of kb/IMPROVEMENT-LOOP.md).
 --run-config is the run configuration: the JSON object with the keys difficulty_levels, agents_per_step and
@@ -398,14 +405,17 @@ line gets a new line with the status not fixed and the target name in targets (k
 writes DIR/iteration-N/close/close.json. The outputs of the step hold the count reopened_other_target. Only a measure
 closes a finding.
 
-Step report (step_report), cleanup of temporary files (cleanup_iteration): before report.md, the command deletes the
+Step report (step_report), cleanup and statistics (kb/loop_cleanup.py, kb/loop_statistics.py): after report.json and
+report.md, the command compacts the project log, stores the measures of the key statistics of report.json, checks both
+files, writes DIR/iteration-N/report/cleanup-list.json and removes the listed files. A step without its proof stops the
+cleanup, and the raw files stay. The class iteration-file (iteration_files) holds the
 files of each iteration folder older than the last KEEP_ITERATIONS iterations except KEPT_ITERATION_FILES, the stored
 measures that the last KEEP_ITERATIONS iterations did not use (a reuse sets the modification time of the stored file,
 touch), the records of build steps that kb/build.py --rerun replaced before the last KEEP_ITERATIONS reruns (suffix
 before-rerun-N in agent-done, agent-checks and work/decision-review), and the entries of BUILD_OUT/work/STEP/ older
 than the start of the oldest kept iteration (not work/decision-review). The database, the source files and the source
 lists stay. An entry of the build folder that is older than the first iteration of DIR also stays (key
-kept_before_loop). DIR/iteration-N/report/cleanup.json lists each removed path and its size.
+kept_before_loop). DIR/iteration-N/report/cleanup.json lists each removed path with its size, its class and its reason.
 
 Step report (step_report): the command commits the database file of the key db (commit_database: explicit path,
 commit lock, message chore(SCOPE): iteration N, database of the knowledge base) when the file holds uncommitted
@@ -486,6 +496,7 @@ import loop_sandbox
 import ontology
 import passages
 import paths
+import project_catalog
 import settings
 import triage
 
@@ -747,10 +758,12 @@ def json_text(text, path, what):
         raise Refusal([f'{what} {path}:{error.lineno}: no JSON ({error.msg})']) from None
 
 
-def env_pairs(path):
-    """The pairs of the file .env path (settings.read_env); with path None, the pairs of .env and .env.local, and a
+def env_pairs(path, root=None):
+    """The pairs of the file .env path (settings.read_env); with path None, the pairs of .env and .env.local of root, and a
     value of .env.local wins. Refusal for a line with no pair."""
     try:
+        if path is None and root is not None and Path(root) != ROOT:
+            return {**settings.read_env(Path(root) / '.env'), **settings.read_env(Path(root) / '.env.local')}
         return settings.read_env(path)
     except ValueError as error:
         raise Refusal([f'.env {error}']) from None
@@ -1389,7 +1402,9 @@ def step_start(context):
     if errors:
         raise ValueError('; '.join(errors))
     checks = {}
-    for name, source in ((GENERIC_CHECKS, root / 'kb' / 'checks.json'),
+    generic = root / 'kb' / 'checks.json'
+    # The project of a user has no generic checks of its own: the file of this program then gives them.
+    for name, source in ((GENERIC_CHECKS, generic if generic.is_file() else ROOT / 'kb' / 'checks.json'),
                          (KB_CHECKS, repo_path(root, entry['kb']) / 'checks.json')):
         if not source.is_file():
             raise ValueError(f'no checks file {source}')
@@ -3989,7 +4004,8 @@ def main_apply(argv, root):
     a = parser.parse_args(argv)
     try:
         with child_context(sandbox=not a.no_sandbox):
-            code, result = apply_proposal(root, a.proposal, a.findings)
+            code, result = apply_proposal(root, argument_file(root, a.proposal),
+                                          [argument_file(root, name) for name in a.findings])
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
@@ -4009,6 +4025,7 @@ def main_evidence(argv, root):
     parser.add_argument('--item', metavar='JSON', help='item key of the finding as JSON text (cause builder)')
     parser.add_argument('--findings', type=Path, nargs='+', required=True, metavar='FILE', help='findings files')
     a = parser.parse_args(argv)
+    a.findings = [argument_file(root, name) for name in a.findings]
     errors = [f'no findings file {name}' for name in a.findings if not Path(name).is_file()]
     item = None
     if a.item is not None:
@@ -4479,7 +4496,8 @@ def closure_records(index, item, start=None):
 
 
 def finding_brief(line):
-    return {key: line[key] for key in ('check', 'item', 'cause', 'affected', 'status')}
+    return dict({key: line[key] for key in ('check', 'item', 'cause', 'affected', 'status')},
+                **({'reopen_count': line['reopen_count']} if line.get('reopen_count') else {}))
 
 
 def against_of(context):
@@ -4599,7 +4617,7 @@ def step_close(context):
 def commit_database(root, db, iteration):
     """Commit the database file db (explicit path, commit lock). Result: dict(status, commit, message, cause); status
     committed, no change (the file holds no uncommitted change), not committed (a database outside the repository, a
-    path that Git ignores, Git not available) or failed (a failed git command)."""
+    path that Git ignores or does not track, Git not available) or failed (a failed git command)."""
     root = Path(root).resolve()
     try:
         relative = str(Path(db).resolve().relative_to(root))
@@ -4616,6 +4634,9 @@ def commit_database(root, db, iteration):
             if git(root, 'check-ignore', '-q', '--', relative).returncode == 0:
                 return dict(status='not committed', commit=None, cause=f'Git ignores the database {relative}')
             return dict(status='no change', commit=None, cause=f'the database {relative} holds no uncommitted change')
+        if not git(root, 'ls-files', '--', relative).stdout.strip():
+            # Only the user decides which databases enter the repository.
+            return dict(status='not committed', commit=None, cause=f'Git does not track the database {relative}')
         message = f'chore({Path(relative).parts[0]}): iteration {iteration}, database of the knowledge base'
         try:
             return dict(status='committed', commit=commit_change(root, [relative], message), message=message)
@@ -4703,6 +4724,16 @@ def seconds_between(start, end):
         return None
 
 
+def not_fixed_counts(lines, reopened, iteration):
+    """The count of the findings that are not fixed, before and after the iteration. reopened: the findings that the
+    iteration reopened. A finding that the iteration opened did not stand in the findings file before."""
+    back = {(item['check'], item['item']) for item in reopened}
+    before = [line for line in lines if line.get('first_iteration') != iteration
+              and (line['status'] in OPEN_STATUSES and (line['check'], line['item']) not in back
+                   or line['status'] == 'closed' and line.get('closed_by') == iteration)]
+    return dict(before=len(before), after=sum(line['status'] in OPEN_STATUSES for line in lines))
+
+
 def report_value(value):
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, sort_keys=True)
 
@@ -4763,13 +4794,13 @@ def step_report(context):
         unavailable.append(dict(step='measure-after', measure='generalization',
                                 error='; '.join(generalization.get('errors') or [])))
     tasks = finish_tasks(out / f'iteration-{iteration}' / TASKS_FILE)
-    cleanup = cleanup_iteration(context)
     round_info = context.get('round') or {}
     report = dict(
         identity=dict(kb=entry['kb'], iteration=iteration,
                       target_name=context.get('target_name') or target_name_of(entry),
                       round=round_info.get('round'), seed=round_info.get('seed'),
                       position=round_info.get('position'), positions=round_info.get('positions'),
+                      iteration_tests=(context.get('run_config') or {}).get('iteration_tests', 'suite'),
                       tag=(line or {}).get('tag'),
                       commit_at_start=(line or {}).get('commit'),
                       commit_at_end=head.stdout.strip() if head.returncode == 0 else None,
@@ -4778,7 +4809,8 @@ def step_report(context):
                               selected=[{key: record[key] for key in ('check', 'item', 'cause', 'affected')}
                                         for record in (selection or {}).get('selected', [])]),
         measures=dict(before=before, after=after),
-        findings=dict(opened=[finding_brief(record) for record in all_lines
+        findings=dict(not_fixed=not_fixed_counts(all_lines, reopened + (close or {}).get('reopened', []), iteration),
+                      opened=[finding_brief(record) for record in all_lines
                               if record.get('first_iteration') == iteration],
                       closed=[finding_brief(record) for record in all_lines
                               if record.get('closed_by') == iteration and record['status'] == 'closed'],
@@ -4812,21 +4844,35 @@ def step_report(context):
         missing_inputs=dict(refusals=refusals, unavailable_measures=unavailable, steps=steps),
         tasks=dict(tasks=[{key: task.get(key) for key in ('task_id', 'kind', 'difficulty_level', 'task_size',
                                                           'actual_size', 'result', 'seconds')} for task in tasks],
+                   by_program=sum(task.get('difficulty_level') == 1 and task.get('origin') == 'code'
+                                  and task.get('result') == 'done' for task in tasks),
                    file=str(out / f'iteration-{iteration}' / 'tasks.jsonl')),
         cost=dict(agent_calls=sum(task.get('rounds') or 1 for task in tasks
                                   if task.get('agent') and task.get('origin') != 'code'),
                   task_seconds=sum(task['seconds'] for task in tasks if isinstance(task.get('seconds'), (int, float))),
                   iteration_seconds=seconds_between((line or {}).get('start'), end),
-                  cleanup=dict(removed=len(cleanup['removed']), bytes=cleanup['bytes'],
-                               kept_before_loop=cleanup.get('kept_before_loop'), file=str(folder / 'report' / CLEANUP_FILE)),
+                  cleanup=dict(file=str(folder / 'report' / CLEANUP_FILE)),
                   measures={name: {key: (outputs.get(name) or {}).get(key) for key in ('seconds', 'reused')}
                             for name in ('measure', 'measure-after')}))
     report['sections'] = [key for key, _ in REPORT_SECTIONS]
+    # Import at the call: both modules import this one.
+    import loop_cleanup
+    import loop_statistics
+    report['statistics'] = loop_statistics.derived(report)
+    report['statistics']['iteration'].update(start=(line or {}).get('start'), end=end)
     write_json(folder / REPORT_FILE, report)
     (folder / REPORT_TEXT).write_text(report_text(report), encoding='utf-8')
+    try:
+        cleanup = loop_cleanup.end_iteration(root, out, iteration, context)
+    except Exception as error:  # the report exists, and the raw files stay
+        cleanup = dict(status='stopped', stopped_at=None, reason=f'{type(error).__name__}: {error}', errors=[], bytes=0)
+    for error in ([f'The cleanup stopped at {cleanup["stopped_at"] or "its start"}: {cleanup["reason"]}. The raw files '
+                   'stay. kb/loop_cleanup.py run repeats it.'] if cleanup['status'] == 'stopped' else cleanup['errors']):
+        append_review(review_file(context), 'Step report: cleanup of temporary files', error)
     return dict(report=str(folder / REPORT_TEXT), report_json=str(folder / REPORT_FILE),
                 database_commit=database['status'], commit=report['identity']['commit_at_end'],
-                cleanup=str(folder / 'report' / CLEANUP_FILE), cleanup_bytes=cleanup['bytes'])
+                cleanup=str(folder / 'report' / CLEANUP_FILE), cleanup_bytes=cleanup['bytes'],
+                cleanup_status=cleanup['status'], cleanup_reason=cleanup['reason'])
 
 
 # Cleanup of temporary files (module text, step report; kb/IMPROVEMENT-LOOP.md, section "Cleanup"): the count of
@@ -4859,33 +4905,22 @@ def remove_path(path, removed):
     removed.append(dict(path=str(path), bytes=size))
 
 
-def cleanup_iteration(context):
-    """Delete the temporary files that no later step reads (module text, step report): the files of the iteration
-    folders older than the last KEEP_ITERATIONS iterations, except KEPT_ITERATION_FILES; the stored measures that the
-    last KEEP_ITERATIONS iterations did not use; the records of build steps that kb/build.py --rerun replaced before
-    the last KEEP_ITERATIONS reruns; the agent work entries of BUILD_OUT/work/STEP/ older than the last
-    KEEP_ITERATIONS iterations. An entry of the build folder that is older than the first iteration of DIR stays (key
-    kept_before_loop). The database, the source files and the source lists stay. Result: the removed paths with their
-    sizes, written into DIR/iteration-N/report/CLEANUP_FILE."""
+def iteration_files(context):
+    """The temporary files that no later step reads (module text, step report): the files of the iteration folders older
+    than the last KEEP_ITERATIONS iterations, except KEPT_ITERATION_FILES; the stored measures that the last
+    KEEP_ITERATIONS iterations did not use; the records of build steps that kb/build.py --rerun replaced before the last
+    KEEP_ITERATIONS reruns; the agent work entries of BUILD_OUT/work/STEP/ older than the last KEEP_ITERATIONS iterations.
+    An entry of the build folder that is older than the first iteration of DIR stays (key kept_before_loop). The
+    database, the source files and the source lists stay. entry None: only the files of DIR. The function removes
+    nothing. Result: the rows (path, reason) and the value of kept_before_loop."""
     root, entry, iteration = context['root'], context['entry'], context['iteration']
     out = Path(context['out'])
-    build_out = repo_path(root, entry['build_out'])
-    db = repo_path(root, entry['db']).resolve()
-    removed, errors = [], []
+    db = repo_path(root, entry['db']).resolve() if entry else None
+    rows, kept = [], {}
 
-    def remove(path):
-        if Path(path).resolve() == db:
-            return
-        try:
-            remove_path(path, removed)
-        except OSError as error:
-            errors.append(f'{path}: {error}')
-
-    if os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
-        result = dict(iteration=iteration, keep_iterations=KEEP_ITERATIONS, removed=[], bytes=0,
-                      errors=[], at=now(), retained='coordinator preserves earlier records')
-        write_json(out / f'iteration-{iteration}' / 'report' / CLEANUP_FILE, result)
-        return result
+    def add(path, reason):
+        if Path(path).resolve() != db:
+            rows.append((Path(path), reason))
 
     oldest_kept = iteration - KEEP_ITERATIONS + 1
     for folder in sorted(out.glob('iteration-*')):
@@ -4893,13 +4928,12 @@ def cleanup_iteration(context):
         if folder.is_dir() and number.isdigit() and int(number) < oldest_kept:
             for child in sorted(folder.iterdir()):
                 if child.name not in KEPT_ITERATION_FILES:
-                    remove(child)
+                    add(child, f'iteration {number} is older than the last {KEEP_ITERATIONS} iterations')
     start = out / f'iteration-{oldest_kept}' / 'start'
     cutoff = start.stat().st_mtime if oldest_kept > 1 and start.exists() else None
     # An entry of the build folder before the first iteration of this folder belongs to a build outside the loop.
     first = next((line.get('start') for line in read_jsonl(out / 'iterations.jsonl')), None)
     loop_start = datetime.fromisoformat(first).timestamp() if first else None
-    kept = {}
 
     def outside_loop(path):
         return loop_start is None or tree_mtime(path) < loop_start
@@ -4911,40 +4945,74 @@ def cleanup_iteration(context):
     if cutoff is not None and store.is_dir():
         for path in sorted(store.glob('*.json')):
             if path.stat().st_mtime < cutoff:
-                remove(path)
-    state_file = build_out / build.STATE_FILE
-    try:
-        reruns = len(json.loads(state_file.read_text(encoding='utf-8')).get('reruns') or [])
-    except (OSError, ValueError):
-        reruns = 0
-    replaced = [build_out / build.AGENT_DONE_DIR, build_out / build.CHECKS_DIR, build_out / build.REVIEW_DIR]
-    for folder in replaced:
-        for path in sorted(folder.glob('*before-rerun-*')) if folder.is_dir() else []:
-            match = BEFORE_RERUN.search(path.name)
-            if match and int(match.group(1)) <= reruns - KEEP_ITERATIONS:
-                keep(path) if outside_loop(path) else remove(path)
-    work = build_out / 'work'
-    review = (build_out / build.REVIEW_DIR).resolve()
-    if work.is_dir():
-        for step in sorted(work.iterdir()):
+                add(path, f'the last {KEEP_ITERATIONS} iterations did not use this stored measure')
+    if entry:
+        build_out = repo_path(root, entry['build_out'])
+        state_file = build_out / build.STATE_FILE
+        try:
+            reruns = len(json.loads(state_file.read_text(encoding='utf-8')).get('reruns') or [])
+        except (OSError, ValueError):
+            reruns = 0
+        replaced = [build_out / build.AGENT_DONE_DIR, build_out / build.CHECKS_DIR, build_out / build.REVIEW_DIR]
+        for folder in replaced:
+            for path in sorted(folder.glob('*before-rerun-*')) if folder.is_dir() else []:
+                match = BEFORE_RERUN.search(path.name)
+                if match and int(match.group(1)) <= reruns - KEEP_ITERATIONS:
+                    if outside_loop(path):
+                        keep(path)
+                    else:
+                        add(path, f'the last {KEEP_ITERATIONS} reruns replaced this record of a build step')
+        work = build_out / 'work'
+        review = (build_out / build.REVIEW_DIR).resolve()
+        for step in sorted(work.iterdir()) if work.is_dir() else []:
             if not step.is_dir() or step.resolve() == review:
                 continue
             for child in sorted(step.iterdir()):
                 if outside_loop(child):
                     keep(child)
                 elif cutoff is not None and tree_mtime(child) < cutoff:
-                    remove(child)
-    result = dict(iteration=iteration, keep_iterations=KEEP_ITERATIONS, removed=removed,
-                  bytes=sum(item['bytes'] for item in removed), errors=errors, at=now(),
-                  kept_before_loop=dict(count=sum(map(len, kept.values())), folders={
-                      name: sorted(names) for name, names in sorted(kept.items())}, cause=None if not kept else
-                      'no line of iterations.jsonl gives the start of the loop' if loop_start is None else
-                      f'older than the start of the first iteration of the loop ({first})'))
-    folder = out / f'iteration-{iteration}' / 'report'
-    write_json(folder / CLEANUP_FILE, result)
-    for error in errors:
+                    add(child, f'this work entry is older than the last {KEEP_ITERATIONS} iterations')
+    return rows, dict(count=sum(map(len, kept.values())), folders={
+        name: sorted(names) for name, names in sorted(kept.items())}, cause=None if not kept else
+        'no line of iterations.jsonl gives the start of the loop' if loop_start is None else
+        f'older than the start of the first iteration of the loop ({first})')
+
+
+def cleanup_iteration(context):
+    """Delete the files of iteration_files at once. Step report uses kb/loop_cleanup.py, which writes a list first. Result:
+    the removed paths with their sizes, written into DIR/iteration-N/report/CLEANUP_FILE."""
+    iteration = context['iteration']
+    result = dict(iteration=iteration, keep_iterations=KEEP_ITERATIONS, removed=[], bytes=0, errors=[], at=now())
+    if os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
+        result['retained'] = 'coordinator preserves earlier records'
+    else:
+        rows, result['kept_before_loop'] = iteration_files(context)
+        for path, _ in rows:
+            try:
+                remove_path(path, result['removed'])
+            except OSError as error:
+                result['errors'].append(f'{path}: {error}')
+        result['bytes'] = sum(item['bytes'] for item in result['removed'])
+    write_json(Path(context['out']) / f'iteration-{iteration}' / 'report' / CLEANUP_FILE, result)
+    for error in result['errors']:
         append_review(review_file(context), 'Step report: cleanup of temporary files', error)
     return result
+
+
+def stored_context(root, out, iteration):
+    """The context of iteration_files for an earlier call of the loop: the iteration file that DIR/state.json names. Without
+    a readable file, entry is None."""
+    context = dict(root=Path(root), out=Path(out), iteration=iteration, entry=None, round=None)
+    state = stored_value(Path(out) / 'state.json') or {}
+    name = (state.get('options') or {}).get('iteration')
+    data = read_json_file(repo_path(root, name)) if name else None
+    entries = data.get('iterations') if isinstance(data, dict) else None
+    index = iteration - state.get('first_iteration', 1)
+    if isinstance(entries, list) and 0 <= index < len(entries) and {'db', 'build_out'} <= entries[index].keys():
+        context['entry'] = entries[index]
+        if isinstance(data.get('round'), dict) and data['round'].get('dir'):
+            context['round'] = dict(rdir=str(repo_path(root, data['round']['dir'])))
+    return context
 
 
 STEP_FUNCTIONS.update({'start': step_start, 'measure': step_measure, 'findings': step_findings,
@@ -5282,6 +5350,7 @@ def main_round(argv, root):
     a = parser.parse_args(argv)
     try:
         rdir = out_dir(root, a.out)
+        a.round_file, a.run_config = argument_file(root, a.round_file), argument_file(root, a.run_config)
         data = read_json(a.round_file, 'round file')
         config = read_json(a.run_config, 'run configuration')
         errors = check_round_file(data, root) + check_run_config(config)
@@ -5982,6 +6051,8 @@ def main_round_check(argv, root):
     a = parser.parse_args(argv)
     try:
         rdir = out_dir(root, a.out)
+        a.round_file = argument_file(root, a.round_file)
+        a.run_config = argument_file(root, a.run_config) if a.run_config else None
         data = read_json(a.round_file, 'round file')
         config = read_json(a.run_config, 'run configuration') if a.run_config else {}
         errors = check_round_file(data, root) + (check_run_config(config) if a.run_config else [])
@@ -6001,8 +6072,51 @@ def main_round_check(argv, root):
     return code
 
 
+def root_option(argv, root):
+    """The repository of the option --root before the other words, and the other words. Refusal without a usable folder."""
+    if argv[:1] != ['--root'] and not (argv and argv[0].startswith('--root=')):
+        return root, argv
+    value, rest = (argv[1] if len(argv) > 1 else '', argv[2:]) if argv[0] == '--root' else (argv[0].partition('=')[2], argv[1:])
+    if not value or not Path(value).is_dir():
+        raise Refusal([f'--root {value}: no folder'])
+    root = Path(value).resolve()
+    if rest[:1] == ['targets']:
+        return root, rest      # The command reads the catalogue only, so it needs no repository.
+    try:
+        top = git(root, 'rev-parse', '--show-toplevel')
+    except OSError as error:
+        raise Refusal([f'--root {value}: Git is not available ({error})']) from None
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root:
+        raise Refusal([f'--root {value}: the folder is not the root of a Git repository'])
+    return root, rest
+
+
+def argument_file(root, path):
+    """The file of an option: a relative path starts at the working folder, and at root when no such file stands there."""
+    path = Path(path)
+    return path if path.is_absolute() or path.exists() or not (Path(root) / path).exists() else Path(root) / path
+
+
+def main_targets(argv, root):
+    argparse.ArgumentParser(prog='improve.py targets', description='Print the knowledge bases of the project.').parse_args(argv)
+    try:
+        found = project_catalog.project_targets(root)
+    except (OSError, ValueError) as error:
+        print(f'targets: {error}', file=sys.stderr)
+        return 2
+    print(json.dumps(found, ensure_ascii=False, indent=1))
+    return 0
+
+
 def main(argv=None, root=ROOT, steps=None, env=None):
     argv = sys.argv[1:] if argv is None else list(argv)
+    try:
+        root, argv = root_option(argv, root)
+    except Refusal as refusal:
+        print('\n'.join(refusal.messages), file=sys.stderr)
+        return 2
+    if argv[:1] == ['targets']:
+        return main_targets(argv[1:], root)
     if argv[:1] == ['apply']:
         return main_apply(argv[1:], root)
     if argv[:1] == ['round']:
@@ -6026,7 +6140,8 @@ def main(argv=None, root=ROOT, steps=None, env=None):
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
     try:
-        apply_changes = apply_changes_value(a.apply_changes, env_pairs(None) if env is None else env)
+        apply_changes = apply_changes_value(a.apply_changes, env_pairs(None, root) if env is None else env)
+        a.iteration, a.run_config = argument_file(root, a.iteration), argument_file(root, a.run_config)
         data = read_json(a.iteration, 'iteration file')
         config = read_json(a.run_config, 'run configuration')
         errors = check_run_config(config) + check_iteration_file(data, root)

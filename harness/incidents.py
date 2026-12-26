@@ -529,6 +529,10 @@ def _states_no_correction(prompt, match, severity):
     return severity == 1 and _AGREEMENT.search(sentence) is not None and not _NEGATION.search(sentence)
 
 
+# The signals of a message that corrects the work of the assistant.
+CORRECTION_SIGNALS = frozenset({"wrong_result", "missing_work", "unauthorized_action", "correction"})
+
+
 def signal_matches(prompt):
     """Match direct user complaints and ignore quoted examples, client text and technical discussion."""
     masked = _masked(prompt)

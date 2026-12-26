@@ -421,6 +421,65 @@ class ProposalTest(EngineCase):
         self.unchanged()
 
 
+class EndTest(EngineCase):
+    def setUp(self):
+        super().setUp()
+        self.env['XDG_CACHE_HOME'] = str(self.base / 'cache')
+
+    def records(self):
+        return [json.loads(line) for line in (self.out / 'iterations.jsonl').read_text().splitlines()]
+
+    def test_end_writes_the_report_and_the_next_findings_starts_the_next_iteration(self):
+        self.repeated()
+        self.findings()
+        self.findings()
+        self.assertEqual([(row['iteration'], row['end'], row['commit']) for row in self.records()], [(1, None, self.head)])
+        self.add('The limit passes again.', case='torque-limit')
+        proposal = self.propose()['proposal']
+        reply = self.call('end')
+        self.assertEqual((reply['status'], reply['iteration'], [row['state'] for row in reply['steps']]), ('done', 1, ['done'] * 5))
+        self.assertEqual(self.logbook('pointers')['readers']['improvement']['waiting'], 0)
+        report = json.loads((self.out / 'iteration-1/report.json').read_text())
+        self.assertEqual([(row['count_before'], row['count_after'], row['state']) for row in report['issues']], [(2, 3, 'not fixed')])
+        self.assertEqual([(row['proposal'], row['result']) for row in report['changes']],
+                         [(engine_loop.relative(self.root, proposal), 'proposal')])
+        self.assertIn('not measured', (self.root / reply['report']).read_text())
+        self.assertIn('findings starts the next one', self.call('end', code=1)['cause'])
+        self.assertIn('has its end', self.call('brief', '--item', 'torque-limit', code=1)['cause'])
+        self.apply(proposal)
+        self.findings()
+        self.assertEqual([(row['iteration'], bool(row['end'])) for row in self.records()], [(1, True), (2, False)])
+        self.call('end')
+        done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/loop_statistics.py'), '--root', str(self.root), 'show', '--measure',
+                               'findings_not_fixed'], env=self.env, capture_output=True, text=True, check=True)
+        self.assertEqual([(row['pair'], row['from']['value'], row['to']['value'], row['result']) for row in json.loads(done.stdout)['comparisons']],
+                         [('before-after', 1, 1, 'equal'), ('before-after', 0, 0, 'equal'), ('iterations', 1, 0, 'improvement')])
+
+    def test_a_folder_of_an_earlier_version_continues_with_its_highest_iteration(self):
+        self.repeated()
+        (self.out / 'iteration-3').mkdir(parents=True)
+        self.findings()
+        self.assertEqual(self.records(), [dict(iteration=3, start=None, end=None, commit=None)])
+        self.assertEqual(self.call('end')['iteration'], 3)
+        measures = json.loads((self.out / 'iteration-3/report.json').read_text())['statistics']['measure']
+        self.assertEqual([(row['value'], row['absent_cause']) for row in measures if row['moment'] == 'before'],
+                         [(None, 'the iteration stored no counts at its start')] * 3)
+
+    def test_a_wrong_policy_file_stops_end_before_the_iteration_has_its_end(self):
+        self.repeated()
+        self.findings()
+        policy = self.root / '_local/cleanup.json'
+        policy.write_text('{"closd": []}')
+        self.assertIn('closd unknown', self.call('end', code=2)['cause'])
+        self.assertEqual([row['end'] for row in self.records()], [None])
+        policy.unlink()
+        reply = self.call('end')
+        self.assertEqual((reply['status'], reply['iteration']), ('done', 1))
+
+    def test_end_needs_findings(self):
+        self.assertIn('findings writes it', self.call('end', code=2)['cause'])
+
+
 class SandboxTest(EngineCase):
     def test_the_default_runs_both_tests_in_the_sandbox(self):
         self.repeated()

@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import resource
 import sqlite3
+import stat
 import sys
 import time
 
@@ -137,21 +138,29 @@ def server_store(copy):
                 identity={}, metrics=metrics, indexes={}, proof={}, ratios=readers.ratios(metrics), seconds=round(time.monotonic() - started, 3))
 
 
-def index_leftovers(paths):
-    """Index files of the user cache whose name belongs to no store of the scope. The name starts with a digest of a path."""
-    known = {local_models.vector_index_path(path).stem for path in paths}
-    result = {}
-    for name in ('kb-search', 'kb-vectors'):
+def leftover_files(known):
+    """Each file of the user cache whose name belongs to no path of known: dict(path, bytes, folder).
+
+    known: the first 24 characters of the SHA-256 of the resolved path of each database. The name of a file starts with them.
+    A symbolic link counts with the bytes of its target."""
+    found = []
+    for name in ('kb-search', 'kb-vectors', 'kb-checks'):
         folder = local_models.cache_folder() / name
-        files = [item for item in folder.glob('*.sqlite3') if item.name[:24] not in known] if folder.is_dir() else []
-        sizes = []
-        for item in files:
+        for item in sorted(folder.iterdir()) if folder.is_dir() else []:
             try:
-                sizes.append(item.stat().st_size)
+                if item.name[:24] not in known and stat.S_ISREG(item.stat().st_mode):
+                    found.append(dict(path=item, bytes=item.stat().st_size, folder=name))
             except OSError:
                 continue
-        result[name] = dict(files=len(sizes), bytes=sum(sizes))
-    return result
+    return found
+
+
+def index_leftovers(paths):
+    """Index files of the user cache whose name belongs to no store of the scope. The name starts with a digest of a path."""
+    rows = leftover_files({local_models.vector_index_path(path).stem for path in paths})
+    sizes = {name: [row['bytes'] for row in rows if row['folder'] == name and row['path'].suffix == '.sqlite3']
+             for name in ('kb-search', 'kb-vectors')}
+    return {name: dict(files=len(found), bytes=sum(found)) for name, found in sizes.items()}
 
 
 def usage():

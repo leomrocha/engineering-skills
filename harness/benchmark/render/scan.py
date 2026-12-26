@@ -39,7 +39,7 @@ def local_names():
         except (OSError, subprocess.SubprocessError):
             pass
     names |= {name.split('.')[0] for name in list(names) if name.endswith(('.local', '.lan'))}
-    return sorted(name for name in names if len(name) >= 3 and name.lower() not in ('localhost', 'root', 'user', 'anonymous'))
+    return sorted(name for name in names if len(name) >= (3 if name.isascii() else 2) and name.lower() not in ('localhost', 'root', 'user', 'anonymous'))
 
 
 def scan(files, terms=(), names=None, allow=()):

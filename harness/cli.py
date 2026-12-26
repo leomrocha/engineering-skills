@@ -551,10 +551,14 @@ def prompt_hook(store, event):
         return prompt_reply(store, event)
     except ValueError:
         sentence, record = vpn_prompt(store, prompt)
+
+    def answer():
+        return operations.with_correction(store, prompt, lambda: prompt_reply(store, event))
+
     if not sentence:
-        return prompt_reply(store, event)
+        return answer()
     with operations.hook_lead(sentence):
-        reply = prompt_reply(store, event) or operations.hook_context("")
+        reply = answer() or operations.hook_context("")
     if reply.get("decision") == "block":
         # The sentence can use the bytes that a route needs, and it blocks no request.
         plain = prompt_reply(store, event)

@@ -5,6 +5,7 @@ import datetime
 import fcntl
 import gzip
 import hashlib
+import importlib.util
 import json
 import io
 import subprocess
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import signal
 import sqlite3
 import stat
@@ -84,10 +86,27 @@ def directory(path, create=False):
         os.close(fd)
 
 
+KEPT='the caller keeps the file'
+NO_HOLDERS='no program can show the open files of this computer'
+
+
+LSOF_ESCAPE=re.compile(rb'\\(?:x([0-9a-f]{2})|(\\))')
+
+
+def lsof_name(name):
+    """The bytes of a path in the output of lsof, which writes a code for a backslash, and in the C locale for an accent."""
+    return LSOF_ESCAPE.sub(lambda m:bytes([int(m[1],16)]) if m[1] else m[2],name)
+
+
+class NoHolders(ValueError):
+    """The host has no file lease and no program that names the holders of a file."""
+
+
 class Store:
     def __init__(self, fd):
         self.fd = fd
         self.state = {}
+        self.held = None
 
     def info(self, name):
         check(Path(name).name == name and name not in ('', '.', '..'), 'invalid store path')
@@ -151,6 +170,33 @@ class Store:
                     payloads=sorted(self.state['objects']), batches=self.state['jobs'],
                     interrupted=self.state.get('interrupted',{}), metadata=['state.json', 'index.json'])
 
+    def open_files(self):
+        """The names of the files of this store that another process holds, from one call of lsof."""
+        if self.held is None:
+            program=shutil.which('lsof')
+            if not hasattr(fcntl,'F_GETPATH'):
+                raise NoHolders(NO_HOLDERS)
+            folder=fcntl.fcntl(self.fd,fcntl.F_GETPATH,b'\0'*1024).rstrip(b'\0')+b'/'
+            lines=subprocess.run([program,'-n','-P','-F','pn'],capture_output=True,stdin=subprocess.DEVNULL).stdout.splitlines() if program else []
+            if not any(line[:1]==b'p' for line in lines):
+                raise NoHolders(NO_HOLDERS)
+            self.held=set()
+            own=False
+            for line in lines:
+                if line[:1]==b'p':
+                    own=line[1:]==str(os.getpid()).encode()
+                elif line[:1]==b'n' and not own and (name:=lsof_name(line[1:])).startswith(folder):
+                    self.held.add(os.fsdecode(name[len(folder):]))
+        return self.held
+
+    def blocked_use(self, name):
+        """The reason why the cleanup cannot take the file now, or None."""
+        try:
+            with self.locked(name,optional=True) as lock:
+                return 'in use' if lock is None else None
+        except (NoHolders,PermissionError) as error:
+            return str(error)
+
     @contextlib.contextmanager
     def locked(self, name, optional=False):
         st = self.info(name)
@@ -159,8 +205,10 @@ class Store:
             check(os.path.samestat(st, os.fstat(fd)), 'changed target: '+name)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                check(hasattr(fcntl, 'F_SETLEASE'), 'cleanup requires Linux file leases')
-                fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+                if sys.platform.startswith('linux'):
+                    fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+                elif name in self.open_files():
+                    raise BlockingIOError('in use: '+name)
             except BlockingIOError:
                 if not optional:
                     raise
@@ -546,7 +594,7 @@ class Store:
                 return run
         return None
 
-    def joined_results(self,sizes):
+    def joined_results(self,sizes,keep=()):
         """Removable and kept files of the results that a later compaction joined."""
         items=[]
         blocked=[]
@@ -562,15 +610,8 @@ class Store:
             except (OSError,ValueError,KeyError,TypeError) as error:
                 blocked.append(dict(path=name,reason='absent live result' if isinstance(error,FileNotFoundError) else str(error)))
                 continue
-            if not old<=held:
-                reason='entries absent from the live result'
-            else:
-                try:
-                    with self.locked(name,optional=True) as lock:
-                        reason='in use' if lock is None else None
-                except (PermissionError,ValueError):
-                    # A host without Linux file leases keeps each joined result.
-                    reason='cleanup requires Linux file leases'
+            reason=('entries absent from the live result' if not old<=held else
+                    KEPT if name in keep else self.blocked_use(name))
             if reason:
                 blocked.append(dict(path=name,reason=reason))
                 continue
@@ -579,7 +620,24 @@ class Store:
                               mtime_ns=st.st_mtime_ns,sha256=record['sha256'],backup=target['name']))
         return items,blocked
 
-    def preview(self):
+    def compacted_original(self,name,n):
+        """The reason that keeps a file whose segment the compaction has passed, or None. The gzip file gives its bytes again."""
+        seal=self.state['archives'][seg(n)]
+        try:
+            packed=self.read(seg(n)+'.gz')
+            check(digest(packed)==seal['compressed_sha256'],'archive changed')
+            original=self.read(name)
+            check(digest(original)==seal['sha256'],'original changed')
+            check(gzip.decompress(packed)==original,'the archive holds other bytes')
+            for line in original.splitlines():
+                self.blob(json.loads(line))
+        except (OSError,ValueError,EOFError,zlib.error) as error:
+            return 'absent archive' if isinstance(error,FileNotFoundError) else str(error)
+
+    def preview(self,keep=()):
+        """The removable files. keep: names of files that the caller keeps."""
+        self.held=None
+        passed=position(self.pointer('compaction'))
         sizes=self.inspect()
         items=[]
         blocked=[]
@@ -594,6 +652,10 @@ class Store:
                 reason='open investigation'
             elif not seal:
                 reason='only original'
+            elif name in keep:
+                reason=KEPT
+            elif passed>=(n,state['cursors'][seg(n)]['count']):
+                reason=self.compacted_original(name,n)
             elif not job or job['state']!='success' or not job['improvement'] or job['improvement']['status']!='closed':
                 reason='unresolved handoff or improvement'
             elif not evidence_verified(job['improvement']):
@@ -610,25 +672,23 @@ class Store:
                     row=json.loads(line)
                     if 'payload' in row:
                         self.blob(row)
-            if not reason:
-                with self.locked(name,optional=True) as lock:
-                    if lock is None:
-                        reason='in use'
+            reason=reason or self.blocked_use(name)
             if reason:
                 blocked.append(dict(path=name,reason=reason))
                 continue
             st=self.info(name)
             items.append(dict(path=name,bytes=st.st_size,allocated_bytes=st.st_blocks*512,
                               inode=st.st_ino,mtime_ns=st.st_mtime_ns,sha256=seal['sha256'],backup=seg(n)+'.gz'))
-        more,kept=self.joined_results(sizes)
+        more,kept=self.joined_results(sizes,keep)
         items+=more
         blocked+=kept
-        return dict(store=state['id'],state_sha256=digest(self.read('state.json')),
+        return dict(**(dict(keep=sorted(keep)) if keep else {}),store=state['id'],state_sha256=digest(self.read('state.json')),
                     files=sizes,items=items,blocked=blocked,protected=self.protected(),
                     bytes=sum(i['bytes'] for i in items),allocated_bytes=sum(i['allocated_bytes'] for i in items))
 
     def apply(self, plan):
-        check(plan == self.preview(), 'stale or edited cleanup plan')
+        check(plan == self.preview(plan.get('keep',())), 'stale or edited cleanup plan')
+        self.held=None      # a file that a process opened after the preview stays
         with contextlib.ExitStack() as stack:
             handles = [(i,stack.enter_context(self.locked(i['path']))) for i in plan['items']]
             for i,fd in handles:
@@ -646,7 +706,10 @@ class Store:
         return dict(removed=[i['path'] for i in plan['items']],bytes=plan['bytes'])
 
     def extract(self, review):
-        check(set(review)=={'ref','text','reviewer','sha256','store'}, 'invalid review')
+        check(set(review)-{'accept','private_terms'}=={'ref','text','reviewer','sha256','store'}, 'invalid review')
+        for key in ('accept','private_terms'):
+            check(isinstance(review.get(key,[]),list) and all(isinstance(value,str) for value in review.get(key,[])),
+                  'invalid review: '+key+' is a list of texts')
         check(review['store']==self.state['id'], 'wrong store')
         i,j = map(int,review['ref'].split(':'))
         check(j>=1 and str(i) not in self.state['holds'], 'invalid or held reference')
@@ -658,8 +721,25 @@ class Store:
         text=review['text']
         check(text.strip() and text in row['text'] and digest(text.encode())==review['sha256'],
               'unapproved or changed extract')
-        return dict(classification='COMMON',text=text,sha256=review['sha256'])
+        return dict(classification='COMMON',text=text,sha256=review['sha256'],**privacy(review,row.get('project')))
 
+
+
+def privacy(review,project):
+    """Stop at private text that the review does not accept. An installation without the functions of the test says so."""
+    try:
+        spec=importlib.util.spec_from_file_location('verified_improvement_share',Path(__file__).resolve().with_name('share.py'))
+        share=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(share)
+        rows=share.private_text(dict(text=review['text']),Path.cwd(),
+                                [*review.get('private_terms',[]),*share.project_names(project or '')])
+    except (ImportError,FileNotFoundError) as error:
+        return dict(privacy=f'not checked: {error}')
+    left=[row for row in rows if row['accept'] not in review.get('accept',[])]
+    check(not left,'private text. '+'; '.join(f"line {row['line']}: {row['rule']}"
+          +(f" (code {row['accept']})" if row['accept'] else '') for row in left)
+          +'. When a line with a code is not private, add the code to the key accept of the review')
+    return {}
 
 
 EMPTY=digest(b'')
@@ -1684,7 +1764,8 @@ def action(store,args):
             bundle.writestr(zipfile.ZipInfo('handoff.txt'),'COMMON finding. Obtain explicit user approval before PR or MR submission.\n')
         data=buf.getvalue()
     import base64
-    return dict(filename='common-finding.zip',sha256=digest(data),base64=base64.b64encode(data).decode())
+    return dict(filename='common-finding.zip',sha256=digest(data),base64=base64.b64encode(data).decode(),
+                **{key:reviewed[key] for key in ('privacy',) if key in reviewed})
 
 
 def count(value):

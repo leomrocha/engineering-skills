@@ -6,6 +6,25 @@
 
 `tools/improvement-loop/iteration_file.py` adds at most 5 failing competency questions of the last measure to the input and to the target of an iteration.
 
+`uv run python -B kb/gaps.py --project DIR [--kb ALIAS]` gives the same list for the knowledge bases of the project `DIR` (section "Loop in the project of a user").
+
+## Loop in the project of a user
+
+The installed package holds the programs of the loop. The option `--root DIR` of `kb/improve.py` names the project. It stands before the other words and before a subcommand (`apply`, `round`, `round-check`, `evidence`, `targets`). `DIR` is the root of a Git repository. Without the option, the loop works in the repository of the program.
+
+1. **Read the targets.** `uv run python -B kb/improve.py --root DIR targets` prints the keys `kbs`, `targets` and `left_out` and writes nothing. `kbs` holds each SQLite file inside the project with the ontology tables: the files of the project catalogue and the files that the discovery finds. The alias of the catalogue gives the name. `left_out` gives each other name with its reason: another project owns the file, the file is absent, a server holds the collection, the file has no ontology tables, or the project only downloaded it. The command opens no file of another project.
+2. **Read the gaps.** `uv run python -B kb/gaps.py --project DIR --kb ALIAS`.
+3. **Write the iteration file.** Take `kb`, `db` and `build_out` from the entry of `kbs`. Put the file and the run configuration below `_local/`, and add `_local/` and `tmp/` to `.gitignore`. `tools/improvement-loop/run-config.json` is an example of the run configuration. Set `iteration_tests` to `kb` in a project without the folder `tests`.
+4. **Run the iteration.** `uv run python -B kb/improve.py --root DIR --iteration FILE --run-config FILE --out LOOP_DIR`, with `loop_dir` of the entry.
+
+- Each relative path of the iteration file, of the round file and of `--out` starts at `DIR`. The program looks for a relative file of an option in the working folder first, then in `DIR`.
+- The files `.env` and `.env.local` of `DIR` give `APPLY_CHANGES`. The files of the package have no effect there.
+- A project without `kb/checks.json` gets the generic checks of the package. `checks` of step `start` names the file. The folder of the knowledge base needs its own `checks.json`; `{}` is enough.
+- Step `report` commits a database only when Git tracks it already.
+- The cleanup removes the old files of the loop. A project without `tools/improvement-loop/cleanup.json` keeps its equal files.
+- Step `start` sets the tag `iteration/KB-N` in the repository of the project.
+- `kb/engine_loop.py --root DIR --targets FILE` reads the project log of `DIR`. The package holds no targets file of the engine, so the call names one.
+
 ## Terms
 
 1. **Improvement loop**
@@ -346,7 +365,7 @@ The key `generalization` holds `targets`, the source files of the check, and `ou
 
 When Git is available, each agent of a run that changes a tracked file makes at least 1 commit. An agent that changes no tracked file makes no commit. When Git is not available, no agent makes a commit.
 
-Agents of one step that run at the same time write disjoint files (section "Concurrent writes"). Each agent stages only the paths that it wrote, by an explicit path list. No agent stages a path under `tmp/` or `_local/`. Commits run one after another: `kb/improve.py` holds one commit lock in its process, and an agent asks it to commit. The commit message has the form `TYPE(SCOPE): CHANGE` and names the iteration, for example `fix(kb): iteration 2, review batches with source locations`. Step `report` commits the database file.
+Agents of one step that run at the same time write disjoint files (section "Concurrent writes"). Each agent stages only the paths that it wrote, by an explicit path list. No agent stages a path under `tmp/` or `_local/`. Commits run one after another: `kb/improve.py` holds one commit lock in its process, and an agent asks it to commit. The commit message has the form `TYPE(SCOPE): CHANGE` and names the iteration, for example `fix(kb): iteration 2, review batches with source locations`. Step `report` commits the database file when Git tracks it. A database that Git does not track gives `not committed` with the cause: only the user decides which databases enter the repository.
 
 ## Gaps, unknowns and faults
 
@@ -403,12 +422,14 @@ The program `kb/engine_loop.py` takes an issue of the project log (`skills/verif
     uv run python -B kb/engine_loop.py propose --out DIR --change FILE
     uv run python -B kb/engine_loop.py apply --out DIR --proposal FILE
     uv run python -B kb/engine_loop.py report --out DIR [--limit N|all]
+    uv run python -B kb/engine_loop.py end --out DIR
 
 1. `findings` compacts the log and reads each group. A group whose component lies in a target of the key `engine` of `tools/improvement-loop/targets.json` gives one line of `DIR/findings.jsonl` with the check `log.issue`. The target with the longest path takes the component, and a file of a knowledge base belongs to none. The pointer `improvement` moves after the write, so a stop repeats the read and loses no entry. The reply counts each group without a line: ended before the first read (`ended` counts it with the ended known ones), without a target (`without_target`, with its components), without an occurrence, and written by a knowledge base loop (`skipped_own`). An unreadable entry stays before the pointer, and `damaged` names it.
 2. `brief` writes `DIR/iteration-N/briefs/K.json` with the issue, its original entries, the files of its targets and the output paths. The caller starts one agent with the prompt `skills/knowledge-curation/agents/verified-improvement.md` and this brief. The agent writes `changes/K.patch` and `changes/K.json`, and it changes no tracked file.
 3. `propose` runs the named tests on a disposable copy of `HEAD`, first with the test files of the patch only and then with the complete patch. It writes a proposal only for a change with this proof. A change takes one issue, because its tests prove one correction. For two issues with one cause, append an entry with `same_cause_as` to the log: `findings` then joins them into one issue. A refusal holds the same keys as a proposal, with `proposal` `null`.
 4. `apply` reads the log again, applies the rule for a generic change, repeats the proof and commits. It appends one entry with the state `fixed` and the references of the commit, the tests and the proposal for each unfinished defect of the issue. A repeated call changes nothing.
-5. `report` shows each issue with its state, its occurrences and `returns`: the count of the times that the issue came back after a correction. A commit without its log entry has the state `not confirmed`; the next `apply` writes the entry.
+5. `report` shows each issue with its state, its occurrences and `returns`: the count of the times that the issue came back after a correction. A commit without its log entry has the state `not confirmed`; the next `apply` writes the entry. The command `report` writes no file.
+6. `end` reads the waiting entries, writes `report.json` and `report.md` of the iteration, sets its end in `DIR/iterations.jsonl` and starts the cleanup. The next `findings` starts the next iteration and stores the counts of its start. After a stop of the cleanup, run `kb/loop_cleanup.py run --out DIR`.
 
 The states are `not started`, `running`, `not fixed`, `not confirmed`, `partly fixed`, `fixed` and `obsolete`. An entry of a known issue without a state is a new occurrence, so it also ends the state `fixed`.
 
@@ -561,16 +582,75 @@ Files that a run on another computer needs, besides the tracked files:
 
 ## Cleanup
 
-Step `report` deletes the temporary files that no later step reads, before it writes `report.md`. Disk space limits the work. `kb/improve.py` keeps the temporary files of the last 3 iterations (`KEEP_ITERATIONS`) and deletes:
+Each iteration ends with a cleanup (`kb/loop_cleanup.py`). Step `report` of `kb/improve.py` and the command `end` of `kb/engine_loop.py` start it after they wrote `report.json` and `report.md`. The cleanup does five steps in this order. Each step needs the proof of the step before it. A step without its proof stops the cleanup, and each raw file stays.
 
-- In each iteration folder `DIR/iteration-K/` older than the last 3 iterations: each file and folder except `report.json`, `report.md`, `tasks.jsonl`, `proposals/` and `to-review.md`.
-- In the store of measures: each stored result that the last 3 iterations did not write and did not reuse.
-- In the build folder: each record of a replaced build step (suffix `before-rerun-N` in `agent-done/`, `agent-checks/` and `work/decision-review/`) older than the last 3 reruns.
-- In the build folder: each entry of `work/STEP/` (not `work/decision-review/`) older than the start of the oldest kept iteration.
+1. `compact` compacts the project log. Proof: the pointer `compaction` stands at the last entry. A repository without a project log has the state `not applicable`.
+2. `measures` stores the values of the iteration (section "Statistics"). Proof: the program reads the stored rows again.
+3. `report` computes the SHA-256 of `report.json` and `report.md`. Proof: both files and both digests. The program compares them again before the first removal.
+4. `list` writes `DIR/iteration-N/report/cleanup-list.json`: each file with its size, its class and its reason, and each file that stays with its reason. Proof: the file and its SHA-256.
+5. `remove` removes each listed file that did not change after the list, and writes `cleanup.json`.
 
-The first line of `DIR/iterations.jsonl` gives the start of the loop. An entry of the build folder that is older than this start belongs to a build outside the loop, and it stays. Without this line, each of these entries stays. `cleanup.json` names them under `kept_before_loop` (`count`, `folders`, `cause`), and the report shows the count of removed paths and this key.
+After a stop, repeat the cleanup with the command `run`. A file of the earlier list that is absent counts as removed by the earlier run. A stop of the cleanup does not fail step `report`: `DIR/iteration-N/to-review.md` and the output `cleanup_reason` hold the cause.
 
-No iteration deletes a database, a source file under `_local/sources/` or a source list. `DIR/iteration-N/report/cleanup.json` lists each removed path and its size. A deletion that fails goes into `DIR/iteration-N/to-review.md`, and the iteration continues.
+    uv run python -B kb/loop_cleanup.py [--root DIR] list --out DIR [--policy FILE] [--log DIR] [--limit N|all]
+    uv run python -B kb/loop_cleanup.py [--root DIR] run --out DIR [--policy FILE] [--log DIR]
+
+`list` shows the files and changes none. `run` works on the highest `iteration-N` of `DIR` that holds `report.json`, so a stopped cleanup has its repeat also after the next `findings`. Exit code 0: done. Exit code 1: stopped or incomplete, with the cause. Exit code 2: wrong input.
+
+`cleanup.json` holds each removed path with `bytes`, `class` and `reason`, the sums of each class (`classes`), the proofs (`steps`), the counts of the files that stay for each reason (`stays`), the folders that the program cannot read (`unread_folders`) and `errors`.
+
+**Classes.**
+
+- `iteration-file`: the temporary files that no later step reads. `kb/improve.py` keeps those of the last 3 iterations (`KEEP_ITERATIONS`). The class holds:
+  - in each iteration folder `DIR/iteration-K/` older than the last 3 iterations: each file except `report.json`, `report.md`, `tasks.jsonl`, `proposals/` and `to-review.md`;
+  - in the store of measures: each stored result that the last 3 iterations did not write and did not reuse;
+  - in the build folder: each record of a replaced build step (suffix `before-rerun-N` in `agent-done/`, `agent-checks/` and `work/decision-review/`) older than the last 3 reruns;
+  - in the build folder: each entry of `work/STEP/` (not `work/decision-review/`) older than the start of the oldest kept iteration.
+- `commit-copy`: a file of a copy of a commit whose bytes the Git history holds.
+- `test-cache`: a file of a cache of tests.
+- `temporary-log`: a log that is not newer than the end of the iteration of the stored report.
+- `stale-index`: a cache file of a search index, a vector index or a file check whose database the searched folders do not hold. The name of the file is a digest of the path of its database. The program searches the paths of the catalogs, the parent folder of the repository, the temporary folders and `database_roots`. It opens no index and no database.
+- `log-segment`: the files that `preview` of `skills/verified-improvement/logbook.py` releases.
+- `duplicate`: a file below `tmp/` whose SHA-256 equals the digest of another file below `tmp/` or `_local/`. One file stays: a file below `_local/`, else a named file, else the oldest one. The files of a loop folder and of another Git repository are no duplicates.
+
+**Files that stay.** The reason stands in `stays`.
+
+- A file that a record or a program names. Records are the tracked text files, the text files below `tmp/` and `_local/` with each name ending and without one, the entries of the project log and the messages of the tags. A file with a zero byte in its first 8,192 bytes is no text, except UTF-16 text with its byte order mark. Capital letters make no difference between two paths. A named folder below a direct child of `tmp/` or `_local/` protects its files. A record of the same place protects nothing, and the lists of the cleanup are no records.
+- A database that a catalog names. When a catalog is not readable, each SQLite file stays.
+- Each file below `tmp/` and `_local/`, when the program cannot read a record or a folder of the repository. Each index, when it cannot read a folder below the parent folder of the repository or below `database_roots`. An unreadable folder of the temporary folders stops nothing, because other programs own such folders: `unread_folders` names it.
+- A file of a running workflow: a process holds the file or its place, a command line or a working folder names it, or the place changed in the last `min_age_hours` hours. The program asks `lsof` and `ps`. Without them, only the class `iteration-file` goes. For this class, only a process that holds the file counts.
+- A tracked file, a symbolic link, its target, and a path of `never`.
+- An index of a closed knowledge base (`closed`), an index above `largest_index_bytes`, and each index and each group of equal files when the repository has no policy file of its own.
+
+The first line of `DIR/iterations.jsonl` gives the start of the loop. An entry of the build folder that is older than this start belongs to a build outside the loop, and it stays. Without this line, each of these entries stays. `cleanup.json` names them under `kept_before_loop` (`count`, `folders`, `cause`).
+
+**Policy.** `tools/improvement-loop/cleanup.json` holds `min_age_hours`, `duplicate_min_bytes`, `largest_index_bytes`, `places` (`path` below `tmp/` and `class`: `commit-copy`, `test-cache` or `temporary-log`), `never`, `not_records` (files that name paths and protect none) and `database_roots`. `*` stays inside one part of a path. The optional file `_local/cleanup.json` of the user adds protection: `never`, `closed` (the first characters of the names of cache files) and `database_roots`.
+
+**Limits.** An index whose database lies outside the searched folders goes, and the next search builds it again: add the folder to `database_roots`. A path that a program joins from several texts names no file. A saved reply of `list` below `tmp/` or `_local/` names each listed file, so these files stay: `not_records` takes such a file. `lsof` can hide the processes of another user. The cleanup reads each text file below `tmp/` and `_local/`, so it needs minutes when these folders hold gigabytes.
+
+No iteration deletes a database of a knowledge base, a source file under `_local/sources/` or a source list. With `IMPROVEMENT_LOOP_PRESERVE_HISTORY=1` the cleanup removes nothing.
+
+## Statistics
+
+`_local/improvement-statistics.sqlite3` holds the values of all iterations. The reports stay the source: `build` writes the file again with equal rows. Git ignores the file.
+
+    uv run python -B kb/loop_statistics.py [--root DIR] build [--loops DIR]... [--file FILE]
+    uv run python -B kb/loop_statistics.py [--root DIR] show [--file FILE] [--area A] [--target T] [--measure NAME] [--limit N|all]
+    uv run python -B kb/loop_statistics.py [--root DIR] page [--file FILE] [--to DIR]
+
+The key `statistics` of `report.json` gives the rows. For a report without this key, the program takes the values from its other sections.
+
+- `iteration`: identity, area (`knowledge` or `engine`), target, commit, start and end.
+- `measure`: name, moment (`before` or `after`), version of the definition, value, unit, number of cases, conditions, source file and its SHA-256. An absent value stays null, and `absent_cause` gives the cause. It never becomes 0.
+- `issue`: reference, count before, count after, returns and state. A finding of a knowledge base has no count of occurrences.
+- `change`: commit or proposal, cause, test and result.
+- `cleanup`: files and bytes of each class.
+
+The measures are `failing_questions.CHECK`, `failing_tests`, `findings_not_fixed`, `level_1_tasks_by_program` (tasks of level 1 that a program did, divided by all tasks), `repeated_issues` (issues with 2 or more occurrences) and `returned_issues`. A count of issues or findings observes one log or one findings file, so its number of cases is 1. `agent_tool_calls`, `answers_used` and `search_seconds` have no source in the loop: their value is null with the cause `not measured`.
+
+`show` compares the values before and after one iteration, and the value after an iteration with the latest earlier one of the same loop, area and target. The result is `improvement` or `regression` only when the version of the definition, the unit, the number of cases and the conditions are known and equal. `equal` and `changed` (no preferred direction) need the same. `not comparable` shows both values, and `different` names the fields. `not measured` gives the cause. `returned` lists the issues that came back after a correction.
+
+`page` writes `_local/improvement-statistics/index.html`: each measure over the iterations, the regressions, the improvements, the returned issues and the removed bytes. The page needs no network. A report that the program cannot read stops no other one: `unreadable` names it, and its stored rows stay.
 
 ## Web research
 

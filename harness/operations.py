@@ -3154,6 +3154,51 @@ def hook_lead(text):
         HOOK_LEAD.reset(token)
 
 
+HOOK_CORRECTION = ContextVar("hook_correction", default={})
+OMITTED_RULES = re.compile(r'"recall_(?:rules|conflicts)_omitted":(\d+)')
+
+
+def with_correction(store, prompt, answer):
+    """Add the order to store a correction to the reply that `answer` builds, when the message corrects the assistant.
+
+    The step stores nothing: the agent reads the value in the message. The order takes the place of earlier references, never of
+    an owner rule or a conflict, and it blocks no request. A hook that the owner turned off gives no order.
+    """
+    if not any(row["signal"] in incidents.CORRECTION_SIGNALS for row in incidents.signal_matches(prompt)):
+        return answer()
+    state = store.snapshot()
+    if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
+        return answer()
+    command = shlex.join(["eng_sk", *session_option(store.session), "record"])
+    order = f"The user corrects earlier work. Store the correction before the work continues: send one JSON object to {command}"
+    fields = ('{"object": "OBJECT", "result": "VALUE", "failures": [{"failure": "ERROR", "cause": "CAUSE", "correction": "CORRECTION"}], '
+              '"replaces": "ID of the wrong record"}')
+    plain = None
+    for text in (f"{order}, for example {fields}. Take each value from the message and leave out each unknown field. "
+                 "The next recall gives the record.", order + "."):
+        note = dict(store_correction=text)
+        token = HOOK_CORRECTION.set(note)
+        try:
+            reply = answer()
+        finally:
+            HOOK_CORRECTION.reset(token)
+        context = (reply or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+        if '"store_correction":' not in context and "decision" not in (reply or {}):
+            # The reply holds no object, so the order gives one.
+            reply = dict(hookSpecificOutput=dict(hookEventName="UserPromptSubmit", additionalContext=" ".join(
+                part for part in (context, "Correction of the user: " + encode(note).decode()) if part)))
+            context = reply["hookSpecificOutput"]["additionalContext"]
+        if "decision" not in reply and hook_size(reply) <= MAX_HOOK_BYTES:
+            omitted = sum(map(int, OMITTED_RULES.findall(context)))
+            if not omitted:
+                return reply
+            plain = answer() if plain is None else plain
+            before = (plain or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+            if omitted <= sum(map(int, OMITTED_RULES.findall(before))):
+                return reply
+    return answer() if plain is None else plain
+
+
 def hook_context(text):
     context = " ".join(part for part in (HOOK_LEAD.get(), text) if part)
     return dict(hookSpecificOutput=dict(hookEventName="UserPromptSubmit", additionalContext=context))
@@ -3262,6 +3307,7 @@ def recall_fit(payload, related, render):
              **({"task": row["task"]} if row.get("task") not in (None, row["reference"]["id"]) else {}),
              **({"differing_fields": row["differing_fields"]} if "differing_fields" in row else {}),
              **({"reported_result": row["reported_result"]} if "reported_result" in row else {}),
+             **({"replaced_by": row["replaced_by"]} if "replaced_by" in row else {}),
              **({"cause": shortened(cause)} if (cause := group["cause"] if group else row.get("cause")) else {}),
              **(group_row(group) if group else {}), "memory": row["memory"]}
             for row, group, _ in ordered]
@@ -3369,8 +3415,8 @@ def cause_order(rows, causes):
     chosen = [(row, None, False) for row in rows if row["reference"]["kind"] in MANDATORY_KINDS]
     failures = {row["reference"]["id"]: row for row in others if row["reference"]["kind"] == "failure"}
     named, used, covered = set(), set(), set()
-    tasks = {group["cause"]: set(group["tasks"]) for group in causes}
-    groups = {group["cause"]: group for group in causes}
+    groups = {text: group for group in causes for text in group.get("causes", [group["cause"]])}
+    tasks = {text: set(group["tasks"]) for text, group in groups.items()}
     for row in others:
         name = row.get("scope", {}).get("object")
         if name in named:
@@ -3378,10 +3424,10 @@ def cause_order(rows, causes):
         named.add(name)
         used.add(id(row))
         cause = row.get("cause")
-        stands = (row["reference"]["kind"] == "failure" and cause not in covered
-                  and row["reference"]["id"] in tasks.get(cause, ()))
+        stands = (row["reference"]["kind"] == "failure" and row["reference"]["id"] in tasks.get(cause, ())
+                  and groups[cause]["cause"] not in covered)
         if stands:
-            covered.add(cause)
+            covered.add(groups[cause]["cause"])
         chosen.append((row, groups[cause] if stands else None, False))
     for group in causes:
         held = [failures[ident] for ident in group["tasks"] if ident in failures]
@@ -3423,7 +3469,8 @@ def suggestion_route(store, prompt):
         lead += "Work instructions: " + encode(work).decode() + "\n" if work else ""
         if matched:
             lead += suggestion + " " if suggestion else ""
-            return recall_fit({}, related, lambda payload: hook_context(lead + "Earlier work: " + encode(payload).decode()))
+            return recall_fit({}, related, lambda payload: hook_context(
+                lead + "Earlier work: " + encode({**payload, **HOOK_CORRECTION.get()}).decode()))
         response = hook_context(lead + (suggestion or "")) if lead or suggestion else {}
         return (response if hook_size(response) <= MAX_HOOK_BYTES else None), ()
 
@@ -3578,7 +3625,7 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
         return hook_fallback(fallback, "compact-reference-limit", permitted=True)
 
     def render(payload):
-        payload = dict(payload)
+        payload = dict(payload, **HOOK_CORRECTION.get())
         refresh_route_digest(payload)
         return hook_context("Routing decision: " + encode(payload).decode())
 
@@ -10611,6 +10658,8 @@ def attempt_causes(ident, job):
         cause, missing = recorded_cause(ident, record, present)
         stated = {key: value.strip() for key in ("failure", "correction") if isinstance(value := record.get(key), str)
                   and value.strip() and not private_report(value)} if record.get("status") == reported_work.STATUS else {}
+        if link := record.get(reported_work.SAME_CAUSE):
+            stated[reported_work.SAME_CAUSE] = link
         return dict(cause=cause, missing=missing, status=record.get("status"), failure_code=readable_code(record),
                     time=clock if type(clock) in (int, float) else None, **stated)
 
@@ -10687,20 +10736,77 @@ def first_run(store, jobs, ident, known):
     return first
 
 
+def cause_form(text):
+    """Return one form for the texts of a cause that differ in the first letter, the spaces or the last period only."""
+    from .capture import logbook
+
+    return logbook().normal(text).removesuffix(".").rstrip()
+
+
+def same_causes(store, jobs, attempts):
+    """Join the causes of `attempts`: equal in their form, or joined by the field `same_cause_as` of a reported failure.
+
+    Return the key of each cause text, the text of each linked failure that states no cause, by request ID and place, and
+    the gaps of the links without an effect. No program compares the meaning of two texts.
+    """
+    texts = {row["cause"] for rows in attempts.values() for row in rows} - {None}
+    links = [(ident, place, row) for ident, rows in attempts.items() for place, row in enumerate(rows)
+             if reported_work.SAME_CAUSE in row]
+    if len(texts) < 2 and not links:
+        return {text: text for text in texts}, {}, []
+    forms, parent, stand, gaps = {text: cause_form(text) for text in texts}, {}, {}, []
+
+    def root(form):
+        while parent.get(form, form) != form:
+            form = parent[form]
+        return form
+
+    for ident, place, row in links:
+        name = row[reported_work.SAME_CAUSE]
+        other = next((key for key in (name, reported_work.PREFIX + name)
+                      if key != ident and isinstance(jobs.get(key), dict) and own_job(store, jobs[key])), None)
+        if other is None:
+            continue    # The field `missing` of the record names a link to an unknown record.
+        stated = {cause_form(item["cause"]): item["cause"] for item in reversed(attempts.get(other) or attempt_causes(other, jobs[other]))
+                  if item["cause"] is not None}
+        if len(stated) != 1:
+            gaps.append(dict(field=f"failures.{reported_work.SAME_CAUSE}", task=ident, search=task_status_command(store, other), reason=(
+                f"the record {other} holds {len(stated) or 'no'} readable causes, so the link of {ident} joins no group")))
+            continue
+        (form, text), = stated.items()
+        forms[text] = form
+        if row["cause"] is None:
+            stand[ident, place] = text
+        elif (own := root(forms[row["cause"]])) != (linked := root(form)):
+            parent[own] = linked
+    return {text: root(form) for text, form in forms.items()}, stand, gaps
+
+
+def first_clock(job):
+    """Return the time of the first revision of a record or the recorded time of a task, or None."""
+    return job["entry"]["revisions"][0]["recorded_at"] if reported_work.is_view(job) else job_clock(job)
+
+
 def failure_groups(store, jobs, attempts, objects=None):
-    """Group the failed attempts of several tasks by their exact cause, the group with the fewest runs first.
+    """Group the failed attempts of several tasks by their cause, the group with the fewest runs first. `same_causes` joins the texts.
+    The oldest task gives the text of a group, and `causes` gives each text when a group holds several ones.
 
     `attempts` gives the rows of `attempt_causes` by request ID. With `objects`, the object of each task, the object and the
     operation belong to the key. A run is one request ID. A recheck is a retry of its earlier run.
     """
-    groups, known = {}, {}
+    groups, known, (keys, stand, _) = {}, {}, same_causes(store, jobs, attempts)
     for ident, rows in attempts.items():
         job, first = jobs[ident], first_run(store, jobs, ident, known)
+        clock = first_clock(job)
         for number, row in enumerate(rows):
             named = {} if objects is None else dict(object=objects[ident], operation=job.get("operation"))
-            item = groups.setdefault(digest([row["cause"], named]), dict(
-                cause=row["cause"], **named, runs=set(), attempts=0, retries=0, inputs=set(), tasks={}, codes={},
+            cause = stand.get((ident, number), row["cause"])
+            item = groups.setdefault(digest([keys.get(cause), named]), dict(
+                causes={}, **named, runs=set(), attempts=0, retries=0, inputs=set(), tasks={}, codes={},
                 first=None, last=None))
+            if cause is not None:
+                clocks = [value for value in (item["causes"].get(cause), clock) if value is not None]
+                item["causes"][cause] = min(clocks) if clocks else None
             item["runs"].add(first)
             item["attempts"] += 1
             # Two failures of one reported record are no retries, unless the record continues an earlier task.
@@ -10712,7 +10818,10 @@ def failure_groups(store, jobs, attempts, objects=None):
                 item["inputs"].add(job["input_digest"])
             with_time(item, row["time"])
             add_stated(item, row)
-    found = [dict(cause=item["cause"], **{key: item[key] for key in ("object", "operation", "failures", "corrections") if key in item}, runs=len(item["runs"]),
+    for item in groups.values():
+        item["causes"] = sorted(item["causes"], key=lambda text: (item["causes"][text] is None, item["causes"][text] or 0))
+    found = [dict(cause=next(iter(item["causes"]), None), **({"causes": item["causes"]} if len(item["causes"]) > 1 else {}),
+                  **{key: item[key] for key in ("object", "operation", "failures", "corrections") if key in item}, runs=len(item["runs"]),
                   attempts=item["attempts"], retries=item["retries"], inputs=len(item["inputs"]),
                   failure_codes=list(item["codes"]), tasks=list(item["tasks"]),
                   statuses=dict(sorted(Counter(map(str, item["tasks"].values())).items())), first=item["first"], last=item["last"])
@@ -10862,7 +10971,7 @@ def unfinished_work(store, state, rows):
                 process = "UNKNOWN"
         found.append(dict(task=ident, object=row["scope"].get("object"), scope=item_scope(row), operation=job.get("operation"),
                           status=status, process=process, effect=effect, read=task_status_command(store, ident),
-                          memory=row["memory"], reference=row["reference"], authority="NONE", reason=NO_PERMISSION))
+                          memory=row["memory"], reference=row["reference"], authority="NONE", reason=NO_PERMISSION, **replaced_mark(row)))
     return found, gaps
 
 
@@ -11276,6 +11385,8 @@ MEMORY_ROLES = {
 }
 RELATED_KINDS = (*MANDATORY_KINDS, "case-memory", "decision", "option-decision", "failure", "reported-work", "knowledge",
                  "decision-route", "stage-result", "working-state", "private-log")
+# The kinds of a reference whose ID names a task or a record.
+TASK_KINDS = ("case-memory", "failure", "working-state", "reported-work")
 RECALL_PAGE = 200
 PASSAGE_PAGE = passages.PAGE
 PASSAGE_SOURCES = ("documents", "helpers")
@@ -11322,6 +11433,7 @@ def session_records(store, state):
 
     attempts = {ident: found for ident in rows if (found := attempt_causes(ident, state["jobs"][ident]))}
     others = other_session_tasks(store, state, lambda name: True)
+    replaced = reported_work.replacements(store, state)[0]
     counterexamples, _, malformed = recorded_counterexamples(store, state, rows)
     unreadable += len(malformed)
     return dict(
@@ -11335,9 +11447,10 @@ def session_records(store, state):
                    **group_row(item)} for item in failure_groups(
             store, state["jobs"], attempts, {ident: row["scope"].get("object") for ident, row in rows.items()})],
         counterexamples=[{key: item[key] for key in ("operation", "reason", "status") if key in item} for item in counterexamples],
-        reported=[shown(reported_row(ident, state["jobs"][ident], rows[ident])) for ident in sorted(
+        reported=[{**shown(reported_row(ident, state["jobs"][ident], rows[ident])),
+                   **({"replaced_by": replaced[ident]} if ident in replaced else {})} for ident in sorted(
             (ident for ident in rows if reported_work.is_view(state["jobs"][ident])),
-            key=lambda ident: -state["jobs"][ident]["recorded_at"])],
+            key=lambda ident: (ident in replaced, -state["jobs"][ident]["recorded_at"]))],
         other_sessions_next=other_sessions_next(store, others, None))
 
 
@@ -11397,9 +11510,14 @@ def related_recall(store, state, text, *, operation=None, task=None):
             first.setdefault("other_tasks", []).append(row["task"])
         if row["eligibility"] == "STALE":
             first.update(eligibility="STALE", reason=row["reason"])
+    replaced, circles = reported_work.replacements(store, state)
+    for row in merged.values():
+        if row["reference"]["kind"] in TASK_KINDS and (later := replaced.get(row["reference"]["id"])):
+            row["replaced_by"] = later
     rows = sorted(merged.values(), key=lambda row: (
         RELATED_KINDS.index(row["reference"]["kind"]) if row["reference"]["kind"] in MANDATORY_KINDS else 2,
         row["reference"]["kind"] == "decision-rule" and row["eligibility"] != "ELIGIBLE", row.get("match", {}).get("rank", 0),
+        "replaced_by" in row,
         RELATED_KINDS.index(row["reference"]["kind"]), row["recorded_at"] is None, -(row["recorded_at"] or 0),
         str(row["reference"]["id"]), str(row["reference"]["revision"]),
     ))
@@ -11419,7 +11537,7 @@ def related_recall(store, state, text, *, operation=None, task=None):
     others = other_session_tasks(store, state, lambda name: named is None or isinstance(name, str) and name.strip() and (
         named[name] or {}).get("rank", RESTRICTED) != RESTRICTED, {
             ident for ident, match in tasks.items() if match["rank"] != RESTRICTED})
-    related = dict(references=rows, diagnostics=projection["diagnostics"], objects=objects, commands=commands,
+    related = dict(references=rows, diagnostics=projection["diagnostics"], objects=objects, commands=commands, replacement_circles=circles,
                    other_sessions=other_sessions(others), other_sessions_next=other_sessions_next(
                        store, others, None if text is None else text.strip()))
     asked = asked_objects(objects, *parts)
@@ -11449,6 +11567,11 @@ def task_status_command(store, ident):
     return shlex.join(["eng_sk", *session_option(store.session), "status", ident])
 
 
+def replaced_mark(row):
+    """Return the later records that replace a task, as one field. A task without them gets no field."""
+    return {"replaced_by": row["replaced_by"]} if "replaced_by" in row else {}
+
+
 def item_scope(row):
     """Return the recorded identity of a task without its object: two items can share one object name."""
     return {key: value for key, value in row["scope"].items() if key != "object" and value is not None}
@@ -11468,7 +11591,7 @@ def asked_row(related, row):
 
 def task_rows(state, related):
     """Return one reference for each earlier task that the request asks for: the outcome when one exists."""
-    order, found = ("case-memory", "failure", "working-state", "reported-work"), {}
+    order, found = TASK_KINDS, {}
     for row in related["references"]:
         kind, ident = row["reference"]["kind"], row["reference"]["id"]
         if kind in order and ident in state["jobs"] and asked_row(related, row):
@@ -11597,7 +11720,7 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
             continue
         job = jobs[ident]
         item = dict(task=ident, object=row["scope"].get("object"), scope=item_scope(row), memory=row["memory"],
-                    reference=row["reference"])
+                    reference=row["reference"], **replaced_mark(row))
         if kind == "failure":
             attempts = related["attempts"][ident]
             cause, missing = (attempts[-1]["cause"], None) if attempts else failure_cause(ident, job)
@@ -11664,13 +11787,19 @@ def project_context(store, state, text, related, rows, sources, *, operation=Non
         read = status_command(store, ident, "record")
         reported.append(dict(status=reported_work.STATUS, task=ident, revision=job["revision"], object=row["scope"].get("object"), **stated,
                              missing=[{key: item for key, item in gap.items() if key != "id"} for gap in job["missing"]],
-                             memory=row["memory"], reference=row["reference"], authority="NONE", reason=row["reason"], read=read))
+                             memory=row["memory"], reference=row["reference"], authority="NONE", reason=row["reason"], read=read,
+                             **replaced_mark(row)))
         gaps += [dict(field=f"reported_work.{name}", task=ident, search=read,
                       reason=f"the field {name} of the record {ident} holds a path, a protected word or no readable text")
                  for name in dict.fromkeys(withheld)]
         gaps += [dict(field=f"reported_work.{name}", task=ident, search=read,
                       reason=f"the field {name} of the record {ident} holds more than {reported_work.DEPTH} lists or objects inside each other")
                  for name in nested]
+    reported.sort(key=lambda item: "replaced_by" in item)
+    recalled = {row["reference"]["id"] for row in related["references"] if row["reference"]["kind"] in TASK_KINDS and asked_row(related, row)}
+    gaps += [dict(field="reported_work.replaces", tasks=circle, reason=reported_work.circle_reason(circle))
+             for circle in related["replacement_circles"] if recalled & set(circle)]
+    gaps += same_causes(store, jobs, related["attempts"])[2]
 
     decisions, unread = object_decisions(store, state, asked, PRIVATE_TEXT)
     gaps += [dict(field="decisions", reason=reason) for reason in unread]

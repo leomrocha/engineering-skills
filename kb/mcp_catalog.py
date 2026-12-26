@@ -2025,7 +2025,7 @@ def called_aliases(name, args):
 # again, and its reply gives the error.
 CALL_MODULES = ('collection_store', 'harness.local_models', 'harness.vector_models', 'harness.policy', 'harness.flags', 'catalog_search', 'catalog_ranking',
                 'search_recovery', 'discovery', 'passages', 'ingestion', 'scoped_union', 'consult', 'explain', 'reasoning', 'lineage',
-                'embedding', 'vector_index', 'ontology')
+                'embedding', 'vector_index', 'ontology', 'publication')
 
 
 def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=None):

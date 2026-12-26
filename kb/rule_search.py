@@ -855,18 +855,29 @@ class _LoadedModel:
         return np.array(answer['vectors'], dtype=np.float32)
 
 
+INACTIVE = ('Published rules wait for the activation of this project, and they answer no question. kb/publication.py received --kb ALIAS lists them, and '
+            'kb/publication.py activate --kb ALIAS --publication ID --save activates them.')
+
+
+def withheld(db):
+    """The published rules that the project did not activate. A source without a publication gives none."""
+    from publication import withheld as found
+    return found(db)
+
+
 def _prepared(db, file, revision, day, model):
     """The rules, their vectors (or the reason of their absence) and their groups, kept for the next call.
 
     model is a value of choice()."""
-    key = revision, day, model
+    waiting = str(withheld(db))
+    key = revision, day, model, waiting
     if isinstance(model, dict):
         try:
             info = vector_file(file, model['key']).stat()
             state = info.st_ino, info.st_size, info.st_mtime_ns
         except OSError:
             state = None
-        key = revision, day, model['label'], model['digest'], state
+        key = revision, day, model['label'], model['digest'], state, waiting
     if _READ.get(file, (None,))[0] != key:
         rules, vectors = read_rules(db, day), VECTORS_OFF
         if isinstance(model, str):
@@ -927,7 +938,9 @@ def tool_query(db, args, revision):
     entries = [dict(position=row['position'], state=row['state'], rules=[
         {key: rule[key] for key in keep if rule.get(key)} for rule in row['rules']]) for row in result['entries']]
     dates = dated_fields([dict(rule, id=rule['rule_id']) for row in entries for rule in row['rules']], day)
-    return dict(as_of=day, **dates, **outside_date(db, rules, day), rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
+    waiting = sum(kind == 'case' for *_, kind in withheld(db))
+    inactive = dict(inactive_candidates=waiting, inactive_note=INACTIVE) if waiting else {}
+    return dict(as_of=day, **dates, **outside_date(db, rules, day), **inactive, rules=result['rules'], questions=result['questions'], entries=entries, vectors=reason,
                 page=dict(total=result['total'], offset=offset, limit=limit or 0, has_more=following is not None,
                           next_offset=following and following - 1, snapshot=snapshot))
 

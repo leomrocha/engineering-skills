@@ -408,6 +408,173 @@ class SessionAndDefectTests(Reported):
         self.assertIn("recall_next", self.prompt("Lock L4"))
 
 
+class ReplacedTests(Reported):
+    """The writer of a later record names the replaced one. Both stay, and each reader shows which one is later."""
+    SEAT = "Spindle bearing seat"
+
+    def items(self, name=SEAT):
+        return {row["task"].removeprefix(reported_work.PREFIX): row for row in self.page(name)["context"]["reported_work"]["items"]}
+
+    def test_each_reader_marks_the_replaced_result_and_gives_the_present_one_first(self):
+        works = (("seat", "Spindle bearing seat", "The interference is 12 um.", "The interference is 18 um."),
+                 ("shell", "Lamp shade shell", "The wall is 0.8 mm.", "The wall is 1.2 mm."),
+                 ("moss", "Moss species key", "The key has 40 taxa.", "The key has 41 taxa."))
+        for name, title, old, new in works:
+            self.record(id=f"{name}-1", object=title, result=old)
+            reply = self.record(id=f"{name}-2", object=title, result=new, replaces=f"{name}-1")
+            self.assertEqual((reply["unknown_fields"], [row for row in reply["missing"] if row["field"] == "replaces"]), ([], []))
+            self.record(id=f"{name}-2", result=new + " Second reading.")
+        for name, title, old, new in works:
+            with self.subTest(name):
+                mark = [dict(task=f"reported:{name}-2", revision=2, status="REPORTED")]
+                rows = self.page(title)["context"]["reported_work"]["items"]
+                self.assertEqual([(row["task"], row["result"], row.get("replaced_by")) for row in rows],
+                                 [(f"reported:{name}-2", new + " Second reading.", None), (f"reported:{name}-1", old, mark)])
+                hook = json.JSONDecoder().raw_decode(self.prompt(title).split(": ", 1)[1])[0]["recall"]
+                self.assertEqual([(row["reference"]["id"], row.get("replaced_by")) for row in hook],
+                                 [(f"reported:{name}-2", None), (f"reported:{name}-1", mark)])
+                handed = self.handed(title)["reported_work"]["items"]
+                self.assertEqual([row.get("replaced_by") for row in handed], [None, mark])
+        start = json.loads(session_start.recorded_work(self.project).split("\n")[0].removeprefix(session_start.RECORDED))
+        self.assertEqual([bool(row.get("replaced_by")) for row in start["reported"]], [False] * 3 + [True] * 3)
+
+    def test_two_results_that_disagree_without_a_link_both_stay_without_a_mark(self):
+        self.record(id="a", object=self.SEAT, result="12 um")
+        self.record(id="b", object=self.SEAT, result="18 um")
+        self.assertEqual({name: "replaced_by" in row for name, row in self.items().items()}, {"a": False, "b": False})
+
+    def test_a_link_without_an_effect_has_a_reason_and_gives_no_mark(self):
+        self.record(id="other", object=self.SEAT)
+        entry = json.loads(self.journal.read_text())
+        entry["reported_work"]["reported:other"]["session"] = "another session"
+        self.journal.write_text(json.dumps(entry))
+        for ident, value, fields in (("unknown", "nobody", ["replaces"]), ("own", "reported:own", ["replaces"]), ("foreign", "other", ["replaces"]),
+                                     ("number", [7, "nobody"], ["replaces[0]", "replaces[1]"])):
+            with self.subTest(ident):
+                missing = [row for row in self.record(id=ident, object=self.SEAT, replaces=value)["missing"] if row["field"].startswith("replaces")]
+                self.assertEqual([row["field"] for row in missing], fields)
+                self.assertTrue(all(row["reason"] for row in missing))
+        self.assertFalse([name for name, row in self.items().items() if "replaced_by" in row])
+
+    def test_records_that_replace_each_other_get_no_mark_and_one_gap(self):
+        self.record(id="a", object=self.SEAT, replaces="c")
+        self.record(id="b", object=self.SEAT, replaces=["a", "old"])
+        self.record(id="old", object=self.SEAT)
+        reply = self.record(id="c", object=self.SEAT, replaces="b")
+        self.assertIn("reported:a, reported:b, reported:c", next(row["reason"] for row in reply["missing"] if row["field"] == "replaces"))
+        context = self.page(self.SEAT)["context"]
+        marked = {row["task"]: [later["task"] for later in row["replaced_by"]] for row in context["reported_work"]["items"] if "replaced_by" in row}
+        self.assertEqual(marked, {"reported:old": ["reported:b"]})
+        gap, = [row for row in context["gaps"] if row["field"] == "reported_work.replaces"]
+        self.assertEqual(gap["tasks"], ["reported:a", "reported:b", "reported:c"])
+
+    def test_a_replaced_launcher_task_keeps_its_status_and_gets_the_mark_in_the_recall(self):
+        self.add("run-1", "FAILED", "the probe is cold", name=self.SEAT)
+        self.write(self.state)
+        before = self.cli("status", "run-1", success=False)
+        self.record(id="hand", object=self.SEAT, result="18 um", replaces="run-1")
+        self.assertEqual(self.cli("status", "run-1", success=False), before)
+        failure = next(row for row in self.page(self.SEAT)["context"]["failures"]["items"] if row["task"] == "run-1")
+        self.assertEqual([row["task"] for row in failure["replaced_by"]], ["reported:hand"])
+
+    def test_an_earlier_record_with_the_field_takes_effect(self):
+        self.record(id="a", object=self.SEAT)
+        self.record(id="b", object=self.SEAT)
+        state = json.loads(self.journal.read_text())
+        state["reported_work"]["reported:b"]["revisions"][0]["given"]["replaces"] = "a"
+        self.journal.write_text(json.dumps(state))
+        self.assertIn("replaced_by", self.items()["a"])
+
+
+class SameCauseTests(Reported):
+    def groups(self, *causes, name="Kiln door", **links):
+        for number, cause in enumerate(causes):
+            self.record(id=f"k{number}", object=name, failures=[dict(failure=f"f{number}", cause=cause, correction=f"c{number}", **(
+                dict(same_cause_as=links[f"k{number}"]) if f"k{number}" in links else {}))])
+        context = self.page(name)["context"]
+        return [(row["cause"], row["runs"]) for row in context["failures"]["groups"]["items"]], context
+
+    def test_another_form_of_one_text_is_one_cause(self):
+        found, context = self.groups("The seal is cold.", "the  seal is cold", "the seal is cold")
+        self.assertEqual(found, [("The seal is cold.", 3)])
+        group, = context["failures"]["groups"]["items"]
+        self.assertEqual((sorted(group["corrections"]), len(group["causes"])), (["c0", "c1", "c2"], 3))
+        self.assertIn('"runs":3', self.prompt("Kiln door"))
+
+    def test_a_unit_with_another_capital_letter_is_another_cause(self):
+        self.assertEqual(sorted(self.groups("the heater gives 5 mW", "the heater gives 5 MW")[0]),
+                         [("the heater gives 5 MW", 1), ("the heater gives 5 mW", 1)])
+
+    def test_a_link_joins_two_causes_in_other_words(self):
+        found, context = self.groups("the seal is cold", "nobody heated the ring", "the door is bent", k1="k0")
+        self.assertEqual(found, [("the door is bent", 1), ("the seal is cold", 2)])
+        self.assertEqual(context["failures"]["groups"]["items"][1]["causes"], ["the seal is cold", "nobody heated the ring"])
+
+    def test_a_link_without_an_own_cause_takes_the_named_one(self):
+        self.assertEqual(self.groups("the seal is cold", None, k1="reported:k0")[0], [("the seal is cold", 2)])
+
+    def test_a_link_without_an_effect_has_a_reason(self):
+        self.record(id="many", object="Kiln door", failures=[dict(cause="one"), dict(cause="two")])
+        found, context = self.groups("the seal is cold", "the door is bent", k0="nobody", k1="many")
+        self.assertEqual(len(found), 4)
+        missing = {row["task"]: [gap["field"] for gap in row["missing"] if "same_cause_as" in gap["field"]]
+                   for row in context["reported_work"]["items"]}
+        self.assertEqual(missing, {"reported:k0": ["failures[0].same_cause_as"], "reported:k1": [], "reported:many": []})
+        gap, = [row for row in context["gaps"] if row["field"] == "failures.same_cause_as"]
+        self.assertIn("holds 2 readable causes", gap["reason"])
+
+
+class UserCorrectionTests(Reported):
+    def reply(self, prompt):
+        return self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt)) or {}
+
+    def order(self, prompt):
+        """Return the object of the hook reply that holds the order, or None."""
+        text = self.reply(prompt).get("hookSpecificOutput", {}).get("additionalContext", "")
+        place = text.rfind(": {", 0, text.find('"store_correction":') + 1)
+        return json.loads(text[place + 2:]) if place >= 0 and '"store_correction":' in text else None
+
+    def test_a_message_that_corrects_the_assistant_gives_the_order(self):
+        self.record(WORKS[0])
+        for prompt in ("You changed the wrong file.", "You forgot the unit in the table. Audit the Harbor gate winch.",
+                       "Tu t'es trompé de fichier."):
+            with self.subTest(prompt):
+                journal = self.journal.read_bytes()
+                self.assertIn("eng_sk record", self.order(prompt)["store_correction"])
+                self.assertEqual(self.journal.read_bytes(), journal)
+
+    def test_another_message_gives_no_order(self):
+        self.record(WORKS[0])
+        for prompt in ("Audit the Harbor gate winch.", "The controller corrects the wrong angle.", "thanks", "/eng_sk_status"):
+            with self.subTest(prompt):
+                self.assertNotIn("store_correction", json.dumps(self.reply(prompt)))
+
+    def test_the_order_stays_in_a_full_reply_and_takes_no_rule(self):
+        for number in range(40):
+            self.record(id=f"w{number}", object="Harbor gate winch", result="r" * 200, failures=[dict(cause=f"cause {number}")])
+        prompt = "You forgot the unit. Review the drawing of the Harbor gate winch."
+        reply = self.reply(prompt)
+        self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
+        self.assertIn("store_correction", self.order(prompt))
+        text = reply["hookSpecificOutput"]["additionalContext"]
+        self.assertIn('"recall_next":', text)
+        operation = (operations.classify_prompt(prompt) or {}).get("operation") or "review"
+        for number in range(25):
+            operations.record_conflict_decision(self.store, dict(
+                event_id=f"approve-{number}", action="rule_approve", rule_id=f"rule-{number}", rule=dict(
+                    project=self.store.key, domain="engineering", operation=operation, field=f"result.{number}", purpose="unspecified",
+                    conditions={}, exclusions=[], source_priority=["original"], continuation_limit="draft", revision=1, expiry=4102444800,
+                    rationale="a rule", owner="operator")))
+        with_order = self.reply(prompt)["hookSpecificOutput"]["additionalContext"]
+        plain = operations.prompt_route(self.store, prompt)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn('"recall_rules_omitted":', plain)
+        self.assertEqual(with_order, plain)
+
+    def test_a_hook_that_is_off_gives_no_order(self):
+        self.cli("control", "/eng_sk_harness off")
+        self.assertNotIn("store_correction", json.dumps(self.reply("You changed the wrong file.")))
+
+
 class ConcurrentTests(Reported):
     def test_writers_at_the_same_time_lose_no_record_and_no_field(self):
         self.record(id="shared", object="Lock L4")

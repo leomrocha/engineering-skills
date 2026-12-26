@@ -2,7 +2,7 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import stat
 import subprocess
@@ -120,6 +120,13 @@ def invoke(root, args, program='scripts/package.py', options=('-IB',)):
                           cwd=root, capture_output=True, text=True, timeout=15)
 
 
+def new_path(name):
+    """True for a relative path that a patch can create in the package. The changed paths then prove that it did."""
+    path = PurePosixPath(name)
+    parts = [part.casefold() for part in path.parts]  # A file system can ignore the letter case.
+    return bool(parts) and str(path) == name and not path.is_absolute() and not {'..', '_local'} & set(parts) and parts[0] != 'tmp'
+
+
 def replay_cases(review, names):
     """The optional cases of the review: each one runs a Python file of the package and states the exact exit code, and
     the exact output when the key stdout exists."""
@@ -183,7 +190,7 @@ def qualify(package, patch, review, receipt):
         if not isinstance(review['paths'], list) or not all(isinstance(p, str) for p in review['paths']):
             raise ValueError('expected a list of reviewed paths')
         paths = set(review['paths'])
-        if not paths or not paths <= before.keys():
+        if not paths or not all(path in before or new_path(path) for path in paths):
             raise ValueError('expected reviewed distribution paths')
         cases = replay_cases(review, before.keys())
         baseline = route_capability(root)
