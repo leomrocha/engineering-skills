@@ -91,9 +91,9 @@ A row of `requires`:
 - `versions` lists the versions that fit, as exact texts. The program knows no range such as `>=2`. Without the field, each version fits.
 - `members` lists the members that must be usable. Without the field, these are the members that are not `optional` and that belong to a followed phase.
 - `phase`: the program follows `use` and a row without a phase. `--phase check` and `--phase build` add these rows.
-- `optional`: the program shows the row and does not follow it. `--use` with this library follows it. The row never changes the result. When `--use` follows it, the requirements of the added library count.
+- `optional`: the program shows the row and does not follow it. `--use` with this library follows it, and the requirements of the added library count. When only `optional` rows bring this library, each of these rows counts like a required one: a library that does not fit gives `CONFLICT`, `FAIL` or `UNKNOWN`. In each other case the row leaves the result unchanged, also when another library needs the same library, and `state` names the difference.
 
-A row of `interfaces` with an `id` in the form `LIBRARY/MEMBER` names a procedure of another library. The procedure fits when its contract states one of the `revisions` as `definition.interface.revision` or in `definition.interface.supports`. The program checks this beside the version. An `id` in another form stays a statement without a check. When no row of `requires` names the library, the row has `left_out` `interface only`: it counts when another library needs this library.
+A row of `interfaces` with an `id` in the form `LIBRARY/MEMBER` names a procedure of another library. The procedure fits when its contract states one of the `revisions` as `definition.interface.revision` or in `definition.interface.supports`. The program checks this beside the version. An `id` in another form stays a statement without a check. When no row of `requires` names the library, the row has `left_out` `interface only`: it counts when another library needs this library, also a row with a wrong value. A row without a readable `id` always gives `UNKNOWN`.
 
 Example: `joints` needs version 1 of `length` with interface revision 1. The project holds version 2 with revision 2.
 
@@ -111,10 +111,10 @@ One combination holds one library for each ID. The program chooses a library whe
 `flags` holds the result, the missing items and the validity. The first line that applies gives the result:
 
 - `CONFLICT`: the requirements on one library disagree. The given library and each `--use` count as a requirement. `needs` gives the path and the versions of each one. Change one requirement, or remove the `--use`.
-- `FAIL`: a required library is absent, or no local library with this ID fits. `reasons` names the version, the member, the file or the interface. Get the library or the file from its owner. For a library outside the project, give its archive with `--use`.
-- `UNKNOWN`: a library does not state a version, an interface revision or `supports` that the comparison needs, or the program cannot read a requirement. The library stays in the combination. Ask its owner for the item in `missing`.
-- `INCONCLUSIVE`: two or more libraries fit. `choices` gives the result with each one. Repeat the command with `--use DIGEST`. When each choice has `FAIL` or `CONFLICT`, no combination exists on this computer, and `problems` of each choice names the cause.
-- `PASS`: each followed requirement has one library that fits. `PASS` gives no permission and does not prove that the content is correct.
+- `FAIL`: a required library is absent, or no local library with this ID fits. `reasons` names the version, the member, the file or the interface. A `refused` file has its reason, for example `Permission denied`. Get the library or the file from its owner. For a library outside the project, give its archive with `--use`.
+- `UNKNOWN`: a library does not state a version, an interface revision or `supports` that the comparison needs, or the program cannot read a stated interface or a requirement. `reasons` tells the two causes apart. The library stays in the combination. Ask its owner for the item in `missing`.
+- `INCONCLUSIVE`: two or more libraries fit. `choices` gives the result with each one, and its `problems` holds only the problems that this choice adds. The other problems stand one time in `problems` of the reply. Repeat the command with `--use DIGEST`. When each choice has `FAIL` or `CONFLICT`, no combination exists on this computer.
+- `PASS`: each followed requirement has one library that fits. One exception: an `optional` row on a library that the combination holds for another reason can have the `state` `not_met` or `unknown`. `PASS` gives no permission and does not prove that the content is correct.
 
 `information` is `INCOMPLETE` when an item is missing, also beside `PASS`. For example, a library without the field `requires` does not say what it needs. A failure of one requirement leaves the other libraries in the reply.
 

@@ -808,8 +808,8 @@ class Provider:
                 id=member["id"], kind=member["kind"], path=member["path"], valid=not member["invalid"],
                 default=stated.get("optional") is not True, phase=usable_phase(stated.get("phase")),
                 state="invalid" if reason else worst([files[name]["state"] for name in (*names, *([licence] if licence else []))]),
-                defects=[reason] if reason else [f"{name}: {state}" for name, state in states.items()
-                                                 if state in ("refused", "absent", "changed")],
+                defects=[reason] if reason else [": ".join([name, state, *([files[name]["reason"]] if state == "refused" else [])])
+                                                 for name, state in states.items() if state in ("refused", "absent", "changed")],
                 no_digest=[name for name, state in states.items() if state == "no_digest"]))
         return rows
 
@@ -818,14 +818,20 @@ class Provider:
         return {row["id"]: index for index, row in reversed(list(enumerate(self.members))) if row["valid"]}
 
     def interface(self, member):
-        """The interface that the contract of a procedure states, or None."""
+        """The interface that the contract of a procedure states, or None, and the rule that a stated interface breaks."""
         if member["path"] not in self.interfaces:
-            contract = contract_of(self.row["folder"], member["path"])
+            contract, wrong = contract_of(self.row["folder"], member["path"]), None
             try:
                 found = procedure.statement(dict(contract=contract, files={}))["fields"]["interface"]
             except (*EXPECTED_ERRORS, AttributeError):
                 found = None
-            self.interfaces[member["path"]] = found
+            stated = (contract or {}).get("definition", {})
+            if found is None and (type(stated) is not dict or "interface" in stated):
+                try:
+                    registry.definition(dict(definition=dict(interface=stated["interface"]) if type(stated) is dict else stated))
+                except ValueError as error:
+                    wrong = str(error)
+            self.interfaces[member["path"]] = found, wrong
         return self.interfaces[member["path"]]
 
 
@@ -913,8 +919,11 @@ def compare(need, provider):
         if member["kind"] != "procedure":
             reasons.append(f"member {name}: the kind {member['kind']} has no interface, required revision {either(revisions)}")
             continue
-        found = provider.interface(member)
-        if found is None:
+        found, wrong = provider.interface(member)
+        if wrong:
+            facts.append((f"interface revision of {name}",
+                          f"interface of {name} not readable: {wrong}. Required revision {either(revisions)}"))
+        elif found is None:
             facts.append((f"interface revision of {name}",
                           f"interface revision of {name} not stated, required {either(revisions)}"))
         elif found["revision"] not in revisions and "supports" not in found:
@@ -1009,6 +1018,10 @@ def units_and_cycles(graph, rank):
     return groups, sorted(cycles.values(), key=lambda steps: (len(steps), [rank[node] for node in steps]))
 
 
+def problem_text(item):
+    return " ".join([item["text"], *item["reasons"]])
+
+
 class Resolver:
     """The search for the required libraries of one library. It follows necessary choices only."""
 
@@ -1019,7 +1032,7 @@ class Resolver:
         for row in self.rows:
             self.known.setdefault(row["library"]["id"], []).append(row)
         self.given = self.select(name)
-        self.used = [(value, self.select(value, chosen=True)) for value in use]
+        self.used = [(value, self.option(value)) for value in use]
         self.pins = {self.given.id: [("LIBRARY", self.given)]}
         for _, provider in self.used:
             if all(provider.digest != other.digest for _, other in self.pins.get(provider.id, ())):
@@ -1068,6 +1081,14 @@ class Resolver:
         self.found.pop(provider.id, None)
         return provider
 
+    def option(self, value):
+        """Return the library of one `--use`. The message of a refusal names this value."""
+        try:
+            return self.select(value, chosen=True)
+        except (ValueError, OSError) as error:
+            shown = "".join(quoted(value[start:start + 60]) for start in range(0, len(value), 60))  # Complete, on one line.
+            raise ValueError(f"--use {shown}: {cause(error)}") from None
+
     def providers(self, ident):
         """Return the libraries of this computer and of the arguments with one ID."""
         if ident not in self.found:
@@ -1084,7 +1105,7 @@ class Resolver:
                 row["follow"] = row["left_out"] is None or row["left_out"] == "optional" and row["library"] in self.followed
                 if row["follow"]:
                     row["left_out"] = None
-                # An optional requirement never removes a provider and never changes the result.
+                # An optional requirement binds only a library that it brings alone. See `added`.
                 row["binding"] = not row["optional"] and (row["follow"] or row["left_out"] == INTERFACE_ONLY)
             self.stated[provider.digest] = rows, gaps
         return self.stated[provider.digest]
@@ -1096,6 +1117,35 @@ class Resolver:
         return self.compared[key]
 
     def solve(self, pins):
+        """Return the solution in which an optional requirement also binds the library that it brings alone."""
+        solution = self.follow(pins, frozenset())
+        added = self.added(solution)
+        return self.follow(pins, added) if added else solution
+
+    def added(self, solution):
+        """Name each library of `--use` that optional requirements alone bring and that differs from one of them. Another
+        library stays in the combination without its `--use`, so its `--use` changes no result."""
+        rows = [need for provider in solution["visited"].values() for need in self.requirements(provider)[0] if need["follow"]]
+        differs = set()
+        for need in rows:
+            if need["optional"] and need["library"] not in differs:
+                found = [self.compare(need, pin) for _, pin in solution["pins"][need["library"]]]
+                if need["unread"] or any(row["reasons"] or row["facts"] or row["digests"] for row in found):
+                    differs.add(need["library"])
+        added = set()
+        for ident in differs:
+            graph = {}
+            for need in rows:
+                if not (need["optional"] and need["library"] == ident):
+                    graph.setdefault(need["from"], []).append(need["library"])
+            if ident not in shortest(graph, self.given.id)[0]:
+                added.add(ident)
+        return frozenset(added)
+
+    def binds(self, need, added):
+        return need["binding"] or need["follow"] and need["library"] in added
+
+    def follow(self, pins, added):
         """Follow each requirement whose library has one possible provider. The order of the files decides nothing."""
         fits, needs, visited, waiting = {}, {}, {self.given.id: self.given}, {}
 
@@ -1119,7 +1169,7 @@ class Resolver:
                     if need["follow"]:
                         reach(need["library"])
                         touched.add(need["library"])
-                    if need["binding"]:
+                    if self.binds(need, added):
                         if need["library"] in fits:
                             bind(need)
                             touched.add(need["library"])
@@ -1131,7 +1181,7 @@ class Resolver:
         graph = {ident: {need["library"] for need in self.requirements(provider)[0] if need["follow"]}
                  for ident, provider in visited.items()}
         order, path = shortest(graph, self.given.id)
-        solution = dict(pins=pins, fits=fits, needs=needs, visited=visited, order=order, path=lru_cache(None)(path))
+        solution = dict(pins=pins, added=added, fits=fits, needs=needs, visited=visited, order=order, path=lru_cache(None)(path))
         solution["states"] = {ident: self.state(solution, ident) for ident in order}
         return solution
 
@@ -1220,7 +1270,8 @@ class Resolver:
             if ident not in solution["visited"]:
                 continue
             rows, gaps = self.requirements(solution["visited"][ident])
-            unread = [(entry["place"], entry["rule"], need["binding"]) for need in rows for entry in need["unread"]]
+            unread = [(entry["place"], entry["rule"], need["library"] in solution["states"] and self.binds(need, solution["added"]))
+                      for need in rows for entry in need["unread"]]
             gaps = list(dict.fromkeys([*gaps, *unread]))
             for place, _, _ in gaps:
                 lacks(place, ident, f"the required libraries of {ident}")
@@ -1233,13 +1284,13 @@ class Resolver:
         result = next((word for word in ("CONFLICT", "FAIL", "UNKNOWN", "INCONCLUSIVE") if word in words), "PASS")
         return result, problems, list(missing.values())
 
-    def choices(self, solution, ident):
-        """Return the result of the combination with each library that fits."""
+    def choices(self, solution, ident, shared):
+        """Return the result of the combination with each library that fits, and the problems that are not in `shared`."""
         rows = []
         for provider in solution["fits"][ident]:
             result, problems, _ = self.outcome(self.solve({**solution["pins"], ident: [("--use", provider)]}))
-            rows.append(dict(provider.place(), result=result, problems=[" ".join([item["text"], *item["reasons"]])
-                                                                       for item in problems]))
+            rows.append(dict(provider.place(), result=result,
+                             problems=[text for text in map(problem_text, problems) if text not in shared]))
         return rows
 
     def requirement(self, solution, need):
@@ -1280,7 +1331,7 @@ class Resolver:
             row = dict(id=member["id"], kind=member["kind"], needed=index in wanted, state=member["state"])
             if member["kind"] == "procedure" and not member["defects"]:
                 state, reason = self.journal
-                row.update(interface=provider.interface(member), registered=None)
+                row.update(interface=provider.interface(member)[0], registered=None)
                 try:
                     if not reason:
                         row["registered"] = registered(state, provider.row["folder"],
@@ -1296,9 +1347,10 @@ class Resolver:
     def reply(self):
         solution = self.solve(self.pins)
         result, problems, missing = self.outcome(solution)
+        shared = set(map(problem_text, problems))
         for item in problems:
             if item["kind"] == "choice":
-                item["choices"] = self.choices(solution, item["library"])
+                item["choices"] = self.choices(solution, item["library"], shared)
         combined = {ident: solution["visited"][ident] for ident in solution["order"]
                     if ident == self.given.id or solution["states"][ident] == "met"}
         needs = [need for ident in solution["order"] if ident in solution["visited"]
