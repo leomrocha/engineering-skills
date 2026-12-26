@@ -270,7 +270,17 @@ flowchart TD
     review --> test["Replay applicable checks and keep local receipt"]
     test --> submit{"Owner chooses to submit?"}
     submit -->|Keep local| keep
-    submit -->|Submit| shared["Share reviewed change"]
+    submit -->|Submit| privacy{"Privacy test of patch and text"}
+    privacy -->|Private text: file, line, rule| select
+    privacy -->|No finding| patch["Patch file, text and private receipt"]
+    patch -->|User sends the file| shared["Shared change"]
+    patch --> approve{"User approves the exact text and diff?"}
+    approve -->|No| keep
+    approve -->|Yes| branch["Commit and new branch in the local clone"]
+    branch -->|gh absent| form["User pushes and fills the web form"]
+    branch -->|gh present| push["User pushes, then gh opens the pull request"]
+    form --> shared
+    push --> shared
 ```
 
 With the capture on, the launcher records events in a private file of the project. `eng_sk capture collect` turns corrections, failures and recoveries into entries of the project log. The project log joins duplicates and counts each cause, and each reader has its own pointer. These files stay in the project. [Event capture](../harness.md#capture-workflow-evidence)
@@ -303,7 +313,9 @@ flowchart LR
     statistics --> page["Local page: measures, regressions, returned issues, removed bytes"]
 ```
 
-The Verified Improvement patch checker exercises specific routing cases against a clean package. The review can add replay cases for another program of the package. A successful replay records a local result. Submission remains a separate choice. [Verified Improvement procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md)
+The Verified Improvement patch checker exercises specific routing cases against a clean package. The review can add replay cases for another program of the package. A successful replay records a local result. Submission remains a separate choice.
+
+`skills/verified-improvement/share.py` does the steps after this choice. The action `patch` runs the privacy test and the patch checker, and writes the patch file and its text. The action `pr` shows the exact text and diff. After the approval of the user it makes a commit and a branch in a local clone. It opens the pull request with the program `gh`, or gives the address of the web form. The program never pushes. The privacy test finds no private name that nobody gave. [Verified Improvement procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md)
 
 ## 7. Design sources and inspirations
 

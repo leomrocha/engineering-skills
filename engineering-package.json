@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "b0236e8df0f3dedf7e04e122ee9701eb0fc4e5d1db97a1b84dd16ddcbaaa79e6"
+    "sha256": "eef02b028bca58b4524f5bdff783c77bf1e681710635f5a5d25084af90ba3376"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -2616,6 +2616,7 @@
     "skills/verified-improvement/SKILL.md",
     "skills/verified-improvement/check.py",
     "skills/verified-improvement/logbook.py",
+    "skills/verified-improvement/share.py",
     "tools/reasoning/equality.py",
     "tools/kb-identity/committed_merge.py",
     "tools/kb-identity/comparison_inputs.py",

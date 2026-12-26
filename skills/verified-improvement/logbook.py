@@ -5,6 +5,7 @@ import datetime
 import fcntl
 import gzip
 import hashlib
+import importlib.util
 import json
 import io
 import subprocess
@@ -87,6 +88,14 @@ def directory(path, create=False):
 
 KEPT='the caller keeps the file'
 NO_HOLDERS='no program can show the open files of this computer'
+
+
+LSOF_ESCAPE=re.compile(rb'\\(?:x([0-9a-f]{2})|(\\))')
+
+
+def lsof_name(name):
+    """The bytes of a path in the output of lsof, which writes a code for a backslash, and in the C locale for an accent."""
+    return LSOF_ESCAPE.sub(lambda m:bytes([int(m[1],16)]) if m[1] else m[2],name)
 
 
 class NoHolders(ValueError):
@@ -176,8 +185,8 @@ class Store:
             for line in lines:
                 if line[:1]==b'p':
                     own=line[1:]==str(os.getpid()).encode()
-                elif line[:1]==b'n' and not own and line[1:].startswith(folder):
-                    self.held.add(os.fsdecode(line[1+len(folder):]))
+                elif line[:1]==b'n' and not own and (name:=lsof_name(line[1:])).startswith(folder):
+                    self.held.add(os.fsdecode(name[len(folder):]))
         return self.held
 
     def blocked_use(self, name):
@@ -697,7 +706,10 @@ class Store:
         return dict(removed=[i['path'] for i in plan['items']],bytes=plan['bytes'])
 
     def extract(self, review):
-        check(set(review)=={'ref','text','reviewer','sha256','store'}, 'invalid review')
+        check(set(review)-{'accept','private_terms'}=={'ref','text','reviewer','sha256','store'}, 'invalid review')
+        for key in ('accept','private_terms'):
+            check(isinstance(review.get(key,[]),list) and all(isinstance(value,str) for value in review.get(key,[])),
+                  'invalid review: '+key+' is a list of texts')
         check(review['store']==self.state['id'], 'wrong store')
         i,j = map(int,review['ref'].split(':'))
         check(j>=1 and str(i) not in self.state['holds'], 'invalid or held reference')
@@ -709,8 +721,25 @@ class Store:
         text=review['text']
         check(text.strip() and text in row['text'] and digest(text.encode())==review['sha256'],
               'unapproved or changed extract')
-        return dict(classification='COMMON',text=text,sha256=review['sha256'])
+        return dict(classification='COMMON',text=text,sha256=review['sha256'],**privacy(review,row.get('project')))
 
+
+
+def privacy(review,project):
+    """Stop at private text that the review does not accept. An installation without the functions of the test says so."""
+    try:
+        spec=importlib.util.spec_from_file_location('verified_improvement_share',Path(__file__).resolve().with_name('share.py'))
+        share=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(share)
+        rows=share.private_text(dict(text=review['text']),Path.cwd(),
+                                [*review.get('private_terms',[]),*share.project_names(project or '')])
+    except (ImportError,FileNotFoundError) as error:
+        return dict(privacy=f'not checked: {error}')
+    left=[row for row in rows if row['accept'] not in review.get('accept',[])]
+    check(not left,'private text. '+'; '.join(f"line {row['line']}: {row['rule']}"
+          +(f" (code {row['accept']})" if row['accept'] else '') for row in left)
+          +'. When a line with a code is not private, add the code to the key accept of the review')
+    return {}
 
 
 EMPTY=digest(b'')
