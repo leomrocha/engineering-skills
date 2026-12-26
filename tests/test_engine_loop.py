@@ -14,7 +14,6 @@ PROGRAM = ROOT / 'kb/engine_loop.py'
 LOGBOOK = ROOT / 'skills/verified-improvement/logbook.py'
 sys.path.insert(0, str(ROOT / 'kb'))
 import engine_loop  # noqa: E402
-import loop_sandbox  # noqa: E402
 
 CODE = 'def limit(torque):\n    return torque > 60\n'
 FIXED = CODE.replace('> 60', '>= 60')
@@ -78,7 +77,8 @@ class EngineCase(unittest.TestCase):
     def call(self, command, *args, code=0):
         done = subprocess.run([sys.executable, '-B', str(PROGRAM), '--root', str(self.root), command, '--out', str(self.out),
                                *map(str, args)], env=self.env, capture_output=True, text=True)
-        self.assertEqual(done.returncode, code, done.stdout + done.stderr)
+        if code is not None:
+            self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         return json.loads(done.stdout)
 
     def findings(self, *args, code=0):
@@ -373,12 +373,16 @@ class ProposalTest(EngineCase):
         self.unchanged()
 
 
-@unittest.skipUnless(loop_sandbox.SEATBELT.is_file() or loop_sandbox.BWRAP.is_file(), 'no test sandbox on this host')
 class SandboxTest(EngineCase):
     def test_the_default_runs_both_tests_in_the_sandbox(self):
         self.repeated()
         self.findings()
-        reply = self.call('propose', '--change', self.change())
+        reply = self.call('propose', '--change', self.change(), code=None)
+        if 'the test sandbox is not available' in (reply['cause'] or ''):
+            # No test runs outside the sandbox without the option --no-sandbox, so no proposal exists.
+            self.assertEqual((reply['status'], reply['before']), ('refused', {EQUAL: None}))
+            self.assertFalse((self.out / 'iteration-1/proposals').exists())
+            self.skipTest(reply['cause'])
         self.assertEqual((reply['before'], reply['after']), ({EQUAL: 'failure'}, {EQUAL: 'passed'}))
         stored = json.loads(Path(reply['proposal']).read_text())
         self.assertNotEqual(stored['test_result']['isolation'], 'none')
