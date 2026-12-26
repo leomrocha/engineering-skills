@@ -4,6 +4,10 @@
 
 Use this map to find the authoritative procedure in the source checkout. In a consuming project resolve components through its current binding. Follow its permissions and the scope of the user's request. [User guide and system context](overview.md).
 
+## Verify each engineering decision
+
+Use the [review reader](../../harness/engineering_review.py) through [the reporting command](../reporting.md). Establish the requirement inventory before evaluating the evidence. Give each discipline its own decision ID. Follow [software caller verification](../software-checks.md) for executable behavior and [physical limits](../discipline-checks.md) for the numerical comparisons. Keep the scope of each separate even when one program supplies the values. A report can diagnose missing inputs through the knowledge service. Only a separate authorized operation can retrieve or integrate them.
+
 ## Diagnose missing evidence
 
 Use [the acquisition service](../../harness/acquisition.py) for every discipline. Pass actual recovery results and checks. Keep configuration faults with their owner. Accept only current project grants. Read [the command and policy reference](../memory-and-knowledge.md) before dispatch. The DreamOn proposal stage can investigate or stage evidence. Integration requires separate authority.
@@ -50,6 +54,7 @@ C4Container
         ContainerDb(needs, "Knowledge requests", "Private SQLite", "Stores diagnoses, search receipts, reviewed passages and indexes")
         ContainerDb(rounds, "DreamOn progress", "Private SQLite", "Stores reader positions, scoped findings, wave reservations and outcomes")
         Container(worker, "Operation worker", "Local process", "Runs eligible registered operations")
+        Container(decisions, "Decision checks", "Discipline procedures", "Reconciles each item against requirements and method evidence")
         Container(report, "Report renderer", "Typed records", "Groups findings and selects visible fields before optional drafting")
         ContainerDb(findings, "Saved findings", "Private JSON", "Records one investigation revision for comparison")
     }
@@ -79,6 +84,8 @@ C4Container
     Rel(launcher, worker, "Checks authority, selected protocol evidence and inputs before each local operation")
     Rel(launcher, report, "Supplies typed evidence for read-only rendering")
     Rel(host, findings, "Saves structured findings for comparison")
+    Rel(decisions, needs, "Diagnoses missing evidence without a search or write")
+    Rel(decisions, report, "Checks each inventory item against its own discipline method and records omissions")
     Rel(findings, report, "Supplies the same engineering revision")
     Rel(host, owner, "Delivers the ordinary report independently")
     Rel(report, owner, "Returns the comparison document through the caller")

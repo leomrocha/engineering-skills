@@ -2918,7 +2918,10 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = [dict(section="request", kind="request", reason=f"The request states no {_listed(absent)}")] if absent else []
-    if not sections and questions is None and investigation_result is None and delivery is None:
+    review = request.get("engineering_review")
+    if review is None and stored_job is not None and stored_job.get("status") == "VERIFIED":
+        review = (stored_job.get("evidence") or {}).get("engineering_review")
+    if not sections and questions is None and investigation_result is None and delivery is None and review is None:
         errors.append(dict(section="content", kind="content",
                            reason="The request holds no report section, question, investigation or delivery record"))
     if delivery is not None:
@@ -3081,17 +3084,36 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
         decided = decision_summary(store, state, request_id, operations.PRIVATE_TEXT)
         note = [f"Recorded decisions: {decided['total']}. The complete chain to each source: `{decided['command']}`."]
         markdown = "\n\n".join(filter(None, (markdown, *note, *map(warning_text, decided["warnings"]))))
+    assessed, bibliography = None, ""
+    if review is not None:
+        from . import engineering_review
+        try:
+            require(isinstance(review, dict), "engineering_review needs a record")
+            review_text, assessed = engineering_review.assess(review, project=store, layers=layers)
+            body, split, works = review_text.rpartition("\n## Bibliography\n")
+            if split:
+                bibliography = split + works
+            markdown = "\n\n".join(filter(None, (body if split else review_text, markdown)))
+            errors.extend(dict(section="engineering review", kind="evidence", reason=reason)
+                          for reason in assessed["gaps"])
+        except engineering_review.ERRORS as exc:
+            errors.append(dict(section="engineering review", kind="evidence",
+                               reason="Review input unavailable. Check inventory and method records. " + type(exc).__name__))
     markdown, wording = plain_wording(markdown, (
         original_request, *(row.get("question") for row in (questions if isinstance(questions, list) else ()) if isinstance(row, dict))))
     errors += wording
     draft = None
     if absent:
         errors[0]["reason"] += ". The language review did not run"
-    markdown = "\n\n".join(filter(None, (markdown, _open_points(errors, fields_left))))
+    rendered_gaps = (assessed or {}).get("coverage", {}).get("gaps", [])
+    additional = [g for g in errors if g["section"] != "engineering review" or g["reason"] not in rendered_gaps]
+    markdown = "\n\n".join(filter(None, (markdown, _open_points(additional, fields_left))))
     if delivery is not None:
         supplements = project_fields(request, {"sources"}, layers, set(), set()).get("sources", [])
         markdown += "\n\n" + _bibliography(delivery["selected_occurrences"], supplements,
                                                markdown_only=presentation.get("markdown_only") is True)
+    if bibliography:
+        markdown += "\n" + bibliography
     if markdown and re.search(r"\bremains\s+provisional\b", markdown, re.I):
         errors.append(dict(section="wording", kind="unsupported qualification",
                            reason="Name the missing evidence, affected decision and next check."))
@@ -3113,7 +3135,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     return dict(
         # A gap of the wording, of a figure, of a linked image or of an absent request field leaves each result of the report in place.
         status="BLOCKED"
-        if any(gap["section"] not in ("wording", "figure", "request") and gap["kind"] != "image" for gap in errors)
+        if any(gap["section"] not in ("wording", "figure", "request", "engineering review") and gap["kind"] != "image" for gap in errors)
         else "REVIEW"
         if errors or fields_left or unresolved or any(o.get("complete") is False for o in output)
         or (investigation_result is not None
@@ -3121,6 +3143,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
         or (delivery is not None and (delivery["gaps"] or delivery["conflicts"] or delivery["open_items"]))
         else "RENDERED",
         route=digests,
+        **({"engineering_review": assessed} if assessed is not None else {}),
         sections=output,
         question_results=question_results,
         investigation=investigation_result,

@@ -4,7 +4,48 @@
 
 The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown` in the package checkout to render supplied records as Markdown. The command reads one JSON object from standard input. The default `--view json` returns the full structured report result, including section errors and draft-review checks. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records, or names project records, and the request. The reporter reads project policy and settings, reads no knowledge database, retrieves no source implicitly and grants no action authority.
 
-**On this page** — [Render typed report views](#render-typed-report-views) · [Apply report visibility settings](#apply-report-visibility-settings) · [Supply required lookup evidence](#supply-required-lookup-evidence) · [Report a multi-source investigation](#report-a-multi-source-investigation) · [Deliver accepted occurrence records](#deliver-accepted-occurrence-records) · [Read report results and exit status](#read-report-results-and-exit-status) · [Pipeline example](#pipeline-example) · [Section records](#section-records) · [Result and scope](#result-and-scope) · [Compare two reports from one work revision](#compare-two-reports-from-one-work-revision)
+**On this page** — [Report an engineering decision](#report-an-engineering-decision) · [Render typed report views](#render-typed-report-views) · [Apply report visibility settings](#apply-report-visibility-settings) · [Supply required lookup evidence](#supply-required-lookup-evidence) · [Report a multi-source investigation](#report-a-multi-source-investigation) · [Deliver accepted occurrence records](#deliver-accepted-occurrence-records) · [Read report results and exit status](#read-report-results-and-exit-status) · [Pipeline example](#pipeline-example) · [Section records](#section-records) · [Result and scope](#result-and-scope) · [Compare two reports from one work revision](#compare-two-reports-from-one-work-revision)
+
+## Report an engineering decision
+
+Use `eng_sk report --view markdown < request.json`. Set `request_id`, `original_request` and `engineering_review` in the input. The [reviewer](../harness/engineering_review.py) compares independent obligations with supplied decisions before [the writer](../harness/decision_report.py) renders them. No second writer or provider call supports this path. The operator supplies authorized project knowledge, templates and history. A report never launches research or approves an action.
+
+This example deliberately omits one decision. The report names the transfer controller first, explains the purpose of the check and identifies the evidence gap for gate travel.
+
+```json
+{
+  "request_id": "gate-clearance",
+  "original_request": "Check the stop clearance.",
+  "engineering_review": {
+    "subject": "Transfer controller",
+    "intention": "Check the stop clearance.",
+    "purpose": "audit",
+    "audience": "reviewer",
+    "inventory": [
+      {"id": "r1", "subject": "Gate travel", "discipline": "mechanical",
+       "requirement": "Keep the stop clear.", "required": ["calculation"]}
+    ],
+    "items": []
+  }
+}
+```
+
+Supply one `items` entry for each decision. Keep the same `id`, `subject`, `discipline` and `requirement` as the inventory. Name each obligation in `required`. Restore a missing item from the original evidence before checking the affected decision again. The report keeps independent results. The JSON view gives the first missing item per decision and the rendering coverage in `engineering_review`. A heading can identify a missing decision. Count the method results separately from rendered headings.
+
+| Input | Meaning |
+|---|---|
+| `software` or `physical` | Give [software checks](software-checks.md) and [physical limits](discipline-checks.md) separate entries. A numerical comparison supplies neither physical validation nor owner acceptance. |
+| `evidence` | Give each statement a `kind` and `text`. Distinguish `measurement`, `source-claim`, `observation`, `assumption`, `calculation`, `inference`, `counterevidence`, `decision` and `owner-decision`. Name the `source` of each source claim and the `basis` of each calculation or inference. |
+| `sources` | List source IDs on the item. In the review, give each source an `id`, `name`, `locator` and any `author`, `year`, `edition`, `url` and validity dates. The writer places citations beside evidence and the bibliography last. |
+| `reasoning`, `alternatives`, `conclusion`, `verification` | State the reason, list the alternatives and give the conclusion and check. Add a `proposition` or `keep_reason`. Supply `resolution` for contrary evidence in `counterevidence`. |
+| `calculation` | Supply `inputs`, `method`, `result`, `unit` and any formula, uncertainty and conditions. The report puts calculations in an annex. |
+| `illustrations` | Each relevant picture needs `relevant` equal to `true`, a `role` of `overview`, `location` or `detail`, a caption, a local PNG or JPEG file name in `path` and a lowercase SHA-256 digest in `sha256` or the review’s `images` map. The writer checks the filename and digest format. The caller verifies the file. |
+
+For a delivery check, set `method` to `event-delivery` in the inventory and the item. Give both the same `delivery_scope` with `project`, `revision`, `event` and `consumer`. Give each observation in `receipts` the same four fields, an evidence `locator` and a Boolean `delivered`. No matching acknowledgment leaves delivery unknown. A matching negative acknowledgment establishes failed delivery. An event receipt cannot verify software changes or physical limits.
+
+Use `history` for earlier findings with `subject`, `text` and source IDs in `sources`. Mark unrelated records with `applicable` equal to `false`. A project can supply `templates` with an `id`, `layout` and optional source ID in `source`. Match `project`, `purpose`, `discipline` and `revision` exactly when present. The writer compares `audience` labels without case distinctions. Exclude private and withdrawn material before delivery. A conflict between matching templates leaves the choice open and keeps the evidence available.
+
+The `evidence` layout puts the supporting checks before the recommendation. The `decision` layout gives the reasoning and recommendation first. The `brief` layout keeps the decision under its subject and moves the checks to a separate evidence section. Without a project template, audits and inspections use the evidence layout, owner and management summaries use the brief layout, and other reviews use the decision layout.
 
 ## Render typed report views
 

@@ -851,7 +851,7 @@
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the report request"},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the report request, optionally including engineering_review with inventory, items, purpose and evidence"},
         {"name": "view", "type": "text", "required": false, "option": "--view", "choices": ["json", "markdown"], "default": "json"}
       ],
       "reply": {"fields": ["status"]},
