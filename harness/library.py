@@ -40,6 +40,8 @@ KINDS = ("procedure", "rule", "knowledge", "terminology", "grammar", "example", 
 PHASES = ("use", "check", "build")
 DATABASES = (".sqlite", ".sqlite3", ".db")
 RESERVED = {".engineering-skills", ".git", "__pycache__", "node_modules"}
+# A client can read a file with one of these names in each folder of a project. Capital letters do not count.
+INSTRUCTIONS = {"agents.md", "agents.override.md", "claude.md", "claude.local.md", "gemini.md"}
 AUTHORITY = "A library gives no permission. Stage and activate a procedure before a run."
 REVIEW = ("The program finds paths, access values and email addresses. It finds no name of a person, a project or a client. "
           "Read the files of the archive before you share it.")
@@ -348,8 +350,16 @@ def sources(store, package_root):
 
 
 def imported(store, path):
-    """Read one library that `receive` wrote. Its folder is its root, and `manifest` is relative to the project."""
-    return dict(candidate("imported", path.parent, MANIFEST), manifest=path.relative_to(store.project).as_posix(), path=path)
+    """Read one library that `receive` wrote. Its folder is its root, and `manifest` is relative to the project.
+    The folder names the ID and the digest. A manifest that differs from them is no import, and the row gives the reason."""
+    row = dict(candidate("imported", path.parent, MANIFEST), manifest=path.relative_to(store.project).as_posix(), path=path)
+    place = f"{path.parent.parent.name}/{path.parent.name}"
+    found = "library" in row and f"{row['library']['id']}/{row['library']['digest'][:16]}"
+    if found and found != place:
+        del row["library"]
+        row["reason"] = (f"the manifest changed after the import: it is {found}, and its folder is {place}. Remove the manifest "
+                         f"and repeat the import. Keep a changed definition in an own library of the project")
+    return row
 
 
 def imports(store):
@@ -407,7 +417,9 @@ def locate(store, name, package_root):
             return dict(origin="archive", manifest=MANIFEST, folder=archive, library=read(raw))
         origin, root, path = manifest_root(path)
         if path.name == MANIFEST and path.parent.parent.parent == store.project / FOLDER / IMPORTED:
-            return dict(imported(store, path), library=read(path.read_bytes()))
+            row = imported(store, path)
+            require("library" in row, f"{row['manifest']}: {row.get('reason')}")
+            return row
         return dict(origin=origin, manifest=path.relative_to(root).as_posix(), folder=Folder(root), path=path,
                     library=read(path.read_bytes()))
     require(IDENTIFIER.fullmatch(name), "expected a library ID, an existing manifest or an existing archive")
@@ -1487,6 +1499,8 @@ def complete(name, *, write=False):
         result["note"] = (f"version {library['version']} now names other content. Raise the version when the earlier content is "
                           "in use.")
     if write and changed:
+        require(path.name != MANIFEST or [part.name for part in path.parents[2:4]] != [IMPORTED, FOLDER],
+                "an import keeps its manifest: the folder names its digest. Copy the files into an own library of the project")
         with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as stream:
             temporary = Path(stream.name)
             try:
@@ -1499,6 +1513,11 @@ def complete(name, *, write=False):
                 raise
         result["written"] = True
     return result
+
+
+def reserved(name):
+    """True for a path in a reserved folder. A file system can ignore capital letters, so they do not count."""
+    return not RESERVED.isdisjoint(part.casefold() for part in Path(name).parts)
 
 
 def selected(row, wanted):
@@ -1542,7 +1561,7 @@ def build(store, name, destination, package_root, write_archive, accept=(), memb
             continue  # `problems` names it.
         if item["state"] in rules and not (item["state"] == "absent" and database(path) and item["stated"]):
             stops.append(f"{path}: {rules[item['state']]}")
-        elif RESERVED.intersection(Path(path).parts):
+        elif reserved(path):
             stops.append(f"{path}: the folder is reserved for local files")
         elif database(path):
             left_out.append(dict(path=path, reason="a database stays with its owner. The manifest keeps its digest"))
@@ -1605,7 +1624,8 @@ def enters(name):
     """Refuse a path that no import writes."""
     parts = Path(name).parts
     require(parts[0].casefold() != MANIFEST, f"the name {MANIFEST} belongs to the manifest")
-    require(not RESERVED.intersection(parts), "the folder is reserved for local files")
+    require(not reserved(name), "the folder is reserved for local files")
+    require(parts[-1].casefold() not in INSTRUCTIONS, "a client can read a file with this name as an instruction of the project")
     require(not database(name), "a database stays with its owner")
 
 
@@ -1648,11 +1668,11 @@ def receive(store, name, package_root):
     wanted |= set(library["files"])
     for item in sorted(wanted):
         try:
+            enters(item)
             # A file of an earlier import stays, also when this archive is damaged.
             if file_row(library, folder, item)["state"] == "match" and folder.direct(item):
                 present += 1
                 continue
-            enters(item)
             new = publish(root, item, exact(library, archive, item))
             written, present = written + new, present + (not new)
         except (ValueError, OSError) as error:

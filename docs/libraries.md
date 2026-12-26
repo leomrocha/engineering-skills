@@ -27,7 +27,7 @@ library stage joints shim-thickness
 
 `LIBRARY` is an ID, a manifest path or an archive path. A value that names an existing file is a path. Each reply is one JSON object with exit code 0. A refusal is one line on standard error with exit code 2.
 
-- `catalogue` lists the libraries of the package and of the project, and the imports. `--subject` selects a library when all words of the text stand in one of its subjects. A text without spaces between its words matches as one word. `subjects` lists the known subjects. The reply holds every row. `--limit` gives a page, and `next` gives the command for the next page. `unreadable` names each manifest that has no readable form, with the reason.
+- `catalogue` lists the libraries of the package and of the project, and the imports. `--subject` selects a library when all words of the text stand in one of its subjects. A text without spaces between its words matches as one word. `subjects` lists the known subjects. The reply holds every row. `--limit` gives a page, and `next` gives the command for the next page. `unreadable` names each manifest that has no readable form, and each import whose manifest changed, with the reason.
 - `show` gives the complete statements, and for a procedure the goal, inputs, outputs and interface of its contract. `registered` lists the revisions in the journal with the same contract and files.
 - `check` compares each file with its digest.
 - `resolve` finds the required libraries of a library on this computer, see [Required libraries](#required-libraries). It writes no file and downloads nothing.
@@ -40,7 +40,7 @@ library stage joints shim-thickness
 
 - Project: each file `engineering-libraries/*.json`. Its paths are relative to the project directory.
 - Package: the manifests in the key `libraries` of `engineering-package.json`. Their paths are relative to the package root.
-- Import: `engineering-libraries/imported/ID/DIGEST16/engineering-library.json`. `DIGEST16` is the first 16 characters of the digest of the library. The paths are relative to this folder.
+- Import: `engineering-libraries/imported/ID/DIGEST16/engineering-library.json`. `DIGEST16` is the first 16 characters of the digest of the library. The commands refuse an import whose manifest has another ID or digest than its folder. The paths are relative to this folder.
 - Archive: `engineering-library.json` in the root. The paths are relative to the root.
 
 Another manifest path has the folder of the manifest as its root. Two libraries can name the same file. A library of the package has no priority over a library of the project. When two different libraries have the same ID, the commands ask for a manifest path and give the complete path of each manifest. A link to a manifest in `engineering-libraries/` has the project directory as its root. Two manifests with the same digest are one library, and `also_in` names the second one.
@@ -84,7 +84,7 @@ After a change of a file, raise `version` and run `library complete` again.
 - `complete`: each file has its stated digest.
 - `changed`: a file differs. `stated` and `present` give the two digests. Get the original file, or run `library complete` when you accept the change.
 - `absent`: a file is not there. Get the file from the owner of the library.
-- `no_digest`: the manifest states no digest for a file. The member stays usable. Run `library complete`.
+- `no_digest`: the manifest states no digest for a file. The member stays usable. Run `library complete`. For an import, the owner of the library does it: `--write` refuses the manifest of an import.
 - `invalid`: the manifest states a wrong `id`, `kind` or `path` for this member, its contract is not readable, or a link leaves the library. `problems` names the place and the rule.
 
 A defect of the licence text gives the member its state, and the member stays in `usable`. A defect of one member leaves the other members usable. A wrong value in an optional field of the library or of a member removes this field only, and `problems` names it. A member with unreadable `rights` does not get the rights of the library. `unknown_fields` names a field that this version does not read. `other_files` lists the files in `files` that no member needs. For an archive, `unlisted` names the entries that the manifest does not list. `check` reads an archive without extraction.
@@ -163,7 +163,7 @@ Four kinds of information stay apart:
 
 ### Select the members
 
-`--member ID` packs this member with the files and the licence text that it needs. Repeat the option for each member. The manifest of the archive names no other member. The other statements of the library stay, for example `requires`. A defect or a private text of another member stops nothing. `members` lists the packed members, and `omitted` the other ones: the receiver does not get this list. The archive has the ID and the version of the complete library and another digest. A finding in `engineering-library.json` counts the lines of the manifest of the archive.
+`--member ID` packs this member with the files and the licence text that it needs. Repeat the option for each member. The fields `members` and `files` of the archive hold the selected members only. The other statements of the library stay as you wrote them, and they can name an omitted member or a private matter: `title`, `subjects`, `requires` with its `reason`, `interfaces`, `sources`, `rights` and each field in `unknown_fields`. The program does not search them for the names of omitted members. Read these statements before you share the archive. A defect or a private text of another member stops nothing. `members` lists the packed members, and `omitted` the other ones: the receiver does not get this list. The archive has the ID and the version of the complete library and another digest. A finding in `engineering-library.json` counts the lines of the manifest of the archive.
 
 The contract of a procedure holds `owner`, `source`, `conditions` and test cases. They enter the archive as stated. Read them before you share the archive, see [Private text](#private-text).
 
@@ -178,9 +178,9 @@ The import starts no program, writes no journal and changes no file outside its 
 - `same_id` lists the other libraries of this computer with this ID.
 - `selections` gives the operation of each procedure and its present active revision. It is `null` with `selections_reason` when the journal is not readable.
 
-A file without a stated digest enters, and its state is `no_digest`. A database and a file in a reserved folder such as `node_modules` stay out. A file in the folder with other content stays, and `left_out` names it: it can be an edit of the project. Remove this file and repeat the import to get the shared content. The import refuses a link in place of its folder. A stop during the import leaves no visible library, because the manifest comes last. Repeat the command.
+A file without a stated digest enters, and its state is `no_digest`. A database and a file in a reserved folder such as `node_modules` stay out. A file with the name `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md` or `GEMINI.md` stays out in each folder, because a client can read it as an instruction of the project. The owner of the library gives such a file another name. Capital letters do not count in these names. A file in the folder with other content stays, and `left_out` names it: it can be an edit of the project. Remove this file and repeat the import to get the shared content. The import refuses a link in place of its folder. A stop during the import leaves no visible library, because the manifest comes last. Repeat the command. A stop by the operating system can leave one hidden temporary file, such as `.r5rol_yo`, in a folder of the import. No command reads it, and a repeated import does not remove it. You can delete it when no import runs.
 
-An import is a candidate. An ID selects a library of the project or of the package first, and an import only when nothing else has this ID. When several imports have the ID, give the manifest path. `library resolve` uses an import only with `--use`. To remove an import, delete its folder. The stored revisions stay in the journal.
+An import is a candidate. An ID selects a library of the project or of the package first, and an import only when nothing else has this ID. When several imports have the ID, give the manifest path. `library resolve` uses an import only with `--use`. `eng_sk recall` can show a file of an import, and its path starts with `engineering-libraries/imported/`. A change of the manifest in the folder makes the import unreadable, and the reason names the two digests. Remove this manifest and repeat the import. To change a definition, write a [project variant](#project-variant). To remove an import, delete its folder. The stored revisions stay in the journal.
 
 ### Test and activate the procedure
 
