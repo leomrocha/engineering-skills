@@ -1,4 +1,4 @@
-"""Show how a subject library is listed, checked, packed and approved, with invented libraries in a disposable project.
+"""Show how a subject library is listed, checked, resolved, packed and approved, with invented libraries in a disposable project.
 
     uv run --offline --no-sync python -B benchmarks/library_manifest.py [--source DIRECTORY]
 
@@ -22,13 +22,21 @@ CONTRACT = dict(
     cases=[dict(input={'gap': {'value': 4, 'unit': 'mm'}}, expected={'shim': 2.0})],
     definition=dict(goal='Give the shim thickness for a measured gap', effects=[],
                     inputs=[dict(name='gap', type='number', unit='mm')], outputs=[dict(name='shim', type='number', unit='mm')]))
+PLATE = dict(CONTRACT, operation='plate-thickness', definition=dict(CONTRACT['definition'], interface=dict(revision=2, supports=[1, 2])))
 LIBRARIES = (
     dict(format_version=1, id='joints', version='1', subjects=['mechanical engineering'],
          members=[dict(id='shim', kind='procedure', path='shim.json'), dict(id='terms', kind='terminology', path='terms.md')],
          rights=dict(license='MIT')),
     dict(format_version=1, id='imports', subjects=['software engineering'], members=[dict(id='retry', kind='rule', path='retry.md')]),
+    dict(format_version=1, id='pipes', version='1', subjects=['pipe systems'], members=[dict(id='retry', kind='rule', path='retry.md')],
+         requires=[dict(library='flanges', versions=['1'])]),
+    dict(format_version=1, id='flanges', version='1', subjects=['pipe systems'], requires=[dict(library='plates', versions=['3'])],
+         members=[dict(id='terms', kind='terminology', path='terms.md')], interfaces=[dict(id='plates/shim', revisions=[1])]),
+    dict(format_version=1, id='plates', version='3', subjects=['pipe systems'], requires=[],
+         members=[dict(id='shim', kind='procedure', path='plate.json')]),
     dict(format_version=1, id='cables', subjects=['electrical engineering'], members=[dict(id='drop', kind='example', path='drop.md')]))
-FILES = {'half.py': HALF, 'shim.json': json.dumps(CONTRACT), 'terms.md': 'Shim: a thin plate that fills a gap.\n',
+FILES = {'half.py': HALF, 'shim.json': json.dumps(CONTRACT), 'plate.json': json.dumps(PLATE),
+         'terms.md': 'Shim: a thin plate that fills a gap.\n',
          'retry.md': 'Repeat an import three times.\n', 'drop.md': 'A cable with 2 mA has a drop of 10 mV.\n'}
 
 
@@ -60,6 +68,14 @@ def states(reply):
     return {row['id']: row['state'] for row in reply.get('members', [])} or reply.get('refused')
 
 
+def resolved(reply):
+    """Return the result, the chosen libraries and each problem."""
+    if 'flags' not in reply:
+        return reply.get('refused')
+    return [reply['flags']['result'], [row['id'] for row in reply['libraries']],
+            [f"{row['library']}: {row['kind']}" for row in reply['problems']]]
+
+
 def cases(project, place):
     """Yield (case, observed value, correct)."""
     for row in LIBRARIES:
@@ -77,6 +93,16 @@ def cases(project, place):
     yield 'files of the archive of one library', held or reply.get('refused'), held == ['engineering-library.json', 'half.py', 'shim.json', 'terms.md']
     reply = project.library('check', place / 'joints.zip')
     yield 'check of the archive', reply.get('status', reply.get('refused')), reply.get('status') == 'COMPLETE'
+    found = resolved(project.library('resolve', 'pipes'))
+    yield 'required libraries over two levels', found, found == ['PASS', ['plates', 'flanges', 'pipes'], []]
+    (project.folder / 'plate.json').write_text(json.dumps(dict(PLATE, definition=dict(
+        PLATE['definition'], interface=dict(revision=2, supports=[2])))))
+    project.library('complete', 'engineering-libraries/plates.json', '--write')
+    found = resolved(project.library('resolve', 'pipes'))
+    yield 'a changed interface with the same version', found, found == ['FAIL', ['flanges', 'pipes'], ['plates: not_met']]
+    (project.folder / 'engineering-libraries/plates.json').unlink()
+    found = resolved(project.library('resolve', 'pipes'))
+    yield 'an absent required library', found, found == ['FAIL', ['flanges', 'pipes'], ['plates: absent']]
     (project.folder / 'terms.md').write_text('Shim: another text.\n')
     found = states(project.library('check', 'joints'))
     yield 'one changed file', found, found == dict(shim='complete', terms='changed')

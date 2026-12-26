@@ -693,7 +693,7 @@ def row_limit(value):
 
 
 def add_library_commands(commands):
-    parser = commands.add_parser('library', help='List, read, check, complete or pack one subject library')
+    parser = commands.add_parser('library', help='List, read, check, resolve, complete or pack one subject library')
     actions = parser.add_subparsers(dest='library_action', required=True)
     listing = actions.add_parser('catalogue', help='List the libraries of the package and of the project')
     listing.add_argument('--subject', help='Select the libraries with these words in one subject')
@@ -701,6 +701,13 @@ def add_library_commands(commands):
     listing.add_argument('--after', help='Cursor of an earlier reply')
     for name, text in (('show', 'Read the statements of a library'), ('check', 'Compare the files with their digests')):
         actions.add_parser(name, help=text).add_argument('id', metavar='LIBRARY', help='ID, manifest path or archive path')
+    resolving = actions.add_parser('resolve', help='Find the required libraries of a library on this computer')
+    resolving.add_argument('id', metavar='LIBRARY', help='ID, manifest path or archive path')
+    resolving.add_argument('--use', action='append', default=[], metavar='LIBRARY',
+                           help='Choose the library for its ID: an ID, a digest, a manifest path or an archive path. Repeat it '
+                                'for each library')
+    resolving.add_argument('--phase', action='append', default=[], choices=('check', 'build'),
+                           help='Also follow the requirements of this phase')
     filling = actions.add_parser('complete', help='Compute the digests of a manifest from its members')
     filling.add_argument('id', metavar='MANIFEST')
     filling.add_argument('--write', action='store_true', help='Replace the manifest file')
@@ -724,6 +731,8 @@ def library_command(args):
         return library.show(Store(), args.id, ROOT)
     if args.library_action == 'check':
         return library.show_check(Store(), args.id, ROOT)
+    if args.library_action == 'resolve':
+        return library.resolve(Store(), args.id, ROOT, args.use, args.phase)
     return library.build(Store(), args.id, args.archive, ROOT, write_archive, args.accept)
 
 
