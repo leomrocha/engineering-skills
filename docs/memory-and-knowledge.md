@@ -7,6 +7,56 @@ title: Save and recall project evidence
 
 [Engineering Skills](https://leomrocha.github.io/engineering-skills/) › [Memory and knowledge](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md#memory-and-knowledge)
 
+## Diagnose and fill a knowledge gap
+
+Start with `eng_sk /eng_sk_knowledge gaps`. Read `stats` for counts or `report` for causes, search attempts, continuation and coverage. The project keeps its private acquisition ledger separate from the catalogue. A recorded question can have a verified answer. A search attempt can lack a diagnostic record if its permissions differ.
+
+Pass one JSON request on standard input to `eng_sk control '/eng_sk_knowledge investigate' --record`. The bound launcher also accepts `/eng_sk_knowledge investigate --record`. Use the same input form with each action below.
+
+| Action | Caller effect |
+|---|---|
+| `investigate` | Check existing evidence. Save a diagnostic or queue a need only with permission. Start no external search. |
+| `search` | Request one authorized page. Return coverage and continuation. A supplied passage or a matching verified local answer avoids dispatch. |
+| `improve` | Attempt one pass through eligible steps. Never start a DreamOn loop. |
+| `integrate` | Check exact staged digests against the owner’s review before private ingestion and indexing. |
+| `verify` | Compare the indexed answer to the original question and the independent expected claim. Make no writes. |
+
+This example describes a fictional rating. Replace the evidence with actual checks.
+
+```json
+{
+  "discipline": "electrical", "kb": "ratings", "target": "specification",
+  "requirement": "equipment rating", "question": "What power?",
+  "revision": 1, "conditions": {}, "sources": ["publisher"],
+  "expected_claim": "5 mW",
+  "evidence": {
+    "checked": ["project", "kb", "procedures", "sources"],
+    "checks": {"inventory":"pass","access":"pass","configuration":"pass",
+               "integration":"pass","selection":"pass","content":"missing"}
+  }
+}
+```
+
+Name additional required checks in `evidence.applicable`. Supply the actual `evidence.gaps` and `evidence.recovery` replies when available. Resolve partial results first. For irrelevant candidates use `evidence.review` with the returned review ID and one decision per candidate in order. Each decision names its ID, result `irrelevant`, reason and evidence. A failed operation does not establish missing knowledge.
+
+### Project access and costs
+
+The local owner controls `acquisition.json` beside the private journal under `Store.base`. Use an owner-only file and directory. Read the project identifier from the settings in `stats`. Without a settings file the program proposes questions in `ask` mode and permits no writes or external calls. Request JSON cannot grant access. The [policy resolver](../harness/acquisition_policy.py) accepts the following settings.
+
+| Setting | Meaning |
+|---|---|
+| `project`, `sources` | Exact project identifier and permitted source IDs. |
+| `mode` | `off` excludes acquisition. `ask` requires acceptance for search. `manual` waits for an explicit launch. `dreamon` queues investigation for the proposal stage. `on-demand` handles a current task. |
+| `effects` | Set each of `diagnose`, `queue`, `search`, `stage`, `ingest`, `index`, `authority` and `procedure` to `off`, `ask` or `auto`. Missing permissions default to off. Diagnostic recording has separate permission even with acquisition off. |
+| `approvals`, `refusals` | Map the request key to effect names. An explicit refusal overrides approval. A changed scope requires a new key. Keep earlier decisions. |
+| `external`, `network`, `limits` | Search needs both switches and bounds for seconds, calls, tokens and cost in the project currency. The worker must enforce remaining limits during a call. |
+| `disciplines`, `kbs` | Narrow grants by discipline or collection. A denial takes priority. |
+| `provided`, `reviewed`, `promote` | Map the key to supplied candidates, reviewed candidate digests or one private promotion class (`authority` or `procedure`). |
+
+A candidate needs `source`, `edition`, `locator`, `original`, a literal `claim`, `rights`, `question` and `requirement`. Supply candidates in `candidates` or through the owner's `provided` map. Preserve `opposing` evidence and `derivation` separately. The stage response gives candidate IDs. The [private store](../harness/acquisition_store.py) checks validity and supersession before indexing. A missing review or permission preserves prior evidence. Private promotion does not publish to production, install a rule or execute source text.
+
+The host binds an authorized agent through [the acquisition service](../harness/acquisition.py) with `worker(adapter)`. The adapter takes the permitted question scope, continuation cursor and remaining limits. It returns candidates, completion, the next cursor for partial coverage, tokens and cost. The host checks agent, network, privacy and licensing permissions before binding. The standalone CLI reports `missing_adapter` without a worker. An uncertain dispatch requires reconciliation. Never retry by changing the question key. A complete procedure lookup without a match checks the owner's `method_needs` map by the digest of goal, conditions and catalogue revision. Only a matching evidence record can trigger further work.
+
 ## Check journal coverage and memory use
 
 Run `eng_sk /eng_sk_memory stats` in the project terminal for counts. Run `eng_sk /eng_sk_memory report` for the underlying traces. Both commands read local evidence. The prompt hook keeps private results in the terminal. The reader counts direct journal records for the current session separately from managed operations. Project collector receipts show requests, completions, failures and missing acknowledgments. A missing acknowledgment can arrive later. The host can omit the final reply. An explicit transcript check requires an authorized local transcript.

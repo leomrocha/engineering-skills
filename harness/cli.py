@@ -171,6 +171,9 @@ def control(store, command, record=None, *, preview_revision=None):
         return preview(store, command)
     if command.handler == "help":
         return catalogue.help_result(command.argument)
+    if command.handler == "knowledge":
+        from . import acquisition
+        return acquisition.run(store, command.action, record)
     if command.handler == "memory":
         from . import memory_report
         return memory_report.read(store, detail=command.action == "report")
@@ -412,7 +415,7 @@ def menu(store):
                 confirm_host(host.rollback_preview(store, approval), lambda key: host.rollback(store, key))
                 continue
             # Accept the exact terminal spelling shown in the menu without invoking a shell.
-            if line.split(maxsplit=2)[:2] in (["eng_sk", catalogue.DREAMON_SLASH], ["eng_sk", "/eng_sk_memory"]):
+            if line.split(maxsplit=2)[:2] in (["eng_sk", catalogue.DREAMON_SLASH], ["eng_sk", "/eng_sk_memory"], ["eng_sk", "/eng_sk_knowledge"]):
                 line = line.removeprefix("eng_sk ")
             command = catalogue.parse(line)
             if command.dreamon_args is not None:
@@ -712,7 +715,7 @@ def prompt_reply(store, event):
         return hook_reply(dict(policy={command.family: effective[command.family]}))
     if command.handler == "dreamon" and command.action == "status":
         return hook_reply(dreamon.short_status(store))
-    if command.handler in {"registry", "routing", "usage", "dreamon", "memory"}:
+    if command.handler in {"registry", "routing", "usage", "dreamon", "memory", "knowledge"}:
         return hook_reply(dict(status="BLOCKED", reason="Use the local terminal to read this control."))
     return hook_reply(control(store, prompt))
 
@@ -769,6 +772,8 @@ def slash_arguments(argv):
     """Read the form `eng_sk /eng_sk_status` from each start point, as the installed program does."""
     start = 2 if argv[:1] == ["--session"] else 0
     head, rest = argv[:start], argv[start:]
+    if rest[:1] == ["/eng_sk_knowledge"] and rest[-1:] == ["--record"]:
+        return [*head, "control", " ".join(rest[:-1]), "--record"]
     if rest[:1] in ([catalogue.DREAMON_SLASH], ["/dreamon"]):
         return [*head, "control", shlex.join(rest)]
     if not rest or not rest[0].startswith("/eng_sk_"):

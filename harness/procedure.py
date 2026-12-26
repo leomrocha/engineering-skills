@@ -1379,13 +1379,19 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
     for row in rows:
         for item in row["applicability"]["unknown"] if row["match"] else ():
             questions.setdefault(item["condition"], dict(item, candidates=0))["candidates"] += 1
-    return dict(
+    response = dict(
         status="FOUND" if result["matched"] else "NO_MATCH", search=search, goal=request["goal"], scope=scope,
         catalogue_revision=revision, complete=start == 0 and end == len(rows), total=len(rows), matched=result["matched"],
         states=result["states"], candidates=rows[start:end],
         questions=sorted(questions.values(), key=lambda row: -row["candidates"]),
         usable=[reference(row) for row in rows if obstacle(row) is None],
         **partial, selection=selection, next=following)
+    if record and not result["matched"] and response["complete"]:
+        from .acquisition import method_gap
+        gap = method_gap(store, request["goal"], request["conditions"], revision)
+        if gap is not None:
+            response["knowledge"] = gap
+    return response
 
 
 def search_changes(store, state, searches):

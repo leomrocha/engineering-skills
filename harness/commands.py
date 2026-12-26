@@ -14,6 +14,7 @@ PATH = Path(__file__).resolve().parents[1] / "contracts/engineering-commands.jso
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 FAMILY_ID = re.compile(r"[a-z][a-z0-9_]*")
 HANDLERS = {
+    "knowledge",
     "memory",
     "policy", "registry", "refresh", "routing", "usage", "plan", "help",
     "system_status", "component", "local_model", "dreamon",

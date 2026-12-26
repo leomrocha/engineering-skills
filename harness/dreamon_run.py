@@ -322,6 +322,13 @@ def local_source(store, state, area, row):
 
 def sources(store, area, state, common, errors, compact=False):
     """Use saved evidence only. A malformed row does not discard its neighbours."""
+    if area == "knowledge":
+        from . import acquisition
+        try:
+            for need in acquisition.findings(store):
+                yield local_source(store, state, area, need)
+        except FAULTS as exc:
+            errors.append("knowledge queue: " + type(exc).__name__)
     if area == "memory":
         for row in workflow_usage.proposals(store, state)["proposals"]:
             if row["decided"] is None:
@@ -675,6 +682,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         records = analyse([row])
                     elif stage == "propose":
                         records = propose([row])
+                        if area == "knowledge" and row.get("acquisition_key") and records:
+                            from . import acquisition
+                            if isinstance(row["acquisition_key"], str) and row["id"] == "knowledge-" + row["acquisition_key"]:
+                                decision = acquisition.process(store, row["acquisition_key"])
+                                records[0]["knowledge"] = {k: decision[k] for k in
+                                    ("status", "key", "denials", "usage") if k in decision}
                     else:
                         from .dreamon_effect import implement
 

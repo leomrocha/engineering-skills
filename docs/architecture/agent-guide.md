@@ -4,6 +4,10 @@
 
 Use this map to find the authoritative procedure in the source checkout. In a consuming project resolve components through its current binding. Follow its permissions and the scope of the user's request. [User guide and system context](overview.md).
 
+## Diagnose missing evidence
+
+Use [the acquisition service](../../harness/acquisition.py) for every discipline. Pass actual recovery results and checks. Keep configuration faults with their owner. Accept only current project grants. Read [the command and policy reference](../memory-and-knowledge.md) before dispatch. The DreamOn proposal stage can investigate or stage evidence. Integration requires separate authority.
+
 ## Trace recall and collection
 
 Read [session memory evidence](../memory-and-knowledge.md) through `eng_sk /eng_sk_memory report`. Count a collector launch separately from a completion receipt. Check scope, revision and the first missing link before changing selection. Keep the primary operation available if optional capture fails. [The reader](../../harness/memory_report.py) accepts an independent task inventory. Match the task ID, journal revision and source commit. Verify results at the caller.
@@ -43,6 +47,7 @@ C4Container
         ContainerDb(state, "Private task state", "Local records", "Holds request, decision, evidence, result and dependency references")
         ContainerDb(capture, "Optional incident log", "Owner-private Markdown", "Stores selected workflow events under _local")
         ContainerDb(projectlog, "Optional project log", "Owner-private JSON Lines segments", "Stores entries, their groups with counts and one pointer for each reader")
+        ContainerDb(needs, "Knowledge requests", "Private SQLite", "Stores diagnoses, search receipts, reviewed passages and indexes")
         ContainerDb(rounds, "DreamOn progress", "Private SQLite", "Stores reader positions, scoped findings, wave reservations and outcomes")
         Container(worker, "Operation worker", "Local process", "Runs eligible registered operations")
         Container(report, "Report renderer", "Typed records", "Groups findings and selects visible fields before optional drafting")
@@ -65,6 +70,8 @@ C4Container
     Rel(kb, launcher, "Returns source revisions and locators and identifies subsets in the inventory")
     Rel(host, launcher, "Submits eligible host events for capture")
     Rel(launcher, capture, "Appends events when owner capture is enabled")
+    Rel(launcher, needs, "Checks local coverage and applies current permissions for each effect")
+    Rel(needs, rounds, "Supplies scoped investigation requests without authorizing integration")
     Rel(launcher, rounds, "Matches journal owner, event, revision and observation index before scoped import")
     Rel(rounds, report, "Supplies stored outcomes without dispatch")
     Rel(state, report, "Joins goal revisions, verified check digests, shared attempts and settled charges")

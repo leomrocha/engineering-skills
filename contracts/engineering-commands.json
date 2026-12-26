@@ -490,6 +490,81 @@
           "summary": "Trace missing evidence and decisions in this session."
         }
       ]
+    },
+    {
+      "id": "knowledge",
+      "slash": "/eng_sk_knowledge",
+      "handler": "knowledge",
+      "description": "Diagnose gaps and control knowledge acquisition.",
+      "menu_choices": "Diagnose gaps and control knowledge acquisition.",
+      "scopes": [
+        "project"
+      ],
+      "result_fields": [
+        "status",
+        "counts",
+        "gaps",
+        "settings"
+      ],
+      "recovery": "/eng_sk_help knowledge",
+      "host_routes": [
+        "terminal",
+        "menu"
+      ],
+      "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
+      "authority": "Use the local terminal. The prompt hook cannot deliver private records.",
+      "routes": [
+        {
+          "action": "gaps",
+          "suffix": "gaps",
+          "summary": "List evidence gaps without launching research."
+        },
+        {
+          "action": "investigate",
+          "suffix": "investigate",
+          "summary": "Check a requirement and propose research without external search.",
+          "effect": "write",
+          "record": true
+        },
+        {
+          "action": "search",
+          "suffix": "search",
+          "summary": "Request one authorized search page without integration.",
+          "effect": "write",
+          "record": true
+        },
+        {
+          "action": "improve",
+          "suffix": "improve",
+          "summary": "Process one authorized knowledge request once.",
+          "effect": "write",
+          "record": true
+        },
+        {
+          "action": "integrate",
+          "suffix": "integrate",
+          "summary": "Apply the exact reviewed candidate to private knowledge.",
+          "effect": "write",
+          "record": true
+        },
+        {
+          "action": "verify",
+          "suffix": "verify",
+          "summary": "Check local retrieval against the original question.",
+          "record": true
+        },
+        {
+          "action": "stats",
+          "suffix": "stats",
+          "summary": "Count saved requests and attempts."
+        },
+        {
+          "action": "report",
+          "suffix": "report",
+          "summary": "Read coverage, continuation and unresolved needs."
+        }
+      ]
     }
   ],
   "operations": [
