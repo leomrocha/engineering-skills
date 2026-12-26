@@ -5,6 +5,9 @@
 The [operator launcher](harness.md) looks up a project operation when a request arrives. The procedure command reads the same project and session. It compares input types, units, frames and conditions, lists matching requests and searches local Python filenames, functions and dictionary keys without importing the project. Its candidates require review. The command uses no language model or network service.
 
 
+For consecutive links to different sections of one Markdown file, the project reader reuses the most recent successful parse within the lookup. It checks each path, file identity, size, change time, modification time and section boundary. A missing section leaves other sections available. The next lookup reads the source again.
+
+
 1. **Inspect an operation**
 
    Run the operator from the project directory. Set `ROOT` to the runtime directory. A project with a binding can prefix each script path with `.engineering-skills/run.py`. The example uses an existing EnergyPlus arithmetic record. The [source](https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/overview/group-simulation-parameters.tex) gives six zone timesteps per hour as ten minutes per step. This exercise checks the duration calculation only.

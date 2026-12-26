@@ -207,6 +207,7 @@ def project_documents(project, retrieval):
                 "project headings must be a list of labels")
     pending = deque((root / text(name, strict=True), None, "") for name in indexes)
     documents, gaps, seen, unread = [], [], set(), []
+    previous = None
     while pending:
         path, origin, fragment = pending.popleft()
         try:
@@ -222,9 +223,15 @@ def project_documents(project, retrieval):
             if ident in seen:
                 continue
             seen.add(ident)
-            raw = path.read_bytes()
-            lines = raw.decode("utf-8").splitlines()
-            headings, slugs, fenced = markdown_sections(lines)
+            info = path.stat()
+            revision = (path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if revision != previous:
+                previous = None
+                raw = path.read_bytes()
+                lines = raw.decode("utf-8").splitlines()
+                headings, slugs, fenced = markdown_sections(lines)
+                source_digest = digest(raw)
+                previous = revision
             first, last = passage_bounds(fragment, lines, headings, slugs)
         except (ValueError, OSError, RuntimeError) as exc:
             gaps.append(
@@ -294,7 +301,7 @@ def project_documents(project, retrieval):
                 path=name,
                 index=origin,
                 fragment=fragment,
-                sha256=digest(raw),
+                sha256=source_digest,
                 passages=passages,
             )
         )

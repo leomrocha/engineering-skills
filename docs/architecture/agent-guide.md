@@ -86,6 +86,8 @@ C4Container
 
 ## Compile iteration results
 
+When checking document retrieval, count file reads separately from passage checks. The [project reader](../procedure.md) retains one parsed document within a lookup. It never carries that copy into a later request.
+
 Use the [wave report](../../kb/IMPROVEMENT-LOOP.md#compile-a-wave-from-existing-evidence) after engine closure. Supply each completed iteration once. Preserve prior reports and disclose partial timing coverage. The reader runs outside the host and makes no service call.
 
 ## Check the project Python environment

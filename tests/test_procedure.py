@@ -182,7 +182,18 @@ class Procedure(unittest.TestCase):
             ),
         )
         with patch("mcp_catalog.coordinator", side_effect=OSError("catalogue offline")):
-            result = operations.evidence(contract, {}, project=self.project)
+            read = Path.read_bytes
+            sizes = []
+
+            def measure(path):
+                raw = read(path)
+                if path == source:
+                    sizes.append(len(raw))
+                return raw
+
+            with patch.object(Path, "read_bytes", measure):
+                result = operations.evidence(contract, {}, project=self.project)
+            self.assertEqual(sizes, [source.stat().st_size])
             records = {
                 doc["fragment"]: [passage["locator"] for passage in doc["passages"]]
                 for doc in result["relevance"]["records"]
@@ -205,6 +216,46 @@ class Procedure(unittest.TestCase):
             self.assertFalse(result["relevance"]["applicable"])
             with self.assertRaisesRegex(ValueError, "no applicable method"):
                 operations.required_pins(contract, result)
+
+    def test_document_fragments_share_only_current_valid_sources(self):
+        source = self.project / "a.md"
+        index = self.project / "index.md"
+        query = dict(subject="layout", scope="layout", project_indexes=["index.md"])
+        link = self.project / "alias.md"
+        link.symlink_to(source)
+        for bad in ("missing", "L1-L40", "L50"):
+            index.write_text(f"[bad](a.md#{bad}) [one](a.md#layout) [two](alias.md#L1-L2)")
+            source.write_text(f"# Layout\n{bad}\n")
+            with patch.object(procedure, "markdown_sections", wraps=procedure.markdown_sections) as parse:
+                docs, gaps = procedure.project_documents(self.project, query)
+            self.assertEqual(parse.call_count, 2)
+            self.assertEqual([x["fragment"] for x in gaps], [bad])
+            self.assertEqual([x["sha256"] for x in docs[1:]], [digest(source.read_bytes())] * 2)
+        for bad in (b"\xff", b"\x80", b"\xfe"):
+            source.write_bytes(bad)
+            docs, gaps = procedure.project_documents(self.project, query)
+            self.assertEqual((len(docs), len(gaps)), (1, 3))
+        source.write_text("# Layout\nrestored")
+        self.assertEqual(len(procedure.project_documents(self.project, query)[0]), 3)
+
+    def test_changed_file_invalidates_the_previous_parse_within_a_lookup(self):
+        source = self.project / "a.md"
+        (self.project / "index.md").write_text("[one](a.md#layout) [two](a.md#L1-L2)")
+        query = dict(subject="layout", scope="layout", project_indexes=["index.md"])
+        bounds = procedure.passage_bounds
+        original = b"# Layout\nfirst"
+        for replacement in (b"# Layout\nsecond", b"# Layout\nthird", b"# Layout\nfourth"):
+            source.write_bytes(original)
+            def change(fragment, *args):
+                if fragment == "layout":
+                    other = self.project / "replacement.md"
+                    other.write_bytes(replacement)
+                    other.replace(source)
+                return bounds(fragment, *args)
+            with patch.object(procedure, "passage_bounds", change):
+                docs, gaps = procedure.project_documents(self.project, query)
+            self.assertEqual(gaps, [])
+            self.assertEqual([x["sha256"] for x in docs[1:]], [digest(original), digest(replacement)])
 
     def test_numbered_layout_reference_requires_a_procedure_section(self):
         index = self.project / "index.md"
