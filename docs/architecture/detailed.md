@@ -202,7 +202,7 @@ erDiagram
     }
 ```
 
-The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. A knowledge base has one database file: each program writes into it in one transaction and creates no second file. One store takes the changes of a collection. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. During an outage a verified offline copy answers, and each reply names its revision and age. [Knowledge interfaces](https://github.com/leomrocha/engineering-skills/blob/master/kb/RESOURCES.md) · [Source tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/schema.sql) · [Resource tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/resources.sql) · [Ontology](https://github.com/leomrocha/engineering-skills/blob/master/kb/ontology.sql) · [Discovery index](https://github.com/leomrocha/engineering-skills/blob/master/kb/discovery.sql)
+The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. A knowledge base has one database file: each program writes into it in one transaction. A server collection has one offline copy, and an export and a refresh write into this file. One store takes the changes of a collection. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. During an outage a verified offline copy answers, and each reply names its revision and age. [Knowledge interfaces](https://github.com/leomrocha/engineering-skills/blob/master/kb/RESOURCES.md) · [Source tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/schema.sql) · [Resource tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/resources.sql) · [Ontology](https://github.com/leomrocha/engineering-skills/blob/master/kb/ontology.sql) · [Discovery index](https://github.com/leomrocha/engineering-skills/blob/master/kb/discovery.sql)
 
 ```mermaid
 flowchart LR
@@ -210,8 +210,8 @@ flowchart LR
     writer -->|SQLite| file[("Database file")]
     writer -->|PostgreSQL| server[("Collection on the server")]
     file -->|stage, compare, switch| server
-    server -->|export, switch| new[("New database file")]
-    server -->|refresh| offline[("Verified offline copy")]
+    server -->|export, refresh| offline[("Verified offline copy: one file, one transaction")]
+    offline -->|switch| writer
     offline -->|answers during an outage| reader["Reply with the copy, its revision and age"]
     server -->|answers| reader
 ```

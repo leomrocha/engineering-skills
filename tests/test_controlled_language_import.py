@@ -201,6 +201,20 @@ def seed():
     )
 
 
+def earlier_file(root, pin, name, *more):
+    """Write the file that an earlier program made for one snapshot, with more metadata rows. Return (path, digest of the file)."""
+    path = root / name
+    with lang.open_snapshot(root, pin) as db:
+        rows = {table: db.execute("SELECT * FROM " + table).fetchall() for table in lang.COLUMNS}
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        for table, names in lang.COLUMNS.items():
+            db.execute(f"CREATE TABLE {table}({names.replace(' ', ',')})")
+            marks = ",".join("?" * len(names.split()))
+            db.executemany(f"INSERT INTO {table} VALUES({marks})", rows[table] + (list(more) if table == "metadata" else []))
+    path.chmod(0o600)
+    return path, lang.digest(path.read_bytes())
+
+
 def inventory(s):
     units = s["units"]
     counts = {kind: sum(u["kind"] == kind for u in units) for kind in lang.TYPES}
@@ -363,12 +377,7 @@ class PrivateEdition(unittest.TestCase):
         original = p.private / "issue9-selection.json"
         saved = original.read_bytes()
         named = p.private / "fixture-edition_knowledge-base.sqlite3"
-        shutil.copyfile(lang.snapshot(p.private, p.pin), named)
-        named.chmod(0o600)
-        with contextlib.closing(sqlite3.connect(named)) as db:
-            db.execute("INSERT INTO metadata VALUES('qualification', ?)", ('"pending"',))
-            db.commit()
-        pin = lang.digest(named.read_bytes())
+        _, pin = earlier_file(p.private, p.pin, named.name, ("qualification", '"pending"'))
         pointer = p.private / "issue9-candidate.json"
         binding = dict(selection, qualification="pending", file=named.name, snapshot=pin)
         pointer.write_text(json.dumps(binding))
@@ -395,7 +404,7 @@ class PrivateEdition(unittest.TestCase):
         p = self.p
         p.pin = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
         named = p.private / "fixture-knowledge.sqlite3"
-        os.rename(lang.snapshot(p.private, p.pin), named)
+        p.pin = earlier_file(p.private, p.pin, named.name)[1]
         p.cfg["snapshot_files"] = {p.pin: named.name}
         p.save()
         selected = lang.select(
@@ -420,10 +429,11 @@ class PrivateEdition(unittest.TestCase):
         p.save()
         p.build_req.update(seed=p.s, inventory=inv, inventory_digest=pin)
         new = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
+        old, new = (earlier_file(p.private, pin, file)[1] for pin, file in ((old, "old.sqlite3"), (new, "new.sqlite3")))
         p.cfg["snapshot_files"] = {old: "old.sqlite3", new: "new.sqlite3"}
         p.save()
-        for name, file in ((old, "old.sqlite3"), (new, "new.sqlite3")):
-            (p.private / (name + ".sqlite3")).rename(p.private / file)
+        pointer = p.private / "issue9-selection.json"
+        pointer.write_text(json.dumps(dict(lang.read(pointer), snapshot=old, file="old.sqlite3")))
         request = {**p.req, "snapshot": new, "previous": old}
         bytes_of_old = (p.private / "old.sqlite3").read_bytes()
         (p.private / "old.sqlite3").chmod(0o600)
@@ -453,12 +463,9 @@ class PrivateEdition(unittest.TestCase):
         first = p.publish()
         repeated = lang.dispatch(p.private, p.build_req, "build")
         self.assertEqual(first["logical_digest"], repeated["logical_digest"])
-        with contextlib.closing(
-            lang.connect(lang.snapshot(p.private, first["snapshot"]))
-        ) as a:
-            with contextlib.closing(
-                lang.connect(lang.snapshot(p.private, repeated["snapshot"]))
-            ) as b:
+        self.assertEqual(first["snapshot"], repeated["snapshot"])
+        with lang.open_snapshot(p.private, first["snapshot"]) as a:
+            with lang.open_snapshot(p.private, repeated["snapshot"]) as b:
                 for table in ("unit", "reference", "term", "metadata"):
                     self.assertEqual(
                         sorted(a.execute("SELECT * FROM " + table)),
@@ -524,41 +531,88 @@ class PrivateEdition(unittest.TestCase):
                 lang.dispatch(p.private, obj, "build")
         self.assertFalse(any(p.private.glob("*.sqlite3")))
 
-    def test_interruption_preserves_old_reader_and_rollback(self):
+    def test_interruption_preserves_the_selection_and_rollback(self):
         p = self.p
         first = p.publish()["snapshot"]
-        with contextlib.closing(lang.connect(lang.snapshot(p.private, first))) as old:
-            p.s["units"].append(
-                unit("P2", "page", physical=2, printed="B", disposition="blank")
-            )
-            inv = inventory(p.s)
-            pin = lang.digest(lang.canonical(inv).encode())
-            for grant in p.cfg["grants"]:
-                grant["inventories"].append(pin)
-            p.save()
-            p.build_req.update(inventory=inv, inventory_digest=pin)
-            newer = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
-            with (
-                mock.patch.object(
-                    lang.os, "replace", side_effect=OSError("interrupted")
-                ),
-                self.assertRaises(OSError),
-            ):
-                lang.dispatch(
-                    p.private,
-                    {**p.req, "previous": first, "snapshot": newer},
-                    "promote",
-                )
-            self.assertEqual(
-                lang.read(p.private / "issue9-selection.json")["snapshot"], first
-            )
-            p.publish(first)
+        p.s["units"].append(
+            unit("P2", "page", physical=2, printed="B", disposition="blank")
+        )
+        inv = inventory(p.s)
+        pin = lang.digest(lang.canonical(inv).encode())
+        for grant in p.cfg["grants"]:
+            grant["inventories"].append(pin)
+        p.save()
+        p.build_req.update(inventory=inv, inventory_digest=pin)
+        newer = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
+        with (
+            mock.patch.object(
+                lang.os, "replace", side_effect=OSError("interrupted")
+            ),
+            self.assertRaises(OSError),
+        ):
             lang.dispatch(
-                p.private, {**p.req, "previous": newer, "snapshot": first}, "rollback"
+                p.private,
+                {**p.req, "previous": first, "snapshot": newer},
+                "promote",
             )
-            self.assertEqual(
-                old.execute("SELECT count(*) FROM unit WHERE id='P2'").fetchone(), (0,)
-            )
+        self.assertEqual(
+            lang.read(p.private / "issue9-selection.json")["snapshot"], first
+        )
+        p.publish(first)
+        lang.dispatch(
+            p.private, {**p.req, "previous": newer, "snapshot": first}, "rollback"
+        )
+        with lang.open_snapshot(p.private, first) as old:
+            self.assertEqual(old.execute("SELECT count(*) FROM unit WHERE id='P2'").fetchone(), (0,))
+
+    def test_two_snapshots_stand_in_one_file_and_share_their_rows(self):
+        p = self.p
+        first = p.publish()["snapshot"]
+        rows = lambda: contextlib.closing(sqlite3.connect((p.private / lang.FILE).as_uri() + "?mode=ro", uri=True))
+        with rows() as db:
+            before = db.execute("SELECT count(*) FROM stored_unit").fetchone()[0]
+        p.s["units"].append(unit("P2", "page", physical=2, printed="B", disposition="blank"))
+        inv = inventory(p.s)
+        pin = lang.digest(lang.canonical(inv).encode())
+        for grant in p.cfg["grants"]:
+            grant["inventories"].append(pin)
+        p.save()
+        p.build_req.update(inventory=inv, inventory_digest=pin)
+        newer = p.publish(first)["snapshot"]
+        self.assertEqual([path.name for path in p.private.iterdir() if path.read_bytes()[:16] == b"SQLite format 3\0"], [lang.FILE])
+        with rows() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM stored_unit").fetchone()[0], before + 1)
+        for name, count in ((first, 0), (newer, 1)):
+            with lang.open_snapshot(p.private, name) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM unit WHERE id='P2'").fetchone(), (count,))
+
+    def test_a_stopped_build_keeps_the_file_and_the_selected_snapshot_answers(self):
+        p = self.p
+        p.publish()
+        p.s["units"].append(unit("P2", "page", physical=2, printed="B", disposition="blank"))
+        inv = inventory(p.s)
+        pin = lang.digest(lang.canonical(inv).encode())
+        for grant in p.cfg["grants"]:
+            grant["inventories"].append(pin)
+        p.save()
+        p.build_req.update(inventory=inv, inventory_digest=pin)
+        code = ("import json,os,pathlib,signal,sys; sys.path.insert(0, sys.argv[1]); import controlled_language as lang\n"
+                "real = lang.store_snapshot\n"
+                "def stop(db, rows):\n    real(db, rows)\n    os.kill(os.getpid(), signal.SIGKILL)\n"
+                "lang.store_snapshot = stop; lang.dispatch(pathlib.Path(sys.argv[2]), json.load(sys.stdin), 'build')")
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(ROOT / "kb"), str(p.private)], input=json.dumps(p.build_req),
+                              text=True, capture_output=True)
+        self.assertEqual(done.returncode, -9, done.stderr)
+        self.assertEqual(lang.lookup(p.private, p.query())["items"][0]["disposition"], "review_sense")
+        self.assertNotEqual(lang.dispatch(p.private, p.build_req, "build")["snapshot"], p.pin)
+
+    def test_a_changed_row_of_a_snapshot_gives_no_answer(self):
+        p = self.p
+        p.publish()
+        with contextlib.closing(sqlite3.connect(p.private / lang.FILE)) as db, db:
+            db.execute("UPDATE stored_unit SET locator='elsewhere' WHERE id='W'")
+        with self.assertRaisesRegex(lang.Failure, "snapshot_corrupt"):
+            lang.lookup(p.private, p.query())
 
     def test_revoked_cache(self):
         p = self.p
@@ -607,7 +661,7 @@ class PrivateEdition(unittest.TestCase):
         p.publish()
         existing = set(p.private.iterdir())
         with (
-            mock.patch.object(lang, "write", side_effect=OSError("interrupted")),
+            mock.patch.object(lang, "store_snapshot", side_effect=OSError("interrupted")),
             self.assertRaises(OSError),
         ):
             lang.dispatch(p.private, p.build_req, "build")
@@ -647,7 +701,7 @@ class PrivateEdition(unittest.TestCase):
         p.save()
         select = {**p.req, "previous": first, "snapshot": newer}
         with (
-            mock.patch.object(lang, "snapshot", wraps=lang.snapshot) as opened,
+            mock.patch.object(lang, "open_snapshot", wraps=lang.open_snapshot) as opened,
             self.assertRaisesRegex(lang.Failure, "pin_conflict"),
         ):
             lang.dispatch(p.private, select, "promote")
@@ -733,8 +787,7 @@ class PrivateEdition(unittest.TestCase):
         )
         p.cfg["glossary"] = "glossary-1"
         p.save()
-        path = lang.snapshot(p.private, p.pin)
-        path.chmod(0o600)
+        path = p.private / lang.FILE
         path.write_bytes(b"broken")
         self.assertEqual(
             json.loads(p.cli(p.query()).stdout)["diagnostic"], "snapshot_corrupt"

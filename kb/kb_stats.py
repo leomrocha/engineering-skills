@@ -428,7 +428,8 @@ def database_copies(*, folders=(), paths=(), project=None, config=None, data_roo
     for folder in map(Path, folders):
         if not folder.is_dir():
             raise ValueError(f'{folder}: no such folder')
-    return one_database.copies([*live, *paths], folders or [scope['project'] or scope['data_root'] or ROOT])
+    return one_database.copies([*live, *paths], folders or [scope['project'] or scope['data_root'] or ROOT], lambda count, place: print(
+        f'kb-stats: {count} files read, now in {place}', file=sys.stderr, flush=True))
 
 
 def copies_text(result):

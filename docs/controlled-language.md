@@ -109,7 +109,7 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
 
 1. The project owner provisions `.engineering-skills/private/` with mode 0700 and `issue9-access.json` with mode 0600 under the local OS account. The access record contains `project`, `uid`, `curator`, `recipient`, `purpose`, `policy`, `glossary` and `grants`. Each grant pins `operation`, `edition`, `recipient`, `purpose`, `evidence`, `representations` and `inventories`. An expiry timestamp includes a time zone. For import, promotion and rollback, the caller runs as the configured OS UID and sends the configured recipient, which must equal the configured curator. For lookup, send the configured recipient and purpose and use a lookup grant. Isolate recipients at the OS account level when they must have different file access.
 2. Prepare a candidate seed and a separately reconciled source inventory. The seed contains `edition`, `track`, `representations`, `policy`, `glossary` and `units`. Each unit uses the IDs, kind, source locator, parent, physical-page key, references and typed fields required by the runtime. The inventory includes `edition`, `track`, `representations`, per-unit SHA-256 digests in `units`, and `counts` for all kinds and approval categories. Compute JSON digests with UTF-8 bytes, sorted keys, compact separators and literal Unicode. The [authored fixture and inventory generator](../tests/test_controlled_language_import.py) provide the seed and inventory shapes. A candidate-derived inventory exercises the synthetic structure. A publisher source needs independent inventory and operation-specific permission.
-3. Save a build request as `build-a.json` with `project`, `recipient`, `purpose`, `edition`, `seed`, `inventory` and `inventory_digest`. The project and edition must match the grant. Use `build-b.json` for a second candidate. In the synthetic example, candidate B retains candidate A and adds one fixture page. The build returns the immutable `snapshot` digest. Use that digest in the selection requests.
+3. Save a build request as `build-a.json` with `project`, `recipient`, `purpose`, `edition`, `seed`, `inventory` and `inventory_digest`. The project and edition must match the grant. Use `build-b.json` for a second candidate. In the synthetic example, candidate B retains candidate A and adds one fixture page. The build writes each snapshot into the one file `issue9-snapshots.sqlite3`, where a row that several snapshots hold stands once. It returns the `snapshot` digest of the rows, and each read tests this digest. A file `DIGEST.sqlite3` of an earlier build stays readable. Use that digest in the selection requests.
 
    ```sh
    uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py build < build-a.json
@@ -155,7 +155,6 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
    candidate = json.loads(Path("build-b-result.json").read_bytes())
    candidate.pop("counts")
    candidate["rights_record"] = "issue9-access.json"
-   candidate["file"] = candidate["snapshot"] + ".sqlite3"
    pointer = private / "issue9-candidate.json"
    with open(pointer, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
        json.dump(candidate, file)
@@ -166,7 +165,7 @@ The first invocation returns `verified_revision` with `recheck_can_correct: fals
    uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/controlled_language.py inspect-candidate < inspect-b.json
    ```
 
-   The result includes `review_candidate: true`, B's digest and the fixture sense. The selection still points to A. For a separately named immutable file, the candidate pointer uses its database basename under `file`. To select that named file later, map its verified digest to its basename in `issue9-access.json` under `snapshot_files` and retain the digest-named copy for retention checks and rollback. Qualification marked `pending` permits candidate inspection and blocks promotion and ordinary lookup.
+   The result includes `review_candidate: true`, B's digest and the fixture sense. The selection still points to A. For a separately named immutable file, the candidate pointer uses its database basename under `file`. To select that named file later, map its verified digest to its basename in `issue9-access.json` under `snapshot_files` and keep this file for retention checks and rollback. Qualification marked `pending` permits candidate inspection and blocks promotion and ordinary lookup.
 6. In the disposable project, remove the lookup grant and repeat the same selected lookup and candidate inspection. Both exit 2 and return `{"diagnostic":"permission_missing","status":"unavailable"}`. Keep private access records, snapshots and retrieved content inside the authorized project.
 
 ## Audit a release document

@@ -50,7 +50,8 @@ def _split(table):
 def all_columns(db, table):
     """The names of all columns of a table, in table order. table: NAME or SCHEMA.NAME."""
     schema, name = _split(table)
-    return [r[1] for r in db.execute(f'PRAGMA {schema}.table_info({name})')]
+    name = name.replace('"', '""')
+    return [r[1] for r in db.execute(f'PRAGMA {schema}.table_info("{name}")')]
 
 
 def content_columns(db, table):

@@ -4,8 +4,9 @@ Commands (one JSON object on stdout; --kb ALIAS names the collection):
   stage            copy one consistent state of the file in batches. A repeated call continues, and writes changed batches only
   compare          compare each record and a set of searches of the file and of the server
   switch           --to postgresql: make the server the writer. --to sqlite --file FILE: make an exported file the writer
-  export --to FILE write the complete present state of the server into a new SQLite file
-  refresh          bring the offline copy of the project to the present state. The earlier copy answers until the new one is verified
+  export --to FILE write the complete present state of the server into one SQLite file, in one transaction on this file
+  refresh          bring the offline copy of the project to the present state, in one transaction on this file: its changed rows only.
+                   The earlier content answers until the new content is verified
   settle           read the receipts of the writes without an answer, and close the ones with a known result
   create           make an empty collection of the present layer on the server
   load FILE        load ontology records, one savepoint for each record (as kb/ontology.py load --per-record)
@@ -29,6 +30,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import stat
 import sys
@@ -38,6 +40,7 @@ import uuid
 import collection_store as store
 import one_database
 from collection_store import StoreFault, file_sha256
+from resource_store import end_stopped_write
 import storage_state
 
 SIDE_FILES = ('kb.json', 'checks.json', 'sources.jsonl')
@@ -550,13 +553,14 @@ def write_marker(path, collection, writer, generation, state, **more):
     replace_json(store.writer_file(path), dict(format=store.WRITER, version=1, collection=collection, writer=writer, generation=generation, state=state, **more))
 
 
-def write_receipt(path, collection, revision, *, to=None, refreshed_at=None, **more):
-    """Write the receipt of the file at path. to: the place that the file gets later, with its receipt."""
-    receipt = dict(format=store.RECEIPT, version=1, collection=collection, revision=revision,
-                   refreshed_at=refreshed_at or storage_state.now().isoformat(timespec='seconds'), coverage='complete', bytes=path.stat().st_size,
-                   sha256=file_sha256(path), **more)
-    replace_json(store.receipt_file(to or path), receipt)
-    return receipt
+def receipt_of(collection, revision, refreshed_at, coverage='complete', **more):
+    return dict(format=store.RECEIPT, version=1, collection=collection, revision=revision, refreshed_at=refreshed_at, coverage=coverage, **more)
+
+
+def write_receipt(path, collection, revision):
+    """Write the receipt of the file at path."""
+    replace_json(store.receipt_file(path), receipt_of(collection, revision, storage_state.now().isoformat(timespec='seconds'), bytes=path.stat().st_size,
+                                                      sha256=file_sha256(path)))
 
 
 def read_receipt(path):
@@ -803,42 +807,27 @@ def switch_to_file(target, args):
 # Export
 
 def export(target, to, *, offline=False):
-    """Write the present state of the server into a file, compare it, and put it in place with its receipt.
+    """Bring one file to the present state of the server, compare it and give it its receipt. No second database file exists at any moment.
 
-    One transaction gives the records and the comparison, so a write of another command does not stop the export. The file
-    of an earlier export answers until the new one is complete, and its receipt names both files during the replacement."""
-    import postgres_writer as writer
+    One transaction of the server gives the records and the comparison, so a write of another command does not stop the export.
+    One transaction of SQLite writes the changed rows into the file at its place: an error, a full disk or a stopped process
+    leaves the earlier content. The receipt names the earlier and the new content before the commit, so it describes the file
+    after a stop at each point."""
     path = Path(to).absolute()
     with session_of(target) as session:
         row = present_copy(session, offline)
+        require_one_copy(target, path)
         original = session.one("SELECT content FROM kb_origin WHERE kind='file' AND name='original'")
         require_export(target, path, original)
         path.parent.mkdir(parents=True, exist_ok=True)
         path = path.parent.resolve() / path.name
         held_place = held_folder(path)
-        remove_parts(path)
-        previous = require_export(target, path, original)
-        part = path.with_name(f'.{path.name}.{os.getpid()}.part')
-        refreshed_at = storage_state.now().isoformat(timespec='seconds')
         try:
-            session.run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
-            with session.unlimited():
-                revision, mark, refused = session.one('SELECT revision FROM kb_state'), state_mark(session), refused_count(session)
-                counts, restored = write_file(session, part)
-            check_file(session, part)
-            session.run('COMMIT')
-            facts = dict(state_mark=mark, **file_facts(part, counts, refused))
-            kept, held = keep_changed(path, previous, part), fitting(path, previous)
-            if held is not None:
-                facts['earlier'] = {name: value for name, value in held.items() if name not in ('format', 'version', 'collection', 'coverage', 'earlier')}
-            receipt = write_receipt(part, target.collection, revision, to=path, refreshed_at=refreshed_at, **facts)
-            write_marker(path, target.collection, 'postgresql', row['generation'], 'done')
-            os.replace(part, path)
-            receipt.pop('earlier', None)
-            replace_json(store.receipt_file(path), receipt)
+            remove_parts(path)
+            end_stopped_write(path)
+            previous = require_export(target, path, original)
+            counts, restored, revision, kept = write_state(target, session, path, previous, row['generation'])
         finally:
-            for file in (part, Path(f'{part}-journal'), store.receipt_file(part)):
-                file.unlink(missing_ok=True)
             os.close(held_place)
         left = []
         for row in session.run("SELECT name,content FROM kb_origin WHERE kind='file' AND name<>'original' ORDER BY name"):
@@ -851,8 +840,95 @@ def export(target, to, *, offline=False):
                 kept_files=left, **({'kept_files_reason': 'the folder held these files with another content before the export, and the commands on the '
                                                           'exported file read them: name a folder of its own when they belong to another knowledge base'} if left else {}),
                 **({'changed_file': str(kept), 'changed_file_reason': 'the content of the earlier file differed from its receipt. This record holds each row '
-                                                                      'that differs between the earlier file and the new one. No second database file exists'}
+                                                                      'that differs between the earlier content and the new one. No second database file exists'}
                    if kept else {}))
+
+
+def require_one_copy(target, path):
+    """Stop before the first byte of a second file when the project keeps an exported offline copy of this collection at another
+    place. The original file of a switch, which has file_mode in its marker, is no target of an export."""
+    copy = target.route.offline_copy
+    if copy is None or not copy.is_file() or path == copy.absolute() or store.same_file(path, [copy]):
+        return
+    receipt, marker = read_receipt(copy), store.read_writer(copy)
+    if receipt is not None and receipt.get('collection') == target.collection and marker is not None and 'file_mode' not in marker:
+        raise StoreFault('receipt', (f'the command writes no second database file of a knowledge base. The existing file is {copy}. This call writes into it: '
+                                     f'kb/collection_load.py refresh --kb {target.kb} --save. For another place, first move the file with its receipt '
+                                     f'{store.receipt_file(copy).name}, then name the new place with refresh --to FILE'))
+
+
+CACHE_KIB = 1 << 20     # changed pages up to 1 GiB stay in memory until the commit, and readers read the earlier content meanwhile
+
+
+def write_state(target, session, path, previous, generation):
+    """Write the state of the server into the file at path in one transaction. previous: the receipt of this file, or None for a free
+    place. Return ({table: rows}, count of the returned refused records, revision, record of the local changes or None)."""
+    refreshed_at = storage_state.now().isoformat(timespec='seconds')
+    # A stopped export to a free place leaves a file without content and a receipt with the coverage none.
+    new = previous is None or previous.get('coverage') == 'none' and not path.stat().st_size
+    held, record, written = None if new else fitting(path, previous), None, False
+    receipt = store.receipt_file(path)
+    header = None if new else open(path, 'rb')      # open until the end: POSIX ends the SQLite locks of a process with the close of a handle
+    try:
+        found = header and os.pread(header.fileno(), 100, 0)
+        session.run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        with session.unlimited():
+            revision, state, refused = session.one('SELECT revision FROM kb_state'), state_mark(session), refused_count(session)
+        if new:
+            replace_json(receipt, receipt_of(target.collection, revision, refreshed_at, 'none'))
+        elif held is None:
+            record = keep_changed(path, previous, revision)
+        with closing(sqlite3.connect(path.as_uri() + '?mode=rwc', uri=True, timeout=120, isolation_level=None)) as db:
+            try:
+                db.execute(f'PRAGMA cache_size=-{CACHE_KIB}')
+                if not new and db.execute('PRAGMA journal_mode=DELETE').fetchone()[0] != 'delete':
+                    raise StoreFault('receipt', f'{path.name} has a write-ahead log that another program uses. The file stays as it is')
+                db.execute('BEGIN IMMEDIATE')
+                before = found      # the log of a file in WAL mode went into the file before the transaction
+                found = header and os.pread(header.fileno(), 100, 0)
+                if before and before[18:19] == b'\1' and before != found:
+                    raise StoreFault('receipt', f'another program changed {path.name} during the command. The file keeps this change: repeat the command')
+                with session.unlimited():
+                    counts, restored = write_file(session, db, trusted=held is not None, record=record)
+            except (sqlite3.Error, UnicodeDecodeError) as error:
+                if record is None:
+                    raise
+                raise StoreFault('receipt', f'{path.name} differs from its receipt, and the program cannot replace its rows ({error}). The file stays in its '
+                                            'place without a change: move it to another folder, then repeat the command') from error
+            check_file(session, db)
+            session.run('COMMIT')
+            ident = secrets.randbits(31)
+            db.execute(f'PRAGMA application_id={ident}')
+            facts = receipt_of(target.collection, revision, refreshed_at, state_mark=state, **file_facts(db, counts, refused))
+            size = db.execute('PRAGMA page_count').fetchone()[0] * db.execute('PRAGMA page_size').fetchone()[0]
+            counter = int.from_bytes(found[24:28] if found else b'', 'big') + 1 & 0xFFFFFFFF
+            mark = store.write_mark(bytes(24) + counter.to_bytes(4, 'big') + bytes(40) + ident.to_bytes(4, 'big'))
+            earlier = {} if held is None else dict(earlier={name: value for name, value in held.items() if name not in (
+                'format', 'version', 'collection', 'coverage', 'earlier')})
+            if record is not None:
+                record.finish()
+            replace_json(receipt, dict(facts, bytes=size, write_mark=mark, **earlier))
+            write_marker(path, target.collection, 'postgresql', generation, 'done')
+            db.execute('COMMIT')
+            written = True
+        with open(path, 'rb') as file:
+            digest = hashlib.file_digest(file, 'sha256').hexdigest()
+            if store.write_mark(os.pread(file.fileno(), 100, 0)) != mark:
+                raise StoreFault('receipt', (f'another program changed {path.name} directly after the command wrote it. The file keeps this change: '
+                                             'repeat the command'))
+        replace_json(receipt, dict(facts, bytes=size, sha256=digest))
+    except BaseException:
+        if not written:         # the receipt still names the earlier content
+            if record is not None:
+                record.drop()
+            if new:
+                for file in (path, Path(f'{path}-journal'), receipt, store.writer_file(path)):
+                    file.unlink(missing_ok=True)
+        raise
+    finally:
+        if header is not None:
+            header.close()
+    return counts, restored, revision, record and record.path
 
 
 def held_folder(path):
@@ -902,29 +978,20 @@ def require_export(target, path, original):
     return receipt if path.exists() else None
 
 
-def keep_changed(path, receipt, part):
-    """Write a record of each row that differs between a file whose content differs from its receipt and the new file part,
-    so that no local change is lost. Return the record. A file that the program cannot read keeps its place."""
-    if receipt is None or fitting(path, receipt) is not None:
-        return None
+def keep_changed(path, receipt, revision):
+    """The open record of the rows that differ between a file whose content differs from its receipt and the new content of the
+    revision, so that no local change is lost."""
     digest = file_sha256(path)
-    found = path.with_name(f'{path.name}.changed-{digest[:12]}.jsonl')
-    header = dict(format='kb-changed-copy', version=1, file=path.name, receipt_sha256=receipt.get('sha256'), found_sha256=digest,
-                  new_sha256=file_sha256(part), recorded_at=storage_state.now().isoformat(timespec='seconds'))
-    try:
-        one_database.write_changes(path, part, found, header)
-    except (sqlite3.Error, UnicodeDecodeError) as error:
-        raise StoreFault('receipt', f'{path.name} differs from its receipt, and the program cannot read its rows ({error}). The file stays in its place, '
-                                    'and the command wrote no new file: move it to another folder, then repeat the command') from error
-    return found
+    return one_database.ChangeRecord(path.with_name(f'{path.name}.changed-{digest[:12]}.jsonl'), dict(
+        format='kb-changed-copy', version=1, file=path.name, receipt_sha256=receipt.get('sha256'), found_sha256=digest, new_revision=revision,
+        recorded_at=storage_state.now().isoformat(timespec='seconds')))
 
 
 def fitting(path, receipt):
     """The part of a receipt that describes the present file, or None."""
     if receipt is None:
         return None
-    parts = [part for part in (receipt, receipt.get('earlier')) if isinstance(part, dict)]
-    return next((part for part in parts if part.get('bytes') == path.stat().st_size and part.get('sha256', '') in ('', store.file_digest(path))), None)
+    return next((part for part in (receipt, receipt.get('earlier')) if isinstance(part, dict) and store.describes(part, path)), None)
 
 
 def state_mark(session):
@@ -933,18 +1000,19 @@ def state_mark(session):
                        'FROM kb_origin)')
 
 
-def file_facts(path, counts, refused):
+def file_facts(db, counts, refused):
     """What an exported file holds and gives: the keys scope, operations and contents of its receipt."""
     from mcp_catalog import capabilities
     from postgres_store import KINDS, SOURCE_KINDS
-    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
-        db.row_factory = sqlite3.Row
-        try:
-            (layers, tools), other = capabilities(db, file_checked=True), None
-        except (ValueError, sqlite3.Error) as error:        # a collection of other tables: the knowledge server gives no tool for it
-            layers, tools, other = [], [], str(error)
-        rules = db.execute('SELECT count(*) FROM kb_inference_rule').fetchone()[0] if 'kb_inference_rule' in counts else 0
-        words = bool(db.execute("SELECT 1 FROM sqlite_schema WHERE name IN ('statement_fts','resource_fts')").fetchone())
+    db.row_factory = sqlite3.Row
+    try:
+        (layers, tools), other = capabilities(db, file_checked=True), None
+    except (ValueError, sqlite3.Error) as error:        # a collection of other tables: the knowledge server gives no tool for it
+        layers, tools, other = [], [], str(error)
+    finally:
+        db.row_factory = None
+    rules = db.execute('SELECT count(*) FROM kb_inference_rule').fetchone()[0] if 'kb_inference_rule' in counts else 0
+    words = bool(db.execute("SELECT 1 FROM sqlite_schema WHERE name IN ('statement_fts','resource_fts')").fetchone())
     supported = [*tools, *(['fact_record'] if 'facts' in tools else []), 'search_kbs', *([] if 'impact' in tools else ['impact'])] if tools else []
     server = [*(tool for tool, _, _ in KINDS.values()), *SOURCE_KINDS, 'fact_record'] if 'ontology' in layers else ['statements', 'statement_source']
     return dict(scope=dict(records='all', tables=counts, refused_records=refused),
@@ -962,8 +1030,10 @@ def refresh(target, to=None, *, save=False):
         raise StoreFault('absent', f'the setting of {target.kb} names no offline copy: give --to FILE')
     path = Path(to or configured).absolute()
     path = path.parent.resolve() / path.name
+    end_stopped_write(path)
     with session_of(target) as session:
         row, moment = present_copy(session, True), storage_state.now().isoformat(timespec='seconds')
+        require_one_copy(target, path)
         original = session.one("SELECT content FROM kb_origin WHERE kind='file' AND name='original'")
         try:
             previous = require_export(target, path, original)
@@ -1053,7 +1123,7 @@ def ready_for_an_outage(path):
 
 
 def remove_parts(path):
-    """Remove the temporary files that an ended export to this path left."""
+    """Remove the unfinished receipts and records of an ended export to this path, and the unfinished file of an earlier program."""
     for file in path.parent.glob('.*.part*') if path.parent.is_dir() else ():
         found = re.fullmatch(rf'\.{{1,2}}{re.escape(path.name)}(?:\.writer\.json|\.copy\.json|\.changed-[0-9a-f]{{12}}\.jsonl)?\.(\d+)\.part(?:-journal|\.copy\.json(?:\.\d+\.part)?)?', file.name)
         if found and not running(int(found[1])):
@@ -1070,42 +1140,124 @@ def running(process):
     return True
 
 
-def write_file(session, path):
-    """Write the tables, the rows and the other objects of kb_origin. Return ({table: rows}, count of the returned refused records)."""
+def write_file(session, db, *, trusted=False, record=None):
+    """Bring the open transaction of db to the tables, the rows and the other objects of kb_origin, and write the rows only that differ.
+
+    trusted: the receipt describes the file, so its word indexes belong to its rows. record: the ChangeRecord that takes each
+    difference. Return ({table: rows}, count of the returned refused records)."""
+    origin = [(row['kind'], row['name'], row['content']) for row in session.run('SELECT kind,name,content FROM kb_origin ORDER BY position')
+              if row['kind'] in ('table', 'virtual', 'index', 'view', 'trigger')]
+    wanted = {name: sql for _, name, sql in origin}
+
+    def own():
+        shadow = shadow_tables(db)
+        return {name: (kind, sql) for kind, name, sql in db.execute('SELECT type,name,sql FROM sqlite_schema WHERE sql IS NOT NULL').fetchall()
+                if name not in shadow and not name.startswith('sqlite_')}
+    kinds = {name: 'table' if kind == 'virtual' else kind for kind, name, _ in origin}
+    db.text_factory = one_database.text_of
+    present, changed = own(), not trusted
+    if record is not None:
+        for name in sorted(present.keys() | wanted.keys()):
+            (kind, one), other = present.get(name, (kinds.get(name), None)), wanted.get(name)
+            if one != other:
+                record.add('sqlite_schema', dict(type=kind, name=name), one and dict(sql=one), other and dict(sql=other))
+    # A trigger would write rows of its own. A dropped table takes its indexes along.
+    order = {'trigger': 0, 'view': 1, 'index': 2, 'table': 3}
+    for name, (kind, sql) in sorted(present.items(), key=lambda item: order[item[1][0]]):
+        if kind == 'trigger' or sql != wanted.get(name):
+            if kind == 'table' and record is not None and one_database.holds_rows(name, sql):
+                for row in one_database.rows_with_names(db, name):
+                    record.add(name, row, row, None)
+            db.execute(f'DROP {kind} IF EXISTS {one_database.quoted(name)}')
+    present = own()
+    for kind, name, sql in origin:
+        if kind in ('table', 'virtual') and name not in present:
+            db.execute(sql)
+            changed = True
+    counts, restored = {}, 0
+    tables = read_layout(db)[0]
+    db.execute('PRAGMA temp.cache_size=-65536')
+    for name, table in tables.items():
+        more, count = write_rows(session, db, table, name not in present, record)
+        restored += count
+        changed = changed or more
+        counts[name] = db.execute(f'SELECT count(*) FROM {one_database.quoted(name)}').fetchone()[0]
+    present = own()
+    for kind, name, sql in origin:
+        if kind in ('index', 'view', 'trigger') and name not in present:
+            db.execute(sql)
+    version = session.run("SELECT content FROM kb_origin WHERE name='user_version'")
+    db.execute(f"PRAGMA user_version={int(version[0]['content'] if version else 0)}")
+    db.text_factory = str
+    if changed:
+        rebuild(db, {name: sql for kind, name, sql in origin if kind == 'virtual' and name not in tables})
+    return counts, restored
+
+
+def write_rows(session, db, table, new, record):
+    """Bring one table to the rows of the server and to its refused records. Return (True after a change, count of the refused records).
+
+    The first pass notes the key of each equal row in a temporary table and then deletes each other row, so the second pass
+    inserts the absent rows without a conflict of a unique column. new: the table has no row, and one pass is enough."""
     import postgres_writer as writer
     import sqlite_forms
-    psycopg = writer.driver()
-    origin = session.run('SELECT kind,name,content FROM kb_origin ORDER BY position')
-    counts, restored = {}, 0
-    with closing(sqlite3.connect(path, isolation_level=None)) as db:
-        db.execute('PRAGMA foreign_keys=OFF')
-        db.execute('BEGIN')
-        for row in origin:
-            if row['kind'] in ('table', 'virtual'):
-                db.execute(row['content'])
-        tables = read_layout(db)[0]
-        for name, table in tables.items():
-            names = writer.stored_names(table)
-            columns = ','.join(column if place == 0 and table['rowid'] else sqlite_forms.lite(column) for place, column in enumerate(names))
-            insert = f"INSERT INTO {sqlite_forms.lite(name)}({columns}) VALUES({','.join('?' * len(names))})"
-            count = 0
-            with session.db.cursor(name='export', row_factory=psycopg.rows.tuple_row) as cursor:
-                cursor.itersize = writer.PAGE
-                cursor.execute(writer.form('SELECT {} FROM {}.{} ORDER BY {}', writer.column_list(names), writer.quoted(session.schema), writer.quoted(name),
-                                           writer.column_list(writer.order_columns(table))))
-                while found := cursor.fetchmany(writer.PAGE):
-                    db.executemany(insert, found)
-                    count += len(found)
-            for row in session.run('SELECT record FROM kb_refused WHERE table_name=%s ORDER BY record_key', [name]):
-                restored += return_record(db, name, table, names, json.loads(row['record']))
-            counts[name] = db.execute(f'SELECT count(*) FROM {sqlite_forms.lite(name)}').fetchone()[0]
-        for row in origin:
-            if row['kind'] in ('index', 'view', 'trigger'):
-                db.execute(row['content'])
-        db.execute(f"PRAGMA user_version={int(next((row['content'] for row in origin if row['name'] == 'user_version'), 0))}")
-        rebuild(db, {row['name']: row['content'] for row in origin if row['kind'] == 'virtual' and row['name'] not in tables})
-        db.execute('COMMIT')
-    return counts, restored
+    name, names, keys = table['name'], writer.stored_names(table), writer.order_columns(table)
+    lite = lambda column: column if column == 'rowid' and table['rowid'] else sqlite_forms.lite(column)
+    columns, places = ','.join(map(lite, names)), [names.index(key) for key in keys]
+    where = ' AND '.join(f'{lite(key)}=?' for key in keys)
+    select = f'SELECT {columns} FROM {sqlite_forms.lite(name)}'
+    ident = lambda row: writer.row_text([row[place] for place in places])
+    label = [names.index(column['name']) for column in table['columns'] if column['key']] or places
+    named = lambda row: ({names[place]: row[place] for place in label}, {key: value for key, value in zip(names, row) if key != 'rowid' or label == places})
+    noted = {}          # {key of a record: [key, earlier row, new row]}
+
+    def note(row, side):
+        if record is not None:
+            key, values = named(row)
+            noted.setdefault(writer.row_text(list(key.values())), [key, None, None])[side] = values
+
+    def pages():
+        with session.db.cursor(name='export', row_factory=writer.driver().rows.tuple_row) as cursor:
+            cursor.itersize = writer.PAGE
+            cursor.execute(writer.form('SELECT {} FROM {}.{} ORDER BY {}', writer.column_list(names), writer.quoted(session.schema), writer.quoted(name),
+                                       writer.column_list(keys)))
+            while found := cursor.fetchmany(writer.PAGE):
+                yield found
+
+    db.execute('CREATE TEMP TABLE IF NOT EXISTS equal_row(key TEXT PRIMARY KEY) WITHOUT ROWID')
+    db.execute('DELETE FROM temp.equal_row')
+    total = equal = 0
+    if not new:
+        for found in pages():
+            total += len(found)
+            same = [(ident(row),) for row in found if db.execute(f'{select} WHERE {where}', [row[place] for place in places]).fetchone() == row]
+            equal += len(same)
+            db.executemany('INSERT INTO temp.equal_row VALUES(?)', same)
+    kept = lambda row: db.execute('SELECT 1 FROM temp.equal_row WHERE key=?', (ident(row),)).fetchone()
+    gone = [] if new else [[row[place] for place in places] for row in db.execute(select) if not kept(row)]
+    if record is not None:
+        for key in gone:
+            note(db.execute(f'{select} WHERE {where}', key).fetchone(), 1)
+    db.executemany(f'DELETE FROM {sqlite_forms.lite(name)} WHERE {where}', gone)
+    if new or equal < total:
+        insert = f"INSERT INTO {sqlite_forms.lite(name)}({columns}) VALUES({','.join('?' * len(names))})"
+        for found in pages():
+            rows = found if new else [row for row in found if not kept(row)]
+            db.executemany(insert, rows)
+            total += len(rows) if new else 0
+            for row in rows if record is not None else ():
+                note(row, 2)
+    restored = 0
+    for row in session.run('SELECT record FROM kb_refused WHERE table_name=%s ORDER BY record_key', [name]):
+        restored += return_record(db, name, table, names, json.loads(row['record']))
+    if record is not None:
+        for key, before, after in noted.values():
+            if after is None:       # a refused record can stand in the file again
+                found = db.execute(f"{select} WHERE {' AND '.join(f'{lite(column)} IS ?' for column in key)}", list(key.values())).fetchone()
+                after = found and named(found)[1]
+            if before != after:
+                record.add(name, key, before, after)
+    return bool(gone) or (total if new else equal < total) or restored > 0, restored
 
 
 def stored_value(value):
@@ -1143,20 +1295,20 @@ def rebuild(db, indexes):
             rebuild_resource_index(db)
 
 
-def check_file(session, path):
-    """Compare a written file with the server: integrity, then each record."""
+def check_file(session, db):
+    """Compare the written content of an open transaction with the server: integrity, then each record."""
     import postgres_writer as writer
     differences = []
-    with open_source(path) as db, session.unlimited():
+    with session.unlimited():
         if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok' and not refused_count(session):
-            raise StoreFault('server', 'the written file fails the integrity check of SQLite, so no file takes its place')
+            raise StoreFault('server', 'the written content fails the integrity check of SQLite, so the file keeps its earlier content')
         extra = {row['table_name'] for row in session.run('SELECT DISTINCT table_name FROM kb_refused')}
         for name, table in read_layout(db)[0].items():
             found = []
             compare_table(session, writer.TableSource(db, table), set(), found)
             differences += [text for text in found if not (name in extra and 'the server has no record' in text)]
     if differences:
-        raise StoreFault('server', 'the server changed during the export, or the file differs. No file took its place: ' + '; '.join(differences))
+        raise StoreFault('server', 'the server changed during the export, or the file differs. The file keeps its earlier content: ' + '; '.join(differences))
 
 
 # The operation of a write command

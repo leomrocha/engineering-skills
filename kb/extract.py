@@ -219,6 +219,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
 import error_document  # noqa: E402
+from one_database import log_file, readable_database  # noqa: E402
 import paths  # noqa: E402
 import settings  # noqa: E402
 
@@ -731,40 +732,10 @@ def has_database_header(src):
         return stream.read(len(DATABASE_HEADER)) == DATABASE_HEADER
 
 
-def _log_file(src):
-    """The write-ahead log SRC-wal of the SQLite file src when it holds bytes, else None."""
-    log = Path(str(src) + "-wal")
-    return log if log.is_file() and log.stat().st_size else None
-
-
 def log_digest(src):
-    """The SHA-256 of the write-ahead log of the SQLite file src (_log_file), or None without a log."""
-    log = _log_file(src)
+    """The SHA-256 of the write-ahead log of the SQLite file src (log_file), or None without a log."""
+    log = log_file(src)
     return sha256_file(log) if log else None
-
-
-@contextmanager
-def readable_database(src):
-    """A connection that reads the SQLite file src in its place, with the committed rows of its write-ahead log, and
-    changes no file of the source folder. The function writes no second file. Without a log, immutable=1 opens src.
-    With a log and its index file SRC-shm, another program can have src open, and mode=ro reads through this index.
-    With a log and no index file, a read with mode=ro creates SRC-shm. So the connection holds an exclusive lock, which
-    keeps the index in memory, writes no row (query_only) and leaves the log as it is when it closes. This read needs
-    the right to write src, because SQLite asks for it for the lock: without the right, sqlite3.Error states this."""
-    src = Path(src).absolute()
-    if _log_file(src) is None:
-        mode = "?mode=ro&immutable=1"
-    else:
-        mode = "?mode=ro" if Path(str(src) + "-shm").exists() else "?mode=rw"
-    if mode == "?mode=rw" and not (os.access(src, os.W_OK) and os.access(_log_file(src), os.W_OK)):
-        raise sqlite3.OperationalError(f"the log {src.name}-wal holds rows, and SQLite reads them only with the right to "
-                                       f"write {src.name} and its log or with the index file {src.name}-shm")
-    with closing(sqlite3.connect(src.as_uri() + mode, uri=True)) as connection:
-        if mode == "?mode=rw":
-            connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
-            connection.execute("PRAGMA locking_mode=EXCLUSIVE")
-        connection.execute("PRAGMA query_only=ON")
-        yield connection
 
 
 JOURNAL_HEADER = bytes.fromhex("d9d505f920a163d7")  # first 8 bytes of a rollback journal of an unfinished write
@@ -798,7 +769,7 @@ def is_knowledge_base(src):
         return set(KB_TABLES) <= names
 
     main_file = src.absolute().as_uri() + "?mode=ro&immutable=1"
-    return holds_tables(lambda: closing(sqlite3.connect(main_file, uri=True))) or _log_file(src) is not None and holds_tables(
+    return holds_tables(lambda: closing(sqlite3.connect(main_file, uri=True))) or log_file(src) is not None and holds_tables(
         lambda: readable_database(src))
 
 

@@ -2,21 +2,23 @@
 
 A knowledge base has exactly one database file. A write of the complete content runs in one transaction on this file
 (OneConnection.begin_whole), and the rollback journal of SQLite gives the earlier content back after an error, a full
-disk or a stopped process. No program writes a second complete database, on disk or in memory.
+disk or a stopped process. The exported offline copy of a server collection follows the same rule (kb/collection_load.py): it
+stands beside the original file of the switch, which keeps its state.
 
 Parts:
   OneConnection      a connection whose nested transactions and scripts stay inside one transaction
   replace_content    empties the file inside the transaction and keeps each earlier row in hist_replaced_row
   settle_replaced    removes the kept rows that the new content holds with equal values
-  write_changes      the record of the differences between a changed offline copy and its new export (JSON Lines)
+  ChangeRecord       the record of the differences between a changed offline copy and its new content (JSON Lines)
   require_only       stops a program before the first byte of a second knowledge base file
+  file_of            finds the file of a knowledge base from its documents and statements
   copies             lists each second file and each second name of a knowledge base; kb/kb_stats.py --copies
 
 Form of a stored row: a JSON object from column name to value. {"blob": HEX} holds a BLOB, {"real": "inf"} an infinite
 number and {"text_bytes": HEX} a text that is no valid UTF-8.
 """
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import math
@@ -24,6 +26,7 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import time
 
 from row_write import HISTORY_TABLE, TIME_COLUMNS, all_columns, time_tables, utc_now
 
@@ -167,7 +170,8 @@ class _Bytes(bytes):
     """A stored text that is no valid UTF-8."""
 
 
-def _text(data):
+def text_of(data):
+    """The text_factory of a connection that also reads a text that is no valid UTF-8."""
     try:
         return data.decode()
     except UnicodeDecodeError:
@@ -194,7 +198,7 @@ def row_text(names, row):
 
 def rows_of(db, sql, params=()):
     """The rows of a query, also with a text that is no valid UTF-8."""
-    earlier, db.text_factory = db.text_factory, _text
+    earlier, db.text_factory = db.text_factory, text_of
     factory, db.row_factory = db.row_factory, None
     try:
         cursor = sqlite3.Connection.execute(db, sql, params)
@@ -205,6 +209,33 @@ def rows_of(db, sql, params=()):
             yield row
     finally:
         db.text_factory = earlier
+
+
+def rows_with_names(db, table):
+    """Each row of a table as {column: value}. An FTS5 table gives its rowid too."""
+    names = all_columns(db, table)
+    if db.execute('SELECT 1 FROM main.sqlite_schema WHERE name=? AND sql LIKE ?', (table, 'CREATE VIRTUAL%')).fetchone():
+        names = ['rowid', *names]
+    for row in rows_of(db, f"SELECT {','.join(name if name == 'rowid' else quoted(name) for name in names)} FROM main.{quoted(table)}"):
+        yield dict(zip(names, row))
+
+
+def holds_rows(name, sql):
+    """True for a table with rows of its own: each ordinary table, and an FTS5 table that keeps its text and that no program of
+    kb/ computes."""
+    from sqlite_forms import DERIVED_INDEXES
+    words = ''.join(sql.lower().split())
+    return not words.startswith('createvirtual') or name not in DERIVED_INDEXES and 'usingfts5(' in words and 'content=' not in words
+
+
+def _index_tables(db, name, sql):
+    """The tables that hold the only content of a virtual table without readable rows (another module than FTS5, or an FTS5
+    index without a content table)."""
+    from sqlite_forms import DERIVED_INDEXES
+    words = ''.join(sql.lower().split())
+    if name in DERIVED_INDEXES or 'usingfts5(' in words and 'content=' in words and "content=''" not in words and 'content=""' not in words:
+        return []
+    return [row[1] for row in db.execute('PRAGMA main.table_list') if row[2] == 'shadow' and row[1].startswith(name + '_')]
 
 
 # Replacement of the complete content
@@ -220,18 +251,23 @@ def replace_content(db, digest):
                          "name NOT LIKE 'sqlite\\_%' ESCAPE '\\'", (HISTORY_TABLE,)).fetchall()
     shadow = {row[1] for row in db.execute('PRAGMA main.table_list') if row[2] == 'shadow'}
     objects = [row for row in map(tuple, objects) if row[1] not in shadow and row[2] not in shadow]
-    for table in time_tables(db):
-        names = all_columns(db, table)
-        found = rows_of(db, f"SELECT {','.join(map(quoted, names))} FROM main.{quoted(table)}")
-        db.executemany(insert, ((moment, digest, table, row_text(names, row)) for row in found))
+    tables = time_tables(db)
+    for kind, name, _, sql in objects:
+        if kind == 'table' and name not in tables:
+            tables += [name] if holds_rows(name, sql) else _index_tables(db, name, sql)
+    for table in tables:
+        db.executemany(insert, ((moment, digest, table, row_text(row, row.values())) for row in rows_with_names(db, table)))
     fields = ('type', 'name', 'tbl_name', 'sql')
     db.executemany(insert, [(moment, digest, 'sqlite_schema', row_text(fields, row)) for row in objects])
-    db.execute('PRAGMA defer_foreign_keys=ON')
+    # With foreign keys on, SQLite searches the child rows for each row of a dropped table. PRAGMA foreign_keys has no effect
+    # inside a transaction, and this setting has one. The caller runs foreign_key_check before the end.
+    checked = db.getconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_FKEY)
+    db.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_FKEY, False)
     # A virtual table drops its own tables, and a dropped table takes its indexes and triggers along.
     order = {'view': 0, 'trigger': 1, 'index': 2, 'table': 4}
     for kind, name, _, sql in sorted(objects, key=lambda row: 3 if row[3].upper().startswith('CREATE VIRTUAL') else order[row[0]]):
         db.execute(f'DROP {kind} IF EXISTS main.{quoted(name)}')
-    db.execute('PRAGMA defer_foreign_keys=OFF')
+    db.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_FKEY, checked)
     db.execute('PRAGMA user_version=0')
     return first
 
@@ -267,70 +303,37 @@ def settle_replaced(db, first):
     return counts
 
 
-# Record of the differences of two files
+# Record of the local changes of an offline copy
 
-def _key(db, schema, table):
-    rows = sorted((row for row in db.execute(f'PRAGMA {schema}.table_info({quoted(table)})') if row[5]), key=lambda row: row[5])
-    return [row[1] for row in rows]
+class ChangeRecord:
+    """A file (JSON Lines) with a header and one line {table, key, changed, new} for each row that differs between the changed
+    content of a file and its new content. The program gives each difference to add before it commits the new content, and
+    finish puts the complete file at its place and on the disk."""
 
+    def __init__(self, path, header):
+        self.path, self.part = path, path.with_name(f'.{path.name}.{os.getpid()}.part')
+        self.out = open(self.part, 'x', encoding='utf-8')
+        self.out.write(json.dumps(header, ensure_ascii=False, sort_keys=True) + '\n')
 
-def _differences(db, changed, new):
-    """Each difference between the attached files: {table, key, changed, new}. Rows of virtual tables stay out: programs
-    compute them from the other rows."""
-    schema = "SELECT type,name,sql FROM {}.sqlite_schema WHERE sql IS NOT NULL"
-    objects = [{(row[0], row[1]): row[2] for row in db.execute(schema.format(name))} for name in (changed, new)]
-    shadow = {row[1] for name in (changed, new) for row in db.execute(f'PRAGMA {name}.table_list') if row[2] == 'shadow'}
-    for key in sorted(objects[0].keys() | objects[1].keys()):
-        one, other = objects[0].get(key), objects[1].get(key)
-        if one != other and key[1] not in shadow:
-            yield dict(table='sqlite_schema', key=dict(type=key[0], name=key[1]), changed=one and dict(sql=one), new=other and dict(sql=other))
-    tables = [set(time_tables(db, name)) | {HISTORY_TABLE} & {key[1] for key in found} for name, found in ((changed, objects[0]), (new, objects[1]))]
-    for table in sorted(tables[0] | tables[1]):
-        columns = [all_columns(db, f'{name}.{table}') if table in tables[place] else [] for place, name in enumerate((changed, new))]
-        names = columns[0] + [name for name in columns[1] if name not in columns[0]]
-        key = _key(db, changed, table) or _key(db, new, table)
+    def add(self, table, key, changed, new):
+        row = dict(table=table, key=key, changed=changed, new=new)
+        self.out.write(json.dumps({name: {column: plain(value) for column, value in given.items()} if isinstance(given, dict) else given
+                                   for name, given in row.items()}, ensure_ascii=False) + '\n')
 
-        def select(place, schema_name):
-            given = ','.join(f'{quoted(name)} COLLATE BINARY' if name in columns[place] else 'NULL' for name in names)
-            return f'SELECT {given} FROM {schema_name}.{quoted(table)}' if columns[place] else f"SELECT {','.join('NULL' for _ in names)} WHERE 0"
-        mine, theirs = select(0, changed), select(1, new)
-        if not key:
-            # A row without a key has its complete content as its key, and equal rows count.
-            left, right = (Counter(row_text(names, row) for row in rows_of(db, sql)) for sql in (mine, theirs))
-            for text in sorted((left - right).elements()):
-                yield dict(table=table, key=json.loads(text), changed=json.loads(text), new=None)
-            for text in sorted((right - left).elements()):
-                yield dict(table=table, key=json.loads(text), changed=None, new=json.loads(text))
-            continue
-        places = [names.index(name) for name in key]
-        pairs = {}
-        for side, sql in (('changed', f'{mine} EXCEPT {theirs}'), ('new', f'{theirs} EXCEPT {mine}')):
-            for row in rows_of(db, sql):
-                pairs.setdefault(row_text(key, [row[place] for place in places]), {})[side] = json.loads(row_text(names, row))
-        for text in sorted(pairs):
-            yield dict(table=table, key=json.loads(text), changed=pairs[text].get('changed'), new=pairs[text].get('new'))
+    def finish(self):
+        self.out.flush()
+        os.fsync(self.out.fileno())
+        self.out.close()
+        os.replace(self.part, self.path)
+        sync_folder(self.path.parent)
 
-
-def write_changes(changed, new, target, header):
-    """Write the differences between the database files changed and new into target (JSON Lines): the header, then one line
-    for each difference. The file is complete on the disk when the function returns its count of differences."""
-    part = target.with_name(f'.{target.name}.{os.getpid()}.part')
-    count = 0
-    try:
-        with closing(sqlite3.connect('file:one?mode=memory', uri=True)) as db, open(part, 'x', encoding='utf-8') as out:
-            for name, path in (('changed', changed), ('new', new)):
-                db.execute(f'ATTACH DATABASE ? AS {name}', (Path(path).absolute().as_uri() + '?mode=ro',))
-            out.write(json.dumps(header, ensure_ascii=False, sort_keys=True) + '\n')
-            for row in _differences(db, 'changed', 'new'):
-                out.write(json.dumps(row, ensure_ascii=False) + '\n')
-                count += 1
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(part, target)
-        sync_folder(target.parent)
-    finally:
-        part.unlink(missing_ok=True)
-    return count
+    def drop(self):
+        """Remove the record of a write that did not happen."""
+        self.out.close()
+        if self.part.exists():
+            self.part.unlink()
+        else:
+            self.path.unlink(missing_ok=True)
 
 
 def sync_folder(folder):
@@ -348,9 +351,34 @@ def has_header(path):
         return stream.read(len(HEADER)) == HEADER
 
 
-def read_only(path):
-    """A connection that writes no file, also no index file of a write-ahead log."""
-    return sqlite3.connect(Path(path).absolute().as_uri() + '?mode=ro&immutable=1', uri=True)
+def log_file(src):
+    """The write-ahead log SRC-wal of the SQLite file src when it holds bytes, else None."""
+    log = Path(str(src) + "-wal")
+    return log if log.is_file() and log.stat().st_size else None
+
+
+@contextmanager
+def readable_database(src):
+    """A connection that reads the SQLite file src in its place, with the committed rows of its write-ahead log, and
+    changes no file of the source folder. The function writes no second file. Without a log, immutable=1 opens src.
+    With a log and its index file SRC-shm, another program can have src open, and mode=ro reads through this index.
+    With a log and no index file, a read with mode=ro creates SRC-shm. So the connection holds an exclusive lock, which
+    keeps the index in memory, writes no row (query_only) and leaves the log as it is when it closes. This read needs
+    the right to write src, because SQLite asks for it for the lock: without the right, sqlite3.Error states this."""
+    src = Path(src).absolute()
+    if log_file(src) is None:
+        mode = "?mode=ro&immutable=1"
+    else:
+        mode = "?mode=ro" if Path(str(src) + "-shm").exists() else "?mode=rw"
+    if mode == "?mode=rw" and not (os.access(src, os.W_OK) and os.access(log_file(src), os.W_OK)):
+        raise sqlite3.OperationalError(f"the log {src.name}-wal holds rows, and SQLite reads them only with the right to "
+                                       f"write {src.name} and its log or with the index file {src.name}-shm")
+    with closing(sqlite3.connect(src.as_uri() + mode, uri=True)) as connection:
+        if mode == "?mode=rw":
+            connection.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
+            connection.execute("PRAGMA locking_mode=EXCLUSIVE")
+        connection.execute("PRAGMA query_only=ON")
+        yield connection
 
 
 def _tables(db):
@@ -367,7 +395,7 @@ def is_knowledge_base_file(path):
     try:
         if not Path(path).is_file() or not has_header(path):
             return False
-        with closing(read_only(path)) as db:
+        with readable_database(path) as db:
             names = _tables(db)
         return _is_knowledge_base(names) and RUN_TABLE not in names
     except (OSError, sqlite3.Error):
@@ -402,6 +430,27 @@ def require_only(path, source=None, command=None):
                      + ('. This call writes into it: ' + command.replace('{found}', str(found)) if command else ''))
 
 
+def neighbours(*places):
+    """The knowledge base files in the folders of FOLDER_FILES that stand in, or directly below, the folders places."""
+    folders = {folder for place in map(Path, places) if place.is_dir() for folder in (place, *place.iterdir()) if folder.is_dir() and os.access(folder, os.R_OK)}
+    return [file for folder in sorted(folders) if any((folder / name).is_file() for name in FOLDER_FILES) for file in sorted(folder.iterdir())
+            if not file.name.startswith(('mini-', '.')) and is_knowledge_base_file(file)]
+
+
+def file_of(keys, files):
+    """The first of files whose documents and statements stand for at least one half in keys, a set of (table, key), or None: keys
+    then come from an earlier or a later state of this knowledge base."""
+    for file in files:
+        try:
+            with readable_database(file) as db:
+                held = {(table, key) for table, column in KEY_TABLES[:2] if table in _tables(db) for key, in db.execute(f'SELECT {column} FROM {table}')}
+        except (OSError, sqlite3.Error):
+            continue
+        if held and 2 * len(held & keys) >= len(held):
+            return file
+    return None
+
+
 # List of the copies
 
 KEY_TABLES = (('source_document', 'document_id'), ('source_statement', 'statement_id'), ('kb_entity', 'entity_id'))
@@ -421,7 +470,7 @@ def _shared_by_all():
 
 def _shares_a_key(db, live, general):
     """True when the open database db and the live file hold one equal key of KEY_TABLES that is not general."""
-    with closing(read_only(live)) as other:
+    with readable_database(live) as other:
         for table, column in KEY_TABLES:
             if not all(connection.execute('SELECT 1 FROM sqlite_schema WHERE name=?', (table,)).fetchone() for connection in (db, other)):
                 continue
@@ -432,12 +481,16 @@ def _shares_a_key(db, live, general):
     return False
 
 
-def copies(live, folders):
+PROGRESS_SECONDS = 10
+
+
+def copies(live, folders, progress=None):
     """List each file below folders that is a second file or a second name of a file of live. The function writes nothing.
 
     relation: second_name (the same file under another name), equal_content (equal bytes) or other_content (a knowledge
-    base with a document, a statement or an entity of the live file). A sample (mini-NAME) stays out."""
-    rows, missing, digests, general = [], [], {}, None
+    base with a document, a statement or an entity of the live file). A sample (mini-NAME) stays out. The rows of a
+    write-ahead log count. progress(count of the files, folder): called every PROGRESS_SECONDS."""
+    rows, missing, digests, general, count, said = [], [], {}, None, 0, time.monotonic()
 
     def digest(path):
         if path not in digests:
@@ -481,11 +534,11 @@ def copies(live, folders):
         try:
             if not has_header(path):
                 return
-            equal = next((place for place, other in places if other.st_size == info.st_size and digest(place) == digest(path)), None)
+            equal = None if log_file(path) else next((place for place, other in places if other.st_size == info.st_size and not log_file(place) and digest(place) == digest(path)), None)
             if equal is not None:
                 rows.append(dict(row, relation='equal_content', live=str(equal)))
                 return
-            with closing(read_only(path)) as db:
+            with readable_database(path) as db:
                 if not _is_knowledge_base(_tables(db)):
                     return
                 if general is None:
@@ -512,6 +565,10 @@ def copies(live, folders):
             visited.add(place)
             for name in sorted(files):
                 compare(Path(place, name))
+                count += 1
+                if progress is not None and time.monotonic() - said >= PROGRESS_SECONDS:
+                    said = time.monotonic()
+                    progress(count, place)
     rows.sort(key=lambda row: row['path'])
     return dict(format='kb-stats-copies', version=1, live=[dict(path=str(path), size_bytes=info.st_size) for path, info in places],
                 copies=rows, total=len(rows), not_checked=missing)
