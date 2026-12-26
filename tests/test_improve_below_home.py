@@ -11,7 +11,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'kb'), str(Path(__file__).resolve().parent)]
+import acquire  # noqa: E402
 import build  # noqa: E402
+import improve  # noqa: E402
 import paths  # noqa: E402
 import test_improve  # noqa: E402
 import test_improve_measure_cache  # noqa: E402
@@ -70,6 +72,20 @@ class BelowHomeTest(unittest.TestCase):
                     case(name).run(result)
                     self.assertEqual([text for _, text in result.failures + result.errors], [])
                     self.assertEqual((result.testsRun, len(result.skipped)), (1, 0))
+
+    def test_a_probe_build_finds_its_source_files(self):
+        with tempfile.TemporaryDirectory() as folder, home(Path(folder).resolve()):
+            place = Path(folder).resolve()
+            (place / 'kb').mkdir()
+            (place / 'kb/a.html').write_text('<p>a</p>', encoding='utf-8')
+            (place / 'kb/sources.jsonl').write_text('{"id": "S-1", "path": "a.html"}\n', encoding='utf-8')
+            (place / 'kb/kb.json').write_text('{}', encoding='utf-8')
+            probe = dict(name='probe', kb='kb', sources=['S-1'])
+            with mock.patch.object(improve, 'tracked_kb_files', return_value=[]):
+                improve.prepare_probe(place, 'HEAD', place, place / 'probe', probe, 'before')
+            written = place / 'probe/kb/sources.jsonl'
+            [entry] = acquire.read_source_list(written)
+            self.assertEqual(acquire.entry_path(written, entry), place / 'kb/a.html')
 
     def test_a_later_build_call_finds_the_batches_of_the_readers(self):
         with tempfile.TemporaryDirectory() as folder, home(Path(folder).resolve()):

@@ -5665,8 +5665,10 @@ def prepare_probe(root, commit, tree, folder, probe, side):
     kb_json = Path(tree) / kb / 'kb.json'
     config = read_json(kb_json if kb_json.is_file() else Path(root) / kb / 'kb.json', 'kb.json')
     config.pop('extractions', None)
-    write_json(target / 'kb.json', config)
-    write_jsonl(target / 'sources.jsonl', probe_sources(root, probe))
+    # Both files keep their absolute paths: a source list starts a relative path at its own folder, and expands no `~`.
+    (target / 'kb.json').write_text(json.dumps(config, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    (target / 'sources.jsonl').write_text(''.join(json.dumps(entry, ensure_ascii=False, sort_keys=True) + '\n'
+                                                 for entry in probe_sources(root, probe)), encoding='utf-8')
     build_out = folder / 'build'
     script = Path(tree) / 'kb' / 'build.py'
     command = [sys.executable, '-B', str(script), '--db', str(target / 'kb.sqlite3'),
