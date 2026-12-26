@@ -300,6 +300,23 @@ flowchart LR
     proposal -->|decision of the user| memory
 ```
 
+The command `/eng_sk_dreamon` starts these loops. The private task state holds the setting of each area, and an absent setting means off. One lock for each project permits one run at a time. The automatic mode is a separate setting: the hooks then collect events and compact the project log, and they start no iteration. [DreamOn](../harness.md#improve-an-area-with-dreamon)
+
+```mermaid
+flowchart LR
+    user["User at the terminal"] -->|on, off, auto| settings[("Setting of each area")]
+    user -->|run AREA| lock["One run for each project"]
+    settings -->|area is on| lock
+    lock -->|engine, project| issues["kb/engine_loop.py findings"]
+    lock -->|memory| records["Collect, compact, proposals, report, cleanup"]
+    lock -->|knowledge| base["kb/improve.py"]
+    issues --> review["review: evidence, test, gain, case against"]
+    records --> review
+    base --> review
+    review -->|decision of the user| apply["apply, record or share"]
+    hooks["Prompt hook and session hook"] -->|auto is on| compact["Collect and compact"]
+```
+
 Each iteration ends with a cleanup of five steps. A step without its proof stops the cleanup, and each raw file stays. The reports stay the source of the statistics. [Cleanup and statistics](../../kb/IMPROVEMENT-LOOP.md#cleanup)
 
 ```mermaid

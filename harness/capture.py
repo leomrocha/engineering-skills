@@ -351,14 +351,16 @@ def last_reply(path, before=None):
     return None
 
 
-def start_collect(store, transcript=None, before=None):
-    """Start the collection as a detached process. The prompt hook waits for no result."""
+def start_collect(store, transcript=None, before=None, compact=False):
+    """Start the collection as a detached process. The hook waits for no result."""
     command = [sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py")]
     if store.session:
         command += ["--session", str(store.session)]
     command += ["capture", "collect"]
     if transcript:
         command += ["--transcript", transcript, "--before", before]
+    if compact:
+        command.append("--compact")
     try:
         subprocess.Popen(command, cwd=store.project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          close_fds=True, start_new_session=True)
@@ -366,12 +368,14 @@ def start_collect(store, transcript=None, before=None):
         print(f"incident capture gap: collection start failed ({type(error).__name__})", file=sys.stderr, flush=True)
 
 
-def run(store, mode, *, log=None, reply=None, transcript=None, before=None):
+def run(store, mode, *, log=None, reply=None, transcript=None, before=None, compact=False):
     """Run one form of `eng_sk capture`."""
     if log is not None and mode != "on":
         raise ValueError("--log belongs to eng_sk capture on")
     if transcript is not None and mode != "collect":
         raise ValueError("--transcript belongs to eng_sk capture collect")
+    if compact and mode != "collect":
+        raise ValueError("--compact belongs to eng_sk capture collect")
     if mode == "on":
         return turn_on(store, log)
     if mode == "off":
@@ -390,4 +394,7 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None):
         except (OSError, ValueError) as error:
             checked = f"The transcript gives no reply: {type(error).__name__}."
     result = collect(store)
+    if compact:
+        done = logbook().compact(incidents.settings(store)["log"])
+        result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
     return result if transcript is None else dict(result, reply_findings=checked)

@@ -132,7 +132,7 @@ Codex requires review and trust for a new or changed hook definition. Open `/hoo
 
 The local SessionStart hook reads the router and returns context without making a model request. The router text consumes model context tokens. When Codex does not deliver the verified router context, select Engineering Router manually or include it with the first task prompt.
 
-### Use the 17 local command families
+### Use the 18 local command families
 
 Use `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the project root to view examples, preview local changes and confirm an operation in the trusted terminal. This terminal route needs the project helper from full project setup. Use `python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_help FAMILY'` to read one family. These command families are also available as portable ChatGPT command entries when the workspace has installed them.
 
@@ -155,6 +155,7 @@ Use `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the proje
 | `skills` | `/eng_sk_skills list` | List, inspect or change skill preferences. |
 | `mcp` | `/eng_sk_mcp list` | List, inspect or change MCP server permissions. |
 | `hook` | `/eng_sk_hook status` | Inspect hook settings or preview hook attachment. |
+| `dreamon` | `/eng_sk_dreamon status` | Improve the engine, the project, the memory or the knowledge bases. |
 
 When a client cannot invoke a command entry, run `python -B .engineering-skills/run.py scripts/eng_sk.py menu` from the project root in the trusted terminal, enter the requested slash line, inspect the displayed target and scope, and type the confirmation shown by the terminal. The local handler makes zero model requests. A client may spend a chat turn on an attachment, free-text planning or an unhandled prompt.
 

@@ -1,5 +1,4 @@
 """Discover authorized project knowledge bases without copying them."""
-from contextlib import closing
 import hashlib
 import json
 import os
@@ -9,6 +8,7 @@ import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
 
+from one_database import readable_database
 from resource_store import read_json
 
 SQLITE = b'SQLite format 3\0'
@@ -114,9 +114,9 @@ ONTOLOGY_TABLES = {'kb_entity','kb_fact','src_source_passage'}
 
 
 def without_ontology(path):
-    """The reason why a file is no knowledge base of the improvement loop, or None. The read changes nothing."""
+    """The reason why a file is no knowledge base of the improvement loop, or None. The read makes and changes no file."""
     try:
-        with closing(sqlite3.connect(f'{path.as_uri()}?mode=ro',uri=True,timeout=5)) as db:
+        with readable_database(path) as db:
             absent = ONTOLOGY_TABLES - {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except sqlite3.Error as error:
         return f'SQLite cannot read the file: {error}'

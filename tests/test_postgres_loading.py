@@ -397,7 +397,7 @@ class Writer(LoadCase):
         self.assertIn('PostgreSQL is the writer', done.stderr)
         with closing(sqlite3.connect(self.file)) as db, self.assertRaisesRegex(sqlite3.OperationalError, 'readonly'):
             db.execute('DELETE FROM kb_fact')
-        self.assertEqual((mode, self.file.stat().st_mode & 0o777), (0o644, 0o444))
+        self.assertEqual(self.file.stat().st_mode & 0o777, mode & ~0o222)
         self.assertEqual(self.command('status')['changed_file'], False)
         self.assertEqual(self.switch()['generation'], 1)
 
@@ -491,10 +491,11 @@ class Writer(LoadCase):
         self.assertEqual(records(self.exported()), records(self.file))
 
     def test_a_refused_switch_gives_the_file_its_mode_back(self):
+        mode = self.file.stat().st_mode & 0o777
         fault = self.switch('--grant', 'es_no_such_role', code=2)
         self.assertEqual(fault['cause'], 'permission')
         self.assertFalse(Path(str(self.file) + '.writer.json').exists())
-        self.assertEqual(self.file.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(self.file.stat().st_mode & 0o777, mode)
         self.change("UPDATE source_statement SET scope='again'")
         self.assertEqual(self.switch()['status'], 'switched')
 

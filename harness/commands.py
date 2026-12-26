@@ -15,9 +15,10 @@ IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 FAMILY_ID = re.compile(r"[a-z][a-z0-9_]*")
 HANDLERS = {
     "policy", "registry", "refresh", "routing", "usage", "plan", "help",
-    "system_status", "component", "local_model",
+    "system_status", "component", "local_model", "dreamon",
 }
-ARGUMENTS = {None, "id", "registry_key", "family", "planning"}
+ARGUMENTS = {None, "id", "registry_key", "family", "planning", "area"}
+AREAS = ("engine", "project", "memory", "knowledge")      # The areas of the command DreamOn.
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,8 @@ def argument_for(line, form, kind, flag=None):
     if kind == "id" and not IDENTIFIER.fullmatch(value):
         return None
     if kind == "family" and value.removeprefix("/eng_sk_") not in FAMILIES:
+        return None
+    if kind == "area" and value not in AREAS:
         return None
     return value
 

@@ -1,6 +1,6 @@
 """Improvement of the engine from the issues of the project log (kb/IMPROVEMENT-LOOP.md, section "Issues of the project log").
 
-Command: uv run python -B kb/engine_loop.py [--root DIR] findings --out DIR [--log DIR] [--targets FILE] [--limit N|all]
+Command: uv run python -B kb/engine_loop.py [--root DIR] findings --out DIR [--area engine|project] [--log DIR] [--targets FILE] [--limit N|all]
 Command: uv run python -B kb/engine_loop.py [--root DIR] brief --out DIR --item ITEM
 Command: uv run python -B kb/engine_loop.py [--root DIR] propose --out DIR --change FILE [--no-sandbox]
 Command: uv run python -B kb/engine_loop.py [--root DIR] apply --out DIR --proposal FILE [--no-sandbox]
@@ -10,8 +10,9 @@ Command: uv run python -B kb/engine_loop.py [--root DIR] end --out DIR
 --root is the Git repository of the change. DIR of --out lies under tmp/ or _local/ of it, and Git ignores DIR. Each command
 prints one JSON object. Exit code 0: done. Exit code 1: refused, with the key cause. Exit code 2: wrong input.
 
+--area names what the loop improves: engine (the default) or project. DIR keeps this name, and each area has its own pointer.
 findings compacts the log (skills/verified-improvement/logbook.py), reads all its groups, writes DIR/findings.jsonl and then
-moves the pointer improvement. A stop between both writes repeats the read and changes no line. brief writes the task of the
+moves the pointer of the area (improvement or improvement-project). A stop between both writes repeats the read and changes no line. brief writes the task of the
 agent text skills/knowledge-curation/agents/verified-improvement.md. propose tests a change before and after its patch and
 writes a proposal. apply tests it again, commits it and appends the state fixed to the log. report shows each issue and
 writes nothing. end reads the waiting entries, writes report.json and report.md of the iteration, sets its end in
@@ -40,7 +41,7 @@ _spec = importlib.util.spec_from_file_location('project_logbook', LOGBOOK)
 logbook = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(logbook)
 
-READER = 'improvement'
+READERS = dict(engine='improvement', project='improvement-project')      # the pointer of each area
 LIMIT = 500
 # A finding of a knowledge base loop that a program wrote into the log. No loop takes its own output back.
 OWN_CASE = 'loop-finding-'
@@ -50,6 +51,8 @@ UNFINISHED = ('running', 'not fixed', 'not confirmed', 'partly fixed', 'not star
 STATUS_STATE = {'closed': 'fixed', 'reopened': 'not fixed', 'open': 'not fixed', 'not fixed': 'not fixed'}
 CONTEXT = ('project', 'scope', 'units', 'conditions')
 LINE_END = re.compile(r'(:\d+(-\d+)?|#.*)$')
+# The keys of a change file that a change can leave out: the expected gain and one case against the change.
+OPTIONAL_KEYS = ('expected_gain', 'against')
 # The keys of a refusal that comes before the first test run and before a commit.
 REFUSED = dict(propose=dict(proposal=None, before={}, after={}), apply=dict(commit=None, log_entry=None))
 
@@ -159,9 +162,16 @@ def read_groups(log):
         return store.state['id'], reply, damage + reply['damaged']
 
 
-def settings_of(root, out, log=None, targets=None):
+def area_of(out):
+    """The area of DIR. A folder of an earlier version belongs to the area engine."""
+    return (improve.stored_value(out / 'engine.json') or {}).get('area') or 'engine'
+
+
+def settings_of(root, out, log=None, targets=None, area=None):
     """The log and the targets of DIR: the options, else DIR/engine.json of the last call, else the default paths."""
     stored = improve.stored_value(out / 'engine.json') or {}
+    if area and (stored or iteration_lines(out) or highest_folder(out)) and area != area_of(out):
+        raise improve.Refusal([f'--area {area}: {out} holds iterations of the area {area_of(out)}; name another folder'])
     log = improve.repo_path(root, log or stored.get('log') or '_local/project-log').resolve()
     targets = improve.repo_path(root, targets or stored.get('targets') or 'tools/improvement-loop/targets.json').resolve()
     if not (log / 'state.json').is_file():
@@ -170,7 +180,8 @@ def settings_of(root, out, log=None, targets=None):
     errors = engine_errors(data)
     if errors:
         raise improve.Refusal([f'targets file {targets}: {error}' for error in errors])
-    improve.write_json(out / 'engine.json', dict(log=relative(root, log), targets=relative(root, targets)))
+    improve.write_json(out / 'engine.json', dict(
+        area=area or area_of(out), log=relative(root, log), targets=relative(root, targets)))
     return log, data['engine']
 
 
@@ -180,7 +191,7 @@ def relative(root, path):
 
 
 def import_groups(root, out, log, targets):
-    """Read all groups of the log into DIR/findings.jsonl, then move the pointer improvement. Result: the counts of the
+    """Read all groups of the log into DIR/findings.jsonl, then move the pointer of the area. Result: the counts of the
     reply, the lines and the groups by item."""
     store, reply, damaged = read_groups(log)
     folders = improve.kb_folders(root)
@@ -252,14 +263,15 @@ def import_groups(root, out, log, targets):
                 other.update(status='closed', joined_into=line['item'])
     improve.write_jsonl(path, lines)
     before = after = None
+    reader = READERS[area_of(out)]
     with logbook.directory(log) as fd:
         entry = logbook.load(fd)
-        before = after = entry.pointer(READER)
+        before = after = entry.pointer(reader)
         end = reply['pointer']
         # An unreadable entry stays waiting: the pointer then names no entry that this reader did not read.
         if end and logbook.position(end) > logbook.position(before) and not any(
                 row['state'] == 'not readable' for row in damaged):
-            logbook.action(entry, argparse.Namespace(action='advance', reader=READER, ref=end, back=False))
+            logbook.action(entry, argparse.Namespace(action='advance', reader=reader, ref=end, back=False))
             after = end
     improve.write_jsonl(out / 'without-target.jsonl', without)
     return dict(pointer=dict(before=before, after=after), groups=reply['total'], **counts,
@@ -351,7 +363,7 @@ def next_number(folder, pattern):
 
 def command_findings(root, out, a):
     with locked(out):
-        log, targets = settings_of(root, out, a.log, a.targets)
+        log, targets = settings_of(root, out, a.log, a.targets, a.area)
         reply, lines, _ = import_groups(root, out, log, targets)
         start_iteration(root, out, lines)
     rows = sorted((line for line in issues(lines) if line['status'] in improve.OPEN_STATUSES), key=rank)
@@ -395,13 +407,17 @@ def command_brief(root, out, a):
             components=[path for name in line['components'] for path in component_paths(name, root)], target_paths=paths,
             target_files=[name for name in listed if not any(improve.covers(place, name) for place in folders)],
             prompt=str(PROMPT), change_file=str(change), patch_file=str(patch), change_keys=improve.CHANGE_KEYS,
+            optional_keys=OPTIONAL_KEYS,
             rules=['Write the change as a unified diff relative to the repository root into patch_file. Change no tracked file.',
                    'The patch holds its test. At least one test of the key tests fails before the change, and each one '
                    'passes after it.',
                    'After the change, the command runs each test of a changed test file, and each one must pass in the test '
                    'sandbox. Put the test into a file of its own when a present test of the file cannot run there.',
                    f'Write change_file last, with the keys change_keys. The key finding holds [{{"check": "{improve.LOG_CHECK}", '
-                   f'"item": ITEM}}].', f'{improve.GENERIC_RULE[0].upper()}{improve.GENERIC_RULE[1:]}.']))
+                   f'"item": ITEM}}].',
+                   'Add the key expected_gain: the measure that the change moves, with its value before and the expected value. Add '
+                   'the key against: one case that speaks against the change. Leave out a key without a known content.',
+                   f'{improve.GENERIC_RULE[0].upper()}{improve.GENERIC_RULE[1:]}.']))
     return 0, dict(status='brief', item=line['item'], brief=str(brief), prompt=str(PROMPT), change=str(change),
                    patch=str(patch), entries=len(entries), absent_entries=absent,
                    next=f'propose --out {relative(root, out)} --change {relative(root, change)}')
@@ -415,6 +431,9 @@ def read_change(root, path):
         raise improve.Refusal([str(error)]) from None
     change = improve.read_json(path, 'change file')
     errors = improve.change_errors(change)
+    if not errors:
+        errors = [f'{key} is no text' for key in OPTIONAL_KEYS if change.get(key) is not None
+                  and not (isinstance(change[key], str) and change[key].strip())]
     if errors:
         raise improve.Refusal([f'change file {path}: {error}' for error in errors])
     if change['patch'] is None:
@@ -456,15 +475,16 @@ def command_propose(root, out, a):
         reply = dict(status='refused', proposal=None, cause=proof['cause'], before=proof['before'], after=proof['after'])
         if proof['cause']:
             return 1, reply
+        scope = improve.scope_check(root, files, keys, [path])
         targets = sorted({target for line in found for target in line['targets']})
         proposal = improve.write_proposal(
             proposals, name, number, dict(change, finding=[dict(check=key['check'], item=key['item']) for key in keys]),
             files, text, proof['test_result'], root, targets[0] if len(targets) == 1 else None, keys,
-            replay={key: proof[key] for key in ('before', 'after', 'patch_sha256')})
+            replay={key: proof[key] for key in ('before', 'after', 'patch_sha256')}, blocks_apply=scope['errors'],
+            **{key: change[key] for key in OPTIONAL_KEYS if change.get(key) is not None})
         for line in found:
             line['cause_text'] = change['cause']
         improve.write_jsonl(path, lines)
-        scope = improve.scope_check(root, files, keys, [path])
         return 0, dict(reply, status='proposal', proposal=str(proposal), cause=None, scope=scope['scope'],
                        blocks_apply=scope['errors'],
                        next=f'apply --out {relative(root, out)} --proposal {relative(root, proposal)}')
@@ -595,7 +615,7 @@ def command_report(root, out, a):
     try:
         with logbook.directory(log.resolve()) as fd:
             store = logbook.load(fd)
-            waiting = store.waiting(store.pointer(READER))
+            waiting = store.waiting(store.pointer(READERS[area_of(out)]))
     except (OSError, ValueError, KeyError, TypeError):
         pass
     shown, more = page(rows, a.limit, f'report --out {relative(root, out)}')
@@ -636,11 +656,11 @@ def engine_report(root, out, number, folder, line, lines, end):
                 for name, test in counted.items() for moment, values in (('before', stored), ('after', after))]
     commit = improve.git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').stdout.strip() or None
     return dict(
-        identity=dict(area='engine', iteration=number, commit_at_start=line.get('commit'), commit_at_end=commit, start=line.get('start'),
+        identity=dict(area=area_of(out), iteration=number, commit_at_start=line.get('commit'), commit_at_end=commit, start=line.get('start'),
                       end=end),
         issues=rows, changes=changes,
         statistics=dict(
-            iteration=dict(area='engine', target=out.name, number=number, commit=commit, start=line.get('start'), end=end),
+            iteration=dict(area=area_of(out), target=out.name, number=number, commit=commit, start=line.get('start'), end=end),
             measure=measures + [loop_statistics.row('level_1_tasks_by_program', 'after', None, 'ratio', None, None, 'higher',
                                                     loop_statistics.NOT_MEASURED)] + loop_statistics.without_source(),
             issue=[{key: item[key] for key in ('ref', 'count_before', 'count_after', 'returns', 'state')} for item in rows],
@@ -651,7 +671,7 @@ def report_text(report):
     def text(value):
         return 'not measured' if value is None else improve.report_value(value)
 
-    lines = [f'# Report of iteration {report["identity"]["iteration"]} of the engine loop', '', '## 1. Identity', '']
+    lines = [f'# Report of iteration {report["identity"]["iteration"]} of the area {report["identity"]["area"]}', '', '## 1. Identity', '']
     lines += [f'- `{key}`: {text(value)}' for key, value in report['identity'].items()]
     lines += ['', '## 2. Measures', '']
     lines += [f'- `{item["name"]}`, {item["moment"]}: {text(item["value"])}' + (f' {item["unit"]}' if item['value'] is not None else
@@ -698,6 +718,7 @@ def main(argv=None):
         sub = commands.add_parser(name)
         sub.add_argument('--out', required=True, metavar='DIR')
         if name == 'findings':
+            sub.add_argument('--area', choices=tuple(READERS), help='what the loop improves (default: the area of DIR, else engine)')
             sub.add_argument('--log', metavar='DIR', help='project log (default _local/project-log)')
             sub.add_argument('--targets', metavar='FILE', help='default tools/improvement-loop/targets.json')
         if name in ('findings', 'report'):

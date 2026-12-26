@@ -10484,12 +10484,13 @@ def readable_journal(store, state):
     if not isinstance(reported, dict):
         defects.append("malformed map of the reported work")
         reported = {}
+    circles = reported_work.link_circles(reported_work.replacement_links(store, state))
     for ident, entry in reported.items():
         if ident in state["jobs"]:
             defects.append(f"a task of the launcher has the ID of the reported record {ident}; the recall gives the task")
             continue
         try:
-            jobs[ident] = reported_work.view(store, state, ident, entry, PRIVATE_TEXT)
+            jobs[ident] = reported_work.view(store, state, ident, entry, PRIVATE_TEXT, circles)
         except (*RECORD_ERRORS, RecursionError):
             own = isinstance(entry, dict) and own_job(store, entry)
             defects.append(f"malformed reported record {ident}" if own else "malformed reported record")
@@ -10736,11 +10737,24 @@ def first_run(store, jobs, ident, known):
     return first
 
 
+# The first word of a sentence with two letters, such as `Le`, or one letter before an apostrophe, such as `L'`.
+SHORT_FIRST_WORD = re.compile(r"(?:^|(?<=[.!?:] ))[^\W\d_](?:[^\W\d_](?!\w)|(?=['’][^\W\d_]))")
+# In these forms the capital letter changes the unit: Mg and mg, Nm and nm, Ms and ms.
+UNIT_WORD = re.compile(r"[acdfhkmnpuyz][abglmstvw]")
+
+
 def cause_form(text):
-    """Return one form for the texts of a cause that differ in the first letter, the spaces or the last period only."""
+    """Return one form for the texts of a cause that differ in the first letter, the spaces or the last period only.
+
+    `normal` keeps a first word of two letters that its English list does not hold. This function joins it, except a unit.
+    """
     from .capture import logbook
 
-    return logbook().normal(text).removesuffix(".").rstrip()
+    def lower(match):
+        word = match[0].lower()
+        return match[0] if match[0][1:].isupper() or UNIT_WORD.fullmatch(word) else word
+
+    return SHORT_FIRST_WORD.sub(lower, logbook().normal(text)).removesuffix(".").rstrip()
 
 
 def same_causes(store, jobs, attempts):

@@ -77,6 +77,10 @@ A project owner can turn on the optional event capture with `eng_sk capture on`.
 
 Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to read aggregate capture and dispatch evidence. Add `--request-id REQUEST_ID` or `--goal-id GOAL_ID` to filter the report. The report links event IDs to matching current-session jobs and available procedure, goal and evidence references. It reports repeated causes, suspected duplicate checks, explicit completion mismatches and questions only when captured evidence supports them. It identifies missing coverage and log diagnostics; missing events do not prove that the corresponding activity did not happen. The command does not change request status or perform recovery. Read an individual request with `status REQUEST_ID --detail task`, then use its recorded recovery action as a separate operation. See [capture configuration and workflow usage](https://github.com/leomrocha/engineering-skills/blob/master/docs/harness.md#capture-workflow-evidence).
 
+## Improve the project and its memory
+
+A user can turn on the improvement of an area with `eng_sk /eng_sk_dreamon on AREA`. The areas are `engine`, `project`, `memory` and `knowledge`, and each one is off after an installation. `run AREA` starts one iteration, and `review` shows its proposals. The automatic mode collects events and compacts the project log. It sends no model request. See [the DreamOn commands](../harness.md#improve-an-area-with-dreamon).
+
 ## Know where work runs
 
 The local controls, record lookup and typed report renderer run without asking another language model. The hosting chat uses its own model. Optional model dispatch requires a configured route and permission. It can send the selected request to an eligible service. Check the effective policy, destination and recorded use before relying on that route. Launcher records cover operations that use the launcher. A client can perform other actions outside it.

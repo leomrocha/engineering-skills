@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.022",
+  "version": "0.6.023",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "c51ee2edf02d069621f6ce3f5870cdf6140819d377fc9327d204057448afa333"
+    "sha256": "b3b163511d2271c1a591771b572c3c82d665928245a33ab4ba25186371b73d4c"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -201,6 +201,8 @@
     "skills/eng_sk_classifier/agents/openai.yaml",
     "skills/eng_sk_vectors/SKILL.md",
     "skills/eng_sk_vectors/agents/openai.yaml",
+    "skills/eng_sk_dreamon/SKILL.md",
+    "skills/eng_sk_dreamon/agents/openai.yaml",
     "skills/engineering-router/SKILL.md",
     "installers/multiclient/CANDIDATE.json",
     "installers/multiclient/DESIGN-CONTRACT.md",
@@ -2737,8 +2739,10 @@
     "tests/test_ocr.py",
     "harness/workflow_usage.py",
     "harness/capture.py",
+    "harness/dreamon.py",
     "harness/reply_check.py",
     "tests/test_capture.py",
+    "tests/test_dreamon.py",
     "tests/test_reasoner.py",
     "benchmarks/existing-measures.md",
     "benchmarks/phase1_replay.py",
@@ -2994,7 +2998,8 @@
     "eng_sk_status",
     "eng_sk_skills",
     "eng_sk_mcp",
-    "eng_sk_hook"
+    "eng_sk_hook",
+    "eng_sk_dreamon"
   ],
   "components": [
     {

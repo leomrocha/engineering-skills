@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import subprocess
 
+import paths
+
 
 def local_path(root, path):
     """Require a canonical path inside root without a symbolic link in any component."""
@@ -22,9 +24,10 @@ def sibling_patch(root, record, value):
     if not isinstance(value, str) or not value:
         raise ValueError('patch is not a path')
     path = Path(value)
-    # Older records hold an absolute path; portable records can hold a repository-relative path.
+    # Older records hold an absolute path. A portable record holds a path of paths.portable or a path relative to root.
     if not path.is_absolute():
-        path = record.parent / path if len(path.parts) == 1 else Path(root) / path
+        path = (record.parent / path if len(path.parts) == 1 else
+                paths.local(value) if paths.local(value) == record.with_suffix('.patch') else Path(root) / path)
     path = local_path(root, path)
     if path != record.with_suffix('.patch') or not path.is_file():
         raise ValueError(f'expected sibling patch {record.with_suffix(".patch")}')

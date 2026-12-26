@@ -473,6 +473,7 @@ from collections import Counter
 import contextlib
 import contextvars
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import os
@@ -556,6 +557,7 @@ RUN_CONFIG_OPTIONAL = ('iteration_tests', 'time_limits', 'max_suspects')
 # The processes that take a time limit of the key time_limits of the run configuration, in seconds. No value: no limit.
 LIMITED_PROCESSES = ('suite', 'trial', 'build', 'benchmark')
 RUNNING_FILE = 'running.json'
+LOCK_FILE = 'improve.lock'
 ITERATION_TESTS = ('suite', 'kb')
 DIFFICULTY_LEVELS = ('1', '2', '3', '4')
 CHECK_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$')
@@ -600,9 +602,15 @@ def read_json(path, what):
 
 
 def repo_path(root, value):
-    """The path of a value of the iteration file: an absolute path stays; a relative path starts at root."""
-    path = Path(value)
+    """The path of a value of the iteration file: an absolute path stays, a leading `~` gives the home folder, and a relative
+    path starts at root."""
+    path = Path(value).expanduser()
     return path if path.is_absolute() else Path(root) / path
+
+
+def read_stored(path):
+    """The JSON value of a file that a stored record names. paths.portable wrote this name, so paths.local gives the file."""
+    return json.loads(paths.local(path).read_text(encoding='utf-8'))
 
 
 def git(root, *args):
@@ -1069,11 +1077,25 @@ def options_record(iteration, run_config, apply_changes):
 
 
 def write_json(path, value):
-    path = Path(path)
+    path = paths.local(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(path.name + '.part')
     part.write_text(paths.dumps(value, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
     os.replace(part, path)
+
+
+@contextlib.contextmanager
+def only_call(folder):
+    """One command at a time writes folder. A second one gets a refusal and changes nothing. The system ends the lock with its
+    process, so a stopped command needs no repair."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / LOCK_FILE).open('a') as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Refusal([f'--out {folder}: another command of kb/improve.py works in this folder; call the command again '
+                           'after its end']) from None
+        yield
 
 
 def new_state(options, first_iteration, earlier_runs=()):
@@ -1522,7 +1544,7 @@ def run_gate(root, db, folder, generic, kb_checks, inputs):
     """ontology.gate of the present code of root (code_call) on the database file db with the frozen checks: generic
     replaces kb/checks.json and kb_checks the checks.json of the knowledge base folder. The call writes
     folder/gate.json, gate.ttl and defects/. Result: the content of gate.json."""
-    code_call(root, 'gate', folder, db=db, generic=generic, kb_checks=kb_checks, inputs=inputs)
+    code_call(root, 'gate', folder, db=db, generic=paths.local(generic), kb_checks=paths.local(kb_checks), inputs=inputs)
     return read_json(Path(folder) / 'gate.json', 'gate result')
 
 
@@ -1541,7 +1563,7 @@ def gate_checks(result):
 def defect_lists(path):
     """The defect lists of a defects file of the gate: list name to rows, without the lists of NOT_DEFECT_LISTS and
     the review lists."""
-    lists = json.loads(Path(path).read_text(encoding='utf-8')).get('lists') or {}
+    lists = read_stored(path).get('lists') or {}
     return {name: rows for name, rows in lists.items()
             if name not in NOT_DEFECT_LISTS and not name.startswith('review.') and isinstance(rows, list)}
 
@@ -1583,7 +1605,7 @@ def frozen_checks(start):
     (a key of the second replaces the same key of the first)."""
     content = {}
     for name in (GENERIC_CHECKS, KB_CHECKS):
-        value = json.loads(Path(start['checks'][name]['file']).read_text(encoding='utf-8'))
+        value = read_stored(start['checks'][name]['file'])
         if not isinstance(value, dict):
             raise ValueError(f'{start["checks"][name]["file"]}: no JSON object')
         content.update(value)
@@ -1743,7 +1765,7 @@ def touch(path):
 def stored_value(path):
     """The JSON object of the stored file path, or None for an absent file or a file without a JSON object."""
     try:
-        value = json.loads(Path(path).read_text(encoding='utf-8'))
+        value = read_stored(path)
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
@@ -1751,7 +1773,8 @@ def stored_value(path):
 
 def file_digest(path):
     """The SHA-256 of the file path, or the text absent for no path or a missing file."""
-    return sha256(path) if path and Path(path).is_file() else 'absent'
+    path = paths.local(path) if path else None
+    return sha256(path) if path and path.is_file() else 'absent'
 
 
 def tests_result(root, output, store, scope, name):
@@ -1820,7 +1843,8 @@ def measure(context):
         failed('build_state', error, state_file)
     inputs = dict(maps_index=str(build_out / build.load_sources.MAP_INDEX),
                   map_roots={build.load_sources.MAP_ROOT: str(build_out)},
-                  cq_file=(build_state or {}).get('cq_file'), cq_expect=(build_state or {}).get('cq_expect'))
+                  **{key: str(paths.local(build_state[key])) if build_state and build_state.get(key) else None
+                     for key in build.GATE_OPTIONS})
     measures['gate_inputs'] = inputs
     store = measure_store(context)
     reused = measures['reused'] = dict(tests=None, gate=None)
@@ -1832,7 +1856,7 @@ def measure(context):
         path = None if key is None else store / f'gate-{key}.json'
         stored = stored_value(path) if path else None
         if (stored is not None and isinstance(stored.get('gate'), dict) and stored.get('folder')
-                and (Path(stored['folder']) / 'gate.json').is_file()):
+                and (paths.local(stored['folder']) / 'gate.json').is_file()):
             measures['gate'], measures['competency_queries'] = stored['gate'], stored['competency_queries']
             reused['gate'] = str(path)
             touch(path)
@@ -1991,7 +2015,7 @@ def collect_defects(folder, measures):
     open_work = measures.get('build_open_work')
     if isinstance(open_work, dict):
         measured.append('build_open_work')
-        for entry in json.loads(Path(open_work['file']).read_text(encoding='utf-8'))['open_work']:
+        for entry in read_stored(open_work['file'])['open_work']:
             check = str(entry.get('check'))
             item = entry.get('item')
             item = [str(cell) for cell in item] if isinstance(item, list) else [str(item)]
@@ -2318,7 +2342,7 @@ def step_findings(context):
     DIR/iteration-N/findings/findings.json."""
     root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
     measure_out = context['outputs']['measure']
-    measures = json.loads(Path(measure_out['measures']).read_text(encoding='utf-8'))
+    measures = read_stored(measure_out['measures'])
     found, measured = collect_defects(Path(measure_out['measures']).parent, measures)
     name = context.get('target_name') or target_name_of(entry)
     index = RecordIndex(repo_path(root, entry['db']))
@@ -2408,7 +2432,7 @@ def step_select(context):
     """Step select (module text): the not fixed findings of the target that the input reaches, the failing competency
     questions first, then in the order of the count of affected records, at most findings_per_iteration, into DIR/iteration-N/select/selection.json."""
     root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
-    data = json.loads(Path(context['outputs']['findings']['findings']).read_text(encoding='utf-8'))
+    data = read_stored(context['outputs']['findings']['findings'])
     status = {finding_key(line['kb'], line['check'], line['item']): line['status']
               for line in read_jsonl(Path(context['out']) / 'findings.jsonl')}
     inputs = entry['input']
@@ -2591,7 +2615,7 @@ def next_tasks(next_step, config, db, prompt=None):
         reasons = rule_reasons(db)
         initial = prompt_task_values(prompt or build.AGENT_PROMPTS[build.REVIEW_STEP])
         for batch in inputs['batches']:
-            decisions = json.loads(Path(batch['input']).read_text(encoding='utf-8')).get('decisions') or []
+            decisions = read_stored(batch['input']).get('decisions') or []
             level = review_batch_level(decisions, reasons)
             tasks.append(make_task(f'content-change.{step}.{Path(batch["input"]).stem}', 'content-change',
                                    level or initial['level'], task_size(len(decisions)), {'decisions': len(decisions)},
@@ -2719,7 +2743,7 @@ def finish_tasks(path):
     for task in lines:
         if task.get('result') is not None:
             continue
-        done = Path(task['done_file']) if task.get('done_file') else None
+        done = paths.local(task['done_file']) if task.get('done_file') else None
         if done is not None and done.is_file():
             end = datetime.fromtimestamp(done.stat().st_mtime, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
             task.update(result='done', seconds=seconds_between(task.get('started'), end))
@@ -2857,9 +2881,9 @@ def build_rerun_command(build_state, build_out, db, step):
                          f'build folder of the build state')
     command = [sys.executable, '-B', str(Path(build.__file__).resolve())]
     for key, option in BUILD_OPTIONS:
-        command += [option, str(build_state[key])]
+        command += [option, str(paths.local(build_state[key]) if key in ('db', 'source_list') else build_state[key])]
     if build_state.get('extractions') is not None:
-        command += ['--extractions', str(build_state['extractions'])]
+        command += ['--extractions', str(paths.local(build_state['extractions']))]
     command += ['--out', str(build_out)]
     return command if step is None else command + ['--rerun', step]
 
@@ -2958,8 +2982,8 @@ def step_content_change(context):
     the items of the input inside the target, then kb/build.py --rerun from the first build step."""
     root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
     db, build_out = repo_path(root, entry['db']), repo_path(root, entry['build_out'])
-    selection = json.loads(Path(context['outputs']['select']['selection']).read_text(encoding='utf-8'))
-    data = json.loads(Path(context['outputs']['findings']['findings']).read_text(encoding='utf-8'))
+    selection = read_stored(context['outputs']['select']['selection'])
+    data = read_stored(context['outputs']['findings']['findings'])
     status = {finding_key(line['kb'], line['check'], line['item']): line['status']
               for line in read_jsonl(Path(context['out']) / 'findings.jsonl')}
     selected = {finding_key(entry['kb'], record['check'], record['item']) for record in selection['selected']}
@@ -3026,7 +3050,7 @@ def step_content_change(context):
             waiting_tasks(context, build_state.get('next'), db)
             return dict(content_change=str(summary_file), build_step=first, agent_steps=agent_steps,
                         files=summary['files'], build_status=stored['build_status'], next_step=stored['next_step'])
-        missing = [path for path in waiting if not Path(path).is_file()]
+        missing = [path for path in waiting if not paths.local(path).is_file()]
         if missing:
             # The agents of the waiting build step have not written each output file: no build run.
             write_json(summary_file, stored)
@@ -3058,7 +3082,7 @@ def step_content_change(context):
     if waiting is not None:
         # The build has another status than complete: the step waits for the output files of the agents of the
         # waiting build step, until the file end-wait.json ends the wait.
-        missing = [path for path in waiting if not Path(path).is_file()]
+        missing = [path for path in waiting if not paths.local(path).is_file()]
         if (folder / END_WAIT_FILE).is_file():
             return end_wait_outputs(context, summary, state, missing)
         raise AgentsPending(missing or [state_file])
@@ -3807,8 +3831,8 @@ def finish_builder_tasks(path, changes):
         if change.get('actual_size'):
             task.update(actual_size=change['actual_size'], task_size=task_size(change['actual_size']['changed lines']),
                         origin='runtime')
-        done = Path(task.get('done_file') or '')
-        if done.is_file():
+        done = paths.local(task['done_file']) if task.get('done_file') else None
+        if done is not None and done.is_file():
             end = datetime.fromtimestamp(done.stat().st_mtime, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
             task['seconds'] = seconds_between(task.get('started'), end)
     write_jsonl(path, lines)
@@ -3828,7 +3852,7 @@ def step_builder_change(context):
     """Step builder-change (module text): the brief file of each selected finding with the cause builder, then the
     change files of the agents as applied changes or proposals."""
     folder, entry, iteration = context['folder'], context['entry'], context['iteration']
-    selection = json.loads(Path(context['outputs']['select']['selection']).read_text(encoding='utf-8'))
+    selection = read_stored(context['outputs']['select']['selection'])
     findings = [record for record in selection['selected'] if record['cause'] == 'builder']
     target_files = [path for target in entry['target'] if target['kind'] == 'files' for path in target['paths']]
     summary = dict(iteration=iteration, kb=entry['kb'], apply_changes=context['apply_changes'],
@@ -4251,9 +4275,8 @@ def revert_change(context, change, folder):
         patch.parent.mkdir(parents=True, exist_ok=True)
         patch.write_text(diff.stdout, encoding='utf-8')
         revert = apply_to_repo(root, patch, files, message)
-    record = json.loads(Path(change['change']).read_text(encoding='utf-8'))
-    patch_file = Path(record['patch'])
-    patch_file = patch_file if patch_file.is_absolute() else Path(change['change']).parent / patch_file
+    record = read_stored(change['change'])
+    patch_file = loop_custody.sibling_patch(root, paths.local(change['change']), record['patch'])
     finding = change.get('finding') or {}
     proposal = write_proposal(Path(context['out']) / f'iteration-{iteration}' / 'proposals', number, iteration, record,
                               files, patch_file.read_text(encoding='utf-8'), change.get('test_result'), root,
@@ -4285,7 +4308,7 @@ def revert_applied_changes(context, folder):
         try:
             revert_change(context, change, folder)
             record.update(revert_commit=change['revert_commit'], proposal=change['proposal'])
-            write_json(Path(path).parent / 'changes' / f'{change["number"]}.result.json', change)
+            write_json(paths.local(path).parent / 'changes' / f'{change["number"]}.result.json', change)
             reverted[f'builder-change.{change["number"]}'] = change
             tasks.append(dict(task_id=f'builder-change.{change["number"]}.revert', kind='commit', difficulty_level=1,
                               task_size=1, actual_size={'files': len(change['files'])},
@@ -4520,7 +4543,7 @@ def step_close(context):
     the measures after the change report for the first time, into DIR/findings.jsonl and
     DIR/iteration-N/close/close.json."""
     root, folder, entry, iteration = context['root'], context['folder'], context['entry'], context['iteration']
-    measures = json.loads(Path(context['outputs']['measure-after']['measures']).read_text(encoding='utf-8'))
+    measures = read_stored(context['outputs']['measure-after']['measures'])
     found, measured = collect_defects(folder, measures)
     name = context.get('target_name') or target_name_of(entry)
     path = Path(context['out']) / 'findings.jsonl'
@@ -4649,9 +4672,9 @@ def commit_database(root, db, iteration):
 def measure_summary(outputs):
     """The summary of the measures.json of the outputs of step measure or measure-after, or unavailable."""
     path = (outputs or {}).get('measures')
-    if not path or not Path(path).is_file():
+    measures = read_json_file(path)
+    if measures is None:
         return UNAVAILABLE
-    measures = json.loads(Path(path).read_text(encoding='utf-8'))
     gate = measures.get('gate')
     checks = UNAVAILABLE
     if isinstance(gate, dict):
@@ -4713,7 +4736,7 @@ def failed_checks(summary, step, close):
 
 def read_json_file(path):
     """The JSON value of the file path, or None when the path is empty or the file is absent."""
-    return json.loads(Path(path).read_text(encoding='utf-8')) if path and Path(path).is_file() else None
+    return read_stored(path) if path and paths.local(path).is_file() else None
 
 
 def seconds_between(start, end):
@@ -4855,14 +4878,14 @@ def step_report(context):
                   measures={name: {key: (outputs.get(name) or {}).get(key) for key in ('seconds', 'reused')}
                             for name in ('measure', 'measure-after')}))
     report['sections'] = [key for key, _ in REPORT_SECTIONS]
-    # Import at the call: both modules import this one.
-    import loop_cleanup
+    # Import at the call: loop_cleanup imports this module.
     import loop_statistics
     report['statistics'] = loop_statistics.derived(report)
     report['statistics']['iteration'].update(start=(line or {}).get('start'), end=end)
     write_json(folder / REPORT_FILE, report)
     (folder / REPORT_TEXT).write_text(report_text(report), encoding='utf-8')
     try:
+        import loop_cleanup  # it needs the program of the project log: without it the cleanup stops, and the report stays
         cleanup = loop_cleanup.end_iteration(root, out, iteration, context)
     except Exception as error:  # the report exists, and the raw files stay
         cleanup = dict(status='stopped', stopped_at=None, reason=f'{type(error).__name__}: {error}', errors=[], bytes=0)
@@ -5005,7 +5028,7 @@ def stored_context(root, out, iteration):
     context = dict(root=Path(root), out=Path(out), iteration=iteration, entry=None, round=None)
     state = stored_value(Path(out) / 'state.json') or {}
     name = (state.get('options') or {}).get('iteration')
-    data = read_json_file(repo_path(root, name)) if name else None
+    data = read_json_file(name)
     entries = data.get('iterations') if isinstance(data, dict) else None
     index = iteration - state.get('first_iteration', 1)
     if isinstance(entries, list) and 0 <= index < len(entries) and {'db', 'build_out'} <= entries[index].keys():
@@ -5361,7 +5384,7 @@ def main_round(argv, root):
         print(f'maximum agent count: {counts["agents"]} ({counts["rounds"]} rounds x {counts["targets"]} targets x '
               f'{counts["agents_per_round"]} agents per step round x {ROUNDS} step rounds); round count: {ROUNDS} '
               f'per step (one work round, one review, one fix)')
-        with child_context(folder=rdir, limits=config.get('time_limits') or {}, step='round'):
+        with only_call(rdir), child_context(folder=rdir, limits=config.get('time_limits') or {}, step='round'):
             line = round_state(root, rdir, data, a.skip, a.close)
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
@@ -5380,7 +5403,8 @@ def round_position(root, data, out):
     rounds = read_records(rdir / ROUNDS_FILE, 'rounds file')
     last = rounds[-1] if rounds else None
     progress = read_records(round_folder(rdir, last['round']) / PROGRESS_FILE, 'progress file') if last else []
-    if any(line.get('target') == name and line.get('status') == 'done' and line.get('out') == str(out)
+    if any(line.get('target') == name and line.get('status') == 'done' and line.get('out')
+           and paths.local(line['out']) == Path(out)
            for line in progress):
         return dict(finished=True, rdir=rdir, round=last['round'], target=name)
     if last is None or last.get('check') is not None:
@@ -5551,8 +5575,14 @@ def generic_changes(root, start, number):
 
 
 def read_builds(path):
+    """The content of a file builds.json. Each build entry gets the local paths of its database and its build folder."""
     value = read_json_file(path)
-    return value if isinstance(value, dict) else dict(builds=[], sides={})
+    if not isinstance(value, dict):
+        return dict(builds=[], sides={})
+    for entry in [*(value.get('builds') or []),
+                  *(entry for side in (value.get('sides') or {}).values() for entry in side.get('builds') or [])]:
+        entry.update({key: str(paths.local(entry[key])) for key in ('db', 'build') if entry.get(key)})
+    return value
 
 
 def build_status(entry):
@@ -5635,8 +5665,10 @@ def prepare_probe(root, commit, tree, folder, probe, side):
     kb_json = Path(tree) / kb / 'kb.json'
     config = read_json(kb_json if kb_json.is_file() else Path(root) / kb / 'kb.json', 'kb.json')
     config.pop('extractions', None)
-    write_json(target / 'kb.json', config)
-    write_jsonl(target / 'sources.jsonl', probe_sources(root, probe))
+    # Both files keep their absolute paths: a source list starts a relative path at its own folder, and expands no `~`.
+    (target / 'kb.json').write_text(json.dumps(config, indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+    (target / 'sources.jsonl').write_text(''.join(json.dumps(entry, ensure_ascii=False, sort_keys=True) + '\n'
+                                                 for entry in probe_sources(root, probe)), encoding='utf-8')
     build_out = folder / 'build'
     script = Path(tree) / 'kb' / 'build.py'
     command = [sys.executable, '-B', str(script), '--db', str(target / 'kb.sqlite3'),
@@ -5949,6 +5981,9 @@ def round_check(root, rdir, data):
                      checks=[], reverted=[], proposals=[], folder=str(folder),
                      file=str(folder / GENERALIZATION_FILE), start_at=now(), end=None)
         write_json(state['file'], state)
+    state.update(folder=str(folder), file=str(folder / GENERALIZATION_FILE))
+    for check in state['checks']:
+        check['folder'] = str(paths.local(check['folder']))
     review = round_folder(rdir, number) / ROUND_REVIEW
     if 'foreign_changes' not in state:
         # A check of an earlier version: its list holds the commits of each writer.
@@ -6059,7 +6094,7 @@ def main_round_check(argv, root):
         if errors:
             raise Refusal(errors)
         report_running(rdir)
-        with child_context(folder=rdir, limits=config.get('time_limits') or {}, step='round-check'):
+        with only_call(rdir), child_context(folder=rdir, limits=config.get('time_limits') or {}, step='round-check'):
             code, value = round_check(root, rdir, data)
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
@@ -6136,9 +6171,15 @@ def main(argv=None, root=ROOT, steps=None, env=None):
     a = parser.parse_args(argv)
     try:
         out = out_dir(root, a.out)
+        with only_call(out):
+            return run_files(a, root, out, steps, env)
     except Refusal as refusal:
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
+
+
+def run_files(a, root, out, steps, env):
+    """Check the files of the options a and run the iterations. The caller holds the lock of the folder out (only_call)."""
     try:
         apply_changes = apply_changes_value(a.apply_changes, env_pairs(None, root) if env is None else env)
         a.iteration, a.run_config = argument_file(root, a.iteration), argument_file(root, a.run_config)

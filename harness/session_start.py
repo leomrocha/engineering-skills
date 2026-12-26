@@ -180,7 +180,8 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     project = binding.parent.parent if binding else unbound_project(directory)
     require(owner != "project" or binding is not None, "project hook requires a binding")
     store = Store(project, session)
-    if not permission(store):
+    state = store.snapshot()
+    if not permission(store, state):
         return None
 
     from installers.native.component_controls import router_host_enabled, verify_session_registration
@@ -190,6 +191,11 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     if not router_host_enabled(store.project, (root / ROUTER, runtime / ROUTER), directory,
                                root if owner == "plugin" else None):
         return None
+    if "dreamon" in state:
+        from . import capture, dreamon
+
+        if dreamon.automatic(state):
+            capture.start_collect(store, compact=True)
     router = (version, components.ROUTER, "full", router_sha)
     marker = f"[Engineering Router {version} sha256={router_sha}]"
     body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)

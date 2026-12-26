@@ -31,7 +31,7 @@ The capture stores no text of a prompt and no question. With `"message_text":tru
 3. **Reply check.** `capture check` reads a reply of the assistant from standard input and finds three cases: a sentence that says that a point waits for the owner without a direct `QUESTION:`, a point that a `decision` entry of the project log settles, and passive wording. The check for a waiting point reads English and French, also in forms such as "I need your go-ahead" and "your call". The check for passive wording reads English only. The prompt hook checks the last reply before the prompt in the same way when the client names its transcript. The comparison with a decision uses shared words, so its entry has the outcome `not confirmed`.
 4. **Log entries.** `capture collect` adds one `interaction` entry for each message with a signal, one `failure` entry for each failed operation and each kind of finding, and one `correction` entry for a verified retry. A failure and its retries share one `case`. The prompt hook starts this step as a separate process after its reply. The project log stores the position of the last event with each entry, so a repeated or a stopped call adds no entry twice. The step starts the compaction of the project log when enough entries wait.
 
-A capture failure changes no reply of an operation. `capture collect` repeats a stopped step.
+A capture failure changes no reply of an operation. `capture collect` repeats a stopped step. `capture collect --compact` also compacts the project log when an entry waits.
 
 Read aggregate evidence with the installed command:
 
@@ -107,6 +107,7 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 | `/eng_sk_skills list` | List and inspect skills, or change skill preferences. |
 | `/eng_sk_mcp list` | List and inspect MCP servers, or change permissions. |
 | `/eng_sk_hook status` | Inspect hook settings or preview hook attachment. |
+| `/eng_sk_dreamon status` | [Improve an area with DreamOn](#improve-an-area-with-dreamon): the engine, the project, the memory or the knowledge bases. |
 
 Two operator commands measure and count. `eng_sk benchmark` runs the [benchmark](../benchmarks/README.md) offline and writes its report below `_local/benchmarks/`. `eng_sk kb-stats` reads the knowledge bases and writes their [statistics](kb-stats.md). Both have their own `--help` and start no model request. `eng_sk benchmark --levels` is the exception: it compares a named model [with and without the skills](../benchmarks/README.md#compare-a-model-with-and-without-the-skills) and makes model calls on the account of the user.
 
@@ -370,7 +371,7 @@ The field `context` groups the records for the request. Each page of one search 
 - `instructions`: the project decision rules with their recorded rationale, their `owner` and the `event_id` of the approval, and the instruction files that the policy check reads, such as `AGENTS.md`. A file item gives `path` and `sha256` and no text: read the file.
 - `decisions`: the current choice between options, each route choice and each conflict choice of the asked objects. The object that the request names comes first, and the newest choice comes first for one object. `match` gives the reason why the object agrees with the request. An item gives `chosen`, `reasons`, `rejected` with the reason of each option, `conditions`, the claims `for`, `against` and `undecided` with their kind and source, `policy` with the owner rules at the time of the choice, `authority`, `recommendation`, what opens the question again in `reopen`, `flags` and `missing`. `text` states the same facts in sentences. An absent field of an old record is `null`, and `missing` names it. `reuse.authority` is `NONE`: compare the values in `reuse.needs` first. `open` is the command of the complete chain.
 - `failures`: one item for each failed or blocked task, and for each task with an earlier failed attempt. `cause` is the recorded cause. It is `null` when the record holds none, or when it holds a path or a protected word; a gap gives the reason and the command that reads the record. A `failure_code` names the kind of a failure and is no cause: it stands in its own field and in the gap. `causes` gives each different cause of the task, the oldest first, with `failure_code`, `attempts`, `first` and `last`. `attempts` is the number of failed attempts of the task. For a stage of a recorded route, `blocks` names the stages that need it and `independent` names the others.
-- `failures.groups`: one row for each different cause of an object and an operation, the row with the fewest runs first. The reader counts each original request and its linked rechecks as one run. Each try counts as an attempt. A retry is each further attempt of a run, and a request with `recheck` is a retry of its earlier run. The row gives `runs`, `attempts`, `retries`, `inputs` (the number of different inputs), `failure_codes`, `tasks`, `statuses`, `first` and `last`. The command joins texts that differ only in the capital letter at the start of a sentence, in spaces or in the last period: a changed number, unit or word gives another row. The field `same_cause_as` of a [record](#record-work-outside-the-launcher) joins two causes in other words. `cause` is the text of the oldest task, and `causes` gives each text when the row holds several ones. `cause` is `null` for the attempts without a readable cause.
+- `failures.groups`: one row for each different cause of an object and an operation, the row with the fewest runs first. The reader counts each original request and its linked rechecks as one run. Each try counts as an attempt. A retry is each further attempt of a run, and a request with `recheck` is a retry of its earlier run. The row gives `runs`, `attempts`, `retries`, `inputs` (the number of different inputs), `failure_codes`, `tasks`, `statuses`, `first` and `last`. The command joins texts that differ only in the capital letter at the start of a sentence, in spaces or in the last period: a changed number, unit or word gives another row. Two kinds of a first word keep their capital letter, because the letter can change the meaning: one letter, such as `V` and `v`, and two letters that can be a unit, such as `Mg` and `mg`. A letter before an apostrophe and a further letter, such as `L'huile`, joins. The field `same_cause_as` of a [record](#record-work-outside-the-launcher) joins two causes in other words. `cause` is the text of the oldest task, and `causes` gives each text when the row holds several ones. `cause` is `null` for the attempts without a readable cause.
 - `counterexamples`: with `origin: "procedure"`, each counterexample of the active revision of the procedure and of the revision that a task used, with `expected: true` when the row states expected values. `read` is the command that shows it. If an entry lacks its input or reason, the reader reports the procedure in `diagnostics` and returns the other entries. With `origin: "task"`, a verified task whose check rejects the result.
 - `unfinished`: each task without an end. `process` is `RUNNING`, `ENDED` or `UNKNOWN` for a claimed task. `effect.state` is `unknown` when the journal holds a prepared publication, a handoff or a sent request without a result; `target` names its recorded target. Compare the target with the receipt before another run. `none` states that the journal shows no effect. It proves nothing about a program that writes outside the launcher. The command does not open the target, and it gives no permission to run, resume, recover or cancel the task.
 - `earlier_work`: each verified task whose method, input and artifact pins agree now, with its recorded `conditions`. `scope` gives the recorded identity, such as `purpose`, `stage` and `occurrence`; the task items of `exclusions`, `failures`, `changed_sources` and `unconfirmed_work` give it too. A condition with a path or a protected word is absent, and a gap names it. Check the scope before reuse. The item grants no permission, and its reference stays `UNKNOWN`.
@@ -559,6 +560,70 @@ This demonstration in the source checkout uses three invented projects: a machin
 
 ```sh
 uv run --offline --no-sync python -B benchmarks/project_loop.py
+```
+
+## Improve an area with DreamOn
+
+`/eng_sk_dreamon` turns the improvement of an area on or off and runs its iterations. Each area is off until the user turns it on.
+
+| Area | What improves | What one iteration does |
+|---|---|---|
+| `engine` | the code, the rules, the skills and the documents of Engineering Skills | reads the issues of the project log for the targets of `tools/improvement-loop/targets.json`. It needs a source checkout. |
+| `project` | the files of your project | reads the issues of the project log for the files that Git tracks |
+| `memory` | the records and the results of your project | collects the events, compacts the project log, writes the proposals from repeated work, and cleans up |
+| `knowledge` | the knowledge bases of your project | runs `kb/improve.py` with the input that you wrote |
+
+First use, in the terminal of the project:
+
+```sh
+eng_sk capture on
+eng_sk /eng_sk_dreamon on memory
+eng_sk /eng_sk_dreamon run memory
+eng_sk /eng_sk_dreamon review
+```
+
+The third command gives `"status": "DONE"` and the path of the report. The fourth command shows each proposal.
+
+| Command after `eng_sk` | Effect |
+|---|---|
+| `/eng_sk_dreamon status` | For each area: `on`, `auto`, the last iteration, the issues and the change of the last iteration. `log` gives the waiting entries of each reader. `missing` names each source that the command cannot read. It writes nothing. |
+| `/eng_sk_dreamon on AREA`, `off AREA` | Store the setting. `off` also ends the automatic mode. It stops no running iteration and removes no file. |
+| `/eng_sk_dreamon run AREA` | Start an iteration, or continue the unfinished one. |
+| `/eng_sk_dreamon auto on AREA`, `auto off AREA` | Turn the automatic mode of the area on or off. |
+| `/eng_sk_dreamon review` | For each proposal: the text, the evidence, the test, the expected gain and one case against it. `missing` names each absent part. `next` gives the command that applies or answers the proposal. |
+| `/eng_sk_dreamon stats` | The measures of the iterations, the improvements and the regressions, and the path of a local HTML page. |
+| `/eng_sk_dreamon share patch`, `share pr` | Without a record, show the fields. With a record on standard input, call [the sharing step](../skills/verified-improvement/SKILL.md). |
+
+**Reply of `run`.** `status` has one of these values:
+
+- `STARTED`: a new iteration of `engine` or `project` started. `next` gives the commands for the first issue and for the end. Example: iteration 2 after the end of iteration 1.
+- `CONTINUED`: the last iteration had no end, and the command read the log again. Example: a second `run engine` before the command `end`.
+- `WAITING_FOR_AGENTS`: a step of `knowledge` waits for the files in `waiting_for`. Example: an agent must check 100 decisions. Repeat the command when the files exist.
+- `DONE`: the iteration has its end. Example: one `run memory`.
+- `BLOCKED`: a program refused, and `reason` gives its text. The exit code is 1. Example: the project has no Git repository.
+
+`run` starts no agent and sends no model request. `agents` is the maximum agent count that `kb/improve.py` prints before its work. `run` applies no change: `apply` stays a command of the user, and `APPLY_CHANGES` of `.env` decides for `knowledge`. An area that is off, a harness that is off and a second start give the exit code 2 before a program starts.
+
+**One iteration at a time.** A project runs one iteration at a time. A second `run` names the running area. The system frees the lock when the last program ends, so a stopped command needs no repair: repeat `run AREA`.
+
+**Files.** The iterations stand in `_local/improvement-loop/AREA`, and in `tmp/improvement-loop/loops/AREA` when the project holds `tools/improvement-loop/targets.json`. Git must ignore the folder. `project` writes `targets.json` there one time, and you can edit it. `knowledge` reads `iteration.json` there: write its [input](../kb/IMPROVEMENT-LOOP.md#iteration-input) before the first run. It also reads `run-config.json` when you add this file. An iteration keeps a copy of both files in `inputs/`, so an edit belongs to the next iteration. The [cleanup](../kb/IMPROVEMENT-LOOP.md#cleanup) at the end of an iteration removes files of earlier iterations and the files that the cleanup policy of the project names.
+
+**Automatic mode.** `auto on` needs an area that is on and the event capture. The prompt hook and the session hook then collect the events and compact the project log in a separate process. They start no iteration and send no model request. A client without one of these hooks starts nothing. All areas share one project log, so one area with `auto` is sufficient.
+
+**Prompt hook.** In a chat, `status` gives the settings and the running area. Each command that writes gives a preview. The terminal gives the complete replies.
+
+**Sharing.** This command shows the pull request and pushes nothing:
+
+```sh
+eng_sk control --record '/eng_sk_dreamon share pr' < request.json
+```
+
+The record holds the arguments of `share.py`, for example `{"out": "contribution", "repository": "OWNER/NAME", "base": "main", "head": "my-branch", "clone": "../clone"}`. A relative path starts at the project. Read `title`, `body` and `diff` of the reply `WAITING_FOR_APPROVAL`. To approve them, add `approve` with the value of `approval` and repeat the command.
+
+This demonstration in the source checkout uses invented projects:
+
+```sh
+uv run --offline --no-sync python -B -m unittest -v tests.test_dreamon.RunTest
 ```
 
 ## Delegate a part of a request and check the return

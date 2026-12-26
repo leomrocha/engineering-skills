@@ -1044,6 +1044,13 @@ def fill_params(value, params):
 
 def load_profile(path=None, params=None, **options):
     profile = fill_params(json.loads(Path(path).read_text()), params or {}) if path else {}
+    # A profile of kb/improve.py holds the home folder as `~` (kb/paths.py).
+    if profile.get('db'):
+        profile['db'] = os.path.expanduser(profile['db'])
+    if isinstance(profile.get('targets'), list):
+        profile['targets'] = [os.path.expanduser(place) for place in profile['targets']]
+    if isinstance(profile.get('maps'), dict):
+        profile['maps'] = {key: os.path.expanduser(value) if isinstance(value, str) else value for key, value in profile['maps'].items()}
     profile['params'] = dict(params or {})
     profile.setdefault('name', Path(path).stem if path else 'manual')
     for key, value in options.items():

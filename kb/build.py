@@ -1607,10 +1607,10 @@ def write_unsourced_outputs(batches):
     null). Result: the batches with a new output file."""
     written = []
     for batch in batches:
-        output = Path(batch['output'])
+        output = paths.local(batch['output'])
         if output.is_file():
             continue
-        decisions = json.loads(Path(batch['input']).read_text(encoding='utf-8'))['decisions']
+        decisions = json.loads(paths.local(batch['input']).read_text(encoding='utf-8'))['decisions']
         if not decisions or any(d['docling'] is not None or d.get('sources') for d in decisions):
             continue
         entries = [dict(check='decision_without_review',
@@ -1628,7 +1628,7 @@ def output_open_work(path):
     """The open_work entries of the output file of a reader of step decision-review. A file that does not exist, that
     is no JSON object or whose open_work is no list gives no entry."""
     try:
-        data = json.loads(Path(path).read_text(encoding='utf-8'))
+        data = json.loads(paths.local(path).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return []
     entries = data.get('open_work') if isinstance(data, dict) else None
@@ -1647,7 +1647,7 @@ def review_step(out, db, attempts, source_list=None, limits=(LOCATION_LIMIT, SPA
     remaining decisions without the batches that write_unsourced_outputs gave an output file."""
     if attempts and attempts[-1].get('batches'):
         write_unsourced_outputs(attempts[-1]['batches'])
-        pending = [batch for batch in attempts[-1]['batches'] if not Path(batch['output']).is_file()]
+        pending = [batch for batch in attempts[-1]['batches'] if not paths.local(batch['output']).is_file()]
         if pending:
             return pending
     entries = [entry for earlier in attempts for batch in earlier.get('batches', [])
@@ -1671,7 +1671,7 @@ def record_open_work(state, step, result):
     entry holds step, check (COMMAND.LIST), item (the item key, as in the key remaining_items of the result file),
     row (the row of the list), file (the result file), reason (OPEN_WORK_REASON) and passages (an empty list: no
     agent entry names the passages read). Result: the count of entries of the step."""
-    checked = json.loads(Path(result['file']).read_text(encoding='utf-8'))
+    checked = json.loads(paths.local(result['file']).read_text(encoding='utf-8'))
     entries = [dict(step=step, check=qualified, item=item_key(qualified.split('.', 1)[1], row), row=row,
                     file=result['file'], reason=OPEN_WORK_REASON, passages=[])
                for qualified, rows in checked['remaining'].items() for row in rows]
