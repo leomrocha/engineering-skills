@@ -188,6 +188,10 @@ def _normalize(runs):
                 row["malformed_stages"] += 1
                 continue
             fields = _project(stage)
+            if stage.get("stage") == "capture" and "capture" in stage and "counter_source" not in stage:
+                # Earlier runners counted a placeholder list. Keep the original receipt intact.
+                for field in ("inputs", "received", "examined", "bytes_read", "bytes_written"):
+                    fields.pop(field, None)
             if fields.get("work") not in {"ordinary", "improvement"}:
                 fields["work"] = "improvement"
             records = stage.get("records", [])

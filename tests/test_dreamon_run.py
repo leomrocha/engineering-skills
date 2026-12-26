@@ -118,7 +118,7 @@ class StageTest(Project):
         self.cli("on")
         self.supply("one", "two", "three")
         first = self.eng("capture", "collect", "--compact")["dreamon"]
-        self.assertEqual(first["iterations"][0]["stages"], ["consolidate", "analyse"])
+        self.assertEqual(first["iterations"][0]["stages"], ["capture", "consolidate", "analyse"])
         self.assertFalse(self.eng("capture", "collect", "--compact")["dreamon"]["iterations"])
         self.supply("self", origin="dreamon")
         self.assertFalse(self.call("run", automatic=True)["iterations"])
@@ -335,6 +335,10 @@ class StageTest(Project):
                     capture.logbook(), "dispatch", side_effect=AssertionError):
                 result = self.call("capture")
                 self.assertEqual(result["iterations"][0]["stages"], ["capture"])
+                observation = self.call("report")["stats"]["iteration"]["stages"][0]
+                self.assertEqual((observation["inputs"], observation["outputs"]), (1, 1))
+                self.assertGreater(observation["bytes_read"], 0)
+                self.assertTrue(observation["evidence"])
                 self.assertFalse(self.call("capture")["iterations"])
         self.assertEqual(self.call("consolidate")["remaining"], 3)
         self.assertEqual(self.call("review")["pending"][0]["position"], 1)
@@ -373,3 +377,29 @@ class StageTest(Project):
                 self.call("run")
         self.assertEqual(self.call("review")["pending"], [])
         self.assertEqual(len(self.call("run")["iterations"]), 1)
+
+    def test_capture_gaps_never_claim_zero_observations(self):
+        for fault in (ValueError("damaged"), OSError("no space"), FileNotFoundError("missing log")):
+            with mock.patch.object(capture, "collect", side_effect=fault):
+                result = self.call("capture")
+            self.assertEqual(result["status"], "PARTIAL")
+            self.assertIsNone(result["stages"][0]["inputs"])
+            self.assertIsNone(result["stages"][0]["bytes_written"])
+            self.assertFalse(self.call("review")["pending"])
+
+    def test_capture_input_is_independent_of_entries_and_retries(self):
+        for name in ("work", "task", "measure"):
+            runner.incidents.emit(self.store, "operation", event_id=name, operation=name, status="VERIFIED")
+        result = self.call("capture")
+        self.assertEqual(result["stages"][0]["inputs"], 3)
+        self.assertEqual(result["stages"][0]["outputs"], 0)
+        self.assertEqual(self.call("capture")["stages"][0]["inputs"], 0)
+
+    def test_early_placeholder_measurements_remain_unavailable(self):
+        from kb.dreamon_report import render
+        early = dict(stage="capture", capture={"collected": 1}, inputs=0, outputs=1, bytes_read=2)
+        summary = render(self.root, [dict(id="prior", stages=[early])])["stats"]["iteration"]["stages"][0]
+        self.assertNotIn("inputs", summary)
+        self.assertNotIn("bytes_read", summary)
+        self.assertEqual(summary["outputs"], 1)
+        self.assertEqual(early["inputs"], 0)

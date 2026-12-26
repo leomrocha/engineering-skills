@@ -232,7 +232,7 @@ def entries(rows, project, message_text=False):
                        outcome="not confirmed" if event["rule"] == "settled-point" else "not fixed", text=text), end
 
 
-def collect(store, *, dispatch=True):
+def collect(store, *, dispatch=True, accounting=None):
     """Append one log entry for each new signal, failure, recovery and finding. A repeated call adds none."""
     setting = incidents.settings(store)
     if not setting["log"]:
@@ -244,6 +244,7 @@ def collect(store, *, dispatch=True):
     rows = [(event, end) for event, _, end in incidents.frames(raw) if event and event.get("project") == store.key]
     start = _position(_log_state(setting), setting, len(raw))
     added, conflicts, reached, due = {}, [], len(raw), False
+    delivered = []
 
     def open_log(work):
         with book.directory(setting["log"]) as fd:
@@ -275,6 +276,8 @@ def collect(store, *, dispatch=True):
             continue
         due = due or due_now
         if ref:
+            if accounting is not None:
+                delivered.append((ref, entry))
             added[entry["kind"]] = added.get(entry["kind"], 0) + 1
 
     def store_position(log):
@@ -287,6 +290,16 @@ def collect(store, *, dispatch=True):
                   waiting=sum(end > reached for _, end in rows))
     if conflicts:
         result["conflicts"] = conflicts
+    if accounting is not None:
+        from .state import digest, encode
+
+        received = [event for event, end in rows if start < end <= reached]
+        ids = [event["event_id"] for event in received]
+        accounting.update(inputs=len(ids), received=len(ids) + result["waiting"], examined=len(ids),
+                          outputs=len(delivered), unique=len(set(ids)), duplicates=len(ids)-len(set(ids)),
+                          pending=result["waiting"], failed=len(conflicts), revision=digest(raw[start:reached]),
+                          output_revision=digest(delivered), evidence=[ref for ref, _ in delivered],
+                          bytes_read=reached-start, bytes_written=sum(len(encode(row)) for _, row in delivered))
     if due and dispatch:
         result["compaction"] = book.dispatch(setting["log"], "compact")
     return result
@@ -403,14 +416,16 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
             checked = check_reply(store, found[1], source=found[0])["logged"] if found else 0
         except (OSError, ValueError) as error:
             checked = f"The transcript gives no reply: {type(error).__name__}."
-    result = collect(store, dispatch=not compact)
     if compact and store.snapshot().get("dreamon_stages", {}).get("enabled"):
         from . import dreamon_run
+
+        result, measurement = dreamon_run.collect_once(store)
         try:
-            result["dreamon"] = dreamon_run.command(store, ["run"], automatic=True)
+            result["dreamon"] = dreamon_run.command(store, ["run"], automatic=True, captured=measurement)
         except dreamon_run.FAULTS as exc:
             result["dreamon"] = dict(status="PARTIAL", reason=str(exc))
         return result if transcript is None else dict(result, reply_findings=checked)
+    result = collect(store, dispatch=not compact)
     if compact:
         done = logbook().compact(incidents.settings(store)["log"])
         result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))

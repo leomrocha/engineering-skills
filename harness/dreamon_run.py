@@ -371,7 +371,24 @@ def checkpoint(db, run):
         db.execute("INSERT OR REPLACE INTO runs VALUES(?,?)", (run["id"], encode(run)))
 
 
-def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop):
+def collect_once(store):
+    start, clock = usage(store), time.time()
+    counters, errors = {}, []
+    try:
+        reply = capture.collect(store, dispatch=False, accounting=counters)
+        errors.extend(reply.get("conflicts", []))
+    except FAULTS as exc:
+        errors.append(str(exc))
+        reply = dict(status="PARTIAL", reason=str(exc))
+    stage = observe("capture", [], start, clock, store, errors, [], capture=dict(reply))
+    for key in ("inputs", "received", "examined", "outputs", "unique", "bytes_read", "bytes_written"):
+        stage[key] = counters.get(key)
+    stage.update(counters)
+    stage["counter_source"] = "event_cursor"
+    return reply, stage
+
+
+def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
 
@@ -386,15 +403,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop):
                     iterations=[], remaining=len(pending(db, areas)), report=render(store.project, []))
     full = action == "run"
     compact = full or action == "consolidate"
+    if captured:
+        stages.append(captured)
+        errors.extend(captured["missing"])
     if action == "capture":
-        try:
-            reply = capture.collect(store, dispatch=False)
-        except FAULTS as exc:
-            errors.append(str(exc))
-            reply = {}
-        measure = observe(action, [], start, clock, store, errors, [], capture=reply)
-        if "collected" in reply:
-            measure.update(outputs=reply["collected"], unique=reply["collected"], pending=reply["waiting"])
+        reply, measure = collect_once(store)
+        errors.extend(measure["missing"])
         stages.append(measure)
         live, new = {}, []
     else:
@@ -576,12 +590,13 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop):
                 stop=reason, iterations=results, missing=errors, remaining=len(pending(db, areas)))
 
 
-def command(root, args, *, manual=False, deliver=None, stop=None, automatic=False):
+def command(root, args, *, manual=False, deliver=None, stop=None, automatic=False, captured=None):
     """The CLI supplies manual=True only after a fresh interactive user confirmation."""
     store = root if isinstance(root, Store) else Store(root)
     words = list(args)
     action = words.pop(0) if words else "run"
     area = words.pop() if words and words[-1] in AREAS else None
+    require(captured is None or automatic, "only the collector supplies capture measurements")
     require(not automatic or action == "run", "automatic triggers can only start one run")
     if action in ("on", "off"):
         require(action == "off" or policy.resolve(store, store.snapshot())["harness"], "harness off")
@@ -619,6 +634,6 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         config["depth"] = min(3, config.get("depth", 3))
     try:
         with dreamon.only_run(store, area or "project") as held, closing(database(store, True)) as db:
-            return execute(store, db, held, action, areas, automatic, config, deliver, limit, stop)
+            return execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured)
     except sqlite3.Error as exc:
         raise ValueError(f"DreamOn progress database unavailable: {exc}") from exc
