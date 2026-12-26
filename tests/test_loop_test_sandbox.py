@@ -201,12 +201,38 @@ class TestSandbox(unittest.TestCase):
                 sandbox.run(self.tree, [self.test_id])
         invoke.assert_not_called()
 
+    def test_only_the_project_uv_runtime_can_supply_the_two_mounts(self):
+        home, env = self.root / 'user', self.root / '.venv'
+        (env / 'bin').mkdir(parents=True)
+        link = env / 'bin/python'
+        with mock.patch.object(Path, 'home', return_value=home), mock.patch.object(sandbox, 'ROOT', self.root), \
+                mock.patch.object(sys, 'prefix', str(env)):
+            for name in ('cpython-3.11.14-linux-x86_64-gnu', 'cpython-3.13.10-linux-aarch64-musl',
+                         'cpython-3.14.1-linux-riscv64-gnu'):
+                base = home / '.local/share/uv/python' / name
+                (base / 'bin').mkdir(parents=True)
+                exe = base / 'bin/python'
+                exe.touch()
+                link.symlink_to(exe)
+                with mock.patch.object(sys, '_base_executable', str(exe)):
+                    self.assertFalse(sandbox.project_uv_runtime(base))  # no library
+                    (base / 'lib').symlink_to(home)
+                    self.assertFalse(sandbox.project_uv_runtime(base))  # unrelated mount
+                    (base / 'lib').unlink()
+                    (base / 'lib').mkdir()
+                    self.assertTrue(sandbox.project_uv_runtime(base))
+                    with mock.patch.object(sys, 'prefix', str(home)):
+                        self.assertFalse(sandbox.project_uv_runtime(base))
+                    link.unlink()
+                    self.assertFalse(sandbox.project_uv_runtime(base))
+                    self.assertFalse(sandbox.project_uv_runtime(home / name))
+
     def host_runtime(self):
         try:
             backend = sandbox.available()[0]
         except sandbox.SandboxUnavailable as error:
             self.skipTest(str(error))
-        if backend == str(sandbox.BWRAP) and not any(
+        if backend == str(sandbox.BWRAP) and not sandbox.project_uv_runtime(Path(sys.base_prefix).resolve()) and not any(
                 Path(sys.base_prefix).resolve().is_relative_to(root) for root in ('/usr', '/opt')):
             # Exercise the real refusal before testing the supported system interpreter fixture.
             with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'outside supported system directories'):

@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import signal
@@ -322,6 +323,22 @@ def available():
     return args
 
 
+def project_uv_runtime(base):
+    """Recognize only the running checkout's uv CPython installation, never an arbitrary home directory."""
+    root = Path.home() / '.local/share/uv/python'
+    if base.parent != root or not re.fullmatch(r'cpython-3\.\d+\.\d+-linux-[a-zA-Z0-9_]+-(gnu|musl)', base.name):
+        return False
+    try:
+        environment = (ROOT / '.venv').resolve(strict=True)
+        exe = Path(sys._base_executable).resolve(strict=True)
+        return (Path(sys.prefix).resolve(strict=True) == environment
+                and (environment / 'bin/python').resolve(strict=True) == exe
+                and exe.parent == base / 'bin' and exe.is_file()
+                and all(part.is_dir() and part.resolve(strict=True) == part for part in (base / 'bin', base / 'lib')))
+    except (OSError, RuntimeError):
+        return False
+
+
 def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes'):
     """Return the test command under the sandbox of args, the result of available(). On macOS, scratch is the temporary
     folder of the test process and masks are the private paths of tree. On Linux, run() adds the masks as mounts. token
@@ -334,8 +351,8 @@ def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes
         validate_test_id(tree, name)
     base = Path(sys.base_prefix).resolve()
     # Linux mounts the runtime, so it limits the source. The macOS profile names the two runtime folders where they are.
-    if not seatbelt and not any(base.is_relative_to(p) for p in (Path('/usr'), Path('/opt'))):
-        raise SandboxUnavailable('Python base runtime lies outside supported system directories')
+    if not seatbelt and not any(base.is_relative_to(p) for p in (Path('/usr'), Path('/opt'))) and not project_uv_runtime(base):
+        raise SandboxUnavailable('Python base runtime lies outside supported system directories and the project uv runtime')
     exe = Path(sys._base_executable).resolve()
     if not exe.is_relative_to(base):
         raise SandboxUnavailable('Python executable lies outside its base runtime')

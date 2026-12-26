@@ -81,6 +81,36 @@ class WorkflowUsageTests(unittest.TestCase):
             "record": dict(calls=1, outcomes={"found": 1}, used_later=0, not_observed=1)})
         self.assertEqual((after["operations"], after["routes"], after["submissions"]), (before["operations"], before["routes"], before["submissions"]))
 
+    def test_read_only_window_and_independent_durations(self):
+        for family, duration in (("search", 1.25), ("procedure", 2), ("recall", 0)):
+            incidents.emit(self.store, "use", family=family, elapsed_s=duration)
+            report = self.run_cli()
+            self.assertNotEqual(report["observed_window"], "UNKNOWN")
+            self.assertEqual(report["read_timing"]["by_family"][family]["elapsed_s"], duration)
+        self.assertEqual(report["read_timing"]["elapsed_s"], 3.25)
+        self.assertEqual(report["operations"]["elapsed_s"], "UNKNOWN")
+
+    def test_missing_and_invalid_read_times_keep_other_evidence(self):
+        incidents.emit(self.store, "use", family="search", elapsed_s=.5)
+        for family, fields in (("procedure", {}), ("rule", {"elapsed_s": -1}),
+                               ("recall", {"elapsed_s": "1"}), ("record", {"elapsed_s": False})):
+            incidents.emit(self.store, "use", family=family, **fields)
+            with self.subTest(family=family):
+                timing = self.run_cli()["read_timing"]
+                self.assertEqual(timing["by_family"][family]["timed"], 0)
+                self.assertEqual((timing["elapsed_s"], timing["observed_s"]), ("UNKNOWN", .5))
+                self.assertEqual(timing["by_family"]["search"]["elapsed_s"], .5)
+
+    def test_read_timing_scopes_and_deduplication(self):
+        for ident, request in (("one", "r"), ("one", "r"), ("two", "r"), ("other", "s")):
+            incidents.emit(self.store, "use", family="search", request_id=request, event_id=ident, elapsed_s=1)
+        self.assertEqual(self.run_cli("--request-id", "r")["read_timing"]["elapsed_s"], 2)
+        self.assertEqual(self.run_cli("--request-id", "missing")["read_timing"]["elapsed_s"], "UNKNOWN")
+        incidents.emit(self.store, "use", family="search", event_id="two", request_id="r", elapsed_s=5)
+        report = self.run_cli("--request-id", "r")
+        self.assertEqual(report["conflicts"], ["two"])
+        self.assertEqual(report["read_timing"]["observed_s"], 1)
+
     def test_malformed_frame_surfaces_coverage_without_raw_content(self):
         incidents.emit(self.store, "submission", request_id="r1", goal_id="g1")
         with self.log.open("a", encoding="utf-8") as stream:

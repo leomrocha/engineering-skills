@@ -65,7 +65,7 @@ def report(store, state, *, request_id=None, goal_id=None):
     linked_goal_revs = set(operations_by_goal)
     unlinked_host = [row for row in host if row.get("request_id") not in linked_requests
                      and (row.get("goal_id"), row.get("goal_revision")) not in linked_goal_revs]
-    times = [_time(row.get("captured_at")) for row in selected]
+    times = [_time(row.get("captured_at")) for row in (*selected, *used)]
     times = [value for value in times if value is not None]
     statuses = Counter(row.get("status") for row in operations if isinstance(row.get("status"), str))
     interactions = [row for row in selected if row.get("kind") == "interaction.signal"]
@@ -218,6 +218,7 @@ def report(store, state, *, request_id=None, goal_id=None):
             "resource_conditions": "observed" if resource_reviews else "UNKNOWN",
             "duplicate_checks": "observed" if repeated_checks else "UNKNOWN",
         },
+        "read_timing": _use_timing(used),
         "uses": _uses(used, [row for row in rows if row.get("project") == store.key and row.get("session") == store.session]),
         "missing_coverage": missing,
         "conflicts": sorted(relevant_conflicts),
@@ -297,6 +298,20 @@ def _decided(answer, operations):
     shown = reported_work.readable_parts(answer["reported"], operations.PRIVATE_TEXT)[0]
     rows = [item for _, item in reported_work.parts(shown, "decisions") if reported_work.readable(item.get("decision"))]
     return dict(rows[-1], task=answer["request_id"], revision=answer["revision"]) if rows else None
+
+
+def _use_timing(calls):
+    """Sum observed call durations. Concurrent reads can overlap."""
+    groups = defaultdict(list)
+    for row in calls:
+        groups[str(row.get("family"))].append(row)
+
+    def totals(rows):
+        values = [value for row in rows if type(value := row.get("elapsed_s")) in (int, float)
+                  and value >= 0 and (type(value) is int or math.isfinite(value))]
+        return dict(calls=len(rows), timed=len(values), observed_s=_known(values), elapsed_s=_total(values, rows))
+
+    return dict(**totals(calls), by_family={key: totals(rows) for key, rows in groups.items()})
 
 
 def _uses(calls, rows):
