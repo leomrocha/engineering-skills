@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.018",
+  "version": "0.6.019",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "4b8f3a255cadf4b0fb612e5187e2d753e44176317832dea275ffce77733e663c"
+    "sha256": "6ea91bf5d4c250aa09644a4fd86fc411690383838718f9efc2e6ee3f071ec039"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -282,6 +282,7 @@
     "kb/ontology-engineering/sources.jsonl",
     "kb/ontology-engineering/triage_fixture.json",
     "kb/ontology-engineering/triage_rules.json",
+    "kb/one_database.py",
     "kb/ontology.py",
     "kb/ontology.sql",
     "kb/owl2rl.py",

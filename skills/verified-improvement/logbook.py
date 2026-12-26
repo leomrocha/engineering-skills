@@ -467,11 +467,11 @@ class Store:
         check(len(lines)==c['count'] and chain==c['chain'],'damaged segment '+name+'; the pointer stays')
         return lines
 
-    def after(self,pointer,limit=None):
-        """Each committed entry after a pointer, in the order of the log."""
+    def after(self,pointer,limit=None,last=None):
+        """Each committed entry after a pointer, in the order of the log. `last` is the segment that ends the read."""
         start,skip=position(pointer)
         found=[]
-        for n in range(max(1,start),self.state['active']+1):
+        for n in range(max(1,start),(last or self.state['active'])+1):
             if limit is not None and len(found)>=limit:
                 break
             passed=skip if n==start else 0
@@ -488,8 +488,7 @@ class Store:
             self.state['cursors'][seg(n)]['count']-ordinal if n else 0)
 
     def last(self):
-        return next((f"{n}:{self.state['cursors'][seg(n)]['count']}" for n in range(self.state['active'],0,-1)
-                     if self.state['cursors'][seg(n)]['count']),None)
+        return self.end(self.state['active'])
 
     def pointer(self,reader):
         return self.state.get('pointers',{}).get(reader,{}).get('ref')
@@ -517,6 +516,36 @@ class Store:
     def live(self):
         return [r for r in self.state.get('results',[]) if not r['joined_into']]
 
+    def sound_rows(self,record):
+        """The rows of one stored result and the reason of its damage. The original entries replace an absent or changed file."""
+        try:
+            return self.result_rows(record),None
+        except (OSError,ValueError,KeyError,TypeError) as error:
+            reason='absent file' if isinstance(error,FileNotFoundError) else str(error)
+        first,last=position(record['first']),position(record['last'])
+        try:
+            before=f'{first[0]}:{first[1]-1}' if first[1]>1 else self.end(first[0]-1)
+            rows=[compact_row(ref,row) for ref,row in self.after(before,last=last[0]) if position(ref)<=last]
+            check(len(rows)==record['entries'],'the original entries differ in number from the result')
+        except (OSError,ValueError,KeyError,TypeError) as error:
+            return None,f'{reason}; {error}'
+        return rows,reason
+
+    def end(self,n):
+        """The last entry of the segments 1 to n."""
+        return next((f"{i}:{self.state['cursors'][seg(i)]['count']}" for i in range(n,0,-1) if self.state['cursors'][seg(i)]['count']),None)
+
+    def neighbours(self,small):
+        """The first `JOIN` results that hold one continuous part of the log."""
+        run=[]
+        for record in sorted(small,key=lambda r:position(r['first'])):
+            if run and self.waiting(run[-1]['last'])!=self.waiting(record['first'])+1:
+                run=[]
+            run.append(record)
+            if len(run)==JOIN:
+                return run
+        return None
+
     def joined_results(self,sizes):
         """Removable and kept files of the results that a later compaction joined."""
         items=[]
@@ -528,8 +557,12 @@ class Store:
             target=record
             while target['joined_into']:
                 target=records[target['joined_into']]
-            held={ref for row in self.result_rows(target) for ref in row_refs(row)}
-            if not {ref for row in self.result_rows(record) for ref in row_refs(row)}<=held:
+            try:
+                held,old=({ref for row in self.result_rows(r) for ref in row_refs(row)} for r in (target,record))
+            except (OSError,ValueError,KeyError,TypeError) as error:
+                blocked.append(dict(path=name,reason='absent live result' if isinstance(error,FileNotFoundError) else str(error)))
+                continue
+            if not old<=held:
                 reason='entries absent from the live result'
             else:
                 try:
@@ -758,11 +791,45 @@ def merge(records):
 
 
 CONTEXT=('project','scope','component','units','conditions')
-KEPT=('kind','case','cause','versions','outcome','signal','repair','candidate','same_cause_as')
+KEPT=('kind','case','cause','subject','versions','outcome','signal','repair','candidate','same_cause_as')
+
+
+ISSUE_KINDS=('failure','correction','interaction')
+SAME_ENTRY=re.compile(r'\bentry "([^"\n]+)"([^.\n]*?)\bsame\b',re.I)
 
 
 def normal(text):
-    return ' '.join(unicodedata.normalize('NFKC',text).casefold().split())
+    """One form for equal words. A capital letter can change a value, so 5 mW is not 5 MW, and 10² is not 102.
+
+    Two capital forms change no word: the first letter of a sentence, and a word of four or more capital letters. After a digit each
+    letter stays, because a unit can stand there.
+    """
+    parts=[char if unicodedata.decomposition(char).startswith(('<super>','<sub>','<fraction>')) else unicodedata.normalize('NFKC',char)
+           for char in unicodedata.normalize('NFC',text)]
+    words=' '.join(''.join(parts).split())
+    def lower(match):
+        word=match[0]
+        before=words[:match.start()].rstrip()
+        first=not before or before[-1] in '.!?:'
+        if not word.isalpha() or before[-1:].isdigit():
+            return word
+        return word.lower() if word.isupper() and len(word)>3 or first and (
+            word in ('A','An','In','On','At','It','If','No','To') or len(word)>2 and word[1:].islower()) else word
+    return re.sub(r'\w+',lower,words)
+
+
+def issue(subject):
+    """The words of a subject that names an issue, without capital letters and plural. A name of one or two words is an object."""
+    words=re.findall(r'\w+',unicodedata.normalize('NFKC',subject).casefold())
+    return ' '.join(w[:-1] if len(w)>3 and w.endswith('s') and not w.endswith('ss') else w for w in words) if len(words)>2 else None
+
+
+def named_entries(row):
+    """The subjects that the text names as the same issue: Entry "SUBJECT" shows the same failure."""
+    if row['kind'] not in ISSUE_KINDS:
+        return []
+    found=[issue(m[1]) for m in SAME_ENTRY.finditer(row['text']) if not re.search(r"\b(?:not|no|never|other)\b|n['’]t\b",m[2])]
+    return list(dict.fromkeys(name for name in found if name))
 
 
 def compact_row(ref,row):
@@ -770,7 +837,7 @@ def compact_row(ref,row):
     content={k:v for k,v in row.items() if k!='date'}
     return dict({k:row[k] for k in (*CONTEXT,*KEPT,'event_id') if row.get(k) is not None},ref=ref,date=row['date'],
                 sha256=digest(encode(content))[:32],text_sha256=digest(normal(row['text']).encode())[:32],
-                text=' '.join(row['text'].split())[:160])
+                text=' '.join(row['text'].split())[:160],**({'same_as':names} if (names:=named_entries(row)) else {}))
 
 
 def row_refs(row):
@@ -799,7 +866,11 @@ def unique_events(rows):
 
 
 def gather(rows):
-    """Lists of rows with one cause: one context, and a shared cause, case or complete text, or a link between two entries."""
+    """Lists of rows with one cause, and each link that joins nothing.
+
+    Rows of one context join by an equal cause, complete text or issue in the subject. A case and a link between two entries also
+    join two components, because the author names the same thing in both.
+    """
     parent=list(range(len(rows)))
     def root(i):
         while parent[i]!=i:
@@ -809,30 +880,54 @@ def gather(rows):
     seen={}
     places={ref:i for i,row in enumerate(rows) for ref in row_refs(row)}
     contexts=[encode([row.get(k) for k in CONTEXT]) for row in rows]
+    wide=[encode([row.get(k) for k in CONTEXT if k!='component']) for row in rows]
+    issues={}
+    idle=[]
     for i,row in enumerate(rows):
-        keys=[('text',row['text_sha256'])]
+        keys=[(contexts[i],'text',row['text_sha256'])]
         if row.get('cause'):
-            keys.append(('cause',normal(row['cause'])))
+            keys.append((contexts[i],'cause',normal(row['cause'])))
         if row.get('case'):
-            keys.append(('case',row['case']))
-        links=[seen.setdefault((contexts[i],*key),i) for key in keys]
-        other=places.get(row.get('same_cause_as'))
-        if other is not None and contexts[other]==contexts[i]:
-            links.append(other)
+            keys.append((wide[i],'case',row['case']))
+        name=issue(row['subject']) if row.get('subject') and row['kind'] in ISSUE_KINDS else None
+        if name:
+            keys.append((contexts[i],'issue',name))
+            issues.setdefault((wide[i],name),i)
+        links=[seen.setdefault(key,i) for key in keys]
+        ref=row.get('same_cause_as')
+        if ref:
+            other=places.get(ref)
+            if other is None or wide[other]!=wide[i]:
+                idle.append(dict(ref=row['ref'],same_cause_as=ref,reason='the groups hold no such entry' if other is None else
+                    'different '+', '.join(k for k in CONTEXT if k!='component' and rows[other].get(k)!=row.get(k))))
+            else:
+                links.append(other)
         for link in links:
             a,b=sorted((root(i),root(link)))
             parent[b]=a
+    for i,row in enumerate(rows):
+        for name in row.get('same_as',[]):
+            other=issues.get((wide[i],name))
+            if other is not None:
+                a,b=sorted((root(i),root(other)))
+                parent[b]=a
     groups={}
     for i,row in enumerate(rows):
         groups.setdefault(root(i),[]).append(row)
-    return list(groups.values())
+    return list(groups.values()),idle
+
+
+def shared_context(group):
+    return {k:group[0][k] for k in CONTEXT if k in group[0] and all(k in row and row[k]==group[0][k] for row in group)}
 
 
 def pack(rows):
-    """The groups of a compaction result. A group states its context once, and `unpack` gives the rows back."""
-    return [dict(context={k:group[0][k] for k in CONTEXT if k in group[0]},**counted(group)[0],
-                 entries=[{k:v for k,v in row.items() if k not in CONTEXT} for row in group])
-            for group in gather(unique_events(rows)[0])]
+    """The groups of a compaction result. A group states its shared context once, and `unpack` gives the rows back."""
+    packed=[]
+    for group in gather(unique_events(rows)[0])[0]:
+        context=shared_context(group)
+        packed.append(dict(context=context,**counted(group)[0],entries=[{k:v for k,v in row.items() if k not in context} for row in group]))
+    return packed
 
 
 def unpack(groups):
@@ -847,7 +942,7 @@ def counted(rows):
         key=row.get('case') or row['ref']
         new=key not in defects
         defect=defects.setdefault(key,dict(case=row.get('case'),state=None,history=[]))
-        value=normal(row['outcome']) if isinstance(row.get('outcome'),str) else None
+        value=' '.join(row['outcome'].casefold().split()) if isinstance(row.get('outcome'),str) else None
         state=value if value in STATES else None
         before=defect['state']
         # An entry without a state reports the defect again. A correction without a state does not.
@@ -862,10 +957,11 @@ def counted(rows):
 
 
 def cause_groups(rows):
-    """One reply row for each cause, with the highest count first."""
+    """One reply row for each cause, with the highest count first, the rows, and each link that joins nothing."""
     rows,conflicts=unique_events(rows)
     found=[]
-    for group in gather(rows):
+    gathered,idle=gather(rows)
+    for group in gathered:
         counter,defects=counted(group)
         states={}
         for defect in defects:
@@ -875,38 +971,45 @@ def cause_groups(rows):
         for row in group:
             kinds[row['kind']]=kinds.get(row['kind'],0)+1
         found.append(dict(counter,cause=next((r['cause'] for r in group if r.get('cause')),group[0]['text']),
-            component=group[0].get('component'),context={k:group[0][k] for k in CONTEXT if k in group[0]},states=states,defects=defects,
+            component=group[0].get('component'),components=list(dict.fromkeys(r['component'] for r in group if r.get('component'))),
+            context=shared_context(group),states=states,defects=defects,
             refs=[r['ref'] for r in group],duplicates=[ref for r in group for ref in r.get('duplicates',[])],
             conflicts=[dict(event_id=i,refs=conflicts[i]) for i in dict.fromkeys(r.get('event_id') for r in group) if i in conflicts],
             kinds=kinds,candidate=any(r.get('candidate') for r in group) or
                 counter['count']>=2 and any(d['state'] not in ENDED for d in defects)))
     found.sort(key=lambda g:position(g['refs'][0]))
     found.sort(key=lambda g:-g['count'])
-    return found,rows
+    return found,rows,idle
 
 
 def near(groups):
-    """Pairs of groups with one context and at least 0.6 of the words in common. A proposal: nothing joins them."""
-    words=[set(re.findall(r'\w+',normal(group['cause']))) for group in groups]
+    """Groups of one context with a similar text. A proposal: nothing joins them.
+
+    Each row starts with one group and lists each later group that shares at least 0.6 of its words. A group stands in the row with
+    the highest share. The reply thus grows with the groups and not with their pairs.
+    """
+    # An ID of an event or a record is no word of the text.
+    words=[{w for w in re.findall(r'\w+',normal(group['cause']).casefold()) if len(w)<8 or not re.search(r'\d',w)} for group in groups]
     number={}
     for found in words:
         for word in found:
             number[word]=number.get(word,0)+1
     places={}
-    pairs=[]
+    rows={}
     for i,(group,found) in enumerate(zip(groups,words)):
-        # Two sets with this share have a common word among the rarest 0.4 of each one, so few pairs need a comparison.
+        # Two sets with this share have a common word among the rarest 0.4 of each one, so few rows need a comparison.
         rare=sorted(found,key=lambda word:(number[word],word))[:int(.4*len(found))+1]
-        context=encode(group['context'])
-        others=set()
-        for word in rare:
-            others.update(places.get((context,word),()))
-            places.setdefault((context,word),[]).append(i)
-        for j in sorted(others):
-            shared=len(found&words[j])/len(found|words[j])
-            if shared>=.6:
-                pairs.append(dict(refs=[groups[j]['refs'][0],group['refs'][0]],shared=round(shared,2)))
-    return pairs
+        context=encode([group['context'],group['component']])
+        others={j for word in rare for j in places.get((context,word),())}
+        share,first=max(((len(found&words[j])/len(found|words[j]),-j) for j in others),default=(0,0))
+        if share>=.6:
+            rows.setdefault(-first,[]).append((i,share))
+        else:
+            for word in rare:
+                places.setdefault((context,word),[]).append(i)
+    found=[dict(refs=[groups[i]['refs'][0] for i in (first,*(i for i,_ in others))],groups=len(others)+1,shared=round(min(s for _,s in others),2))
+           for first,others in rows.items()]
+    return sorted(found,key=lambda row:(-row['groups'],position(row['refs'][0])))
 
 
 def signal_counts(rows):
@@ -929,8 +1032,16 @@ def result_file(store_id,level,rows,entries):
     return data,dict(name=name,level=level,first=first,last=last,entries=entries,sha256=digest(data),joined_into=None)
 
 
+def damage(record,reason,state):
+    return dict(result=record['name'],first=record['first'],last=record['last'],entries=record['entries'],reason=reason,state=state)
+
+
 def compact(root):
-    """Read the entries after the pointer `compaction`, write one result, join small results and move the pointer."""
+    """Read the entries after the pointer `compaction`, write one result, join small results and move the pointer.
+
+    An absent or changed result file gets its rows from the original entries again. When these entries are damaged too, this
+    result alone stays out.
+    """
     lease=None
     readfd=None
     try:
@@ -952,26 +1063,43 @@ def compact(root):
         # The lease spans this phase. Writers append while it runs.
         pointer=view.pointer('compaction')
         entries=view.after(pointer)
-        if not entries:
-            return dict(state='nothing waits',read=0,pointer=pointer,results=[],joined=[])
-        data,record=result_file(view.state['id'],0,[compact_row(ref,row) for ref,row in entries],len(entries))
-        files=[(record['name'],data)]
-        contents={record['name']:data}
-        results=[dict(r) for r in view.state.get('results',[])]+[record]
-        joined=[]
-        level=0
-        while len(small:=[r for r in results if r['level']==level and not r['joined_into']])>=JOIN:
-            small=small[:JOIN]
-            rows=[row for r in small for row in
-                  (unpack(json.loads(contents[r['name']])['groups']) if r['name'] in contents else view.result_rows(r))]
-            data,record=result_file(view.state['id'],level+1,rows,sum(r['entries'] for r in small))
-            for r in small:
-                r['joined_into']=record['name']
-                joined.append(r['name'])
-            results.append(record)
+        results=[dict(r) for r in view.state.get('results',[])]
+        files=[]
+        contents={}
+        def write(level,rows,count):
+            data,record=result_file(view.state['id'],level,rows,count)
             files.append((record['name'],data))
-            contents[record['name']]=data
-            level+=1
+            contents[record['name']]=unpack(json.loads(data)['groups'])
+            return record
+        repaired=[]
+        damaged=[]
+        for old in [r for r in results if not r['joined_into']]:
+            rows,reason=view.sound_rows(old)
+            if rows is None:
+                damaged.append(damage(old,reason,'not readable'))
+                continue
+            contents[old['name']]=rows
+            if reason:
+                record=write(old['level'],rows,old['entries'])
+                repaired.append(record['name'])
+                if record['name']!=old['name']:
+                    old['joined_into']=record['name']
+                    results.append(record)
+        if entries:
+            results.append(write(0,[compact_row(ref,row) for ref,row in entries],len(entries)))
+        joined=[]
+        for level in range(max((r['level'] for r in results),default=0)+2):
+            while small:=view.neighbours([r for r in results if r['level']==level and not r['joined_into'] and r['name'] in contents]):
+                record=write(level+1,[row for r in small for row in contents[r['name']]],sum(r['entries'] for r in small))
+                for r in small:
+                    r['joined_into']=record['name']
+                    joined.append(r['name'])
+                results.append(record)
+        reply=dict(state='compacted' if entries else 'repaired' if repaired else 'nothing waits',read=len(entries),
+                   pointer=entries[-1][0] if entries else pointer,results=[name for name,_ in files],joined=joined,
+                   repaired=repaired,damaged=damaged)
+        if not files:
+            return reply
         with directory(root) as fd:
             store=load(fd)
             check(store.pointer('compaction')==pointer,'another program moved the pointer compaction')
@@ -980,9 +1108,10 @@ def compact(root):
                 store.put(name,data)
             # One write publishes the results and the pointer. A stop before it leaves files that no record names.
             store.state['results']=results
-            store.move('compaction',entries[-1][0])
+            if entries:
+                store.move('compaction',entries[-1][0])
             store.save()
-        return dict(state='compacted',read=len(entries),pointer=entries[-1][0],results=[name for name,_ in files],joined=joined)
+        return reply
     finally:
         for fd in (readfd,lease):
             if fd is not None:
@@ -994,19 +1123,37 @@ def compaction_due(store):
     return bool(mark) and store.waiting(store.pointer('compaction'))>=mark
 
 
-def groups_reply(store,state,after,limit):
+def groups_reply(store,state,after,limit,near_after=0):
     check(state is None or state in STATES,'unknown state; the states are '+', '.join(STATES))
-    check(after>=0,'invalid --after')
-    found,rows=cause_groups([row for record in store.live() for row in store.result_rows(record)])
-    pairs=near(found)
+    check(after>=0 and near_after>=0,'invalid --after or --near-after')
+    stored=[]
+    damaged=[]
+    for record in store.live():
+        rows,reason=store.sound_rows(record)
+        stored+=rows or []
+        if reason:
+            damaged.append(damage(record,reason,'not readable' if rows is None else 'read from the original entries'))
+    found,rows,idle=cause_groups(stored)
+    similar=near(found)
     chosen=[g for g in found if state is None or state in g['states']]
-    page=chosen[after:] if limit is None else chosen[after:after+limit]
-    end=after+len(page)
-    more=end<len(chosen)
-    reply=dict(total=len(chosen),shown=len(page),next=end if more else None,pointer=store.pointer('compaction'),
-               waiting=store.waiting(store.pointer('compaction')),signals=signal_counts(rows),near=pairs,groups=page)
-    if more:
-        reply['text']=f"{len(page)} of {len(chosen)} groups. Next call: groups{f' --state {json.dumps(state)}' if state else ''} --after {end}"
+    def part(items,start):
+        page=items[start:] if limit is None else items[start:start+limit]
+        return page,start+len(page) if start+len(page)<len(items) else None
+    page,more=part(chosen,after)
+    pairs,near_more=part(similar,near_after)
+    reply=dict(total=len(chosen),shown=len(page),next=more,pointer=store.pointer('compaction'),
+               waiting=store.waiting(store.pointer('compaction')),signals=signal_counts(rows),near=pairs,near_total=len(similar),
+               near_next=near_more,links_without_effect=idle,damaged=damaged,groups=page)
+    texts=[]
+    option=f' --state {json.dumps(state)}' if state else ''
+    if more is not None:
+        texts.append(f"{len(page)} of {len(chosen)} groups. Next call: groups{option} --after {more}")
+    if near_more is not None:
+        texts.append(f"{len(pairs)} of {len(similar)} rows of similar groups. Next call: groups --near-after {near_more}")
+    if any(d['state']=='not readable' for d in damaged):
+        texts.append(f"The groups leave out {sum(d['entries'] for d in damaged if d['state']=='not readable')} entries. damaged names them")
+    if texts:
+        reply['text']='. '.join(texts)
     return reply
 
 
@@ -1386,7 +1533,7 @@ def action(store,args):
     if op=='pointers':
         return store.readers()
     if op=='groups':
-        return groups_reply(store,args.state,args.after,args.limit)
+        return groups_reply(store,args.state,args.after,args.limit,args.near_after)
     if op=='read':
         reader_name(args.reader)
         pointer=store.pointer(args.reader)
@@ -1560,6 +1707,7 @@ def main():
     sub=subs.add_parser('groups',help='show each cause with its count, dates, defects and references')
     sub.add_argument('--state')
     sub.add_argument('--after',type=int,default=0,metavar='N')
+    sub.add_argument('--near-after',type=int,default=0,metavar='N',help='first row of the similar groups')
     sub.add_argument('--limit',type=count,default=PAGE,metavar='N|all')
     sub=subs.add_parser('read',help='show the entries after the pointer of one reader; move no pointer')
     sub.add_argument('reader')

@@ -134,6 +134,34 @@ class IncidentTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(incidents.signal_matches(text), [])
 
+    def test_a_direct_correction_without_a_word_of_blame_gives_a_signal(self):
+        for text in ("That is not the file I named.", "You put the bearing on the wrong side.", "I ordered M8 bolts and you wrote M6.",
+                     "Why is this still in the plan after I refused it?", "Your table leaves out the third load case that I listed.",
+                     "Undo that, nobody wanted a new branch.", "The numbers you gave me are from the old report, use the ones I sent.",
+                     "You answered another question.", "This was supposed to be a plan, not code.", "It is again the same mistake as yesterday.",
+                     "Stop changing my wording.", "Tu as modifié le plan sans mon accord.", "Ce n'est pas la pièce que j'avais nommée.",
+                     "Je t'avais demandé de ne pas toucher à ce fichier.", "Vous avez supprimé la mauvaise ligne.",
+                     "This is exactly what I asked you not to do."):
+            with self.subTest(text=text):
+                self.assertTrue(incidents.signal_matches(text))
+
+    def test_praise_a_condition_and_a_statement_on_a_machine_give_no_signal(self):
+        for text in ("That is exactly what I asked for, thank you.", "This is what we wanted. Continue with the next part.",
+                     "The service must stop creating files when the disk is full.", "The controller must stop making changes when my key is absent.",
+                     "If your password is wrong, the server returns 401. Document the reply.", "If you missed a file, the build prints its name.",
+                     "You should have received the drawing. Size the beam.", "What happens when an agent skips a rule of the linter?",
+                     "The index already exists, so do not duplicate the key.", "The rules are meant only for steel members. Which clause covers timber?",
+                     "How many times do I call the API per minute at this rate?", "You have not given a load yet in the test fixture; the parser must refuse it.",
+                     "I have explained the geometry in the file. Compute the mass.", "The test asserts that the wrong result raises an error.",
+                     "The word tare is a wrong term for net mass in this standard?", "I asked for a quote at the foundry. Which alloy costs less?",
+                     "Your input was incomplete is the text of error 12. Translate it.", "J'ai demandé un devis au fournisseur. Compare les deux prix.",
+                     "Quand le capteur donne un mauvais résultat, le relais s'ouvre.", "Si tu as oublié un fichier, le programme le nomme."):
+            with self.subTest(text=text):
+                self.assertEqual(incidents.signal_matches(text), [])
+
+    def test_two_rules_on_the_same_words_give_one_signal(self):
+        self.assertEqual([row["signal"] for row in incidents.signal_matches("You used the wrong drawing.")], ["wrong_result"])
+
     def test_references_hold_ids_only(self):
         self.assertIsNotNone(incidents.emit(self.store, "use", refs=["rule-1", "kb.fact:2"], input_refs=[]))
         for value in (["/home/user/file"], ["two words"], "rule-1", [3], [""], ["x" * 201]):

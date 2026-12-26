@@ -352,6 +352,561 @@ class Libraries(Case):
         self.assertEqual(self.library('complete', name, '--write')['removed'], ['LICENSE'])
 
 
+class Requirements(Case):
+    """The required libraries of a library. Each file and each statement is invented."""
+
+    def put(self, ident, version='1', *, requires=(), name=None, members=None, files=None, **fields):
+        """Write one library with the digests of its files. Without `members` it holds one rule."""
+        self.write({'notes/rule.md': 'An invented rule.\n', **(files or {})})
+        members = members or [dict(id='rule', kind='rule', path='notes/rule.md')]
+        spec = dict(format_version=1, id=ident, members=members, **fields)
+        if version is not None:
+            spec['version'] = version
+        if requires is not None:
+            spec['requires'] = [dict(library=row) if isinstance(row, str) else row for row in requires]
+        names = [row['path'] for row in members]
+        for row in members:
+            if row['kind'] == 'procedure':
+                names.append(json.loads((self.project / row['path']).read_text())['entry'])
+        spec.setdefault('files', {item: sha256(self.project / item) for item in names})
+        self.write({f'engineering-libraries/{name or ident}.json': json.dumps(spec)})
+        return self.project / f'engineering-libraries/{name or ident}.json'
+
+    def tool(self, ident, version='1', *, member='convert', interface=None, entry=HALF, **fields):
+        """Write a library with one procedure. `interface` is the statement of its contract."""
+        definition = {key: value for key, value in CONTRACT['definition'].items() if key != 'interface'}
+        if interface:
+            definition['interface'] = interface
+        folder = f"tools/{fields.get('name') or ident}"
+        contract = dict(CONTRACT, operation=f'{ident}-{member}', entry=f'{folder}/run.py', definition=definition)
+        return self.put(ident, version, members=[dict(id=member, kind='procedure', path=f'{folder}/tool.json')],
+                        files={f'{folder}/run.py': entry, f'{folder}/tool.json': json.dumps(contract)}, **fields)
+
+    def resolve(self, *args):
+        reply = self.library('resolve', *args)
+        self.assertEqual(set(reply), {
+            'id', 'version', 'digest', 'origin', 'manifest', 'flags', 'combination', 'libraries', 'requirements', 'problems',
+            'units', 'cycles', 'unused', 'unreadable', 'authority'})
+        return reply
+
+    def result(self, reply):
+        return reply['flags']['result'], reply['flags']['information']
+
+    def missing(self, reply):
+        return [(row['field'], row['id']) for row in reply['flags']['missing']]
+
+    def kinds(self, reply):
+        return {row['library']: row['kind'] for row in reply['problems']}
+
+    def row(self, reply, source, library):
+        return next(row for row in reply['requirements'] if (row['from'], row['library']) == (source, library))
+
+    def chosen(self, reply):
+        return {row['id']: row for row in reply['libraries']}
+
+    # Requirement 72: recursive dependencies.
+
+    def test_each_library_of_several_levels_has_its_paths(self):
+        self.put('reaction', requires=['quantity', dict(library='energy', reason='states the heat')])
+        self.put('quantity', requires=['algebra'])
+        self.put('energy', requires=['algebra', 'quantity'])
+        self.put('algebra')
+        self.put('bridge', requires=['absent-steel'])
+        reply = self.resolve('reaction')
+        self.assertEqual((self.result(reply), reply['problems'], reply['cycles']), (('PASS', 'COMPLETE'), [], []))
+        self.assertEqual(reply['units'], [['algebra'], ['quantity'], ['energy'], ['reaction']])
+        self.assertEqual([row['id'] for row in reply['libraries']], ['algebra', 'quantity', 'energy', 'reaction'])
+        rows = self.chosen(reply)
+        self.assertEqual(rows['reaction']['paths'], [['reaction']])
+        self.assertEqual(sorted(rows['algebra']['paths']), [['reaction', 'energy', 'algebra'], ['reaction', 'quantity', 'algebra']])
+        self.assertEqual(sorted(rows['quantity']['paths']), [['reaction', 'energy', 'quantity'], ['reaction', 'quantity']])
+        self.assertEqual(self.row(reply, 'reaction', 'energy')['reason'], 'states the heat')
+        self.assertEqual({row['state'] for row in reply['requirements']}, {'met'})
+        self.assertEqual({row['validity'] for row in reply['flags']['validity']}, {'NO_DATE_IN_SOURCE'})
+        self.assertRegex(reply['combination'], '^[0-9a-f]{64}$')
+
+    def test_a_cycle_is_one_unit_and_no_error(self):
+        self.put('valve', requires=['pump', 'seal'])
+        self.put('pump', requires=['pipe'])
+        self.put('pipe', requires=['valve', 'pump'])
+        self.put('seal')
+        reply = self.resolve('valve')
+        self.assertEqual((self.result(reply), reply['units']), (('PASS', 'COMPLETE'), [['seal'], ['pipe', 'pump', 'valve']]))
+        self.assertEqual(reply['cycles'], [['pump', 'pipe', 'pump'], ['valve', 'pump', 'pipe', 'valve']])
+        self.assertEqual(self.chosen(reply)['valve']['paths'], [['valve', 'pump', 'pipe', 'valve']])
+
+    def test_a_library_that_names_itself(self):
+        self.put('parser', requires=[dict(library='parser', versions=['1'])])
+        reply = self.resolve('parser')
+        self.assertEqual((self.result(reply)[0], reply['cycles'], reply['units']), ('PASS', [['parser', 'parser']], [['parser']]))
+        self.put('parser', requires=[dict(library='parser', versions=['2'])])
+        reply = self.resolve('parser')
+        self.assertEqual((self.result(reply)[0], reply['combination'], self.kinds(reply)), ('CONFLICT', None, {'parser': 'conflict'}))
+
+    def test_a_chain_longer_than_the_recursion_limit(self):
+        count = sys.getrecursionlimit() + 200
+        for index in range(count):
+            self.put(f'step{index}', requires=[f'step{(index + 1) % count}'])
+        reply = self.resolve('step0')
+        self.assertEqual((self.result(reply)[0], len(reply['libraries']), len(reply['units'])), ('PASS', count, 1))
+        self.assertEqual([len(steps) for steps in reply['cycles']], [count + 1])
+        self.put(f'step{count - 1}')
+        reply = self.resolve('step0')
+        self.assertEqual((len(reply['units']), reply['units'][0], reply['cycles']), (count, [f'step{count - 1}'], []))
+
+    def test_a_graph_with_many_paths_stays_small(self):
+        for level in range(30):  # 2 ** 30 paths lead to the last library.
+            for side in 'ab':
+                self.put(f'layer{level}{side}', requires=[f'layer{level + 1}a', f'layer{level + 1}b'] if level < 29 else ())
+        self.put('network', requires=['layer0a', 'layer0b'])
+        reply = self.resolve('network')
+        self.assertEqual((self.result(reply)[0], len(reply['libraries']), len(reply['requirements'])), ('PASS', 61, 118))
+        self.assertEqual([len(steps) for steps in self.chosen(reply)['layer29b']['paths']], [31, 31])
+
+    def test_the_order_of_the_statements_decides_nothing(self):
+        def write(turn):
+            self.put('motor', requires=['coil', dict(library='wire', versions=['1', '2']), 'frame'][::turn])
+            self.put('coil', requires=[dict(library='wire', versions=['2', '3'])])
+            self.put('frame', requires=[dict(library='paint', versions=['9'])])
+            for version, name in list(zip('123', ('x', 'y', 'z') if turn == 1 else ('z', 'y', 'x'))):
+                self.put('wire', version, name=name)
+            self.put('paint', '8')
+            reply = self.resolve('motor')
+            return (self.result(reply), self.kinds(reply), reply['units'], self.chosen(reply)['wire']['version'],
+                    sorted((row['from'], row['library'], row['state']) for row in reply['requirements']))
+        first = write(1)
+        self.assertEqual(first, write(-1))
+        self.assertEqual((first[0][0], first[1], first[3]), ('FAIL', {'paint': 'not_met'}, '2'))
+
+    # Requirement 73: reuse of the libraries and procedures of this computer.
+
+    def test_a_library_of_the_package_meets_a_requirement(self):
+        self.put('survey', requires=[dict(library='unit-conversion', members=['convert-unit'])])
+        self.put('unrelated', requires=['survey'])
+        reply = self.resolve('survey')
+        self.assertEqual((self.result(reply)[0], sorted(self.chosen(reply))), ('PASS', ['survey', 'unit-conversion']))
+        row = self.chosen(reply)['unit-conversion']
+        self.assertEqual(row['origin'], 'package')
+        self.assertEqual([item['needed'] for item in row['members'] if item['id'] == 'convert-unit'], [True])
+
+    def test_a_stored_procedure_is_named_with_its_active_state(self):
+        self.tool('gauge', interface=dict(revision=1, supports=[1]))
+        self.put('inspection', requires=['gauge'])
+        member = self.chosen(self.resolve('inspection'))['gauge']['members'][0]
+        self.assertEqual((member['registered'], member['interface']), ([], dict(revision=1, supports=[1])))
+        contract = json.loads((self.project / 'tools/gauge/tool.json').read_text())
+        staged = json.loads(self.run_script('eng_sk.py', 'stage', data=contract).stdout)
+        found = lambda: self.chosen(self.resolve('inspection'))['gauge']['members'][0]['registered']
+        self.assertEqual(found(), [dict(revision=staged['revision'], active=False)])
+        done = self.run_script('eng_sk.py', 'activate', 'gauge-convert', staged['revision'], '--reviewer', 'reviewer')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(found(), [dict(revision=staged['revision'], active=True)])
+
+    def test_a_library_outside_the_project_enters_with_use_only(self):
+        self.put('solder', requires=['alloy'])
+        path = self.put('alloy')
+        archive = self.place / 'alloy.zip'
+        self.library('build', 'alloy', archive)
+        path.unlink()
+        self.assertEqual(self.kinds(self.resolve('solder')), {'alloy': 'absent'})
+        reply = self.resolve('solder', '--use', archive)
+        self.assertEqual((self.result(reply)[0], self.chosen(reply)['alloy']['origin'], reply['unused']), ('PASS', 'archive', []))
+        reply = self.resolve(archive, '--use', 'solder')
+        self.assertEqual((reply['origin'], sorted(self.chosen(reply)), reply['unused']), ('archive', ['alloy'], ['solder']))
+
+    def test_equal_manifests_are_one_provider_and_an_intact_place_serves(self):
+        self.put('ledger', requires=['tax'])
+        path = self.put('tax')
+        self.put('tax', name='copy')
+        reply = self.resolve('ledger')
+        self.assertEqual((self.result(reply)[0], self.chosen(reply)['tax']['also_in']),
+                         ('PASS', [dict(manifest='engineering-libraries/tax.json', origin='project')]))
+        # The project holds the manifest of the package without the files of its members.
+        path.unlink()
+        self.write({'engineering-libraries/units.json': (ROOT / 'libraries/unit-conversion.json').read_bytes()})
+        self.put('ledger', requires=['unit-conversion'])
+        reply = self.resolve('ledger')
+        self.assertEqual((self.result(reply)[0], self.chosen(reply)['unit-conversion']['origin']), ('PASS', 'package'))
+        reply = self.resolve('ledger', '--use', 'engineering-libraries/units.json')
+        self.assertEqual((self.result(reply)[0], self.kinds(reply)), ('FAIL', {'unit-conversion': 'not_met'}))
+
+    def test_two_fitting_libraries_stay_an_open_choice(self):
+        self.put('orbit', requires=[dict(library='gravity', versions=['1', '2'])])
+        self.put('gravity', '1', name='g1', requires=['time'])
+        self.put('gravity', '2', name='g2')
+        self.put('gravity', '3', name='g3')
+        reply = self.resolve('orbit')
+        self.assertEqual((self.result(reply), reply['combination'], sorted(self.chosen(reply))),
+                         (('INCONCLUSIVE', 'COMPLETE'), None, ['orbit']))
+        self.assertEqual(self.row(reply, 'orbit', 'gravity')['state'], 'choice')
+        choices = reply['problems'][0]['choices']
+        self.assertEqual([(row['version'], row['result']) for row in choices], [('1', 'FAIL'), ('2', 'PASS')])
+        self.assertIn('time', choices[0]['problems'][0])
+        reply = self.resolve('orbit', '--use', choices[1]['digest'])
+        self.assertEqual((self.result(reply)[0], self.chosen(reply)['gravity']['version']), ('PASS', '2'))
+        again = self.resolve('orbit', *(item for row in reply['libraries'] for item in ('--use', row['digest'])))
+        self.assertEqual(again['combination'], reply['combination'])
+        reply = self.resolve('orbit', '--use', 'engineering-libraries/g3.json')
+        self.assertEqual((self.result(reply)[0], self.kinds(reply)), ('CONFLICT', {'gravity': 'conflict'}))
+
+    def test_a_choice_names_only_the_problems_that_it_adds(self):
+        def size(count):
+            self.put('orbit', requires=['time', *(f'body{index}' for index in range(count))])
+            for index in range(count):
+                for version in '12':
+                    self.put(f'body{index}', version, name=f'body{index}-{version}', requires=['mass'] if version == '2' else ())
+            reply = self.resolve('orbit')
+            choices = [item['choices'] for item in reply['problems'] if item['kind'] == 'choice']
+            self.assertEqual((self.kinds(reply)['time'], len(choices)), ('absent', count))
+            for first, second in choices:
+                self.assertEqual((first['result'], first['problems'], second['result']), ('FAIL', [], 'FAIL'))
+                self.assertEqual([('mass' in text, 'time' in text) for text in second['problems']], [(True, False)])
+            return len(json.dumps(reply))
+        self.assertLess(size(40), 5 * size(10))
+
+    def test_a_broken_library_leaves_the_intact_one_as_the_only_provider(self):
+        self.put('survey', requires=['datum'])
+        for number in '12':
+            self.put('datum', number, name=f'd{number}', files={f'notes/{number}.md': number},
+                     members=[dict(id='point', kind='knowledge', path=f'notes/{number}.md')])
+        (self.project / 'notes/1.md').write_text('changed')
+        reply = self.resolve('survey')
+        self.assertEqual((self.result(reply)[0], self.chosen(reply)['datum']['version']), ('PASS', '2'))
+        self.assertEqual([(row['state'], row['reasons']) for row in self.row(reply, 'survey', 'datum')['providers']],
+                         [('does_not_fit', ['member point: notes/1.md: changed']), ('fits', [])])
+
+    # Requirement 81: compatibility of the interfaces.
+
+    def need(self, revisions, member='convert', **fields):
+        self.put('flange', requires=[dict(library='length', **fields)],
+                 interfaces=[dict(id=f'length/{member}', revisions=revisions), dict(id='Invented gauge format', revisions=[7])])
+
+    def test_the_interface_revision_decides_beside_the_version(self):
+        for interface, revisions, result, state in (
+                (dict(revision=2, supports=[1, 2]), [1], 'PASS', 'met'), (dict(revision=2, supports=[2]), [1], 'FAIL', 'not_met'),
+                (dict(revision=3), [3, 4], 'PASS', 'met'), (dict(revision=2), [1], 'UNKNOWN', 'unknown'),
+                (None, [1], 'UNKNOWN', 'unknown')):
+            with self.subTest(interface=interface, revisions=revisions):
+                self.tool('length', interface=interface)
+                self.need(revisions, versions=['1'])
+                reply = self.resolve('flange')
+                row = self.row(reply, 'flange', 'length')
+                self.assertEqual((self.result(reply)[0], row['state'], row['interfaces']), (result, state, {'convert': revisions}))
+                if result == 'UNKNOWN':
+                    field = 'interface.supports of convert' if interface else 'interface revision of convert'
+                    self.assertEqual((self.missing(reply), row['providers'][0]['missing']), ([(field, 'length')], [field]))
+                    self.assertIsNotNone(reply['combination'])
+                if result == 'FAIL':
+                    self.assertIn('interface revision 2 of convert, supported 2, required 1', row['providers'][0]['reasons'])
+
+    def test_an_interface_that_no_reader_can_use(self):
+        path = self.project / 'tools/length/tool.json'
+        for stated, rule in ((dict(revision='two'), 'interface.revision'), (dict(revision=2, supports='all'), 'interface.supports'),
+                             (dict(supports=[1]), 'interface.revision'), (None, 'definition.interface')):
+            with self.subTest(stated=stated):
+                self.tool('length')
+                contract = json.loads(path.read_text())
+                contract['definition']['interface'] = stated
+                path.write_text(json.dumps(contract))
+                self.library('complete', 'engineering-libraries/length.json', '--write')
+                self.need([1])
+                reply = self.resolve('flange')
+                self.assertEqual((self.result(reply), self.missing(reply)),
+                                 (('UNKNOWN', 'INCOMPLETE'), [('interface revision of convert', 'length')]))
+                reason = reply['problems'][0]['reasons'][0]
+                self.assertIn('interface of convert not readable: ', reason)
+                self.assertIn(rule, reason)
+                self.assertNotIn('not stated', reason)
+                self.assertIsNone(self.chosen(reply)['length']['members'][0]['interface'])
+
+    def test_a_member_without_an_interface_and_an_absent_member(self):
+        self.put('length')
+        self.need([1], 'rule')
+        reply = self.resolve('flange')
+        self.assertEqual(self.result(reply)[0], 'FAIL')
+        self.assertIn('the kind rule has no interface', reply['problems'][0]['reasons'][0])
+        self.put('metric', members=[dict(id='convert', kind='rule', path='notes/rule.md')])
+        self.need([1], members=['convert'])
+        reply = self.resolve('flange')
+        row = self.row(reply, 'flange', 'length')
+        self.assertEqual((row['state'], row['providers'][0]['reasons'], row['same_member']),
+                         ('not_met', ['member convert: absent'], ['metric/convert']))
+
+    def test_an_interface_on_a_library_that_another_one_requires(self):
+        self.tool('length', interface=dict(revision=2, supports=[2]))
+        self.put('gasket', requires=['length'])
+        self.put('flange', interfaces=[dict(id='length/convert', revisions=[1])])
+        reply = self.resolve('flange')
+        row = self.row(reply, 'flange', 'length')
+        self.assertEqual((self.result(reply)[0], row['state'], row['left_out']), ('PASS', 'left_out', 'interface only'))
+        self.put('flange', requires=['gasket'], interfaces=[dict(id='length/convert', revisions=[1])])
+        self.assertEqual(self.kinds(self.resolve('flange')), {'length': 'not_met'})
+        for requires, result in (((), 'PASS'), (['gasket'], 'UNKNOWN')):  # A row with a wrong value counts in the same cases.
+            self.put('flange', requires=requires, interfaces=[dict(id='length/convert', revisions='1')])
+            reply = self.resolve('flange')
+            self.assertEqual((self.result(reply), self.missing(reply)),
+                             ((result, 'INCOMPLETE'), [('interfaces[0].revisions', 'flange')]))
+
+    # Failures and their recovery.
+
+    def test_an_absent_library_keeps_the_other_ones(self):
+        self.put('circuit', requires=['resistor', dict(library='diode', members=['curve'])])
+        self.put('resistor', requires=['ohm'])
+        self.put('ohm')
+        self.put('lamp', requires=['ohm'])
+        self.write({'engineering-libraries/broken.json': '{"id": '})
+        reply = self.resolve('circuit')
+        self.assertEqual((self.result(reply), reply['combination']), (('FAIL', 'INCOMPLETE'), None))
+        self.assertEqual((sorted(self.chosen(reply)), self.kinds(reply)), (['circuit', 'ohm', 'resistor'], {'diode': 'absent'}))
+        self.assertEqual(reply['flags']['missing'][0], dict(field='library', id='diode', affects='circuit > diode'))
+        self.assertIn(('readable manifest', 'engineering-libraries/broken.json'), self.missing(reply))
+        self.assertEqual(reply['problems'][0]['needs'][0]['path'], ['circuit', 'diode'])
+        other = self.resolve('lamp')
+        self.assertEqual((self.result(other), len(other['unreadable'])), (('PASS', 'COMPLETE'), 1))
+        self.put('diode', members=[dict(id='curve', kind='knowledge', path='notes/rule.md')])
+        self.assertEqual(self.result(self.resolve('circuit')), ('PASS', 'COMPLETE'))
+
+    def test_versions_that_disagree(self):
+        self.put('engine', requires=[dict(library='fuel', versions=['1']), 'injector', 'oil'])
+        self.put('injector', requires=[dict(library='fuel', versions=['2'])])
+        self.put('oil')
+        reply = self.resolve('engine')
+        self.assertEqual((self.result(reply)[0], self.kinds(reply)), ('CONFLICT', {'fuel': 'conflict'}))
+        for version in '12':
+            self.put('fuel', version, name=f'fuel{version}')
+        reply = self.resolve('engine')
+        self.assertEqual((self.result(reply)[0], reply['combination'], sorted(self.chosen(reply))),
+                         ('CONFLICT', None, ['engine', 'injector', 'oil']))
+        self.assertEqual([(row['path'], row['versions']) for row in reply['problems'][0]['needs']],
+                         [(['engine', 'fuel'], ['1']), (['engine', 'injector', 'fuel'], ['2'])])
+        self.assertEqual({row['state'] for row in reply['requirements'] if row['library'] == 'fuel'}, {'conflict'})
+        self.assertEqual(self.result(self.resolve('oil')), ('PASS', 'COMPLETE'))
+        self.put('injector', requires=[dict(library='fuel', versions=['2', '1'])])
+        reply = self.resolve('engine')
+        self.assertEqual((self.result(reply)[0], self.chosen(reply)['fuel']['version']), ('PASS', '1'))
+
+    def test_members_that_no_single_library_holds_are_a_conflict(self):
+        self.put('report', requires=[dict(library='chart', members=['bar']), 'table'])
+        self.put('table', requires=[dict(library='chart', members=['line'])])
+        for number, member in enumerate(('bar', 'line')):
+            self.put('chart', name=member, members=[dict(id=member, kind='example', path='notes/rule.md')])
+        reply = self.resolve('report')
+        self.assertEqual((self.result(reply)[0], self.kinds(reply)), ('CONFLICT', {'chart': 'conflict'}))
+
+    def test_the_given_library_is_the_only_provider_of_its_id(self):
+        self.put('compiler', '1', requires=['linker'])
+        self.put('linker', requires=[dict(library='compiler', versions=['2'])])
+        second = self.put('compiler', '2', name='second', requires=['linker'])
+        reply = self.resolve('engineering-libraries/compiler.json')
+        self.assertEqual((self.result(reply)[0], reply['version'], self.kinds(reply)), ('CONFLICT', '1', {'compiler': 'conflict'}))
+        self.assertEqual(self.result(self.resolve(second))[0], 'PASS')
+
+    def test_a_changed_or_absent_file_of_a_needed_member(self):
+        self.tool('length')
+        self.put('plate', requires=['length', 'colour'])
+        self.put('colour')
+        script = self.project / 'tools/length/run.py'
+        for change, word in ((lambda: script.write_text('print(1)\n'), 'changed'), (script.unlink, 'absent')):
+            change()
+            reply = self.resolve('plate')
+            self.assertEqual((self.result(reply), self.kinds(reply)), (('FAIL', 'INCOMPLETE'), {'length': 'not_met'}))
+            self.assertIn(f'member convert: tools/length/run.py: {word}', reply['problems'][0]['reasons'][0])
+            self.assertIn('colour', self.chosen(reply))
+            own = self.resolve('length')
+            self.assertEqual((self.result(own)[0], self.kinds(own), own['libraries'][0]['members'][0]['state']),
+                             ('FAIL', {'length': 'not_met'}, word))
+            self.assertEqual(self.result(self.resolve('colour'))[0], 'PASS')
+        script.write_text(HALF)
+        self.assertEqual(self.result(self.resolve('plate')), ('PASS', 'COMPLETE'))
+
+    def test_a_refused_file_keeps_its_reason(self):
+        self.put('colour', files={'notes/colour.md': 'red'}, members=[dict(id='colour', kind='rule', path='notes/colour.md')])
+        self.put('length')
+        rule, outside = self.project / 'notes/rule.md', self.place / 'outside.md'
+        outside.write_bytes(rule.read_bytes())
+        rule.unlink()
+        rule.symlink_to(outside)
+        self.assertEqual(self.result(self.resolve('colour'))[0], 'PASS')
+        checked = self.library('check', 'length')['members'][0]['files'][0]['reason']
+        self.assertEqual(checked, 'the link leaves the folder of the library')
+        self.assertIn(f'member rule: notes/rule.md: refused: {checked}', ' '.join(self.resolve('length')['problems'][0]['reasons']))
+        rule.unlink()
+        rule.write_bytes(outside.read_bytes())
+        self.assertEqual(self.result(self.resolve('length'))[0], 'PASS')
+
+    def test_a_defect_of_a_member_that_nobody_needs(self):
+        self.put('length', files={'notes/extra.md': 'x', 'notes/case.md': 'y'}, members=[
+            dict(id='rule', kind='rule', path='notes/rule.md'), dict(id='extra', kind='example', path='notes/extra.md', optional=True),
+            dict(id='case', kind='check', path='notes/case.md', phase='check')])
+        self.put('plate', requires=['length'])
+        self.put('plan', requires=[dict(library='length', members=['extra'])])
+        for name in ('extra', 'case'):
+            (self.project / f'notes/{name}.md').write_text('changed')
+        reply = self.resolve('plate')
+        self.assertEqual([(row['id'], row['needed'], row['state']) for row in self.chosen(reply)['length']['members']],
+                         [('rule', True, 'complete'), ('extra', False, 'changed'), ('case', False, 'changed')])
+        self.assertEqual(self.result(reply), ('PASS', 'COMPLETE'))
+        self.assertEqual(self.result(self.resolve('plan'))[0], 'FAIL')
+        self.assertEqual(self.result(self.resolve('plate', '--phase', 'check'))[0], 'FAIL')
+
+    def test_wrong_arguments(self):
+        self.put('plate')
+        self.assertIn('0' * 64, self.refused('resolve', 'plate', '--use', '0' * 64))
+        self.assertIn('unknown library', self.refused('resolve', 'nothing'))
+        self.put('screw')
+        for value, reason in (('nothing', 'unknown library'), ('broken.zip', 'unreadable archive'), ('broken.json', 'no readable JSON'),
+                              ('0' * 64, 'no local library'), ('long-name-' * 9 + 'end.zip', 'unreadable archive')):
+            self.write({} if '.' not in value else {value: '{'})
+            message = self.refused('resolve', 'plate', '--use', 'screw', '--use', value)
+            self.assertIn(f'--use {value}: ', message)
+            self.assertIn(reason, message)
+        self.assertNotEqual(self.run_script('package.py', 'library', 'resolve', 'plate', '--phase', 'use').returncode, 0)
+        self.assertEqual(self.result(self.resolve('plate'))[0], 'PASS')
+
+    # Missing information.
+
+    def test_an_absent_statement_is_named_and_removes_no_provider(self):
+        self.put('soil', requires=[dict(library='grain', versions=['1']), 'water'])
+        self.put('grain', None)
+        self.put('water', None, requires=None)
+        reply = self.resolve('soil')
+        self.assertEqual((self.result(reply), self.kinds(reply)), (('UNKNOWN', 'INCOMPLETE'), {'grain': 'unknown'}))
+        self.assertEqual(self.missing(reply), [('version', 'grain'), ('requires', 'water')])
+        self.assertIsNotNone(reply['combination'])
+        self.assertEqual(self.result(self.resolve('water')), ('PASS', 'INCOMPLETE'))
+        self.put('grain', '1', name='stated')
+        reply = self.resolve('soil')
+        self.assertEqual((self.result(reply)[0], self.kinds(reply), [row['result'] for row in reply['problems'][0]['choices']]),
+                         ('UNKNOWN', {'grain': 'choice'}, ['UNKNOWN', 'PASS']))
+
+    def test_a_requirement_that_no_reader_can_use(self):
+        self.put('grain')
+        for row, place, result in (
+                (dict(library='No ID'), 'requires[1].library', 'UNKNOWN'), ('grain', 'requires[1]', 'UNKNOWN'),
+                (dict(library='grain', versions='1'), 'requires[1].versions', 'UNKNOWN'),
+                (dict(library='grain', optional='yes'), 'requires[1].optional', 'UNKNOWN'),
+                (dict(library='grain', reason=5), 'requires[1].reason', 'PASS'),
+                (dict(library='grain', version='2'), 'requires[1].version', 'PASS'),
+                (dict(library='No ID', optional=True), 'requires[1].library', 'PASS'),
+                (dict(library='grain', versions='1', optional=True), 'requires[1].versions', 'PASS')):
+            with self.subTest(place=place, row=row):
+                path = self.put('soil', requires=['grain'])
+                spec = json.loads(path.read_text())
+                spec['requires'].append(row)
+                path.write_text(json.dumps(spec))
+                reply = self.resolve('soil')
+                self.assertEqual((self.result(reply), self.missing(reply)), ((result, 'INCOMPLETE'), [(place, 'soil')]))
+                self.assertIn('grain', self.chosen(reply))
+        spec['requires'] = 'grain'
+        path.write_text(json.dumps(spec))
+        self.assertEqual(self.result(self.resolve('soil'))[0], 'UNKNOWN')
+        self.put('soil', requires=['grain'], interfaces=[dict(id='grain/rule', revisions='1')])
+        self.assertEqual(self.missing(self.resolve('soil')), [('interfaces[0].revisions', 'soil')])
+
+    def test_a_file_without_a_digest_stays_usable(self):
+        self.put('grain', files={}, **{'members': [dict(id='rule', kind='rule', path='notes/rule.md')]})
+        path = self.project / 'engineering-libraries/grain.json'
+        spec = json.loads(path.read_text())
+        spec['files'] = {}
+        path.write_text(json.dumps(spec))
+        self.put('soil', requires=['grain'])
+        reply = self.resolve('soil')
+        self.assertEqual((self.result(reply), self.missing(reply)),
+                         (('PASS', 'INCOMPLETE'), [('digest of notes/rule.md', 'grain')]))
+
+    # Optional requirements and phases.
+
+    def test_an_optional_requirement_without_use_never_changes_the_result(self):
+        self.put('valve', requires=[dict(library='plot', versions=['2'], optional=True), dict(library='sound', optional=True), 'seal'])
+        self.put('seal')
+        self.put('plot', '1', requires=['colour'])
+        self.put('colour')
+        reply = self.resolve('valve')
+        self.assertEqual((self.result(reply), sorted(self.chosen(reply))), (('PASS', 'COMPLETE'), ['seal', 'valve']))
+        self.assertEqual([(row['state'], row['left_out']) for row in reply['requirements']],
+                         [('left_out', 'optional'), ('left_out', 'optional'), ('met', None)])
+        # Another library needs the same one: the optional requirement removes no provider, also when --use repeats the choice.
+        self.put('seal', requires=['plot'])
+        reply = self.resolve('valve')
+        self.assertEqual((self.result(reply)[0], self.row(reply, 'valve', 'plot')['state']), ('PASS', 'not_met'))
+        again = self.resolve('valve', *(item for row in reply['libraries'] for item in ('--use', row['digest'])))
+        self.assertEqual((self.result(again)[0], again['combination'], self.row(again, 'valve', 'plot')['state']),
+                         ('PASS', reply['combination'], 'not_met'))
+
+    def test_a_selected_optional_library_that_fits(self):
+        self.put('valve', requires=[dict(library='plot', versions=['1'], optional=True), 'seal'])
+        self.put('seal')
+        self.put('plot', '1', requires=['colour'])
+        self.put('colour')
+        reply = self.resolve('valve', '--use', 'plot')
+        self.assertEqual((self.result(reply), sorted(self.chosen(reply))),
+                         (('PASS', 'COMPLETE'), ['colour', 'plot', 'seal', 'valve']))
+        row = self.row(reply, 'valve', 'plot')
+        self.assertEqual((row['state'], row['left_out'], reply['unused']), ('met', None, []))
+
+    def test_a_selected_optional_library_that_does_not_fit(self):
+        def valve(**fields):
+            self.put('valve', requires=[dict(library='length', optional=True, **fields), 'seal'],
+                     interfaces=[dict(id='length/convert', revisions=[1])])
+        self.put('seal')
+        cases = (
+            ('version', dict(versions=['1']), '5', dict(revision=1), 'CONFLICT', 'conflict', 'version 5, required 1'),
+            ('interface', {}, '1', dict(revision=2, supports=[2]), 'FAIL', 'not_met', 'interface revision 2 of convert'),
+            ('member', dict(members=['draw']), '1', dict(revision=1), 'FAIL', 'not_met', 'member draw: absent'),
+            ('no version', dict(versions=['1']), None, dict(revision=1), 'UNKNOWN', 'unknown', 'version not stated'),
+            ('unreadable row', dict(versions='1'), '1', dict(revision=1), 'UNKNOWN', 'unknown', 'requires[0].versions'))
+        for name, fields, version, interface, result, state, reason in cases:
+            with self.subTest(name):
+                valve(**fields)
+                self.tool('length', version, interface=interface)
+                self.assertEqual(self.result(self.resolve('valve'))[0], 'PASS')
+                reply = self.resolve('valve', '--use', 'length')
+                self.assertEqual((self.result(reply)[0], self.row(reply, 'valve', 'length')['state']), (result, state))
+                self.assertIn(reason, ' '.join(reply['problems'][0]['reasons']))
+                self.assertEqual((reply['combination'] is None, 'seal' in self.chosen(reply)), (result != 'UNKNOWN', True))
+        valve()
+        self.tool('length', interface=dict(revision=1))
+        (self.project / 'tools/length/run.py').write_text('print(1)\n')
+        self.assertEqual((self.result(self.resolve('valve'))[0], self.kinds(self.resolve('valve', '--use', 'length'))),
+                         ('PASS', {'length': 'not_met'}))
+
+    def test_two_optional_libraries_that_need_each_other(self):
+        self.put('valve', requires=[dict(library='plot', versions=['2'], optional=True), dict(library='sound', optional=True)])
+        self.put('plot', requires=['sound'])
+        self.put('sound', requires=['plot'])
+        self.assertEqual(self.result(self.resolve('valve', '--use', 'plot'))[0], 'CONFLICT')
+        first = self.resolve('valve', '--use', 'sound')
+        both = self.resolve('valve', '--use', 'sound', '--use', 'plot')
+        self.assertEqual((self.result(first)[0], self.result(both)[0], both['combination']), ('PASS', 'PASS', first['combination']))
+
+    def test_a_phase_is_followed_on_request(self):
+        self.put('valve', requires=[dict(library='bench', phase='check'), dict(library='press', phase='build'),
+                                    dict(library='seal', phase='use')])
+        self.put('seal')
+        self.put('bench')
+        reply = self.resolve('valve')
+        self.assertEqual((self.result(reply)[0], [row['left_out'] for row in reply['requirements']]),
+                         ('PASS', ['phase check', 'phase build', None]))
+        reply = self.resolve('valve', '--phase', 'check')
+        self.assertEqual((self.result(reply)[0], sorted(self.chosen(reply))), ('PASS', ['bench', 'seal', 'valve']))
+        self.assertEqual(self.kinds(self.resolve('valve', '--phase', 'check', '--phase', 'build')), {'press': 'absent'})
+        # A requirement of another phase says nothing on a library that the combination already holds.
+        self.put('valve', requires=['seal', dict(library='seal', phase='build', versions=['9'])])
+        reply = self.resolve('valve')
+        self.assertEqual((self.result(reply)[0], [row['state'] for row in reply['requirements']]), ('PASS', ['met', 'left_out']))
+        self.assertEqual(self.kinds(self.resolve('valve', '--phase', 'build')), {'seal': 'not_met'})
+
+    def test_the_command_writes_nothing_and_starts_nothing(self):
+        self.tool('length', entry='open("started", "w").write("x")\n')
+        self.put('plate', requires=['length'])
+
+        def files():
+            return {str(path): path.read_bytes() for path in self.place.rglob('*') if path.is_file()}
+        before = files()
+        self.assertIn('no permission', self.resolve('plate')['authority'])
+        self.assertEqual(files(), before)
+
+
 class Archives(Case):
     def packed(self, name='joints'):
         self.three()
@@ -596,6 +1151,19 @@ class Package(Case):
             kinds.update(member['kind'] for member in reply['members'])
             self.assertIn(name, files)
         self.assertLessEqual({'procedure', 'rule', 'knowledge', 'terminology', 'grammar'}, kinds)
+
+    def test_an_intact_copy_in_the_project_serves_for_a_changed_file_of_the_package(self):
+        target, _ = self.copy()
+        for name in ('libraries/unit-conversion.json', *json.loads((target / 'libraries/unit-conversion.json').read_text())['files']):
+            self.write({name: (target / name).read_bytes()})
+        self.write({'engineering-libraries/units.json': (target / 'libraries/unit-conversion.json').read_bytes(), 'rule.md': 'x\n'})
+        self.manifest(dict(format_version=1, id='survey', requires=[dict(library='unit-conversion')],
+                           members=[dict(id='rule', kind='rule', path='rule.md')]))
+        for change, origin in ((b'', 'package'), (b'# changed\n', 'project')):
+            with (target / 'kb/units.py').open('ab') as stream:
+                stream.write(change)
+            reply = self.library('resolve', 'survey')
+            self.assertEqual((reply['flags']['result'], reply['libraries'][0]['origin']), ('PASS', origin))
 
     def test_the_conversion_of_the_starter_set_runs_from_its_archive(self):
         self.library('build', 'unit-conversion', self.place / 'units.zip')

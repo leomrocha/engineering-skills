@@ -77,19 +77,17 @@ class Parity(ServerCase):
         calls += [('statement_source', dict(kb=SE, id='st-a-1')), ('passage_source', dict(kb=SE, id='psg-B')), ('fact_record', dict(kb=SE, id='fact-a1'))]
         for (name, args), file, server in zip(calls, *self.both(calls)):
             with self.subTest(name=name, args=args):
-                absent = set(server['absent_fields'])
-                plain = lambda row: {key: value for key, value in row.items() if key not in absent}
-                rows = lambda reply: [plain(row) for row in ([reply['result']] if isinstance(reply['result'], dict) else reply['result'])]
-                self.assertEqual(json.dumps(rows(file)), json.dumps(rows(server)))
+                self.assertNotIn('absent_fields', server)
+                self.assertEqual(json.dumps(file['result']), json.dumps(server['result']))
                 self.assertEqual(file.get('page'), server.get('page'))
                 self.assertEqual(server['copy']['name'], 'postgresql')
         self.assertEqual([row['statement_id'] for row in self.call('statements', kb=SE)['result']], ['st-B', 'st-a-1', 'st-a1', 'st-b', 'st-pool', 'st-retry'])
 
-    def test_a_list_of_facts_names_the_time_limit_that_the_server_does_not_use(self):
+    def test_a_list_of_facts_uses_the_time_limit(self):
         self.route()
         reply = self.call('facts', kb=SE, limit=2, time_limit=5)
-        self.assertEqual((len(reply['result']), reply['filters_not_applied']), (2, ['time_limit']))
-        self.assertNotIn('filters_not_applied', self.call('facts', kb=SE, limit=2))
+        self.assertEqual(len(reply['result']), 2)
+        self.assertNotIn('filters_not_applied', reply)
 
     def test_an_absent_record_has_the_same_refusal(self):
         calls = [('statement_source', dict(kb=SE, id='x')), ('passage_source', dict(kb=SE, id='x')), ('fact_record', dict(kb=SE, id='x')),
@@ -139,9 +137,9 @@ class Parity(ServerCase):
                                   found['page']['total'], {rule: count for rule, count in found['sources'][0].get('words', {}).items() if count},
                                   found['sources'][0].get('subject_words_omitted'))
             with self.subTest(term=args['term'], mode=args.get('mode')):
-                self.assertEqual(view(scan), view(reply))
-                if args['term'] != 'ST-W1':       # the index compares the case of an ID, and the scan of a file does not
-                    self.assertEqual(view(index), view(reply))
+                self.assertEqual(view(index), view(reply))
+                if args['term'] != 'ST-W1':       # the word index compares the case of an ID, and the scan of a file does not
+                    self.assertEqual(view(scan), view(reply))
 
     def test_a_word_that_the_server_holds_gets_no_correction_in_a_file(self):
         near = self.project.root / 'near.sqlite3'
@@ -245,12 +243,12 @@ class Refusals(ServerCase):
     def test_a_value_that_the_copy_does_not_support_is_named(self):
         self.route()
         with self.session() as call:
-            for args, name in ((dict(mode='semantic'), 'semantic'), (dict(kinds=['resource']), 'resource'), (dict(language='en'), 'language'),
-                               (dict(kinds=['rule']), 'rule'), (dict(mode='typo'), 'typo')):
+            for args, name in ((dict(mode='semantic'), 'vector search is OFF'), (dict(kinds=['resource']), 'resource'), (dict(kinds=['discovery']), 'discovery'),
+                               (dict(kinds=['media']), 'media')):
                 found = call('search_kbs', term='client', sources=[SE], page_size=5, **args)
                 self.assertEqual((found['outcome'], found['matches']), ('incomplete', []))
                 self.assertIn(name, found['sources'][0]['reason'])
-            for name, args in (('impact', dict(kind='fact', id='fact-pool')), ('meanings', dict(term='x')), ('get', dict(id='R')), ('discovery_record', dict(source_id='x'))):
+            for name, args in (('meanings', dict(term='x')), ('get', dict(id='R')), ('discovery_record', dict(source_id='x'))):
                 text = call(name, kb=SE, **args)
                 self.assertIn(f'does not support {name}', text)
                 self.assertIn('passage_source', text)
@@ -440,10 +438,13 @@ class Outage(ServerCase):
         state = next(row for row in reply['sources'] if row['source'] == 'knowledge')
         self.assertEqual([(row['name'], row['revision']) for row in state['copies'] if row['kb'] == SE], [('postgresql', 'r1')])
 
-    def test_an_exact_read_uses_five_requests(self):
+    def test_a_repeated_exact_read_uses_four_requests(self):
         self.route()
-        reply = self.call('statement_source', kb=SE, id='st-pool')
-        self.assertEqual(reply['copy']['requests'], 5)      # BEGIN, the collection, its columns, the search path and the record
+        with self.session() as call:
+            first, second = (call('statement_source', kb=SE, id='st-pool') for _ in range(2))
+        self.assertEqual(first['result'], second['result'])
+        # BEGIN, the collection, its columns and the search path. The first read also takes the tables of the record.
+        self.assertEqual((first['copy']['requests'], second['copy']['requests']), (8, 4))
 
 
 if __name__ == '__main__':

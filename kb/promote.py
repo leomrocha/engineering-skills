@@ -1,13 +1,20 @@
-"""Select a tested local snapshot; retain immutable files for rollback.
+"""Select the tested content of a local database file.
+
+A knowledge base has one database file. The selection holds its path, its SHA-256, the rule versions and a digest of each
+record. So the next selection of the same file, after an import in place, checks that each earlier record still exists. No
+earlier database file is necessary. An earlier selection of another file compares the two files.
 
 The fixed cases of tests/engineering/test_knowledge.py run with the rule versions of the previous snapshot,
 or with the first version of each rule when the selection holds no snapshot (KB_TEST_RULE_VERSIONS). changed_rules of the reply names each rule whose latest version gives another result for
 kb/example.json, with its new inputs. A changed rule does not stop the selection."""
 from catalog import TABLES
+import one_database
 from knowledge import infer
 from relational import records
 from row_write import content_columns
 import argparse
+from collections import Counter
+import contextlib
 import hashlib
 import json
 import os
@@ -45,6 +52,20 @@ def changed_rules(db, before):
     return changes
 
 
+def saved_records(db):
+    """The content columns of each table and the digest of each row."""
+    saved = {}
+    for table in TABLES:
+        columns = content_columns(db, table)
+        saved[table] = dict(columns=list(columns), rows=row_digests(db, table, columns))
+    return saved
+
+
+def row_digests(db, table, columns):
+    return sorted(hashlib.sha256(one_database.row_text(columns, row).encode()).hexdigest()[:24]
+                  for row in one_database.rows_of(db, f"SELECT {','.join(columns)} FROM main.{table}"))
+
+
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('candidate',type=Path)
 p.add_argument('selection',type=Path,help='local JSON pointer, outside the distribution')
@@ -55,10 +76,22 @@ def receipt(path):
 new = receipt(candidate)
 previous, versions = None, {}
 if args.selection.exists():
-    previous = json.loads(args.selection.read_text())['current']
+    selected = json.loads(args.selection.read_text())
+    previous = selected['current']
     old = Path(previous['path'])
-    if receipt(old) != previous:
+    in_place = old == candidate and new != previous
+    if in_place and 'records' not in selected:
+        sys.exit('previous snapshot changed: an earlier version of this command wrote the selection, and it holds no record of the '
+                 'earlier content. Move the selection file away to select the present content')
+    if not in_place and receipt(old) != previous:
         sys.exit('previous snapshot changed')
+if previous is not None and in_place:
+    with contextlib.closing(sqlite3.connect(candidate.as_uri()+'?mode=ro',uri=True)) as db:
+        for table, saved in selected['records'].items():
+            if set(saved['columns']) - set(content_columns(db, table)) or Counter(saved['rows']) - Counter(row_digests(db, table, saved['columns'])):
+                sys.exit('candidate loses or replaces existing records')
+    versions = selected['rule_versions']
+elif previous is not None:
     with sqlite3.connect(candidate.as_uri()+'?mode=ro',uri=True) as db:
         db.execute('ATTACH DATABASE ? AS prior',(old.as_uri()+'?mode=ro',))
         for table in TABLES:
@@ -75,10 +108,11 @@ subprocess.run([sys.executable,'-B','-m','unittest','discover','-s',str(root/'te
                env=dict(os.environ,KB_TEST_DB=str(candidate),KB_TEST_RULE_VERSIONS=json.dumps(versions)),check=True)
 with sqlite3.connect(candidate.as_uri()+'?mode=ro',uri=True) as db:
     changes = changed_rules(db, versions)
+    content = dict(records=saved_records(db), rule_versions=rule_versions(db))
 if receipt(candidate)!=new:
     sys.exit('candidate changed during review')
 with tempfile.NamedTemporaryFile(mode='w',dir=args.selection.parent,delete=False) as tmp:
-    json.dump(dict(current=new,previous=previous),tmp,indent=2)
+    json.dump(dict(current=new,previous=previous,**content),tmp,indent=2)
     tmp.flush()
     os.fsync(tmp.fileno())
 os.replace(tmp.name,args.selection)

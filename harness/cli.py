@@ -484,6 +484,8 @@ VPN_STORED = {
 def vpn_prompt(store, prompt):
     """Store the VPN setting that a prompt of the live discussion gives, or name an order of a file that nobody settled.
 
+    A sentence on the use of the VPN that sets nothing stands in the reply.
+
     Return the sentence for the reply and the function that records that the reply holds it. An unreadable journal gives none.
     Conversation without a VPN and without an order in a file reads no journal.
     """
@@ -497,10 +499,11 @@ def vpn_prompt(store, prompt):
             return "", None
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
         return "", None
-    found = []
+    found, unread = [], []
     if named_vpn:
-        active = operations.INACTIVE_TEXT.sub(lambda quoted: " " * len(quoted[0]), prompt)
-        found = [setting for sentence in policy.vpn_sentences(active) if (setting := policy.vpn_setting(sentence))]
+        found, unread = policy.vpn_settings(operations.INACTIVE_TEXT.sub(lambda quoted: " " * len(quoted[0]), prompt))
+    unread = ("The launcher set no VPN value from: " + "; ".join(f"`{operations.shortened(sentence.strip())}`" for sentence in unread) + ". "
+              "The user sets it with `/eng_sk_vpn on`, `/eng_sk_vpn off` or `I am on the VPN`.") if unread else ""
     if found:
         try:
             with store.transaction() as state:
@@ -515,13 +518,13 @@ def vpn_prompt(store, prompt):
         shown = " ".join(VPN_STORED[setting] for setting in dict.fromkeys(found))
         if "off" in found and effective["vpn"]:
             shown += " A policy file still sets require_vpn, so the check stays on."
-        return shown, None
+        return " ".join(filter(None, (shown, unread))), None
     orders = policy.vpn_orders(effective)
     if effective["vpn_confirmed"] or not orders:
-        return "", None
+        return unread, None
     named = policy.digest(orders)
     if state.get("vpn", {}).get("named") == named:
-        return "", None
+        return unread, None
     sources = "; ".join(dict.fromkeys(
         source_path(store, row["source"]) + (f' ({row["condition"]})' if "condition" in row else "") for row in orders))
     mandatory = any(Path(row["source"]).name == "policy.json" for row in orders)
@@ -533,7 +536,7 @@ def vpn_prompt(store, prompt):
     sentence = (f'The VPN check is on, and no confirmation exists. Source: {operations.shortened(sources)}. '
                 "The user settles it once for the project, with a sentence such as `I am on the VPN`, with `eng_sk confirm-vpn`"
                 + (". " if mandatory else ", or with `/eng_sk_vpn off`. ") + "No background process asks about the VPN or waits for it.")
-    return sentence, record
+    return " ".join(filter(None, (unread, sentence))), record
 
 
 def prompt_hook(store, event):

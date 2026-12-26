@@ -1,0 +1,156 @@
+{
+ "software": {
+  "title": "Queue service handbook",
+  "rows": [
+   ["retry", "requirement", "A client repeats a failed request with a growing delay.", "network calls", "The delay doubles after each failed request, up to 30 s."],
+   ["breaker", "recommendation", "A circuit breaker stops calls to a service that fails.", "network calls", "The breaker opens after five errors and tests the service again after 60 s."],
+   ["pool", "requirement", "The pool holds at most 20 open connections.", "database", "Set max_connections before the start of the service."],
+   ["index", "recommendation", "An index on a column makes a lookup faster and a write slower.", "database", "Measure the query before you add an index."],
+   ["lease", "definition", "A lease is a lock that ends at a stated time.", "coordination", "A worker renews its lease before half of the time has passed."],
+   ["idem", "definition", "An idempotent operation gives one result for one or more calls.", "coordination", "Store the key of the operation with its result."],
+   ["canary", "recommendation", "A canary release sends a small share of the traffic to the new version.", "release", "Compare the error rate of both versions before the next step."],
+   ["rollback", "requirement", "Each release has a tested way back to the earlier version.", "release", "Run the rollback in the staging area first."],
+   ["backoff", "definition", "Backoff is the waiting time between two attempts.", "network calls", "Add a random part to the waiting time."],
+   ["cache", "recommendation", "A cache entry has an expiry time.", "database", "A stale entry gives an old price to the customer."],
+   ["trace", "requirement", "Each request carries a trace identifier.", "operations", "The identifier passes through every service and log line."],
+   ["alarm", "recommendation", "An alarm names an action for the person on call.", "operations", "Remove an alarm without an action."]
+  ],
+  "entities": {
+   "se:Lease": ["lease", "time-limited lock"],
+   "se:Lock": ["lock", "mutex"],
+   "se:Breaker": ["circuit breaker"],
+   "se:Pool": ["connection pool"],
+   "se:Outage": ["outage"],
+   "se:Incident": ["incident"]
+  },
+  "facts": [
+   ["se:Lease", "rdfs:subClassOf", "se:Lock", "entity", "lease"],
+   ["se:Outage", "rdfs:subClassOf", "se:Incident", "entity", "alarm"],
+   ["se:Pool", "se:limit", "20 connections", "literal", "pool"],
+   ["se:Breaker", "se:wait", "60 s", "literal", "breaker"],
+   ["se:Queue", "rdf:type", "se:Outage", "entity", "alarm"]
+  ],
+  "rules": [
+   ["kb:commander", [["?i", "rdf:type", "se:Incident"], ["?i", "se:visibleTo", "se:Customer"]], ["?i", "se:needs", "se:Commander"], "An incident is visible to a customer.", "Name a commander.", "alarm"],
+   ["kb:notes", [["?i", "rdf:type", "se:Incident"]], ["?i", "se:needs", "se:Notes"], "An incident is open.", "Keep notes with times.", "trace"]
+  ],
+  "case": [
+   ["case-retry", "A remote call can fail for a short time.", "The client must repeat the call with a growing delay.", "retry"],
+   ["case-index", "A lookup on a large table is slow.", "Measure the query and then add an index.", "index"]
+  ],
+  "questions": [
+   ["growing delay after a failed request", "retry"],
+   ["stop calls to a failing service", "breaker"],
+   ["max_connections", "pool"],
+   ["how many open connections can the pool hold", "pool"],
+   ["what is a lease", "lease"],
+   ["lock that ends at a stated time", "lease"],
+   ["idempotent operation", "idem"],
+   ["share of the traffic for a new version", "canary"],
+   ["tested way back to the earlier version", "rollback"],
+   ["waiting time between two attempts", "backoff"],
+   ["trace identifier in every log line", "trace"],
+   ["alarm without an action", "alarm"]
+  ]
+ },
+ "mechanical": {
+  "title": "Press and pump manual",
+  "rows": [
+   ["torque", "requirement", "Tighten the flange bolts to 45 N·m in a cross pattern.", "flange", "Repeat the pattern three times with a calibrated wrench."],
+   ["gap", "requirement", "The radial gap of the bearing stays below 0.05 mm.", "bearing", "Measure the gap with a feeler gauge at four places."],
+   ["seal", "recommendation", "Replace the shaft seal after 4000 hours of operation.", "pump", "A worn seal lets oil reach the coupling."],
+   ["align", "requirement", "Align the shafts of motor and pump within 0.02 mm.", "coupling", "Heat moves the motor feet, so measure the warm machine again."],
+   ["fatigue", "definition", "Fatigue is damage by repeated load below the yield strength.", "material", "A crack starts at a notch or at a weld toe."],
+   ["weld", "recommendation", "Grind the weld toe of a part with repeated load.", "material", "The smooth toe lowers the stress at the notch."],
+   ["cavit", "definition", "Cavitation is the collapse of vapour bubbles in a pump.", "pump", "The noise sounds like gravel in the housing."],
+   ["press", "requirement", "The safety valve of the press opens at 250 bar.", "press", "Test the valve each year with a recorded pressure."],
+   ["grease", "recommendation", "Fill the bearing housing to one third with grease.", "bearing", "Too much grease makes the bearing hot."],
+   ["key", "requirement", "The key of the shaft carries the torque of the coupling.", "coupling", "Check the key for wear after an overload."],
+   ["temper", "definition", "Tempering lowers the hardness of steel and raises its toughness.", "material", "Hold the part at 200 °C for two hours."],
+   ["filter", "recommendation", "Change the hydraulic filter when the pressure drop reaches 3 bar.", "press", "A blocked filter opens the bypass."]
+  ],
+  "entities": {
+   "me:Bearing": ["bearing", "roller bearing"],
+   "me:Seal": ["shaft seal", "lip seal"],
+   "me:Pump": ["pump"],
+   "me:Machine": ["machine"],
+   "me:Valve": ["safety valve", "relief valve"]
+  },
+  "facts": [
+   ["me:Pump", "rdfs:subClassOf", "me:Machine", "entity", "seal"],
+   ["me:Valve", "me:opensAt", "250 bar", "literal", "press"],
+   ["me:Bearing", "me:gap", "0.05 mm", "literal", "gap"],
+   ["me:P7", "rdf:type", "me:Pump", "entity", "seal"]
+  ],
+  "rules": [
+   ["kb:hot", [["?m", "rdf:type", "me:Machine"], ["?m", "me:state", "me:Hot"]], ["?m", "me:needs", "me:WarmAlignment"], "A machine runs hot.", "Align the warm machine.", "align"]
+  ],
+  "case": [
+   ["case-seal", "Oil reaches the coupling of a pump.", "Replace the shaft seal.", "seal"]
+  ],
+  "questions": [
+   ["45 N·m", "torque"],
+   ["flange bolts cross pattern", "torque"],
+   ["radial gap of the bearing", "gap"],
+   ["when to replace the shaft seal", "seal"],
+   ["align motor and pump shafts", "align"],
+   ["damage by repeated load", "fatigue"],
+   ["grind the weld toe", "weld"],
+   ["vapour bubbles in a pump", "cavit"],
+   ["250 bar", "press"],
+   ["grease in the bearing housing", "grease"],
+   ["steel hardness and toughness", "temper"],
+   ["hydraulic filter pressure drop", "filter"]
+  ]
+ },
+ "electrical": {
+  "title": "Cabinet wiring manual",
+  "rows": [
+   ["fuse", "requirement", "A fuse of 16 A protects the cable of 2.5 mm2.", "cabinet", "The fuse stands at the start of the cable."],
+   ["coil", "requirement", "The coil of the relay has a resistance of 5 mΩ.", "relay", "Measure the coil with four wires."],
+   ["insul", "requirement", "The insulation of the cable has a resistance of 5 MΩ.", "cable", "Test the insulation with 500 V."],
+   ["earth", "requirement", "Connect each metal housing to protective earth.", "cabinet", "The earth wire is green and yellow."],
+   ["ripple", "definition", "Ripple is the alternating part of a direct voltage.", "supply", "A larger capacitor lowers the ripple."],
+   ["snub", "recommendation", "Put a snubber across the contact of an inductive load.", "relay", "The snubber limits the voltage peak at the contact."],
+   ["selec", "definition", "Selectivity means that only the nearest fuse opens.", "cabinet", "Choose the fuse of the feeder two sizes larger."],
+   ["shield", "recommendation", "Connect the shield of a signal cable at both ends.", "cable", "The shield keeps the noise of the drive away."],
+   ["derate", "requirement", "Reduce the current of a cable above 40 °C.", "cable", "A bundle of six cables carries 57 % of the current."],
+   ["rcd", "requirement", "The residual current device opens at 30 mA.", "cabinet", "Press the test button each month."],
+   ["ferrite", "recommendation", "A ferrite on the cable lowers noise above 1 MHz.", "supply", "Pass the cable twice through the ferrite."],
+   ["phase", "requirement", "Check the phase order before the first start of a motor.", "motor", "A wrong order turns the motor backwards."]
+  ],
+  "entities": {
+   "el:Fuse": ["fuse", "cartridge fuse"],
+   "el:Coil": ["relay coil", "bobine"],
+   "el:RCD": ["residual current device", "earth leakage breaker"],
+   "el:Device": ["protective device"]
+  },
+  "facts": [
+   ["el:Fuse", "rdfs:subClassOf", "el:Device", "entity", "fuse"],
+   ["el:Coil", "el:resistance", "5 mΩ", "literal", "coil"],
+   ["el:Cable", "el:insulation", "5 MΩ", "literal", "insul"],
+   ["el:RCD", "el:opensAt", "30 mA", "literal", "rcd"],
+   ["el:F1", "rdf:type", "el:Fuse", "entity", "fuse"]
+  ],
+  "rules": [
+   ["kb:open", [["?d", "rdf:type", "el:Device"], ["?d", "el:state", "el:Open"]], ["?d", "el:needs", "el:FaultSearch"], "A protective device is open.", "Search the fault before the restart.", "selec"]
+  ],
+  "case": [
+   ["case-noise", "A signal cable takes the noise of a drive.", "Connect the shield at both ends.", "shield"]
+  ],
+  "questions": [
+   ["16 A", "fuse"],
+   ["5 mΩ", "coil"],
+   ["5 MΩ", "insul"],
+   ["protective earth of a metal housing", "earth"],
+   ["alternating part of a direct voltage", "ripple"],
+   ["snubber inductive load", "snub"],
+   ["only the nearest fuse opens", "selec"],
+   ["shield of a signal cable", "shield"],
+   ["cable current above 40 °C", "derate"],
+   ["30 mA", "rcd"],
+   ["ferrite noise 1 MHz", "ferrite"],
+   ["phase order of a motor", "phase"]
+  ]
+ }
+}

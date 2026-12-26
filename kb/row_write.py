@@ -23,6 +23,8 @@ import sys
 
 TIME_COLUMNS = ('_created_at', '_last_updated_at')
 TIME_COLUMN_EXCLUDED_TABLES = frozenset({'discovery_source', 'discovery_record'})
+# The rows that an overwrite replaced (kb/one_database.py). They are no present content: no merge and no comparison reads them.
+HISTORY_TABLE = 'hist_replaced_row'
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%S.%fZ'
 TIME_DEFINITION = '_created_at TEXT,_last_updated_at TEXT'
 
@@ -62,9 +64,9 @@ def has_times(db, table):
 
 def time_tables(db, schema='main'):
     """The tables of a schema that take row time columns: each ordinary table. FTS5 index tables, their shadow
-    tables and the tables of SQLite stay out."""
+    tables, the tables of SQLite and HISTORY_TABLE stay out."""
     return [r[1] for r in db.execute(f'PRAGMA {schema}.table_list')
-            if r[2] == 'table' and not r[1].startswith('sqlite_')]
+            if r[2] == 'table' and not r[1].startswith('sqlite_') and r[1] != HISTORY_TABLE]
 
 
 def write(db, table, values=None, *, columns=None, rows=None, select=None, params=(), changes=None, where=None,

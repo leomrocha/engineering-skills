@@ -29,7 +29,7 @@
 
 6. Configure a local MCP client to launch `uv run python -B /path/to/package/kb/resources.py --db /path/to/common.sqlite3 mcp`. The stdio server implements MCP 2025-06-18 initialization, ping, tools/list and tools/call. After initialize send notifications/initialized. Tools discover, get, select, evaluate and source call the same read interface as the CLI. Tool results include structuredContent.result and JSON text. The server has no private store path, arbitrary filesystem arguments, HTTP listener, provider execution or writer. Consult the [MCP transport](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports) and [tool message](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) specifications for client framing.
 
-7. Use an immutable local base SQLite snapshot. Close writers and checkpoint any journal before distributing a database. Run `uv run python -B kb/resources.py --db BASE build NEW_DATABASE approved-resources.jsonl review.json`. Input rows carry one stable id, rev, kind, title, scope, goal and source statement ID. The independent review receipt must pin base_sha256 and input_sha256 and supply snapshot, parent (for subsequent snapshots), author, reviewer, reviewed_at (ISO timestamp), scope COMMON, rights_basis and true content_checked, rights_checked, dependencies_checked. The reviewer inspects every proposed field and link, source rights and privacy before signing the receipt by local attestation. A digest verifies reviewed bytes, not professional authority. No private file is an input to this import. The command rejects existing destinations and conflicting revisions and validates the new SQLite file before publishing it locally.
+7. Close writers and checkpoint any journal before distributing a database. Run `uv run python -B kb/resources.py --db DATABASE build DATABASE approved-resources.jsonl review.json`. The command writes into the one file of the knowledge base in one transaction. Another destination stops the command before the first byte, and the error names the existing file. Input rows carry one stable id, rev, kind, title, scope, goal and source statement ID. The independent review receipt must pin base_sha256 and input_sha256 and supply snapshot, parent (for subsequent snapshots), author, reviewer, reviewed_at (ISO timestamp), scope COMMON, rights_basis and true content_checked, rights_checked, dependencies_checked. The reviewer inspects every proposed field and link, source rights and privacy before signing the receipt by local attestation. A digest verifies reviewed bytes, not professional authority. No private file is an input to this import. `base_sha256` is the digest of the file before the import. The command rejects conflicting revisions and checks the integrity before the commit. A refused record, a full disk or a stopped process leaves the file as before. An earlier snapshot ID still selects its set of revisions.
 
 8. Canonical JSON Lines and N-Triples include the versioned resource relations and snapshot memberships. Use `uv run python -B kb/catalog.py --db FRESH jsonl`, `uv run python -B kb/catalog.py --db FRESH triples` and `uv run python -B kb/catalog.py --db FRESH restore EXCHANGE.jsonl`. BM25 indexes are derived. Exports verify the seal over canonical rows and foreign keys. Check the externally retained snapshot digest before use. Unknown dates and property values stay null or absent. Named material, component, tool and tolerance specification views expose recognized reported properties. Values require their own units, issuer edition, condition, test method and value category to support a comparison.
 
@@ -41,10 +41,10 @@ Run `python -B kb/resources.py --db RESOURCE_DB verify-provenance` to check the 
 
 ## Add a reviewed source section to an issued snapshot
 
-Place the publisher summaries, edition and section locators in an additive source seed. Place the new protocol and checklist revisions in a separate JSON Lines file. Review both files for content, redistribution rights and common dependencies. Pin the seed digest as `source_seed_sha256` alongside the resource, parent-file and snapshot pins in the review. Run the command below against an unused destination path. A failed build leaves the parent available.
+Place the publisher summaries, edition and section locators in an additive source seed. Place the new protocol and checklist revisions in a separate JSON Lines file. Review both files for content, redistribution rights and common dependencies. Pin the seed digest as `source_seed_sha256` alongside the resource, parent-file and snapshot pins in the review. Run the command below on the one file of the knowledge base. A failed import leaves the file as before.
 
 ```sh
-uv run python -B kb/add_depth.py prior.sqlite3 next.sqlite3 records.jsonl source-seed.json review.json
+uv run python -B kb/add_depth.py kb.sqlite3 kb.sqlite3 records.jsonl source-seed.json review.json
 ```
 
 ## Compare source authority
@@ -149,14 +149,22 @@ A project reads its collections from SQLite files. A project without `.engineeri
    - `passage`: the fields `passage_id`, `summary` and `locator`. A search also reads `statement_id`, `alias` and `subject` of its statement.
    - `fact`: the fields `fact_id`, `subject`, `predicate`, `object`, `alias` (each written form of its entities) and `annotations` (the public values, in the order of their names).
 
-   The server cannot report an absent row of this table: a search then finds the record by its other texts only. A writer changes `revision` in the transaction of its change.
+   A search takes its candidates from this table. The records, the order, the counts and the word corrections come from the tables of the records, so a text of a hidden record changes no reply. The server cannot report an absent row of this table: a search then misses the record when no other text holds a word of the request. A writer changes `revision` in the transaction of its change.
 
    A reader role needs `SELECT` on `kb_collection`, and `USAGE` and `SELECT` on the schema of each collection. A writer role needs `CREATE` on the database, and it owns the schema of the profile with its tables. A call sends the words of its search to this server.
+
+   Row rules of the server (row-level security) hide single records. A hidden record gives no match, count, suggestion or rank. A link, a proof step or a rule that points to it is absent, and the proof of a derived fact then holds `incomplete` without the ID. A stored column of a visible record stays as it is, for example `passage_id` of a fact: hide the record to hide the column. The reply names the freshness of a derived fact `unknown` for such a role.
 
 
 6. **Check the limits.**
 
-   A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record` and `search_kbs`. Each other tool refuses and names these tools. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
+   A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record`, `meanings`, `impact`, `find_rules`, `answer_goal`, `consult_case`, `search_kbs` and `search_autocomplete`, with the replies of its file. A tool needs its tables: a collection without rules gives no `find_rules`. The tools of resources, page records, media records and private notes refuse and name the tools that work. A search names the kinds of the collection that it does not read in `kinds_not_supported`.
+
+   The knowledge server holds the visible records of a collection in its memory, and it writes none to the disk. A table arrives at its first use. The records stay for the next calls, until the revision or a right changes. With a row rule, each call compares the visible rows on the server first, and reads the tables again after a change. The first search counts the words of each visible record: 9 s for 300,000 records on one computer, and 0.4 s for the next search. A call whose time ends keeps the finished part, and the same call continues it. `time_limit` 0 sets no limit.
+
+   Search by meaning is off by default, as for a file (`eng_sk vectors on`). It needs the extension `vector` in the database, the vectors of `kb/collection_load.py vectors`, and the model of the knowledge base on this computer. The server compares each stored vector (`method`: `exact`). Without one of them the source names the cause, and the word search answers. The rules of `find_rules` have no vectors on a server, so their order uses the words.
+
+   `python -B benchmarks/server_search.py` compares a file and a server with invented records. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
 
    A runtime of an earlier version does not read `storage.json`. It answers from the files.
 
@@ -196,9 +204,9 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/ingest_loop.py --kb new-notes --work work --source-list work/sources.jsonl --error-log work/errors.jsonl --once
    ```
 
-   `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. No tool searches these vectors on the server.
+   `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. `search_kbs` compares these vectors in the modes `semantic` and `hybrid`.
 
-   The server computes no rules. The derived facts are those of the last run on a file.
+   The server stores no new conclusion. The stored derived facts are those of the last run on a file. `answer_goal` and `consult_case` run the rules again for one call.
 
    Each of these commands has an operation ID in its reply: `--operation-id ID`, or a new one. The server stores the ID with the change. When the answer of the server is lost, the command reads this receipt and gives `settled`. Without a connection it ends with the exit code 2 and `state`: `open` means that the result is unknown, and `not_started` means that the command wrote nothing. A command keeps no input for a later write.
 
@@ -235,7 +243,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/resources.py storage check --kb software-engineering
    ```
 
-   The status `unchanged` means that the server holds the revision of the file: the receipt gets the new time only. A file with a content of its own stays under the name in `changed_file`. A server with row rules for the role gives no copy, and the cause is `permission`.
+   The status `unchanged` means that the server holds the revision of the file: the receipt gets the new time only. When the content of the local file differs from its receipt, `changed_file` names a record `NAME.changed-SHA12.jsonl`: the digests, the time, and one line for each row that differs between the local file and the new one. No second database file stays. A local file that the program cannot read stops the refresh and stays in its place. A server with row rules for the role gives no copy, and the cause is `permission`.
 
    After an outage, the first reply of the server holds `returned` with the start and the end of the outage, `pending_writes` and `settlement` (`complete` or `open`). The return of the service does not end the settlement: run `settle` for that. Before the return, the call compares the server, the database, the rights, the tables and the revision with the known state. `state` of `storage show` holds these values.
 

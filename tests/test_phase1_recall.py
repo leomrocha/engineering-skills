@@ -1126,10 +1126,10 @@ class DescribedFunctionTests(RecallProject):
         ("stop a process group after its launcher ended and remove its temporary folder", ""),
         ("write a zip archive with fixed dates without overwriting an existing file and a checksum receipt", ""),
         ("pause a queue until its reader returns", ""),
-        ("stop each worker that is idle for 5 seconds", ""),
+        ("stop a worker that is idle for 5 seconds", ""),
         ("the function that copies a table without deleting an old row", ""),
         ("arrête un processus après la fin de son parent", ""),
-        ("stop a timer and fix the pump", "fix the pump"),
+        ("stop a timer after its end and fix the pump", "fix the pump"),
         ("Stop a process group after its launcher ended. Do not touch bay 4.", "Do not touch bay 4"),
         ("write a table without deleting a row, never edit the drawing", "never edit the drawing"),
     )
@@ -1140,7 +1140,13 @@ class DescribedFunctionTests(RecallProject):
         "Fix the reader without deleting any file", "Repair a parser without changing any file", "update harness/state.py without editing a test",
         "write a table without changing a single row", "write a table without changing the schema", "write the table without deleting a row",
         "export rows without renaming a column and leave the drawing unchanged", "export rows without deleting a row or the header",
-        "leave the drawing unchanged", "without deleting a file")
+        "leave the drawing unchanged", "without deleting a file",
+        "Stop any further work", "Stop any agent that is running", "stop each worker that is idle for 5 seconds", "Halt any deployment to production",
+        "Pause any upload until I say so", "Stop an agent that you started", "Stop a running export", "Stop an upload to the archive",
+        "Stop a process that writes to the database", "stop a timer and fix the pump", "Arr\u00eate chaque export du serveur",
+        "Build a parser without changing any file", "Add a helper without touching any other file", "Copy a table without deleting any old row",
+        "Make a cache without changing a public interface", "Write a reader without deleting an old test", "save a table without editing a file",
+        "\u00c9cris un outil sans modifier un fichier")
 
     def test_a_description_gives_its_hits_and_no_order(self):
         path = self.project / "tools.py"
@@ -1174,6 +1180,9 @@ class DescribedFunctionTests(RecallProject):
                 ("Stop the pump test.", "cancellation", "requested", "stop-named-work-only"),
                 ("stop every agent", "cancellation", "requested", "stop-named-work-only"),
                 ("Fix the pump test without deleting any file", "edit", "refused", "leave-named-object-unchanged"),
+                ("Stop any further pump test", "cancellation", "requested", "stop-named-work-only"),
+                ("Pause any pump test until I say so", "cancellation", "requested", "stop-named-work-only"),
+                ("Build a pump test without changing any file", "edit", "refused", "leave-named-object-unchanged"),
                 ("Do not change the pump test", "edit", "refused", "leave-named-object-unchanged"),
                 ("Stop a timer after its end. Do not change the pump test", "edit", "refused", "leave-named-object-unchanged")):
             with self.subTest(text=text):

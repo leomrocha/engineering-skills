@@ -1006,6 +1006,37 @@ class Work(unittest.TestCase):
                 self.ask(prompt)
                 self.assertEqual((self.store.snapshot()["preferences"], self.vpn()), (before, (True, False)))
 
+    def test_a_description_and_a_doubt_leave_the_order_of_a_file(self):
+        (self.project / "AGENTS.md").write_text("The VPN is mandatory.\n")
+        self.ask("Good morning")
+        for prompt in ("The old design had no VPN.", "The pump station needs no VPN. Review its drawing.", "Change the text to VPN is not needed."):
+            with self.subTest(prompt=prompt):
+                self.assertNotIn("The launcher", self.ask(prompt))
+                self.assertEqual(self.vpn(), (True, False))
+        for prompt in ("I am probably on the VPN", "The VPN is running. Review its firewall load.", "The remote operators must use the VPN."):
+            with self.subTest(prompt=prompt):
+                self.assertIn(f"set no VPN value from: `{prompt.split('. ')[0]}", self.ask(prompt))
+                self.assertEqual(self.vpn(), (True, False))
+
+    def test_a_direct_order_with_another_verb_sets_the_vpn(self):
+        for prompt in ("You must use the VPN.", "Don't turn off the VPN.", "Ne coupe pas le VPN."):
+            with self.subTest(prompt=prompt):
+                control(self.store, "/eng_sk_vpn off")
+                self.assertIn("to on", self.ask(prompt))
+                self.assertEqual(self.vpn(), (True, False))
+
+    def test_an_order_against_web_work_stands_in_the_reply_in_each_position(self):
+        order, work = "Do not search the web.", "Review the mechanical drawing of pump bay 7."
+        for prompt in (f"{order} {work}", f"I am at home. {order} {work}", f"I am at home. {work} {order}", f"I am on the VPN. {order} {work}",
+                       f"Bonjour. Ne cherche pas sur le web. {work}"):
+            with self.subTest(prompt=prompt):
+                self.assertIn("ne cherche pas sur le web" if "Bonjour" in prompt else "do not search the web", self.ask(prompt).lower())
+        self.assertNotIn("Restrictions", self.ask(f"I am at home. {work}"))
+        self.assertEqual(self.ask("Good morning. Do not tell anyone."), "")
+        long = self.ask(f"I am at home. {work} " + " ".join(f"Do not search archive {number} {'x' * 90}." for number in range(60)))
+        self.assertIn("60 restrictions stand in the request", long)
+        self.assertIn("Work instructions", long)
+
     def test_the_first_prompt_names_an_open_vpn_order_once(self):
         rules = self.project / "AGENTS.md"
         rules.write_text("Connect the VPN before each download from the supplier.\n")

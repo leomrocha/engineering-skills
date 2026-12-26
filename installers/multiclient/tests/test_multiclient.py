@@ -127,14 +127,33 @@ class MultiClientSetup(unittest.TestCase):
         self.assertEqual((reply['status'], reply['capture']['state'], reply['capture']['reply']['capture']), ('APPLIED', 'on', 'on'))
         self.assertTrue((project / '_local/project-log/state.json').is_file())
         off = self.project('capture-off')
-        self.assertEqual(self.capture_setup(off, 'off', '--capture', 'off')[1]['capture'], {'state': 'off'})
+        plan, reply = self.capture_setup(off, 'off', '--capture', 'off')
+        self.assertIn('.engineering-skills/capture.json', plan['planned_paths'])
+        self.assertEqual((reply['capture']['state'], reply['capture']['reply']['capture']), ('off', 'off'))
         self.assertFalse((off / '_local').exists())
-        kept = self.project('capture-kept')
-        (kept / '.engineering-skills').mkdir()
-        setting = kept / '.engineering-skills/capture.json'
-        setting.write_text('{"enabled":false,"path":"_local/mine.md"}')
-        self.assertEqual(self.capture_setup(kept, 'kept', '--capture', 'on')[1]['capture'], {'state': 'existing setting stays'})
-        self.assertEqual(setting.read_text(), '{"enabled":false,"path":"_local/mine.md"}')
+        self.assertFalse(json.loads((off / '.engineering-skills/capture.json').read_text())['enabled'])
+        for name, options in (('kept', ()), ('kept-off', ('--capture', 'off'))):
+            setting = self.capture_setting(name, '{"enabled":false,"path":"_local/mine.md"}')
+            self.assertEqual(self.capture_setup(setting.parents[1], name, *options)[1]['capture'],
+                             {'state': 'existing setting stays', 'existing_setting': 'off'})
+            self.assertEqual(setting.read_text(), '{"enabled":false,"path":"_local/mine.md"}')
+
+    def capture_setting(self, name, text):
+        folder = self.project('setting-' + name) / '.engineering-skills'
+        folder.mkdir()
+        (folder / 'capture.json').write_text(text)
+        (folder / 'capture.json').chmod(0o600)
+        return folder / 'capture.json'
+
+    def test_the_answer_of_the_user_changes_an_existing_setting(self):
+        for before, answer in (('on', 'off'), ('off', 'on')):
+            with self.subTest(answer=answer):
+                setting = self.capture_setting(answer, json.dumps({'enabled': before == 'on', 'path': '_local/mine.md', 'message_text': True}))
+                plan, reply = self.capture_setup(setting.parents[1], 'answer-' + answer, '--capture', answer)
+                self.assertEqual(plan['capture'], {'state': answer, 'existing_setting': before})
+                self.assertEqual((reply['capture']['state'], reply['capture']['reply']['capture']), (answer, answer))
+                value = json.loads(setting.read_text())
+                self.assertEqual((value['enabled'], value['path'], value['message_text']), (answer == 'on', '_local/mine.md', True))
 
     def test_a_capture_failure_keeps_the_finished_setup(self):
         project = self.project('capture-failure')

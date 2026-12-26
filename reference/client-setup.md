@@ -50,7 +50,7 @@ uv run --locked python -B installers/multiclient/adapter/project_setup.py apply 
   --stage-dir /path/to/setup-stage --approval PLAN_ID
 ```
 
-The plan holds the question about the event capture in the key `capture`. Ask the user, and add `--capture on` or `--capture off` to `stage` for the answer. Without an answer the setup changes no capture.
+The plan holds the question about the event capture in the key `capture`. Ask the user, and add `--capture on` or `--capture off` to `stage` for the answer. Without an answer the setup changes no capture. The key `existing_setting` gives the state that the project has now, and an answer changes it.
 
 The installer adds client startup guidance, installs the selected skills and binds `.engineering-skills/run.py` to the shared runtime. In the configured project, invoke the helper directly with Python. For example, inspect the active local policy from the project root:
 

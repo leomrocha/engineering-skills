@@ -2,6 +2,7 @@
 
 import contextlib
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -328,9 +329,16 @@ def build(root, req):
     meta["logical_digest"] = digest(
         canonical(sorted(units.values(), key=lambda u: u["id"])).encode()
     )
-    with tempfile.NamedTemporaryFile(dir=root, delete=False) as f:
-        path = Path(f.name)
+    # Each build uses this one unfinished name, so a stopped build leaves no further file.
+    path = root / ".issue9-unfinished.sqlite3.part"
+    held = os.open(
+        root / "issue9-build.lock", os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600
+    )
+    fcntl.flock(held, fcntl.LOCK_EX)
     try:
+        for name in (path.name, path.name + "-journal"):
+            (root / name).unlink(missing_ok=True)
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         with contextlib.closing(sqlite3.connect(path)) as db:
             db.executescript(Path(__file__).with_suffix(".sql").read_text())
             with db:
@@ -371,13 +379,14 @@ def build(root, req):
         pin = digest(path.read_bytes())
         path.chmod(0o400)
         dest = root / (pin + ".sqlite3")
-        try:
-            os.link(path, dest)
-        except FileExistsError:
+        if os.path.lexists(dest):
             snapshot(root, pin)
+        else:
+            os.rename(path, dest)
         return {"snapshot": pin, **meta, "counts": inv["counts"]}
     finally:
         path.unlink(missing_ok=True)
+        os.close(held)
 
 
 def select(root, req, operation):

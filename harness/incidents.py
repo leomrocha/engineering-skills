@@ -401,24 +401,33 @@ def event_context(row, state, store):
     }
 
 
-_SIGNAL_RULE = "direct-signals-6"
+_SIGNAL_RULE = "direct-signals-7"
+# Work that an assistant gives back. "Your input" and "your password" are no such work.
+_WORK = (r"(?:answers?|repl(?:y|ies)|reports?|results?|tables?|lists?|plans?|code|changes?|edits?|calculations?|drawings?|summar(?:y|ies)|texts?|files?|"
+         r"fix(?:es)?|commits?|versions?|work|statements?|claims?|conclusions?|numbers?|values?|sentences?|documents?|tests?|scripts?|quer(?:y|ies)|models?|"
+         r"translations?|formulas?|units?|figures?|assumptions?|analys[ei]s|explanations?|wording|language|questions?|messages?|estimates?)")
+# Actions of an assistant in the past tense.
+_DID = (r"(?:did|made|wrote|added|changed|deleted|removed|put|placed|used|gave|sent|created|forgot|picked|chose|opened|read|edited|moved|took|drew|counted|"
+        r"converted|calculated|computed|copied|ran|answered|listed|named|set|committed|reported|started|stopped|skipped|merged|renamed|installed|replaced|wrote)")
+_ORDERED = r"(?:named|asked|wanted|ordered|requested|said|listed|sent|chose|described|meant|specified|gave|told|agreed|decided|discussed)"
+_FR_ORDERED = r"(?:nommée?s?|demandée?s?|choisie?s?|dite?s?|envoyée?s?|donnée?s?|commandée?s?|voulue?s?|décidée?s?|indiquée?s?)"
 _SIGNALS = (
-    ("wrong_result", 2, r"\b(?:you used the wrong|you got it wrong|this is wrong|wrong drawing|wrong result|the report is (?:wrong|unreadable|useless)|not what i asked)\b"),
+    ("wrong_result", 2, r"\b(?:you used the wrong|you got it wrong|this is wrong|(?:you|your|that is|this is|that['’]s) (?:\w+ ){0,4}wrong (?:drawing|result)|the report is (?:wrong|unreadable|useless)|not what i asked)\b"),
     ("missing_work", 2, r"\b(?:you (?:didn't|did not) (?:do|finish)|you forgot|you left out|you missed|you failed(?: to)?|you omitted)\b"),
     ("unauthorized_action", 3, r"\b(?:you (?:weren't|were not) authorized|you acted without permission|i didn't authorize|unauthorized action)\b"),
     ("repeat_order", 2, r"\b(?:i already told you|i have to keep repeating|you keep repeating|stop repeating)\b"),
-    ("correction", 1, r"\b(?:i corrected you|you ignored my correction|i said|i asked(?! (?:the|a|an|our|my) (?:supplier|manufacturer|vendor|client|customer|contractor|workshop|team|colleague|engineer|laboratory|lab)s?\b)|fix this)\b"),
+    ("correction", 1, r"\b(?:i corrected you|you ignored my correction|(?<!as[ ])i said|i asked(?![^.?!\n]{0,60}\b(?:at|from) (?:the|a|an|our|my)\b)(?! (?:the|a|an|our|my) (?:supplier|manufacturer|vendor|client|customer|contractor|workshop|team|colleague|engineer|laboratory|lab)s?\b)(?! (?:myself|him|her|them|some|every\w*|(?:the|an?|my|our) \w+ (?:if|to|whether|what|how)))|(?:\A|(?<=[.!?,\n])\s*|(?:please|now|just|and) )fix this)\b"),
     ("frustration", 4, r"\b(?:i am exhausted|i['’]m exhausted|i give up|i am done|i['’]m done|i got tired and angry|you abandoned this|you left me without)\b"),
     ("frustration", 2, r"\b(?:i am frustrated|i['’]m frustrated)\b"),
     # "a furious wind" and "a useless member" are technical text. The sentence must speak of the user or the assistant.
     ("rage", 4, r"\b(?:i(?:['’]m| am)(?: \w+)? (?:furious|enraged|raging)|(?:makes?|made|making|drives?|drove) me (?:furious|mad|rage)|(?:in|full of|pure) (?:a )?rage)\b"),
     ("insult", 4, r"\b(?:idiot|idiotic|moron|jackass|fuckgin|fucking|(?:you(?:['’]re| are)|this is|that(?:['’]s| is)|it(?:['’]s| is))(?: \w+)? (?:stupid|useless|incompetent)"
                   r"|(?:stupid|useless|incompetent) (?:assistant|agent|bot|machine|answer|reply|ai))\b"),
-    ("wrong_result", 2, r"\b(?:tu as utilisé le mauvais|vous avez utilisé le mauvais|(?:tu t['’]es|vous vous êtes) tromp[ée]e?s?|(?<!\bsi )c['’]est faux|(?:mauvais|faux) résultat|mauvais plan|le rapport est (?:faux|illisible|inutile)|(?:ce n['’]est|c['’]est) pas ce que j['’]ai demandé)\b"),
+    ("wrong_result", 2, r"\b(?:tu as utilisé le mauvais|vous avez utilisé le mauvais|(?:tu t['’]es|vous vous êtes) tromp[ée]e?s?|(?<!\bsi )c['’]est faux|(?:tu|vous|ton|ta|votre|c['’]est)\b[^.?!\n]{0,40}\b(?:(?:mauvais|faux) résultat|mauvais plan)|le rapport est (?:faux|illisible|inutile)|(?:ce n['’]est|c['’]est) pas ce que j['’]ai demandé)\b"),
     ("missing_work", 2, r"\b(?:tu (?:n['’])?as (?:pas (?:fait|fini|terminé)|oublié|omis)|vous (?:n['’])?avez (?:pas (?:fait|fini|terminé)|oublié|omis))\b"),
     ("unauthorized_action", 3, r"\b(?:je (?:ne )?t['’]ai pas autorisé|je (?:ne )?vous ai pas autorisé|je n['’]ai pas autorisé|sans (?:ma permission|mon autorisation)|action non autorisée)\b"),
     ("repeat_order", 2, r"\b(?:(?:je (?:te |vous )?l['’]|je t['’]|j['’])ai déjà dit|(?:combien de fois )?(?:dois-je|je dois) (?:encore )?(?:te |vous )?(?:le )?répéter|arrête de répéter)\b"),
-    ("correction", 1, r"\b(?:je t['’]ai corrigé|je vous ai corrigé|tu as ignoré ma correction|vous avez ignoré ma correction|j['’]ai (?:dit|demandé)|corrige (?:ça|cela))\b"),
+    ("correction", 1, r"\b(?:je t['’]ai corrigé|je vous ai corrigé|tu as ignoré ma correction|vous avez ignoré ma correction|j['’]ai (?:dit|demandé)(?! (?:au|aux|chez|à)\b)(?![^.?!\n]{0,60}\b(?:au|aux|chez|à (?:la|mon|ma|notre|un|une)) (?:\w+ )?(?:fournisseur|fabricant|client|atelier|bureau|laboratoire|collègue|équipe|fonderie))|corrige (?:ça|cela))\b"),
     ("frustration", 4, r"\b(?:je suis (?:épuisée?|à bout)|j['’]abandonne|j['’]en ai (?:marre|assez)|j['’]en peux plus)\b"),
     ("frustration", 2, r"\bje suis (?:frustrée?|déçue?)\b"),
     ("rage", 4, r"\b(?:je suis (?:\w+ )?(?:furieux|furieuse|enragée?|en (?:colère|rage))|ça me (?:rend (?:fou|folle)|met en (?:colère|rage)))\b"),
@@ -426,30 +435,35 @@ _SIGNALS = (
     # Version 6: each rule states a relation between the user, the assistant and an earlier action, reply or order.
     ("unauthorized_action", 3, r"\byou (?:can ?not|can['’]?t|must not)\b[^.?\n]{0,40}\bi (?:need|have|want) to do\b"),
     ("unauthorized_action", 3, r"\byou (?:added|made|did|changed|wrote|removed|deleted|set|put)\b[^.!?\n]{0,30}\b(?:is|was|are|were) (?:not (?:accepted|ordered|allowed|authorized|wanted|needed|right|correct)|wrong)\b"),
-    ("unauthorized_action", 3, r"\b(?:i (?:did not|didn['’]?t|never) (?:request|ask|order|want|say)(?:ed)?\b|against my (?:orders?|demands?|instructions?|will)\b|you changed my (?:words?|plans?|orders?)\b)"),
+    ("unauthorized_action", 3, r"\b(?:i (?:did not|didn['’]?t|never) (?:request|ask|order|want|say|approve)(?:e?d)?\b|against my (?:orders?|demands?|instructions?|will)\b|you changed my (?:words?|plans?|orders?)\b)"),
     ("unauthorized_action", 3, r"\b(?:violation of (?:the |this )?(?:project|my \w+|orders?|instructions?)\b|(?:that|this|it) is (?:also|again|another|yet another) (?:a )?(?:\w+ )?violation\b(?! of)|violations? should have been (?:logged|recorded))"),
-    ("repeat_order", 2, r"\b(?:i (?:had|have)(?: already| \w+ing| \w+gin)? (?:answered|explained|said|decided|told)|how many(?: \w+)? times (?:do|must|did) i|(?:it|that|this) was always like (?:that|this)|always there[^.\n]{0,30}\b(?:said|established|written|decided))\b"),
-    ("repeat_order", 2, r"\balready\b[^.\n]{0,60}\b(?:do not|don['’]?t|stop) (?:repeat|redo|re-?invent|duplicat)(?:e|ing)?\b"),
-    ("missing_work", 2, r"\byou (?:have not|haven['’]?t|did not|didn['’]?t|never) (?:shown?|told|tell|given?|answer(?:ed)?|done|finished|read|ask(?:ed)?|follow(?:ed)?|used?|log(?:ged)?)\b"),
-    ("missing_work", 2, r"\byou should(?: not|n['’]?t)? have \w+(?:ed|en|ne|ad|id|ept)\b"),
+    ("repeat_order", 2, r"\b(?:i (?:had|have) (?:already|\w+ing|\w+gin) (?:answered|explained|said|decided|told)|i (?:had|have) (?:answered|explained|said|decided|told) (?:that|this|it|you|so)|how many(?: \w+)? times (?:do|must|did) i (?:(?:have|need) to |\w+(?:ing|gin) )?(?:tell|told|repeat|say|explain|ask|answer|order|write|give)|(?:it|that|this) was always like (?:that|this)|always there[^.\n]{0,30}\b(?:said|established|written|decided))\b"),
+    ("repeat_order", 2, r"\balready\b[^.\n]{0,60}\b(?:do not|don['’]?t|stop) (?:repeat|redo|re-?invent)(?:ing)?\b"),
+    ("missing_work", 2, r"\byou (?:have not|haven['’]?t|did not|didn['’]?t|never) (?:shown?|told|tell|giv(?:en|e) (?:me|us|my)|answer(?:ed)?|done|finished|read|ask(?:ed)?|follow(?:ed)?|used?|log(?:ged)?|understood|understand|listen(?:ed)?|respect(?:ed)?|obey(?:ed)?)\b"),
+    ("missing_work", 2, r"\byou should(?: not|n['’]?t)? have (?!received|noticed|arrived|observed|been |gotten)\w+(?:ed|en|ne|ad|id|ept)\b"),
     ("wrong_result", 2, r"\byou (?:have |\w+ly )?(?:messed|screwed|ruined|misunderstood|misread|ignored|broke)\b"),
-    ("wrong_result", 2, r"\b(?:not what (?:i|we) (?:ordered|wanted|meant|said|discussed|agreed|decided|requested)|(?:do|does)(?: not|n['’]?t) make (?:any )?sense to me|is a (?:bad|wrong) (?:word|term|answer|question))\b"),
+    ("wrong_result", 2, r"\b(?:not what (?:i|we) (?:ordered|wanted|meant|said|discussed|agreed|decided|requested)|(?:do|does)(?: not|n['’]?t) make (?:any )?sense to me|(?:this|that|it) is a (?:bad|wrong) (?:word|term|answer|question)|is a bad (?:word|term)(?! for\b))\b"),
     ("wrong_result", 2, r"\bwhat you just did\b[^?\n]{0,120}\b(?:bad|wrong|violation|failure|not)\b"),
     ("wrong_result", 2, r"\b(?:fix(?:es|ed)?|corrections?|corrected|repairs?|repaired) (?:to |of |for |in )?(?:the )?(?:things?|work|changes?|parts?|code|errors?|mistakes?) (?:that )?you (?:did|made|changed|wrote|added)\b"),
-    ("correction", 1, r"\bth(?:at|is)(?:['’]?s| is)\b[^.?\n]{0,40}\b(?:i|we) (?:only |just )?(?:wanted|asked|ordered|requested|said)\b"),
-    ("correction", 1, r"\A\W*(?:b+u+t+ i (?:(?:only )?(?:wanted|asked|said)|want\b[^.\n]{0,40}\bnot)|(?:no+|nope)[ ,.!;:]*(?:it |that |this )?(?:is|was) not|not (?:the |an? )?\w+, (?:the|an?|only|but|i))\b"),
-    ("correction", 1, r"\b(?:orders?|rules?|instructions?) (?:is|are|was|were) (?:only meant|meant (?:to be )?only)\b"),
-    ("correction", 1, r"\b(?:you|agents?|assistants?)\b[^.?\n]{0,40}\b(?:ignored?|ignores|skip(?:ped|s)?|violate[ds]?)\b[^.?\n]{0,40}\b(?:orders?|rules?|instructions?|agents\.md|claude\.md)(?!\w)"),
+    # "That is exactly what I asked for" is an agreement.
+    ("correction", 1, r"\b(?:that|this|it|these|those)(?:['’]?s| is| are| was| were)(?: not|n['’]?t)\b[^.?!\n]{0,40}\b(?:i|we) (?:had |have |only |just )?" + _ORDERED + r"\b"),
+    ("correction", 1, r"\bth(?:at|is)(?:['’]?s| is) (?:(?:all|only) (?:what )?|what )i (?:only |just )?(?:wanted|asked|ordered|requested|said)\b(?![^.?!\n]{0,20}\b(?:thanks?|good|perfect|great)\b)(?! (?:for )?[.,!]? ?(?:thanks?|good|perfect|great|continue)\b)"),
+    ("correction", 1, r"\bth(?:at|is)(?:['’]?s| is)\b[^.?\n]{1,40}, (?:i|we) (?:only |just )?(?:wanted|asked|ordered|requested|said)\b"),
+    ("correction", 1, r"\A\W*(?:b+u+t+ i (?:(?:only )?(?:wanted|asked|said)|want\b[^.\n]{0,40}\bnot)|(?:no+|nope)[ ,.!;:]*(?:it |that |this )?(?:is|was) not|not (?!\w+ly,)(?:the |an? )?\w+, (?:the|an?|only|but|i))\b"),
+    ("correction", 1, r"\b(?:orders?|instructions?|my \w+) (?:is|are|was|were) (?:only meant|meant (?:to be )?only)\b"),
+    ("correction", 1, r"\b(?:you\b[^.?\n]{0,40}\b(?:ignored?|skip(?:ped)?|violated?)\b[^.?\n]{0,40}\b(?:orders?|rules?|instructions?|agents\.md|claude\.md)|(?:agents?|assistants?)\b[^.?\n]{0,40}\b(?:ignored?|ignores|skip(?:ped|s)?|violate[ds]?)\b[^.?\n]{0,40}\b(?:my (?:orders?|rules?|instructions?)|agents\.md|claude\.md))(?!\w)"),
     ("unauthorized_action", 3, r"\b(?:you were(?: not|n['’]?t) supposed to|you (?:just )?(?:\w+ed|wrote|made|put|did|sent)\b[^.\n]{0,60}\bwithout (?:asking|telling|my|permission|an order))\b"),
-    ("unauthorized_action", 3, r"\b(?:you changed (?:it|that|this|my|everything)|stop (?:changing|adding|deleting|editing|modifying|moving|rewriting|removing|renaming|making|creating)[^.\n]{0,20}\b(?:my|things|stuff|files?)|stop (?:asking|inventing|guessing))\b"),
+    ("unauthorized_action", 3, r"\b(?:you changed (?:it|that|this|my|everything)|you (?:must |have to |should |need to )?stop (?:changing|adding|deleting|editing|modifying|moving|rewriting|removing|renaming|making|creating))\b"),
+    # An order to stop starts its sentence. "The controller must stop making changes" is technical text.
+    ("unauthorized_action", 3, r"(?:\A|[.!?,;:\n]\s*|\b(?:please|just|now|again|dude) )stop (?:(?:changing|adding|deleting|editing|modifying|moving|rewriting|removing|renaming|making|creating)[^.\n]{0,20}\b(?:my|things|stuff|files?)|asking|inventing|guessing)\b"),
     ("unauthorized_action", 3, r"\b(?:that|this|it) (?:was|is) not (?:the|my|an) (?:order|request|question|instruction|task)\b"),
     ("repeat_order", 2, r"\b(?:i (?:\w+ )?told you|i already (?:answered|explained|said|asked|gave|decided|ordered)|why (?:do|did|are|would) you (?:keep|still|always|again|never))\b"),
     ("repeat_order", 2, r"\b(?:you (?:did|made|wrote|added|changed|deleted|removed|put|used|gave|sent|created|forgot)(?: \w+){0,6} again|again,? you (?:did|made|wrote|added|changed|deleted|removed|put|used|gave|sent|created|forgot))\b"),
     ("missing_work", 2, r"\byou still (?:have(?: not|n['’]?t)|did(?: not|n['’]?t)|do(?: not|n['’]?t))\b"),
-    ("wrong_result", 2, r"\b(?:your (?:\w+ )?\w+|the \w+ (?:that )?you (?:gave|wrote|made|sent|showed)(?: me)?) (?:is|was|are|were) (?:\w+ )?(?:wrong|false|incorrect|incomplete|unreadable|useless|not (?:correct|right|complete|true))\b"),
+    ("wrong_result", 2, r"\b(?:your (?:\w+ )?" + _WORK + r"|the \w+ (?:that )?you (?:gave|wrote|made|sent|showed)(?: me)?) (?:is|was|are|were) (?:\w+ )?(?:wrong|false|incorrect|incomplete|unreadable|useless|not (?:correct|right|complete|true))\b"),
     ("correction", 1, r"\b(?:nobody (?:asked|told) you|you were told|you promised|(?:do|does|did)(?: not|n['’]?t) answer my question|wrong \w+, i (?:meant|said|asked)|do what i (?:ordered|asked|said|told))\b"),
     ("correction", 1, r"\byou (?:are |['’]?re |keep |kept )(?:\w+ )?(?:ignoring|skipping|forgetting|breaking|inventing|repeating|guessing|t?changing (?:my|all|every\w*|things))\b"),
-    ("unauthorized_action", 3, r"\b(?:arrête[rz]? de (?:modifier|changer|supprimer|ajouter|renommer)[^.\n]{0,20}\b(?:mes|mon|ma|tout)|(?:tu as|vous avez) \w+[^.\n]{0,60}\bsans (?:demander|me demander|permission))\b"),
+    ("unauthorized_action", 3, r"\b(?:arrête[rz]? de (?:modifier|changer|supprimer|ajouter|renommer)[^.\n]{0,20}\b(?:mes|mon|ma|tout)|(?:tu as|vous avez) \w+[^.\n]{0,60}\bsans (?:(?:me |rien )?demander|permission|mon (?:accord|avis|autorisation)|ma (?:permission|validation)))\b"),
     ("repeat_order", 2, r"\b(?:je (?:te|vous) l['’]ai (?:dit|demandé|expliqué)|(?:tu as|vous avez) encore \w+)\b"),
     ("missing_work", 2, r"\b(?:tu n['’]as|vous n['’]avez) (?:pas|jamais|toujours pas) (?:suivi|respecté|répondu|lu|écouté|compris|demandé|montré)\b"),
     ("wrong_result", 2, r"\b(?:ta|ton|votre) (?:\w+ )?\w+ (?:est|était) (?:\w+ )?(?:fausse?|faux|incomplète?|incomplet|incorrecte?|erronée?|inutile|illisible)\b"),
@@ -457,8 +471,31 @@ _SIGNALS = (
     ("repeat_order", 2, r"\b(?:combien de fois (?:dois|faut|vais)|ça a toujours été comme ça)\b"),
     ("missing_work", 2, r"\b(?:(?:tu ne m['’]as|vous ne m['’]avez) (?:pas|jamais) (?:montré|donné|répondu|dit)|(?:tu aurais|vous auriez) dû)\b"),
     ("wrong_result", 2, r"\b(?:(?:tu as|vous avez) (?:ignoré|mal compris|mal lu|cassé|gâché)|ce n['’]est pas ce que je (?:voulais|veux|demande|demandais)|n['’]a (?:aucun|pas de) sens pour moi)\b"),
+    # Version 7: the direct corrections that name no word of blame.
+    ("wrong_result", 2, r"\byou (?:\w+ly )?" + _DID + r"\b[^.?!\n]{0,50}\b(?:wrong|incorrect(?:ly)?|instead of (?:the )?\w+|another (?:question|file|form|table|format|language))\b"),
+    ("correction", 1, r"\bi (?:ordered|asked|said|wanted|named|requested|specified|wrote|listed|gave|chose)\b[^.?!\n]{0,60}\b(?:and|but) (?:now )?(?:you|there (?:is|are))\b(?! (?:can|could|may|must|should|will|need|have to))"),
+    ("repeat_order", 2, r"\b(?:after|although|even though) i (?:refused|rejected|forbade|declined|told|said no|ordered)\b"),
+    ("missing_work", 2, r"\byour (?:\w+ )?" + _WORK + r" (?:leaves? out|left out|omits?|omitted|miss(?:es|ed)|ignores?|ignored|forgets?|forgot)\b"),
+    ("correction", 1, r"(?:\A|[.!?\n]\s*)(?:undo|revert) (?:that|this|it|your)\b"),
+    ("wrong_result", 2, r"\bthe \w+ (?:that )?you (?:gave|wrote|made|sent|showed|used|took)(?: me)? (?:is|was|are|were|comes?|came) (?:from|for|of) (?:the|an?) (?:old|wrong|other|previous|earlier)\b"),
+    ("correction", 1, r"\b(?:this|that|it) was (?:supposed|meant) to be\b[^.?!\n]{0,40}(?:,| and| but) (?:and |but )?not\b"),
+    ("repeat_order", 2, r"\b(?:again|still)\b[^.?!\n]{0,20}\bsame (?:mistake|violation)|\bsame (?:mistake|violation) (?:again|as (?:yesterday|before|last))\b"),
+    ("correction", 1, r"\byou(?: are|['’]?re) (?:\w+, )?not (?:thinking|listening|answering|following|reading|helping)\b"),
+    ("repeat_order", 2, r"\b(?:encore|toujours) la même (?:erreur|faute)\b"),
+    ("insult", 4, r"\b(?:fuck\w*|fukc\w*|fuckghin)\b"),
+    ("correction", 1, r"\b(?:ce|cela|ça) n['’](?:est|était|a) pas\b[^.?!\n]{0,40}\b(?:j['’]avais|j['’]ai|je t['’]ai|je vous ai|je t['’]avais|je vous avais|nous avions|nous avons) (?:\w+ )?" + _FR_ORDERED + r"\b"),
+    ("repeat_order", 2, r"\bje (?:t['’]avais|vous avais|t['’]ai|vous ai) (?:déjà |bien )?(?:demandé|dit|interdit|ordonné|expliqué)\b"),
+    ("wrong_result", 2, r"\b(?:tu as|tu t['’]es|vous avez)\b[^.?!\n]{0,60}\b(?:mauvais(?:e|es)?|fausse?s?|faux|erronée?s?|au lieu d(?:e|u|es))\b"),
+    ("correction", 1, r"\b(?:ça|cela|ce|c['’]) ?(?:devait être|était censé être)\b[^.?!\n]{0,40}\bpas\b|\bpersonne ne (?:t['’]|vous )(?:a|avait) (?:demandé|dit)\b"),
     ("correction", 1, r"\A\W*non[ ,.!;:]+(?:ce n['’]est|c['’]est|ça n['’]est) pas\b"),
 )
+
+# A condition states no earlier action: "if your result is wrong", "si tu as oublié".
+_CONDITION = re.compile(r"\b(?:if|unless|whether|in case|suppose|assume|si|au cas où)\s+(?:\w+\s+)?\Z", re.IGNORECASE)
+
+# "That is exactly what I asked for, thank you" agrees. The word "not" or "but" keeps the correction.
+_AGREEMENT = re.compile(r"\b(?:thanks?|perfect|great|excellent|well done|exactly what|merci|parfait|exactement ce que)\b", re.IGNORECASE)
+_NEGATION = re.compile(r"\b(?:not|but|never|no|pas|mais|jamais)\b|n['’]t\b", re.IGNORECASE)
 
 # Text that a client writes into the prompt. The user did not write it.
 _CLIENT_TEXT = (r"<(bash-input|bash-stdout|bash-stderr|system-reminder|task-notification|local-command-stdout)>[\s\S]*?(?:</\1>|\Z)"
@@ -482,19 +519,35 @@ def _masked(text):
     return masked
 
 
+def _states_no_correction(prompt, match, severity):
+    """True for a condition, and for an agreement that repeats the words of the order."""
+    if _CONDITION.search(prompt[max(0, match.start() - 60):match.start()]):
+        return True
+    start = max(prompt.rfind(mark, 0, match.start()) for mark in ".!?\n") + 1
+    end = min((place for mark in ".!?\n" if (place := prompt.find(mark, match.end())) >= 0), default=len(prompt))
+    sentence = prompt[start:end]
+    return severity == 1 and _AGREEMENT.search(sentence) is not None and not _NEGATION.search(sentence)
+
+
 def signal_matches(prompt):
     """Match direct user complaints and ignore quoted examples, client text and technical discussion."""
     masked = _masked(prompt)
     found = []
     for signal, severity, pattern in _signal_patterns():
         for match in pattern.finditer(prompt):
-            if not any(masked[match.start():match.end()]):
+            if not any(masked[match.start():match.end()]) and not _states_no_correction(prompt, match, severity):
                 found.append(dict(signal=signal, severity=severity, rule=_SIGNAL_RULE,
                                   start=match.start(), end=match.end()))
     found.sort(key=lambda row: (row["start"], row["end"], row["signal"]))
-    for ordinal, row in enumerate(found, 1):
+    kept, ends = [], {}
+    for row in found:
+        # Two rules of one signal can match the same words. They state one signal.
+        if row["start"] >= ends.get(row["signal"], 0):
+            kept.append(row)
+            ends[row["signal"]] = row["end"]
+    for ordinal, row in enumerate(kept, 1):
         row["ordinal"] = ordinal
-    return found
+    return kept
 
 
 def capture_hook(store, event, route, response_size):

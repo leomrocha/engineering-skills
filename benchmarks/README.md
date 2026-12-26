@@ -51,6 +51,8 @@ The tasks of the three levels have their [own description](cases/levels/README.m
 
 `uv run --offline --no-sync python -B benchmarks/collection_move.py` moves an invented knowledge base from a file to a PostgreSQL server and back, and prints the time of each step. `ENG_SK_TEST_POSTGRES` and `ENG_SK_TEST_POSTGRES_PASSWORD_FILE` name a disposable server. Without them the command shows the plan of the copy and a load into the file.
 
+`uv run --offline --no-sync python -B benchmarks/server_search.py` asks 36 questions with a known answer, and 22 further calls, to three invented files and to the same collections on that server. It prints the places of the right records, the median time and each reply that differs. Without the variables it asks the files only. `benchmarks/cases/storage/README.md` describes the cases.
+
 `uv run --offline --no-sync python -B benchmarks/search_replies.py` shows a search of invented records: the first full search beside a second larger file, the text of each reference, a request with typing errors, the records that depend on a passage, and two refusals. Exit code 0 means that each reply is the expected one, and `--source DIRECTORY` selects another source tree.
 
 `uv run --offline --no-sync python -B benchmarks/result_reuse.py` shows the reuse of one verified calculation outside a benchmark run. It uses invented procedures and one invented knowledge base, and gives exit code 0 when each case is correct. `--source DIRECTORY` runs the same cases on another source tree. [The harness reference](../docs/harness.md) states the rules.
@@ -85,6 +87,8 @@ Run the command of `reproduce.md` with `--role outside`, or with `--role indepen
 | `alone` | The model with the tools `Read`, `Glob` and `Grep`. No engineering skill, plugin, hook, project instruction or knowledge server. |
 | `skills` | The same, with the plugin of this checkout, its start hook and its knowledge server. The client removes the tools of the tested feature by name. |
 | `feature` | The same as `skills`, with the tools of the tested feature |
+
+The calls of one task at the levels `skills` and `feature` read one knowledge base file. The file is read-only, and `.engineering-skills/data.json` of each call names it. The runner compares its SHA-256 after each call. A changed file stops the run.
 
 This command makes model calls on the account of the user. `--list` and `--table` make none.
 

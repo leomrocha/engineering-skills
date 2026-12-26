@@ -2,7 +2,7 @@
 
 [Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
 
-A subject library groups procedures, rules, knowledge, terminology, grammars and examples of one subject. A manifest names the members, the digest of each file, the rights and the sources. You can list, check and pack a library without the engine.
+A subject library groups procedures, rules, knowledge, terminology, grammars and examples of one subject. A manifest names the members, the digest of each file, the rights and the sources. You can list, check, resolve and pack a library without the engine.
 
 A library gives no permission. No command of this page runs a file of a library, writes a journal or changes a permission. A procedure of a library runs after `eng_sk stage` and `eng_sk activate`. See [Reuse and compile engineering procedures](procedure.md).
 
@@ -16,6 +16,8 @@ library catalogue
 library catalogue --subject "mechanical engineering"
 library show unit-conversion
 library check unit-conversion
+library resolve joints
+library resolve joints --use unit-conversion --phase check
 library complete engineering-libraries/joints.json --write
 library build joints joints.zip
 ```
@@ -25,6 +27,7 @@ library build joints joints.zip
 - `catalogue` lists the libraries of the package and of the project. `--subject` selects a library when all words of the text stand in one of its subjects. A text without spaces between its words matches as one word. `subjects` lists the known subjects. The reply holds every row. `--limit` gives a page, and `next` gives the command for the next page. `unreadable` names each manifest that has no readable form, with the reason.
 - `show` gives the complete statements, and for a procedure the goal, inputs, outputs and interface of its contract. `registered` lists the revisions in the journal with the same contract and files.
 - `check` compares each file with its digest.
+- `resolve` finds the required libraries of a library on this computer, see [Required libraries](#required-libraries). It writes no file and downloads nothing.
 - `complete` computes `files` from the members and changes no other field. Without `--write` it only shows the result.
 - `build` writes an archive and the receipt `ARCHIVE.sha256`. It stops at a file that is `changed`, `absent` or without a digest, at an invalid member, at a link and at a private text, and it names each one. `--accept CODE` accepts one private text that the program found, see [Private text](#private-text). It overwrites nothing. The same library gives the same archive bytes.
 
@@ -62,7 +65,7 @@ Then run `library complete engineering-libraries/joints.json --write`. It adds `
 - `phase` is `use` (a run or a reader needs the member), `check` (its checks need it) or `build` (its author needs it).
 - `rights` of a member replaces the rights of the library for this member. `path` names the licence text.
 - `files` holds the file of each member, each licence text, and the `entry` and `dependencies` of each contract. The manifest repeats no other field of a contract.
-- `requires` and `interfaces` are statements. No command resolves them or compares versions.
+- `requires` names the libraries that this library needs, and `interfaces` the interface revisions that it can use. See [Required libraries](#required-libraries).
 - The digest of a library covers all fields of the manifest. White space and the order of the keys do not change it.
 
 After a change of a file, raise `version` and run `library complete` again.
@@ -78,6 +81,54 @@ After a change of a file, raise `version` and run `library complete` again.
 - `invalid`: the manifest states a wrong `id`, `kind` or `path` for this member, its contract is not readable, or a link leaves the library. `problems` names the place and the rule.
 
 A defect of the licence text gives the member its state, and the member stays in `usable`. A defect of one member leaves the other members usable. A wrong value in an optional field of the library or of a member removes this field only, and `problems` names it. A member with unreadable `rights` does not get the rights of the library. `unknown_fields` names a field that this version does not read. `other_files` lists the files in `files` that no member needs. For an archive, `unlisted` names the entries that the manifest does not list. `check` reads an archive without extraction.
+
+## Required libraries
+
+`library resolve LIBRARY` follows `requires` from library to library. The providers are the libraries of the package, of the project and of `--use`. The program reads their files, runs none of them, and stores no choice.
+
+A row of `requires`:
+
+- `versions` lists the versions that fit, as exact texts. The program knows no range such as `>=2`. Without the field, each version fits.
+- `members` lists the members that must be usable. Without the field, these are the members that are not `optional` and that belong to a followed phase.
+- `phase`: the program follows `use` and a row without a phase. `--phase check` and `--phase build` add these rows.
+- `optional`: the program shows the row and does not follow it. `--use` with this library follows it, and the requirements of the added library count. When only `optional` rows bring this library, each of these rows counts like a required one: a library that does not fit gives `CONFLICT`, `FAIL` or `UNKNOWN`. In each other case the row leaves the result unchanged, also when another library needs the same library, and `state` names the difference.
+
+A row of `interfaces` with an `id` in the form `LIBRARY/MEMBER` names a procedure of another library. The procedure fits when its contract states one of the `revisions` as `definition.interface.revision` or in `definition.interface.supports`. The program checks this beside the version. An `id` in another form stays a statement without a check. When no row of `requires` names the library, the row has `left_out` `interface only`: it counts when another library needs this library, also a row with a wrong value. A row without a readable `id` always gives `UNKNOWN`.
+
+Example: `joints` needs version 1 of `length` with interface revision 1. The project holds version 2 with revision 2.
+
+```json
+{"requires": [{"library": "length", "versions": ["1"], "members": ["convert"]}],
+ "interfaces": [{"id": "length/convert", "revisions": [1]}]}
+```
+
+The reply has the result `FAIL`. `reasons` holds `version 2, required 1` and `interface revision 2 of convert, supported 2, required 1`.
+
+One combination holds one library for each ID. The program chooses a library when exactly one fits. It never chooses between two libraries that fit, and it never takes a library with another ID.
+
+### Result
+
+`flags` holds the result, the missing items and the validity. The first line that applies gives the result:
+
+- `CONFLICT`: the requirements on one library disagree. The given library and each `--use` count as a requirement. `needs` gives the path and the versions of each one. Change one requirement, or remove the `--use`.
+- `FAIL`: a required library is absent, or no local library with this ID fits. `reasons` names the version, the member, the file or the interface. A `refused` file has its reason, for example `Permission denied`. Get the library or the file from its owner. For a library outside the project, give its archive with `--use`.
+- `UNKNOWN`: a library does not state a version, an interface revision or `supports` that the comparison needs, or the program cannot read a stated interface or a requirement. `reasons` tells the two causes apart. The library stays in the combination. Ask its owner for the item in `missing`.
+- `INCONCLUSIVE`: two or more libraries fit. `choices` gives the result with each one, and its `problems` holds only the problems that this choice adds. The other problems stand one time in `problems` of the reply. Repeat the command with `--use DIGEST`. When each choice has `FAIL` or `CONFLICT`, no combination exists on this computer.
+- `PASS`: each followed requirement has one library that fits. One exception: an `optional` row on a library that the combination holds for another reason can have the `state` `not_met` or `unknown`. `PASS` gives no permission and does not prove that the content is correct.
+
+`information` is `INCOMPLETE` when an item is missing, also beside `PASS`. For example, a library without the field `requires` does not say what it needs. A failure of one requirement leaves the other libraries in the reply.
+
+### Reply
+
+- `libraries`: the given library and each chosen library, with `paths` from the given library and the state of each member. `needed` marks the members that the requirements use. `registered` lists the stored revisions of a procedure and names the active one: such a procedure needs no new `eng_sk stage`.
+- `requirements`: each row of `requires` with its `path`, its `state` and all local `providers` with the reasons. `state` is `met`, `unknown`, `choice`, `absent`, `not_met`, `conflict` or `left_out`. `left_out` gives the cause: `optional`, `phase check`, `phase build` or `interface only`. `same_member` names members with the same ID in other libraries. An equal ID does not prove equal content.
+- `problems`: one row for each library with a problem.
+- `units`: the libraries that you share together, each unit after the units that it needs. Libraries that need each other are one unit.
+- `cycles`: the path of each cycle. A cycle is no error, because a library runs nothing. For each dependency in a cycle, the reply gives the shortest cycle.
+- `combination`: one digest for the chosen libraries, or `null` when a requirement has no library. Equal digests mean equal manifests. To get a combination again, give the digest of each library with `--use`.
+- `unused`: each `--use` that no requirement needs.
+
+`check` and `build` handle one library. They do not look for its required libraries.
 
 ## Private text
 

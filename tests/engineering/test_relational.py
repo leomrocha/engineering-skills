@@ -21,17 +21,20 @@ class Relational(unittest.TestCase):
     def call(self,script,*args):
         return subprocess.check_output([sys.executable,'-B',ROOT/'kb'/script,*args],cwd=self.work,text=True)
 
-    @needs_old_schema
-    def test_exchange_and_search(self):
-        export=self.call('catalog.py','--db',DB,'jsonl')
-        stream=self.work/'fixture.jsonl'
+    def test_exchange_of_an_invented_base(self):
+        source,dest,stream=self.work/'source.sqlite3',self.work/'restored.sqlite3',self.work/'fixture.jsonl'
+        self.call('knowledge.py','--db',source,'build','--seed',ROOT/'kb/seed.json')
+        export=self.call('catalog.py','--db',source,'jsonl')
         stream.write_text(export)
-        dest=self.work/'restored.sqlite3'
         self.call('catalog.py','--db',dest,'restore',stream)
         self.assertEqual(self.call('catalog.py','--db',dest,'jsonl'),export)
-        triples=self.call('catalog.py','--db',DB,'triples')
-        self.assertIn('NASA-VR',triples)
+        triples=self.call('catalog.py','--db',source,'triples')
+        self.assertIn('<',triples)
         self.assertEqual(self.call('catalog.py','--db',dest,'triples'),triples)
+
+    @needs_old_schema
+    def test_search(self):
+        self.assertIn('NASA-VR',self.call('catalog.py','--db',DB,'triples'))
         def find(*args):return json.loads(self.call('catalog.py','--db',DB,'find',*args))
         self.assertEqual(find('Ingénierie des systèmes','--method','exact')[0]['statement_id'],'DBP-SE')
         self.assertGreater(len({r['issuer'] for r in find('--subject','verification')}),1)

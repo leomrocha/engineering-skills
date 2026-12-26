@@ -24,7 +24,7 @@ from .state import (
     digest, object_terms, private, require, save,
 )
 
-VERSIONS = {"documents": 4, "helpers": 4}  # Raise the number of a source when its stored words or passages change.
+VERSIONS = {"documents": 4, "helpers": 5}  # Raise the number of a source when its stored words or passages change.
 LANGUAGES = {**dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), "TypeScript"), **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), "JavaScript")}
 SUFFIXES = {"documents": (".md",), "helpers": (".py", *LANGUAGES)}
 EXCERPT = 600
@@ -165,7 +165,8 @@ def script_passages(name, source):
     """Return the passages of a TypeScript or a JavaScript file as `python_passages`, and True when the file has a syntax error.
 
     The comment directly above a function gives its description. A constant, a field and a property that hold a function count
-    as a function with their name. The reader keeps the functions beside a syntax error.
+    as a function with their name. The reader keeps the functions beside a syntax error. The last value of a row is the column
+    of a function that starts on the line of an earlier function, and 0 for each other function.
     """
     try:
         import tree_sitter
@@ -204,7 +205,9 @@ def script_passages(name, source):
             title, value = function
             # The comment and the start of the text belong to the complete statement: "export const name = () => ...".
             whole = node
-            while whole.parent and whole.parent.type in SCRIPT_STATEMENTS and whole.parent.start_point[0] == whole.start_point[0]:
+            # A further name of "var a = ..., b = ..." starts at its own text.
+            while (whole.parent and whole.parent.type in SCRIPT_STATEMENTS and whole.parent.start_point[0] == whole.start_point[0]
+                   and (whole.type != "variable_declarator" or whole.prev_named_sibling is None)):
                 whole = whole.parent
             comments, before, line = [], whole.prev_named_sibling, whole.start_point[0]
             while before and before.type in {"comment", "decorator"} and before.end_point[0] in (line - 1, line):
@@ -220,15 +223,27 @@ def script_passages(name, source):
             first, last = node.start_point[0] + 1, node.end_point[0] + 1
             body = value.child_by_field_name("body")
             signature = " ".join(raw[whole.start_byte:body.start_byte if body else node.end_byte].decode().split())
-            found.append(function_row(first, last, "\n".join(lines[first - 1:last]), title, description,
-                                      text_words(" ".join(parents)) + place, signature))
+            # Several functions can stand on one line, so the words come from the text of the function.
+            body = raw[node.start_byte:node.end_byte].decode()
+            found.append((node.start_byte, function_row(first, last, body, title, description,
+                                                        text_words(" ".join(parents)) + place, signature)))
             if top and not value.type.startswith(("class", "abstract")):
                 labels.append(title)
             parents, top = [*parents, title], False
         elif node.type == "statement_block":
             top = False
         waiting.extend((child, parents, top) for child in reversed(node.named_children))
-    return sorted(found, key=lambda row: row[0]), list(dict.fromkeys(labels)), root.has_error
+    found.sort(key=lambda pair: pair[0])
+    line, begin, column = 0, 0, 1
+    for start, row in found:
+        if row[0] != line:
+            line, begin, column = row[0], start, len(raw[raw.rfind(b"\n", 0, start) + 1:start].decode()) + 1
+            row.append(0)
+            continue
+        column += len(raw[begin:start].decode())
+        begin = start
+        row.append(column)
+    return [row for _, row in found], list(dict.fromkeys(labels)), root.has_error
 
 
 SCRIPT_FUNCTIONS = frozenset("""
@@ -517,13 +532,14 @@ class Hit:
         self.index, self.name, self.first, self.last, self.match, self.score = index, name, first, last, match, score
         self.named, self.text, self.row, self.weights = named, text, row, weights or {}
         self.pin, self.exclusion, self.few = index.files[name]["sha256"], None, few
+        self.column = row[6] if row and len(row) > 6 else 0
         self.identifier = named or identifier  # True when the passage names an identifier of the request.
         self.words = held[2].keys() | set(held[3])  # The words of the passage and of its context.
 
     def order(self):
         # "stable 2" is similar to "table 2": a line that agrees by spelling only stands after the exact names.
         rank = self.match["rank"] + 3 * ("similar spelling only" in self.match["reason"]) if self.named else 0
-        return not self.named, self.few, self.name in self.index.tests, rank, -self.score, self.name, self.first
+        return not self.named, self.few, self.name in self.index.tests, rank, -self.score, self.name, self.first, self.column
 
     def passage(self):
         """Return the text of the passage from its file."""
@@ -587,7 +603,7 @@ def search(index, ask):
                 for row in rows:
                     if match := compare([row[4], row[5]]):
                         named.append(Hit(index, name, row[0], row[1], match, named=True, row=row, held=row))
-                        taken.setdefault((name, row[0]), []).append(named[-1])
+                        taken.setdefault((name, row[0], *row[6:]), []).append(named[-1])
             elif rows:
                 lines = index.read(name)
                 for row in index.files[name]["passages"]:
@@ -657,7 +673,7 @@ def search(index, ask):
             score += weights[word] * (0.5 if agreed[word][1] else 1) * count * 2.2 / (count + 1.2 * (0.6 + 0.4 * size / average))
         score *= (0.3 + weight / total) * (1.5 if name in paths else 1)
         script = len(row) > 4 and row[4] is None
-        same = () if script else taken.get((name, row[0]), ())
+        same = () if script else taken.get((name, row[0], *row[6:]), ())
         if clear := [hit for hit in same if separates(hit.match)]:
             more = [word for word in words if word in both and word not in letters and weights[word]]
             for hit in clear:
@@ -689,7 +705,7 @@ def search(index, ask):
         if request.identifiers and other_number(request, row[5] if len(row) > 4 else hit.passage()):
             continue
         hits.append(hit)
-        spread.add((name, row[0]))
+        spread.add((name, row[0], *row[6:]))
     for key, same in taken.items():
         # The words of a passage can give no hit. Its identifier still does.
         for hit in same:

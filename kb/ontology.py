@@ -3,8 +3,9 @@
 Commands (JSON output). load and reason end with a full check of the file and keep the passed check for the server
 (function keep_file_check, reply key file_checked):
   init                       create the database file at --db (kb/schema.sql, the ontology tables)
-                             and migrate the statement layer; --overwrite --archive DIR archives an existing
-                             file first. An existing file without --overwrite is an error
+                             and migrate the statement layer; --overwrite replaces the content of an existing
+                             file. An existing file without --overwrite is an error, and a second knowledge base
+                             file in the folder of a knowledge base is an error too
   load FILE [--per-record --error-log LOG]
                              import ontology records from a JSON file. --per-record: a wrong record writes nothing and
                              gives one line of LOG; the other records load
@@ -91,8 +92,10 @@ Commands (JSON output). load and reason end with a full check of the file and ke
 Every command needs --db FILE. open_db opens the file. A write command inserts new rows and keeps the values of the
 existing rows; load fills the null fillable columns of an existing row (insert_or_fill). The command reports the
 rows without a change (key skipped). --update lets it change existing rows: a row takes each value that the record
-gives. --overwrite (init and load) archives the file to --archive DIR, then creates it again. load reads its file
-before that; when the load into the new file fails, load copies the archive copy back.
+gives. --overwrite (init and load) replaces the complete content in one transaction on the same file: an error, a full
+disk or a stopped process leaves the earlier content. The table hist_replaced_row of the same file keeps each earlier row
+that the new content does not hold (kb/one_database.py), and the reply counts these rows under replaced_rows. The option
+--archive stays accepted and writes no file.
 
 As-of date: --as-of DATE (YYYY-MM-DD) before the command, else the key as_of of the checks.json of the KB folder.
 The KB folder is the folder of --db. --checks FILE gives another file of the KB folder. The code reads the generic
@@ -128,12 +131,12 @@ import re
 import sqlite3
 import sys
 
+import one_database
 import passages
 import paths
 from collection_store import require_writer
 from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import allow_empty_kinds, identity, insert as insert_legacy
-import shutil
 import reasoning
 from resource_store import ONTOLOGY_TABLES, canonical, public_only
 from row_write import add_time_columns, all_columns, content_columns, has_times, utc_now, write
@@ -162,17 +165,17 @@ MODES = ('init', 'load', 'update', 'overwrite', 'read')
 CHANGES = re.compile(r'\s*(?:BEGIN\s+IMMEDIATE|INSERT|UPDATE|DELETE|REPLACE|WITH|CREATE|DROP|ALTER)\b', re.I)
 
 
-class OntologyConnection(sqlite3.Connection):
+class OntologyConnection(one_database.OneConnection):
     """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
     that a load skipped because a row with the same key exists. closed_statements: the stored statements with an end that
     a record without an end repeated. skipped_dates: the records whose dates a stored statement did not take, with both
-    dates. archive_copy: the path of the archive copy that
-    mode 'overwrite' wrote, else None."""
+    dates. replaced_rows: after end_whole of mode
+    'overwrite', the count of the rows in hist_replaced_row for each table, else None."""
     write_mode = None
     skipped = None
     closed_statements = None
     skipped_dates = None
-    archive_copy = None
+    replaced_rows = None
     writer_path = None
     writer_known = False
 
@@ -206,16 +209,22 @@ def own_connection(db):
     return isinstance(db, OntologyConnection) or getattr(db, 'server', False)
 
 
+# The key archive of the reply of an overwrite.
+REPLACED_ROWS = 'no program wrote a copy: the table hist_replaced_row of the same file holds the replaced rows'
+
+
 # A writer waits this time in seconds for the lock of another writer or of a long reader.
 LOCK_WAIT = 120
 
 
 def file_digest(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    with open(path, 'rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
 def _create_file(path):
     """Create the database file at path from kb/schema.sql, and the ontology layer."""
+    one_database.require_only(path, command='kb/ontology.py --db {found} load FILE')
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(str(path), factory=OntologyConnection)
     try:
@@ -228,18 +237,32 @@ def _create_file(path):
     return db
 
 
+def _replace_content(db, path):
+    """Start the transaction of mode 'overwrite': the earlier rows go to hist_replaced_row, and the file gets the empty tables."""
+    db.begin_whole()
+    first = one_database.replace_content(db, one_database.file_sha256(db, path))
+    db.executescript((ROOT / 'schema.sql').read_text())
+    create(db)
+
+    def settle():
+        db.replaced_rows = one_database.settle_replaced(db, first)
+        if db.execute('PRAGMA main.foreign_key_check').fetchone():
+            raise ValueError('foreign key check fails')
+    db.before_end = settle
+
+
 def open_db(path, mode='load', archive=None):
     """Open the ontology database file at path and return a sqlite3.Connection with foreign_keys ON.
 
     mode 'init': create the file (kb/schema.sql, the ontology layer); ValueError when the file exists.
     mode 'load': open an existing file; inserts add new rows and skip existing rows (db.skipped counts them).
     mode 'update': open an existing file; inserts change existing rows.
-    mode 'overwrite': copy the file to ARCHIVE/NAME.SHA256PREFIX.sqlite3 (archive: a folder, required), check that the
-    copy has the digest of the original, then create the file again as in mode 'init'.
+    mode 'overwrite': replace the content of the file with the content of mode 'init' in one transaction on this file. The
+    transaction stays open until db.end_whole(); a close before it gives the earlier content back. hist_replaced_row keeps
+    each earlier row that the new content does not hold. archive: accepted without an effect, no program writes a copy.
     mode 'read': open an existing file with SQLite URI mode=ro. Persistent database writes are rejected by SQLite;
     connection-local temporary tables and views remain available. MCP and HTTP server readers additionally set
-    PRAGMA query_only=ON in their server-specific openers.
-    Mode 'overwrite' sets db.archive_copy to the path of the archive copy."""
+    PRAGMA query_only=ON in their server-specific openers."""
     if mode not in MODES:
         raise ValueError(f'unknown mode {mode!r}: use one of {", ".join(MODES)}')
     path = Path(path)
@@ -256,30 +279,17 @@ def open_db(path, mode='load', archive=None):
         raise ValueError(f'{path}: no such file')
     if mode != 'read':
         require_writer(path)
-    if mode == 'overwrite':
-        if archive is None:
-            raise ValueError('overwrite needs an archive folder')
-        digest = file_digest(path)
-        archive = Path(archive)
-        archive.mkdir(parents=True, exist_ok=True)
-        copy = archive / f'{path.stem}.{digest[:12]}.sqlite3'
-        shutil.copyfile(path, copy)
-        if file_digest(copy) != digest:
-            copy.unlink()
-            raise ValueError(f'{copy}: the archive copy differs from {path}; the file stays')
-        path.unlink()
-        for suffix in ('-wal', '-shm', '-journal'):
-            Path(str(path) + suffix).unlink(missing_ok=True)
-        db = _create_file(path)
-        db.execute('PRAGMA foreign_keys=ON')
-        db.write_mode = 'load'
-        db.archive_copy = copy
-        return db
     uri = path.resolve().as_uri() + ('?mode=ro' if mode == 'read' else '?mode=rw')
     db = sqlite3.connect(uri, uri=True, factory=OntologyConnection, timeout=LOCK_WAIT)
     db.execute('PRAGMA foreign_keys=ON')
-    db.write_mode = None if mode == 'read' else mode
+    db.write_mode = None if mode == 'read' else 'load' if mode == 'overwrite' else mode
     db.writer_path = None if mode == 'read' else path
+    if mode == 'overwrite':
+        try:
+            _replace_content(db, path)
+        except BaseException:
+            db.close()
+            raise
     return db
 
 
@@ -1208,6 +1218,18 @@ def _entity_ddl(db):
 @contextmanager
 def rdf_property_transaction(db, *, rollback=False):
     """Own the in-place SQLite migration and any dependent writes as one transaction."""
+    if getattr(db, 'whole', False) and not rollback:
+        # The transaction of the caller holds the migration, and its foreign keys are off (migrate_rdf_property_kind).
+        legacy = db.execute('PRAGMA legacy_alter_table').fetchone()[0]
+        db.execute('PRAGMA legacy_alter_table=ON')
+        try:
+            with db:
+                yield
+                if db.execute('PRAGMA main.foreign_key_check').fetchone():
+                    raise ValueError('RDF property transaction breaks a foreign key')
+        finally:
+            db.execute(f'PRAGMA legacy_alter_table={legacy}')
+        return
     if db.in_transaction:
         raise ValueError('RDF property migration requires a connection with no active transaction')
     foreign_keys = db.execute('PRAGMA foreign_keys').fetchone()[0]
@@ -4086,6 +4108,24 @@ def _gate_run(section, name, func, folder, as_of):
     return write_defects(result, folder / 'defects' / f'{section}.{name}.json', f'{section}.{name}', as_of)
 
 
+def leave_out_derived(db):
+    """Give the connection temporary views that hold the asserted facts only: kb_fact without the rows of origin 'derived',
+    the empty tables of the reasoning runs and of their proofs, and each view of ontology.sql over them. A stored view reads
+    the tables of the file and not a temporary view, so the function creates each view again. The file stays unchanged."""
+    schema_views(db)
+    for table, rule in (('kb_fact', "origin<>'derived'"), ('kb_fact_premise', '0'), ('kb_fact_trace', '0'), ('kb_reasoning_run', '0')):
+        db.execute(f'CREATE TEMP VIEW {table} AS SELECT rowid,* FROM main.{table} WHERE {rule}')
+    script = (ROOT / 'ontology.sql').read_text()
+    for found in VIEW_NAME.finditer(script):
+        name, sql = found[1], script[found.start():script.index(';', found.start())]
+        db.execute(f'DROP VIEW IF EXISTS temp.{name}')
+        try:
+            db.execute(sql.replace('CREATE VIEW IF NOT EXISTS', 'CREATE TEMP VIEW', 1))
+            db.execute(f'SELECT 1 FROM temp.{name} LIMIT 0')
+        except sqlite3.OperationalError:        # a file of an earlier layer lacks a table or a column of this view
+            db.execute(f'DROP VIEW IF EXISTS temp.{name}')
+
+
 def gate(db_path, folder, inputs=None):
     """Run the fixed check list of checks.json on the database file db_path and write folder/gate.json.
 
@@ -4099,17 +4139,17 @@ def gate(db_path, folder, inputs=None):
     triage_rules.json in the folder of db_path; closure also applies the generic rules of kb/triage_rules.json). A
     check whose input is missing gets the status ERROR.
 
-    Section source: the checks on a copy of the database in memory with no derived fact (reasoning.clear_derived):
+    Section source: the checks on the asserted facts of the database file, through temporary views (leave_out_derived):
     closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE),
     quote_check and support for each document of the map index, and cq with the blocking level
     L1.
     Section derived: the checks on the database file: kb_reasoning_run (the identifier of the last run and
     derived_by_rule), the derived sets of structure (DERIVED_STRUCTURE), check_owl of the export with derived facts,
     cq with the blocking level L2, and the count of facts with the predicate kb:violates.
-    Section oops: the checks of kind oops of the checks on the copy without derived facts (gate_oops), with the
+    Section oops: the checks of kind oops of the checks on the asserted facts (gate_oops), with the
     defect list of each pitfall.
     Section source also holds one check per distinct value of the key group of the checks of kind sql, in sorted
-    order (sql_groups): gate_sql on the copy without derived facts, under the name of the group, with the defects file
+    order (sql_groups): gate_sql on the asserted facts, under the name of the group, with the defects file
     folder/defects/source.GROUP.json and one list per key set. A group with the name of another check of the section
     source gets the status ERROR with a message in place of that check.
     An error of one check gives that check the status ERROR with the message; the other checks run. The key checks
@@ -4148,16 +4188,14 @@ def gate(db_path, folder, inputs=None):
                                         checks_file=str(checks_file),
                                         generic_file=None if generic_file is None else str(generic_file),
                                         rules_file=str(rules_file), nonstandard=nonstandard)))
-    with closing(open_db(db_file, 'read')) as db, closing(sqlite3.connect(':memory:')) as source:
+    with closing(open_db(db_file, 'read')) as db, closing(open_db(db_file, 'read')) as source:
         public_only(db)
         if not has_layer(db):
             raise ValueError('no ontology layer; run init first')
-        db.backup(source)
         for connection in (db, source):
             use_as_of(connection, as_of)
-            schema_views(connection)
-        with source:
-            reasoning.clear_derived(source)
+        schema_views(db)
+        leave_out_derived(source)
         run = lambda section, name, func: _gate_run(section, name, func, folder, as_of)  # noqa: E731
 
         def coverage_record():
@@ -4229,8 +4267,10 @@ def command_parser():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--update', action='store_true', help='a write command changes existing rows; default: it '
                                                             'inserts new rows and reports the skipped rows')
-    mode.add_argument('--overwrite', action='store_true', help='init and load: archive the file, then create it again')
-    parser.add_argument('--archive', type=Path, help='folder of the archive copy that --overwrite writes')
+    mode.add_argument('--overwrite', action='store_true', help='init and load: replace the content of the file in one '
+                      'transaction; hist_replaced_row keeps the earlier rows')
+    parser.add_argument('--archive', type=Path, help='accepted with --overwrite and without an effect: no program writes '
+                        'a copy, and hist_replaced_row of the same file keeps the replaced rows')
     parser.add_argument('--as-of', help='as-of date YYYY-MM-DD of the current views and of reason; default: key as_of '
                                         'of the checks.json of the KB folder. Without both, the command names each used '
                                         'record with a start or an end date')
@@ -4410,15 +4450,13 @@ def main():
         raise ValueError(f'{a.action} writes nothing: --update applies to a write command')
     if a.action == 'init' and a.update:
         raise ValueError('init creates a new file: --update does not apply')
-    if a.overwrite and a.archive is None:
-        raise ValueError('--overwrite needs --archive FOLDER')
     if a.action == 'init':
         open_mode = 'overwrite' if a.overwrite else 'init'
     elif a.overwrite:
         open_mode = 'overwrite'
     else:
         open_mode = 'update' if a.update else 'load' if writes else 'read'
-    # A command reads and parses its input file before open_db: --overwrite empties the database file.
+    # A command reads and parses its input file before open_db, so a wrong input file starts no transaction.
     data = None
     if a.action in ('load', 'withdraw', 'correct-literal'):
         data = json.loads(a.file.read_text())
@@ -4430,25 +4468,28 @@ def main():
         data = read_language_lines(a.input)
     elif a.action == 'retag-definitions':
         data = a.source_list if a.source_list is not None else Path(a.db).parent / 'sources.jsonl'
+    def set_wal():
+        journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+        if journal_mode.casefold() != 'wal':
+            raise ValueError(f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
     db = open_db(a.db, open_mode, a.archive)
     try:
-        if a.wal:
-            journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
-            if journal_mode.casefold() != 'wal':
-                raise ValueError(f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
+        if a.wal and not a.overwrite:
+            set_wal()
         result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
+        if a.overwrite:
+            db.end_whole()
+            result.update(replaced_rows=db.replaced_rows, archive=REPLACED_ROWS)
     except BaseException as error:
-        copy = db.archive_copy
         db.close()
-        if copy is None or a.action != 'load' or not isinstance(error, Exception):
+        if not a.overwrite or not isinstance(error, Exception):
             raise
-        # The load into the new file failed: the archive copy becomes the database file again.
-        for suffix in ('-wal', '-shm', '-journal'):
-            Path(str(a.db) + suffix).unlink(missing_ok=True)
-        shutil.copyfile(copy, a.db)
-        raise ValueError(f'{error}. load wrote nothing: {a.db} holds the content of before the command again '
-                         f'(archive copy {copy})') from error
-    db.close()
+        raise ValueError(f'{error}. {a.action} wrote nothing: {a.db} holds the content of before the command') from error
+    try:
+        if a.wal and a.overwrite:       # SQLite changes the journal mode outside of a transaction only
+            set_wal()
+    finally:
+        db.close()
     if a.action in ('load', 'reason'):
         result['file_checked'] = keep_file_check(a.db)
     if a.action in check_parsers:

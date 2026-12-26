@@ -309,7 +309,8 @@ class SourceBatchTest(unittest.TestCase):
         self.import_batch(alpha)
         self.import_batch(beta)
         forward_snapshot = self.snapshot()
-        reverse_db = self.root / 'reverse.sqlite3'
+        reverse_db = self.root / 'reverse/knowledge.sqlite3'
+        reverse_db.parent.mkdir()
         reverse = ontology.open_db(reverse_db, 'init')
         reverse.close()
         self.db = reverse_db
@@ -1348,7 +1349,8 @@ class SourceBatchTest(unittest.TestCase):
         self.write_records(batch, records)
         self.ready(batch)
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
-        self.db = self.root / 'other.sqlite3'
+        self.db = self.root / 'other/knowledge.sqlite3'
+        self.db.parent.mkdir()
         db = ontology.open_db(self.db, 'init')
         ontology.load(db, {'entities': [dict(entity_id='ex:Thing', kind='class')]})
         db.close()

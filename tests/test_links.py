@@ -334,9 +334,10 @@ class LoadLinks(loops.LoopCase):
         self.write('S1')
         digests = []
         for name in ('first', 'second'):
-            database, work = self.dir / f'{name}.sqlite3', self.dir / name
-            ontology.open_db(database, 'init').close()
+            work = self.dir / name
             work.mkdir()
+            database = work / 'kb.sqlite3'
+            ontology.open_db(database, 'init').close()
             for folder in ('pages', 'items', 'links'):
                 (work / folder).symlink_to(self.work / folder)
             loop = ingest_loop.Loop(database, work, [self.list], self.errors)
@@ -361,14 +362,15 @@ class LoadLinks(loops.LoopCase):
     def test_merge_of_two_knowledge_bases_keeps_the_links(self):
         self.write()
         self.run_loop()
-        other, output = self.dir / 'other.sqlite3', self.dir / 'output.sqlite3'
+        other = self.dir / 'other' / 'kb.sqlite3'
+        other.parent.mkdir()
         ontology.open_db(other, 'init').close()
-        result = subprocess.run([sys.executable, '-B', merge_kbs.__file__, '--into', str(other), '--from', str(self.db_path), '--output', str(output)],
+        result = subprocess.run([sys.executable, '-B', merge_kbs.__file__, '--into', str(other), '--from', str(self.db_path)],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['foreign_key_problems'], [])
         sql = 'SELECT link_id,target_item_id,status FROM src_passage_link ORDER BY 1'
-        with closing(sqlite3.connect(output)) as db:
+        with closing(sqlite3.connect(other)) as db:
             self.assertEqual(db.execute(sql).fetchall(), self.rows(sql))
 
     def test_commands_open_and_complete_write_no_database(self):

@@ -44,8 +44,19 @@ def git(root, *args, index=None):
                           env=dict(os.environ, GIT_INDEX_FILE=str(index)) if index else None).stdout
 
 
+def add_worktree(root, tree, head):
+    """A detached worktree of the commit head without the databases kb/**/*.sqlite3: a knowledge base has one database file,
+    and it stays in root. The index of the worktree marks each database (skip-worktree), so Git reports no removed file."""
+    git(root, 'worktree', 'add', '--no-checkout', '--detach', str(tree), head)
+    git(tree, 'read-tree', head)
+    databases = paths(tree, 'ls-files', '--cached', ':(top,glob)kb/**/*.sqlite3')
+    if databases:
+        git(tree, 'update-index', '--skip-worktree', '--', *databases)
+    git(tree, 'checkout-index', '-a', '-q', '-u')
+
+
 def paths(root, *args):
-    return [os.fsdecode(entry) for entry in git(root, *args, '-z').split(b'\0') if entry]
+    return [os.fsdecode(entry) for entry in git(root, args[0], '-z', *args[1:]).split(b'\0') if entry]
 
 
 def allowed_change(path):
@@ -145,7 +156,7 @@ def custody(root, folder, slot, verb):
         if tree.exists() or record.exists():
             raise ValueError('candidate or custody record already exists; inspect the original operation')
         folder.mkdir(parents=True, exist_ok=True)
-        git(root, 'worktree', 'add', '--detach', str(tree), baseline['head'])
+        add_worktree(root, tree, baseline['head'])
         store(record, baseline)
         return {'ok': True}
     if baseline != json.loads(record.read_text()):

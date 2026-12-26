@@ -55,6 +55,11 @@ def store(target, content):
 
 def file_value(db, name, make):
     """Return make(db), and keep the result under name until the file changes. Callers must not change the result."""
+    own = getattr(db, 'values', None)       # the values of a working copy (postgres_store.WorkingCopy) end with the copy
+    if own is not None and not db.in_transaction:
+        if name not in own:
+            own[name] = make(db)
+        return own[name]
     before = file_stamp(db)
     if before is None:
         return make(db)

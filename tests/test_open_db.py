@@ -1,4 +1,4 @@
-"""open_db of kb/ontology.py: modes, load and update rows, overwrite archive, required --db."""
+"""open_db of kb/ontology.py: modes, load and update rows, overwrite of the one file, required --db."""
 import hashlib
 import json
 import sqlite3
@@ -205,23 +205,25 @@ class OpenDbTests(unittest.TestCase):
                 self.assertEqual(digest(self.path), before)
                 self.assertFalse((self.dir / 'archive').exists())
 
-    def test_overwrite_load_with_a_refused_record_restores_the_archive_copy(self):
+    def test_overwrite_load_with_a_refused_record_leaves_the_file_unchanged(self):
         self.make()
         before = digest(self.path)
         refused = self.dir / 'refused.json'
         refused.write_text(json.dumps(dict(triage_rules=[])))
         done = self.overwrite_load(refused)
         self.assertEqual(done.returncode, 2)
-        self.assertIn(f'kb.{before[:12]}.sqlite3', done.stderr)
+        self.assertIn('wrote nothing', done.stderr)
         self.assertEqual(digest(self.path), before)
-        self.assertEqual(digest(self.dir / 'archive' / f'kb.{before[:12]}.sqlite3'), before)
+        self.assertEqual({path.name for path in self.dir.iterdir()}, {self.path.name, 'refused.json'})
 
-    def test_overwrite_load_with_a_good_file_loads_into_a_new_database(self):
+    def test_overwrite_load_with_a_good_file_replaces_the_content(self):
         self.make()
         good = self.dir / 'good.json'
         good.write_text(json.dumps(dict(namespaces=dict(ex='http://ex.example/'))))
         done = self.overwrite_load(good)
         self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertGreater(json.loads(done.stdout)['replaced_rows']['source_document'], 0)
+        self.assertEqual({path.name for path in self.dir.iterdir()}, {self.path.name, 'good.json'})
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT iri FROM kb_namespace WHERE prefix='ex'").fetchone()[0],
                              'http://ex.example/')
@@ -319,26 +321,28 @@ class OpenDbTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.rows()[1][0][3], 'changed')
 
-    def test_overwrite_leaves_an_archive_copy_with_the_same_digest(self):
+    def test_overwrite_keeps_each_replaced_row_in_the_one_file(self):
         self.make()
         before = digest(self.path)
-        archive = self.dir / 'archive'
-        db = ontology.open_db(self.path, 'overwrite', archive)
+        with sqlite3.connect(self.path) as db:
+            titles = db.execute('SELECT document_id,title FROM source_document').fetchall()
         db.close()
-        copies = list(archive.glob('kb.*.sqlite3'))
-        self.assertEqual(len(copies), 1)
-        self.assertEqual(digest(copies[0]), before)
-        self.assertEqual(copies[0].name, f'kb.{before[:12]}.sqlite3')
+        db = ontology.open_db(self.path, 'overwrite', self.dir / 'archive')
+        db.end_whole()
+        db.close()
+        self.assertEqual([path.name for path in self.dir.iterdir()], [self.path.name])
         self.assertNotEqual(digest(self.path), before)
         with sqlite3.connect(self.path) as db:
+            kept = db.execute("SELECT record,source_sha256 FROM hist_replaced_row WHERE table_name='source_document'").fetchall()
+            self.assertEqual([(row['document_id'], row['title']) for row in (json.loads(text) for text, _ in kept)], titles)
+            self.assertEqual({found for _, found in kept}, {before})
             self.assertEqual(db.execute('SELECT domain_id FROM kb_domain').fetchall(), [])
             self.assertEqual(db.execute('SELECT count(*) FROM source_document').fetchone()[0], 0)
 
-    def test_overwrite_needs_an_archive_folder(self):
+    def test_an_overwrite_that_ends_before_its_last_step_changes_nothing(self):
         self.make()
         before = digest(self.path)
-        with self.assertRaises(ValueError):
-            ontology.open_db(self.path, 'overwrite')
+        ontology.open_db(self.path, 'overwrite').close()
         self.assertEqual(digest(self.path), before)
 
     def test_the_init_command_creates_the_file_and_refuses_an_existing_one(self):
@@ -349,7 +353,7 @@ class OpenDbTests(unittest.TestCase):
         done = subprocess.run(base + ['--overwrite', '--archive', str(self.dir / 'a'), 'init'], capture_output=True,
                               text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(len(list((self.dir / 'a').glob('*.sqlite3'))), 1)
+        self.assertEqual([path.name for path in self.dir.iterdir()], [self.path.name])
 
 
 if __name__ == '__main__':

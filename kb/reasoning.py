@@ -1063,6 +1063,8 @@ def changed_since_run(db):
     run = last_run(db)
     if run is None:
         return dict(state='no run', as_of=None, reasons=['no reasoning run'], facts=[], rules=[], withdrawals=[])
+    if getattr(db, 'limited', False):       # a working copy without the records that the server hides from this identity
+        return dict(state='unknown', as_of=run['as_of'], reasons=['the identity cannot open each record of the run'], facts=[], rules=[], withdrawals=[])
     later = {}
     for name, sql in (('facts', "SELECT fact_id FROM kb_fact WHERE origin='asserted' AND _last_updated_at>? ORDER BY 1"),
                       ('rules', 'SELECT rule_id,version FROM kb_inference_rule WHERE _last_updated_at>? ORDER BY 1,2'),
@@ -1478,8 +1480,9 @@ class ProofReader:
                JOIN kb_fact f USING(fact_id) LEFT JOIN kb_reasoning_run u ON u.run_id=t.run_id
                LEFT JOIN kb_inference_rule r ON r.rule_id=t.rule_id AND r.version=t.version WHERE t.fact_id=?""",
             (fact_id,)).fetchone()
+        hidden = [dict(missing='premise', reason='the identity cannot open each step of this proof')] if fact_id in getattr(self.db, 'cut_proofs', ()) else []
         if not row:
-            return None
+            return dict(proof_scope=PROOF_SCOPE, freshness='unknown', incomplete=hidden, incomplete_count=1) if hidden else None
         rule_id, version, round_, run_id, as_of, passage, origin = row
         as_of = as_of or None      # a run without a date stores an empty text
         result = dict(rule_id=rule_id, version=version, rule_passage_id=passage, run_id=run_id, as_of=as_of, round=round_,
@@ -1499,6 +1502,7 @@ class ProofReader:
         else:
             marks = [dict(missing='definition', premise_fact_id=r[0], entity_id=r[1], meaning_id=r[2], mark=r[3], case_id=r[4])
                      for r in self.definition_marks(fact_id, as_of)] if as_of else []
+        marks = hidden + marks
         if marks:
             result.update(incomplete=marks, incomplete_count=len(marks))
         return result

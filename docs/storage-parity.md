@@ -12,26 +12,26 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - Transaction, SQLite: one read-only connection for each file. The full server keeps it open between calls.
 - Transaction, PostgreSQL: one read-only transaction with `REPEATABLE READ` for each call and collection.
 - Files, SQLite: the database, `kb.json`, the word index and the vector files of the user cache.
-- Files, PostgreSQL: `storage.json`, `postgresql.json` and the password file. No index file.
+- Files, PostgreSQL: `storage.json`, `postgresql.json` and the password file. No index file: the process holds the visible records and their word index in memory.
 - Failure: `ALIAS: REASON` for an exact call, and the outcome `incomplete` or `unavailable` of one source for a search. The other sources answer. A line without an answer ends at the client limit with the cause `outage`. A line that ends during a call starts the call again, at one revision of one copy. Test: `tests/test_outage_recovery.py`, `Outage`.
 - Offline copy: it answers after an outage, another server or an earlier revision. A refused login, a denied access, a wrong certificate, an absent extension, an invalid query and an empty result open no other copy. Test: `Outage`, `Return`.
 
 ## Tools of the knowledge server
 
 - `list_kbs`: reply with one row for each alias. State: `works`. Test: `tests/test_postgres_routing.py`, `Access`.
-- `search_kbs`: reply with matches, source states and a page. State: `works` for the kinds statement, passage and fact and for the modes `auto`, `phrase`, `substring` and `exact`. Another mode, kind or filter gives `incomplete` and names the value. The word rules are the rules of a file, so `max connections` finds `max_connections`. The table `kb_search_text` must hold each text that kb/RESOURCES.md names. The order of the matches can differ from the order of a word index. Mode `phrase` also finds a part of a text without spaces, such as Chinese or Japanese, and a term of signs only; a file does not. Mode `exact` ignores the case of an ID; the word index of a file does not. Test: `Parity`, `Refusals`.
+- `search_kbs`: reply with matches, source states and a page. State: `works` for the kinds statement, passage, fact and rule, for each mode and for the filters of these kinds. The matches, their order, `bm25`, the word corrections and the suggestions equal those of the file with a word index. The table `kb_search_text` must hold each text that kb/RESOURCES.md names. The kinds `resource`, `discovery` and `media` give `incomplete` with `kinds_not_supported`. The modes `semantic` and `hybrid` need the user setting, the extension `vector` and loaded vectors; a further model of `vector_models` has no vectors on the server. Test: `tests/test_postgres_reasoning.py`, `Equal`, `Larger`, `Restricted`, `Vectors`, and `Parity`, `Refusals`.
 - `statements`: reply with a page of statements. State: `works`. Test: `Parity`.
 - `passages`: reply with a page of passages. State: `works`. Test: `Parity`.
-- `facts`: reply with a page of facts. State: `works`; `absent_fields` names the derived fields that the reply lacks. Test: `Parity`.
+- `facts`: reply with a page of facts. State: `works`, with proof, attestations, conflicts and `time_limit`. Test: `Parity`, `Equal`.
 - `statement_source`: reply with one statement and its edition. State: `works`. Test: `Parity`.
 - `passage_source`: reply with one passage and its edition. State: `works`. Test: `Parity`.
-- `fact_record`: reply with one fact. State: `works`; `absent_fields` names the derived fields that the reply lacks. Test: `Parity`.
-- `search_autocomplete`: reply with written forms of the word index. State: the source of the server has the outcome `incomplete`. Test: `tests/test_storage_routing.py`, `Files`, for a file.
-- `meanings`: reply with meanings of a written form. State: `refused`. Test: `Refusals`.
-- `impact`: reply with the dependents of a record. State: `refused`. Test: `Refusals`.
-- `answer_goal`: reply with the proof of one statement. State: `refused`. Test: none for this tool.
-- `consult_case`: reply with the conclusions of a case. State: `refused`. Test: none for this tool.
-- `find_rules`: reply with the ranked text rules. State: `refused`. Test: none for this tool.
+- `fact_record`: reply with one fact. State: `works`. A role with a row rule gets the freshness `unknown` for a derived fact. Test: `Parity`, `Restricted`.
+- `search_autocomplete`: reply with written forms of the word index. State: `works`. Test: `Equal`, `Restricted`.
+- `meanings`: reply with meanings of a written form. State: `works` for a collection with meanings. Test: `Equal`, `Restricted`.
+- `impact`: reply with the dependents of a record. State: `works`. Test: `Equal`, `Restricted`.
+- `answer_goal`: reply with the proof of one statement. State: `works`. Test: `Equal`.
+- `consult_case`: reply with the conclusions of a case. State: `works`. Test: `Equal`.
+- `find_rules`: reply with the ranked text rules. State: `works`; the order uses the words, also with vector search on. Test: `Equal`.
 - `discover`: reply with reviewed resources. State: `refused`. Test: none for this tool.
 - `select`: reply with the resources of a decision. State: `refused`. Test: none for this tool.
 - `get`: reply with one resource. State: `refused`. Test: `Refusals`.
@@ -52,7 +52,8 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `kb/search_index.py`, `kb/vector_index.py`, `kb/rule_search.py`: word, vector and rule indexes of a file. State: `not built`.
 - `kb/export_entities.py`, `kb/compare_sources.py`, `kb/gaps.py`, `kb/links.py`: reports of one file. State: `not built`.
 - `skills/knowledge-search/c4_review.py`: a review of one file. State: `not built`.
-- `kb/benchmark.py`, `benchmarks/`, `harness/benchmark/`: measurements on files. State: `not built`.
+- `benchmarks/server_search.py`: comparison of a file and a server. State: `works`.
+- `kb/benchmark.py`, the other commands of `benchmarks/`, `harness/benchmark/`: measurements on files. State: `not built`.
 - `installers/`: they register the server and leave `storage.json` with the owner. State: no database access.
 
 ## Writers
@@ -65,11 +66,12 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `settle` and `--operation-id`: the receipt of a write without an answer. State: `works` for `load`, `withdraw`, `correct-literal` and `sources` on the server; a file keeps no receipt. `stage`, `switch`, `create` and `vectors` compare the present state at a repeated call. `kb/ingest_loop.py` uses its own work state. Test: `tests/test_outage_recovery.py`, `OpenWrites`.
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.
 - `load`, `withdraw`, `correct-literal`, `sources`: the rules of `kb/ontology.py` and `kb/load_sources.py`. State: `works`; equal records on both stores. Test: `DirectWrites`.
-- `vectors`: stored vectors of a file. State: `works` for the load; no tool searches them. Test: `Vectors`.
+- `vectors`: stored vectors of a file. State: `works`. Test: `Vectors`.
 - `kb/ingest_loop.py --kb ALIAS`: the source batches. State: `works`, also for two loops with their own work folders at one time. Test: `DirectWrites`.
 
 Each other writer changes SQLite files only. State: `not built`. `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py` and `kb/ingest_loop.py` refuse a file with another writer. The other commands find a file without a write permission.
 
+- Each of them writes into the one file of the knowledge base in a transaction and creates no second file (`kb/one_database.py`). Test: `tests/test_one_database.py`.
 - Build and load: `kb/build.py`, `kb/load_sources.py`, `kb/ontology.py`, `kb/rdfimport.py`, `kb/table_import.py`, `kb/passages.py`, `kb/ocr.py`, `kb/sssom.py`.
 - Change and merge: `kb/row_write.py`, `kb/merge_entities.py`, `kb/merge_kbs.py`, `kb/merge_labels.py`, `kb/promote.py`, `kb/update_kbs.py`, `kb/discovery.py`, `kb/improve.py`.
 - Private notes: `kb/resource_private.py`.

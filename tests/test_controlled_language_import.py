@@ -301,6 +301,7 @@ class Project:
         shutil.copy(ROOT / "installers/multiclient/adapter/run.py", home / "run.py")
         for name in (
             "knowledge.py",
+            "one_database.py",
             "ingestion.py",
             "relational.py",
             "resource_store.py",
@@ -394,7 +395,7 @@ class PrivateEdition(unittest.TestCase):
         p = self.p
         p.pin = lang.dispatch(p.private, p.build_req, "build")["snapshot"]
         named = p.private / "fixture-knowledge.sqlite3"
-        os.link(lang.snapshot(p.private, p.pin), named)
+        os.rename(lang.snapshot(p.private, p.pin), named)
         p.cfg["snapshot_files"] = {p.pin: named.name}
         p.save()
         selected = lang.select(
@@ -606,7 +607,7 @@ class PrivateEdition(unittest.TestCase):
         p.publish()
         existing = set(p.private.iterdir())
         with (
-            mock.patch.object(lang.os, "link", side_effect=OSError("interrupted")),
+            mock.patch.object(lang, "write", side_effect=OSError("interrupted")),
             self.assertRaises(OSError),
         ):
             lang.dispatch(p.private, p.build_req, "build")

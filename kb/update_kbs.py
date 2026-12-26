@@ -60,16 +60,18 @@ Next package time (next_package_time): the newest _created_at of the package dat
 --package-time of the next update-kbs. package_time_source is `given`, `derived` (from the user database) or
 `installed_at` (the user database holds no row time of an install).
 
+One file: update-kbs writes into USER_DB, in one transaction for each database. An error, a full disk or a stopped process
+leaves the content of before the command. update-kbs writes no second database file.
+
 Commands (one value of --db, --package-db and --output for each database, in the same order):
   update_kbs.py --db USER_DB --package-db PACKAGE_DB --installed-at TIME [--package-time TIME]
-                [--deleted COUNT|all] [--output TARGET_DB]
+                [--deleted COUNT|all] [--output USER_DB]
 --package-time: one value for each --db, in the same order. --deleted: the number of printed keys of deleted_by_user for
 each database (default 1000); deleted_by_user_total gives the number of all keys.
---output: write the merged database to a new file and keep USER_DB. Without --output, update-kbs writes into
-USER_DB.
+--output: with another file than USER_DB, update-kbs computes the result, writes no database and leaves USER_DB
+unchanged; the reply then holds "written": false. Without --output, update-kbs writes into USER_DB.
 """
 import argparse
-from contextlib import closing
 from datetime import timedelta
 import json
 from pathlib import Path
@@ -77,7 +79,8 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from row_write import (TIME_COLUMNS, TIME_FORMAT, add_time_columns, all_columns, content_columns, has_times,  # noqa: E402
+import one_database  # noqa: E402
+from row_write import (HISTORY_TABLE, TIME_COLUMNS, TIME_FORMAT, add_time_columns, all_columns, content_columns, has_times,  # noqa: E402
                        parse_time, time_tables, utc_now, write)
 
 PACKAGE = 'package'
@@ -116,7 +119,7 @@ def _sync_schema(db, schema=PACKAGE):
     order = {'table': 0, 'index': 1, 'view': 2}
     objects = db.execute(f"SELECT type,name,sql FROM {schema}.sqlite_schema WHERE type IN ('table','index','view') "
                          "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'").fetchall()
-    objects = [r for r in sorted(objects, key=lambda r: (order[r[0]], r[1])) if r[1] not in present | shadow]
+    objects = [r for r in sorted(objects, key=lambda r: (order[r[0]], r[1])) if r[1] not in present | shadow | {HISTORY_TABLE}]
     # An index or a view can name a package column of a user table. update-kbs creates the tables, then adds the
     # columns, then creates the indexes and the views.
     for kind, name, sql in objects:
@@ -314,7 +317,7 @@ def _upgrade_marks(db):
 def update(user_db, package_db, installed_at, output=None, now=None, package_time=None):
     """Merge the package database into the user database (see the module text). Return the result record.
 
-    output: the path of a new file for the merged database; the user database then stays as it is.
+    output: the user database or None. With another file, the function computes the result and writes nothing.
     now: the UTC time of the merge; default: the current time.
     package_time: the newest row time of the installed package; default: derived from the user database."""
     user_db, package_db = Path(user_db), Path(package_db)
@@ -326,57 +329,42 @@ def update(user_db, package_db, installed_at, output=None, now=None, package_tim
         raise ValueError('installed_at is missing: give the install time of the user database')
     installed = parse_time(installed_at)
     next_time = next_second(now or utc_now())
-    target = user_db
-    if output is not None:
-        target = Path(output)
-        if target.exists():
-            raise ValueError(f'{target}: the file exists')
-        with closing(sqlite3.connect(user_db.resolve().as_uri() + '?mode=ro', uri=True)) as source, \
-                closing(sqlite3.connect(target)) as copy:
-            source.backup(copy)
-    result = dict(db=str(user_db), package_db=str(package_db), output=str(target), installed_at=installed_at,
+    result = dict(db=str(user_db), package_db=str(package_db), output=str(user_db), installed_at=installed_at,
                   next_installed_at=binding_time(next_time), tables={}, totals={}, conflicts=[], deleted_by_user=[])
-    db = sqlite3.connect(target.resolve().as_uri() + '?mode=rw', uri=True)
+    db = one_database.open_whole(user_db, (PACKAGE, package_db))
     try:
-        db.execute('PRAGMA foreign_keys=OFF')
-        db.execute('ATTACH DATABASE ? AS package', (package_db.resolve().as_uri() + '?mode=ro',))
-        with db:
-            db.execute('BEGIN IMMEDIATE')
-            result['time_columns_added'] = add_time_columns(db)
-            result['created'], result['columns_added'] = _sync_schema(db)
-            add_time_columns(db)
-            derived = None if package_time else newest_row_time(db, until=installed)
-            result.update(package_time=package_time or derived or installed_at,
-                          package_time_source='given' if package_time else 'derived' if derived else 'installed_at',
-                          next_package_time=newest_row_time(db, PACKAGE))
-            packaged = parse_time(result['package_time'])
-            if db.execute(f"SELECT 1 FROM main.sqlite_schema WHERE name='{SUPPORTS}'").fetchone():
-                import ontology
-                ontology.add_support_table(db)
-            created = _first_supports(db, result['created'])
-            settled = _settled_facts(db) if created is not None else ()
-            for table in time_tables(db, PACKAGE):
-                if table != SUPPORTS or created is None:
-                    _merge_table(db, table, installed, packaged, next_time, result,
-                                 settled=settled if table == 'kb_fact' else ())
-            if created is not None:
-                _merge_supports(db, installed, packaged, next_time, now or utc_now(), result, created)
-            if result['totals'].get('added') or result['totals'].get('updated'):
-                result['indexes_rebuilt'] = _rebuild_indexes(db)
+        result['time_columns_added'] = add_time_columns(db)
+        result['created'], result['columns_added'] = _sync_schema(db)
+        add_time_columns(db)
+        derived = None if package_time else newest_row_time(db, until=installed)
+        result.update(package_time=package_time or derived or installed_at,
+                      package_time_source='given' if package_time else 'derived' if derived else 'installed_at',
+                      next_package_time=newest_row_time(db, PACKAGE))
+        packaged = parse_time(result['package_time'])
+        if db.execute(f"SELECT 1 FROM main.sqlite_schema WHERE name='{SUPPORTS}'").fetchone():
+            import ontology
+            ontology.add_support_table(db)
+        created = _first_supports(db, result['created'])
+        settled = _settled_facts(db) if created is not None else ()
+        for table in time_tables(db, PACKAGE):
+            if table != SUPPORTS or created is None:
+                _merge_table(db, table, installed, packaged, next_time, result,
+                             settled=settled if table == 'kb_fact' else ())
+        if created is not None:
+            _merge_supports(db, installed, packaged, next_time, now or utc_now(), result, created)
+        if result['totals'].get('added') or result['totals'].get('updated'):
+            result['indexes_rebuilt'] = _rebuild_indexes(db)
         result['foreign_key_problems'] = [dict(table=r[0], rowid=r[1], parent=r[2])
                                           for r in db.execute('PRAGMA main.foreign_key_check')]
-        db.execute('DETACH DATABASE package')
         if _upgrade_marks(db):
             result['marks_upgrade'] = True
         if db.execute("SELECT 1 FROM main.sqlite_schema WHERE name='kb_reasoning_run'").fetchone():
             import reasoning
             result.update(reasoning.run_note(db))
-    except BaseException:
+        one_database.finish(db, user_db, output, result,
+                            f'kb/update_kbs.py --db {user_db} --package-db {package_db} --installed-at {installed_at}')
+    finally:
         db.close()
-        if output is not None:
-            Path(target).unlink(missing_ok=True)
-        raise
-    db.close()
     return result
 
 
@@ -392,7 +380,8 @@ def main(argv=None):
     parser.add_argument('--deleted', default='1000', type=lambda value: None if value == 'all' else int(value),
                         help='number of printed keys of deleted_by_user, or all')
     parser.add_argument('--output', type=Path, action='append',
-                        help='new file of the merged database; one value for each --db, in the same order')
+                        help='the file of --db; with another file the command writes no database and reports the result only; one '
+                             'value for each --db, in the same order')
     args = parser.parse_args(argv)
     if len(args.package_db) != len(args.db) or any(
             given and len(given) != len(args.db) for given in (args.output, args.package_time)):

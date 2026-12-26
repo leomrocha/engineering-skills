@@ -233,11 +233,12 @@ class RunState(unittest.TestCase):
             base([], [(('ex:c1', 'ex:has', 'ex:Defect'), {})]).backup(target)
         for name in ('same', 'merge', 'update'):
             with self.subTest(name):
-                output = self.folder / f'{name}-out.sqlite3'
+                into = self.folder / f'{name}-into.sqlite3'
+                into.write_bytes(self.path.read_bytes())
                 if name == 'update':
-                    reply = update_kbs.update(self.path, other, '2000-01-01T00:00:00Z', output)
+                    reply = update_kbs.update(into, other, '2000-01-01T00:00:00Z')
                 else:
-                    reply = merge_kbs.merge(self.path, other if name == 'merge' else self.copy_of(), output)
+                    reply = merge_kbs.merge(into, other if name == 'merge' else self.copy_of())
                 self.assertEqual(reply.get('reasoning', {}).get('state'), None if name == 'same' else 'stale')
                 if name != 'same':
                     self.assertEqual(reply['reasoning']['run_as_of'], AS_OF)

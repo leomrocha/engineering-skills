@@ -134,7 +134,8 @@ class PackageTimeTests(unittest.TestCase):
         for given, source in ((None, 'derived'), (BEFORE, 'given')):
             with self.subTest(source):
                 output = self.dir / f'{source}.sqlite3'
-                result = update_kbs.update(self.user, self.package, self.MARCH, output, now=NOW, package_time=given)
+                output.write_bytes(self.user.read_bytes())
+                result = update_kbs.update(output, self.package, self.MARCH, now=NOW, package_time=given)
                 self.assertEqual(set(titles(output)), {'D-one', 'D-february'})
                 self.assertEqual((result['package_time'], result['package_time_source'], result['next_package_time']),
                                  (BEFORE, source, self.FEBRUARY))
@@ -154,8 +155,11 @@ class PackageTimeTests(unittest.TestCase):
         def run(*more):
             return json.loads(subprocess.run([sys.executable, '-B', UPDATE_KBS, '--db', str(self.user), '--package-db',
                                               str(self.package), '--installed-at', self.MARCH, *more], capture_output=True, text=True, check=True).stdout)
-        for number, (count, shown) in enumerate((('0', 0), ('1', 1), ('all', 1))):
-            result = run('--deleted', count, '--output', str(self.dir / f'o{number}.sqlite3'))
+        before = self.user.read_bytes()
+        for count, shown in (('0', 0), ('1', 1), ('all', 1)):
+            result = run('--deleted', count, '--output', str(self.dir / 'other.sqlite3'))
+            self.assertEqual((result['written'], result['output'], self.user.read_bytes()), (False, str(self.user), before))
+            self.assertFalse((self.dir / 'other.sqlite3').exists())
             self.assertEqual((len(result['deleted_by_user']), result['deleted_by_user_total']), (shown, 1))
 
 
@@ -173,7 +177,6 @@ class UpdateKbsTests(unittest.TestCase):
         self.dir = Path(temp.name)
         self.user = self.dir / 'user.sqlite3'
         self.package = self.dir / 'package.sqlite3'
-        self.output = self.dir / 'merged.sqlite3'
         with ontology.open_db(self.package, 'init') as db:
             document(db, 'D-same', 'same', (BEFORE, BEFORE))
             document(db, 'D-new', 'new', (PACKAGE_TIME, PACKAGE_TIME))
@@ -189,49 +192,49 @@ class UpdateKbsTests(unittest.TestCase):
         db.close()
 
     def merge(self):
-        return update_kbs.update(self.user, self.package, INSTALLED_AT, self.output, now=NOW)
+        return update_kbs.update(self.user, self.package, INSTALLED_AT, now=NOW)
 
     def test_adds_a_package_row_that_is_new_since_the_install(self):
         result = self.merge()
-        self.assertEqual(titles(self.output)['D-new'], 'new')
-        self.assertEqual(times(self.output, 'D-new'), (PACKAGE_TIME, PACKAGE_TIME))
+        self.assertEqual(titles(self.user)['D-new'], 'new')
+        self.assertEqual(times(self.user, 'D-new'), (PACKAGE_TIME, PACKAGE_TIME))
         self.assertEqual(result['tables']['source_document']['added'], 1)
 
     def test_updates_a_row_that_the_user_did_not_change(self):
         result = self.merge()
-        self.assertEqual(titles(self.output)['D-package'], 'package two')
-        self.assertEqual(times(self.output, 'D-package'), (BEFORE, PACKAGE_TIME))
+        self.assertEqual(titles(self.user)['D-package'], 'package two')
+        self.assertEqual(times(self.user, 'D-package'), (BEFORE, PACKAGE_TIME))
         self.assertEqual(result['tables']['source_document']['updated'], 1)
 
     def test_keeps_a_row_that_the_user_changed_and_lists_the_conflict(self):
         result = self.merge()
-        self.assertEqual(titles(self.output)['D-user'], 'user change')
+        self.assertEqual(titles(self.user)['D-user'], 'user change')
         self.assertEqual(result['conflicts'], [dict(table='source_document', key={'document_id': 'D-user'},
                                                     reason='the user changed the row since the install')])
         # The row gets the next install time, so that the next update-kbs reads it as a changed row.
-        self.assertEqual(times(self.output, 'D-user'), (BEFORE, '2026-08-01T10:20:31.000000Z'))
+        self.assertEqual(times(self.user, 'D-user'), (BEFORE, '2026-08-01T10:20:31.000000Z'))
         self.assertEqual(result['next_installed_at'], '2026-08-01T10:20:31Z')
 
     def test_does_not_add_back_a_row_that_the_user_deleted(self):
         result = self.merge()
-        self.assertNotIn('D-deleted', titles(self.output))
+        self.assertNotIn('D-deleted', titles(self.user))
         self.assertEqual(result['tables']['source_document']['deleted_by_user'], 1)
 
-    def test_deletes_nothing_and_keeps_the_user_database(self):
-        before = self.user.read_bytes()
+    def test_deletes_nothing_and_writes_no_second_database(self):
+        before = self.package.read_bytes()
         self.merge()
-        self.assertEqual(self.user.read_bytes(), before)
-        self.assertEqual(titles(self.output)['D-own'], 'own')
-        self.assertEqual(set(titles(self.output)), {'D-same', 'D-new', 'D-package', 'D-user', 'D-own'})
+        self.assertEqual(self.package.read_bytes(), before)
+        self.assertEqual({path.name for path in self.dir.iterdir()}, {'user.sqlite3', 'package.sqlite3'})
+        self.assertEqual(titles(self.user)['D-own'], 'own')
+        self.assertEqual(set(titles(self.user)), {'D-same', 'D-new', 'D-package', 'D-user', 'D-own'})
 
     def test_a_second_update_with_the_next_install_time_keeps_the_result(self):
         result = self.merge()
-        with sqlite3.connect(self.output) as db:
+        with sqlite3.connect(self.user) as db:
             db.execute("DELETE FROM source_document WHERE document_id='D-new'")
-        second = self.dir / 'second.sqlite3'
-        again = update_kbs.update(self.output, self.package, result['next_installed_at'], second,
+        again = update_kbs.update(self.user, self.package, result['next_installed_at'],
                                   now='2026-09-01T00:00:00Z', package_time=result['next_package_time'])
-        merged = titles(second)
+        merged = titles(self.user)
         self.assertNotIn('D-new', merged)
         self.assertEqual(merged['D-user'], 'user change')
         self.assertEqual(again['totals']['added'], 0)
@@ -246,13 +249,13 @@ class UpdateKbsTests(unittest.TestCase):
         with sqlite3.connect(old) as db:
             db.execute('CREATE TABLE source_document(document_id TEXT PRIMARY KEY,issuer TEXT NOT NULL,title TEXT NOT NULL)')
             db.execute("INSERT INTO source_document VALUES('D-same','issuer','same')")
-        result = update_kbs.update(self.user, self.package, INSTALLED_AT, self.output, now=NOW)
+        result = update_kbs.update(self.user, self.package, INSTALLED_AT, now=NOW)
         self.assertIn('kb_namespace', result['created'])
-        with sqlite3.connect(self.output) as db:
+        with sqlite3.connect(self.user) as db:
             self.assertIn(('ex', 'http://example.org/'), db.execute('SELECT prefix,iri FROM kb_namespace').fetchall())
-        merged = update_kbs.update(old, self.package, INSTALLED_AT, self.dir / 'old-merged.sqlite3', now=NOW)
+        merged = update_kbs.update(old, self.package, INSTALLED_AT, now=NOW)
         self.assertEqual(merged['time_columns_added'], ['source_document'])
-        self.assertEqual(titles(self.dir / 'old-merged.sqlite3')['D-new'], 'new')
+        self.assertEqual(titles(old)['D-new'], 'new')
 
     def test_adds_a_package_column_before_the_package_index_on_it(self):
         with sqlite3.connect(self.package) as db:
@@ -263,7 +266,7 @@ class UpdateKbsTests(unittest.TestCase):
         result = self.merge()
         self.assertIn('source_document.edition', result['columns_added'])
         self.assertIn('source_document_edition', result['created'])
-        with sqlite3.connect(self.output) as db:
+        with sqlite3.connect(self.user) as db:
             self.assertEqual(db.execute("SELECT edition FROM source_document WHERE document_id='D-new'").fetchone(),
                              ('E-1',))
             self.assertIsNotNone(db.execute("SELECT 1 FROM sqlite_schema WHERE type='index' AND "
@@ -278,7 +281,7 @@ class UpdateKbsTests(unittest.TestCase):
             db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D-old','issuer','package')")
             db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('D-old-same','issuer','same')")
         result = self.merge()
-        merged = titles(self.output)
+        merged = titles(self.user)
         self.assertEqual((merged['D-old'], merged['D-old-same']), ('user edit', 'same'))
         self.assertIn(dict(table='source_document', key={'document_id': 'D-old'},
                            reason='the user row has no row time (_last_updated_at is null), and its content differs '
@@ -308,14 +311,14 @@ class UpdateKbsTests(unittest.TestCase):
             db.execute("CREATE VIEW pointer_meaning AS SELECT * FROM kb_meaning WHERE definition_status='pointer'")
         result = self.merge()
         self.assertTrue(result.get('marks_upgrade'))
-        with sqlite3.connect(self.output) as db:
+        with sqlite3.connect(self.user) as db:
             self.assertNotIn('definition_status', [r[1] for r in db.execute('PRAGMA table_info(kb_meaning)')])
             self.assertIn(('kb_entity', 'definition_mark'),
                           [(r[2], r[3]) for r in db.execute('PRAGMA foreign_key_list(kb_meaning)')])
             self.assertIsNone(db.execute("SELECT 1 FROM sqlite_schema WHERE name='pointer_meaning'").fetchone())
             self.assertEqual(dict(db.execute('SELECT meaning_id,definition_mark FROM kb_meaning')),
                              {'mP': 'obo:IAO_0000123', 'mD': None})
-        again = update_kbs.update(self.output, self.package, result['next_installed_at'], self.dir / 'second.sqlite3',
+        again = update_kbs.update(self.user, self.package, result['next_installed_at'],
                                   now='2026-09-01T00:00:00Z')
         self.assertNotIn('marks_upgrade', again)
 
@@ -330,7 +333,7 @@ class UpdateKbsTests(unittest.TestCase):
         source(self.user, ('S-same', 'same'), ('S-user', 'user title'), ('S-own', 'own'))
         source(self.package, ('S-same', 'same'), ('S-user', 'package title'), ('S-new', 'new'))
         result = self.merge()
-        with closing(sqlite3.connect(self.output)) as db:
+        with closing(sqlite3.connect(self.user)) as db:
             self.assertEqual(dict(db.execute('SELECT source_id,title FROM discovery_source')),
                              {'S-same': 'same', 'S-user': 'user title', 'S-own': 'own', 'S-new': 'new'})
         counts = result['tables']['discovery_source']
@@ -350,12 +353,14 @@ class UpdateKbsTests(unittest.TestCase):
         self.assertEqual((result['totals']['added'], result['totals']['updated'], len(result['conflicts'])), (1, 1, 1))
         self.assertEqual(titles(self.user)['D-new'], 'new')
 
-    def test_command_refuses_an_existing_output(self):
-        self.output.write_bytes(b'')
+    def test_another_output_writes_no_database(self):
+        before, other = self.user.read_bytes(), self.dir / 'merged.sqlite3'
         out = subprocess.run([sys.executable, '-B', UPDATE_KBS, '--db', str(self.user), '--package-db', str(self.package),
-                              '--installed-at', INSTALLED_AT, '--output', str(self.output)], capture_output=True, text=True)
-        self.assertEqual(out.returncode, 2)
-        self.assertIn('the file exists', out.stderr)
+                              '--installed-at', INSTALLED_AT, '--output', str(other)], capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        result = json.loads(out.stdout)
+        self.assertEqual((result['written'], result['output'], result['totals']['added']), (False, str(self.user), 1))
+        self.assertEqual((self.user.read_bytes(), other.exists()), (before, False))
 
 
 if __name__ == '__main__':

@@ -162,54 +162,55 @@ def render(db,destination):
 
 
 def build(source,dest,input_path,review_path,source_seed=None):
+    """Import reviewed resources into the knowledge base file source, in one transaction. dest names the same file: the
+    function stops before the first byte of another file. base_sha256 of the review is the digest of source before the import."""
+    import one_database
     from settings import require_engineering_path
     require_engineering_path(source, allow_unified=False)
     require_engineering_path(dest, allow_unified=False)
-    require(not dest.exists(),'snapshot destination exists')
+    require(Path(source).is_file(),f'{source}: no such file')
+    one_database.require_only(dest,source,f'kb/resources.py --db {source} build {source} {input_path} {review_path}')
     data=input_path.read_bytes()
     review=parse_json(review_path.read_bytes())
-    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
-        stage=Path(temp)/'new.sqlite3'
-        with contextlib.closing(dbopen(source)) as old, contextlib.closing(dbopen(stage,'rwc')) as db:
-            verify_common(old)
-            old.backup(db)
-            with source.open('rb') as f:
-                base_hash=hashlib.file_digest(f,'sha256').hexdigest()
-            if source_seed is not None:
-                from relational import build as import_statements
-                seed_bytes=source_seed.read_bytes()
-                require(hashlib.sha256(seed_bytes).hexdigest()==review.get('source_seed_sha256'),
-                        'source seed digest differs from review')
-                require(review.get('scope')=='COMMON' and all(review.get(k) is True for k in
-                        ('content_checked','rights_checked','dependencies_checked')),
-                        'source seed requires COMMON content, rights and dependency review')
-                seed=parse_json(seed_bytes)
-                import_statements(db,seed)
-                representations=seed.get('source_representations',[])
-                if representations:
-                    from relational import insert
-                    db.execute((ROOT/'source_representation.sql').read_text())
-                    fields=('edition_id','url','sha256','bytes','content_type','retrieved')
-                    with db:
-                        for item in representations:
-                            require(set(item)==set(fields),'unrecognized representation fields')
-                            require(all(c in '0123456789abcdef' for c in item['sha256']),'invalid SHA-256')
-                            insert(db,'source_representation',tuple(item[k] for k in fields))
-            elif 'source_seed_sha256' in review:
-                raise ValueError('review requires the pinned source seed')
-            result=import_reviewed(db,data,review,base_hash)
-            require(db.execute('PRAGMA integrity_check').fetchone()[0]=='ok' and not db.execute('PRAGMA foreign_key_check').fetchall(),'snapshot integrity failed')
-        os.link(stage,dest)
-    return result
+    with contextlib.closing(one_database.open_whole(source,foreign_keys=True)) as db:
+        db.row_factory=sqlite3.Row
+        verify_common(db)
+        base_hash=one_database.file_sha256(db,source)
+        if source_seed is not None:
+            from relational import build as import_statements
+            seed_bytes=source_seed.read_bytes()
+            require(hashlib.sha256(seed_bytes).hexdigest()==review.get('source_seed_sha256'),
+                    'source seed digest differs from review')
+            require(review.get('scope')=='COMMON' and all(review.get(k) is True for k in
+                    ('content_checked','rights_checked','dependencies_checked')),
+                    'source seed requires COMMON content, rights and dependency review')
+            seed=parse_json(seed_bytes)
+            import_statements(db,seed)
+            representations=seed.get('source_representations',[])
+            if representations:
+                from relational import insert
+                db.execute((ROOT/'source_representation.sql').read_text())
+                fields=('edition_id','url','sha256','bytes','content_type','retrieved')
+                for item in representations:
+                    require(set(item)==set(fields),'unrecognized representation fields')
+                    require(all(c in '0123456789abcdef' for c in item['sha256']),'invalid SHA-256')
+                    insert(db,'source_representation',tuple(item[k] for k in fields))
+        elif 'source_seed_sha256' in review:
+            raise ValueError('review requires the pinned source seed')
+        result=import_reviewed(db,data,review,base_hash)
+        require(db.execute('PRAGMA integrity_check').fetchone()[0]=='ok' and not db.execute('PRAGMA foreign_key_check').fetchall(),'snapshot integrity failed')
+        db.end_whole()
+    return dict(result,database=str(source))
 
 
 def command_parser(argv):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db',type=Path,required=argv[:1] not in (['mcp'],['add-source'],['storage']))
     sub=parser.add_subparsers(dest='op',required=True)
-    make=sub.add_parser('build')
-    for name in ('destination','input','review'):make.add_argument(name,type=Path)
-    make.add_argument('--source-seed',type=Path,help='Append reviewed source records to the new snapshot before linking resources')
+    make=sub.add_parser('build',help='import reviewed resources into the file of --db, in one transaction')
+    make.add_argument('destination',type=Path,help='the file of --db; another file is an error, because the command writes no second database')
+    for name in ('input','review'):make.add_argument(name,type=Path)
+    make.add_argument('--source-seed',type=Path,help='append reviewed source records in the same transaction before linking resources')
     sub.add_parser('markdown').add_argument('destination',type=Path)
     sub.add_parser('verify-provenance').add_argument('--snapshot', help='Check resource revision source pins')
     for name in ('private-init','private-add','private-list','private-impact'):

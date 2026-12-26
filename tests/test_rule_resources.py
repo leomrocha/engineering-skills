@@ -42,7 +42,7 @@ class PinnedRuleResources(unittest.TestCase):
                      content_checked=True,rights_checked=True,dependencies_checked=True,
                      base_sha256=sha(base),input_sha256=sha(source))
         (work/'receipt').write_text(json.dumps(receipt))
-        cls.database=work/'common.sqlite3'
+        cls.database=base
         subprocess.run([sys.executable,KB/'resources.py','--db',base,'build',cls.database,source,work/'receipt'],
                        check=True,capture_output=True)
 

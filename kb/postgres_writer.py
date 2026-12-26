@@ -863,7 +863,7 @@ class ServerConnection:
 
     def __init__(self, session, folder=None, write_mode='load'):
         self.session, self.folder, self.write_mode = session, folder, write_mode
-        self.skipped, self.closed_statements, self.skipped_dates, self.archive_copy = {}, [], [], None
+        self.skipped, self.closed_statements, self.skipped_dates, self.replaced_rows = {}, [], [], None
         self.total_changes, self.in_transaction, self.revision, self.as_of, self.further = 0, False, None, None, {}
         self.known, self.version = None, 0
         self.operation = None       # the write command of kb/collection_load.py whose receipt each transaction writes

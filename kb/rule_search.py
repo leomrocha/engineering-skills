@@ -835,6 +835,8 @@ SHAPES = {'show': {'items': {'type': 'string', 'enum': list(STATES)}}, 'answers'
         'question': {'type': 'string', 'description': 'The question to the owner of the task. Required for unknown.'}}}}}
 # Seconds that a call waits for the first load of the model. After it, the order uses words only.
 MODEL_WAIT = 25
+VECTORS_OFF = 'off: the user can turn vector search on (eng_sk vectors)'
+COPY_VECTORS = 'off: the copy postgresql holds no vectors of the rules; the order uses the words'
 _READ = {}      # file -> (revision, date, model, state of the vector file) and the rules, vectors and groups of the last call
 
 
@@ -866,7 +868,7 @@ def _prepared(db, file, revision, day, model):
             state = None
         key = revision, day, model['label'], model['digest'], state
     if _READ.get(file, (None,))[0] != key:
-        rules, vectors = read_rules(db, day), 'off: the user can turn vector search on (eng_sk vectors)'
+        rules, vectors = read_rules(db, day), VECTORS_OFF
         if isinstance(model, str):
             vectors = model
         elif model:
@@ -889,10 +891,16 @@ def tool_query(db, args, revision):
     if offset < 0:
         raise ValueError('offset must be nonnegative')
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
-    if before is None or not file:
+    copy = hasattr(db, 'word_index')        # a working copy of a server collection, which holds no vectors of the rules
+    if before is None or not (file or copy):
         raise ValueError('database revision unavailable, repeat the call')
-    model = choice(file)
-    rules, vectors, groups = _prepared(db, file, before, day, model)
+    model = None if copy else choice(file)
+    if copy:
+        from harness import local_models
+        rules, vectors = read_rules(db, day), COPY_VECTORS if local_models.settings()['vectors'] else VECTORS_OFF
+        groups = same_rules(rules, None, None)
+    else:
+        rules, vectors, groups = _prepared(db, file, before, day, model)
     options = dict(answers=args.get('answers', ()), show=args.get('show') or STATES, order=args.get('order', 'task'),
                    start=offset + 1, page_size=limit)
     reason = vectors if isinstance(vectors, str) else 'on'

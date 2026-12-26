@@ -2623,11 +2623,18 @@ def request_work(prompt, parts=None):
     return work(clauses, [pair(value) for value in limits], stops)
 
 
-INDEFINITE = r"(?:an?|each|every|any|une?|chaque)\b(?!\s+(?:single|seule?)\b)"
+# "Any", "each" and "every" state the reach of an order: "stop any further work", "without changing any file".
+INDEFINITE = r"(?:an?|une?)\b(?!\s+(?:single|seule?)\b)"
 DEFINITE = r"(?:the|this|these|those|my|your|our|all|it|them|le|la|les|ce|cette|ces|mon|ma|mes|notre|nos|tout|toute?s|tous)\b"
-DESCRIBED_WITHOUT = re.compile(r"(?:without|sans)\s+(?:\w+ly\s+)?\w+\s+" + INDEFINITE, re.I)
-# "Stop every agent" and "stop a run now" stay orders: the target holds no more than a noun, or a time for the assistant.
-DESCRIBED_STOP = re.compile(r"(?!(?:each|every|any|chaque)\s+[\w-]+$)(?!.*\b" + STOP_TIME + r"$)(?!.*\b(?:please|merci)$)" + INDEFINITE, re.I)
+# "Without changing a file" and "without touching a public interface" protect the work, and they stay orders.
+DESCRIBED_WITHOUT = re.compile(
+    r"(?!\w+\s+(?:\w+ly\s+)?(?:alter|chang|edit|modif|touch)\w*\s+(?:\S+\s+){1,4}?(?:files?|fichiers?|code|tests?|interfaces?|modules?|names?|drawings?"
+    r"|documents?|functions?|class(?:es)?|scripts?|api|schemas?|contracts?)\b)"
+    r"(?:without|sans)\s+(?:\w+ly\s+)?\w+\s+" + INDEFINITE, re.I)
+# "Stop a run now" and "stop an agent that you started" stay orders: the target names a present run or a person of the discussion.
+# "Stop an upload to the archive" stays an order too: a description states when the function stops its object.
+DESCRIBED_STOP = re.compile(r"(?=.*\b(?:after|when|once|for \d+|its|apr[\u00e8e]s|quand|lorsqu\w+|d[\u00e8e]s|son|sa|ses)\b)(?!.*\b" + STOP_TIME + r"$)(?!.*\b(?:please|merci|running|currently|en cours|i|me|my|we|us|our|you|your|je|nous|tu|vous)\b)"
+                            + INDEFINITE, re.I)
 # "Without renaming a column and leave the drawing unchanged", "stop a timer and the pump": a second object of its own.
 FURTHER_ORDER = re.compile(r"(?:\b(?:and|or|but|et|ou|mais)|,)\s+(?:(?:then|puis)\s+)?(?:" + DEFINITE
                            + r"|(?:leave|keep|do\s+not|don['’]?t|never|no|not|without|ne|sans)\b)", re.I)
@@ -2636,6 +2643,10 @@ FUNCTION_NOUN = re.compile(r"(?:(?:the|an?|la|le|une?)\s+)?(?:helper|function|me
 ORDER_START = re.compile(
     r"(?:please|pls|kindly|you|can|could|would|will|let['’]?s|i|we|veuillez|merci|now|then"
     r"|fix|repair|correct|refactor|review|audit|continue|resume|execute|investigate|inspect|examine|update|improve"
+    r"|build|implement|develop|design|find|search|look|check|explain"
+    # A new part of a program is work for the assistant: "write a reader without deleting an old test".
+    r"|(?:write|create|add|make|introduce|generate|[ée]cri\w+|ajoute\w*|cr[ée]e\w*)\s+(?:an?|une?)\s+(?:[\w-]+\s+){0,3}?(?:parser|reader|writer|helper|function|method"
+    r"|class|module|script|test|command|cache|interface|tool|check|feature|fonction|m[ée]thode|classe|outil)"
     r"|corrige\w*|r[ée]pare\w*|v[ée]rifie\w*|reprend\w*|continue\w*|ex[ée]cute\w*)\b|[^\W\d_]+\s+" + DEFINITE, re.I)
 NAMED_THING = re.compile(r"\ufff0|[\w-]/[\w-]|\w_\w|\b[\w-]+\.[a-z]{2,4}\b", re.I)
 
@@ -2645,8 +2656,8 @@ def described_function(text, names):
 
     `search` holds the words that `request_names` leaves out. `text` holds the clauses that describe a function, and `order` the
     rest of the text. `order` is None when no part describes one. "Stop a process group after its launcher ended" and "write an archive without overwriting an
-    existing file" describe one. An order names a definite object, everything or nothing, or it addresses the assistant. A
-    sentence that starts with a negation is always an order.
+    existing file" describe one. An order names a definite object, everything, nothing or any object, or it addresses the
+    assistant. A sentence that starts with a negation is always an order. A doubt keeps the order, and the search reads its words.
     """
     if text is None or "helpers" not in names or not set(names) <= set(PASSAGE_SOURCES):
         return None
@@ -3402,8 +3413,14 @@ def suggestion_route(store, prompt):
     # A rule alone does not make conversation a task. A rule on a named object has a match.
     matched = bool(related) and any("match" in row for row in related["references"])
 
-    def answer(work=None):
-        lead = "Work instructions: " + encode(work).decode() + "\n" if work else ""
+    # The field `permissions` holds the restrictions on an edit or on another kind of work. Each other restriction stands here.
+    refused = [value for row in found["permissions"].values() for value in row["refused"]]
+    limits = [value for value in request_parts(prompt)[1] if value not in refused]
+    shorter = [f"{len(limits)} restrictions stand in the request; read them there"]
+
+    def answer(work=None, limits=limits):
+        lead = "Restrictions of the request: " + encode(limits).decode() + "\n" if limits and (work or suggestion or matched) else ""
+        lead += "Work instructions: " + encode(work).decode() + "\n" if work else ""
         if matched:
             lead += suggestion + " " if suggestion else ""
             return recall_fit({}, related, lambda payload: hook_context(lead + "Earlier work: " + encode(payload).decode()))
@@ -3412,10 +3429,11 @@ def suggestion_route(store, prompt):
 
     if asks and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")
                                        or reviews_object(found["kinds"], request_names(prompt)[0])):
-        response = fit_work(work_forms(found, route_obligations(None, found), prompt), answer)
-        if response is not None:
+        forms = work_forms(found, route_obligations(None, found), prompt)
+        response = fit_work(forms, answer) or limits and fit_work(forms, lambda work: answer(work, shorter))
+        if response:
             return response
-    return answer()[0] or {}
+    return answer()[0] or limits and answer(limits=shorter)[0] or {}
 
 
 LANGUAGE_NOTICE = ("The stop patterns read English and French. They know no first word and fewer than one of four words of this "
@@ -11709,7 +11727,7 @@ def passage_rows(store, source, ask, shape):
     hits, words = passages.search(index, ask)
     rows, kind = [], {"documents": "document", "helpers": "helper"}[source]
     for hit in hits:
-        place, lines = f"{hit.name}#L{hit.first}", f"L{hit.first}" + (f"-L{hit.last}" if hit.last > hit.first else "")
+        place, lines = f"{hit.name}#L{hit.first}" + (f"C{hit.column}" if hit.column else ""), f"L{hit.first}" + (f"-L{hit.last}" if hit.last > hit.first else "")
         ident, reason, fields = shape(hit, place, lines)
         if folder := index.tests.get(hit.name):
             fields["origin"], reason = "test data", f"{reason}; the folder {folder} holds the tests of a program"
@@ -11734,7 +11752,7 @@ def find_documents(store, state, ask, objects=()):
 def find_helpers(store, state, ask):
     """Find a function, a method or a class by its name and description, and a project script by its names. No file runs."""
     def shape(hit, place, lines):
-        name, found = hit.row[4:]
+        name, found = hit.row[4:6]
         if name is None:
             return hit.name, "a name matches; read the script and its inputs before use", dict(labels=found)
         return place, "the name or the description matches; read the function and its callers before use", dict(

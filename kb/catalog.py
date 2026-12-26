@@ -130,6 +130,9 @@ def main():
     sub.add_parser('jsonl');sub.add_parser('triples')
     sub.add_parser('restore').add_argument('file',type=Path)
     a=p.parse_args()
+    if a.cmd=='restore':
+        from one_database import require_only
+        require_only(a.db,command='kb/catalog.py --db {found} restore FILE')
     db=sqlite3.connect(a.db.resolve().as_uri()+('?mode=rwc' if a.cmd in ('restore','reindex') else '?mode=ro'),uri=True)
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')

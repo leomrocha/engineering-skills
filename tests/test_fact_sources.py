@@ -559,8 +559,8 @@ class Merges(Facts):
     def test_merge_kbs_keeps_the_passages_of_both_files(self):
         self.load(fact('PA', valid_from='2020-01-01'), fact('PB', '700'))
         self.load(fact('PB', valid_until='2025-01-01'), fact('PC'), fact('PB', '700'), path=self.other)
-        output = self.dir / 'merged.sqlite3'
-        result = merge_kbs.merge(self.path, self.other, output)
+        output = self.path
+        result = merge_kbs.merge(self.path, self.other)
         self.assertEqual([c for c in result['conflicts'] if 'fact' in c['table']], [])
         self.assertEqual(sorted(self.supports(output)), [('PA', 'active', None), ('PB', 'active', '2025-01-01'), ('PC', 'active', None)])
         self.assertEqual(self.facts(output), [('5000', 'PA', None, None), ('700', 'PB', None, None)])
@@ -571,8 +571,8 @@ class Merges(Facts):
         self.load(fact('PA'), fact('PB'), path=self.other)
         with closing(ontology.open_db(self.other)) as db, db:
             ontology.end_support(db, self.rows('SELECT fact_id FROM kb_fact')[0][0], 'PB', DAY)
-        output = self.dir / 'merged.sqlite3'
-        result = merge_kbs.merge(self.path, self.other, output)
+        output = self.path
+        result = merge_kbs.merge(self.path, self.other)
         self.assertEqual(self.supports(output), [('PA', 'active', None), ('PB', 'active', None)])
         self.assertEqual([c['table'] for c in result['conflicts']], ['src_fact_passage'])
 

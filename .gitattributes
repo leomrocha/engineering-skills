@@ -1,0 +1,2 @@
+# An export of a commit holds the program files. The knowledge bases stay tracked, and each one has one database file.
+/kb/**/*.sqlite3 export-ignore

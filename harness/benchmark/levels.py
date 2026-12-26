@@ -196,6 +196,11 @@ def build_kb(task, path):
     return path
 
 
+def file_digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
 # ---------------------------------------------------------------- one call
 
 def tool_name(name):
@@ -306,7 +311,12 @@ class Runner:
         run = [sys.executable, '-B']
         subprocess.run([*run, str(ROOT / 'installers/native/build.py'), 'claude', str(work / 'market')], check=True, capture_output=True, cwd=ROOT)
         self.plugin = work / 'market/plugins' / PLUGIN
+        # Each call of a task reads this one file. No call gets a file of its own.
         self.bases = {name: build_kb(self.tasks[name], work / 'bases' / name / 'project.sqlite3') for name in names}
+        for path in self.bases.values():
+            self.index(path)
+            path.chmod(0o400)
+        self.base_digests = {name: file_digest(path) for name, path in self.bases.items()}
         self.index_bundled()
 
     def index_bundled(self):
@@ -320,16 +330,19 @@ class Runner:
                 self.database_notices.append(f'{alias}: {notice}')
                 self.progress(self.database_notices[-1])
 
+    def register(self, project, base):
+        """Name the one knowledge base of the task in the setting of the project (.engineering-skills/data.json)."""
+        if str(ROOT / 'kb') not in sys.path:
+            sys.path.insert(0, str(ROOT / 'kb'))
+        import project_catalog
+
+        project_catalog.add_path(project, base)
+
     def index(self, path):
         """Build the search index of one knowledge base, as the documentation tells the user. A fresh index costs no time."""
         env = dict(os.environ, XDG_CACHE_HOME=str(self.cache))
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/search_index.py'), 'build', '--db', str(path)], env=env, capture_output=True, text=True)
         need(done.returncode == 0, f'the search index of {path.name} failed: {done.stderr[-300:]}')
-
-    def drop_index(self, path):
-        name = hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:24]
-        for file in (self.cache / 'engineering-skills').glob(f'*/{name}*'):
-            file.unlink()
 
     def call(self, model, level, name, repetition):
         """Make one call. Return its record, or None when the account or the user stopped the run."""
@@ -341,9 +354,7 @@ class Runner:
         state.mkdir()
         shutil.copytree(CASES / 'documents' / name, project / 'documents')
         if level != 'alone':
-            (project / 'kb').mkdir()
-            shutil.copyfile(self.bases[name], project / 'kb/project.sqlite3')
-            self.index(project / 'kb/project.sqlite3')
+            self.register(project, self.bases[name])
         prompt = prompt_of(task)
         started, clock, expired = datetime.now(timezone.utc), time.monotonic(), False
         process = subprocess.Popen(command(self.client, model, level, task, self.plugin), cwd=project, env=environment(state, self.cache), text=True,
@@ -360,8 +371,7 @@ class Runner:
             with self.lock:
                 self.active.discard(process)
         seconds = time.monotonic() - clock
-        if level != 'alone':
-            self.drop_index(project / 'kb/project.sqlite3')
+        changed = level != 'alone' and file_digest(self.bases[name]) != self.base_digests[name]
         shutil.rmtree(base, ignore_errors=True)
         events = []
         for line in output.splitlines():
@@ -370,6 +380,8 @@ class Runner:
             except ValueError:
                 continue
         status, reason = outcome(events, process.returncode, errors, expired)
+        if changed:
+            status, reason = 'stop', f'the knowledge base of the task {name} changed during this call'
         if self.stopped.is_set() and status not in FINISHED:
             return None
         events = [cleaned(event) for event in events if isinstance(event, dict)]
@@ -698,7 +710,7 @@ def main(argv=None):
                     runner.execute(plan, args.concurrency)
                 stopped = runner.stop_reason
         wanted = [row for row in saved(folder).values() if row['task'] in chosen and row['level'] in levels and (not models or row['model'] in models)]
-        need(wanted, f'{folder} holds no call of this selection')
+        need(wanted, f'the run stopped: {stopped}' if stopped else f'{folder} holds no call of this selection')
         text, data = tables(*scored(folder, wanted))
         if args.json:
             print(json.dumps(dict(data, stopped=stopped), ensure_ascii=False))

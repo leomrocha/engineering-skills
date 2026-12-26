@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import secrets
 import stat
 import subprocess
 import sys
@@ -88,15 +89,22 @@ def turn_on(store, log=None):
 
 
 def _replace(path, data):
-    temporary = path.with_name(path.name + ".new")
-    _file(temporary, data)
-    os.replace(temporary, path)
+    # Each call has its own temporary name, so the file of a stopped call blocks no later one.
+    temporary = path.with_name(f"{path.name}.{secrets.token_hex(8)}.new")
+    try:
+        _file(temporary, data)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def turn_off(store):
-    """Stop the capture. Each file stays."""
+    """Stop the capture and store this setting. Each file stays."""
     config = Path(store.project) / incidents._CONFIG
-    if config.exists():
+    if not config.exists() and not config.is_symlink():
+        _folder(Path(store.project), Path(incidents._CONFIG).parent)
+        _file(config, (json.dumps(dict(enabled=False, path=EVENTS)) + "\n").encode())
+    else:
         incidents.settings(store, validate_destination=False)
         value = json.loads(config.read_text(encoding="utf-8"))
         if value["enabled"]:
@@ -124,6 +132,8 @@ def status(store):
     except FileNotFoundError as error:
         if not (Path(store.project) / incidents._CONFIG).exists():
             return dict(empty, text="No owner setting exists. eng_sk capture on creates it.")
+        if not incidents.settings(store, validate_destination=False)["enabled"]:
+            return dict(empty, capture="off", text="The owner turned the capture off. The project holds no event file.")
         return dict(empty, capture="unavailable", text=f"The file {Path(str(error.filename)).name} is absent.")
     except (OSError, ValueError, TypeError) as error:
         return dict(empty, capture="unavailable", text=str(error) if isinstance(error, ValueError) else type(error).__name__)

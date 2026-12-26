@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -577,7 +578,7 @@ class Catalog(unittest.TestCase):
         for script in KB.glob('*.py'):
             shutil.copy(script, runtime)
         for relative in (
-            'harness/__init__.py', 'harness/commands.py', 'harness/components.py',
+            'harness/__init__.py', 'harness/commands.py', 'harness/components.py', 'harness/incidents.py',
             'harness/local_models.py', 'harness/vector_models.py', 'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
         ):
             target = runtime.parent / relative
@@ -796,6 +797,40 @@ class ChangedPackage(unittest.TestCase):
         self.assertTrue(failed)
         self.assertIn('the package file kb/mcp-catalog.json holds invalid JSON at line 1, column 17. '
                       '1 package files of this server changed after its start: kb/mcp-catalog.json.', text)
+
+    def test_the_owner_capture_logs_each_call_once_and_changes_no_reply(self):
+        store = self.root / 'store.sqlite3'
+        statement_source(store, [('S-1', 'A secret valve closes.')]).close()
+        config = self.root / 'catalog.json'
+        config.write_text(json.dumps({'store': str(store)}))
+        project = self.root / 'project'
+        calls = [('search_kbs', dict(term='secret valve')), ('statement_source', dict(kb='store', id='absent')), ('list_kbs', {})]
+
+        def replies():
+            server = Exchange(self, self.package, '--config', config)
+            found = [server.ask('tools/call', name=name, arguments=args)['result'] for name, args in calls]
+            server.close()
+            return [(row['isError'], re.sub(r'"[a-z_]*(?:elapsed|time)[a-z_]*": *[0-9.e-]+', '', row['content'][0]['text'])) for row in found]
+
+        off = replies()
+        self.assertEqual([path.name for path in project.iterdir()], [])
+        events = project / '_local/events.md'
+        for folder in ('_local', '.engineering-skills'):
+            (project / folder).mkdir(mode=0o700)
+        events.touch(mode=0o600)
+        setting = project / '.engineering-skills/capture.json'
+        setting.write_text('{"enabled":true,"path":"_local/events.md"}')
+        setting.chmod(0o600)
+        self.assertEqual(replies(), off)
+        raw = events.read_text()
+        rows = [json.loads(line[len('ENGSK-INCIDENT v1 '):-len(' END')]) for line in raw.splitlines() if line]
+        self.assertEqual([(row['kind'], row['family'], row['name']) for row in rows],
+                         [('use', 'search', 'search_kbs'), ('use', 'record', 'statement_source')])
+        self.assertEqual((rows[1]['input_refs'], rows[1]['outcome']), (['absent'], 'refused' if off[1][0] else 'no match'))
+        self.assertNotIn('secret', raw)
+        events.chmod(0o400)
+        self.assertEqual(replies(), off)
+        self.assertEqual(events.read_text(), raw)
 
     def test_a_package_file_that_is_absent_or_damaged_from_the_start_is_named(self):
         for name, content, tail in (('kb/mcp-catalog.json', None, 'is absent'),

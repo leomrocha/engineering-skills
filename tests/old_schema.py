@@ -12,8 +12,8 @@ The environment variable KB_TEST_DB names another file. An installed package hol
 - fixture_database(path): writes a small synthetic SQLite file with the table fixture (label TEXT).
 - RUNTIME_DATABASE: the path of the database inside a runtime folder of the package.
 - add_runtime_database(runtime): puts a database at RUNTIME_DATABASE of an extracted runtime folder and
-  lists it in the key files of its engineering-package.json. The database is a copy of OLD_SCHEMA_DB, or
-  the synthetic fixture database when OLD_SCHEMA_DB is None.
+  lists it in the key files of its engineering-package.json. The default is the synthetic fixture database: no
+  test writes a second file of the engineering knowledge base.
 - build_runtime(folder): builds the package archive with scripts/package.py build and extracts it.
 """
 import contextlib
@@ -81,10 +81,11 @@ def fixture_database(path):
 def add_runtime_database(runtime, database=None):
     """Put a database at RUNTIME_DATABASE of the runtime folder and list it in the key files.
 
-    database: the source file. None gives OLD_SCHEMA_DB, or the synthetic fixture database when
-    OLD_SCHEMA_DB is None. An existing file at RUNTIME_DATABASE gets replaced."""
+    database: a small invented file. None gives the synthetic fixture database. An existing file at
+    RUNTIME_DATABASE gets replaced. A file below kb/ of the checkout gives an error."""
     runtime = Path(runtime)
-    database = database or OLD_SCHEMA_DB
+    if database is not None and Path(database).resolve().is_relative_to(ROOT / 'kb'):
+        raise ValueError(f'{database} is the one database file of a knowledge base: use an invented database')
     target = runtime / RUNTIME_DATABASE
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():

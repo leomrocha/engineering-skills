@@ -112,6 +112,37 @@ class PromoteGateTests(unittest.TestCase):
             db.execute("DELETE FROM source_document WHERE document_id='D2'")
         self.refused(self.promote(self.database('more', 'D1', 'D2', 'D3')), 'previous snapshot changed')
 
+    def add(self, *documents):
+        with closing(sqlite3.connect(self.first)) as db, db:
+            db.executemany("INSERT INTO source_document(document_id,issuer,title) VALUES(?,'Fixture','Guide')", [(name,) for name in documents])
+
+    def test_an_import_into_the_one_file_replaces_the_selection(self):
+        self.select_first()
+        earlier = receipt(self.first)
+        self.add('D3')
+        done = self.promote(self.first)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.selected()['current'], self.selected()['previous']), (receipt(self.first), earlier))
+        self.assertEqual(len(list(self.root.glob('*.sqlite3'))), 1)
+
+    def test_a_lost_or_replaced_record_of_the_one_file_is_refused(self):
+        for change in ("DELETE FROM source_document WHERE document_id='D2'", "UPDATE source_document SET title='Other' WHERE document_id='D1'"):
+            with self.subTest(change=change):
+                self.selection.unlink(missing_ok=True)
+                self.first.unlink()
+                self.first = self.database('first', 'D1', 'D2')
+                self.select_first()
+                with closing(sqlite3.connect(self.first)) as db, db:
+                    db.execute(change)
+                self.refused(self.promote(self.first), 'candidate loses or replaces existing records')
+
+    def test_a_selection_of_an_earlier_version_without_records_names_the_cause(self):
+        self.select_first()
+        self.selection.write_text(json.dumps(dict(current=receipt(self.first), previous=None)))
+        self.before = self.selection.read_bytes()
+        self.add('D3')
+        self.refused(self.promote(self.first), 'holds no record of the earlier content')
+
     def test_first_candidate_that_fails_the_knowledge_tests_writes_no_selection(self):
         self.assertNotEqual(self.promote(self.first, stub='fail').returncode, 0)
         self.assertFalse(self.selection.exists())

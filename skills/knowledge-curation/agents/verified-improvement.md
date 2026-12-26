@@ -25,7 +25,7 @@ The coordinator gives you:
 - `batch`: the batch ID.
 - `handoff`: the handoff object.
 - `handoff_sha256`: the SHA-256 of the handoff, from `logbook.py STORE status`.
-- `groups`: optional. The reply of `logbook.py STORE groups`. It needs no batch.
+- `groups`: optional. The reply of `logbook.py STORE groups`. It needs no batch. When `damaged` holds a row with the state `not readable`, name these entries as absent.
 - `entries`: optional. The reply of `logbook.py STORE read improvement`: the entries that this reader has not processed.
 - `owner`: the owner of the result.
 - `output`: path of the result file.

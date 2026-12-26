@@ -1,14 +1,18 @@
-"""Command merge-kbs: merge two engineering-skills knowledge base databases into a new database file.
+"""Command merge-kbs: merge the rows of one engineering-skills knowledge base database into another one.
 
 Terms:
-  into database: the database file of --into. The output database starts as a copy of it.
-  from database: the database file of --from. The command adds its rows to the output database.
-  output database: the new file of --output.
+  into database: the database file of --into before the merge.
+  from database: the database file of --from. The command adds its rows to the file of --into.
+  output database: the file of --into after the merge.
 
 The command runs only on a user request. No build step runs it. The build imports and merges no engineering-skills
 knowledge base of the source list (sources.jsonl). kb/update_kbs.py adds the new package rows to the user copy of the
-same knowledge base; this command merges two different knowledge bases. The command opens both input files
-read-only: the two input files stay unchanged.
+same knowledge base; this command merges two different knowledge bases. The command opens the from database
+read-only.
+
+One file: the command writes into the file of --into, in one transaction. An error, a full disk or a stopped process
+leaves the content of before the command. The command writes no second database file: with an --output that names
+another file, it computes the result, writes nothing, and the reply holds "written": false.
 
 Schema: each table, column, index and view of the from database that the into database does not hold enters the
 output database first (update_kbs._sync_schema). A table without the row time columns gets them
@@ -52,13 +56,13 @@ and writes each link or each change.
     of an entity of the into database.
   - kb_meaning, reason entity_has_meaning_in_domain: an added from meaning of an entity that holds a meaning of the
     into database in the same domain. A concept keeps one meaning record for each domain.
-The command reads the records of the into database through a read-only attach of the --into file, and keeps the keys
-of the added entities and meanings in a temporary table: the link rules hold no table in memory.
+Before the first change, the command puts the canonical forms and the meaning keys of the into database into temporary
+tables, and it keeps the keys of the added entities and meanings in a third one: the link rules hold no table in memory.
 
 After the rows: the command rebuilds the FTS5 search indexes when it added or changed a row
 (update_kbs._rebuild_indexes). An output database with an ontology layer of an earlier package
 (ontology.marks_upgrade_needed) then gets the current layer (update_kbs._upgrade_marks runs ontology.create), and the
-result key marks_upgrade is true. Either input can give this state: the into database through the copy, the from
+result key marks_upgrade is true. Either input can give this state: the into database itself, the from
 database through a column of an earlier layer (kb_meaning.definition_status). ontology.create runs every step of
 ontology.upgrade. Two of these steps can delete rows of an earlier layer: drop_removed_tables drops the tables that
 left the layer, and upgrade_decisions deletes each lexical form of a form decision that no meaning uses.
@@ -68,12 +72,11 @@ key (PRAGMA foreign_key_check) under foreign_key_problems. The key reasoning sta
 output is earlier than a changed assertion or rule.
 
 Command:
-  merge_kbs.py --into DB --from DB --output DB
-The result is one JSON object on stdout. An error gives {"error": TEXT} on stderr and the exit code 2; the output
-file then does not exist.
+  merge_kbs.py --into DB --from DB [--output DB]
+The result is one JSON object on stdout. An error gives {"error": TEXT} on stderr and the exit code 2; the file of
+--into is then unchanged.
 """
 import argparse
-from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -81,13 +84,13 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import marks  # noqa: E402
+import one_database  # noqa: E402
 import ontology  # noqa: E402
 import reasoning  # noqa: E402
 from row_write import TIME_COLUMNS, add_time_columns, content_columns, has_times, time_tables, write  # noqa: E402
 from update_kbs import _rebuild_indexes, _sync_schema, _upgrade_marks  # noqa: E402
 
 SOURCE = 'merge_from'
-INTO = 'merge_into'
 # Tables that the remap rule of rule 4 (module text) leaves out. A same_iri link of kb_entity maps only the foreign
 # key columns that reference kb_entity; the result lists it under links, not under remapped.
 NO_REMAP = frozenset({'kb_entity'})
@@ -354,13 +357,27 @@ CANONICAL = ("SELECT DISTINCT m.entity_id,f.normalized,f.language FROM {s}.kb_me
              "ON f.form_id=mf.form_id")
 
 
-def _links(db, result):
+def _before_the_merge(db):
+    """Put the keys of the into database that the link rules read into temporary tables. Return (forms, meanings): True for
+    each table that the function wrote."""
+    db.execute('CREATE TEMP TABLE merge_added(table_name TEXT NOT NULL, record)')
+    forms, meanings = _has_forms(db, 'main'), _has_columns(db, 'main', 'kb_meaning', ['meaning_id', 'entity_id', 'domain_id'])
+    if forms:
+        db.execute('CREATE TEMP TABLE into_form AS ' + CANONICAL.format(s='main'))
+        db.execute('CREATE INDEX temp.into_form_key ON into_form(normalized,language)')
+    if meanings:
+        db.execute('CREATE TEMP TABLE into_meaning AS SELECT meaning_id,entity_id,domain_id FROM main.kb_meaning')
+        db.execute('CREATE INDEX temp.into_meaning_key ON into_meaning(entity_id,domain_id)')
+    return forms, meanings
+
+
+def _links(db, result, forms, meanings):
     """The link rules same_canonical_form and entity_has_meaning_in_domain (module text), and the count of the
-    kb_fact rows of each same_iri link. The rules read the into database from the attached --into file."""
+    kb_fact rows of each same_iri link. forms, meanings: the result of _before_the_merge."""
     added = 'SELECT record FROM temp.merge_added WHERE table_name=? ORDER BY rowid'
-    if _has_forms(db, 'main') and _has_forms(db, INTO):
+    if forms:
         mine = CANONICAL.format(s='main') + ' WHERE m.entity_id=?'
-        theirs = CANONICAL.format(s=INTO) + ' WHERE f.normalized IS ? AND f.language IS ?'
+        theirs = 'SELECT entity_id FROM temp.into_form WHERE normalized IS ? AND language IS ?'
         for (entity,) in db.cursor().execute(added, ('kb_entity',)):
             seen = set()
             for _, normalized, language in db.execute(mine, (entity,)).fetchall():
@@ -370,11 +387,11 @@ def _links(db, result):
                     seen.update(others)
                     result['links'].append(dict(table='kb_entity', record=entity, reason='same_canonical_form',
                                                 into=others, normalized=normalized, language=language))
-    if _has_columns(db, INTO, 'kb_meaning', ['meaning_id', 'entity_id', 'domain_id']):
+    if meanings:
         for (meaning,) in db.cursor().execute(added, ('kb_meaning',)):
             entity, domain = db.execute('SELECT entity_id,domain_id FROM main.kb_meaning WHERE meaning_id=?',
                                         (meaning,)).fetchone()
-            others = [r[0] for r in db.execute(f'SELECT meaning_id FROM {INTO}.kb_meaning WHERE entity_id IS ? '
+            others = [r[0] for r in db.execute('SELECT meaning_id FROM temp.into_meaning WHERE entity_id IS ? '
                                                'AND domain_id IS ? ORDER BY meaning_id', (entity, domain))]
             if others:
                 result['links'].append(dict(table='kb_meaning', record=meaning, reason='entity_has_meaning_in_domain',
@@ -386,74 +403,57 @@ def _links(db, result):
                                            'object=?', (link['record'],) * 3).fetchone()[0]
 
 
-def merge(into_db, from_db, output):
-    """Merge the from database into a copy of the into database at output (module text). Return the result record."""
-    into_db, from_db, output = Path(into_db), Path(from_db), Path(output)
+def merge(into_db, from_db, output=None):
+    """Merge the from database into the into database in one transaction (module text). Return the result record.
+
+    output: the into database or None. With another file, the function computes the result and writes nothing."""
+    into_db, from_db = Path(into_db), Path(from_db)
     for path in (into_db, from_db):
         if not path.is_file():
             raise ValueError(f'{path}: no such file')
     if into_db.resolve() == from_db.resolve():
         raise ValueError(f'{into_db}: --into and --from name the same file')
-    if output.exists():
-        raise ValueError(f'{output}: the file exists; give the path of a new file')
-    result = dict(into=str(into_db), output=str(output), tables={}, totals={}, conflicts=[], remapped=[], links=[])
+    result = dict(into=str(into_db), output=str(into_db), tables={}, totals={}, conflicts=[], remapped=[], links=[])
     result['from'] = str(from_db)
-    db = None
+    db = one_database.open_whole(into_db, (SOURCE, from_db))
     try:
-        # The backup creates the output file: each error from here on removes it.
-        with closing(sqlite3.connect(into_db.resolve().as_uri() + '?mode=ro', uri=True)) as source, \
-                closing(sqlite3.connect(output)) as copy:
-            source.backup(copy)
-        db = sqlite3.connect(output.resolve().as_uri() + '?mode=rw', uri=True)
-        db.execute('PRAGMA foreign_keys=OFF')
-        db.execute(f'ATTACH DATABASE ? AS {SOURCE}', (from_db.resolve().as_uri() + '?mode=ro',))
-        db.execute(f'ATTACH DATABASE ? AS {INTO}', (into_db.resolve().as_uri() + '?mode=ro',))
-        db.execute('CREATE TEMP TABLE merge_added(table_name TEXT NOT NULL, record)')
-        with db:
-            db.execute('BEGIN IMMEDIATE')
-            result['time_columns_added'] = add_time_columns(db)
-            result['created'], result['columns_added'] = _sync_schema(db, SOURCE)
-            add_time_columns(db)
-            if ontology.has_support_table(db):
-                ontology.add_support_table(db)
-            tables = set(time_tables(db, SOURCE))
-            remap = {t: {} for t in _remap_tables(db, tables)}
-            if 'kb_entity' in tables:
-                remap['kb_entity'] = {}
-            for table in _table_order(db, tables):
-                _merge_table(db, table, remap, result)
-            if ontology.has_support_table(db):
-                for fact, in db.execute(f"SELECT DISTINCT fact_id FROM main.{ontology.SUPPORT_TABLE} JOIN main.kb_fact "
-                                        "USING(fact_id) WHERE origin='asserted'").fetchall():
-                    ontology.settle_fact(db, fact)
-            _links(db, result)
-            if result['totals'].get('added') or result['totals'].get('merged'):
-                result['indexes_rebuilt'] = _rebuild_indexes(db)
-        db.execute('DROP TABLE temp.merge_added')
-        db.execute(f'DETACH DATABASE {SOURCE}')
-        db.execute(f'DETACH DATABASE {INTO}')
+        known = _before_the_merge(db)
+        result['time_columns_added'] = add_time_columns(db)
+        result['created'], result['columns_added'] = _sync_schema(db, SOURCE)
+        add_time_columns(db)
+        if ontology.has_support_table(db):
+            ontology.add_support_table(db)
+        tables = set(time_tables(db, SOURCE))
+        remap = {t: {} for t in _remap_tables(db, tables)}
+        if 'kb_entity' in tables:
+            remap['kb_entity'] = {}
+        for table in _table_order(db, tables):
+            _merge_table(db, table, remap, result)
+        if ontology.has_support_table(db):
+            for fact, in db.execute(f"SELECT DISTINCT fact_id FROM main.{ontology.SUPPORT_TABLE} JOIN main.kb_fact "
+                                    "USING(fact_id) WHERE origin='asserted'").fetchall():
+                ontology.settle_fact(db, fact)
+        _links(db, result, *known)
+        if result['totals'].get('added') or result['totals'].get('merged'):
+            result['indexes_rebuilt'] = _rebuild_indexes(db)
         if _upgrade_marks(db):
             result['marks_upgrade'] = True
-        with db:
-            db.execute('BEGIN IMMEDIATE')
-            result['marks'] = marks.apply(db)
+        result['marks'] = marks.apply(db)
         result['foreign_key_problems'] = [dict(table=r[0], rowid=r[1], parent=r[2])
                                           for r in db.execute('PRAGMA main.foreign_key_check')]
         result.update(reasoning.run_note(db))
-    except BaseException:
-        if db is not None:
-            db.close()
-        output.unlink(missing_ok=True)
-        raise
-    db.close()
+        one_database.finish(db, into_db, output, result, f'kb/merge_kbs.py --into {into_db} --from {from_db}')
+    finally:
+        db.close()
     return result
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--into', type=Path, required=True, help='database file whose copy takes the rows')
+    parser.add_argument('--into', type=Path, required=True, help='database file that takes the rows')
     parser.add_argument('--from', dest='source', type=Path, required=True, help='database file that gives the rows')
-    parser.add_argument('--output', type=Path, required=True, help='new file of the merged database')
+    parser.add_argument('--output', type=Path,
+                        help='the file of --into; with another file the command writes no database and reports the result only')
     args = parser.parse_args(argv)
     result = merge(args.into, args.source, args.output)
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))

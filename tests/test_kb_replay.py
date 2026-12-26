@@ -459,8 +459,9 @@ class Replay(unittest.TestCase):
         (batch / 'records.json').write_text(json.dumps(dict(facts=[
             dict(triple=['ex:item', 'ex:reported', 'value'], object_kind='literal', passage_id='psg:spec:0001')])))
         load_sources.mark_batch_ready(batch)
-        targets = [self.root / f'candidate{i}.db' for i in range(2)]
+        targets = [self.root / f'candidate{i}' / 'kb.db' for i in range(2)]
         for target in targets:
+            target.parent.mkdir()
             ontology.open_db(target, 'init').close()
         keys = []
         for target in targets + targets:
@@ -495,8 +496,9 @@ class Replay(unittest.TestCase):
                      segments=[dict(segment_type='figure', page_number=1, text='Plan')])
         (batch / 'media.jsonl').write_text(json.dumps(media))
         load_sources.mark_batch_ready(batch)
-        target, independent = self.root / 'first.db', self.root / 'second.db'
+        target, independent = self.root / 'first/kb.db', self.root / 'second/kb.db'
         for path in (target, independent):
+            path.parent.mkdir()
             ontology.open_db(path, 'init').close()
         args = batch, target, 'revA'
         with patch.object(ontology.RecordLoader, 'load', side_effect=RuntimeError('interrupt')):

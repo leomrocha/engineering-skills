@@ -352,7 +352,12 @@ class TableImportBuildTest(unittest.TestCase):
         self.build()
         self.write_maps()
         self.build()
-        other, out = self.tmp / 'paged.sqlite3', self.tmp / 'paged-out'
+        other, out = self.tmp / 'paged/kb.sqlite3', self.tmp / 'paged-out'
+        maps = [table_import.map_path(self.tmp, name) for name in 'qs']
+        for path in [self.tmp / 'kb.json', self.tmp / 'checks.json', *maps]:
+            target = other.parent / path.relative_to(self.tmp)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(path.read_bytes())
         write_language_results(out)
         with mock.patch.object(table_import, 'BATCH_ROWS', 1):
             build.build(other, self.listing, out, 3, language_check='log')

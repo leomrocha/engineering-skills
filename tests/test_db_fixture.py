@@ -33,6 +33,12 @@ class FixtureTests(unittest.TestCase):
             self.assertEqual(self.db.execute('SELECT value FROM data').fetchall(), [(1,)])
         self.assertFalse(target.parent.exists())
 
+    def test_a_database_of_a_knowledge_base_is_no_source(self):
+        folder = Path(__file__).resolve().parents[1] / 'kb'
+        with mock.patch.object(db_fixture, '_snapshot', side_effect=AssertionError('a copy')), self.assertRaisesRegex(ValueError, 'one database file'):
+            with db_fixture.mutable_fixture(folder / 'schema.sql'):
+                self.fail('accepted a knowledge base')
+
     def test_cleanup_on_setup_failure(self):
         def fail(source, target):
             self.folder = target.parent

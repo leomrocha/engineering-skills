@@ -335,6 +335,15 @@ def _table_names(db):
     return frozenset(row['name'] for row in db.execute('PRAGMA main.table_list') if row['type'] == 'table')
 
 
+MEANING_COLUMNS = {      # the columns that meanings() reads
+    'kb_meaning': set('meaning_id entity_id domain_id definitions definition definition_kind authority valid_from valid_until passage_id '
+                      'reference_title reference_uri reference_edition reference_locator'.split()),
+    'kb_meaning_form': {'meaning_id', 'form_id', 'form_type'},
+    'kb_lexical_form': {'form_id', 'written_form', 'language'},
+    'kb_domain': {'domain_id', 'label'},
+}
+
+
 def table_names(db):
     # SQLite reads every view for this list, so each record of a page would pay for it again.
     return file_value(db, 'table_names', _table_names)
@@ -747,8 +756,9 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
                     fact['annotations'] = annotations
             if fact.get('object_kind')=='entity':
                 object_entities.setdefault(fact['object'],None)
-            if (fact['subject'].startswith(OCCURRENCE_PREFIX) or fact['predicate'].startswith(OCCURRENCE_PREFIX)
-                    or fact['object_kind']=='entity' and fact['object'].startswith(OCCURRENCE_PREFIX)):
+            # A server can lack the rule of the file that forbids an absent value.
+            if (any((fact[key] or '').startswith(OCCURRENCE_PREFIX) for key in ('subject', 'predicate'))
+                    or fact['object_kind']=='entity' and (fact['object'] or '').startswith(OCCURRENCE_PREFIX)):
                 fact['record_role'] = 'source-evidence-occurrence'
         object_forms=fact_object_forms(db,object_entities)
         if exact_id is None:
@@ -1096,7 +1106,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
 
     storage is the Storage object that catalog_metadata planned. With selected None, an alias with a server route stays for
     the call that needs it. opened holds the descriptions of the files that another call of this function already opened.
-    A server collection stands in the description as _server and has no connection in the second dictionary.
+    A server collection stands in the description as _server, and its connection is the working copy of kb/postgres_store.py.
     With wait false, a file whose first check runs has the key _checking with the path in its description, and no connection."""
     if metadata is None:
         storage = Storage(project) if storage is None else storage
@@ -1123,6 +1133,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                 if copy.server is not None:
                     stack.callback(copy.server.close)
                     info.update(layers=list(copy.server.layers), tools=copy.server.tools, _server=copy.server, _opened=True)
+                    connections[alias] = copy.server.copy(path)
                     continue
                 if copy.fault is not None:
                     raise copy.fault
@@ -1356,10 +1367,6 @@ def compact_inventory_result(catalog, databases, aliases, total, page, wire_limi
                          if tool in tools)
             rows.append(dict(kb=alias, availability='available', kinds=sorted(set(kinds)), tools=tools,
                              revision=revision, impact_kinds=impact_kinds(info), **published_copy(info, databases)))
-        elif info is not None and '_server' in info:
-            rows.append(dict(kb=alias, availability='available', kinds=info['_server'].kinds(), revision=info['_server'].token,
-                             tools=[*info['tools'], *(['fact_record'] if 'facts' in info['tools'] else [])], impact_kinds=[],
-                             **published_copy(info, databases)))
         else:
             status = 'absent' if info is None else info.get('_availability', 'unavailable')
             reason = 'unknown KB alias' if info is None else info.get('error', 'the source is unavailable')
@@ -1473,12 +1480,6 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         if pin is not None:
             from catalog_search import catalog_revision, record_digest, record_state
             alias = args['kb']
-            server = catalog.get(alias, {}).get('_server')
-            if server is not None:      # the transaction of the server reads one revision
-                if pin != server.token:
-                    raise ValueError('source revision changed, repeat the exact lookup under current access')
-                reply = execute(databases, name, {key: value for key, value in args.items() if key != 'source_revision'})
-                return dict(reply, source_revision=pin)
             if (not re.fullmatch(r'[0-9a-f]{64}', pin) or alias not in databases
                     or catalog_revision(databases[alias], catalog[alias])[0] != pin):
                 raise ValueError('source revision changed, repeat the exact lookup under current access')
@@ -1505,7 +1506,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 authorize(args)
             return search_kbs(databases, catalog, args, dispatch, read_records, providers, observe)
         if name == 'search_autocomplete':
-            from search_index import autocomplete
+            from search_recovery import word_index
             limit,offset=settings.count_limit(args.get('limit'),100),args.get('offset',0)
             if offset<0:
                 raise ValueError('offset must be nonnegative')
@@ -1517,19 +1518,15 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                                     else (None,None))) for kb in names]
             before=versions()
             for kb in names:
-                if '_server' in catalog.get(kb,{}):
-                    states.append(dict(kb=kb,outcome='incomplete',index='postgresql',
-                                       reason='the copy postgresql does not support search_autocomplete; search_kbs searches it'))
-                    continue
                 if kb not in databases:
                     states.append(dict(kb=kb,outcome='unavailable',reason=catalog.get(kb,{}).get('error','unknown KB')))
                     continue
                 try:
-                    response=autocomplete(databases[kb],kb,args['term'],None,deadline)
+                    response=word_index(databases[kb]).autocomplete(databases[kb],kb,args['term'],None,deadline)
                     for row in response['suggestions']:
                         terms[row['term']]=terms.get(row['term'],0)+row['documents']
                     states.append(dict(kb=kb,outcome='complete' if response['index']=='ready' else 'incomplete',
-                                       index=response['index'],
+                                       index='postgresql' if '_server' in catalog.get(kb,{}) else response['index'],
                                        **({'reason':response['reason']} if 'reason' in response else {})))
                 except (OSError,ValueError,sqlite3.Error) as exc:
                     states.append(dict(kb=kb,outcome='incomplete',reason=str(exc)))
@@ -1555,25 +1552,27 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
         if 'error' in info:
             raise ValueError(alias + ': ' + info['error'])
         if '_server' in info:
-            server = info['_server']
-            if name not in server.supported:
-                raise ValueError(f'{alias} does not support {name}: the copy postgresql gives ' + ', '.join(server.supported) +
+            if name not in info['_server'].supported:
+                raise ValueError(f'{alias} does not support {name}: the copy postgresql gives ' + ', '.join(info['_server'].supported) +
                                  '. The route sqlite and an offline copy give the other tools')
-            params = {key: value for key, value in args.items() if key not in ('kb', 'source_revision')}
-            if name == 'facts':     # the server has its own time limit
-                params = dict({'limit': CASE_LIMIT}, **{key: value for key, value in params.items() if key != 'time_limit'})
             try:
-                found = server.reply(name, params, info.get('_annotation_extensions'))
+                if name in SEARCH and args.get('term'):
+                    info['_server'].searchable()
+                return served(name, answer(databases, name, args, alias, info), databases[alias], args)
             except StoreFault as fault:
                 raise ValueError(f'{alias}: {fault}') from None
-            if name == 'facts' and 'time_limit' in args:
-                found['filters_not_applied'] = ['time_limit']
-            if 'page' in found:
-                found.update(recovered(databases, alias, name, params, found['page']), cache_identity=None,
-                             query={'tool': name, **{key: value for key, value in args.items() if not key.startswith('_')}})
-                if name == 'facts':
-                    found['page'] = following_call(name, args, found['page'])
-            return {'kb': alias, **found}
+        return answer(databases, name, args, alias, info)
+
+    def served(name, reply, db, args):
+        """The reply of a server collection. Each list and each exact read also names the revision."""
+        from catalog_search import record_digest
+        if name in SEARCH or name in SOURCES or name == 'fact_record':
+            reply.setdefault('revision', db.token)
+        record = exact_record(name, args, reply.get('result'))
+        return dict(reply, record_sha256=record_digest(db, *record)) if record else reply
+
+    def answer(databases, name, args, alias, info):
+        """The reply of a tool that reads one source."""
         if name == 'impact':
             if 'impact' not in published(alias, info, databases).get('tools', ()):
                 raise ValueError(alias + ' does not support impact')
@@ -2032,7 +2031,7 @@ CALL_MODULES = ('collection_store', 'harness.local_models', 'harness.vector_mode
 def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=None):
     """Own a lazy reader on the serving thread for each permitted connection interval."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from harness import components
+    from harness import components, incidents
     from harness.state import Store
 
     store = Store(session=session)
@@ -2052,7 +2051,7 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
             nonlocal handler
             if handler is None:
                 handler = reader.enter_context(open_dispatch(store.project))
-            return handler(db, name, args)
+            return incidents.observed(store, name, lambda: handler(db, name, args), args)
 
         serve(None, dispatch, schemas=schemas, enabled=enabled, package=package)
 

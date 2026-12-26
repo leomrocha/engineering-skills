@@ -1,26 +1,33 @@
-"""Read one knowledge collection from PostgreSQL: exact records, lists, the text search and row counts.
+"""Read one knowledge collection from PostgreSQL: a working copy of its visible records, the search candidates and row counts.
 
 Only kb/collection_store.py loads this module, for a route with PostgreSQL. Each call of the knowledge server opens its own
 connection with one read-only transaction, so a reply reads one revision and a removed right has effect at the next call.
+The functions that read a file read the WorkingCopy, so both stores have one definition of the records, the order and the rules.
 kb/RESOURCES.md, section "Choose the storage of a project", describes the tables that a server must hold.
 """
+from collections import Counter, OrderedDict
 from contextlib import contextmanager, suppress
+import functools
 import hashlib
+import importlib.util
+import itertools
+import json
 import logging
 import math
 import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import struct
 import threading
 import time
 
 from annotation_schema import public_annotations
-from catalog_ranking import UNSPACED_SCRIPT, rank
 from collection_store import PROFILE_DEFAULTS, StoreFault, profile_password, profiles_file
 from fact_attestations import OCCURRENCE_PREFIX
-from search_index import ANY, ANY_BEGINNING, WORD, _normalize, _unspaced, word_steps
+import search_index
+from search_index import WORD, _normalize, _unspaced
 
 SSL_REQUEST = struct.pack('!ii', 8, 80877103)
 BASE_TABLES = ('source_document', 'document_edition', 'document_section', 'source_statement')
@@ -29,23 +36,26 @@ SEARCH_TABLE = 'kb_search_text'
 # Kind -> list tool, table and ID column of its records.
 KINDS = {'statement': ('statements', 'source_statement', 'statement_id'), 'passage': ('passages', 'src_source_passage', 'passage_id'),
          'fact': ('facts', 'kb_fact', 'fact_id')}
+UNREAD_KINDS = {'discovery_record': 'discovery', 'resource_revision': 'resource', 'media_reference': 'media'}
 LIST_KINDS = {tool: kind for kind, (tool, _, _) in KINDS.items()}
 SOURCE_KINDS = {'statement_source': 'statement', 'passage_source': 'passage'}
 COUNTS = {'documents': 'source_document', 'editions': 'document_edition', 'sections': 'document_section',
           'passages': 'src_source_passage', 'statements': 'source_statement', 'facts': 'kb_fact'}
-# The parts of a record that a file gives and that this copy does not read. A reply names them: they are not empty.
-ABSENT_FIELDS = {
-    'statement': ('ontology_meanings', 'replaced_by_editions', 'record_state'),
-    'passage': ('ingestion_outputs', 'source_digest', 'replaced_by_editions', 'record_state'),
-    'fact': ('object_entity', 'direct_attestations', 'inferred_support', 'derivation', 'conflicts', 'replaced_by_editions', 'record_state'),
-}
-MODES = ('auto', 'exact', 'phrase', 'substring')
-FILTERS = ('language', 'subject', 'media_types', 'annotation_filters', 'source_id', 'edition_id', 'source_kind',
-           'discovery_status', 'text_status', 'vector_models')
 # A passage is found by these search texts of its statement too, as in the word index of a file.
 STATEMENT_TEXTS = ('statement_id', 'alias', 'subject')
 UNSENDABLE = re.compile('[\0\ud800-\udfff]')
 ENVIRONMENT = threading.Lock()
+# The working copies that one process keeps for its next calls. With a row rule, each call compares the visible rows on the server first.
+COPIES_KEPT = 20
+COPIES = OrderedDict()
+COPIES_LOCK = threading.Lock()
+# The tables whose rows are records. Such a row keeps its stored columns, also the ID of a record that the reader cannot open.
+RECORD_TABLES = {'source_document', 'document_edition', 'document_section', 'source_statement', 'src_source_passage', 'src_document_item', 'subject',
+                 'kb_domain', 'kb_entity', 'kb_lexical_form', 'kb_meaning', 'kb_fact', 'kb_inference_rule', 'kb_reasoning_run', 'rule_version',
+                 'resource_revision', 'resource_snapshot', 'media_reference'}
+# Columns outside the key of a table that name the other end of a link.
+LINK_COLUMNS = {'kb_fact_premise': {'premise_fact_id'}, 'kb_fact_trace': {'rule_id', 'version'}, 'src_entity_occurrence': {'passage_id', 'meaning_id'},
+                'src_passage_link': {'passage_id', 'target_passage_id', 'target_entity_id', 'target_document_id', 'target_item_id'}}
 # The system asks an idle line for a sign of life. A lost computer then ends a statement without a time limit too.
 REPEAT_SECONDS = 0.1, 0.3       # the pauses before the second and the third test of an address that gives no answer
 KEEPALIVE = dict(keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
@@ -212,7 +222,8 @@ class Session:
             self.close()
             raise
 
-    def run(self, query, values=None):
+    def run(self, query, values=None, tuples=False):
+        """The rows of a statement as dictionaries, or as tuples."""
         psycopg = driver()
         for value in values or ():
             for text in value if isinstance(value, list) else (value,):
@@ -224,7 +235,7 @@ class Session:
         self.requests += 1
         try:
             with self.watch() as ended:
-                cursor = self.db.execute(query, values)
+                cursor = (self.db.cursor(row_factory=psycopg.rows.tuple_row) if tuples else self.db).execute(query, values)
                 return cursor.fetchall() if cursor.description else []
         except (psycopg.Error, OSError) as error:
             fault = self.silence() if ended.is_set() else statement_fault(self.profile['name'], error)
@@ -275,12 +286,14 @@ class Session:
         self.db.close()
 
 
-# The columns of a collection schema that the identity can read. An unreadable table gives one row without a column.
+# The columns of a collection schema, in their order. readable: the identity can read the table. limited: a row rule holds for it, or it
+# is a view, so its rows can change without a new revision.
 COLUMNS = """
-SELECT c.relname::text AS name, a.attname::text AS field, has_table_privilege(c.oid, 'SELECT') AS readable
+SELECT c.relname::text AS name, a.attname::text AS field, format_type(a.atttypid, NULL) AS type,
+  has_table_privilege(c.oid, 'SELECT') AS readable, c.relkind NOT IN ('r','p') OR row_security_active(c.oid) AS limited
 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-WHERE n.nspname=%s AND c.relkind IN ('r','p','v','m','f')"""
+WHERE n.nspname=%s AND c.relkind IN ('r','p','v','m','f') ORDER BY c.relname, a.attnum"""
 
 # The number of the server and of its database, or NULL without the right on the function. query_to_xml reads the function only
 # when the right exists, so the value needs no statement of its own.
@@ -335,9 +348,16 @@ class Collection:
             row = rows[0]
             self.revision, self.title, schema = row['revision'], row['title'], row['schema_name']
             self.identity, self.returned = identity_digest(row['identity']), None
-            self.fields, hidden = {}, set()
+            # {table: {column: type}} of the readable tables, the names of the other tables, and the tables with a row rule.
+            self.fields, self.hidden, self.limited = {}, set(), set()
             for column in session.run(COLUMNS, [schema]):
-                (self.fields.setdefault(column['name'], set()).add(column['field']) if column['readable'] else hidden.add(column['name']))
+                if column['readable']:
+                    self.fields.setdefault(column['name'], {})[column['field']] = column['type']
+                else:
+                    self.hidden.add(column['name'])
+                if column['limited']:
+                    self.limited.add(column['name'])
+            hidden = self.hidden
             needed = BASE_TABLES + (ONTOLOGY_TABLES if any(name in self.fields or name in hidden for name in ONTOLOGY_TABLES) else ())
             if any(name in hidden for name in needed):
                 raise StoreFault('permission', f'the identity of profile {self.profile} has no right to read a table of the collection')
@@ -349,26 +369,59 @@ class Collection:
             self.denied = 'permission' if SEARCH_TABLE in hidden else None
             from psycopg import sql
             session.run(sql.SQL('SET LOCAL search_path TO {}, pg_temp').format(sql.Identifier(schema)))
+            self.survey()
         except BaseException:
             session.close()
             raise
         from catalog_search import _token
         self.token = _token(['postgresql', collection, *(profile[name] for name in ('host', 'port', 'database', 'schema')), self.revision])
+        self.database = None
+        self.owner = [self.token, profile['user'], {name: list(fields) for name, fields in self.fields.items()}, sorted(self.limited), sorted(self.hidden)]
 
     @property
     def requests(self):
         return self.session.requests
 
+    def visible(self):
+        """The count and two sums over the visible rows of each table with a row rule and of each view. Equal values and an equal revision
+        mean equal rows, so a working copy of an earlier call can answer."""
+        from postgres_writer import OWN_TABLES
+        tables = sorted(self.limited & self.fields.keys() - set(OWN_TABLES))
+        query = ("SELECT '{}' AS name, count(*)::text AS count, sum(hashtextextended(r::text, 0))::text AS first, "
+                 'sum(hashtextextended(r::text, 1))::text AS second FROM {} r')
+        return self.session.run(' UNION ALL '.join(query.format(name.replace("'", "''"), named(name)) for name in tables) + ' ORDER BY 1') if tables else []
+
     def close(self):
+        if self.database is not None:
+            self.database.leave()
         self.session.close()
 
-    @property
-    def tools(self):
-        return ['statements', 'statement_source', *(('facts', 'passages', 'passage_source') if self.ontology else ())]
+    def copy(self, place=None):
+        """The working copy of this call. place: the path of the collection in the catalogue, which can name a file that does not exist."""
+        if self.database is None:
+            self.database = WorkingCopy.of(self, place)
+        return self.database
+
+    def survey(self):
+        """Set tools, in the order of capabilities of kb/mcp_catalog.py, and unread_kinds, the kinds of records that the collection holds
+        and that no tool reads from a server."""
+        import mcp_catalog
+        held, self.tools = self.fields.keys(), ['statements', 'statement_source']
+        cases = self.ontology and mcp_catalog.case_tables(held)
+        asked = {kind: f'SELECT 1 FROM {table}' for table, kind in UNREAD_KINDS.items() if table in held}
+        if cases:
+            asked['rule'] = "SELECT 1 FROM kb_inference_rule WHERE kind='case'"
+        row = self.session.run('SELECT ' + ', '.join(f'EXISTS ({query}) AS {name}' for name, query in asked.items()))[0] if asked else {}
+        self.unread_kinds = [kind for kind in asked if kind != 'rule' and row[kind]]
+        if self.ontology:
+            self.tools += ['facts', 'passages', 'passage_source', *(mcp_catalog.CASE_TOOLS if cases else ()),
+                           *(mcp_catalog.rule_search.TOOLS if row.get('rule') else ())]
+            if 'kb_domain' in held and all(columns <= self.fields.get(table, {}).keys() for table, columns in mcp_catalog.MEANING_COLUMNS.items()):
+                self.tools.append('meanings')
 
     @property
     def supported(self):
-        return [*self.tools, *(['fact_record'] if self.ontology else []), 'search_kbs']
+        return [*self.tools, *(['fact_record'] if self.ontology else []), 'impact', 'search_kbs', 'search_autocomplete']
 
     def kinds(self):
         return [kind for kind, (tool, _, _) in KINDS.items() if tool in self.tools]
@@ -401,29 +454,17 @@ class Collection:
                 record['record_role'] = 'source-evidence-occurrence'
         return record
 
-    def digest(self, kind, row):
-        """record_digest of kb/catalog_search.py for a row of read: equal content in a file has the same digest."""
-        from catalog_search import record_digest
-        tables = {KINDS[kind][1]: row, 'document_section': dict(row, locator=row.get('section_locator', row.get('locator'))),
-                  'document_edition': row}
-        return record_digest(None, kind, row[KINDS[kind][2]], rows=lambda table, key, columns, value, version=None: [
-            {name: tables[table].get(name) for name in columns.split()}])
-
-    def exact(self, kind, ident):
-        """The stored row of one ID, or None."""
-        rows = self.read(kind, f'WHERE {self.projection(kind)[1]}=%s', [ident])
-        return rows[0] if len(rows) == 1 else None
-
     def searchable(self):
         if self.denied:
             raise StoreFault('permission', f'the identity of profile {self.profile} has no right to read the table {SEARCH_TABLE}, so a search text '
                                            'finds no record; the exact tools and the lists without a term work')
-        if not {'kind', 'id', 'field', 'text'} <= self.fields.get(SEARCH_TABLE, set()):
+        if not {'kind', 'id', 'field', 'text'} <= self.fields.get(SEARCH_TABLE, {}).keys():
             raise StoreFault('schema', f'the collection on the server of profile {self.profile} has no readable table {SEARCH_TABLE}, so '
                                        'a search text finds no record; the exact tools and the lists without a term work')
 
     def listed(self, tool, args, extensions=None, count=False):
-        """The rows of a list tool, or their number. The term is a literal part of a field, as in the lists of a file."""
+        """The rows of a list tool from the search texts, or their number. kb/collection_load.py compares them with the lists of the file.
+        The tools read the working copy: a search text can come from a row that a row rule hides."""
         from mcp_catalog import list_range
         kind = LIST_KINDS[tool]
         limit, offset = list_range(args)
@@ -441,22 +482,6 @@ class Collection:
             return self.session.run(f'SELECT count(*) AS total FROM ({query} {where}) r', values)[0]['total']
         return [self.shaped(kind, row, extensions) for row in self.read(kind, where, values, None if limit < 0 else limit, offset)]
 
-    def reply(self, name, args, extensions=None):
-        """The result part of the reply of a tool that supported names."""
-        from mcp_catalog import list_page
-        if name in LIST_KINDS and name in self.tools:
-            rows = self.listed(name, args, extensions)
-            page = list_page(args, rows, lambda: self.listed(name, args, count=True))
-            return dict(result=rows, page=page, revision=self.token, absent_fields=list(ABSENT_FIELDS[LIST_KINDS[name]]))
-        kind = 'fact' if name == 'fact_record' and self.ontology else SOURCE_KINDS.get(name) if name in self.tools else None
-        if kind is None:
-            raise ValueError('unknown tool of a server collection: ' + name)
-        row = self.exact(kind, args['id'])
-        if row is None:
-            raise ValueError('exact fact identity unavailable or ambiguous' if kind == 'fact' else 'unknown source ID')
-        return dict(result=self.shaped(kind, row, extensions), revision=self.token, record_sha256=self.digest(kind, row),
-                    absent_fields=list(ABSENT_FIELDS[kind]))
-
     def counts(self):
         """{count: rows} for each table that the collection holds."""
         return {name: self.session.run(f'SELECT count(*) AS total FROM {table}')[0]['total']
@@ -464,149 +489,428 @@ class Collection:
 
     # Search
 
-    def texts(self, kind, parts):
-        """{ID: {field: [normalized text]}} of each visible record with one of the parts in its search text."""
-        _, table, key = KINDS[kind]
-        source = f'SELECT x.id, x.field, x.text FROM {SEARCH_TABLE} x JOIN {table} r ON r.{key}=x.id WHERE x.kind=%s'
-        values = [kind]
-        if kind == 'passage':
-            source += (f' UNION ALL SELECT r.passage_id, x.field, x.text FROM {table} r JOIN source_statement s ON s.statement_id=r.statement_id '
-                       f"JOIN {SEARCH_TABLE} x ON x.kind='statement' AND x.id=s.statement_id AND x.field=ANY(%s)")
-            values.append(list(STATEMENT_TEXTS))
-        found = {}
+    def candidates(self, parts):
+        """{kind: IDs} of the records whose search texts hold one of the parts. A candidate can be a hidden record: only its visible rows count."""
+        self.searchable()
+        found = {kind: set() for kind in (*KINDS, 'source')}         # source: the statements whose passages are candidates
         for row in self.session.run(
-                f'WITH texts AS NOT MATERIALIZED ({source}) SELECT id, field, text FROM texts WHERE id IN (SELECT id FROM texts '
-                'WHERE EXISTS (SELECT 1 FROM unnest(%s::text[]) AS part(word) WHERE strpos(texts.text, part.word)>0))', [*values, parts]):
-            found.setdefault(row['id'], {}).setdefault(row['field'], []).append(row['text'] or '')
+                f'SELECT kind, id, bool_or(field=ANY(%s)) AS source FROM {SEARCH_TABLE} x WHERE EXISTS '
+                '(SELECT 1 FROM unnest(%s::text[]) AS part(word) WHERE strpos(x.text, part.word)>0) GROUP BY kind, id', [list(STATEMENT_TEXTS), parts]):
+            if row['kind'] in KINDS:
+                found[row['kind']].add(row['id'])
+                if row['kind'] == 'statement' and row['source']:
+                    found['source'].add(row['id'])
         return found
 
-    def matching(self, kind, mode, term):
-        """[(rule, {ID: fields with a match})] of one kind, with the word rules and the words of the index of a file."""
-        text = _normalize(term)
-        if mode == 'auto':
-            steps = word_steps(term)
-            words = list(dict.fromkeys(word for _, groups in steps for group in groups for word, _ in group))
-            records = {ident: [(field, value, set(WORD.findall(value))) for field, values in row.items() for value in values]
-                       for ident, row in (self.texts(kind, words) if words else {}).items()}
-            result = []
-            for rule, groups in steps:
-                found = {}
-                for ident, texts in records.items():
-                    hits = [{field for field, value, tokens in texts if any(holds(item, value, tokens) for item in group)} for group in groups]
-                    if hits and all(hits):
-                        found[ident] = sorted(set().union(*hits))
-                result.append((rule, found))
-            return result
-        if mode == 'exact':
-            test = lambda ident, field, value: field in (KINDS[kind][2], 'alias') and value == text
-        elif mode == 'substring':
-            text = _normalize(text.strip('" ')) or text
-            test = lambda ident, field, value: text in value
-        else:
-            text = _normalize(text.strip('" ')) or text
-            words, run = WORD.findall(text), bool(UNSPACED_SCRIPT.search(text))
-            test = lambda ident, field, value: follows(words, WORD.findall(value)) or (run or not words) and text in value
-        parts = WORD.findall(text) or [text] if mode == 'phrase' else [text]
-        found = {}
-        for ident, row in (self.texts(kind, parts) if text else {}).items():
-            hits = sorted(field for field, values in row.items() if any(test(ident, field, value) for value in values))
-            if hits:
-                found[ident] = hits
-        return [('', found)]
 
-    def search(self, args, alias, extensions=None, seconds=None):
-        """The complete order of the matches and the state of this source, as search_source of kb/catalog_search.py gives them."""
-        state = dict(kb=alias, access='local', attempted=True, queried=True, index='postgresql', indexes=['postgresql'], match_count=0)
-        def stop(reason, **more):
-            return ServerRanking([]), dict(state, outcome='incomplete', reason=reason, _repeatable=True, **more)
-        mode, term = args.get('mode') or 'auto', args.get('term', '')
-        if mode not in MODES:
-            return stop(f'the copy postgresql does not support the mode {mode}; it supports ' + ', '.join(MODES))
-        filters = [name for name in FILTERS if args.get(name)]
-        if filters:
-            return stop('the copy postgresql does not support ' + ', '.join(filters) + ', so it gives no match')
-        asked_kinds = args.get('kinds') or ([args['kind']] if args.get('kind') else None)
-        kinds = [kind for kind in self.kinds() if asked_kinds is None or kind in asked_kinds]
-        unsupported = sorted(set(asked_kinds or ()) - set(self.kinds()))
-        if not kinds:
-            return stop('the copy postgresql gives no records of the kinds ' + ', '.join(unsupported), kinds_not_supported=unsupported)
-        if seconds is not None and seconds < math.inf:
-            self.session.within(seconds)
-        if mode == 'auto' and len(term.strip()) > 2 and term.strip()[0] == term.strip()[-1] == '"':
-            mode = 'phrase'
-        chosen, places, counts, omitted = {kind: {} for kind in kinds}, {}, {}, []
-        if term.strip():
-            self.searchable()
-            # The rules of match_keys in kb/search_index.py: a record keeps its first rule, and a record with only some of the
-            # words counts only when no record holds more.
-            for place, steps in enumerate(zip(*(self.matching(kind, mode, term) for kind in kinds))):
-                rule = steps[0][0]
-                new = {(kind, ident): hits for kind, (_, found) in zip(kinds, steps) for ident, hits in found.items()
-                       if ident not in chosen[kind]}
-                if rule in (ANY, ANY_BEGINNING) and places:
-                    if new and not omitted:
-                        omitted = [word for word, _ in dict(word_steps(term))[ANY][0]]
-                    continue
-                counts[rule] = len(new)
-                for (kind, ident), hits in new.items():
-                    chosen[kind][ident] = hits
-                    places[kind, ident] = place, rule
-        items = []
-        for kind in kinds:
-            if term.strip() and not chosen[kind]:
+NAMES = re.compile(r'[A-Za-z_]\w*')
+TYPES = {'bigint': 'INTEGER', 'integer': 'INTEGER', 'smallint': 'INTEGER', 'boolean': 'INTEGER', 'double precision': 'REAL', 'real': 'REAL', 'bytea': 'BLOB'}
+
+
+def named(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
+@functools.lru_cache(maxsize=1)
+def layout():
+    """The keys, the indexes, the links and the views of the tables that the SQL files of this folder define, and the statements of the
+    tables: of those that each knowledge base file holds, and of all."""
+    keys, indexes, links, views, base = {}, {}, {}, {}, {}
+    with sqlite3.connect(':memory:') as db:
+        for name in ('schema.sql', 'ontology.sql', 'resources.sql', 'media_reference.sql'):
+            db.executescript(Path(__file__).with_name(name).read_text(encoding='utf-8'))
+            base = base or dict(db.execute("SELECT name,sql FROM sqlite_schema WHERE type='table'"))
+        rows = db.execute("SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid").fetchall()
+        for kind, name, table, sql in rows:
+            if kind == 'table':
+                keys[name] = [row[1] for row in sorted(db.execute(f'PRAGMA table_info({named(name)})'), key=lambda row: row[5]) if row[5]]
+                for _, index, unique, origin, *_ in db.execute(f'PRAGMA index_list({named(name)})').fetchall():
+                    if origin == 'u':       # a UNIQUE rule of the table makes an index without a statement
+                        columns = [row[2] for row in db.execute(f'PRAGMA index_info({named(index)})')]
+                        if all(columns):
+                            indexes.setdefault(name, []).append(f"CREATE INDEX {named('rule_' + index)} ON {named(name)}({','.join(map(named, columns))})")
+            elif kind == 'index':
+                indexes.setdefault(table, []).append(sql)
+            elif kind == 'view':
+                views[name] = sql
+        for table in keys.keys() - RECORD_TABLES:
+            found = {}
+            for number, _, parent, column, target, *_ in db.execute(f'PRAGMA foreign_key_list({named(table)})'):
+                found.setdefault(number, (parent, [], []))
+                found[number][1].append(column)
+                found[number][2].append(target)
+            links[table] = [(parent, columns, targets if all(targets) else keys[parent]) for parent, columns, targets in found.values()
+                            if set(columns) <= {*keys[table], *LINK_COLUMNS.get(table, ())}]
+    db.close()
+    return keys, indexes, links, views, base, {name: sql for kind, name, _, sql in rows if kind == 'table'}
+
+
+HALTED, STEPS = 'interrupted', 10000        # the text of SQLite for a statement that a handler ends, and the steps between two calls of it
+
+
+class WorkingCopy(sqlite3.Connection):
+    """The visible records of one server collection in an SQLite database in memory. It never reaches the disk.
+
+    A table arrives at the first statement that names it. The functions that read a file then read this connection. word_index holds
+    the functions of kb/search_index.py for the search candidates of the server. limited: a row rule or an absent right can hide a
+    record. A row rule can change without a new revision of the collection, so Collection.visible decides on the next use of such a copy. A row of a link table
+    that points to a hidden record is absent, and cut_proofs holds the facts whose proof lost a step in this way."""
+
+    @classmethod
+    def of(cls, collection, place):
+        key = json.dumps([collection.owner, collection.visible(), str(place)], sort_keys=True)
+        with COPIES_LOCK:
+            copy = COPIES.pop(key, None)
+        if copy is None:
+            copy = sqlite3.connect(':memory:', factory=cls, check_same_thread=False)
+            copy.prepare(collection, place)
+        elif SEARCH_TABLE in collection.limited:
+            copy.parts = set()          # the next search asks for its candidates again
+        copy.key, copy.collection = key, collection
+        return copy
+
+    def prepare(self, collection, place):
+        from postgres_writer import OWN_TABLES
+        self.collection, self.place, self.token = collection, place, collection.token
+        self.row_factory = sqlite3.Row
+        super().execute('PRAGMA foreign_keys=OFF')
+        super().execute('PRAGMA trusted_schema=OFF')
+        self.word_index, self.values, self.stop, self.cut_proofs = searcher(), {}, None, set()
+        self.limited = bool(collection.limited or collection.hidden - set(OWN_TABLES))
+        keys, _, _, views, base, empty = layout()
+        self.waiting, self.members, self.read = set(), {}, set()
+        for table, fields in collection.fields.items():
+            if table in OWN_TABLES or table.startswith('discovery_') or table.endswith('_fts'):
                 continue
-            key = self.projection(kind)[1]
-            rows = self.read(kind, f'WHERE {key}=ANY(%s)', [list(chosen[kind])]) if term.strip() else self.read(kind)
-            for row in rows:
-                ident = row[KINDS[kind][2]]
-                _, rule = places.get((kind, ident), (0, ''))
-                items.append(dict(kb=alias, kind=kind, id=ident, revision=None, record=self.shaped(kind, row, extensions), _row=row,
-                                  match_explanation=dict(mode=mode, matched_fields=chosen[kind].get(ident, []), method=(
-                                      'PostgreSQL text comparison, BM25 over the found records'), **({'words': rule} if rule else {}))))
-        exact = rank(items, term)
-        items.sort(key=lambda item: (-exact.get(id(item), 0), places.get((item['kind'], item['id']), (0,))[0]))
-        state.update(match_count=len(items), absent_fields=sorted({name for kind in kinds for name in ABSENT_FIELDS[kind]}),
-                     outcome='complete_with_results' if items else 'complete_no_match', _repeatable=True)
-        if '' not in counts and counts:
-            state['words'] = counts
-        if omitted:
-            state['subject_words_omitted'] = omitted
-        if unsupported:
-            state.update(outcome='incomplete', kinds_not_supported=unsupported,
-                         reason='the copy postgresql gives no records of the kinds ' + ', '.join(unsupported))
-        return ServerRanking(items, exact, self.digest), state
+            columns = ','.join(f'{named(name)} {TYPES.get(kind, "TEXT")}' for name, kind in fields.items() if name != 'rowid')
+            super().execute(f'CREATE TABLE {named(table)}({columns})')
+            self.waiting.add(table)
+            self.members[table] = {table}
+        for table in base.keys() - self.members.keys():     # a reader of a file expects these tables; an absent one has no visible row
+            super().execute(base[table])
+            self.members[table] = set()
+        for table in collection.hidden & empty.keys() - self.members.keys():
+            super().execute(empty[table])
+            self.members[table] = set()
+        for view, sql in views.items():
+            used = set(NAMES.findall(sql)) & (keys.keys() | views.keys()) - {view}
+            if view not in self.members and all(name in self.members for name in used):
+                super().execute(sql)
+                self.members[view] = set().union(*(self.members[name] for name in used))
+        self.commit()
+        self.documents, self.index, self.parts, self.statistics, self.counting, self.trigrams = {}, None, set(), None, None, False
+
+    @property
+    def keep(self):
+        """True when the token alone tells that a later call can use a value of this copy."""
+        return not self.limited and bool(self.collection.revision)
+
+    def leave(self):
+        """End the use of this copy in one call."""
+        self.stop = None
+        if self.collection.revision and not self.in_transaction:
+            self.collection = None
+            with COPIES_LOCK:
+                COPIES[self.key] = self
+                ended = [COPIES.popitem(last=False)[1] for _ in range(len(COPIES) - COPIES_KEPT)]
+        else:
+            ended = [self]
+        for copy in ended:
+            if copy.index is not None:
+                copy.index.end()
+            copy.close()
+
+    # Records
+
+    def execute(self, sql, *values):
+        if self.waiting and sql not in self.read:
+            if not sql.lstrip()[:6].upper().startswith('PRAGMA'):
+                self.arrive(set().union(*(self.members[name] for name in set(NAMES.findall(sql)) & self.members.keys())))
+            self.read.add(sql)
+        return super().execute(sql, *values)
+
+    def set_progress_handler(self, handler, steps):
+        self.stop = handler
+        super().set_progress_handler(handler, steps)
+
+    def halt(self):
+        if self.stop is not None and self.stop():
+            raise sqlite3.OperationalError(HALTED)
+
+    def arrive(self, tables):
+        for table in sorted(tables & self.waiting):
+            self.halt()
+            if table not in self.waiting:       # a link table brought it
+                continue
+            if self.in_transaction:
+                raise RuntimeError(f'the table {table} cannot arrive during a transaction')
+            keys, indexes, links, *_ = layout()
+            fields = list(self.collection.fields[table])
+            key = [name for name in keys.get(table, ()) if name in fields]
+            order = ['rowid'] if 'rowid' in fields else key
+            column = lambda name: named(name) + (' COLLATE "C"' if self.collection.fields[table][name] in ('text', 'character varying') else '')
+            rows = self.collection.session.run(
+                f"SELECT {','.join(map(named, fields))} FROM {named(table)}" + (f" ORDER BY {','.join(map(column, order))}" if order else ''), tuples=True)
+            names = ','.join('rowid' if name == 'rowid' else named(name) for name in fields)
+            self.executemany(f"INSERT INTO {named(table)}({names}) VALUES({','.join('?' * len(fields))})", rows)
+            self.commit()
+            self.waiting.discard(table)
+            for sql in ([f"CREATE INDEX {named('key_' + table)} ON {named(table)}({','.join(map(named, key))})"] if key else []) + indexes.get(table, []):
+                with suppress(sqlite3.OperationalError):        # a table of an earlier version can lack a column of an index
+                    super().execute(sql)
+            if self.limited:
+                self.cut(table, links.get(table, ()))
+            self.commit()
+
+    def cut(self, table, links):
+        """Remove the rows of a link table that point to a record without a visible row."""
+        links = [link for link in links if link[0] in self.members]     # the collection can lack a table
+        self.arrive({parent for parent, *_ in links})
+        for parent, columns, targets in links:
+            held = ' AND '.join(f't.{named(target)}={named(table)}.{named(column)}' for column, target in zip(columns, targets))
+            absent = ' AND '.join(f'{named(column)} IS NOT NULL' for column in columns) + f' AND NOT EXISTS (SELECT 1 FROM {named(parent)} t WHERE {held})'
+            if table in ('kb_fact_premise', 'kb_fact_trace'):
+                self.cut_proofs |= {row[0] for row in super().execute(f'SELECT fact_id FROM {table} WHERE {absent}')}
+            super().execute(f'DELETE FROM {named(table)} WHERE {absent}')
+
+    @contextmanager
+    def case(self):
+        """This connection for a call of kb/consult.py, which makes temporary tables. The next call finds none of them."""
+        self.arrive({name for name in self.members if name in self.waiting and not name.startswith(('resource_', 'media_', 'tmp_', 'hist_'))})
+        waiting, self.waiting = self.waiting, set()
+        try:
+            yield self
+        finally:
+            self.waiting = waiting
+            self.rollback()
+            for kind, name in super().execute("SELECT type,name FROM temp.sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%'").fetchall():
+                super().execute(f'DROP {kind} IF EXISTS temp.{named(name)}')
+            self.commit()
+
+    # The word index
+
+    def count_words(self):
+        """The count of the visible documents, the count of their words and of their trigrams, and the documents of each word.
+
+        A call whose time ends keeps the counted part, and the next call goes on from there."""
+        if self.statistics is None:
+            if self.counting is None:
+                self.counting = search_index._documents(self), [0, 0, 0, Counter()]
+            documents, counts = self.counting
+            super().set_progress_handler(None, 0)       # an interrupted statement ends the iterator
+            try:
+                while part := list(itertools.islice(documents, 1024)):
+                    for document in part:
+                        texts = [_normalize(str(value)) for value in document[5:10]]
+                        found = [word for text in texts for word in WORD.findall(text)]
+                        counts[0] += 1
+                        counts[1] += len(found)
+                        counts[2] += sum(len(text) - 2 for text in texts if len(text) > 2)
+                        counts[3].update(set(found))
+                    self.halt()
+            except sqlite3.OperationalError as error:
+                if str(error) != HALTED:
+                    self.counting = None
+                raise
+            except BaseException:
+                self.counting = None
+                raise
+            finally:
+                super().set_progress_handler(self.stop, STEPS)
+            self.statistics, self.counting = tuple(counts), None
+        return self.statistics
+
+    def words(self):
+        """The index of the documents that the searches of this copy asked for. Its totals count each visible document."""
+        if self.index is None:
+            held = self.count_words()[3]
+            self.index = sqlite3.connect(':memory:', factory=WordIndex, check_same_thread=False)
+            search_index._schema(self.index)
+            self.index.executemany('INSERT INTO search_term VALUES(?,?)', held.items())
+            self.total()
+        return self.index
+
+    def total(self):
+        """Write the totals of all visible documents into the index: bm25 of FTS5 and word_weights of kb/catalog_search.py read them."""
+        count, words, trigrams, _ = self.count_words()
+        self.index.commit()
+        if count > len(self.documents):
+            self.index.execute("INSERT INTO search_meta(rowid,kind,ident) VALUES(?,'','')", (count,))
+        for table, tokens in (('search_fts', words), ('search_tri', trigrams)):
+            self.index.execute(f'UPDATE {table}_data SET block=? WHERE id=1', (b''.join(map(varint, (count, tokens, 0, 0, 0, 0))),))
+        self.index.commit()
+
+    def hold(self, parts=(), records=None, trigrams=False):
+        """Bring each visible document with one of the parts into the index, and each document of records ({kind: IDs}). The part '' brings all."""
+        wanted = sorted({part for part in parts if not any(known in part for known in self.parts)})
+        only = {kind: set(ids) for kind, ids in (records or {}).items() if kind in KINDS}
+        index = self.words()
+        if '' in wanted:
+            only = None
+        elif wanted:
+            found = self.collection.candidates(wanted)
+            source = found.pop('source')
+            for kind, ids in found.items():
+                only.setdefault(kind, set()).update(ids)
+            if source and 'src_source_passage' in self.members:
+                only['passage'].update(row[0] for row in self.execute(
+                    'SELECT passage_id FROM src_source_passage WHERE statement_id IN (SELECT value FROM json_each(?))', (json.dumps(sorted(source)),)))
+        if only is not None:
+            only = {kind: absent for kind, ids in only.items() if (absent := {ident for ident in ids if (kind, ident) not in self.documents})}
+        new = [] if only == {} else [document for document in search_index._documents(self, only, tuple(KINDS)) if document[:2] not in self.documents]
+        if new or trigrams and not self.trigrams:
+            texts = 'INSERT INTO {}(rowid,identifier,title,body,alias,subject) VALUES(?,?,?,?,?,?)'
+            index.execute("DELETE FROM search_meta WHERE kind=''")
+            try:
+                if trigrams and not self.trigrams:
+                    index.executemany(texts.format('search_tri'), index.execute('SELECT rowid,identifier,title,body,alias,subject FROM search_fts').fetchall())
+                    self.trigrams = True
+                for start in range(0, len(new), 4096):      # a call whose time ends keeps the documents of its complete parts
+                    rows = []
+                    for document in new[start:start + 4096]:
+                        kind, ident, revision, language, subject, notes = *document[:5], document[12] if len(document) > 12 else ''
+                        row = self.documents[kind, ident] = len(self.documents) + 1
+                        rows.append((row, *(_normalize(str(value)) for value in document[5:10])))
+                        language = ','.join(sorted({_normalize(part) for part in language.split(',') if part}))
+                        index.execute('INSERT INTO search_meta(rowid,kind,ident,revision,language,subject,annotations) VALUES(?,?,?,?,?,?,?)',
+                                      (row, kind, ident, revision, language, _normalize(subject), notes or ''))
+                        search_index._store_annotation_index(index, row, kind, notes or '')
+                        index.executemany('INSERT INTO search_alias VALUES(?,?,?,?,?,?)', [(label, lang, kind, ident, revision, _normalize(label)) for label, lang in document[10]])
+                    index.executemany(texts.format('search_fts'), rows)
+                    if self.trigrams:
+                        index.executemany(texts.format('search_tri'), rows)
+                    self.halt()
+            finally:
+                self.total()
+        self.parts.update(wanted)
+
+    # Vectors
+
+    def nearest(self, record, text, kinds, limit, seconds):
+        """The nearest visible records by the stored vectors of a model, and further keys of the state. A StoreFault or a ValueError gives the reason of
+        their absence. The server compares each vector, so a hidden record takes no place."""
+        from harness import local_models
+        session, fields = self.collection.session, self.collection.fields
+        load = 'kb/collection_load.py vectors takes the vectors of an index file'
+        if not {'kb_text_vector', 'kb_text_part'} <= fields.keys():
+            raise StoreFault('semantic-missing', 'the collection holds no readable table of vectors; ' + load)
+        extension = session.run("SELECT n.nspname::text AS name FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid=e.extnamespace WHERE e.extname='vector'")
+        if not extension:
+            raise StoreFault('semantic-extension', 'the database has no extension vector. The administrator of the database adds it: CREATE EXTENSION vector')
+        definitions = [record['digest'], '']         # an index file of an earlier version names no definition
+        sizes = {row['size'] for row in session.run('SELECT DISTINCT size FROM kb_text_vector WHERE model=%s AND definition=ANY(%s)', [record['key'], definitions])}
+        size = next((size for size in (record['full_size'], record['size']) if size in sizes), None)
+        if size is None:
+            raise StoreFault('semantic-missing', f"the collection holds no vectors of the model {record['name']} with this definition; {load}")
+        answer = local_models.request('encode', seconds, wait=True, model=record, texts=[text])
+        if answer is None:
+            raise StoreFault('semantic-loading', 'the local model process loads the model')
+        asked = answer['vectors'][0][:size]
+        length = math.sqrt(sum(value * value for value in asked)) or 1.0
+        operator = f"OPERATOR({named(extension[0]['name'])}.<#>)"
+        vector = f"{named(extension[0]['name'])}.vector({int(size)})"
+        kinds = [kind for kind in kinds if kind in KINDS and KINDS[kind][1] in fields]
+        visible = ' OR '.join(f"p.kind='{kind}' AND EXISTS (SELECT 1 FROM {KINDS[kind][1]} r WHERE r.{KINDS[kind][2]}=p.id)" for kind in kinds) or 'false'
+        rows = session.run(
+            f'SELECT p.kind, p.id, p.digest, p.facts, round((-(v.value::{vector} {operator} %s::{vector}))::numeric, 6)::float8 AS near FROM kb_text_part p '
+            f'JOIN kb_text_vector v ON v.digest=p.digest AND v.model=%s AND v.definition=ANY(%s) AND v.size=%s WHERE {visible}',
+            ['[' + ','.join(repr(value / length) for value in asked) + ']', record['key'], definitions, size], tuples=True)
+        if self.limited and rows:
+            import vector_index
+            # The text of a visible record can hold a hidden written form. Such a vector gives no place.
+            present = {(kind, ident, hashlib.sha256(part.encode()).digest()[:16]) for kind, ident, _, title, body in vector_index.record_texts(self, kinds, rows[0][3])
+                       for one in (body if isinstance(body, tuple) else (body,)) for part in vector_index.text_parts(title, one)}
+            rows = [row for row in rows if (row[0], row[1], bytes(row[2])) in present]
+        best = {}
+        for kind, ident, _, _, near in rows:
+            best[kind, ident] = max(near, best.get((kind, ident), -2.0))
+        order = sorted(best.items(), key=lambda row: (-row[1], row[0]))
+        records = sum(self.execute(f'SELECT count(*) FROM {KINDS[kind][1]}').fetchone()[0] for kind in kinds)
+        state = dict(count=min(limit, len(order)), total=len(order), source=self.token, full_size=size if size != record['size'] else None, method='exact')
+        if records > len(order):
+            state['behind'] = f'{records - len(order)} visible records have no vector of this model; the word search finds them'
+        return [(kind, ident, None, near) for (kind, ident), near in order[:limit]], state
 
 
-def holds(item, value, tokens):
-    """True when a text holds a word of word_steps: a whole word, the beginning of a word, or a part of a run without spaces."""
-    word, begins = item
-    return word in tokens or begins and any(token.startswith(word) for token in tokens) or _unspaced(word) and word in value
+class WordIndex(sqlite3.Connection):
+    """The word index of a working copy. The functions of kb/search_index.py close the index after each search, and it stays for the next one."""
+
+    def close(self):
+        self.set_progress_handler(None, 0)
+
+    def end(self):
+        super().close()
 
 
-def follows(words, tokens):
-    """True when the words stand one after the other in tokens."""
-    return bool(words) and any(tokens[place:place + len(words)] == words for place in range(len(tokens) - len(words) + 1))
+def varint(number):
+    """The bytes of a number in a record of FTS5."""
+    result = [number & 0x7f]
+    while number := number >> 7:
+        result.append(0x80 | number & 0x7f)
+    return bytes(reversed(result))
 
 
-class ServerRanking:
-    """The order of the matches of one server collection, in the form that search_bounded reads from its class Ranking."""
+def longest(text):
+    """The longest part of a text without a space, or no part. Each text that holds the complete text holds this part."""
+    parts = text.split()
+    return [max(parts, key=len)] if parts else []
 
-    def __init__(self, items, exact=None, digest=None):
-        from catalog_search import RANK_BASE
-        self.items, self.digest, self.final = {}, digest, []
-        for place, item in enumerate(items, 1):
-            key = item['kind'], item['id'], None
-            self.items[key] = item
-            self.final.append(((-(exact or {}).get(id(item), 0), -1 / (RANK_BASE + place)), item['kind'], str(item['id']), 0, key))
-        self.order, self.first = self.final, sum(row[0][0] < 0 for row in self.final)
-        self.models, self.little = [], None
 
-    def __len__(self):
-        return len(self.final)
+@functools.lru_cache(maxsize=1)
+def searcher():
+    """kb/search_index.py with the word index of a working copy in the place of its index file.
 
-    def match(self, key, place):
-        """The match of a reply at a place of this source."""
-        from catalog_search import RANK_BASE
-        item = {name: value for name, value in self.items[key].items() if name != '_row'}
-        return dict(item, bm25=item.get('bm25', 0.0), rank_score=1.0 / (RANK_BASE + place), match_explanation=dict(
-            item['match_explanation'], source_rank=place), record_sha256=self.digest(key[0], self.items[key]['_row']))
+    The module loads a second time under another name, so the search of a file stays as it is, and each rule has one definition."""
+    spec = importlib.util.spec_from_file_location('working_copy_search', search_index.__file__)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    match_keys, records_with, hits = module.match_keys, module.records_with, module.Hits
+
+    class Hits(hits):
+        def fields(self, source, rows):
+            """The rows can come from the index of an earlier copy, so the identity of a record gives its place."""
+            records = {}
+            for _, _, kind, ident, *_ in rows:
+                records.setdefault(kind, set()).add(ident)
+            source.hold(records=records)
+            return super().fields(source, [(0, source.documents[row[2], row[3]], *row[2:]) for row in rows if (row[2], row[3]) in source.documents])
+
+    def parts_of(source, args):
+        """The texts of which a match of the request holds at least one."""
+        term, mode = args.get('term', ''), args.get('mode') or 'auto'
+        if not isinstance(term, str) or not term.strip():
+            return ['']
+        text = _normalize(term.replace('\0', ' '))
+        if mode == 'auto' and term.strip()[0] == term.strip()[-1] == '"' or mode in ('phrase', 'prefix'):
+            return longest(' '.join(WORD.findall(text)))
+        if mode in ('auto', 'question', 'runs'):
+            steps = module.word_steps(term) + (module.question_steps(term) if mode == 'question' else [])
+            return sorted({word for _, groups in steps for group in groups for word, _ in group})
+        if mode == 'typo':
+            return re.findall(r'"([^"]+)"', module._typo_query([lambda: open_words(source)], term, lambda: False) or '')
+        if mode == 'wildcard':
+            return longest(max(re.findall(r'[^*?%_]+', text), key=lambda part: len(part.strip()), default=''))
+        return longest(text)
+
+    @contextmanager
+    def open_words(source):
+        yield source.words()
+
+    def searched(source, alias, args, deadline=None, *, changes=False):
+        cancelled, before = args.get('_cancel_event'), source.stop
+        source.stop = lambda: deadline is not None and time.monotonic() > deadline or cancelled is not None and cancelled.is_set()
+        try:
+            term, mode = args.get('term', ''), args.get('mode') or 'auto'
+            source.hold(parts_of(source, args), trigrams=mode in ('substring', 'wildcard', 'runs') or
+                        mode in ('auto', 'question') and isinstance(term, str) and any(map(_unspaced, WORD.findall(_normalize(term)))))
+            return match_keys(source, alias, args, deadline)
+        finally:
+            source.stop = before
+
+    def found_with(source, match):
+        source.hold(re.findall(r'"([^"]+)"', match))
+        return records_with(source, match)
+
+    module._open_index = lambda source, stale=False: (source.words(), 'ready')
+    module.match_keys, module.records_with, module.Hits = searched, found_with, Hits
+    return module

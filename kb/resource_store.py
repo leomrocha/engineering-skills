@@ -9,7 +9,7 @@ import sys
 
 from resource_model import KINDS, OUTCOMES, valid
 from settings import count_limit
-from row_write import add_time_columns, content_columns, write
+from row_write import HISTORY_TABLE, add_time_columns, content_columns, write
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 ROOT=Path(__file__).resolve().parent
@@ -116,7 +116,7 @@ def public_only(db):
     names={r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     derived={name+suffix for name in ('resource_fts','statement_fts','discovery_fts') for suffix in
              ('','_data','_idx','_content','_docsize','_config')}
-    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES+MEDIA_TABLES+DISCOVERY_TABLES)-derived
+    require('source_statement' in names and not names-set(BASE_TABLES+TABLES+ONTOLOGY_TABLES+REMOVED_ONTOLOGY_TABLES+EXTRACTION_TABLES+RESOURCE_TABLES+MEDIA_TABLES+DISCOVERY_TABLES)-derived-{HISTORY_TABLE}
             -({'kb_merge_receipt'} if merge_receipt_contract(db) else set()),
             'expected a common knowledge database')
     validate_layout(db, names)

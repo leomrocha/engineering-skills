@@ -12,6 +12,8 @@ eng_sk kb-stats --mode exact
 eng_sk kb-stats --db ALIAS
 eng_sk kb-stats --path FILE.sqlite3
 eng_sk kb-stats --compare A B
+eng_sk kb-stats --copies
+eng_sk kb-stats --copies --in DIR --path LIVE.sqlite3 --json
 ```
 
 From a checkout: `uv run --offline --no-sync python -B scripts/eng_sk.py kb-stats`.
@@ -20,6 +22,7 @@ From a checkout: `uv run --offline --no-sync python -B scripts/eng_sk.py kb-stat
 - `--mode exact` gives every count. It scans the tables and checks the foreign keys.
 - `--db ALIAS` observes one collection. Repeat it for several.
 - `--path FILE` observes a store outside the catalog. The command registers nothing.
+- `--copies` lists each second database file of a knowledge base, see [Copies of a database](#copies-of-a-database).
 - `--compare A B` reads two saved inventories and opens no store. `A` and `B` are result folders, `statistics.json` files, or folder names under the default output folder.
 - `--output DIR` names the parent of the result folder. The default is `_local/benchmarks/kb-stats` in the current folder. `--no-save` writes no file. `--json` prints the complete result, and progress goes to the error stream.
 - `--project DIR`, `--config FILE` and `--data-root DIR` name the scope. `--as-of DATE` sets the date of the validity counts `facts_by_validity` and `stale_facts`. Without it, the command takes no date: `as_of` is null, these two counts are `unavailable` with the reason `no_date_in_question`, and the summary says this. `facts_with_start_date`, `facts_with_end_date` and `facts_without_dates` count the recorded dates in exact mode, with a date and without one.
@@ -27,6 +30,27 @@ From a checkout: `uv run --offline --no-sync python -B scripts/eng_sk.py kb-stat
 - `--digest` reads each store twice more and compares its SHA-256.
 
 Exit codes: 0 for a completed observation, 2 for a usage error, 3 for a store with a partial result or for a requested name without a store, 130 for an interruption. A configured name whose file is absent does not change the code 0 of a run without `--db`; the summary names it.
+
+## Copies of a database
+
+A knowledge base has one database file. `--copies` finds each file that breaks this rule. The command opens each file read-only, writes nothing and removes nothing.
+
+- The live files are the files of the scope and each `--path`. `--in DIR` names a folder of the search. Without `--in`, the command searches the project or the checkout.
+- `second_name`: a hard link or a symbolic link to a live file.
+- `equal_content`: another file with equal bytes.
+- `other_content`: another file with the tables of a knowledge base and with a document, a statement or an entity of a live file. A project run file of an earlier version, which holds the complete knowledge base, has this relation.
+- The list leaves out the samples `mini-NAME`, the search indexes, the run files with the used rows only, and each database that shares no record with a live file.
+
+`--json` prints this object. `total` counts the rows of `copies`. No limit cuts the list. `not_checked` names each file that the command cannot read, with its reason.
+
+```json
+{"format": "kb-stats-copies", "version": 1,
+ "live": [{"path": "/kb/pumps.sqlite3", "size_bytes": 98304}],
+ "copies": [{"path": "/old/pumps.sqlite3", "size_bytes": 98304, "relation": "equal_content", "live": "/kb/pumps.sqlite3"}],
+ "total": 1, "not_checked": []}
+```
+
+Exit codes: 0 with and without copies, 2 for a usage error.
 
 ## Scope
 
