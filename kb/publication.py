@@ -59,6 +59,12 @@ if str(ROOT) not in sys.path:
     sys.path.append(str(ROOT))
 WITHHELD_TEXT = 'the text of the passage: select the passage'
 WITHHELD_STATEMENT = 'the statement of the passage: select the statement and the passage'
+RESTRICTED = 'the stated rights of the source restrict its redistribution'
+# Words of the evidence that state a restriction. A reader of the reply judges each other text: the reply shows the rights.
+RESTRICTED_STATUS = {'restricted', 'confidential', 'proprietary', 'private', 'internal', 'secret'}
+DENIED = {'no', 'false', 'none', 'denied', 'forbidden', 'prohibited', 'restricted', 'not allowed', 'not permitted'}
+NO_REDISTRIBUTION = re.compile(r'\b(no (re)?distribution(?! (restriction|limit))|(do|must|may|shall|can)( not|not) (be )?(re)?distribut|not for (re)?distribution|(re)?distribution '
+                               r'(is )?(not (allowed|permitted)|forbidden|prohibited)|internal use only)', re.I)
 
 
 def text_of(value):
@@ -226,6 +232,21 @@ def shown_evidence(rows):
     rights = [value for row in rows['src_edition_evidence'] for value in [json.loads(row['rights_json'])] if value and value != {'status': 'unknown'}]
     return dict(passage_id=passage.get('passage_id'), locator=passage.get('locator') or section.get('locator'), document=document.get('title'),
                 edition=edition.get('revision'), url=edition.get('url') or None, rights=rights[-1] if rights else None)
+
+
+def restricted(rows):
+    """True when the evidence of an edition states that its text must not be redistributed."""
+    def word(value):
+        return str(value).strip().lower().replace('_', ' ')
+
+    def states(value, name=''):
+        if isinstance(value, dict):
+            return any(states(part, word(key)) for key, part in value.items())
+        if isinstance(value, list):
+            return any(states(part, name) for part in value)
+        return (name in ('redistribution', 'redistributable', 'distribution') and word(value) in DENIED or name == 'status' and word(value) in RESTRICTED_STATUS
+                or isinstance(value, str) and NO_REDISTRIBUTION.search(value) is not None)
+    return any(states(json.loads(row['rights_json'])) for row in rows['src_edition_evidence'])
 
 
 # Writes of one record. The caller holds the transaction.
@@ -541,6 +562,10 @@ class Release:
         item.before = before
         if kind == 'rule':
             item.content = dict(before, status='withdrawn', **({'valid_until': min(day, before.get('valid_until') or day)} if day else {}))
+            ended = db.execute('SELECT version FROM kb_inference_rule WHERE rule_id=? AND version<? AND valid_until=? ORDER BY version',
+                               (*key, before.get('valid_from'))).fetchall()
+            item.effects += [f"{member_of('rule', (key[0], version))} keeps the end date {before['valid_from']} in each project where this version answered"
+                             for version, in ended]
             rows = db.execute('SELECT fact_id FROM kb_fact_trace WHERE rule_id=? AND version=? ORDER BY fact_id', key).fetchall()
             item.effects += [f"{member_of('fact', row)} is a conclusion of this rule in the last run. It stays until the next run" for row in rows]
         elif day:
@@ -637,6 +662,11 @@ class Release:
                     item.withheld.append('acquisition: it names a private place')
             self.compare_evidence(item, rows)
             item.evidence.append(rows)
+            if restricted(rows):
+                if item.action != 'reference' and (item.kind == 'statement' or item.kind == 'passage' and record.get('summary')):
+                    item.hold(f'{RESTRICTED}, and this record holds a text of the source')
+                elif RESTRICTED not in item.effects:
+                    item.effects.append(RESTRICTED)
         item.withheld = list(dict.fromkeys(item.withheld))
 
         def texts(value, place):
@@ -991,7 +1021,51 @@ def project_records(target, destination):
         yield db
 
 
-def library_items(target, wanted):
+def offered_libraries(session):
+    """[(publication ID, member)] of the library archives that no later publication withdrew, in the order of the publications."""
+    rows = session.run("SELECT m.publication_id,m.member,m.action,p.revision,p.replaces FROM kb_publication_member m JOIN kb_publication p USING(publication_id) "
+                       "WHERE m.kind='library' AND m.member='library:' || (m.record_key ->> 0)")
+    rows.sort(key=publication_order)
+    ended = {(row['replaces'], row['member']) for row in rows if row['action'] == 'withdrawal'}
+    return [(row['publication_id'], row['member']) for row in rows if row['action'] == 'addition' and (row['publication_id'], row['member']) not in ended]
+
+
+def publication_order(row):
+    return [int(part) if part.isdigit() else 0 for part in row['revision'].split('.')], row['publication_id']
+
+
+@contextmanager
+def published_archive(session, publication, member):
+    """The path of a temporary file with the archive of a published library."""
+    raw = session.run('SELECT content FROM kb_publication_member WHERE publication_id=%s AND member=%s', [publication, member])
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'library.zip'
+        path.write_bytes(raw[0]['content'])
+        yield path
+
+
+def unshared_libraries(session, project, found):
+    """The required libraries that resolve finds on this computer, and that neither the package nor the collection gives to a recipient."""
+    from harness import library
+    given = {row['id'] for row in found['libraries'] if 'package' in (row['origin'], *(place['origin'] for place in row.get('also_in', ())))}
+    offered, absent = offered_libraries(session) if session is not None and published(session) else [], []
+
+    def fits(need, publication, member):
+        with published_archive(session, publication, member) as path:
+            try:
+                held = library.locate(project, str(path), ROOT)['library']
+            except (ValueError, OSError):
+                return False
+        return (not need['versions'] or held['version'] in need['versions']) and set(need['members'] or ()) <= {row['id'] for row in held['members'] if not row['invalid']}
+    for need in found['requirements']:
+        member = f"library:{need['library']}"
+        if need['state'] == 'met' and need['library'] not in given and member not in absent and not any(
+                fits(need, publication, name) for publication, name in offered if name == member):
+            absent.append(member)
+    return absent
+
+
+def library_items(target, wanted, session):
     """(items, prerequisites) of the selected members of a subject library. harness/library.py finds the dependencies and packs the archive."""
     if wanted is None:
         return [], []
@@ -1009,6 +1083,7 @@ def library_items(target, wanted):
             if need['state'] != 'met' and not need.get('optional'):
                 open_.append(dict(member=f"library:{need['library']}", needed_by=[archive.member], state='missing', holds=True))
                 archive.hold(f"library:{need['library']}")
+        open_ += [dict(member=member, needed_by=[archive.member], state='not_selected', holds=False) for member in unshared_libraries(session, project, found)]
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'library.zip'
             built = library.build(project, name, path, ROOT, write_archive, members=wanted['members'])
@@ -1112,7 +1187,6 @@ def publish(target, args, operation):
                 raise fault('writer', f'the server holds a staged copy of the collection {target.collection}: end its change of the writer first')
             if selection['publication'] or any(selection['withdraw'].values()):
                 raise fault('absent', f'the server holds no active collection {target.collection}, so the selection has nothing to withdraw')
-        library = library_items(target, selection['library'])
 
         def plan(db):
             readers = Audience(target, args, session, row is not None)
@@ -1126,6 +1200,7 @@ def publish(target, args, operation):
 
         if row is not None:
             session.enter(row['schema_name'])
+        library = library_items(target, selection['library'], None if row is None else session)
         if operation is None:
             if row is None:
                 release, readers, base, present_token = plan(None)
@@ -1161,23 +1236,27 @@ def publish(target, args, operation):
                 operation.ident = earlier[0]['publication_id']
                 raise Settled(operation_rows(session, operation.ident))
             release, readers, base, present_token = plan(None if row is None else db)
-            shown = lambda status, **more: dict(reply_of(target, release, readers.reply(), status=status, base=base, token=present_token, exists=row is not None,
-                                                         held_by=readers.reasons, **more), not_selected=counts_of(source, release))
+            shown = lambda status, audience=None, **more: dict(reply_of(target, release, audience or readers.reply(), status=status, base=base, token=present_token,
+                                                                        exists=row is not None, held_by=readers.reasons, **more), not_selected=counts_of(source, release))
             if present_token.partition('.')[2].split('.')[-2:] != token.split('.')[-2:]:
                 db.rollback()
                 return shown('changed', target_changes=changed_members(token, release))
             if release.held_items or readers.reasons:
                 db.rollback()
                 return shown('held')
-            checks = [dict(check='prerequisites', result='PASS'), dict(check='private texts', result='PASS'), dict(check='recipient', result=(
-                'UNKNOWN' if any(isinstance(server, StoreFault) for server in readers.open.values()) else 'PASS' if readers.open else 'UNDETERMINED'))]
+            checks = [dict(check='prerequisites', result='PASS'), dict(check='private texts', result='PASS')]
             write_release(target, db, release, readers, operation, base, sha(token), checks)
             db.end()
         except BaseException:
             db.rollback()
             raise
-        reply = dict(shown('published', saved=True, publication_id=operation.ident), revision=db.revision)
-    reply['audience'] = read_again(target, readers, release)
+        audience = read_again(target, readers, release)
+        reply = dict(shown('published', audience, saved=True, publication_id=operation.ident), revision=db.revision)
+        try:
+            session.run("UPDATE kb_publication SET audience=audience || jsonb_build_object('results', %s::jsonb) WHERE publication_id=%s", [
+                text_of([*audience['profiles'], *audience['granted_roles']]), operation.ident])
+        except StoreFault as error:
+            reply['receipt_error'] = f'the publication is complete, and its receipt gives UNDETERMINED for the check of the readers: {error}'
     return reply
 
 
@@ -1251,6 +1330,12 @@ def settled(target, reply):
 
 # Read a publication
 
+def recipient_check(audience):
+    """The result of the reading with each reader after the write. A reader without a result gives UNDETERMINED."""
+    words = [row['result'] for row in audience.get('results', ())] + ['UNDETERMINED'] * bool(audience.get('other_readers'))
+    return dict(check='recipient', result=next((word for word in ('FAIL', 'UNKNOWN', 'UNDETERMINED', 'PASS') if word in words), 'UNDETERMINED'))
+
+
 def activations_file(project):
     from project_catalog import project_binding
     return project_binding(Path(project)).with_name('activations.json')
@@ -1285,23 +1370,42 @@ def active_rules(project, collection, identity=None):
     return found
 
 
+def unused_rules(rows, active):
+    """{(rule ID, version): (closed versions, record)} of the published rules that no activation names, the withdrawn ones too. rows: as for withhold."""
+    return {key: (closed, record) for key, closed, record in rows if record is not None and sha(rule_text(record)) not in active.get(member_of('rule', key), ())}
+
+
 CANDIDATES = "SELECT record_key,closed,publication_id FROM kb_publication_member WHERE kind='rule' AND action='addition' ORDER BY member"
 
 
 def withhold(rows, active, change):
     """Take the rules without an activation out of the data of one reader. Return the withheld [rule ID, version, kind].
 
-    rows: [(rule ID, version), closed versions, record] of the published rules, record None for an absent rule. change(sql, values) changes the copy of the reader. An earlier
-    version that a withheld one ended has no end again."""
-    found = {}
-    for (rule, version), closed, record in rows:
-        if record is not None and record.get('status') != 'withdrawn' and sha(rule_text(record)) not in active.get(member_of('rule', (rule, version)), ()):
-            found[rule, version] = record.get('kind'), closed, record.get('valid_from')
-    for (rule, version), (_, closed, start) in found.items():
+    rows: [(rule ID, version), closed versions, record] of the published rules, record None for an absent rule. change(sql, values) runs a statement on the copy of the
+    reader. An earlier version that an unused one ended gets the start of the first later version that the project uses, or no end."""
+    unused = unused_rules(rows, active)
+    found = {key: record.get('kind') for key, (_, record) in unused.items() if record.get('status') != 'withdrawn'}
+    for (rule, _), (closed, record) in unused.items():
         for other in closed:
-            change('UPDATE kb_inference_rule SET valid_until=NULL WHERE rule_id=? AND version=? AND valid_until=?', (rule, other, start))
-        change('DELETE FROM kb_inference_rule WHERE rule_id=? AND version=?', (rule, version))
-    return [[rule, version, kind] for (rule, version), (kind, *_) in sorted(found.items())]
+            starts = [start for version, start in change('SELECT version,valid_from FROM kb_inference_rule WHERE rule_id=? AND version>? AND valid_from IS NOT NULL',
+                                                         (rule, other)).fetchall() if (rule, version) not in unused]
+            change('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version=? AND valid_until=?', (min(starts, default=None), rule, other, record.get('valid_from')))
+    for key in found:
+        change('DELETE FROM kb_inference_rule WHERE rule_id=? AND version=?', key)
+    return [[*key, kind] for key, kind in sorted(found.items())]
+
+
+def inactive_in_file(target, path, identity=None):
+    """The keys of a reply that name the published rules of an exported file without an activation of the project, or {}."""
+    from collection_load import read_receipt
+    rows = (read_receipt(path) or {}).get('candidates')
+    if not rows:
+        return {}
+    with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=120)) as db:
+        unused = unused_rules([(tuple(key), closed, record_of(db, 'rule', tuple(key))) for key, closed in rows], active_rules(target.project, target.collection, identity))
+    names = [member_of('rule', key) for key, (_, record) in sorted(unused.items()) if record.get('status') != 'withdrawn']
+    return dict(inactive_candidates=names, inactive_candidates_reason='the file holds these published rules, and this project did not activate them. They answer in a '
+                'project that uses the file without its receipt, and after switch --to sqlite') if names else {}
 
 
 def withhold_copy(copy):
@@ -1357,7 +1461,7 @@ def visible_publications(server):
     if not server.published:
         return [], []
     rows = server.session.run('SELECT publication_id,publisher,revision,checks,replaces,published_at::text AS published_at FROM kb_publication')
-    rows.sort(key=lambda row: ([int(part) if part.isdigit() else 0 for part in row['revision'].split('.')], row['publication_id']))
+    rows.sort(key=publication_order)
     # The place of a member in its release is no part of a reply: a gap would show a record that this identity cannot read.
     members = server.session.run('SELECT publication_id,member,kind,record_key,action FROM kb_publication_member')
     members.sort(key=lambda row: (row['publication_id'], list(FIELDS).index(row['kind']) if row['kind'] in FIELDS else len(FIELDS), row['member']))
@@ -1383,27 +1487,27 @@ def received(target, args):
     with shared_collection(target) as server:
         rows, members = visible_publications(server)
         active, states = active_rules(target.project, target.collection, server.identity), {}
-        known, publications = {row['publication_id'] for row in rows}, []
+        known, publications, receipts = {row['publication_id'] for row in rows}, [], {}
+        # The result for each reader names records that another reader cannot see, so only an identity with the right to this column gets it.
+        if rows and server.session.run("SELECT has_column_privilege('kb_publication', 'audience', 'SELECT') AS owner")[0]['owner']:
+            receipts = {row['publication_id']: row['audience'] for row in server.session.run('SELECT publication_id,audience FROM kb_publication')}
         for row in rows:
             own = [member for member in members if member['publication_id'] == row['publication_id']]
             publications.append(dict(publication_id=row['publication_id'], publisher=row['publisher'], collection=target.collection, revision=row['revision'],
                                      published_at=row['published_at'], replaces=row['replaces'] if row['replaces'] in known else None, members=[
                                          dict(member=member['member'], action=member['action'], state=member_state(server, member, active, states)) for member in own],
                                      checks=row['checks']))
-        gone = {(member['member']) for member in members if member['action'] == 'withdrawal' and member['kind'] == 'library'}
-        archives = [member for member in members if member['kind'] == 'library' and member['action'] == 'addition' and member['member'] == f"library:{member['record_key'][0]}"
-                    and member['member'] not in gone]
-        libraries = []
+            if row['publication_id'] in receipts:
+                audience = receipts[row['publication_id']]
+                publications[-1].update(audience=audience, checks=[*row['checks'], recipient_check(audience)])
+        archives, libraries = offered_libraries(server.session) if rows else [], []
         if archives:
             from harness import library
             from harness.state import Store
-            for member in archives:
-                item = dict(member=member['member'], publication_id=member['publication_id'], state='available')
+            for publication, member in archives:
+                item = dict(member=member, publication_id=publication, state='available')
                 if args.save:
-                    raw = server.session.run('SELECT content FROM kb_publication_member WHERE publication_id=%s AND member=%s', [member['publication_id'], member['member']])
-                    with tempfile.TemporaryDirectory() as folder:
-                        path = Path(folder) / 'library.zip'
-                        path.write_bytes(raw[0]['content'])
+                    with published_archive(server.session, publication, member) as path:
                         try:
                             found = library.receive(Store(target.project), str(path), ROOT)
                             item.update(state=found['state'], manifest=found['manifest'], status=found['status'], left_out=found['left_out'], authority=found['authority'])
@@ -1694,7 +1798,7 @@ def run(args):
             reply = settled(target, reply) if reply.get('settled') else reply
         else:
             reply = publish(target, args, None)
-        return reply, int(reply['status'] in ('held', 'changed') or any(row.get('not_visible') for row in reply.get('audience', {}).get('profiles', ())))
+        return reply, int(reply['status'] in ('held', 'changed'))
     if args.action == 'refresh':
         reply = refresh(target, args)
         return reply, int(reply['status'] == 'changed' or bool(reply['competing'] or reply['held']))

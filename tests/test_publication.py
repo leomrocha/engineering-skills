@@ -114,6 +114,55 @@ class Tokens(unittest.TestCase):
         self.assertEqual(raised.exception.cause, 'release')
 
 
+class RuleVersions(unittest.TestCase):
+    """The versions of a rule that a project reads, without a server."""
+
+    def answers(self, stored, published, active=()):
+        """{version: end date} after withhold. stored: {version: (start, end, status)}. published: {version: closed versions}."""
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE kb_inference_rule(rule_id,version,status,valid_from,valid_until)')
+            db.executemany("INSERT INTO kb_inference_rule VALUES('r',?,?,?,?)", [(version, status, start, end) for version, (start, end, status) in stored.items()])
+            record = lambda version: dict(kind='case', action=f'Do {version}.', status=stored[version][2], **({'valid_from': stored[version][0]} if stored[version][0] else {}))
+            names = {f'rule:r:{version}': {publication.sha(publication.rule_text(record(version)))} for version in active}
+            withheld = publication.withhold([(('r', version), closed, record(version)) for version, closed in published.items()], names, db.execute)
+            self.assertEqual([row[1] for row in withheld], [version for version in published if version not in active and stored[version][2] == 'active'])
+            return dict(db.execute("SELECT version,valid_until FROM kb_inference_rule WHERE status='active' ORDER BY version").fetchall())
+
+    def test_an_earlier_version_ends_with_the_first_later_version_that_the_project_uses(self):
+        one, two, three = (None, '2026-01-01', 'active'), ('2026-01-01', '2026-02-01', 'active'), ('2026-02-01', None, 'active')
+        chain, published = {1: one, 2: two, 3: three}, {1: [], 2: [1], 3: [2]}
+        for active, wanted in (((1,), {1: None}), ((1, 2), {1: '2026-01-01', 2: None}), ((1, 3), {1: '2026-02-01', 3: None}),
+                               ((1, 2, 3), {1: '2026-01-01', 2: '2026-02-01', 3: None}), ((), {})):
+            with self.subTest(active=active):
+                self.assertEqual(self.answers(chain, published, active), wanted)
+        with self.subTest('version 3 came by load, so each project uses it'):
+            self.assertEqual(self.answers(chain, {1: [], 2: [1]}, (1,)), {1: '2026-02-01', 3: None})
+        with self.subTest('version 3 came before version 2'):
+            self.assertEqual(self.answers({1: (None, '2026-02-01', 'active'), 2: ('2026-01-01', None, 'active'), 3: three}, {1: [], 3: [1], 2: []}, (1, 2)),
+                             {1: '2026-01-01', 2: None})
+        with self.subTest('an end date of the source stays'):
+            self.assertEqual(self.answers({1: (None, '2025-06-01', 'active'), 2: ('2026-01-01', None, 'active')}, {1: [], 2: []}, (1,)), {1: '2025-06-01'})
+
+    def test_a_withdrawn_version_ends_an_earlier_one_only_in_a_project_that_used_it(self):
+        stored, published = {1: (None, '2026-01-01', 'active'), 2: ('2026-01-01', None, 'withdrawn')}, {1: [], 2: [1]}
+        self.assertEqual(self.answers(stored, published, (1,)), {1: None})
+        self.assertEqual(self.answers(stored, published, (1, 2)), {1: '2026-01-01'})
+
+
+class Rights(unittest.TestCase):
+    def test_a_stated_restriction_and_other_terms(self):
+        rows = lambda *rights: dict(src_edition_evidence=[dict(rights_json=json.dumps(value)) for value in rights])
+        for rights in (dict(redistribution=False), dict(status='restricted'), dict(redistribution='not permitted'), dict(licence='Internal use only.'),
+                       dict(rights_notice='This file must not be redistributed.'), dict(rights=dict(terms=['No redistribution without a contract']))):
+            with self.subTest(rights):
+                self.assertTrue(publication.restricted(rows(dict(licence='CC0-1.0'), rights)))
+        for rights in (dict(status='unknown'), dict(licence='CC-BY-4.0'), dict(redistribution=True), dict(licence='CC0-1.0', note='There is no redistribution restriction.'), dict(licence='Redistribution and use are permitted.'), {},
+                       dict(rights='All rights reserved.')):
+            with self.subTest(rights):
+                self.assertFalse(publication.restricted(rows(rights)))
+        self.assertFalse(publication.restricted(rows()))
+
+
 class PublishTests(PublicationCase):
     def test_a_new_collection_a_team_rule_and_one_method_of_a_mixed_project_reach_a_second_identity(self):
         for number, (subject, rows) in enumerate(SUBJECTS.items()):
@@ -198,6 +247,66 @@ class ReleaseTests(PublicationCase):
         # A changed text of the rule on the server needs a new activation.
         self.server_change("UPDATE {}.kb_inference_rule SET action='Wait 99 s.' WHERE version=2")
         self.assertNotIn('Wait 99 s.', self.rules('retry')[0])
+
+    def dated(self, day, project=None):
+        found = self.ask('find_rules', project, task='retry', as_of=day)['result']
+        return [row['action'] for entry in found['entries'] for row in entry['rules']]
+
+    def version(self, number, start):
+        """The publication of a further version of the rule."""
+        add(self.file, rules=[rule('retry', number, f'Wait {number}0 s.', 'retry', valid_from=start)])
+        return self.publish(self.select(rules=[dict(rule_id='rule:retry', version=number)]))['publication_id']
+
+    def use(self, publication_id):
+        self.run_command('activate', '--publication', publication_id, '--save', project=self.other, profile='readers')
+
+    def test_a_project_with_version_3_and_without_version_2_gets_one_version_at_each_date(self):
+        self.use(self.first['publication_id'])
+        second, third = self.version(2, '2026-01-01'), self.version(3, '2026-02-01')
+        self.assertEqual([self.dated(day) for day in ('2026-01-15', '2026-06-01')], [['Wait 1 s.'], ['Wait 1 s.']])
+        self.use(third)
+        self.assertEqual([self.dated(day) for day in ('2026-01-15', '2026-06-01')], [['Wait 1 s.'], ['Wait 30 s.']])
+        self.use(second)
+        self.assertEqual([self.dated(day) for day in ('2025-06-01', '2026-01-15', '2026-06-01')], [['Wait 1 s.'], ['Wait 20 s.'], ['Wait 30 s.']])
+
+    def test_a_withdrawal_of_a_version_that_a_project_never_used_keeps_its_earlier_version(self):
+        self.use(self.first['publication_id'])
+        second = self.version(2, '2026-01-01')
+        seen = self.publish(self.select(withdraw=dict(rules=[dict(rule_id='rule:retry', version=2)])))
+        self.assertEqual(self.row(seen, 'rule:rule:retry:2')['effects'], ['rule:rule:retry:1 keeps the end date 2026-01-01 in each project where this version answered'])
+        self.assertEqual(self.dated('2026-06-01'), ['Wait 1 s.'])
+        self.assertEqual(self.sql(f'SELECT version,status,valid_until FROM {self.schema()}.kb_inference_rule ORDER BY 1'), [(1, 'active', '2026-01-01'), (2, 'withdrawn', None)])
+        refused = self.run_command('activate', '--publication', second, '--save', project=self.other, profile='readers', code=1)
+        self.assertEqual([row['member'] for row in refused['refused']], ['rule:rule:retry:2'])
+
+    def test_a_restricted_source_text_is_held_and_its_fact_names_the_restriction(self):
+        with closing(sqlite3.connect(self.file)) as db, db:
+            db.execute("INSERT INTO src_edition_evidence(edition_id,source_sha256,registration_sha256,language,rights_json,acquisition_json) VALUES('ed-software',?,?,'en',?,'{}')",
+                       ('a' * 64, 'b' * 64, json.dumps(dict(status='restricted', redistribution=False))))
+        path, before = self.select(passages=['psg-pool'], statements=['st-pool'], facts=['fact-pool']), self.state()
+        seen = self.preview(path, code=1)
+        self.assertEqual([(row['member'], row['state']) for row in seen['members']], [('passage:psg-pool', 'held'), ('statement:st-pool', 'held'), ('fact:fact-pool', 'ready')])
+        self.assertIn(publication.RESTRICTED, self.row(seen, 'passage:psg-pool')['held_by'][0])
+        self.assertEqual((self.row(seen, 'fact:fact-pool')['effects'], seen['sets'], seen['flags']['result']), ([publication.RESTRICTED], [['fact:fact-pool']], 'FAIL'))
+        self.assertEqual(self.publish(path, release=seen['release'], code=1)['saved'], False)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.publish(self.select(facts=['fact-pool']))['status'], 'published')
+        text = self.sql(f"SELECT summary FROM {self.schema()}.src_source_passage WHERE passage_id='psg-pool'")
+        self.assertEqual(text, [(None,)])
+
+    def test_an_exported_file_names_each_published_rule_without_an_activation(self):
+        out = self.folder / 'export' / 'team.sqlite3'
+        found = self.command('export', '--to', str(out))
+        self.assertEqual(found['inactive_candidates'], ['rule:rule:retry:1'])
+        self.assertIn('without its receipt', found['inactive_candidates_reason'])
+        planned = self.command('switch', '--to', 'sqlite', '--file', str(out))
+        self.assertEqual(planned['inactive_candidates'], ['rule:rule:retry:1'])
+        self.run_command('activate', '--publication', self.first['publication_id'], '--save')
+        self.assertNotIn('inactive_candidates', self.command('export', '--to', str(out)))
+        self.assertNotIn('inactive_candidates', self.command('switch', '--to', 'sqlite', '--file', str(out)))
+        publication.activations_file(self.project.root).unlink()
+        self.assertEqual(self.command('switch', '--to', 'sqlite', '--file', str(out), '--save')['inactive_candidates'], ['rule:rule:retry:1'])
+        self.assertEqual(self.rules('retry', self.project)[0], ['Wait 1 s.'])
 
     def test_a_second_text_for_one_rule_version_is_held_and_an_independent_record_has_its_own_set(self):
         with closing(sqlite3.connect(self.file)) as db, db:
@@ -326,6 +435,8 @@ class ReleaseTests(PublicationCase):
             again = self.publish(path, *more, release=seen['release'])
             self.assertEqual((again['settled'], again['publication_id'], again['revision']), (True, ident, done['revision']))
         self.assertEqual(self.sql(count), [(2,)])
+        # The command ended before the reading with each reader, so the receipt states no result for it.
+        self.assertEqual(self.run_command('received')['publications'][-1]['checks'][-1], dict(check='recipient', result='UNDETERMINED'))
 
     def test_a_lost_line_before_the_end_writes_nothing_and_the_same_call_ends_it(self):
         path = self.select(facts=['fact-pool'])
@@ -438,8 +549,8 @@ class RightsTests(PublicationCase):
         for table, visible in hide.items():
             self.sql(f'ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY; CREATE POLICY seen ON {schema}.{table} FOR SELECT TO {self.reader} USING ({visible})')
         text, members = replies()
-        done = self.publish(self.select(rules=['rule:secret'], facts=['fact-pool']), code=1)
-        self.assertEqual(done['audience']['profiles'][0]['not_visible'], ['fact:fact-pool', 'rule:rule:secret:1'])
+        done = self.publish(self.select(rules=['rule:secret'], facts=['fact-pool']))
+        self.assertEqual((done['status'], done['audience']['profiles'][0]['not_visible'], done['flags']['result']), ('published', ['fact:fact-pool', 'rule:rule:secret:1'], 'FAIL'))
         self.assertEqual(self.sql("SELECT has_column_privilege(%s::name, %s::text, 'position', 'SELECT'), has_column_privilege(%s::name, %s::text, 'member', 'SELECT')",
                                   self.reader, f'{schema}.kb_publication_member', self.reader, f'{schema}.kb_publication_member'), [(False, True)])
         after, listed = replies()
@@ -452,6 +563,27 @@ class RightsTests(PublicationCase):
         # The records that this role cannot read hold a release that takes them as given.
         held = self.preview(self.select(facts=['fact-pool']), code=1)
         self.assertEqual(held['prerequisites'][0]['state'], 'not_visible_to_audience')
+
+    def test_the_receipt_gives_the_reading_after_the_write_to_the_publisher_alone(self):
+        self.publish(self.select(facts=['fact-retry']), '--audience', 'readers')
+        schema = self.schema()
+        self.assertEqual(self.run_command('received')['publications'][-1]['checks'][-1], dict(check='recipient', result='PASS'))
+        self.sql(f"ALTER TABLE {schema}.kb_fact ENABLE ROW LEVEL SECURITY; CREATE POLICY seen ON {schema}.kb_fact FOR SELECT TO {self.reader} USING (fact_id<>'fact-pool')")
+        path = self.select(facts=['fact-pool', 'fact-b'])
+        done = self.publish(path)
+        self.assertEqual((done['status'], done['audience']['profiles'][0]['not_visible'], done['flags']['result']), ('published', ['fact:fact-pool'], 'FAIL'))
+        receipt = self.run_command('received')['publications'][-1]
+        self.assertEqual((receipt['checks'][-1], receipt['audience']['results'][0]['not_visible']), (dict(check='recipient', result='FAIL'), ['fact:fact-pool']))
+        # A result FAIL would tell the reader that a hidden record exists.
+        shown = self.run_command('received', project=self.other, profile='readers')
+        self.assertEqual([[row['check'] for row in publication['checks']] for publication in shown['publications']], [['prerequisites', 'private texts']] * 2)
+        self.assertEqual([row['member'] for row in shown['publications'][-1]['members']], ['fact:fact-b'])
+        for text in ('fact-pool', 'FAIL', 'audience'):
+            self.assertNotIn(text, json.dumps(shown))
+        # A reader without a profile gives no PASS, and the publication is complete.
+        self.project.profiles(team=self.server.profile(self.project.home, self.writer))
+        self.publish(self.select(facts=['fact-a1']))
+        self.assertEqual(self.run_command('received')['publications'][-1]['checks'][-1], dict(check='recipient', result='UNDETERMINED'))
 
     def test_an_offline_copy_and_a_loaded_rule_follow_the_same_activation(self):
         add(self.file, rules=[rule('retry', 1, 'Wait 1 s.', 'retry'), rule('pool', 1, 'Close it.', 'pool')])
@@ -513,6 +645,43 @@ class LibraryTests(PublicationCase):
         listed = self.run_command('received', project=self.other, profile='readers')
         self.assertEqual((listed['libraries'], [row['member'] for row in listed['publications'][-1]['members']]), (
             [], ['library:imports', 'library:imports:retry']))       # the server cannot check the right to a fact that left
+
+    def test_a_library_returns_after_a_withdrawal_and_one_withdrawal_ends_one_publication(self):
+        self.given(library_cases.IMPORTS)
+        path = self.select(library=dict(name='imports', members=['retry']))
+        offered = lambda *args: [(row['publication_id'], row['state']) for row in self.run_command('received', *args, project=self.other, profile='readers')['libraries']]
+        first = self.publish(path, '--audience', 'readers')['publication_id']
+        end = lambda ident: self.publish(self.select('end.json', withdraw=dict(publication=ident)))
+        end(first)
+        self.assertEqual(offered(), [])
+        (self.project.root / 'rules/retry.md').write_text('Repeat an import five times.\n')
+        self.project.run('scripts/package.py', 'library', 'complete', self.project.root / 'engineering-libraries/imports.json', '--write')
+        second = self.publish(path)['publication_id']
+        self.assertEqual(offered('--save'), [(second, 'imported')])
+        (self.project.root / 'rules/retry.md').write_text('Repeat an import six times.\n')
+        self.project.run('scripts/package.py', 'library', 'complete', self.project.root / 'engineering-libraries/imports.json', '--write')
+        third = self.publish(path)['publication_id']
+        end(second)
+        self.assertEqual(offered(), [(third, 'available')])
+
+    def test_a_required_library_of_the_author_alone_is_named_until_the_collection_holds_it(self):
+        units = dict(format_version=1, id='units', version='1', subjects=['mechanical engineering'], members=[dict(id='row', kind='grammar', path='rules/row.gbnf')])
+        self.given(units)
+        self.given(library_cases.JOINTS)
+        path = self.select(library=dict(name='joints', members=['terms']))
+        row = dict(member='library:units', needed_by=['library:joints'], state='not_selected', holds=False)
+        seen = self.preview(path, '--audience', 'readers')
+        self.assertEqual((seen['status'], seen['prerequisites']), ('planned', [row]))
+        self.assertIn('library:units', [item.get('id') for item in seen['flags']['missing']])
+        end = self.publish(self.select('units.json', library=dict(name='units', members=['row'])), '--audience', 'readers')['publication_id']
+        self.assertEqual(self.preview(path)['prerequisites'], [])
+        self.publish(self.select('end.json', withdraw=dict(publication=end)))
+        self.assertEqual(self.preview(path)['prerequisites'], [row])
+        # Another version in the collection does not meet the requirement.
+        self.given(dict(units, version='2'))
+        self.publish(self.select('units.json', library=dict(name='units', members=['row'])))
+        self.given(units)
+        self.assertEqual(self.preview(path)['prerequisites'], [row])
 
     def test_an_absent_required_library_holds_the_library_and_leaves_the_other_records(self):
         self.given(library_cases.JOINTS)

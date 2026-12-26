@@ -781,9 +781,11 @@ def switch_to_file(target, args):
         elif receipt['revision'] != row['revision'] or receipt.get('bytes') != path.stat().st_size or receipt.get('sha256') != file_sha256(path):
             raise StoreFault('receipt', (f"the file holds the revision {receipt['revision']} and the server {row['revision']}, or the file changed after the "
                                          'export: write a new file with kb/collection_load.py export --to FILE'))
+        from publication import inactive_in_file
+        waiting = inactive_in_file(target, path, server_identity(session))
         if not args.save:
             return dict(kb=target.kb, collection=target.collection, status='planned', writer='postgresql', generation=(row or old)['generation'],
-                        revision=receipt['revision'], fallback=None, refused=staged_refusals(session, row or old), readers=[], saved=False)
+                        revision=receipt['revision'], fallback=None, refused=staged_refusals(session, row or old), readers=[], saved=False, **waiting)
         if generation is None:
             from postgres_writer import form
             found = compare(target, path, session, row)
@@ -802,7 +804,7 @@ def switch_to_file(target, args):
         write_marker(path, target.collection, 'sqlite', generation, 'done')
         save_route(target, entry)
         return dict(kb=target.kb, collection=target.collection, status='switched', writer='sqlite', generation=generation, revision=receipt['revision'],
-                    fallback=session.schema, refused=refused_count(session), readers=[], saved=True)
+                    fallback=session.schema, refused=refused_count(session), readers=[], saved=True, **waiting)
 
 
 # Export
@@ -830,7 +832,8 @@ def export(target, to, *, offline=False):
             counts, restored, revision, kept = write_state(target, session, path, previous, row['generation'])
         finally:
             os.close(held_place)
-        left = []
+        from publication import inactive_in_file
+        waiting, left = inactive_in_file(target, path, server_identity(session)), []
         for row in session.run("SELECT name,content FROM kb_origin WHERE kind='file' AND name<>'original' ORDER BY name"):
             side = path.with_name(row['name'])
             if not os.path.lexists(side):
@@ -838,7 +841,7 @@ def export(target, to, *, offline=False):
             elif not side.is_file() or side.read_bytes() != row['content'].encode():
                 left.append(row['name'])
     return dict(kb=target.kb, collection=target.collection, status='complete', file=str(path), revision=revision, tables=counts, restored_refused=restored,
-                kept_files=left, **({'kept_files_reason': 'the folder held these files with another content before the export, and the commands on the '
+                kept_files=left, **waiting, **({'kept_files_reason': 'the folder held these files with another content before the export, and the commands on the '
                                                           'exported file read them: name a folder of its own when they belong to another knowledge base'} if left else {}),
                 **({'changed_file': str(kept), 'changed_file_reason': 'the content of the earlier file differed from its receipt. This record holds each row '
                                                                       'that differs between the earlier content and the new one. No second database file exists'}

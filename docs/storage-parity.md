@@ -61,7 +61,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 `kb/collection_load.py` writes the store that is the writer of a collection. Test: `tests/test_postgres_loading.py` for the server and `tests/test_collection_load.py` for a file.
 
 - `stage`, `compare`: copy a file to the server and compare it. State: `works`. Test: `Stage`.
-- `switch`, `export`: change the writer in both directions. State: `works`. Test: `Writer`, `WayBack`.
+- `switch`, `export`: change the writer in both directions. State: `works`. A published rule without an activation is in `inactive_candidates` of the reply, and it answers from the file after the switch. Test: `Writer`, `WayBack`, `ReleaseTests` of `tests/test_publication.py`.
 - `refresh`: brings the offline copy to the present state. State: `works`. Test: `tests/test_outage_recovery.py`, `Refresh`.
 - `settle` and `--operation-id`: the receipt of a write without an answer. State: `works` for `load`, `withdraw`, `correct-literal` and `sources` on the server; a file keeps no receipt. `stage`, `switch`, `create` and `vectors` compare the present state at a repeated call. `kb/ingest_loop.py` uses its own work state. Test: `tests/test_outage_recovery.py`, `OpenWrites`.
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.

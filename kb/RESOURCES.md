@@ -275,17 +275,20 @@ A project reads its collections from SQLite files. A project without `.engineeri
    Read the reply of the first call, then give the value of its key `release` as `TOKEN`. A file with this reply is permitted too.
 
    - `members`: the action (`addition`, `revision`, `withdrawal`, `reference` or `derived`), the content, the present record, the source with its rights, and the effects. `reference` means that the collection holds an equal record. A derived fact goes as its rule and its premises, and each reader computes it.
-   - `prerequisites`: each thing that a member needs and the release does not hold. The command adds none of them. A private premise below a selected fact holds this fact.
+   - `prerequisites`: each thing that a member needs and the release does not hold. The command adds none of them. A private premise below a selected fact holds this fact. A required library that your project holds, and that neither the package nor the collection holds, has the state `not_selected` and holds nothing: publish it too, or the receiver gets a library without it.
    - `private_text`: the place of a private path, address or key. The member is held, and the reply shows no text.
    - `withheld`: a text that stays in the project. The text of a passage goes out when the selection names the passage, and the text of a statement when it names the statement and the passage.
+   - A restricted source: the text of a passage or a statement is held when `rights` states a restriction. Examples: `"redistribution": false`, `"status": "restricted"` or the words `internal use only`. A fact, a rule or a meaning of this source names the restriction in `effects`. The command judges no other licence text: read `rights`.
    - `sets`: the members that a separate selection can publish. The command never makes a release smaller.
-   - `audience`: the check with the identity of each reader. A profile without a connection gives `UNKNOWN`, and a role without a profile `UNDETERMINED`.
+   - `audience`: the check with the identity of each reader. A profile without a connection gives `UNKNOWN`, and a role without a profile `UNDETERMINED`. The check runs again after the write. A reader that cannot read a member gives `FAIL` with `not_visible`, and `flags` then gives `FAIL` too. The publication is complete, and the exit code is 0.
 
    The right to read belongs to a complete collection. An audience with fewer readers than the collection has is held: use another collection.
 
    `--save` checks the rights, the release and the collection again, and writes all records, the rights and the receipt in one transaction. A changed record of the release gives the status `changed` with `target_changes`, and no write. After a lost answer, repeat the same call: `settled` is true, and `publication_id` names the one publication. Exit code 1 means that the reply names a held, changed or competing item.
 
-   To correct a record, publish it again. To withdraw it, select `{"withdraw": {"facts": ["FACT_ID"]}, "valid_until": "2026-03-01"}`. Without a date, a rule gets the status `withdrawn`, and a fact leaves the collection: the publication keeps its content for the publisher. `{"withdraw": {"publication": "PUBLICATION_ID"}}` ends each member of one publication and gives each revised record its earlier content. A member that a later write changed is held.
+   To correct a record, publish it again. To withdraw it, select `{"withdraw": {"facts": ["FACT_ID"]}, "valid_until": "2026-03-01"}`. Without a date, a rule gets the status `withdrawn`, and a fact leaves the collection: the publication keeps its content for the publisher. An earlier version of the rule keeps its end date in each project that used the withdrawn version, and `effects` names it. `{"withdraw": {"publication": "PUBLICATION_ID"}}` ends each member of one publication and gives each revised record its earlier content. An earlier rule version then has no end date again. A member that a later write changed is held. To give a withdrawn library again, publish it again.
+
+   `received` gives the publisher the receipt: `checks`, and `audience` with the result of each reader. The reading after the write enters the receipt directly after the transaction. A command that stops between them leaves `UNDETERMINED` for the check `recipient`. Another reader gets no result of the readers, because this result tells that a hidden record exists.
 
 
 12. **Receive a publication.**
@@ -295,7 +298,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/publication.py activate --kb software-engineering --publication PUBLICATION_ID --save
    ```
 
-   A published rule is an inactive candidate in each project, and it answers no question. `find_rules` then gives the count `inactive_candidates`. `activate` lets the rules of one publication answer in this project. `.engineering-skills/activations.json` keeps the choice with the SHA-256 of each rule: another text or version is a new candidate. An activation gives no right on the server. A rule of `switch`, `stage` or `load` needs no activation. `received --save` writes the shared members of a subject library below `engineering-libraries/imported/`. A runtime of an earlier version shows a published rule as active.
+   A published rule is an inactive candidate in each project, and it answers no question. `find_rules` then gives the count `inactive_candidates`. `activate` lets the rules of one publication answer in this project. `.engineering-skills/activations.json` keeps the choice with the SHA-256 of each rule: another text or version is a new candidate. A rule version ends in this project with the first later version that the project uses. An activation gives no right on the server. A rule of `switch`, `stage` or `load` needs no activation. `received --save` writes the shared members of a subject library below `engineering-libraries/imported/`. `collection_load.py export` and `switch --to sqlite` name the rules without an activation in `inactive_candidates`: the file holds them, and they answer in a project that uses the file without its receipt, or after the switch. A runtime of an earlier version shows a published rule as active.
 
    `received` shows the records that your role can read. The server cannot check the right to a removed record, so the list leaves its withdrawal out.
 
