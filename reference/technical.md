@@ -10,6 +10,7 @@
 - [Discipline profiles and proposed skills](../profiles/disciplines.md)
 - [Research clerks, local knowledge bases and compliance evidence](../profiles/evidence.md)
 - [CAD, simulation and independent technical review](../profiles/specialists.md)
+- [eng_sk_dreamon](../skills/eng_sk_dreamon/SKILL.md)
 - [eng_sk_harness](../skills/eng_sk_harness/SKILL.md)
 - [eng_sk_help](../skills/eng_sk_help/SKILL.md)
 - [eng_sk_hook](../skills/eng_sk_hook/SKILL.md)

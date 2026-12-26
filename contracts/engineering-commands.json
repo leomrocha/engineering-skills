@@ -409,6 +409,32 @@
         {"action": "attach", "suffix": "session attach", "component": "session-router", "effect": "write", "host": true, "summary": "Preview restoring the owned project session hook."},
         {"action": "detach", "suffix": "session detach", "component": "session-router", "effect": "write", "host": true, "summary": "Preview removing the owned project session hook."}
       ]
+    },
+    {
+      "id": "dreamon",
+      "slash": "/eng_sk_dreamon",
+      "handler": "dreamon",
+      "description": "Turn the improvement of an area on or off, start an iteration, and show its state, its proposals and its statistics.",
+      "menu_choices": "DreamOn: improve the engine, the project, the memory or the knowledge bases.",
+      "scopes": ["project"],
+      "result_fields": ["areas", "running", "log", "missing"],
+      "recovery": "/eng_sk_dreamon status",
+      "host_routes": ["terminal", "prompt-hook", "menu"],
+      "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
+      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
+      "routes": [
+        {"action": "status", "suffix": "status", "summary": "Show for each area: on or off, the last iteration, the issues with the highest count and the change of the last iteration. Show the waiting entries of each reader of the project log. The command writes nothing."},
+        {"action": "on", "suffix": "on", "argument": "area", "example": "engine", "effect": "write", "summary": "Turn the improvement of one area on: engine, project, memory or knowledge. The command starts no iteration. Each area is off until this command."},
+        {"action": "off", "suffix": "off", "argument": "area", "example": "engine", "effect": "write", "summary": "Turn the improvement of one area and its automatic mode off. Each file stays, and a running iteration goes on to its end."},
+        {"action": "run", "suffix": "run", "argument": "area", "example": "engine", "effect": "write", "summary": "Start one iteration of an area that is on, or continue its unfinished iteration. The command starts no agent. The reply gives the next command."},
+        {"action": "auto_on", "suffix": "auto on", "argument": "area", "example": "engine", "effect": "write", "summary": "Let the prompt hook and the session hook collect the events and compact the project log. Both steps are programs and send no model request. The command needs an area that is on and the event capture."},
+        {"action": "auto_off", "suffix": "auto off", "argument": "area", "example": "engine", "effect": "write", "summary": "End the automatic mode of one area. The area stays on."},
+        {"action": "review", "suffix": "review", "summary": "Show each proposal with its evidence, its test, its expected gain and one case against it. The field missing names each absent part. The command writes nothing."},
+        {"action": "stats", "suffix": "stats", "effect": "write", "summary": "Show the measures of the iterations, the improvements and the regressions, and write one local HTML page."},
+        {"action": "share_patch", "suffix": "share patch", "effect": "write", "record": true, "summary": "Show the fields of the record. With the record, write a patch file from a reviewed COMMON change after a privacy test."},
+        {"action": "share_pr", "suffix": "share pr", "effect": "write", "record": true, "summary": "Show the fields of the record. With the record, show the exact text and diff, and open or prepare the pull request after the approval of the user. The command pushes nothing."}
+      ]
     }
   ],
   "operations": [
@@ -456,9 +482,10 @@
         {"name": "log", "type": "text", "required": false, "option": "--log", "help": "with on: folder of the project log below _local. The default is _local/project-log"},
         {"name": "transcript", "type": "text", "required": false, "option": "--transcript", "help": "with collect: client transcript whose last reply the command checks"},
         {"name": "before", "type": "text", "required": false, "option": "--before", "help": "with --transcript: time that leaves out each later reply"},
+        {"name": "compact", "type": "flag", "required": false, "option": "--compact", "help": "with collect: compact the project log after the collection"},
         {"name": "reply", "type": "text", "required": false, "stdin": true, "note": "with check: the text of the reply"}
       ],
-      "reply": {"fields": ["capture", "events", "path", "log", "waiting", "last_submission"], "varies": "collect gives collected, kinds, log and waiting. check gives total, findings, orders_read and logged"},
+      "reply": {"fields": ["capture", "events", "path", "log", "waiting", "last_submission"], "varies": "collect gives collected, kinds, log and waiting. collect --compact adds compaction. check gives total, findings, orders_read and logged"},
       "refusals": [
         {"when": "the folder stands outside _local", "reason": "project log must stay under _local"},
         {"when": "collect runs and the setting names no project log", "reason": "the capture setting names no project log. eng_sk capture on --log FOLDER sets it"}
@@ -509,8 +536,8 @@
       "authorization": "The local user who owns the project state. A project policy that restricts a setting still applies.",
       "inputs": [
         {"name": "command", "type": "text", "required": true, "argument": true, "note": "one complete line of a control family"},
-        {"name": "record", "type": "flag", "required": false, "option": "--record", "help": "read a catalogue registration on stdin"},
-        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the registration of a provider, a service or a model"}
+        {"name": "record", "type": "flag", "required": false, "option": "--record", "help": "read a catalogue registration or the record of a share command on stdin"},
+        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the registration of a provider, a service or a model, or the fields of /eng_sk_dreamon share patch and share pr"}
       ],
       "refusals": [
         {"when": "the text is no control", "reason": "unknown control or invalid arguments. Use /eng_sk_help."},

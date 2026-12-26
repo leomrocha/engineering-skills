@@ -8,7 +8,7 @@ import re
 import secrets
 import subprocess
 import sys
-from . import (action_mcp, commands as catalogue, components, dispatch, interface, local_models, operations, policy,
+from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
 from .state import Store, require, text, unique_object
 
@@ -123,6 +123,9 @@ def apply_command(store, state, command, record):
     if command.handler == "local_model":
         # A preview: control() makes the change, because an activation can install a library or download a model.
         return dict(option=group, requested=action, argument=key, settings=local_models.settings())
+    if command.handler == "dreamon":
+        # A preview: control() does the work, because one iteration can need hours.
+        return dict(area=key, areas=dreamon.settings(state))
     raise ValueError("missing command handler")
 
 
@@ -152,6 +155,8 @@ def control(store, command, record=None, *, preview_revision=None):
         return plan_request(store, command.argument)
     if command.handler == "local_model":
         return local_models.control(command.family, command.action, command.argument)
+    if command.handler == "dreamon":
+        return dreamon.control(store, command.action, command.argument, record)
     if command.effect == "read" or (command.accepts_record and record is None):
         return apply_command(store, store.snapshot(), command, record)
     with store.transaction() as state:
@@ -162,7 +167,9 @@ def control(store, command, record=None, *, preview_revision=None):
         return apply_command(store, state, command, record)
 
 
-def menu_state(name, status):
+def menu_state(name, status, state):
+    if name == "dreamon":
+        return ", ".join(area for area, row in dreamon.settings(state).items() if row["on"]) or "off"
     if name in status["effective"]:
         return str(status["effective"][name]).lower()
     if name in local_models.OPTIONS:
@@ -213,6 +220,11 @@ def handoff_receipt(command, scope, value, *, outcome=None):
     elif command.handler == "local_model":
         requested = command.argument or action == "on"
         effective = value["settings"].get(action if command.argument else family)
+    elif command.handler == "dreamon":
+        requested = action if command.argument is None else f"{action} {command.argument}"
+        if command.argument and action != "run":
+            requested, row = action in ("on", "auto_on"), value["areas"][command.argument]
+            effective = row["auto" if action.startswith("auto") else "on"]
     elif command.handler == "registry":
         requested, effective = ("remove", "removed") if action == "remove" else (action == "enable",) * 2
     elif family == "refresh":
@@ -338,7 +350,7 @@ def menu(store):
                                       rule=row.get("rule"), event_id=row.get("event_id")), ensure_ascii=False))
             print("Change a rule with an owner `rule_approve` or `rule_withdraw` JSON record through `eng_sk decide`; each approval needs a higher revision.")
         for name, family in catalogue.FAMILIES.items():
-            print(f'{family["slash"]}  {menu_state(name, status)}')
+            print(f'{family["slash"]}  {menu_state(name, status, state)}')
             print("  " + "  ".join(catalogue.terminal_examples(name, session=store.session)))
         try:
             line = input("Paste one command, or enter exit: ")
@@ -397,7 +409,9 @@ def menu(store):
                 if input(f"Type {confirmation} to confirm: ") != confirmation:
                     print(json.dumps(handoff_receipt(command, scope, proposed, outcome="CANCELLED"), ensure_ascii=False))
                     continue
-                value = handoff_receipt(command, scope, control(store, line, preview_revision=revision))
+                value = control(store, line, preview_revision=revision)
+                if not (command.handler == "dreamon" and command.action in {"run", "stats"}):
+                    value = handoff_receipt(command, scope, value)
             else:
                 value = control(store, line)
             print(json.dumps(value, ensure_ascii=False))
@@ -636,7 +650,9 @@ def prompt_reply(store, event):
         state = store.snapshot()
         effective = policy.resolve(store, state)
         return hook_reply(dict(policy={command.family: effective[command.family]}))
-    if command.handler in {"registry", "routing", "usage"}:
+    if command.handler == "dreamon" and command.action == "status":
+        return hook_reply(dreamon.short_status(store))
+    if command.handler in {"registry", "routing", "usage", "dreamon"}:
         return hook_reply(dict(status="BLOCKED", reason="Use the local terminal to read this control."))
     return hook_reply(control(store, prompt))
 

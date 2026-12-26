@@ -644,7 +644,12 @@ def capture_hook(store, event, route, response_size):
     finally:
         os.close(log_fd)
         transcript = event.get("transcript_path")
-        if setting["log"] and (signals or isinstance(transcript, str)):
+        automatic = False
+        if "dreamon" in state:
+            from . import dreamon
+
+            automatic = dreamon.automatic(state)
+        if setting["log"] and (signals or isinstance(transcript, str) or automatic):
             from . import capture
 
-            capture.start_collect(store, transcript if isinstance(transcript, str) else None, received)
+            capture.start_collect(store, transcript if isinstance(transcript, str) else None, received, compact=automatic)
