@@ -4878,14 +4878,14 @@ def step_report(context):
                   measures={name: {key: (outputs.get(name) or {}).get(key) for key in ('seconds', 'reused')}
                             for name in ('measure', 'measure-after')}))
     report['sections'] = [key for key, _ in REPORT_SECTIONS]
-    # Import at the call: both modules import this one.
-    import loop_cleanup
+    # Import at the call: loop_cleanup imports this module.
     import loop_statistics
     report['statistics'] = loop_statistics.derived(report)
     report['statistics']['iteration'].update(start=(line or {}).get('start'), end=end)
     write_json(folder / REPORT_FILE, report)
     (folder / REPORT_TEXT).write_text(report_text(report), encoding='utf-8')
     try:
+        import loop_cleanup  # it needs the program of the project log: without it the cleanup stops, and the report stays
         cleanup = loop_cleanup.end_iteration(root, out, iteration, context)
     except Exception as error:  # the report exists, and the raw files stay
         cleanup = dict(status='stopped', stopped_at=None, reason=f'{type(error).__name__}: {error}', errors=[], bytes=0)
