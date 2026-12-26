@@ -216,7 +216,9 @@ def command_parser(argv):
     for name in ('private-init','private-add','private-list','private-impact'):
         sub.add_parser(name).add_argument('private_file',type=Path)
     for name in ('discover','get','evaluate','select','source'):sub.add_parser(name)
-    sub.add_parser('impact',help='list the records that depend on one record (JSON on stdin), read-only')
+    impact = sub.add_parser('impact',help='list the records that depend on one record (JSON on stdin), read-only')
+    impact.description = ('Read catalog-dependency-expansion. Omit operation_version for the legacy JSON response. '
+                          'Use operation_version "1" for reverse direction, coverage and a checked page cursor.')
     add=sub.add_parser('add-source',help='register a project KB file or directory without copying it')
     add.add_argument('path',type=Path)
     storage=sub.add_parser('storage',help='show, check or change the storage choice of the project (.engineering-skills/storage.json)')
@@ -251,11 +253,15 @@ def impact_command(db, path, args):
     require(isinstance(args,dict),'expected a JSON object')
     from resource_mcp import validate_arguments
     from mcp_catalog import CATALOG_TOOLS
+    from knowledge_contract import start, finish
+
+    args, versioned = start('impact', args)
     alias=args.get('kb', path.stem)
     validate_arguments('impact',dict(args,kb=alias),CATALOG_TOOLS)
     _,tools=capabilities(db)
     catalog={alias:dict(kb=alias,tools=tools)}
-    return impact({alias:db},catalog,catalog_dispatch(catalog,query),records,dict(args,kb=alias))
+    result = impact({alias:db},catalog,catalog_dispatch(catalog,query),records,dict(args,kb=alias))
+    return finish('impact', result, versioned)
 
 
 def current_project():

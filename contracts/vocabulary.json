@@ -1,0 +1,2253 @@
+{
+  "concepts": [
+    {
+      "id": "activity.architecture_design",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "design architecture"
+          ],
+          "definition": "Propose the structure, boundaries and interfaces of a system.",
+          "examples": [
+            "Propose the software architecture for a service."
+          ],
+          "exclusions": [
+            "Change a source file to realize the proposal."
+          ],
+          "label": "architecture design"
+        },
+        "fr": {
+          "aliases": [
+            "conception architecturale"
+          ],
+          "definition": "Proposer la structure, les frontières et les interfaces d’un système.",
+          "examples": [
+            "Proposer l’architecture logicielle d’un service."
+          ],
+          "exclusions": [
+            "Modifier le code pour réaliser la proposition."
+          ],
+          "label": "conception de l’architecture"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.audit",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "audit engineering input"
+          ],
+          "definition": "Examine evidence against defined requirements and report coverage.",
+          "examples": [
+            "Audit the record against the applicable checklist."
+          ],
+          "exclusions": [
+            "Issue an acceptance decision solely because the audit ran."
+          ],
+          "label": "audit"
+        },
+        "fr": {
+          "aliases": [
+            "auditer"
+          ],
+          "definition": "Examiner des preuves selon des exigences définies et rendre compte de la couverture.",
+          "examples": [
+            "Auditer le dossier selon la liste de contrôle applicable."
+          ],
+          "exclusions": [
+            "Accepter un résultat au seul motif que l’audit a eu lieu."
+          ],
+          "label": "audit"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.comparison",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "compare",
+            "trade-offs"
+          ],
+          "definition": "Evaluate alternatives against stated criteria.",
+          "examples": [
+            "Compare two service designs on deployment constraints."
+          ],
+          "exclusions": [
+            "List possible designs without evaluating them."
+          ],
+          "label": "comparison"
+        },
+        "fr": {
+          "aliases": [
+            "comparer",
+            "compromis"
+          ],
+          "definition": "Évaluer des options selon des critères définis.",
+          "examples": [
+            "Comparer deux services selon leurs contraintes de déploiement."
+          ],
+          "exclusions": [
+            "Énumérer des conceptions sans les évaluer."
+          ],
+          "label": "comparaison"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.detailed_design",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "design"
+          ],
+          "definition": "Specify a component or interface precisely enough for its intended use.",
+          "examples": [
+            "Specify the interface inputs and acceptable ranges."
+          ],
+          "exclusions": [
+            "List systems without their interfaces or limits."
+          ],
+          "label": "detailed design"
+        },
+        "fr": {
+          "aliases": [
+            "conception"
+          ],
+          "definition": "Spécifier un composant ou une interface avec la précision requise pour son usage.",
+          "examples": [
+            "Spécifier les entrées de l’interface et leurs plages admissibles."
+          ],
+          "exclusions": [
+            "Lister les systèmes sans leurs interfaces ni leurs limites."
+          ],
+          "label": "conception détaillée"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.diagnosis",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "diagnose"
+          ],
+          "definition": "Assess possible causes or fault locations using observations.",
+          "examples": [
+            "Identify which condition explains a failure."
+          ],
+          "exclusions": [
+            "Report a failure without examining its possible causes."
+          ],
+          "label": "diagnosis"
+        },
+        "fr": {
+          "aliases": [
+            "diagnostiquer"
+          ],
+          "definition": "Évaluer les causes ou les emplacements possibles d’une défaillance selon les observations.",
+          "examples": [
+            "Identifier la condition qui explique une défaillance."
+          ],
+          "exclusions": [
+            "Signaler une défaillance sans en examiner les causes possibles."
+          ],
+          "label": "diagnostic"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.empirical_research",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "research"
+          ],
+          "definition": "Produce new observations with a defined research protocol.",
+          "examples": [
+            "Compare queue behavior under two controlled configurations."
+          ],
+          "exclusions": [
+            "Read results that another experiment already produced."
+          ],
+          "label": "empirical research"
+        },
+        "fr": {
+          "aliases": [
+            "recherche"
+          ],
+          "definition": "Produire de nouvelles observations selon un protocole de recherche défini.",
+          "examples": [
+            "Comparer une file selon deux configurations contrôlées."
+          ],
+          "exclusions": [
+            "Lire les résultats d’une expérience antérieure."
+          ],
+          "label": "recherche empirique"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.exploration",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "Discover relevant options or questions.",
+          "examples": [
+            "List viable drive layouts."
+          ],
+          "exclusions": [
+            "Choose a layout against fixed criteria."
+          ],
+          "label": "exploration"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Recenser des options ou des questions pertinentes.",
+          "examples": [
+            "Recenser les dispositions possibles d’un entraînement."
+          ],
+          "exclusions": [
+            "Choisir une disposition selon des critères fixes."
+          ],
+          "label": "exploration"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.implementation",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "implement"
+          ],
+          "definition": "Carry out the approved change to an artifact or system.",
+          "examples": [
+            "Apply the approved source change."
+          ],
+          "exclusions": [
+            "Write a plan for implementation."
+          ],
+          "label": "implementation"
+        },
+        "fr": {
+          "aliases": [
+            "mettre en œuvre"
+          ],
+          "definition": "Réaliser la modification approuvée d’un artefact ou d’un système.",
+          "examples": [
+            "Appliquer la modification approuvée du code source."
+          ],
+          "exclusions": [
+            "Rédiger un plan de mise en œuvre."
+          ],
+          "label": "mise en œuvre"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.improvement",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "improve"
+          ],
+          "definition": "Make a checked change that addresses an evidenced deficiency.",
+          "examples": [
+            "Verify that a correction reaches the original consumer."
+          ],
+          "exclusions": [
+            "Label a proposed correction as verified."
+          ],
+          "label": "improvement"
+        },
+        "fr": {
+          "aliases": [
+            "améliorer"
+          ],
+          "definition": "Réaliser une modification vérifiée qui répond à une lacune établie.",
+          "examples": [
+            "Vérifier que la correction atteint le destinataire initial."
+          ],
+          "exclusions": [
+            "Présenter une correction proposée comme vérifiée."
+          ],
+          "label": "amélioration"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.investigation",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "investigate"
+          ],
+          "definition": "Examine a particular event or object to resolve a factual question.",
+          "examples": [
+            "Trace why one run stopped."
+          ],
+          "exclusions": [
+            "Survey unrelated sources without a case."
+          ],
+          "label": "investigation"
+        },
+        "fr": {
+          "aliases": [
+            "enquête",
+            "investigation"
+          ],
+          "definition": "Examiner un objet ou un événement précis pour résoudre une question factuelle.",
+          "examples": [
+            "Rechercher la cause de l’arrêt d’un essai."
+          ],
+          "exclusions": [
+            "Recenser des sources sans cas précis."
+          ],
+          "label": "enquête technique"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.measurement",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "measure"
+          ],
+          "definition": "Obtain an observed value with its unit and conditions.",
+          "examples": [
+            "Measure the clearance on the specified assembly."
+          ],
+          "exclusions": [
+            "Estimate an unmeasured clearance without marking its origin."
+          ],
+          "label": "measurement"
+        },
+        "fr": {
+          "aliases": [
+            "mesurer"
+          ],
+          "definition": "Obtenir une valeur observée avec son unité et ses conditions.",
+          "examples": [
+            "Mesurer le jeu sur l’ensemble spécifié."
+          ],
+          "exclusions": [
+            "Estimer un jeu sans indiquer l’origine de la valeur."
+          ],
+          "label": "mesure"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.planning",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "plan"
+          ],
+          "definition": "Identify and order work, prerequisites and verification.",
+          "examples": [
+            "Plan the implementation of a proposed design."
+          ],
+          "exclusions": [
+            "Carry out planned changes."
+          ],
+          "label": "planning"
+        },
+        "fr": {
+          "aliases": [
+            "planifier"
+          ],
+          "definition": "Identifier et ordonner les travaux, les prérequis et les vérifications.",
+          "examples": [
+            "Planifier la mise en œuvre d’une conception proposée."
+          ],
+          "exclusions": [
+            "Réaliser les modifications planifiées."
+          ],
+          "label": "planification"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.reporting",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "report"
+          ],
+          "definition": "Present results, their evidence and their limits to a reader.",
+          "examples": [
+            "Report measured values with their conditions."
+          ],
+          "exclusions": [
+            "Create measurements by restating a claim."
+          ],
+          "label": "reporting"
+        },
+        "fr": {
+          "aliases": [
+            "rendre compte"
+          ],
+          "definition": "Présenter les résultats, leurs preuves et leurs limites.",
+          "examples": [
+            "Présenter les valeurs mesurées avec leurs conditions."
+          ],
+          "exclusions": [
+            "Créer des mesures en répétant une affirmation."
+          ],
+          "label": "compte rendu"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.requirements_analysis",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "Identify and examine required outcomes and constraints.",
+          "examples": [
+            "Define required outcomes and forbidden changes."
+          ],
+          "exclusions": [
+            "Assume requirements from an existing implementation."
+          ],
+          "label": "requirements analysis"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Identifier et examiner les résultats et les contraintes exigés.",
+          "examples": [
+            "Définir les résultats exigés et les modifications interdites."
+          ],
+          "exclusions": [
+            "Déduire les exigences d’une réalisation existante."
+          ],
+          "label": "analyse des exigences"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.review",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "review engineering input"
+          ],
+          "definition": "Examine an artifact or decision and identify supported findings.",
+          "examples": [
+            "Review an interface definition and report missing inputs."
+          ],
+          "exclusions": [
+            "Alter the interface during the review."
+          ],
+          "label": "review"
+        },
+        "fr": {
+          "aliases": [
+            "examiner"
+          ],
+          "definition": "Examiner un artefact ou une décision et établir des constats étayés.",
+          "examples": [
+            "Examiner une interface et signaler les entrées manquantes."
+          ],
+          "exclusions": [
+            "Modifier l’interface pendant la revue."
+          ],
+          "label": "revue"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.source_research",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "research"
+          ],
+          "definition": "Collect and assess relevant claims in source documents.",
+          "examples": [
+            "Find independent references for the chosen method."
+          ],
+          "exclusions": [
+            "Diagnose a particular failed run solely from its logs."
+          ],
+          "label": "source research"
+        },
+        "fr": {
+          "aliases": [
+            "recherche"
+          ],
+          "definition": "Recueillir et évaluer les affirmations pertinentes dans les sources.",
+          "examples": [
+            "Trouver des références indépendantes pour la méthode retenue."
+          ],
+          "exclusions": [
+            "Diagnostiquer un essai à partir de ses seuls journaux."
+          ],
+          "label": "recherche documentaire"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.validation",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "validate"
+          ],
+          "definition": "Assess fitness for the stated intended use.",
+          "examples": [
+            "Check that a procedure supports the intended field decision."
+          ],
+          "exclusions": [
+            "Check only the syntax of an input file."
+          ],
+          "label": "validation"
+        },
+        "fr": {
+          "aliases": [
+            "valider"
+          ],
+          "definition": "Évaluer l’aptitude à l’usage prévu.",
+          "examples": [
+            "Vérifier qu’une procédure permet la décision prévue sur le terrain."
+          ],
+          "exclusions": [
+            "Vérifier seulement la syntaxe d’un fichier d’entrée."
+          ],
+          "label": "validation"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "activity.verification",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "activity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "verify"
+          ],
+          "definition": "Compare a result with its specified requirements.",
+          "examples": [
+            "Check a reported value against its limit and conditions."
+          ],
+          "exclusions": [
+            "Treat a successful execution as proof of physical fitness."
+          ],
+          "label": "verification"
+        },
+        "fr": {
+          "aliases": [
+            "vérifier"
+          ],
+          "definition": "Comparer un résultat à ses exigences spécifiées.",
+          "examples": [
+            "Vérifier une valeur selon sa limite et ses conditions."
+          ],
+          "exclusions": [
+            "Prendre une exécution réussie comme preuve d’aptitude physique."
+          ],
+          "label": "vérification"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "artifact.building_plan",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Discipline profiles",
+        "path": "profiles/disciplines.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "artifact",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "plan",
+            "floor plan"
+          ],
+          "definition": "A drawing that shows a building layout in plan view.",
+          "examples": [
+            "Locate a wall on the floor plan."
+          ],
+          "exclusions": [
+            "An ordered list of work."
+          ],
+          "label": "building plan"
+        },
+        "fr": {
+          "aliases": [
+            "plan",
+            "plan d’étage"
+          ],
+          "definition": "Dessin qui montre la disposition du bâtiment en vue en plan.",
+          "examples": [
+            "Repérer un mur sur le plan d’étage."
+          ],
+          "exclusions": [
+            "Une liste ordonnée de travaux."
+          ],
+          "label": "plan de bâtiment"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "artifact.work_plan",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Discipline profiles",
+        "path": "profiles/disciplines.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "artifact",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "plan",
+            "implementation plan"
+          ],
+          "definition": "A deliverable that specifies work, dependencies and verification.",
+          "examples": [
+            "Write an implementation plan."
+          ],
+          "exclusions": [
+            "A building drawing in plan view."
+          ],
+          "label": "work plan"
+        },
+        "fr": {
+          "aliases": [
+            "plan",
+            "plan de mise en œuvre"
+          ],
+          "definition": "Livrable qui spécifie les travaux, leurs dépendances et leur vérification.",
+          "examples": [
+            "Rédiger un plan de mise en œuvre."
+          ],
+          "exclusions": [
+            "Un dessin de bâtiment en vue en plan."
+          ],
+          "label": "plan de travail"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.information.complete",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-information",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "No item is missing.",
+          "examples": [
+            "The record holds the value, the unit and the limit."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "COMPLETE"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Aucun élément ne manque.",
+          "examples": [
+            "La valeur, l’unité et la limite sont présentes."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "COMPLET"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.information.incomplete",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-information",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "At least one item is missing, and the reply lists each one.",
+          "examples": [
+            "The length has no unit."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "INCOMPLETE"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Au moins un élément manque. La réponse identifie chaque élément manquant.",
+          "examples": [
+            "La longueur n’a pas d’unité."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "INCOMPLET"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.result.conflict",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-result",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "Two facts, sources or results disagree.",
+          "examples": [
+            "12 mm and 14 mm for one length."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "CONFLICT"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Deux faits, sources ou résultats se contredisent.",
+          "examples": [
+            "12 mm et 14 mm pour la même longueur."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "CONFLIT"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.result.fail",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-result",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The known facts do not meet the check.",
+          "examples": [
+            "10.4 mm, limit 10 mm."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "FAIL"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Les faits connus ne satisfont pas le contrôle.",
+          "examples": [
+            "10,4 mm pour une limite de 10 mm."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "ÉCHEC"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.result.inconclusive",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-result",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The check ran with all facts, and they do not decide the result.",
+          "examples": [
+            "9.9 mm ± 0.2 mm, limit 10 mm."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "INCONCLUSIVE"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Le contrôle dispose des faits nécessaires. Ils ne permettent pas de conclure.",
+          "examples": [
+            "9,9 mm ± 0,2 mm pour une limite de 10 mm."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "NON CONCLUANT"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.result.not_applicable",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-result",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The check does not concern this case.",
+          "examples": [
+            "A weld check on a part without a weld."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "NOT_APPLICABLE"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Le contrôle ne concerne pas ce cas.",
+          "examples": [
+            "Contrôle de soudure sur une pièce sans soudure."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "SANS OBJET"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.result.pass",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-result",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The known facts meet the check. It never means that the user accepts the result.",
+          "examples": [
+            "9.8 mm, limit 10 mm."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "PASS"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Les faits connus satisfont le contrôle.",
+          "examples": [
+            "9,8 mm pour une limite de 10 mm."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "RÉUSSI"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.result.undetermined",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-result",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The check has not run.",
+          "examples": [
+            "The stress check has not started."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "UNDETERMINED"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Le contrôle n’a pas eu lieu.",
+          "examples": [
+            "Le contrôle des contraintes n’a pas commencé."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "INDÉTERMINÉ"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.result.unknown",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-result",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "A fact that the check needs is missing, so the check gives no result.",
+          "examples": [
+            "No length measurement exists."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "UNKNOWN"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Un fait nécessaire manque au contrôle.",
+          "examples": [
+            "Aucune mesure de longueur."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "INCONNU"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.validity.expired",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-validity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The validity ended before the date of the question.",
+          "examples": [
+            "The question is about 2023."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "EXPIRED"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "La période de validité s’est terminée avant la date de la question.",
+          "examples": [
+            "La question concerne 2023 pour une période de 2015 à 2020."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "EXPIRÉ"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.validity.no_date_in_question",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-validity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The question gives no date. The reply shows the dates of the source.",
+          "examples": [
+            "The reply shows 2015 to 2020."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "NO_DATE_IN_QUESTION"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "La question ne donne pas de date. La réponse donne les dates de la source.",
+          "examples": [
+            "La réponse indique 2015 à 2020."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "QUESTION SANS DATE"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.validity.no_date_in_source",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-validity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The source gives no validity dates.",
+          "examples": [
+            "The limit names no start date and no end date."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "NO_DATE_IN_SOURCE"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "La source ne donne aucune date de validité.",
+          "examples": [
+            "La limite n’a ni date de début ni date de fin."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "SOURCE SANS DATE"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.validity.not_yet_valid",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-validity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The validity starts after the date of the question.",
+          "examples": [
+            "The question is about 2012."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "NOT_YET_VALID"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "La période de validité commence après la date de la question.",
+          "examples": [
+            "La question concerne 2012 pour une période de 2015 à 2020."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "PAS ENCORE VALIDE"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "check.validity.valid",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Check flags and validity",
+        "path": "harness/flags.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "check-validity",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The date of the question lies inside the validity dates of the source.",
+          "examples": [
+            "The question is about 2018."
+          ],
+          "exclusions": [
+            "The owner's acceptance decision."
+          ],
+          "label": "VALID"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "La date de la question se trouve dans la période de validité de la source.",
+          "examples": [
+            "La question concerne 2018 dans une période de 2015 à 2020."
+          ],
+          "exclusions": [
+            "La décision d’acceptation du responsable."
+          ],
+          "label": "VALIDE"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.activity",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "Work that contributes to an outcome.",
+          "examples": [
+            "Record activity for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "activity"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Travail qui contribue à un résultat.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "activité"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.authority",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "Current trusted grants, exclusions, scope and stopping point.",
+          "examples": [
+            "Record authority for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "authority"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Autorisations fiables en vigueur, exclusions, périmètre et point d’arrêt.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "autorité"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.discipline",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The engineering field that governs the decision.",
+          "examples": [
+            "Record discipline for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "discipline"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Domaine d’ingénierie qui régit la décision.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "discipline"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.evidence_requirements",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "Facts, rules, tests and independence required for a decision.",
+          "examples": [
+            "Record evidence requirements for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "evidence requirements"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Faits, règles, essais et indépendance nécessaires à une décision.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "exigences de preuve"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.intended_outcome",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "An identifiable result and its completion criterion.",
+          "examples": [
+            "Record intended outcome for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "intended outcome"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Résultat identifiable et son critère d’achèvement.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "résultat attendu"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.interaction",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The way the owner and assistant work together.",
+          "examples": [
+            "Record interaction for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "interaction"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Manière dont le responsable et l’assistant collaborent.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "interaction"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.project_context",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The applicable project baseline, scope and history.",
+          "examples": [
+            "Record project context for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "project context"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Référence applicable, périmètre et historique du projet.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "contexte du projet"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.resource_constraints",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The permitted capacity, consumption and conditions for the work.",
+          "examples": [
+            "Record resource constraints for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "resource constraints"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Capacité, consommation et conditions autorisées pour le travail.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "contraintes de ressources"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.responsibility",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "A judgment or deliverable that a professional owns.",
+          "examples": [
+            "Record responsibility for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "responsibility"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Jugement ou livrable confié à un professionnel.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "responsabilité"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "dimension.specialty",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "dimension",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "A focus within or across engineering fields.",
+          "examples": [
+            "Record specialty for the goal."
+          ],
+          "exclusions": [
+            "Use another dimension to replace this field."
+          ],
+          "label": "specialty"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Champ spécialisé au sein d’un ou de plusieurs domaines.",
+          "examples": [
+            "Consigner cette dimension pour l’objectif."
+          ],
+          "exclusions": [
+            "Remplacer ce champ par une autre dimension."
+          ],
+          "label": "spécialité"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "discipline.software_engineering",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Discipline profiles",
+        "path": "profiles/disciplines.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "discipline",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The engineering discipline for software requirements, design, implementation and maintenance.",
+          "examples": [
+            "Design a service interface."
+          ],
+          "exclusions": [
+            "Assess the load capacity of the structure using a program."
+          ],
+          "label": "software engineering"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Discipline d’ingénierie des exigences, de la conception, de la réalisation et de la maintenance des logiciels.",
+          "examples": [
+            "Concevoir l’interface d’un service."
+          ],
+          "exclusions": [
+            "Évaluer la capacité d’une structure au moyen d’un logiciel."
+          ],
+          "label": "génie logiciel"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "interaction.discussion",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Follow one request",
+        "path": "docs/architecture/overview.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "interaction",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "discuss"
+          ],
+          "definition": "An exchange of evidence and judgment that can accompany any engineering activity.",
+          "examples": [
+            "Discuss the trade-offs of two alternatives."
+          ],
+          "exclusions": [
+            "Treat the conversation as permission to edit."
+          ],
+          "label": "discussion"
+        },
+        "fr": {
+          "aliases": [
+            "discuter"
+          ],
+          "definition": "Échange de preuves et de jugements qui peut accompagner toute activité d’ingénierie.",
+          "examples": [
+            "Discuter des compromis entre deux options."
+          ],
+          "exclusions": [
+            "Prendre l’échange pour une autorisation de modifier."
+          ],
+          "label": "discussion"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "profile.building_architect",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Discipline profiles",
+        "path": "profiles/disciplines.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "profile",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "architect"
+          ],
+          "definition": "The profile for decisions about the use, arrangement and design of buildings.",
+          "examples": [
+            "Load the architect profile for building layout."
+          ],
+          "exclusions": [
+            "Assign software service boundaries."
+          ],
+          "label": "building architect"
+        },
+        "fr": {
+          "aliases": [
+            "architecte"
+          ],
+          "definition": "Profil pour les décisions sur l’usage, l’organisation et la conception des bâtiments.",
+          "examples": [
+            "Charger le profil d’architecte pour la disposition du bâtiment."
+          ],
+          "exclusions": [
+            "Définir les frontières des services logiciels."
+          ],
+          "label": "architecte du bâtiment"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "responsibility.software_architect",
+      "links": [
+        {
+          "id": "rule-se-the-software-architect-needs-a-number-of-research-preprints-perry-1992-sw-architecture",
+          "kb": "software-engineering",
+          "locator": "PDF physical page 3",
+          "relation": "related",
+          "revision": 1
+        }
+      ],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Discipline profiles",
+        "path": "profiles/disciplines.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "responsibility",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The responsibility for proposing and evaluating a software system architecture.",
+          "examples": [
+            "Use the software engineer profile to propose the service architecture."
+          ],
+          "exclusions": [
+            "Select a building floor layout."
+          ],
+          "label": "software architect"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Responsabilité de proposer et d’évaluer l’architecture d’un système logiciel.",
+          "examples": [
+            "Utiliser le profil d’ingénieur logiciel pour proposer l’architecture d’un service."
+          ],
+          "exclusions": [
+            "Choisir la disposition d’un bâtiment."
+          ],
+          "label": "architecte logiciel"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "specialty.software_architecture",
+      "links": [
+        {
+          "id": "rule-se-the-software-architect-needs-a-number-of-research-preprints-perry-1992-sw-architecture",
+          "kb": "software-engineering",
+          "locator": "PDF physical page 3",
+          "relation": "related",
+          "revision": 1
+        }
+      ],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Discipline profiles",
+        "path": "profiles/disciplines.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "specialty",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "A software engineering specialty that defines system structure and interfaces.",
+          "examples": [
+            "Choose service boundaries and record their constraints."
+          ],
+          "exclusions": [
+            "Select a building floor layout."
+          ],
+          "label": "software architecture"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Spécialité du génie logiciel qui définit la structure et les interfaces d’un système.",
+          "examples": [
+            "Définir les frontières des services et leurs contraintes."
+          ],
+          "exclusions": [
+            "Choisir la disposition d’un bâtiment."
+          ],
+          "label": "architecture logicielle"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "terminology.revision",
+      "links": [
+        {
+          "id": "OBO-P4",
+          "kb": "ontology-engineering",
+          "locator": "#/texts/98",
+          "relation": "illustrates",
+          "revision": 1
+        }
+      ],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Consume routed goals and paginated evidence",
+        "path": "docs/architecture/agent-guide.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "terminology",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "An identifiable version of a concept or record.",
+          "examples": [
+            "Read the scoped concept at its stated revision."
+          ],
+          "exclusions": [
+            "Assume two records agree because they use the same label."
+          ],
+          "label": "revision"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Version identifiable d’un concept ou d’un dossier.",
+          "examples": [
+            "Lire le concept dans son périmètre à la révision indiquée."
+          ],
+          "exclusions": [
+            "Supposer que deux dossiers concordent parce qu’ils ont le même libellé."
+          ],
+          "label": "révision"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "terminology.sense",
+      "links": [
+        {
+          "id": "STE-FAQ-ONE-MEANING",
+          "kb": "controlled-language",
+          "locator": "#/texts/30",
+          "relation": "illustrates",
+          "revision": 1
+        }
+      ],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Consume routed goals and paginated evidence",
+        "path": "docs/architecture/agent-guide.md",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "terminology",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "The meaning of a term within a stated scope.",
+          "examples": [
+            "Read the scoped concept at its stated revision."
+          ],
+          "exclusions": [
+            "Assume two records agree because they use the same label."
+          ],
+          "label": "sense"
+        },
+        "fr": {
+          "aliases": [],
+          "definition": "Signification d’un terme dans un périmètre défini.",
+          "examples": [
+            "Lire le concept dans son périmètre à la révision indiquée."
+          ],
+          "exclusions": [
+            "Supposer que deux dossiers concordent parce qu’ils ont le même libellé."
+          ],
+          "label": "sens"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "unit.megaohm",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Parse and compare units",
+        "path": "kb/units.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "unit",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "megaohm"
+          ],
+          "definition": "Written form of megaohm where the source establishes this case convention.",
+          "examples": [
+            "Read Mohm from a source that defines the form."
+          ],
+          "exclusions": [
+            "Infer the missing or ambiguous unit."
+          ],
+          "label": "Mohm"
+        },
+        "fr": {
+          "aliases": [
+            "mégohm"
+          ],
+          "definition": "Forme écrite de mégohm lorsque la source établit cette convention de casse.",
+          "examples": [
+            "Lire Mohm dans une source qui définit cette forme."
+          ],
+          "exclusions": [
+            "Déduire une unité absente ou ambiguë."
+          ],
+          "label": "Mohm"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "unit.milliohm",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Parse and compare units",
+        "path": "kb/units.py",
+        "revision": "4f00fddcf7947c41bb9495de4eddfc0acc3f9575"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "unit",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "milliohm"
+          ],
+          "definition": "Written form of milliohm where the source establishes this case convention.",
+          "examples": [
+            "Read mohm from a source that defines the form."
+          ],
+          "exclusions": [
+            "Infer the missing or ambiguous unit."
+          ],
+          "label": "mohm"
+        },
+        "fr": {
+          "aliases": [
+            "milliohm"
+          ],
+          "definition": "Forme écrite de milliohm lorsque la source établit cette convention de casse.",
+          "examples": [
+            "Lire mohm dans une source qui définit cette forme."
+          ],
+          "exclusions": [
+            "Déduire une unité absente ou ambiguë."
+          ],
+          "label": "mohm"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    }
+  ],
+  "schema_version": 1,
+  "vocabulary_revision": 1
+}

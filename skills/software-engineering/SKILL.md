@@ -41,7 +41,7 @@ With no Engineering Knowledge server, this skill reports the missing server and 
 
 ## Method selection for each specialty
 
-Each procedure of this section selects its method with `discover` and `select` on the alias `engineering`. Check the scope of each record against the project baseline. Evaluate the selected record with `evaluate` and the project observations. Name no method with no record.
+Each procedure of this section selects its reviewed method with `discover` and `select` on the alias `engineering`. Use scoped software engineering source records for domain claims. Keep their edition and locator with the claim and verify applicability before use. The [bundled vocabulary](../../docs/terminology.md) identifies terms and responsibilities. Obtain each method from the selected reviewed resource. Check the scope of each record against the project baseline. Evaluate the selected record with `evaluate` and the project observations. Name no method with no record.
 
 Each row of both tools names in `match` the step that found it. `discover` takes the records with all words of `term` (`all words`), and records with any subject word only when no record holds all words (`any subject word`). `select` takes the records with the given goal and scope (`exact`). When none exists, its rows hold words of both texts: `match` is `words of goal and scope`, `outcome` is `UNDETERMINED`, and the row has no evaluation. `discover` gives rows with this `match` too, when no record has its goal and scope. Read such a row as a candidate to check, and call `evaluate` for the candidate. `search` gives the steps, the total of each step and `next_offset`. Read the next rows with the call in `search.next_call`.
 

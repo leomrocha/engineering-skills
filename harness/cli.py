@@ -771,6 +771,8 @@ def invoke(store, args):
     elif action == "recall":
         continuation = any(given.get(field) is not None
                            for field in ("continuation", "operation_version", "group", "record"))
+        if continuation and not given.get("source"):
+            given.pop("source", None)
         if given.get("text") == "-" and not continuation:
             given["text"] = sys.stdin.read()
     elif action == "capture":
@@ -835,7 +837,9 @@ def command_parser():
         terminal = interface.form(row, "terminal")
         if not terminal.get("command", "").startswith("eng_sk "):
             continue
-        command = commands.add_parser(name, help=row.get("summary", "").replace("%", "%%"))
+        version_help = interface.version_help(row, "terminal")
+        command = commands.add_parser(name, help=row.get("summary", "").replace("%", "%%"),
+                                      **({"epilog": version_help} if version_help else {}))
         if terminal.get("parser") == "own":
             continue
         needed, exclusive = interface.required(row, "terminal"), {}

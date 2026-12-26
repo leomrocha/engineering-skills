@@ -226,6 +226,12 @@ The hook shows only the stated permissions. When the texts do not fit in the rep
 
 Each item of a list is a part of the request. The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
 
+### Read operation and worker return versions
+
+Use `eng_sk contract OPERATION` to inspect the available interfaces, inputs, effect and refusal conditions. When the contract advertises explicit versions, select a supported version and verify the version and encoding in the result. Unversioned callers use the documented legacy contract. See the [vocabulary reference](terminology.md) for stable concept identities and supported languages.
+
+A delegation assignment advertises `return_protocol`. A worker that supports the listed JSON version can echo it in `return_version`. A worker on the legacy contract omits that field. The checker rejects an explicit version that the assignment did not advertise. A successful check establishes the return contract and its evidence obligations.
+
 ### Follow compact prompt routes
 
 For a request such as “Review software architecture. Check bearing clearance on the drawing.” the hook returns a separate owner, skills and evidence obligation in each `goal_routes` entry. Read all entries, including any blocked decision. The first usable route supplies the top-level guidance. Retain the shared constraints and review any `unrouted_goals` separately. A programming tool alone does not assign a physical decision to software engineering. A new subject in a continuation requires its own context.
@@ -275,6 +281,8 @@ Execute or resume a prepared request through the action service with optional `r
 A small interpretation fits in the prompt hook response. If the hook returns `resolution_required`, send `expand.arguments` to `eng_sk_recall`. The top-level expansion enumerates the result. An inventory entry opens its group, and a goal entry opens its exact record. Use the same project and session. Complete dependent actions only after reading the instructions and restrictions that apply to them.
 
 The terminal accepts the same continuation through `eng_sk --session SESSION recall --operation-version 1 --continuation HANDLE`. Omit `--session` for a hook with no session. Use `--group GROUP` or `--record RECORD` for a selected expansion, and use the exact cursor from the producer's `next.arguments.after` for subsequent pages. A large record can span several responses. Concatenate the decoded `base64-json-utf8` fragments in offset order, then parse the result as UTF-8 JSON. Expansion grants no permission and accepts no additional recall query or filter.
+
+The `scoped-recall` capability advertises read version `1` and no write or dispatch versions. The terminal lists the capability, versions and required handle in `eng_sk recall --help`. The action service lists the same metadata and required arguments in `tools/list`. An explicit versioned result identifies `capability_id`, `operation_version` and `encoding`. A tool list that does not advertise version `1` cannot open this interpretation. Ordinary recall without `operation_version` keeps the legacy response format.
 
 The continuation expires after 15 minutes. A new prompt supersedes it. The reader checks the local actor, project, session, task state and policy before returning a page. An unavailable continuation blocks only actions that need its missing interpretation. The hook uses owner-private volatile storage when available and returns `unavailable` for an overflow when it cannot retain the interpretation there. A capture opt-out does not cause the hook to retain a prompt in the journal. Ordinary scoped recall retains its existing interface.
 

@@ -152,6 +152,56 @@ class DisclosureTest(unittest.TestCase):
         self.assertNotIn("expand", initial)
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_explicit_version_echoes_encoding_and_capability_on_refused_handle(self):
+        reply = self.receive(dict(operation_version="1", continuation="invalid"))
+        self.assertEqual({key: reply[key] for key in ("status", "operation_version", "capability_id", "encoding")},
+                         dict(status="UNAVAILABLE", operation_version="1", capability_id="scoped-recall",
+                              encoding="json"))
+        self.assertTrue(interface.failed("recall", reply))
+
+    def test_legacy_recall_keeps_unversioned_response(self):
+        legacy = self.receive({"text": "ordinary legacy search"})
+        self.assertTrue({"capability_id", "operation_version", "encoding"}.isdisjoint(legacy))
+        self.assertIn("references", legacy)
+
+    def test_generated_help_and_tool_schema_publish_required_version_inputs(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as result:
+            cli.command_parser().parse_args(["recall", "--help"])
+        self.assertEqual(result.exception.code, 0)
+        help_text = " ".join(output.getvalue().split())
+        for phrase in ("Capability scoped-recall", "read 1, write none, dispatch none",
+                       "--operation-version 1 requires --continuation"):
+            self.assertIn(phrase, help_text)
+        tool = next(row for row in interface.tool_list() if row["name"] == "eng_sk_recall")
+        self.assertEqual(tool["_meta"], dict(capability_id="scoped-recall", read_versions=["1"],
+                                             write_versions=[], dispatch_versions=[]))
+        self.assertIn("operation_version 1 requires continuation", tool["description"])
+        schema = tool["inputSchema"]
+        self.assertEqual(schema["properties"]["operation_version"]["enum"], ["1"])
+        clause, = [item for item in schema["allOf"]
+                   if item.get("if", {}).get("properties", {}).get("operation_version") == {"const": "1"}]
+        self.assertEqual(clause["then"]["required"], ["continuation"])
+
+    def test_unnegotiated_or_mixed_inputs_never_reach_recall_handler(self):
+        cases = [
+            (dict(operation_version="99", continuation="handle"), "unknown operation version"),
+            (dict(operation_version="1"), "missing input continuation"),
+            (dict(continuation="handle"), "requires operation_version"),
+            (dict(operation_version="1", continuation="handle", text="new question"), "input text is unavailable"),
+            (dict(operation_version="1", continuation="handle", group="a", record="b"), "give only one"),
+        ]
+        for arguments, reason in cases:
+            with self.subTest(arguments=arguments), patch.dict(interface.RUN, recall=lambda *_: self.fail("recall ran")):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.receive(arguments)
+
+    def test_unsupported_dispatch_version_never_reaches_a_side_effect(self):
+        with patch.dict(interface.RUN, execute=lambda *_: self.fail("execute ran")):
+            with self.assertRaisesRegex(ValueError, "unexpected input 'operation_version'"):
+                interface.call(self.store, "execute", dict(request_id="fixture", operation_version="1"),
+                               side="action_service")
+
     def test_cli_and_action_mcp_accept_the_same_direct_lookup(self):
         args = self.produce_large()["goal_routes"][2]["expand"]["arguments"]
         command = ["--session", self.store.session, "recall"]
@@ -178,4 +228,9 @@ class DisclosureTest(unittest.TestCase):
         self.assertEqual(recall["inputSchema"]["properties"]["operation_version"]["enum"], ["1"])
         self.assertFalse(delivery["result"]["isError"])
         self.assertEqual(delivery["result"]["structuredContent"], cli_result)
+        shape = interface.find("recall")["versioning"]["versions"]["1"]["reply"]
+        self.assertLessEqual(set(shape["fields"]), cli_result.keys())
+        self.assertLessEqual(cli_result.keys(), set(shape["fields"] + shape["optional"]))
+        self.assertEqual((cli_result["capability_id"], cli_result["operation_version"], cli_result["encoding"]),
+                         ("scoped-recall", "1", "json"))
         self.assertEqual(json.loads(delivery["result"]["content"][0]["text"]), cli_result)

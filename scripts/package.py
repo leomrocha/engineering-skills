@@ -655,6 +655,11 @@ def build(m, destination):
         from installers.native.command_skills import verify
 
         verify(ROOT, m)
+    if 'contracts/vocabulary.json' in m['files']:
+        sys.path.insert(0, str(ROOT))
+        from harness import vocabulary
+
+        vocabulary.verify()
     if m.get('libraries'):
         sys.path.insert(0, str(ROOT))
         from harness.library import verify_package

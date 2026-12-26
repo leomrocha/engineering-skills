@@ -2776,12 +2776,23 @@ def profile_phrase(value):
 
 
 def profile_names():
-    return {
+    from . import vocabulary
+
+    names = {
         profile_phrase(value): item["id"]
         for item in package.manifest()["components"]
         if item["kind"] == "profile"
         for value in (item["id"], item["name"])
     }
+    try:
+        responsibility = vocabulary.reference("responsibility.software_architect")
+    except (ValueError, KeyError, OSError):
+        return names
+    if responsibility and responsibility["status"] == "active":
+        for translation in responsibility["translations"].values():
+            key = profile_phrase(translation["label"])
+            names.setdefault(key, "software-engineer")
+    return names
 
 
 def constraint_actions(constraints):
@@ -3497,10 +3508,23 @@ def render_goal_routes(store, state, selected, context=None):
             return dict(decision="block", reason=encode(dict(status="BLOCKED", reason=lead["reason"], route=row)).decode())
         return hook_context("Routing decision: " + encode(row).decode())
 
-    from . import disclosure
+    from . import disclosure, vocabulary
 
-    optional = {"detail", "digest", "package_version", "skill_references"}
+    try:
+        compiled = vocabulary.snapshot()
+    except (ValueError, KeyError, OSError):
+        payload["vocabulary_status"] = "unavailable"
+    else:
+        payload["vocabulary_revision"] = compiled["vocabulary_revision"]
+        for goal in goals:
+            activity = goal["activity"]
+            ident = {"discussion": "interaction.discussion", "execution": "activity.implementation"}.get(
+                activity, f"activity.{activity}")
+            if revision := compiled["latest"].get(ident):
+                goal["activity_concept"] = dict(id=ident, revision=revision)
+    optional = {"detail", "digest", "package_version", "skill_references", "activity", "goal_route_guidance"}
     initial = {key: value for key, value in payload.items() if key not in optional}
+    initial["goal_routes"] = [{key: value for key, value in goal.items() if key != "activity_concept"} for goal in goals]
     return disclosure.render(store, state, payload, render, initial=initial, budget=MAX_HOOK_BYTES, size=hook_size)
 
 

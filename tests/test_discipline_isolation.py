@@ -52,7 +52,7 @@ class DisciplineRouting(Fixture):
             "Discuss software architecture. Propose a software design and plan its implementation.",
         )
         for prompt in requests:
-            with self.subTest(prompt=prompt):
+            with (self.subTest(prompt=prompt), patch.object(disclosure, "render", wraps=disclosure.render) as render):
                 route = self.hook(prompt)
                 self.assertEqual(route["owner_profile"], "software-engineer")
                 self.assertEqual([goal["activity"] for goal in route["goal_routes"]], [
@@ -60,6 +60,10 @@ class DisciplineRouting(Fixture):
                     "architecture_design", "planning",
                 ])
                 self.assertEqual(route["work"]["authority"], "NONE")
+                self.assertEqual(route["vocabulary_revision"], 1)
+                full = render.call_args.args[2]
+                self.assertEqual([goal["activity_concept"]["id"] for goal in full["goal_routes"]][1:],
+                                 ["activity.architecture_design", "activity.planning"])
                 self.assertEqual(len({goal["goal_id"] for goal in route["goal_routes"]}), 3)
                 if "Do not implement" in prompt:
                     self.assertEqual(route["work"]["permissions"]["edit"]["state"], "refused")

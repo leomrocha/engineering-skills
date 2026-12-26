@@ -89,7 +89,57 @@ def form(row, side):
 def offered(row, side):
     """Return the inputs that one interface accepts, in the order of the row."""
     names = form(row, side).get("inputs")
-    return [item for item in row.get("inputs", ()) if names is None or item["name"] in names]
+    items = [item for item in row.get("inputs", ()) if names is None or item["name"] in names]
+    versions = row.get("versioning", {}).get("versions", {})
+    return [dict(item, choices=list(versions)) if item["name"] == "operation_version" and versions else item
+            for item in items]
+
+
+def version_metadata(row):
+    versioning = row.get("versioning")
+    if versioning is None:
+        return {}
+    versions = versioning["versions"]
+    return dict(capability_id=versioning["capability_id"], **{
+        f"{access}_versions": [name for name, spec in versions.items() if spec["access"] == access]
+        for access in ("read", "write", "dispatch")
+    })
+
+
+def version_help(row, side):
+    metadata = version_metadata(row)
+    if not metadata:
+        return ""
+    items = {item["name"]: item for item in offered(row, side)}
+    label = lambda name: items[name].get("option", name) if side == "terminal" else name
+    versions = row["versioning"]["versions"]
+    required = [
+        f"{label('operation_version')} {name} requires " + ", ".join(map(label, spec["required"])) + "."
+        for name, spec in versions.items() if spec["required"]
+    ]
+    selectors = ", ".join(f"{access} {', '.join(metadata[f'{access}_versions']) or 'none'}"
+                          for access in ("read", "write", "dispatch"))
+    return " ".join([f"Capability {metadata['capability_id']}. Supported versions: {selectors}.",
+                     *required, f"Omit {label('operation_version')} for legacy behavior."])
+
+
+def _version_inputs(row, given):
+    versioning = row.get("versioning")
+    if versioning is None:
+        return []
+    versions = versioning["versions"]
+    version = given.get("operation_version")
+    if version is not None:
+        if not isinstance(version, str) or version not in versions:
+            return []  # The ordinary type and choice validators supply this error.
+        spec = versions[version]
+        allowed = {"operation_version", *spec["required"], *spec["optional"]}
+        return ([f"operation_version {version}: missing input {key}" for key in spec["required"] if key not in given]
+                + [f"operation_version {version}: input {key} is unavailable"
+                   for key in sorted(given.keys() - allowed)])
+    keys = {key for spec in versions.values() for key in (*spec["required"], *spec["optional"])}
+    legacy = {item["name"] for item in row["inputs"] if item.get("legacy", True)}
+    return [f"input {key} requires operation_version" for key in sorted(given.keys() & (keys - legacy))]
 
 
 def groups(row, side):
@@ -143,6 +193,7 @@ def inputs(name, given, side="library"):
         if key in accepted and "exclusive" in accepted[key]:
             exclusive.setdefault(accepted[key]["exclusive"], []).append(key)
     problems += [f"give only one of {', '.join(keys)}" for keys in exclusive.values() if len(keys) > 1]
+    problems += _version_inputs(row, given)
     require(not problems, "; ".join(problems))
     return {key: item["default"] for key, item in accepted.items() if "default" in item} | given
 
@@ -156,7 +207,31 @@ def tool_schema(name):
             entry.update(minItems=item["nargs"], maxItems=item["nargs"])
         if "choices" in item:
             entry.get("items", entry)["enum"] = item["choices"]
-    return dict(type="object", properties=properties, required=required(row, "action_service"), additionalProperties=False)
+    schema = dict(type="object", properties=properties, required=required(row, "action_service"),
+                  additionalProperties=False)
+    if versioning := row.get("versioning"):
+        version_only = [item["name"] for item in offered(row, "action_service") if not item.get("legacy", True)]
+        clauses = []
+        if version_only:
+            clauses.append({"if": {"not": {"required": ["operation_version"]}},
+                            "then": {"not": {"anyOf": [{"required": [key]} for key in version_only]}}})
+        exclusive_groups = {}
+        for item in offered(row, "action_service"):
+            if group := item.get("exclusive"):
+                exclusive_groups.setdefault(group, []).append(item["name"])
+        for keys in exclusive_groups.values():
+            clauses.extend({"not": {"required": [left, right]}}
+                           for index, left in enumerate(keys) for right in keys[index + 1:])
+        for version, spec in versioning["versions"].items():
+            allowed = {"operation_version", *spec["required"], *spec["optional"]}
+            then = {"required": spec["required"]}
+            if excluded := [key for key in properties if key not in allowed]:
+                then["not"] = {"anyOf": [{"required": [key]} for key in excluded]}
+            clauses.append({"if": {"required": ["operation_version"],
+                                   "properties": {"operation_version": {"const": version}}},
+                            "then": then})
+        schema["allOf"] = clauses
+    return schema
 
 
 def tool_list():
@@ -166,9 +241,13 @@ def tool_list():
         stated = dict(find(name), **form(find(name), "action_service"))
         texts = [lead + stated[key][:1].upper() + stated[key][1:].rstrip(".") + "."
                  for key, lead in (("summary", ""), ("authorization", "Authorization: ")) if stated.get(key)]
-        result.append(dict(name=tool, description=" ".join(texts),
-                           inputSchema=tool_schema(name),
-                           annotations=dict(readOnlyHint=stated.get("effect") == "read", openWorldHint=False)))
+        if description := version_help(stated, "action_service"):
+            texts.append(description)
+        entry = dict(name=tool, description=" ".join(texts), inputSchema=tool_schema(name),
+                     annotations=dict(readOnlyHint=stated.get("effect") == "read", openWorldHint=False))
+        if metadata := version_metadata(stated):
+            entry["_meta"] = metadata
+        result.append(entry)
     return result
 
 
@@ -209,6 +288,13 @@ def statement(row, capabilities):
         result["inputs"] = [dict(item, type=item.get("type", "text"), required=bool(item.get("required"))) for item in row["inputs"]]
     if found := capabilities.get(row["name"]):
         result["capabilities"] = found
+    # Describe the callable boundary. Availability and consent still come from the project.
+    result["compatibility"] = version_metadata(row) or dict(read_versions=[], write_versions=[], dispatch_versions=[])
+    result["compatibility"]["legacy"] = True
+    result["contract_sources"] = dict(schema="contracts/engineering-commands.json",
+                                      vocabulary="contracts/vocabulary.json",
+                                      transport="harness/interface.py",
+                                      effect_policy="harness/policy.py")
     return result
 
 
@@ -418,14 +504,15 @@ def _capture(store, given, side):
 
 
 def _recall(store, given, side):
-    if any(key in given for key in ("operation_version", "continuation", "group", "record")):
+    if version := given.get("operation_version"):
         from . import disclosure
 
-        require(not (given.get("source") or any(key in given for key in ("text", "operation", "task", "limit"))),
-                "continuation cannot be combined with a recall query")
-        return disclosure.recall(store, store.snapshot(), operation_version=given.get("operation_version"),
-                                 continuation=given.get("continuation"), group=given.get("group"),
-                                 record=given.get("record"), after=given.get("after"))
+        contract = find("recall")["versioning"]
+        reply = disclosure.recall(store, store.snapshot(), operation_version=version,
+                                  continuation=given["continuation"], group=given.get("group"),
+                                  record=given.get("record"), after=given.get("after"))
+        return dict(reply, capability_id=contract["capability_id"],
+                    encoding=contract["versions"][version]["encoding"])
     return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
                                   after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"),
                                   tool=form(find("recall"), side).get("tool"))

@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "6b8dd27ea0b95225991c618b8691044b4b7899a1786430dce23b5ab668204d68"
+    "sha256": "917d5f8dba7d5d9d2b86b849979be85e3ff5f3af4128e4cc741baf903db0c731"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -55,7 +55,11 @@
     "contracts/engineering-commands.json",
     "contracts/engineering-plan.json",
     "contracts/package.md",
+    "contracts/project-graph.schema.json",
     "contracts/route-sections.json",
+    "contracts/vocabulary.json",
+    "contracts/vocabulary.schema.json",
+    "contracts/vocabulary-index.json",
     "docs/benchmarks/bibliography.md",
     "docs/benchmarks/publishing.md",
     "docs/benchmarks/research/metric-crosswalk.json",
@@ -285,6 +289,8 @@
     "kb/vector-models.json",
     "kb/vector_index.py",
     "kb/knowledge.py",
+    "kb/knowledge_contract.py",
+    "kb/vocabulary_projection.py",
     "kb/load_sources.py",
     "kb/local_ui.py",
     "kb/marks.py",
@@ -2760,6 +2766,8 @@
     "tests/fixtures/image_only.pdf",
     "tests/test_ocr.py",
     "harness/workflow_usage.py",
+    "harness/vocabulary.py",
+    "docs/terminology.md",
     "harness/capture.py",
     "harness/dreamon.py",
     "harness/dreamon_effect.py",

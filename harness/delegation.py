@@ -14,14 +14,12 @@ from .state import FUNCTION_WORDS, digest, object_terms, printable, require
 
 VERSION = 1
 SHA256 = re.compile("[0-9a-f]{64}")
-RETURNS = dict(
-    assignment_digest="The field `digest` of this assignment.",
-    read="One entry for each path of `instructions` and `inputs`: the path and the SHA-256 that you compute from the bytes that you read.",
-    obligations="One row for each item of `work.obligations`: `id`, `state` (`used` or `could_not_apply`), `evidence` (a list of "
-                "`path` and `sha256` of project files that show the use) and `reason`. An unchanged file of `instructions` or `inputs` shows no use.",
-    written="The project-relative path of each file that you wrote. Give an empty list when you wrote none.",
-    retained="Each text that you keep in memory after the work. Give an empty list when you keep none.",
-)
+def return_protocol():
+    from .interface import find
+
+    return find("delegate")["worker_return"]
+
+
 SCOPE = ("The check compares the named files, digests and evidence with the assignment. It does not prove that the work is correct. "
          "It finds no write and no kept text that the receiver does not name, except a change of a file of the receipt and a new file in `outputs`.")
 # Words that name no object of a restriction: "any file" concerns each file.
@@ -311,14 +309,16 @@ def delegate(store, value):
     exclusions = context["exclusions"]
     own = [dict(text=limit, origin="assignment", memory="working") for limit in request_parts(task)[1]
            if limit not in {row["text"] for row in exclusions["items"]}]
+    protocol = return_protocol()
     assignment = dict(
         version=VERSION, task=task, request=request,
+        return_protocol={key: protocol[key] for key in ("versions", "encoding", "version_field")},
         work=dict(kinds=part["kinds"], permissions=permissions, authority="NONE",
                   obligations=obligation_rows([*BASE_OBLIGATIONS, *condition_obligations(part["kinds"], both)])),
         exclusions=dict(exclusions, total=exclusions["total"] + len(own), items=[*own, *exclusions["items"]]),
         instructions=dict(context["instructions"], items=rows),
         **{name: context[name] for name in ("decisions", "failures", "counterexamples", "unfinished", "earlier_work", "reported_work")},
-        inputs=given, outputs=places, returns=RETURNS)
+        inputs=given, outputs=places, returns={name: row["description"] for name, row in protocol["fields"].items()})
     assignment["digest"] = digest(assignment)
     receipt = dict(version=VERSION, project=store.key, assignment=assignment, files=known, existing_outputs=existing,
                    rules=_rules(page["required"]))
@@ -340,8 +340,16 @@ def _receipt(store, value):
     return assignment
 
 
-def _result(value):
-    _fields(value, (), tuple(RETURNS), "result")
+def _result(value, assignment):
+    protocol = return_protocol()
+    field = protocol["version_field"]
+    _fields(value, (), (*protocol["fields"], field), "result")
+    if field in value:
+        advertised = assignment.get("return_protocol", {})
+        version = value[field]
+        require(type(version) is int and version in advertised.get("versions", ())
+                and version in protocol["versions"] and advertised.get("encoding") == protocol["encoding"],
+                "result: unknown or unadvertised return version")
     require(type(value.get("assignment_digest", "")) is str, "result.assignment_digest: expected text")
     read = value.get("read", {})
     require(type(read) is dict and all(type(pin) is str for pin in read.values()), "result.read: expected a SHA-256 for each path")
@@ -373,7 +381,7 @@ def check_delegation(store, value):
     require(effective["harness"], "harness off")
     receipt, result = value["receipt"], value["result"]
     assignment = _receipt(store, receipt)
-    read, stated, written, retained = _result(result)
+    read, stated, written, retained = _result(result, assignment)
     permissions, outputs = assignment["work"]["permissions"], assignment["outputs"]
     # `failed` holds the facts that contradict the assignment, and `open_facts` the absent facts that the result needs.
     failed, open_facts, missing = [], [], []

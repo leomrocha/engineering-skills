@@ -1,6 +1,7 @@
 """MCP tools over newline-delimited JSON-RPC on stdin/stdout."""
 from concurrent.futures import Future
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from datetime import date
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ from collection_store import open_collection
 from resource_store import parse_json, read_json
 
 VERSION='2025-06-18'
+RESULT_PROJECTION = ContextVar('catalog_result_projection', default=None)
 SCHEMAS={
     'discover':('Return the resource rows (ID, revision, kind, goal, scope, title, source statement, edition and locator) '
                 'that match a text, an ID, a kind, a subject, a source or an edition. Call it to find candidate methods. '
@@ -133,7 +135,7 @@ def argument_description(tool, key):
     return TOOL_ARGUMENTS.get(tool, {}).get(key, ARGUMENTS.get(key))
 
 
-def tools_list(schemas=SCHEMAS):
+def tools_list(schemas=SCHEMAS, *, negotiation=None):
     result=[]
     for name,(description,keys,required) in schemas.items():
         props={k:{'type':FIELD_TYPES.get(k, TEXT)[0]} for k in keys.split()}
@@ -148,9 +150,11 @@ def tools_list(schemas=SCHEMAS):
             text=argument_description(name,key)
             if text:
                 prop['description']=text
+        extra, versions = negotiation.describe(name) if negotiation else ({}, {})
+        props.update(extra)
         result.append(dict(name=name,description=description,inputSchema=dict(type='object',properties=props,
                           additionalProperties=False,required=required.split()),
-                          annotations=dict(readOnlyHint=True,openWorldHint=False)))
+                          annotations=dict(readOnlyHint=True,openWorldHint=False), **versions))
     return result
 
 
@@ -198,8 +202,20 @@ def wire_text(message):
     return text
 
 
+@contextmanager
+def measure_projection(projection):
+    token = RESULT_PROJECTION.set(projection)
+    try:
+        yield
+    finally:
+        RESULT_PROJECTION.reset(token)
+
+
 def result_bytes(data):
     """Measure the result exactly as the JSON-RPC writer serializes both representations."""
+    project = RESULT_PROJECTION.get()
+    if project and isinstance(data, dict):
+        data = project(data)
     return len(wire_text(tool_result(data)).encode('utf-8'))
 
 
@@ -349,7 +365,7 @@ class PackageFiles:
         return f'the file {path.name} {cause}',False
 
 
-def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None):
+def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None,negotiation=None):
     package=package or PackageFiles()
     inp=instream or sys.stdin
     out=outstream or sys.stdout
@@ -398,22 +414,34 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
             elif not ready:
                 raise ValueError('initialize and notify initialized before using tools')
             elif method=='tools/list':
-                response=dict(tools=tools_list(schemas) if enabled is None or enabled() else [])
+                response=dict(tools=tools_list(schemas, negotiation=negotiation) if enabled is None or enabled() else [])
             elif method=='tools/call':
                 name=params.get('name')
                 if name not in schemas:raise ValueError('unknown tool')
+                requested = params.get('arguments', {})
+                versioned = False
                 try:
                     if enabled is not None and not enabled():
                         raise ValueError('engineering-knowledge MCP is disabled')
-                    args=params.get('arguments',{})
-                    validate_arguments(name,args,schemas)
-                    data=query(db,name,args)
+                    args, versioned = negotiation.start(name, requested) if negotiation else (requested, False)
+                    bundled = negotiation.vocabulary_request(name, args, versioned) if negotiation else None
+                    if bundled is None:
+                        validate_arguments(name, args, schemas)
+                    projection = (lambda data: negotiation.finish(name, data, True)) if versioned else None
+                    with measure_projection(projection):
+                        data = query(db, name, args)
                     if isinstance(data, Future):
                         data.add_done_callback(lambda finished, ident=ident, name=name: send_future(finished, ident, name))
                         continue
-                    response=tool_result(data)
+                    response = tool_result(projection(data) if projection else data)
                 except Exception as exc:
-                    response=tool_error(package.reason(exc,name))
+                    reason = package.reason(exc,name)
+                    response=tool_error(reason)
+                    if (negotiation and name in negotiation.CAPABILITIES and isinstance(requested, dict)
+                            and 'operation_version' in requested):
+                        version = negotiation.VERSION if requested['operation_version'] == negotiation.VERSION else None
+                        data = dict(outcome='refused', reason=reason, **negotiation.version_fields(name, version))
+                        response = dict(tool_result(data), isError=True)
             else:
                 raise LookupError('method not found')
             msg=dict(jsonrpc='2.0',id=ident,result=response)

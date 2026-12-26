@@ -1119,8 +1119,24 @@
     },
     {
       "name": "recall",
-      "summary": "find earlier work on the object that a request names, with its context, or expand a pinned hook interpretation with operation version 1",
+      "summary": "find earlier work on the object that a request names, with its context, or expand a pinned hook interpretation",
       "effect": "read",
+      "versioning": {
+        "capability_id": "scoped-recall",
+        "versions": {
+          "1": {
+            "access": "read",
+            "encoding": "json",
+            "required": ["continuation"],
+            "optional": ["group", "record", "after"],
+            "reply": {
+              "fields": ["status", "capability_id", "operation_version", "encoding", "task_revision", "records", "total", "has_more", "selection"],
+              "optional": ["next"],
+              "unavailable": ["status", "capability_id", "operation_version", "encoding", "reason"]
+            }
+          }
+        }
+      },
       "authorization": "The local user who owns the project state. The harness must be on. A match gives no permission.",
       "inputs": [
         {"name": "text", "type": "text", "required": false, "argument": true, "help": "request text, or - for standard input. Without it, the reply gives each task"},
@@ -1129,12 +1145,12 @@
         {"name": "task", "type": "text", "required": false, "option": "--task", "help": "request ID of the current task"},
         {"name": "limit", "type": "count", "required": false, "option": "--limit", "help": "number of references of one page, or all. The default is 40 for the documents, 40 for the helpers and 200 for the other sources"},
         {"name": "after", "type": "text", "required": false, "option": "--after", "help": "cursor of the previous page"},
-        {"name": "operation_version", "type": "text", "required": false, "option": "--operation-version", "choices": ["1"], "help": "version 1 expands a pinned hook interpretation. Omit for legacy recall"},
-        {"name": "continuation", "type": "text", "required": false, "option": "--continuation", "help": "opaque handle returned by the prompt hook"},
-        {"name": "group", "type": "text", "required": false, "option": "--group", "exclusive": "continuation-view", "help": "expand a named group of the pinned result"},
-        {"name": "record", "type": "text", "required": false, "option": "--record", "exclusive": "continuation-view", "help": "open one exact record from the pinned result"}
+        {"name": "operation_version", "type": "text", "required": false, "option": "--operation-version", "help": "select the contract version explicitly"},
+        {"name": "continuation", "type": "text", "legacy": false, "required": false, "option": "--continuation", "help": "opaque handle returned by the prompt hook"},
+        {"name": "group", "type": "text", "legacy": false, "required": false, "option": "--group", "exclusive": "continuation-view", "help": "expand a named group of the pinned result"},
+        {"name": "record", "type": "text", "legacy": false, "required": false, "option": "--record", "exclusive": "continuation-view", "help": "open one exact record from the pinned result"}
       ],
-      "reply": {"fields": ["status", "total", "offset", "references", "sources", "required", "context", "next", "operation_version", "task_revision", "records", "has_more", "encoding", "selection"]},
+      "reply": {"fields": ["status", "total", "offset", "references", "sources", "required", "context", "next"]},
       "refusals": [
         {"when": "the harness is off", "reason": "harness off"},
         {"when": "the text is empty", "reason": "supply the text of the request"},
@@ -1169,6 +1185,35 @@
     },
     {
       "name": "delegate",
+      "worker_return": {
+        "versions": [
+          1
+        ],
+        "encoding": "json",
+        "version_field": "return_version",
+        "fields": {
+          "assignment_digest": {
+            "type": "text",
+            "description": "The field `digest` of this assignment."
+          },
+          "read": {
+            "type": "path-to-sha256 map",
+            "description": "One entry for each path of `instructions` and `inputs`: the path and the SHA-256 that you compute from the bytes that you read."
+          },
+          "obligations": {
+            "type": "obligation evidence list",
+            "description": "One row for each item of `work.obligations`: `id`, `state` (`used` or `could_not_apply`), `evidence` (a list of `path` and `sha256` of project files that show the use) and `reason`. An unchanged file of `instructions` or `inputs` shows no use."
+          },
+          "written": {
+            "type": "path list",
+            "description": "The project-relative path of each file that you wrote. Give an empty list when you wrote none."
+          },
+          "retained": {
+            "type": "text list",
+            "description": "Each text that you keep in memory after the work. Give an empty list when you keep none."
+          }
+        }
+      },
       "summary": "prepare a part of a request for another agent from JSON on stdin",
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on. It starts no agent.",

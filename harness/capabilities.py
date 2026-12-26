@@ -29,6 +29,12 @@ ENTRY_POINTS = {
     "catalog impact":
         ("kb/mcp_catalog.py", "dependency-expansion", "read-only", (components.KNOWLEDGE_SEARCH,), ("resource-pin",),
          ("resource-reference",), ("dependency-graph",)),
+    "catalog exact record":
+        ("kb/mcp_catalog.py", "record-read", "read-only", (components.KNOWLEDGE_SEARCH,), ("resource-pin",),
+         ("resource-reference",), ("catalog-record",)),
+    "catalog meanings":
+        ("kb/mcp_catalog.py", "meaning-read", "read-only", (components.KNOWLEDGE_SEARCH,), ("vocabulary-revision",),
+         ("meaning-query",), ("catalog-meaning",)),
     "eng_sk evaluate":
         ("harness/cli.py", "compatibility", "read-only", ROUTED_COMPONENTS, ("resource-pin",),
          ("resource-reference", "observations"), ("compatibility-result",)),
