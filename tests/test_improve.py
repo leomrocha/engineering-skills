@@ -2,6 +2,7 @@
 import contextlib
 import copy
 import difflib
+import fcntl
 import io
 import json
 import os
@@ -724,6 +725,24 @@ class RootOptionTest(MeasureRepoTestCase):
             done = self.call('--root', self.repo.root, *arguments)
             self.assertEqual(done.returncode, 2, done.stderr)
             self.assertIn(text, done.stderr)
+
+    def test_a_second_call_on_one_output_folder_gets_a_refusal_and_changes_nothing(self):
+        self.prepare()
+        loop = self.repo.root / '_local/loop'
+        loop.mkdir()
+        call = ('--root', self.repo.root, '--iteration', '_local/i.json', '--run-config', '_local/c.json', '--out')
+        (self.repo.root / '_local/none.json').write_text('{}', encoding='utf-8')
+        other = ('--root', self.repo.root, '--iteration', '_local/none.json', '--run-config', '_local/c.json', '--out')
+        with (loop / 'improve.lock').open('a') as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            before = digests(loop)
+            done = self.call(*call, '_local/loop')
+            self.assertEqual((done.returncode, digests(loop)), (2, before), done.stderr)
+            self.assertIn(f'--out {loop}: another command of kb/improve.py works in this folder', done.stderr)
+            # A call with another folder goes on to the check of its own files.
+            self.assertIn('iterations', self.call(*other, '_local/second').stderr)
+        done = self.call(*call, '_local/loop')
+        self.assertIn(done.returncode, (0, 3), done.stderr)
 
     def test_a_folder_that_is_no_repository_gets_a_refusal(self):
         for value, text in (('absent', 'no folder'), ('', 'no folder'), (self.repo.kb, 'not the root of a Git repository')):

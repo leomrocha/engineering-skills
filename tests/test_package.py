@@ -195,7 +195,7 @@ class PackageTests(unittest.TestCase):
     def test_an_installed_copy_runs_one_iteration_in_the_project_of_a_user(self):
         def digests():
             return {str(path.relative_to(self.install)): hashlib.sha256(path.read_bytes()).hexdigest()
-                    for path in self.install.rglob('*') if path.is_file()}
+                    for path in self.install.rglob('*') if path.is_file() and '_local' not in path.parts}
 
         def run(program, *arguments):
             done = subprocess.run([sys.executable, '-B', str(self.install / 'kb' / program), *map(str, arguments)], cwd=self.work,
@@ -203,9 +203,17 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             return done.stdout
 
-        project, before = self.work / 'greenhouse', digests()
+        before = digests()
         env = {key: value for key, value in os.environ.items() if key != 'ENGINEERING_SKILLS_BINDING'}
         env.update(HOME=str(self.work), XDG_CACHE_HOME=str(self.work / 'cache'), XDG_CONFIG_HOME=str(self.work / 'config'))
+        # A stored file holds `~` for the home folder and a relative path for a place below the program.
+        for place, project in (('~/', self.work / 'greenhouse'), ('_local/', self.install / '_local/greenhouse')):
+            with self.subTest(place):
+                self.one_iteration(project, run, place)
+        run('engine_loop.py', '--help')
+        self.assertEqual(digests(), before)
+
+    def one_iteration(self, project, run, place):
         folder = project / 'kb/mosses'
         folder.mkdir(parents=True)
         (project / '_local').mkdir()
@@ -222,15 +230,24 @@ class PackageTests(unittest.TestCase):
             target=[dict(kind='checks', names=['source.closure'])])]))
         config = json.loads((self.install / 'tools/improvement-loop/run-config.json').read_text())
         save(project / '_local/run.json', dict(config, iteration_tests='kb'))
-        run('improve.py', '--root', project, '--iteration', '_local/iteration.json', '--run-config', '_local/run.json', '--out', entry['loop_dir'])
+        call = ('improve.py', '--root', project, '--iteration', '_local/iteration.json', '--run-config', '_local/run.json', '--out', entry['loop_dir'])
+        run(*call)
         loop = project / entry['loop_dir']
+        for step in ('measure', 'measure-after'):
+            measured = json.loads((loop / f'iteration-1/{step}/measures.json').read_text())
+            self.assertNotIn('gate', measured['errors'])
+            self.assertEqual(measured['gate']['checks']['source.closure']['status'], 'CLOSED')
+            self.assertTrue(measured['gate']['checks']['source.closure']['defects_file'].startswith(place))
         self.assertEqual({row['step']: row['status'] for row in json.loads((loop / 'state.json').read_text())['finished']}, dict.fromkeys((
             'start', 'measure', 'findings', 'select', 'builder-change', 'content-change', 'measure-after', 'close', 'report'), 'done'))
         self.assertEqual(json.loads((loop / 'iteration-1/report.json').read_text())['identity']['database_commit']['status'], 'not committed')
         self.assertEqual(subprocess.run([*git, 'rev-list', '--count', 'HEAD'], capture_output=True, text=True).stdout, '1\n')
         self.assertEqual([row['kb'] for row in json.loads(run('gaps.py', '--project', project))], [entry['name']])
-        run('engine_loop.py', '--help')
-        self.assertEqual(digests(), before)
+        # A call after a stop reads the outputs of the finished steps from the state file.
+        state = json.loads((loop / 'state.json').read_text())
+        save(loop / 'state.json', dict(state, complete=False, finished=state['finished'][:2]))
+        run(*call)
+        self.assertEqual({row['status'] for row in json.loads((loop / 'state.json').read_text())['finished']}, {'done'})
 
     def test_all_bundled_components_and_independent_location_mappings(self):
         for entry in self.manifest['components']:

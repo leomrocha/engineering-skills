@@ -71,6 +71,19 @@ class ProjectTargets(unittest.TestCase):
         self.assertEqual(reply['targets'][:2], [dict(name='bearings', kb='bearings', domain_id='bearing-seats', label='Bearing seats'),
                                                 dict(name='shades', kb='shades', domain_id=None, label='shades')])
 
+    def test_a_database_with_a_write_ahead_log_gets_no_new_file(self):
+        path = self.project / 'kb/bearings/bearings.sqlite3'
+        database(path)
+        self.catalogue(dict(bearings='kb/bearings/bearings.sqlite3'))
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute('PRAGMA journal_mode=wal').fetchone(), ('wal',))
+        self.assertEqual(self.names(self.found()), (['bearings'], {}))
+        with closing(sqlite3.connect(path)) as writer:      # another program has the file open, and its log holds the last rows
+            writer.execute('CREATE TABLE note(text)')
+            writer.commit()
+            self.assertTrue(path.with_name(path.name + '-wal').stat().st_size)
+            self.assertEqual(self.names(self.found()), (['bearings'], {}))
+
     def test_each_other_name_has_its_reason_and_no_foreign_file_opens(self):
         database(self.base / 'neighbour/kb/theirs.sqlite3')
         database(self.project / 'kb/own.sqlite3')

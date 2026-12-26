@@ -12,12 +12,13 @@
 
 The installed package holds the programs of the loop. The option `--root DIR` of `kb/improve.py` names the project. It stands before the other words and before a subcommand (`apply`, `round`, `round-check`, `evidence`, `targets`). `DIR` is the root of a Git repository. Without the option, the loop works in the repository of the program.
 
-1. **Read the targets.** `uv run python -B kb/improve.py --root DIR targets` prints the keys `kbs`, `targets` and `left_out` and writes nothing. `kbs` holds each SQLite file inside the project with the ontology tables: the files of the project catalogue and the files that the discovery finds. The alias of the catalogue gives the name. `left_out` gives each other name with its reason: another project owns the file, the file is absent, a server holds the collection, the file has no ontology tables, or the project only downloaded it. The command opens no file of another project.
+1. **Read the targets.** `uv run python -B kb/improve.py --root DIR targets` prints the keys `kbs`, `targets` and `left_out`. It makes and changes no file, also beside a database with a write-ahead log. `kbs` holds each SQLite file inside the project with the ontology tables: the files of the project catalogue and the files that the discovery finds. The alias of the catalogue gives the name. `left_out` gives each other name with its reason: another project owns the file, the file is absent, a server holds the collection, the file has no ontology tables, or the project only downloaded it. The command opens no file of another project.
 2. **Read the gaps.** `uv run python -B kb/gaps.py --project DIR --kb ALIAS`.
 3. **Write the iteration file.** Take `kb`, `db` and `build_out` from the entry of `kbs`. Put the file and the run configuration below `_local/`, and add `_local/` and `tmp/` to `.gitignore`. `tools/improvement-loop/run-config.json` is an example of the run configuration. Set `iteration_tests` to `kb` in a project without the folder `tests`.
 4. **Run the iteration.** `uv run python -B kb/improve.py --root DIR --iteration FILE --run-config FILE --out LOOP_DIR`, with `loop_dir` of the entry.
 
 - Each relative path of the iteration file, of the round file and of `--out` starts at `DIR`. The program looks for a relative file of an option in the working folder first, then in `DIR`.
+- A stored file holds `~` for the home folder of the user, and a path inside the folder of the program starts at this folder. Each step and each later call of `kb/improve.py` reads these paths in both forms, so the project can stand below the home folder. An agent that reads a brief expands `~`.
 - The files `.env` and `.env.local` of `DIR` give `APPLY_CHANGES`. The files of the package have no effect there.
 - A project without `kb/checks.json` gets the generic checks of the package. `checks` of step `start` names the file. The folder of the knowledge base needs its own `checks.json`; `{}` is enough.
 - Step `report` commits a database only when Git tracks it already.
@@ -385,7 +386,7 @@ An unknown unknown is a missing part that no mark of the knowledge base names. T
 
 The plan of a run prevents 2 writes to the same file or to the same database at the same time. The plan gives each file and each database to one step at a time.
 
-SQLite controls the writes to a database file. The files of a loop folder have one lock: `tools/improvement-loop/loop_call.py` holds `DIR/call.lock` while it searches for a live call and starts one. A second caller waits for the lock, finds the live call and attaches to it. On a host where `ps` gives no answer, a live process number counts as the process of the call, and the tool prints that no start time confirms it. A direct start of `kb/improve.py` takes no lock. `kb/improve.py` runs the loads of the agents of one step one after another.
+SQLite controls the writes to a database file. A loop folder has two locks. `tools/improvement-loop/loop_call.py` holds `DIR/call.lock` while it searches for a live call and starts one. A second caller waits for the lock, finds the live call and attaches to it. On a host where `ps` gives no answer, a live process number counts as the process of the call, and the tool prints that no start time confirms it. Each call of `kb/improve.py` that writes a loop folder or a round folder holds `improve.lock` of this folder until its end: an iteration, `round` and `round-check`. A second call on the same folder ends with the exit code 2, names the folder and changes no other file. The system ends the lock with its process, so a stopped call needs no repair. `kb/improve.py` runs the loads of the agents of one step one after another.
 
 ## Changes to code, skills, scripts, instructions and commands
 

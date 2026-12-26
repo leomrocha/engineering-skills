@@ -164,8 +164,8 @@ def _optional_gaps(given, known):
         label = f"replaces[{place}]" if type(value) is list else "replaces"
         if readable(item) is None:
             found.append(_gap(label, affects, "the value holds no ID"))
-        elif not known(item):
-            found.append(_gap(label, affects, UNKNOWN_TASK, item))
+        elif not known(name := readable(item)):
+            found.append(_gap(label, affects, UNKNOWN_TASK, name))
     affects, steps = OPTIONAL["steps"], given.get("steps")
     if steps is not None and type(steps) is not list:
         found.append(_gap("steps", affects, "the value is no list"))
@@ -175,10 +175,10 @@ def _optional_gaps(given, known):
     for place, item in parts(given, "failures"):
         if (link := item.get(SAME_CAUSE)) is not None:
             label, affects = f"failures[{place}].{SAME_CAUSE}", "the group of equal causes"
-            if readable(link) is None:
+            if (name := readable(link)) is None:
                 found.append(_gap(label, affects, "the value holds no ID"))
-            elif not known(link):
-                found.append(_gap(label, affects, UNKNOWN_TASK, link))
+            elif not known(name):
+                found.append(_gap(label, affects, UNKNOWN_TASK, name))
     return found
 
 
@@ -189,8 +189,8 @@ def missing(given, known=lambda name: True):
         value = given.get(name)
         if name in TEXTS:
             found += _text_gap(name, affects, value)
-            if name == "continues" and readable(value) and not known(value):
-                found.append(_gap(name, affects, UNKNOWN_TASK, value))
+            if name == "continues" and (link := readable(value)) and not known(link):
+                found.append(_gap(name, affects, UNKNOWN_TASK, link))
         elif value is None:
             found.append(_gap(name, affects))
         elif name in LISTS and type(value) is not list or name in PARTS and type(value) is not list:
@@ -239,9 +239,10 @@ def earlier_task(store, state, ident, name):
     return None
 
 
-def gaps(store, state, ident, given):
+def gaps(store, state, ident, given, circles=None):
+    """Return the gaps of one record. `circles` holds the result of `link_circles` for a reader of many records."""
     found = missing(given, lambda name: earlier_task(store, state, ident, name) is not None)
-    if replaced_names(given) and (circle := replacement_circle(lambda name: replaced_tasks(store, state, name), ident)):
+    if replaced_names(given) and (circle := (link_circles(replacement_links(store, state, ident)) if circles is None else circles).get(ident)):
         found.append(_gap("replaces", OPTIONAL["replaces"], circle_reason(circle)))
     return found
 
@@ -259,26 +260,59 @@ def replaced_tasks(store, state, ident):
     return list(dict.fromkeys(key for name in names if (key := earlier_task(store, state, ident, name))))
 
 
-def replacement_circle(replaced, ident):
-    """Return the records that replace each other in one circle with `ident`, in the order of their IDs, or an empty list.
+def replacement_links(store, state, start=None):
+    """Return the tasks that each record of the caller replaces. A record that replaces none has no entry.
 
-    `replaced` gives the tasks that one record replaces.
+    With `start`, the reply holds only the links that the record `start` reaches.
     """
-    after, back, waiting = set(), {}, [ident]
+    rows = state.get("reported_work")
+    if start is None:
+        return {ident: found for ident in (rows if type(rows) is dict else ()) if (found := replaced_tasks(store, state, ident))}
+    links, waiting = {}, [start]
     while waiting:
-        name = waiting.pop()
-        for other in replaced(name):
-            back.setdefault(other, []).append(name)
-            if other not in after:
-                after.add(other)
-                waiting.append(other)
-    circle, waiting = set(), [ident] if ident in after else []
-    while waiting:
-        for name in back.get(waiting.pop(), ()):
-            if name not in circle:
-                circle.add(name)
-                waiting.append(name)
-    return sorted(circle)
+        if (ident := waiting.pop()) not in links and (found := replaced_tasks(store, state, ident)):
+            links[ident] = found
+            waiting += found
+    return links
+
+
+def link_circles(links):
+    """Return the circle of each record that stands in one: the records that replace each other, in the order of their IDs.
+
+    A record names no replacement of itself. The search visits each record and each link two times, also in a long chain.
+    """
+    ended, seen, back = [], set(), {}
+    for start in links:
+        if start in seen:
+            continue
+        seen.add(start)
+        path = [(start, iter(links[start]))]
+        while path:
+            name, others = path[-1]
+            for other in others:
+                back.setdefault(other, []).append(name)
+                if other not in seen:
+                    seen.add(other)
+                    path.append((other, iter(links.get(other, ()))))
+                    break
+            else:
+                ended.append(name)
+                path.pop()
+    circles, placed = {}, set()
+    for start in reversed(ended):
+        if start in placed:
+            continue
+        placed.add(start)
+        group, waiting = [start], [start]
+        while waiting:
+            for name in back.get(waiting.pop(), ()):
+                if name not in placed:
+                    placed.add(name)
+                    group.append(name)
+                    waiting.append(name)
+        if len(group) > 1:
+            circles.update(dict.fromkeys(group, sorted(group)))
+    return circles
 
 
 def circle_reason(circle):
@@ -290,18 +324,13 @@ def replacements(store, state):
 
     Only the writer of a record states a replacement: no program compares the two results.
     """
-    rows = state.get("reported_work")
-    links = {ident: found for ident in (rows if type(rows) is dict else ()) if (found := replaced_tasks(store, state, ident))}
-    marks, circles, member = {}, [], {}
-    for ident in links:
-        if ident not in member and (circle := replacement_circle(lambda name: links.get(name, ()), ident)):
-            member.update(dict.fromkeys(circle, len(circles)))
-            circles.append(circle)
+    links, marks = replacement_links(store, state), {}
+    member = link_circles(links)
     for ident, names in links.items():
         for name in names:
-            if ident not in member or member.get(name) != member[ident]:
-                marks.setdefault(name, []).append(dict(task=ident, revision=len(rows[ident]["revisions"]), status=STATUS))
-    return marks, circles
+            if ident not in member or member.get(name) is not member[ident]:
+                marks.setdefault(name, []).append(dict(task=ident, revision=len(state["reported_work"][ident]["revisions"]), status=STATUS))
+    return marks, list({circle[0]: circle for ident in links if (circle := member.get(ident))}.values())
 
 
 def record(store, value, *, private_text, allowed, command):
@@ -355,18 +384,18 @@ def withheld_object(given, private_text):
     return None
 
 
-def view(store, state, ident, entry, private_text):
-    """Return the record in the form of a task, for the readers of the recall only."""
+def view(store, state, ident, entry, private_text, circles=None):
+    """Return the record in the form of a task, for the readers of the recall only. `circles`: see `gaps`."""
     check_entry(entry)
     given = present(entry)
-    earlier = earlier_task(store, state, ident, given["continues"]) if readable(given.get("continues")) else None
+    earlier = earlier_task(store, state, ident, link) if (link := readable(given.get("continues"))) else None
     name = None if withheld_object(given, private_text) else readable(given.get("object")) and given["object"]
     return dict(
         request_id=ident, status=STATUS, operation=None, **{key: entry[key] for key in ("project", "actor", "session")},
         request={"conditions": {"object": name}, **({"recheck": {"previous_request_id": earlier}} if earlier else {})},
         failed_attempts=[dict(status=STATUS, gap=item.get("cause"), failure_code=item.get("code"), correction=item.get("correction"),
-                              failure=item.get("failure"), **({SAME_CAUSE: item[SAME_CAUSE]} if readable(item.get(SAME_CAUSE)) else {})) for _, item in parts(given, "failures")],
-        reported=given, missing=gaps(store, state, ident, given), entry=entry, revision=len(entry["revisions"]),
+                              failure=item.get("failure"), **({SAME_CAUSE: link} if (link := readable(item.get(SAME_CAUSE))) else {})) for _, item in parts(given, "failures")],
+        reported=given, missing=gaps(store, state, ident, given, circles), entry=entry, revision=len(entry["revisions"]),
         recorded_at=entry["revisions"][-1]["recorded_at"])
 
 

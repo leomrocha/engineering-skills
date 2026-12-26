@@ -5,7 +5,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from harness import operations, reported_work, session_start
 from test_session_recovery import Recovery
@@ -468,6 +470,28 @@ class ReplacedTests(Reported):
         gap, = [row for row in context["gaps"] if row["field"] == "reported_work.replaces"]
         self.assertEqual(gap["tasks"], ["reported:a", "reported:b", "reported:c"])
 
+    def test_a_long_chain_reads_each_record_a_fixed_number_of_times(self):
+        store = SimpleNamespace(key="p", actor="a", session="s")
+        for count in (50, 500):
+            rows = {f"reported:{number}": dict(project="p", actor="a", session="s", revisions=[dict(
+                revision=1, recorded_at=number, given=dict(object=self.SEAT, replaces=str(number - 1)), corrects=None)]) for number in range(count)}
+            state = dict(jobs={}, active={}, reported_work=rows)
+            with patch.object(reported_work, "replaced_tasks", wraps=reported_work.replaced_tasks) as read:
+                operations.readable_journal(store, state)
+                marks, circles = reported_work.replacements(store, state)
+            self.assertLessEqual(read.call_count, 2 * count)
+            self.assertEqual((len(marks), circles), (count - 1, []))
+
+    def test_spaces_around_an_id_change_no_link_and_give_no_gap(self):
+        self.record(id="a", object=self.SEAT, failures=[dict(failure="loose", cause="the ring is cold", correction="heat it")])
+        reply = self.record(id="b", object=self.SEAT, replaces=" a ", continues=" a ", failures=[
+            dict(failure="loose", cause="nobody heated the ring", correction="heat it", same_cause_as=" reported:a ")])
+        self.assertEqual([row for row in reply["missing"] if "id" in row], [])
+        context = self.page(self.SEAT)["context"]
+        self.assertEqual([row["task"] for row in self.items()["a"]["replaced_by"]], ["reported:b"])
+        self.assertEqual([row["runs"] for row in context["failures"]["groups"]["items"]], [1])
+        self.assertEqual(sorted(context["failures"]["groups"]["items"][0]["tasks"]), ["reported:a", "reported:b"])
+
     def test_a_replaced_launcher_task_keeps_its_status_and_gets_the_mark_in_the_recall(self):
         self.add("run-1", "FAILED", "the probe is cold", name=self.SEAT)
         self.write(self.state)
@@ -504,6 +528,15 @@ class SameCauseTests(Reported):
     def test_a_unit_with_another_capital_letter_is_another_cause(self):
         self.assertEqual(sorted(self.groups("the heater gives 5 mW", "the heater gives 5 MW")[0]),
                          [("the heater gives 5 MW", 1), ("the heater gives 5 mW", 1)])
+
+    def test_a_short_first_word_joins_and_a_unit_stays_apart(self):
+        for one, other in (("Le jeu est faux", "le jeu est faux"), ("L'huile est froide.", "l'huile est froide"), ("Es fehlt ein Ring", "es fehlt ein Ring"),
+                           ("Test 3: La vis manque", "test 3: la vis manque")):
+            self.assertEqual(operations.cause_form(one), operations.cause_form(other))
+        for one, other in (("Mg is absent", "mg is absent"), ("Nm is the wrong unit", "nm is the wrong unit"), ("V is wrong", "v is wrong"),
+                           ("T' is wrong", "t' is wrong"), ("the part is 5 Le", "the part is 5 le")):
+            self.assertNotEqual(operations.cause_form(one), operations.cause_form(other))
+        self.assertEqual(self.groups("Le jeu est faux", "le jeu est faux")[0], [("Le jeu est faux", 2)])
 
     def test_a_link_joins_two_causes_in_other_words(self):
         found, context = self.groups("the seal is cold", "nobody heated the ring", "the door is bent", k1="k0")
