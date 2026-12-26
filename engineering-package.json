@@ -320,6 +320,8 @@
     "kb/loop_custody.py",
     "kb/loop_sandbox.py",
     "kb/loop_statistics.py",
+    "kb/wave_metrics.py",
+    "kb/wave_report.py",
     "tools/improvement-loop/cleanup.json",
     "tools/improvement-loop/custody.json",
     "tools/improvement-loop/run-config.json",

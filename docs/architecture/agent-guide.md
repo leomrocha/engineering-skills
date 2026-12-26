@@ -84,6 +84,10 @@ C4Container
 
 **Example.** A corrected drawing limit leaves a still-applicable inspection value intact. Follow the link from the revised requirement to the dependent comparison, use [Feature Tolerances](../../skills/feature-tolerances/SKILL.md), then report the new verdict against its revision. Preserve the earlier result and distinguish a successful calculation from owner acceptance.
 
+## Compile iteration results
+
+Use the [wave report](../../kb/IMPROVEMENT-LOOP.md#compile-a-wave-from-existing-evidence) after engine closure. Supply each completed iteration once. Preserve prior reports and disclose partial timing coverage. The reader runs outside the host and makes no service call.
+
 ## Check the project Python environment
 
 Run from the source checkout. Use the existing environment and cache. Check the interpreter, lock and required features before repairing an import failure. The following example covers local NLP and UI development. Omit an extra when the work does not use it.

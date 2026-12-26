@@ -429,6 +429,16 @@ The option `--area` names what the loop improves: `engine`, the default, or `pro
 
 DreamOn uses `findings --if-needed` to avoid starting an iteration without an open issue. An unfinished iteration can still close after the last correction. Direct `findings` retains its explicit start behavior.
 
+### Compile a wave from existing evidence
+
+From the checkout run `uv run --offline --no-sync python -B kb/wave_report.py tmp/wave.json` for Markdown. Add `--json` for structured output. The command reads the engine reports and listed local evidence without starting any operation again. Use this input shape and replace the example values with the recorded goal and result.
+
+```json
+{"iterations":[{"iteration":1,"goal":"Check method selection","result":"Three cases passed.","models":[],"evidence":["tmp/check.log","tmp/check.time"]}]}
+```
+
+Record timings with GNU time format `elapsed_s=%e cpu_user_s=%U cpu_sys_s=%S max_rss_kib=%M exit=%x` in files ending in `.time`. Include unsuccessful attempts. The wave counts each file once across iterations. The file table describes evidence storage, separate from payload bytes. Check missing evidence before comparing results. Correct invalid timing records from source evidence or remove their reference and disclose the gap. This command never infers tokens or money from bytes.
+
 The report separates elapsed development time, including waits, from changes in later work. It counts only proposals that DreamOn applied. Candidate statistics cover the stored proposal tests. Compare the number of executions with distinct test outcomes. If any record lacks timing, the total stays empty and the report gives the coverage. Read the proposal reason, files, named test, expected gain and restrictions before attributing an improvement. A direct development commit needs its own evidence.
 
 1. `findings` compacts the log and reads each group. A group whose component lies in a target of the key `engine` of `tools/improvement-loop/targets.json` gives one line of `DIR/findings.jsonl` with the check `log.issue`. The target with the longest path takes the component, and a file of a knowledge base belongs to none. The pointer of the area moves after the write, so a stop repeats the read and loses no entry. The reply counts each group without a line: ended before the first read (`ended` counts it with the ended known ones), without a target (`without_target`, with its components), without an occurrence, and written by a knowledge base loop (`skipped_own`). An unreadable entry stays before the pointer, and `damaged` names it.
