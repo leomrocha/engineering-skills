@@ -1,0 +1,13 @@
+root ::= filter (" and " filter)*
+filter ::= number-filter | quantity-filter | variable-filter | text-filter
+number-filter ::= variable " " sign " " number
+quantity-filter ::= variable " " sign " " quantity
+variable-filter ::= variable " " sign " " other
+text-filter ::= variable " " equality " " text
+variable ::= name
+other ::= name
+name ::= "?" [A-Za-z_] [A-Za-z0-9_]*
+sign ::= "<" | "<=" | ">" | ">=" | "=" | "<>"
+equality ::= "=" | "<>"
+quantity ::= number " " "delta "? bare-unit
+text ::= quoted

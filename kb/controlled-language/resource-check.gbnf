@@ -1,0 +1,21 @@
+root ::= check (" and " check)*
+check ::= equal-number | equal-text | equal-boolean | at-least | at-most | same-number | same-text | same-boolean | present-number | present-text | present-boolean | calendar-date | deviation
+equal-number ::= field " = " number (" " unit)?
+equal-text ::= field " = " text
+equal-boolean ::= field " = " boolean
+at-least ::= field " >= " number (" " unit)?
+at-most ::= field " <= " number (" " unit)?
+same-number ::= field " = field " other " as number" (" in " unit)?
+same-text ::= field " = field " other " as text"
+same-boolean ::= field " = field " other " as boolean"
+present-number ::= field " is present as number" (" in " unit)?
+present-text ::= field " is present as text"
+present-boolean ::= field " is present as boolean"
+calendar-date ::= field " is a date in the form yyyymmdd"
+deviation ::= field " differs from " other " by at most " limit (" in " unit)?
+field ::= name
+other ::= name
+limit ::= name
+name ::= [A-Za-z0-9] [A-Za-z0-9._:-]*
+text ::= quoted
+boolean ::= "true" | "false"

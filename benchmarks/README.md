@@ -49,6 +49,8 @@ The tasks of the three levels have their [own description](cases/levels/README.m
 
 `uv run --offline --no-sync python -B benchmarks/knowledge_replies.py` shows the replies of the knowledge server outside a benchmark run: a compact search without sources, the general rules beside references, and a change of the package files while the server runs. It uses invented records, and gives exit code 0 when each case is correct. `--source DIRECTORY` runs the same cases on another source tree. [The search reference](../docs/kb-search-backend.md) states the rules.
 
+`uv run --offline --no-sync python -B benchmarks/grammar_reading.py` reads 16 sentences and expressions with versioned languages, and prints the fields, the checks and the problems. It uses invented examples from software, mechanical and electrical engineering. `--source DIRECTORY` selects another source tree, and `--commit COMMIT` the files of a commit.
+
 `uv run --offline --no-sync python -B benchmarks/collection_move.py` moves an invented knowledge base from a file to a PostgreSQL server and back, and prints the time of each step. `ENG_SK_TEST_POSTGRES` and `ENG_SK_TEST_POSTGRES_PASSWORD_FILE` name a disposable server. Without them the command shows the plan of the copy and a load into the file.
 
 `uv run --offline --no-sync python -B benchmarks/publication.py` publishes selected records of an invented project, activates a rule in a second project and refreshes its file. Without a server the command shows the release of a new collection.

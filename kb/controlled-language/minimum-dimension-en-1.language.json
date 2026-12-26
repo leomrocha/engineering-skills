@@ -1,0 +1,86 @@
+{
+  "format_version": 1,
+  "id": "minimum-dimension-en",
+  "revision": 1,
+  "layer": "user",
+  "tag": "en",
+  "title": "Minimum dimension in millimetres",
+  "components": [
+    {
+      "path": "en-minimum-dimension.gbnf"
+    }
+  ],
+  "files": {
+    "en-minimum-dimension.gbnf": "7f7dae7108e1ec6f3f46842709f1b6b2077af56598118b6430c8866220d934ae"
+  },
+  "fields": {
+    "dimension": {
+      "rule": "dimension",
+      "type": "text",
+      "values": {
+        "bar diameter": "bar_diameter",
+        "clear distance between bars": "clear_distance_between_bars",
+        "guard clearance": "guard_clearance"
+      }
+    },
+    "value": {
+      "rule": "number",
+      "type": "number"
+    }
+  },
+  "records": [
+    {
+      "rule": "root",
+      "record": {
+        "field": "$dimension",
+        "op": "ge",
+        "type": "number",
+        "value": "$value",
+        "unit": "mm"
+      }
+    }
+  ],
+  "statement": "claim",
+  "cases": [
+    {
+      "text": "The minimum bar diameter is 8 mm.",
+      "accepted": true,
+      "records": [
+        {
+          "field": "bar_diameter",
+          "op": "ge",
+          "type": "number",
+          "value": 8,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "text": "The minimum guard clearance is 12.5 mm.",
+      "accepted": true,
+      "records": [
+        {
+          "field": "guard_clearance",
+          "op": "ge",
+          "type": "number",
+          "value": 12.5,
+          "unit": "mm"
+        }
+      ]
+    },
+    {
+      "text": "The minimum guard clearance is 25 cm.",
+      "accepted": false
+    },
+    {
+      "text": "The minimum guard clearance is 25.",
+      "accepted": false
+    }
+  ],
+  "references": [
+    {
+      "id": "docs/controlled-language.md",
+      "locator": "English minimum dimensions in millimetres"
+    }
+  ]
+}

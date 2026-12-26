@@ -1,8 +1,8 @@
 {
   "format_version": 1,
   "id": "controlled-language-grammars",
-  "version": "1",
-  "title": "Grammars of controlled sentences",
+  "version": "2",
+  "title": "Grammars and languages of controlled sentences",
   "subjects": [
     "technical writing"
   ],
@@ -126,6 +126,78 @@
       "kind": "grammar",
       "path": "kb/controlled-language/fr-present-statement.gbnf",
       "phase": "use"
+    },
+    {
+      "id": "evidence-review-en",
+      "kind": "grammar",
+      "path": "kb/controlled-language/evidence-review-en.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "minimum-dimension-en-2",
+      "kind": "grammar",
+      "path": "kb/controlled-language/minimum-dimension-en-2.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "quantity",
+      "kind": "grammar",
+      "path": "kb/controlled-language/quantity.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "resource-check",
+      "kind": "grammar",
+      "path": "kb/controlled-language/resource-check.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "rule-filter",
+      "kind": "grammar",
+      "path": "kb/controlled-language/rule-filter.gbnf",
+      "phase": "use"
+    },
+    {
+      "id": "evidence-review-en-1-language",
+      "kind": "grammar",
+      "path": "kb/controlled-language/evidence-review-en-1.language.json",
+      "phase": "use"
+    },
+    {
+      "id": "instruction-en-1-language",
+      "kind": "grammar",
+      "path": "kb/controlled-language/instruction-en-1.language.json",
+      "phase": "use"
+    },
+    {
+      "id": "instruction-fr-1-language",
+      "kind": "grammar",
+      "path": "kb/controlled-language/instruction-fr-1.language.json",
+      "phase": "use"
+    },
+    {
+      "id": "minimum-dimension-en-1-language",
+      "kind": "grammar",
+      "path": "kb/controlled-language/minimum-dimension-en-1.language.json",
+      "phase": "use"
+    },
+    {
+      "id": "minimum-dimension-en-2-language",
+      "kind": "grammar",
+      "path": "kb/controlled-language/minimum-dimension-en-2.language.json",
+      "phase": "use"
+    },
+    {
+      "id": "resource-check-1-language",
+      "kind": "grammar",
+      "path": "kb/controlled-language/resource-check-1.language.json",
+      "phase": "use"
+    },
+    {
+      "id": "rule-filter-1-language",
+      "kind": "grammar",
+      "path": "kb/controlled-language/rule-filter-1.language.json",
+      "phase": "use"
     }
   ],
   "files": {
@@ -145,11 +217,23 @@
     "kb/controlled-language/en-shall-record.gbnf": "5d3e54e9dac79b9433c487ef6ad23c192f29e9add577a33bbc27b44bf8fb3a3d",
     "kb/controlled-language/en-should-minimum-footing.gbnf": "3590377423fd1597a45ab9816f5f13656068ad3e8199ae6f0ef29fa5ceb0b6a3",
     "kb/controlled-language/en-should-record.gbnf": "74c320e104eb35b567929a5ab6b8e6aaaf3d86916335d7c5134bb1bc52f180fc",
+    "kb/controlled-language/evidence-review-en-1.language.json": "1d7365b7cc2ead4717fc15d79dcf30755a9963aa35591f62570d154a9162be78",
+    "kb/controlled-language/evidence-review-en.gbnf": "c9bd2c14a493e8cd82a68f0d693e8cd676d5cdcf38d0c8b6555f4caa2c598fd4",
     "kb/controlled-language/fr-avant-de-instruction.gbnf": "9d1522efe0fe95eaece05ddeb57bbff5258ac6808fc9aca7cbf8296df77748ad",
     "kb/controlled-language/fr-coordinated-objects.gbnf": "2beb07e03880ad3ecbefed57052e4dab0f19d9aac505a8cb20a5dfacbb97e316",
     "kb/controlled-language/fr-future-statement.gbnf": "7b851d104aa4872d78780f0dc1c074e1782d8875726f177e4782cd4f9c7548fd",
     "kb/controlled-language/fr-infinitive-instruction.gbnf": "2d317817e3faa3475e80cc31e0a758455ed5cb04a2c9c5e10821ab1958f03d00",
-    "kb/controlled-language/fr-present-statement.gbnf": "aeaf90d2c0909f311642ca4bcdbe8e2b782656ca3f5022ce2541263251f5b146"
+    "kb/controlled-language/fr-present-statement.gbnf": "aeaf90d2c0909f311642ca4bcdbe8e2b782656ca3f5022ce2541263251f5b146",
+    "kb/controlled-language/instruction-en-1.language.json": "b2d087c4eff16e28808fe4917bf8d04e80272da5e2da00d33797e2007c8de0cb",
+    "kb/controlled-language/instruction-fr-1.language.json": "aa27d24dfd1256b05557077ec0f601271e454ec91ffd4da9d210b2a313fcc5ec",
+    "kb/controlled-language/minimum-dimension-en-1.language.json": "723a83a628bf77fe4e3066f1cc18b98331be3fa2494a768d1fde8cf630f409f8",
+    "kb/controlled-language/minimum-dimension-en-2.gbnf": "d3fe8eb5873224eb51a4d3dac855b3e6a308ef16c94e582ac9be28fda87c54c6",
+    "kb/controlled-language/minimum-dimension-en-2.language.json": "3a50091399df6843cb07de93c755712b3e9d78ede374adb7deadff6600b48cc5",
+    "kb/controlled-language/quantity.gbnf": "764ea6d40eb46ff2955a5a9e47b1c1f891fbaf7099528d822c9a874ebfe841fa",
+    "kb/controlled-language/resource-check-1.language.json": "fd7f0c99e69bf6cf0e8ff88682f12fd6b856179795feca59bf8dd4165a3394ac",
+    "kb/controlled-language/resource-check.gbnf": "db0baa25e27df83faed0addef6ad8a6d26eed5089e2025ac232353ed7929119e",
+    "kb/controlled-language/rule-filter-1.language.json": "3e675581a22bcd09b331c2f812c9b154545941a983b4e5912a9d482c3f157016",
+    "kb/controlled-language/rule-filter.gbnf": "888f2e21b02b79ba7410afb72d21b6d9d301cf8b64995b34df95158c236270f3"
   },
   "requires": [],
   "rights": {

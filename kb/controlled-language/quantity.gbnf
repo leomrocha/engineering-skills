@@ -1,0 +1,8 @@
+number ::= "-"? decimal exponent?
+decimal ::= integer ("." [0-9]+)?
+integer ::= "0" | [1-9] [0-9]*
+exponent ::= [eE] [+-]? [0-9]+
+unit ::= bare-unit | quoted
+bare-unit ::= unit-part ("." unit-part)*
+unit-part ::= [^\x00-\x20\x7F\u00A0"(),.:;?!]+
+quoted ::= "\"" ([^"\\\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4}))* "\""

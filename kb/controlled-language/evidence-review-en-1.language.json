@@ -1,0 +1,141 @@
+{
+  "format_version": 1,
+  "id": "evidence-review-en",
+  "revision": 1,
+  "layer": "user",
+  "tag": "en",
+  "title": "Evidence instruction and prohibition for an agent, not for a person",
+  "components": [
+    {
+      "path": "evidence-review-en.gbnf"
+    },
+    {
+      "path": "en-conditional-evidence.gbnf",
+      "as": "evidence"
+    },
+    {
+      "path": "en-prohibition.gbnf",
+      "as": "prohibition"
+    }
+  ],
+  "files": {
+    "evidence-review-en.gbnf": "c9bd2c14a493e8cd82a68f0d693e8cd676d5cdcf38d0c8b6555f4caa2c598fd4",
+    "en-conditional-evidence.gbnf": "3ca2527c9a40edb3724f91819722e66ce55fa816042eeed7e2676fa78def69dc",
+    "en-prohibition.gbnf": "f8f68ff88ce281843fdf81d2d2d2a1b703b401e554b8a7c99c5e9ff808fb7827"
+  },
+  "fields": {
+    "method-item": {
+      "rule": "evidence-method-object",
+      "type": "text"
+    },
+    "assignment-item": {
+      "rule": "evidence-assignment-object",
+      "type": "text"
+    },
+    "action": {
+      "rule": "prohibition-action",
+      "type": "text"
+    }
+  },
+  "records": [
+    {
+      "rule": "evidence-method-condition",
+      "record": {
+        "kind": "condition",
+        "missing": "method record"
+      }
+    },
+    {
+      "rule": "evidence-assignment-condition",
+      "record": {
+        "kind": "condition",
+        "missing": "assignment evidence"
+      }
+    },
+    {
+      "rule": "evidence-response",
+      "record": {
+        "kind": "report",
+        "result": "UNKNOWN"
+      }
+    },
+    {
+      "rule": "evidence-method-object",
+      "record": {
+        "kind": "request",
+        "item": "$method-item"
+      }
+    },
+    {
+      "rule": "evidence-assignment-object",
+      "record": {
+        "kind": "request",
+        "item": "$assignment-item"
+      }
+    },
+    {
+      "rule": "prohibition-action",
+      "record": {
+        "kind": "prohibition",
+        "action": "$action"
+      }
+    }
+  ],
+  "statement": "instruction",
+  "cases": [
+    {
+      "text": "If assignment evidence is missing, report UNKNOWN and request it. Do not claim acceptance from a calculation.",
+      "accepted": true,
+      "records": [
+        {
+          "kind": "condition",
+          "missing": "assignment evidence"
+        },
+        {
+          "kind": "report",
+          "result": "UNKNOWN"
+        },
+        {
+          "kind": "request",
+          "item": "it"
+        },
+        {
+          "kind": "prohibition",
+          "action": "claim acceptance from a calculation"
+        }
+      ]
+    },
+    {
+      "text": "If the method record is missing, report UNKNOWN and request the method record. Do not claim acceptance from a calculation.",
+      "accepted": true,
+      "records": [
+        {
+          "kind": "condition",
+          "missing": "method record"
+        },
+        {
+          "kind": "report",
+          "result": "UNKNOWN"
+        },
+        {
+          "kind": "request",
+          "item": "the method record"
+        },
+        {
+          "kind": "prohibition",
+          "action": "claim acceptance from a calculation"
+        }
+      ]
+    },
+    {
+      "text": "If assignment evidence is missing, report UNKNOWN and request it.",
+      "accepted": false
+    }
+  ],
+  "references": [
+    {
+      "id": "docs/controlled-language.md",
+      "locator": "Two-sentence evidence review procedure"
+    }
+  ]
+}

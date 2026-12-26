@@ -1,0 +1,2 @@
+root ::= "The minimum " dimension " is " decimal " " unit "."
+dimension ::= "bar diameter" | "clear distance between bars" | "guard clearance"

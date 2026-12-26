@@ -1,0 +1,91 @@
+{
+  "format_version": 1,
+  "id": "instruction-en",
+  "revision": 1,
+  "layer": "user",
+  "tag": "en",
+  "title": "English instruction with one action and one object",
+  "components": [
+    {
+      "path": "en-imperative.gbnf"
+    }
+  ],
+  "files": {
+    "en-imperative.gbnf": "6d8c33332450e97c8c30e898b57d165c455a486352041d454eeb1b1bc23f60d2"
+  },
+  "fields": {
+    "action": {
+      "rule": "verb",
+      "type": "text",
+      "values": {
+        "Read": "read",
+        "Check": "check"
+      }
+    },
+    "object": {
+      "rule": "object",
+      "type": "text",
+      "values": {
+        "page": "page",
+        "denominator": "denominator",
+        "page of the reference work": "page of the reference work"
+      }
+    }
+  },
+  "records": [
+    {
+      "rule": "root",
+      "record": {
+        "action": "$action",
+        "object": "$object"
+      }
+    }
+  ],
+  "statement": "instruction",
+  "cases": [
+    {
+      "text": "Check the page.",
+      "accepted": true,
+      "records": [
+        {
+          "action": "check",
+          "object": "page"
+        }
+      ]
+    },
+    {
+      "text": "Read the page of the reference work.",
+      "accepted": true,
+      "records": [
+        {
+          "action": "read",
+          "object": "page of the reference work"
+        }
+      ]
+    },
+    {
+      "text": "Check the denominator.",
+      "accepted": true,
+      "records": [
+        {
+          "action": "check",
+          "object": "denominator"
+        }
+      ]
+    },
+    {
+      "text": "Check page.",
+      "accepted": false
+    },
+    {
+      "text": "Check the page",
+      "accepted": false
+    }
+  ],
+  "references": [
+    {
+      "id": "docs/controlled-language.md",
+      "locator": "English imperative sentence fixture"
+    }
+  ]
+}
