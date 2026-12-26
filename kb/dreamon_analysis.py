@@ -7,6 +7,11 @@ from collections import defaultdict
 from copy import deepcopy
 from math import isfinite
 
+if __package__:
+    from . import goal_comparison
+else:
+    import goal_comparison
+
 
 SCOPE_FIELDS = (
     "discipline", "operation", "units", "conditions", "timing",
@@ -161,10 +166,55 @@ def _total(rows, field):
 
 
 def _counts(rows):
-    return dict(exposures=len(rows), verified_successes=sum(row.get("verified_success") is True for row in rows),
+    if __package__:
+        from .wave_metrics import reliability
+    else:
+        from wave_metrics import reliability
+    return dict(reliability=reliability(rows), exposures=len(rows), verified_successes=sum(row.get("verified_success") is True for row in rows),
                 known_success_results=sum(type(row.get("verified_success")) is bool for row in rows),
                 recurrences=sum(row.get("recurrence") is True for row in rows),
                 known_recurrence_results=sum(type(row.get("recurrence")) is bool for row in rows))
+
+
+def _period(summary, rows, counts, comparisons, label, excluded):
+    # Link assessment inputs to actual exposures. A supplied summary cannot
+    # create successful goals or silently remove failed work.
+    side = dict(_mapping(summary))
+    for key in ("independent_trials", "consistent_correct", "trial_ids", "repeatability_source"):
+        side.pop(key, None)
+    population = [row.get("goal_id") for row in rows]
+    valid = all(isinstance(goal, str) and goal for goal in population)
+    complete = valid and not excluded and side.get("outcome_coverage_complete") is True
+    verified = [row for row in rows if row.get("verified_success") is True]
+    actual = [row.get("goal_id") for row in verified]
+    for key, ids in (("goal_population", population), ("successful_population", actual)):
+        supplied = side.get(key)
+        if supplied is not None and (not valid or not isinstance(supplied, list)
+                                     or sorted(ids) != sorted(supplied, key=str)):
+            complete = False
+    if "verified_goals" in side and side["verified_goals"] != len(verified):
+        complete = False
+    side.update(goal_population=population, successful_population=actual,
+                outcome_coverage_complete=complete and len(rows) == side.get("eligible_goals"),
+                verified_goals=len(verified), success_rate=comparisons["success_rate"][label],
+                elapsed_seconds=comparisons.get("seconds_per_exposure", {}).get(label),
+                seconds_to_success=comparisons.get("seconds_to_first_verified_success", {}).get(label))
+    price = comparisons.get("cost_per_exposure")
+    if price and (("unit" in side and side["unit"] != price["currency"])
+                  or ("cost" in side and (_nonnegative(side["cost"]) is None
+                      or side["cost"] / len(rows) != price[label]))):
+        price = None
+    side["unit"] = price.get("currency") if price else None
+    side["cost"] = side.get("cost", price[label] * len(rows)) if price else None
+    repeat = counts["reliability"]
+    if (repeat["all_correct_fraction"] is not None and repeat["occasions"] == len(rows)
+            and repeat["required_k"] == _mapping(side.get("context")).get("required_k")):
+        side.update(independent_trials=repeat["complete_groups"], consistent_correct=repeat["all_correct"],
+                    trial_ids=sorted({row["case_id"] for row in rows}), repeatability_source=side.get("source"))
+    if not all(isinstance(row.get("evidence"), list) and row.get("check_receipt")
+               and row["check_receipt"] in row["evidence"] for row in verified):
+        side["quality_pass"] = False
+    return side
 
 
 def _effect_review(review, scope):
@@ -226,10 +276,6 @@ def _effect_review(review, scope):
                     period: pair[period] / comparisons["success_rate"][period] for period in ("baseline", "later")
                 })
     if "success_rate" in comparisons:
-        quality = comparisons["success_rate"]
-        price = comparisons.get("cost_per_exposure")
-        same_cost = price is not None and price["later"] == price["baseline"]
-        same_success = quality["later"] == quality["baseline"]
         success_times = {}
         for label, rows in (("baseline", first), ("later", later)):
             verified = [row for row in rows if row["verified_success"]]
@@ -238,17 +284,12 @@ def _effect_review(review, scope):
                 success_times[label] = total / len(verified)
         if len(success_times) == 2:
             comparisons["seconds_to_first_verified_success"] = success_times
-        elapsed = comparisons.get("seconds_per_exposure")
-        same_time = elapsed is not None and elapsed["later"] == elapsed["baseline"]
-        unit_cost = comparisons.get("cost_per_verified_success")
-        comparisons["axes"] = dict(
-            faster_at_equal_cost_and_success=(
-                success_times["later"] < success_times["baseline"]
-                if len(success_times) == 2 and same_success and same_cost else None),
-            cheaper_at_equal_success=(
-                unit_cost["later"] < unit_cost["baseline"] if same_success and unit_cost else None),
-            more_success_at_equal_cost_or_time=(
-                quality["later"] > quality["baseline"] if same_time or same_cost else None))
+        evidence = _mapping(review.get("measurements"))
+        assessment = goal_comparison.assess(
+            _period(evidence.get("baseline"), first, first_counts, comparisons, "baseline", excluded_before),
+            _period(evidence.get("later"), later, later_counts, comparisons, "later", excluded_after),
+            review.get("comparison_policy"))
+        comparisons.update(assessment=assessment, assessment_version=goal_comparison.VERSION, axes=assessment["axes"])
     return dict(
         baseline=first_counts, later=later_counts,
         baseline_ids=list(before), later_ids=list(after), excluded=excluded_before + excluded_after,

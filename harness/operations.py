@@ -10045,6 +10045,10 @@ def _continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_r
     complete = (not blockers and not choice_blockers and bool(checks)
                 and all(row["status"] == "PASS" for row in checks)
                 and all(row["status"] == "PASS" for row in targets))
+    checked = dict(checks_expected=len(checks) + len(targets),
+                   checks_passed=sum(item["status"] == "PASS" for item in checks + targets),
+                   value_checks=sum(item["checked"] == "value" for item in checks),
+                   check_digest=digest([goal["revision"], goal["request_refs"], checks, targets]))
     if complete:
         try:
             with store.transaction() as mutable:
@@ -10068,6 +10072,7 @@ def _continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_r
                                                goal_guard=(current_goal["goal_id"], current_goal["revision"]))
                 current_goal["status"] = "COMPLETED"
                 current_goal["completed"] = time.time()
+                current_goal["verification"] = checked
         except (KeyError, OSError, TypeError, ValueError) as error:
             complete = False
             blockers.append(dict(request_id=request_id, reason=str(error)))
@@ -10113,7 +10118,7 @@ def _continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_r
     incidents.emit(
         store, "goal", goal_id=goal["goal_id"], goal_revision=goal["revision"],
         request_id=request_id, status=primary["goal_summary"]["status"],
-        remaining_count=len(primary["goal_summary"]["remaining"]),
+        remaining_count=len(primary["goal_summary"]["remaining"]), **checked,
     )
     primary_conflict = current_job_conflict(store, final, primary)
     if primary_conflict:

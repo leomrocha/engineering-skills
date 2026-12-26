@@ -8,7 +8,9 @@ Use this map to find the authoritative procedure in the source checkout. In a co
 
 For an explicit development milestone, use the [runner](../../harness/dreamon_run.py) with the parsed arguments of `/eng_sk_dreamon run`, `manual=True` and a [Milestone](../../harness/dreamon_milestone.py) carrying the stable sequence, wave and verified Git revision. First check the project root, both automation policies and the pending work. Set the private project field `dreamon_stages.automatic_full` to `false` under the project state transaction for manual-only cycles. The background collector can consolidate and analyse fresh input within its limits. A legacy area switch grants no full-cycle authority.
 
-The runner holds the project lock and records the start before reading work. For a confirmed interruption, inspect the original receipt and pass `resume=True` on that same milestone. A change to the input revision requires reconciliation. An idle result consumes the round. After delivery verify the Markdown handoff and the exact JSON receipt, then call `complete` with both paths. A failed delivery needs only report recovery. Never supply a replacement sequence to retry a milestone.
+The [usage reader](../../harness/workflow_usage.py) joins the incident log and journal through [goal accounting](../../harness/dreamon_usage.py). Both the command and [DreamOn reports](../../kb/dreamon_report.py) use the same outcome and price calculations. An active conflict or missing check prevents an aggregate success claim. Use [the comparison procedure](../../kb/IMPROVEMENT-LOOP.md) on matched observations only. Keep the owner’s expected conditions, evidence and decision thresholds with the measurements.
+
+The runner holds the project lock and records the start before reading work. A fresh milestone skips historical runner selection. Recovery selects its own runner by ID. Automatic collection reads only the newest receipt when a minimum interval applies. Ordinary manual commands search newest first for a matching interruption. Cumulative rendering still reads the complete ledger. For a confirmed interruption, inspect the original receipt and pass `resume=True` on that same milestone. A change to the input revision requires reconciliation. An idle result consumes the round. After delivery verify the Markdown handoff and the exact JSON receipt, then call `complete` with both paths. A failed delivery needs only report recovery. Never supply a replacement sequence to retry a milestone.
 
 Match each journal observation to the authorized target. Only [the effect handler](../../harness/dreamon_effect.py) may apply or recover a DreamOn correction. Obtain the exact grant after the checkpoint. Check the original failure, unaffected behavior, counterexample and real caller. A missing grant leaves the proposal available for review.
 
@@ -60,6 +62,8 @@ C4Container
     Rel(launcher, capture, "Appends events when owner capture is enabled")
     Rel(launcher, rounds, "Matches journal owner, event, revision and observation index before scoped import")
     Rel(rounds, report, "Supplies stored outcomes without dispatch")
+    Rel(state, report, "Joins goal revisions, verified check digests, shared attempts and settled charges")
+    Rel(capture, report, "Supplies timing and retry evidence with coverage gaps")
     Rel(launcher, worker, "Checks authority, selected protocol evidence and inputs before each local operation")
     Rel(launcher, report, "Supplies typed evidence for read-only rendering")
     Rel(host, findings, "Saves structured findings for comparison")

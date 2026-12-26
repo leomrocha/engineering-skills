@@ -95,44 +95,14 @@ def report(store, state, *, request_id=None, goal_id=None):
     completion_findings = _completion_findings(selected)
     question_findings = _question_findings(selected)
     resource_reviews = _resource_reviews(selected, state, store)
-    # Several transitions can describe the same timed attempt.
-    intervals = {}
-    disputed = set()
-    for row in operations:
-        attempt = tuple(row.get(k) for k in ("request_id", "operation", "stage_id", "goal_id",
-                                              "goal_revision", "work_revision", "caller", "target")) + (
-            tuple(sorted(row.get("goal_revisions", {}).items())), row.get("attempt_id") or row["event_id"])
-        value = row.get("elapsed_s")
-        if type(value) not in (int, float) or value < 0 or (type(value) is float and not math.isfinite(value)):
-            intervals.setdefault(attempt, None)
-        elif intervals.get(attempt) not in (None, value):
-            disputed.add(attempt)
-        else:
-            intervals[attempt] = value
-    elapsed_values = [value for key, value in intervals.items()
-                      if key not in disputed and value is not None]
+    from . import dreamon_usage
+    intervals = list(dreamon_usage._timing(operations))
+    elapsed_values = [row["seconds"] for row in intervals if row["seconds"] is not None]
     route_ms = [row.get("duration_ms") for row in route_rows
                 if type(row.get("duration_ms")) is int and row["duration_ms"] >= 0]
     response_bytes = [row.get("response_bytes") for row in route_rows
                       if type(row.get("response_bytes")) is int and row["response_bytes"] >= 0]
-    failures = {}
-    retries, recoveries, invalid_links = [], [], []
-    for row in operations:
-        link = row.get("retry_of")
-        if link is not None:
-            failed = failures.get(link)
-            if (not failed or not row.get("request_id") or
-                    any(row.get(field) != failed.get(field) for field in
-                        ("request_id", "operation", "goal_id", "goal_revision", "stage_id", "work_revision",
-                         "target", "caller", "goal_revisions"))):
-                invalid_links.append(row["event_id"])
-            else:
-                retries.append(row)
-                if row.get("status") == "VERIFIED":
-                    recoveries.append(row)
-                    del failures[link]
-        if row.get("status") in incidents.FAILURES:
-            failures[row["event_id"]] = row
+    retries, recoveries, invalid_links, failures = _retry_links(operations)
     host_requests = {item.get("request_id") for item in host if item.get("request_id")}
     unmatched = [row["event_id"] for row in operations
                  if row.get("request_id") not in host_requests]
@@ -146,6 +116,9 @@ def report(store, state, *, request_id=None, goal_id=None):
                     if type(value) is dict and value.get("session") == store.session
                     and (allowed_requests is None or value.get("request_id") in allowed_requests)}
     dispatch_usage = _dispatch_usage(attempt_rows)
+    goal_accounting = dreamon_usage.accounting(
+        store, state, selected, attempt_rows, [*diagnostics, *relevant_conflicts, *invalid_links],
+        request_id, goal_id, intervals)
     if diagnostics and diagnostics[0] == "incident capture is disabled":
         capture_active, capture_state = False, "disabled"
     elif any(item.startswith("incident log unavailable:") for item in diagnostics):
@@ -207,6 +180,7 @@ def report(store, state, *, request_id=None, goal_id=None):
                    "timed": len(route_ms)},
         "unlinked_host_events": len(unlinked_host),
         "dispatch_usage": dispatch_usage,
+        "goal_accounting": goal_accounting,
         "capture": {"active": capture_active, "status": capture_state},
         "decision_coverage": decision_coverage(store, state, {request_id} if request_id else None, goal_id),
         "reported_revisions": sum(row.get("kind") == "work.reported" for row in selected),
@@ -766,3 +740,25 @@ def _dispatch_usage(attempts):
     usage = dispatch.usage({"attempts": task_attempts})
     return dict(cohorts=usage["cohorts"], by_model=models, actual_tokens=_actual_tokens(attempts.values()),
                 token_coverage=_token_coverage(attempts.values()))
+
+
+def _retry_links(operations):
+    failures = {}
+    retries, recoveries, invalid_links = [], [], []
+    for row in operations:
+        link = row.get("retry_of")
+        if link is not None:
+            failed = failures.get(link)
+            if (not failed or not row.get("request_id") or
+                    any(row.get(field) != failed.get(field) for field in
+                        ("request_id", "operation", "goal_id", "goal_revision", "stage_id", "work_revision",
+                         "target", "caller", "goal_revisions"))):
+                invalid_links.append(row["event_id"])
+            else:
+                retries.append(row)
+                if row.get("status") == "VERIFIED":
+                    recoveries.append(row)
+                    del failures[link]
+        if row.get("status") in incidents.FAILURES:
+            failures[row["event_id"]] = row
+    return retries, recoveries, invalid_links, failures

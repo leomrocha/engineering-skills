@@ -218,7 +218,10 @@ class OrdinaryUse(unittest.TestCase):
             ("more_success_at_equal_cost_or_time", dict(old, verified_success=False), observation("new")),
         ):
             with self.subTest(key=key):
-                self.assertIs(self.review([prior], [later])["comparisons"]["axes"][key], True)
+                comparison = self.review([prior], [later])["comparisons"]
+                self.assertIsNone(comparison["axes"][key])
+                self.assertEqual(comparison["assessment_version"], 2)
+                self.assertTrue(comparison["assessment"]["reasons"])
         for later in (observation("no-clock", elapsed_seconds=1),
                       observation("expensive", ordinary_cost=15, seconds_to_first_verified_success=2),
                       observation("unsupported", verified_success=False)):

@@ -124,3 +124,49 @@ def union_seconds(intervals):
             end = max(end, next_end)
     spans.append(end - start)
     return observed(spans)["observed"]
+
+
+def reliability(rows):
+    """Count independent occasions within a single previously matched comparison scope."""
+    groups, expected, invalid, evidence = {}, set(), set(), {}
+    excluded = 0
+    for row in rows:
+        case, occasion, k = (row.get(key) for key in ("case_id", "occasion_id", "required_k"))
+        if not isinstance(case, str) or not case.strip():
+            excluded += 1
+            continue
+        group = groups.setdefault(case, {})
+        if (type(k) is not int or k < 2 or not isinstance(occasion, str) or not occasion.strip()
+                or row.get("independent") is not True or type(row.get("verified_success")) is not bool
+                or not isinstance(row.get("check_receipt"), str) or not row["check_receipt"].strip()
+                or not isinstance(row.get("evidence"), list) or row["check_receipt"] not in row["evidence"]):
+            invalid.add(case)
+            excluded += 1
+            continue
+        expected.add(k)
+        receipt = row["check_receipt"]
+        prior = evidence.setdefault(receipt, (case, occasion))
+        if prior != (case, occasion):
+            invalid.update((case, prior[0]))
+            continue
+        first = row.get("first_pass")
+        if type(first) is not bool:
+            first = None
+        if first and not row["verified_success"]:
+            invalid.add(case)
+        signature = (row["verified_success"], first, receipt)
+        if group.setdefault(occasion, signature) != signature:
+            invalid.add(case)
+    k = next(iter(expected)) if len(expected) == 1 else None
+    full = [list(group.values()) for case, group in groups.items() if case not in invalid and len(group) == k]
+    good = sum(all(result for result, _, _ in group) for group in full)
+    seen = [entry for group in full for entry in group]
+    complete = bool(full) and len(full) == len(groups) and not excluded
+    return dict(required_k=k, eligible_groups=len(groups), complete_groups=len(full),
+                incomplete_groups=len(groups)-len(full), excluded=excluded, occasions=len(seen),
+                first_known=sum(first is not None for _, first, _ in seen),
+                first_correct=sum(first is True for _, first, _ in seen),
+                after_repair=sum(result and first is False for result, first, _ in seen),
+                failed=sum(not result for result, _, _ in seen),
+                any_correct=sum(any(result for result, _, _ in group) for group in full),
+                all_correct=good, all_correct_fraction=good / len(full) if complete else None)

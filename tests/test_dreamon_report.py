@@ -338,3 +338,133 @@ class DreamOnReportTests(unittest.TestCase):
         result = render(self.root, [first, run("second", stage(records=[changed]))])
         self.assertEqual(result["stats"]["summary"]["ordinary_effects"], [])
         self.assertEqual(result["stats"]["summary"]["conflicting_ordinary_effects"], ["f-1@r-2"])
+
+    def test_shared_attempt_and_failed_charge(self):
+        def read(goals, attempts):
+            return render(self.root, [run("x", stage(records=goals+attempts))])["stats"]["summary"]
+        attempt = dict(id="dispatch:a", kind="measurement", work="ordinary", charge=6, unit="USD",
+                       rate_version="rate4", charge_basis="billed", dispatch_settled=True)
+        other = dict(attempt, id="dispatch:b", charge=2, status="FAILED")
+        first = dict(id="goal:a", kind="goal_outcome", goal_id="a", eligible=True, verified=True, traceable=False,
+                     first_pass=False, retries=1, managed_attribution_complete=True, attribution_attempts=["dispatch:a"])
+        second = dict(first, id="goal:b",goal_id="b", first_pass=True, retries=0, traceable=True)
+        failed = dict(second, verified=False, first_pass=False, attribution_attempts=["dispatch:b"])
+        for goals, attempts, expected in (([first,second],[attempt],3), ([first,failed],[attempt,other],8),
+                                          ([first],[attempt,attempt],6), ([first],[dict(attempt,charge=0)],0)):
+            result = read(goals, attempts)
+            cost, = result["managed_dispatch_cost_per_verified_goal"]
+            self.assertEqual(cost["cost_per_verified_goal"], expected)
+            self.assertEqual(result["verified_after_repair"], 1)
+        result = read([first,failed],[attempt,other])
+        self.assertEqual(result["traceable_goals"],1)
+        self.assertEqual(result["traceable_verified_goals"],0)
+        for goals, attempts in (([first],[attempt,other]), ([first,failed],[attempt]),
+                                ([first],[dict(attempt,dispatch_settled=False)]),
+                                ([first],[dict(attempt,charge=None)]),
+                                ([first,failed],[attempt,dict(other,unit="EUR")]),
+                                ([first,failed,dict(failed,verified=True)],[attempt,other])):
+            self.assertEqual(read(goals, attempts)["managed_dispatch_cost_per_verified_goal"], [])
+
+    def test_independent_correctness_and_retries(self):
+        from kb.wave_metrics import reliability
+        def row(name, success=True, **extra):
+            return dict(dict(case_id="pump",occasion_id=name,required_k=2,independent=True,
+                             evidence=[name],check_receipt=name,first_pass=success,verified_success=success),**extra)
+        a,b = row("a"),row("b")
+        for rows, fraction, failed, repairs in (([a,b],1,0,0),([a,row("b",first_pass=False)],1,0,1),
+                ([a,row("b",False)],0,1,0),([row("a",False),row("b",False)],0,2,0),([a,a,b],1,0,0)):
+            outcome = reliability(rows)
+            self.assertEqual((outcome["all_correct_fraction"],outcome["failed"],outcome["after_repair"]),
+                             (fraction,failed,repairs))
+            self.assertEqual(outcome["occasions"],2)
+        for rows in ([a], [a,a], [a,row("b", independent=False)], [a,row("b",required_k=3)],
+                     [a,row("b",evidence=[])],[a,b,row("b",False)], [a,dict(a,occasion_id="b")],
+                     [a,row("b",False,first_pass=True)],[a,b,row("c",case_id="shaft")],[]):
+            self.assertIsNone(reliability(rows)["all_correct_fraction"])
+        counts=reliability([a,b])
+        effect=dict(baseline=dict(reliability=counts),later=dict(reliability=counts))
+        data=render(self.root,[run("one",stage(records=[dict(id="r",ordinary_effect=effect)]))])
+        self.assertIn("Groups correct every time 1/1",data["markdown"])
+
+    def test_historical_and_current_comparison_views(self):
+        from kb import goal_comparison as g
+        def view(values):
+            effect=dict(baseline=dict(exposures=3),later=dict(exposures=4),comparisons=values)
+            data=render(self.root,[run("one",stage(records=[dict(id="r",ordinary_effect=effect)]))])
+            return data["markdown"],data["stats"]["summary"]["ordinary_effects"][0]["comparisons"]
+        for key in g.AXES:
+            axes={key:True}
+            for previous in (dict(axes=axes), dict(axes=axes,assessment_version=1),
+                             dict(axes=axes,assessment_version=2,assessment={"axes":{}})):
+                text,values=view(previous)
+                self.assertIn("historical_axes",values)
+                self.assertNotIn("axes",values)
+                self.assertNotIn("— Yes",text)
+            proof=dict(version=2,axes=axes,reasons=[g.REASONS[8],"private-gap"],
+                       metrics={"cost":dict(before=4,after=1,change=-3,unit="USD",relation="LOWER",compliance="PASS")},
+                       success_constraints=["cost","private-data"])
+            text,values=view(dict(assessment_version=2,assessment=proof,axes=axes))
+            self.assertTrue(values["axes"][key])
+            self.assertIn("| cost | 4 | 1 | -3 | USD | LOWER | PASS |",text)
+            self.assertNotIn("private",text)
+            self.assertIn(g.REASONS[8],text)
+
+    def test_goal_reader_to_qualified_comparison(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from harness import workflow_usage
+        from kb.goal_comparison import assess
+        try:
+            from .test_goal_comparison import policy, sample
+            from .test_dreamon_usage import attempt, event, goal
+        except ImportError:
+            from test_goal_comparison import policy, sample
+            from test_dreamon_usage import attempt, event, goal
+
+        def snapshot(prefix, cost, end, fault=None):
+            store=SimpleNamespace(key="project",session="session",actor="actor")
+            state=dict(decision_goals={"g":goal(status="COMPLETED",completed=end)}, attempts={})
+            scope=dict(goal_id="g",goal_revision=1)
+            rows=[event(prefix+"start","submission",received_at=1,**scope),
+                  event(prefix+"end","goal",status="complete",remaining_count=0,**scope)]
+            for name, status, charge in (("x","FAILED",1),("y","VERIFIED",cost)):
+                rows.append(event(prefix+name,"operation",attempt_id=name,status=status,
+                                  input_digest="input",output_digest="value",elapsed_s=1,**scope))
+                state["attempts"][name]=dict(attempt(status=status,charge=charge,uncertain_sends=0,
+                                                      retries=0),billing="EUR")
+            if fault=="proof":
+                rows[1].pop("check_digest")
+            if fault=="missing":
+                del state["attempts"]["x"]["charge"]
+            if fault=="orphan":
+                rows.pop(2)
+            with patch.object(workflow_usage.incidents,"events",return_value=(rows,[])):
+                measure=workflow_usage.report(store,state)["goal_accounting"]["comparison"]
+            # The fixture supplies independent scope and repeatability evidence, never measured costs.
+            context=sample(prefix)
+            return measure | {key:context[key] for key in ("context","uncertainty","independent_trials",
+                "consistent_correct","trial_ids","repeatability_source","quality_pass","duties_pass")}
+
+        before=snapshot("old",5,9)
+        self.assertEqual(before["cost_per_success"],6)
+        for cost,end,key in ((5,7,"faster_at_equal_cost_and_success"),(3,9,"cheaper_at_equal_success"),
+                             (3,7,"joint_reduction")):
+            after=snapshot("new",cost,end)
+            verdict=assess(before,after,policy())
+            self.assertTrue(verdict["axes"][key],verdict["reasons"])
+            effect=dict(baseline=dict(exposures=1),later=dict(exposures=1),comparisons=dict(
+                assessment_version=2,assessment=verdict,axes=verdict["axes"]))
+            report=render(self.root,[run("one",stage(records=[dict(id="r",ordinary_effect=effect)]))])
+            self.assertIn(key.replace("_"," ").capitalize()+" — Yes",report["markdown"])
+        for fault in ("proof","missing","orphan"):
+            result=assess(before,snapshot("new",1,5,fault),policy())
+            self.assertNotIn(True,result["axes"].values(),fault)
+
+    def test_partial_capture_does_not_elevate_success(self):
+        for gaps in (1,2,-1,None,True):
+            goal=dict(id="goal:one",kind="goal_outcome",eligible=True,goal_id="a",verified=True,
+                      capture_diagnostics=gaps)
+            summary=render(self.root,[run("one",stage(records=[goal]))])["stats"]["summary"]
+            self.assertFalse(summary["outcome_coverage_complete"])
+            self.assertIsNone(summary["verified_goal_rate"])
+            self.assertEqual(summary["observed_verified_goals"],1)

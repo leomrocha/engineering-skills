@@ -468,3 +468,59 @@ class SharedOwnerCoverage(unittest.TestCase):
                 self.assertEqual(result["recoveries"], 1)
                 self.assertEqual(result["failures_without_direct_recovery"], [])
                 self.assertEqual(result["without_host_request"], [])
+
+
+class GoalAccountingIntegration(unittest.TestCase):
+    def setUp(self):
+        from harness import capture
+        import test_goal_execution
+        self.fixture = test_goal_execution.GoalExecutionTests()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+        self.store = self.fixture.store
+        capture.turn_on(self.store)
+
+    def test_confirmed_result_mismatch_and_scoped_read(self):
+        from harness import operations
+        for request, expected in (("first", 2), ("second", 9), ("third", 2)):
+            ref, _ = self.fixture.request_ref(request)
+            self.fixture.goal("goal-" + request, [ref], expected=expected)
+            operations.continue_goal(self.store, request)
+            report = workflow_usage.report(self.store, self.store.snapshot(), goal_id="goal-" + request)
+            goal = report["goal_accounting"]["goals"][0]
+            self.assertEqual(goal.get("verified"), True if expected == 2 else None, goal)
+            self.assertEqual(goal["checks_expected"], 2)
+            self.assertEqual(goal["checks_passed"], 2 if expected == 2 else 1)
+        result = workflow_usage.report(self.store, self.store.snapshot())["goal_accounting"]["comparison"]
+        self.assertEqual((result["verified_goals"], result["eligible_goals"]), (2, 3))
+        self.assertIsNone(result["success_rate"])
+
+
+class ProviderAccountingIntegration(unittest.TestCase):
+    def test_wait_and_ownership_survive_replay_and_provider_errors(self):
+        from harness import dispatch, operations, providers
+        import test_harness
+        work = test_harness.Work()
+        self.addCleanup(work.doCleanups)
+        work.setUp()
+        model, _ = work.provider()
+        valid = dict(actual_model=model["name"], result="done", billing=model["billing"], charge=1)
+        responses = [valid, dict(valid, charge=0), dict(valid, charge=None),
+                     TimeoutError(), dict(valid, billing="invalid"), {}]
+        with patch.object(operations, "operation_goal_fields", return_value={"goal_id": "g", "goal_revision": 2}), \
+                patch.object(providers, "invoke", side_effect=responses) as invoke:
+            for index in range(len(responses)):
+                if index > 3:
+                    test_harness.control(work.store, "/eng_sk_models enable one")
+                request = work.request(f"trial-{index}")
+                result = dispatch.dispatch(work.store, request, notify=lambda _: None)
+                self.assertEqual(result["status"], "RESULT" if index < 3 else "UNKNOWN")
+                if index == 0:
+                    self.assertEqual(result, dispatch.dispatch(work.store, request, notify=lambda _: None))
+        self.assertEqual(invoke.call_count, len(responses))
+        attempts = work.store.snapshot()["attempts"]
+        self.assertEqual(len(attempts), len(responses))
+        for row in attempts.values():
+            self.assertEqual((row["goal_id"], row["goal_revision"]), ("g", 2))
+            self.assertGreaterEqual(row["provider_wait_s"], 0)
+            self.assertLessEqual(row["provider_wait_s"], row["elapsed_s"])

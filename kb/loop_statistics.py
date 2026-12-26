@@ -2,6 +2,7 @@
 
 Command: uv run python -B kb/loop_statistics.py [--root DIR] build [--loops DIR]... [--file FILE]
 Command: uv run python -B kb/loop_statistics.py [--root DIR] show [--file FILE] [--area A] [--target T] [--measure NAME] [--limit N|all]
+Command: uv run python -B kb/loop_statistics.py [--root DIR] compare --file FILE
 Command: uv run python -B kb/loop_statistics.py [--root DIR] page [--file FILE] [--to DIR]
 
 The files report.json and cleanup.json supply iteration rows. DreamOn supplies a cumulative JSON projection.
@@ -444,10 +445,12 @@ def compare(before, after, pair):
     for item in (before, after):
         sides.append(dict(iteration=item['iteration_id'], moment=item['moment'], value=item['value'], unit=item['unit'],
                           cases=item['cases'], conditions=None if item['conditions'] is None else json.loads(item['conditions']),
-                          definition_version=item['definition_version']))
+                          definition_version=item['definition_version'], source_file=item.get('source_file'),
+                          source_sha256=item.get('source_sha256')))
     start, end = sides
     result = dict(measure=after['name'], area=after['area'], target=after['target'], pair=pair, **{'from': start, 'to': end},
-                  result=None, difference=None, different=[], reason=None)
+                  result=None, difference=None, different=[], reason=None, assessment_version=2, change=None,
+                  assessment='UNKNOWN', assessment_reason='A component observation alone cannot establish a goal benefit.')
     absent = [f'{side["iteration"]}, {side["moment"]}: {item["absent_cause"]}'
               for side, item in zip(sides, (before, after)) if side['value'] is None]
     if absent:
@@ -460,7 +463,8 @@ def compare(before, after, pair):
     better = after['better'] if after['better'] == before['better'] else None
     kind = ('equal' if not difference else 'changed' if better is None else
             'improvement' if (difference < 0) == (better == 'lower') else 'regression')
-    return dict(result, result=kind, difference=difference)
+    return dict(result, result='changed' if difference else 'equal', difference=difference, change=difference,
+                historical=dict(version=1, direction_only=kind))
 
 
 def comparisons(measures):
@@ -529,7 +533,7 @@ def show(root, path, area=None, target=None, measure=None, limit=LIMIT):
 # The page
 
 def write_page(root, path, folder):
-    """One local HTML file with each measure over the iterations, the regressions, the returned issues and the removed bytes."""
+    """One local HTML file with each measure over the iterations, the differences, the returned issues and the removed bytes."""
     from harness.benchmark.render import charts, doc
 
     reply = show(root, path, limit=None)
@@ -544,16 +548,12 @@ def write_page(root, path, folder):
     page.table('Iterations', ('iteration', 'area', 'target', 'commit', 'start', 'end'), iterations)
 
     def table(caption, results):
-        page.table(caption, ('measure', 'area', 'target', 'pair', 'from', 'to', 'value from', 'value to', 'unit', 'difference', 'result',
+        page.table(caption, ('measure', 'area', 'target', 'pair', 'from', 'to', 'Before', 'After', 'unit', 'Change', 'result', 'Assessment',
                              'reason'),
                    [[item['measure'], item['area'], item['target'], item['pair'], item['from']['iteration'], item['to']['iteration'],
-                     item['from']['value'], item['to']['value'], item['to']['unit'], item['difference'], item['result'],
-                     item['reason'] or ''] for item in reply['comparisons'] if item['result'] in results])
+                     item['from']['value'], item['to']['value'], item['to']['unit'], item['change'], item['result'], item['assessment'],
+                     item['reason'] or item['assessment_reason']] for item in reply['comparisons'] if item['result'] in results])
 
-    page.heading('Regressions')
-    table('Regressions', ('regression',))
-    page.heading('Improvements')
-    table('Improvements', ('improvement',))
     page.heading('Issues that returned')
     page.table('Issues that returned', ('issue', 'iteration', 'area', 'target', 'count before', 'count after', 'returns', 'state'),
                [[item[key] for key in ('ref', 'iteration', 'area', 'target', 'count_before', 'count_after', 'returns', 'state')]
@@ -578,7 +578,7 @@ def write_page(root, path, folder):
             for (version, unit, cases, conditions), part in panels.items()])
         page.chart(f'{len(drawings)}', title)
     page.heading('Each comparison')
-    table('Each comparison', ('improvement', 'regression', 'equal', 'changed', 'not comparable', 'not measured'))
+    table('Each comparison', ('equal', 'changed', 'not comparable', 'not measured'))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     part = folder / 'index.html.part'
@@ -599,6 +599,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--root', type=Path, default=PACKAGE, metavar='DIR', help='repository of the loops')
     commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('compare').add_argument('--file', type=Path, required=True, metavar='FILE')
     for name in ('build', 'show', 'page'):
         sub = commands.add_parser(name)
         sub.add_argument('--file', type=Path, default=FILE, metavar='FILE')
@@ -618,7 +619,12 @@ def main(argv=None):
             raise Refused(f'--root {a.root}: no folder')
         root = a.root.resolve()
         file = within(root, a.file)
-        if a.command == 'build':
+        if a.command == 'compare':
+            from kb.goal_comparison import assess, markdown
+            source = read_object(file.read_bytes(), str(file))
+            reply = assess(source.get('before'), source.get('after'), source.get('policy'))
+            reply['markdown'] = markdown(reply)
+        elif a.command == 'build':
             folders = [within(root, folder) for folder in a.loops or []]
             absent = [str(folder) for folder in folders if not folder.is_dir()]
             if absent:

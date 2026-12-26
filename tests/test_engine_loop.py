@@ -502,7 +502,7 @@ class EndTest(EngineCase):
         done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/loop_statistics.py'), '--root', str(self.root), 'show', '--measure',
                                'findings_not_fixed'], env=self.env, capture_output=True, text=True, check=True)
         self.assertEqual([(row['pair'], row['from']['value'], row['to']['value'], row['result']) for row in json.loads(done.stdout)['comparisons']],
-                         [('before-after', 1, 1, 'equal'), ('before-after', 0, 0, 'equal'), ('iterations', 1, 0, 'improvement')])
+                         [('before-after', 1, 1, 'equal'), ('before-after', 0, 0, 'equal'), ('iterations', 1, 0, 'changed')])
 
     def test_a_folder_of_an_earlier_version_continues_with_its_highest_iteration(self):
         self.repeated()

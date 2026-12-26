@@ -256,6 +256,7 @@ def reserve(store, request, resume=False):
             require(old["deployment"] == model["id"], "resume would change deployment")
         row = dict(
             status="CLAIMED",
+            **operations.operation_goal_fields(store, state, request["request_id"]),
             attempt_id=attempt_id,
             request_id=request["request_id"],
             session=store.session,
@@ -376,6 +377,7 @@ def _dispatch(store, request, resume, notify):
         with store.transaction() as state:
             return state["attempts"][key].get("cancel_requested", False)
 
+    sent = None
     try:
         payload = dict(
             task=row["task"],
@@ -385,7 +387,12 @@ def _dispatch(store, request, resume, notify):
             revision=row["revision"],
             max_output_tokens=route["model"]["max_output_tokens"],
         )
-        reply = providers.invoke(route, payload, cancelled)
+        sent = time.monotonic()
+        try:
+            reply = providers.invoke(route, payload, cancelled)
+        finally:
+            # Synchronous provider time is part of elapsed effort, never an extra charge.
+            provider_wait_s = time.monotonic() - sent
         require(
             type(reply) is dict and reply.get("result") is not None,
             "incomplete response",
@@ -438,6 +445,8 @@ def _dispatch(store, request, resume, notify):
                 changes.update(status="QUARANTINED", error=str(exc))
                 state["jobs"][request["request_id"]]["status"] = "QUARANTINED"
             active.update(changes, elapsed_s=time.monotonic() - start)
+            if sent is not None:
+                active["provider_wait_s"] = provider_wait_s
             stopped = active.get("cancel_requested") and active.get("error") == "TimeoutError" and not codex
             if active["status"] == "UNKNOWN" and stopped:
                 active.update(cancelled=True, notice=(

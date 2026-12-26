@@ -10,11 +10,13 @@ import re
 from tempfile import NamedTemporaryFile
 
 try:
+    from . import goal_comparison
     from .dreamon_analysis import OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
-    from .wave_metrics import observed, union_seconds
+    from .wave_metrics import observed, union_seconds, reliability
 except ImportError:  # Callers that put kb on sys.path use top-level modules.
+    import goal_comparison
     from dreamon_analysis import OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
-    from wave_metrics import observed, union_seconds
+    from wave_metrics import observed, union_seconds, reliability
 
 
 RESULTS = Path("tmp/architecture-results")
@@ -111,6 +113,11 @@ def _ordinary_effect(value):
         row = value.get(period)
         if isinstance(row, dict):
             periods[period] = {key: _number(row.get(key), count=True) for key in EFFECT_COUNTS}
+            if isinstance(row.get("reliability"), dict):
+                values = row["reliability"]
+                periods[period]["reliability"] = {
+                    field: (_fraction(values.get(field)) if field == "all_correct_fraction"
+                            else _number(values.get(field), count=True)) for field in reliability([])}
     if not periods:
         return None
     comparisons = {}
@@ -132,9 +139,33 @@ def _ordinary_effect(value):
                 entry["currency"] = currency
             comparisons[key] = entry
     if isinstance(items, dict) and isinstance(items.get("axes"), dict):
-        comparisons["axes"] = {key: items["axes"].get(key) if type(items["axes"].get(key)) is bool else None
-                               for key in ("faster_at_equal_cost_and_success", "cheaper_at_equal_success",
-                                           "more_success_at_equal_cost_or_time")}
+        assessment = items.get("assessment")
+        current = (items.get("assessment_version") == goal_comparison.VERSION and isinstance(assessment, dict)
+                   and assessment.get("version") == goal_comparison.VERSION
+                   and assessment.get("axes") == items["axes"] and isinstance(assessment.get("metrics"), dict))
+        comparisons["axes" if current else "historical_axes"] = {
+            key: items["axes"].get(key) if type(items["axes"].get(key)) is bool else None
+            for key in goal_comparison.AXES}
+        if current:
+            metrics = {}
+            for key in goal_comparison.METRICS:
+                source = assessment["metrics"].get(key)
+                if not isinstance(source, dict):
+                    continue
+                unit = source.get("unit")
+                change = source.get("change")
+                relation, status = source.get("relation"), source.get("compliance")
+                metrics[key] = dict(before=_number(source.get("before")), after=_number(source.get("after")),
+                                    change=change if type(change) in (float,int) and math.isfinite(change) else None,
+                                    unit=unit if isinstance(unit, str) and re.fullmatch("s|fraction|[A-Z]{3}",unit) else None,
+                                    relation=relation if relation in ("UPPER","LOWER","EQUIVALENT","INCONCLUSIVE") else "UNKNOWN",
+                                    compliance=status if status in ("PASS","FAIL","INCONCLUSIVE","NOT_APPLICABLE") else "UNKNOWN")
+            reasons = assessment.get("reasons")
+            matched = assessment.get("success_constraints")
+            comparisons.update(assessment_version=goal_comparison.VERSION, metrics=metrics,
+                               reasons=[r for r in goal_comparison.REASONS if isinstance(reasons,list) and r in reasons],
+                               success_constraints=[k for k in ("cost","elapsed_seconds")
+                                                    if isinstance(matched,list) and k in matched])
     missing, excluded = value.get("missing"), value.get("excluded")
     return dict(**periods, comparisons=comparisons, recurrence_rate=_fraction(value.get("recurrence_rate")),
                 excluded_count=len(excluded) if isinstance(excluded, list) else None,
@@ -201,7 +232,15 @@ def _project(record):
     dispositions = _public_dispositions(record.get("observation_dispositions"))
     if dispositions:
         data["observation_dispositions"] = dispositions
-    for key in ("eligible", "verified", "managed_attribution_complete", "dispatch_settled"):
+    for key in ("checks_expected", "checks_passed", "operation_attempts", "capture_diagnostics"):
+        if key in record:
+            data[key] = _number(record[key], count=True)
+    for key in ("goal_key", "check_digest"):
+        if isinstance(record.get(key), str) and re.fullmatch("[a-f0-9]{64}", record[key]):
+            data[key] = record[key]
+    if "elapsed_seconds" in record:
+        data["elapsed_seconds"] = _number(record["elapsed_seconds"])
+    for key in ("traceable", "first_pass", "eligible", "verified", "managed_attribution_complete", "dispatch_settled"):
         if type(record.get(key)) is bool:
             data[key] = record[key]
     for key in ("requested_at", "verified_at"):
@@ -380,7 +419,7 @@ def _resources(stages):
                 models_measured=sum(bool(stage.get("model")) for stage in stages))
 
 
-def _goal_outcomes(records):
+def _goal_outcomes(records, *, incomplete=False):
     outcomes = defaultdict(list)
     for row in records:
         if row.get("kind") == "goal_outcome" and row.get("goal_id"):
@@ -388,8 +427,8 @@ def _goal_outcomes(records):
     verified = [rows[0] for rows in outcomes.values() if len(rows) == 1
                 and rows[0].get("eligible") is True and rows[0].get("verified") is True]
     eligible = sum(len(rows) == 1 and rows[0].get("eligible") is True for rows in outcomes.values())
-    complete = bool(outcomes) and all(
-        len(rows) == 1 and ("eligible" in rows[0]) and
+    complete = not incomplete and bool(outcomes) and all(
+        len(rows) == 1 and rows[0].get("capture_diagnostics", 0) == 0 and ("eligible" in rows[0]) and
         (not rows[0]["eligible"] or "verified" in rows[0]) for rows in outcomes.values()
     )
     durations = {}
@@ -402,8 +441,11 @@ def _goal_outcomes(records):
     if complete and verified:
         goal_rows = [rows[0] for rows in outcomes.values() if rows[0].get("eligible")]
         if all(row.get("managed_attribution_complete") and row.get("attribution_attempts") for row in goal_rows):
-            keys = [key for row in goal_rows for key in row["attribution_attempts"]]
-            if len(set(keys)) == len(keys) and all(key in measurements for key in keys):
+            # A shared dispatch contributes its charge once. Include unsuccessful goals too.
+            keys = list(dict.fromkeys(key for row in goal_rows for key in row["attribution_attempts"]))
+            dispatches = {key for key in measurements if key.startswith("dispatch:")}
+            if (dispatches == set(keys)
+                    and all(measurements[key].get("dispatch_settled") is True for key in keys)):
                 charges = _charges([measurements[key] for key in keys])
                 if charges["measured"] == len(keys) and len(charges["groups"]) == 1:
                     group = charges["groups"][0]
@@ -412,7 +454,15 @@ def _goal_outcomes(records):
                                             basis=group["basis"], charge=group["observed"],
                                             verified_goals=len(verified), attempts=len(keys),
                                             cost_per_verified_goal=group["observed"] / len(verified)))
-    return dict(observed_eligible_goals=eligible, observed_verified_goals=len(verified),
+    unique = [rows[0] for rows in outcomes.values() if len(rows) == 1 and rows[0].get("eligible")]
+    return dict(traceable_goals=sum(row.get("traceable") is True for row in unique),
+                traceability_known=sum(type(row.get("traceable")) is bool for row in unique),
+                traceable_verified_goals=sum(row.get("traceable") is True for row in verified),
+                first_pass_verified=sum(row.get("first_pass") is True for row in verified),
+                verified_after_repair=sum(row.get("first_pass") is False and bool(row.get("retries"))
+                                          for row in verified),
+                first_pass_known=sum(type(row.get("first_pass")) is bool for row in verified),
+                observed_eligible_goals=eligible, observed_verified_goals=len(verified),
                 managed_dispatch_cost_per_verified_goal=managed,
                 outcome_coverage_complete=complete, time_to_verified_success=durations,
                 verified_goal_rate=len(verified) / eligible if complete and eligible else None,
@@ -497,7 +547,11 @@ def _summary(iterations, malformed_iterations=0):
                 ordinary_effects=ordinary_effects, conflicting_ordinary_effects=effect_conflicts,
                 work={"ordinary": _resources(ordinary),
                       "improvement": _resources([stage for stage in stages if stage["work"] == "improvement"])},
-                **_goal_outcomes(records))
+                **_goal_outcomes(records, incomplete=bool(
+                    conflicting_runs or conflicting_stages or malformed_iterations
+                    or any(key.startswith(("goal:", "dispatch:")) for key in conflicting_records)
+                    or any(run["malformed_stages"] for run in runs)
+                    or any(stage["malformed_records"] for stage in stages))))
 
 
 def _cell(value):
@@ -644,7 +698,28 @@ def _markdown(title, iterations, summary):
                 lines.append("| " + " | ".join(map(_cell, (
                     label, values.get("baseline"), values.get("later"), unit))) + " |")
             lines.append("")
-            for axis, achieved in effect["comparisons"].get("axes", {}).items():
+            for period in ("baseline", "later"):
+                counts = effect.get(period, {}).get("reliability")
+                if counts:
+                    lines.append(f"{period.capitalize()} independent occasions per group "
+                                 f"{_cell(counts['required_k'])}. Groups correct every time "
+                                 f"{_cell(counts['all_correct'])}/{_cell(counts['complete_groups'])}. "
+                                 f"Incomplete groups {_cell(counts['incomplete_groups'])}. "
+                                 f"Failed occasions {_cell(counts['failed'])}. "
+                                 f"First-attempt successes {_cell(counts['first_correct'])} of "
+                                 f"{_cell(counts['first_known'])} known. After repair {_cell(counts['after_repair'])}.")
+            comparison = effect["comparisons"]
+            if "historical_axes" in comparison:
+                lines.append("Earlier direction labels lack a current assessment. The report retains the original measurements.")
+            if "metrics" in comparison:
+                lines.extend(["", "Assessment version 2", "",
+                              "| Measurement | Before | After | Change | Unit | Assessment | Compliance |",
+                              "|---|---:|---:|---:|---|---|---|"])
+                for key, values in comparison["metrics"].items():
+                    lines.append("| " + " | ".join(map(_cell, (key.replace("_"," "), *values.values()))) + " |")
+                lines.extend(["", *comparison["reasons"]])
+                lines.append("Equivalent constraints — " + (", ".join(comparison["success_constraints"]) or "none"))
+            for axis, achieved in comparison.get("axes", {}).items():
                 label = "Unavailable" if achieved is None else ("Yes" if achieved else "No")
                 lines.append(f"- {axis.replace('_', ' ').capitalize()} — {label}")
             lines.append(f"Excluded observations {_cell(effect['excluded_count'])}.")
@@ -655,6 +730,12 @@ def _markdown(title, iterations, summary):
                   f"Observed verified goals {summary['observed_verified_goals']}. "
                   f"Verified fraction among eligible goals in the ledger {_cell(summary['verified_goal_rate'])}.",
                   f"Time to verified success by goal in seconds {_cell(summary['time_to_verified_success'] or None)}.",
+                  f"Trace evidence covers {summary['traceability_known']} eligible goals. "
+                  f"{summary['traceable_goals']} have a complete trace, including "
+                  f"{summary['traceable_verified_goals']} verified goals.",
+                  f"First-attempt evidence covers {summary['first_pass_known']} verified goals. "
+                  f"{summary['first_pass_verified']} succeeded immediately and "
+                  f"{summary['verified_after_repair']} succeeded after repair.",
                   "Total cost per verified goal requires complete attribution across eligible attempts.", ""])
     for group in summary["managed_dispatch_cost_per_verified_goal"]:
         lines.append(f"Managed dispatch cost per verified goal {_cell(group['cost_per_verified_goal'])} "

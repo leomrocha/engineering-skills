@@ -239,3 +239,36 @@ class Rounds(Project):
                     return_value=dict(iteration=1)), mock.patch.object(dreamon, "project_targets", return_value=folder):
                 result = dreamon.run_issues("project")(self.s, folder, None)
                 self.assertEqual(result["next"], ["/eng_sk_dreamon review project"])
+
+    def test_select_only_relevant_prior_receipts(self):
+        with closing(runner.database(self.s, True)) as db:
+            def select(claim=None, auto=False, **budget):
+                return runner.prior_receipt(db, "run", ["engine"], claim, auto, budget)
+            self.assertIsNone(select())
+            interrupted = dict(id="resume", action="run", area="engine", stop="interrupted")
+            for row in (interrupted, dict(interrupted, id="other", area="project"),
+                        dict(interrupted, id="stage", action="analyse"),
+                        dict(interrupted, id="controlled", reservation="other-wave"),
+                        dict(interrupted, id="last", stop="complete")):
+                runner.checkpoint(db, row)
+            with mock.patch.object(runner, "_runs", side_effect=AssertionError):
+                self.assertIsNone(select(dict(runner=None)))
+                self.assertIsNone(select(auto=True))
+            self.assertEqual(select(), interrupted)
+            self.assertEqual(select(dict(runner="controlled"))["id"], "controlled")
+            self.assertEqual(select(auto=True, interval_seconds=60)["id"], "last")
+            self.assertIsNone(select(dict(runner="missing")))
+            runner.checkpoint(db, dict(interrupted, stop="complete"))
+            self.assertIsNone(select())
+
+    def test_damaged_prior_receipt_does_not_replace_milestone(self):
+        with closing(runner.database(self.s, True)) as db:
+            db.execute("INSERT INTO runs VALUES(?,?)", ("bad", "damaged"))
+            db.commit()
+            for claim, auto, budget in ((None, False, {}), (None, True, {"interval_seconds":1}),
+                                        ({"runner":"bad"}, False, {})):
+                with self.assertRaises(ValueError):
+                    runner.prior_receipt(db, "run", ["engine"], claim, auto, budget)
+            self.assertIsNone(runner.prior_receipt(db, "run", ["engine"], {"runner":None}, False, {}))
+            runner.checkpoint(db, dict(id="fresh",action="run",area="engine",stop="interrupted"))
+            self.assertEqual(runner.prior_receipt(db, "run", ["engine"], None, False, {})["id"], "fresh")

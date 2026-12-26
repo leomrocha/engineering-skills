@@ -168,14 +168,28 @@ class ComparisonTest(StatisticsCase):
                 self.write(report(1, dict(first, moment='before'), second))
                 self.call('build')
                 item = self.pairs()['seal_leaks', 'before-after']
-                self.assertEqual(item['result'], result)
+                self.assertEqual(item['assessment'], 'UNKNOWN')
+                self.assertEqual(item['result'], 'changed' if result in ('improvement', 'regression') else result)
+                if result != 'not measured':
+                    self.assertEqual(item['historical'], dict(version=1, direction_only=result))
                 if result == 'not measured':
                     self.assertIn('no sensor', item['reason'])
+
+    def test_single_sample_supports_a_change_only(self):
+        self.write(report(1, measure("cpu", moment="before", value=10.870, unit="ms", cases=1),
+                             measure("cpu", value=17.385, unit="ms", cases=1)))
+        self.call("build")
+        item = self.pairs()["cpu", "before-after"]
+        self.assertAlmostEqual(item["change"], 6.515)
+        self.assertEqual(item["assessment"], "UNKNOWN")
+        self.assertEqual(item["result"], "changed")
+        self.assertEqual(item["historical"]["direction_only"], "regression")
+        self.assertTrue(item["from"]["source_sha256"])
 
     def test_higher_is_better_turns_the_direction(self):
         self.write(report(1, measure(moment='before', value=0.4, better='higher'), measure(value=0.6, better='higher')))
         self.call('build')
-        self.assertEqual(self.pairs()['seal_leaks', 'before-after']['result'], 'improvement')
+        self.assertEqual(self.pairs()['seal_leaks', 'before-after']['historical']['direction_only'], 'improvement')
 
     def test_one_different_or_unknown_field_gives_no_difference_and_both_values(self):
         for key, value in (('definition_version', 2), ('unit', 'drops'), ('cases', 21), ('conditions', dict(pressure='7 bar')),
@@ -189,7 +203,7 @@ class ComparisonTest(StatisticsCase):
                                  ('not comparable', None, [key], 5, 3))
 
     def test_two_unknown_values_are_not_equal_and_an_empty_object_is_known(self):
-        for conditions, result in ((None, 'not comparable'), ({}, 'improvement')):
+        for conditions, result in ((None, 'not comparable'), ({}, 'changed')):
             self.write(report(1, measure(value=5, conditions=conditions)))
             self.write(report(2, measure(value=3, conditions=conditions)))
             self.call('build')
@@ -203,7 +217,7 @@ class ComparisonTest(StatisticsCase):
         self.call('build')
         found = [item for item in self.call('show')['comparisons'] if item['pair'] == 'iterations']
         self.assertEqual([(Path(item['from']['iteration']).name, Path(item['to']['iteration']).name, item['result']) for item in found],
-                         [('iteration-2', 'iteration-9', 'not measured'), ('iteration-2', 'iteration-10', 'improvement')])
+                         [('iteration-2', 'iteration-9', 'not measured'), ('iteration-2', 'iteration-10', 'changed')])
 
     def test_filters_limit_and_returned_issues(self):
         value = report(1, measure('a'), measure('b'))
@@ -239,7 +253,7 @@ class PageTest(StatisticsCase):
         self.assertEqual({item for item in found if isinstance(item, tuple)} | ({'script', 'link', 'img', 'b'} & set(
             item for item in found if isinstance(item, str))), set())
         self.assertEqual(len(ids), len(set(ids)))
-        for part in ('regression', '&lt;script&gt;', 'not available', '77', '<svg'):
+        for part in ('Change', 'Assessment', '&lt;script&gt;', 'not available', '77', '<svg'):
             self.assertIn(part, text)
 
 

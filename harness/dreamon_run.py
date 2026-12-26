@@ -501,6 +501,17 @@ def collect_once(store):
     return reply, stage
 
 
+def prior_receipt(db, action, areas, claim, auto, budget):
+    """Select only evidence that can affect this invocation, without reusing stale state."""
+    if claim:
+        return next(_runs(db, ident=claim["runner"]), None) if claim["runner"] else None
+    if auto:
+        return next(_runs(db, newest=True), None) if budget.get("interval_seconds") else None
+    return next((row for row in _runs(db, newest=True)
+                 if row["stop"] == "interrupted" and row.get("action") == action
+                 and row["area"] in areas and row.get("reservation") is None), None)
+
+
 def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
@@ -509,9 +520,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     errors, stages, results = [], [], []
     if claim:
         milestone.guard(db, claim)
-    previous = history(db)
+    previous = prior_receipt(db, action, areas, claim, auto, budget)
     blocked = exhausted(store, start, budget, 0, 0)
-    if auto and previous and clock-previous[-1].get("finished_at", 0) < budget.get("interval_seconds", 0):
+    if auto and previous and clock-previous.get("finished_at", 0) < budget.get("interval_seconds", 0):
         blocked = "interval_seconds"
     if blocked or stop and stop():
         if claim and claim["runner"]:
@@ -527,7 +538,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         original = milestone.interrupted_input(db, claim)
         live, new = {(original["area"], original["id"]): original}, []
         if original["position"] == 4:
-            run = next(r for r in previous if r["id"] == claim["runner"])
+            run = previous
             run.update(stop="recovered_effect", finished_at=time.time(), remaining=len(pending(db, areas)))
             result = dict(status="COMPLETE", stop=run["stop"], iterations=[run], missing=[], remaining=run["remaining"])
             db.execute("UPDATE runs SET body=? WHERE id=?", (encode(run), run["id"]))
@@ -543,12 +554,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if compact:
             stages.append(observe("consolidate", list(live.values()), start, clock, store, errors, new))
     queue = pending(db, areas)
-    resumed = next((r for r in reversed(previous) if r["stop"] == "interrupted" and
-                    r["area"] in areas and r.get("action") == action and
-                    (r.get("reservation") == (claim["id"] if claim else None)) and
-                    (not claim or r["id"] == claim["runner"])), None)
+    resumed = None if auto else previous
     if claim and claim["runner"]:
-        require(resumed, "unresolved milestone progress")
+        require(resumed and resumed["id"] == claim["runner"] and resumed["stop"] == "interrupted"
+                and resumed["area"] in areas and resumed.get("action") == action
+                and resumed.get("reservation") == claim["id"], "unresolved milestone progress")
     candidates = []
     fresh = {(x["area"], x["id"]) for x in new}
     for row in queue:
@@ -580,9 +590,6 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     stop="idle", missing=errors, remaining=len(queue), report=None if claim else render(store.project, []))
     if auto:
         db.executemany("UPDATE work SET trigger_seen=1 WHERE area=? AND id=?", fresh)
-    if resumed and auto:
-        # A fresh hook cannot inherit authority or progress from a prior manual run.
-        resumed = None
     if not candidates and not new and not stages and not errors:
         errors.append("no current output from " + STAGES[STAGES.index(action)-1] if not full else "idle")
     if not candidates and not new and action != "capture" and not resumed:
