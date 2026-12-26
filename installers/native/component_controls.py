@@ -836,7 +836,7 @@ def result_after_write(store, record, approval, *, action=None):
 
 def apply(store, command, approval):
     require(store.session is None and SHA.fullmatch(approval), "invalid project host approval")
-    with local.activation_guard():
+    with local.activation_guard(store.project):
         receipt = current_record(store) / (approval + ".json")
         if receipt.is_file():
             record = read_receipt(store, approval)
@@ -883,7 +883,7 @@ def rollback_preview(store, approval):
 
 
 def rollback(store, approval):
-    with local.activation_guard():
+    with local.activation_guard(store.project):
         preview_data = rollback_preview(store, approval)
         if preview_data["status"] == "NO_CHANGE":
             return preview_data

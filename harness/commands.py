@@ -18,7 +18,7 @@ HANDLERS = {
     "system_status", "component", "local_model", "dreamon",
 }
 ARGUMENTS = {None, "id", "registry_key", "family", "planning", "area", "dreamon_options"}
-DREAMON_SLASH = "/dreamon"
+DREAMON_SLASH = "/eng_sk_dreamon"
 AREAS = ("engine", "project", "memory", "knowledge")      # The areas of the command DreamOn.
 
 
@@ -46,11 +46,12 @@ def load(path=PATH):
         require(family["handler"] in HANDLERS, "missing command handler")
         require(family["routes"], "missing command forms")
         for route in family["routes"]:
-            alternate = route.get("slash")
-            require(alternate is None or (name == "dreamon" and alternate == DREAMON_SLASH),
-                    "invalid alternate slash form")
+            require("slash" not in route, "invalid alternate slash form")
+            mode = route.get("mode")
+            require(mode in ("stage", "area") if name == "dreamon" else mode is None,
+                    "invalid DreamOn route mode")
             argument = route.get("argument")
-            require(argument != "dreamon_options" or alternate == DREAMON_SLASH,
+            require(argument != "dreamon_options" or mode == "stage",
                     "invalid DreamOn options")
             require(argument in ARGUMENTS, "unsupported command argument")
             require(bool(route.get("example")) == bool(argument), "missing command example")
@@ -77,7 +78,7 @@ def load(path=PATH):
 
 def spellings(family, route):
     suffix = route.get("suffix")
-    return (route.get("slash", family["slash"]) + (f" {suffix}" if suffix else ""), *route.get("aliases", ()))
+    return (family["slash"] + (f" {suffix}" if suffix else ""), *route.get("aliases", ()))
 
 
 FAMILIES = load()
@@ -123,16 +124,53 @@ def argument_for(line, form, kind, flag=None):
     return value
 
 
+def stage_arguments(line):
+    """Reject ambiguous old area writes before preview, confirmation or dispatch."""
+    args = shlex.split(line.removeprefix(DREAMON_SLASH))
+    if not args:
+        return ()
+    verb, *options = args
+    if options and options[-1] in AREAS:
+        area = options.pop()
+        if options and options[-1] == "--area":
+            options.pop()
+        elif verb in ("on", "off", "run") and not options:
+            raise ValueError(f"Ambiguous area command. Use {DREAMON_SLASH} {verb} --area {area} for stages "
+                             f"or {DREAMON_SLASH} area {verb} {area} for the earlier workflow.")
+    else:
+        area = None
+    if options:
+        from .dreamon_run import STAGES
+
+        valid = (
+            verb in ("on", "off") and len(options) == 1 and options[0] in STAGES
+            or verb == "report" and len(options) == 1 and
+            (options[0] in STAGES or re.fullmatch(r"[a-f0-9]{32}", options[0]))
+            or verb == "run" and (options == ["--until-idle"] or
+                len(options) == 2 and options[0] == "--iterations" and
+                options[1].isascii() and options[1].isdecimal() and int(options[1]) > 0)
+        )
+        require(valid, "Invalid DreamOn arguments. Use /eng_sk_help dreamon.")
+    if area:
+        options.append(area)
+    return (verb, *options)
+
+
 def parse(line):
     text(line)
+    if line.split(maxsplit=1)[:1] == ["/dreamon"]:
+        raise ValueError("Obsolete command. Use /eng_sk_help dreamon for /eng_sk_dreamon commands.")
     for form, family, route in FORMS:
         argument = argument_for(line, form, route.get("argument"), route.get("flag"))
         if argument is not None:
-            dreamon_args = (tuple(shlex.split(line.removeprefix(DREAMON_SLASH)))
-                            if route.get("slash") == DREAMON_SLASH else None)
+            dreamon_args = (stage_arguments(line)
+                            if route.get("mode") == "stage" else None)
             return Command(family["id"], route["action"], argument or route.get("component"),
                            family["handler"], route.get("effect", "read"), route.get("record", False),
                            route.get("host", False), dreamon_args)
+    if line.startswith(DREAMON_SLASH + " "):
+        raise ValueError("Invalid DreamOn command. Use /eng_sk_help dreamon. "
+                         "Earlier area controls now use /eng_sk_dreamon area. Export HTML with /eng_sk_dreamon export stats.")
     raise ValueError(f"unknown control or invalid arguments. {recovery(line)}")
 
 
@@ -141,8 +179,6 @@ def recognized_family(line):
         return None
     token = line.split(maxsplit=1)
     if token and line.startswith(token[0]):
-        if token[0] == DREAMON_SLASH:
-            return "dreamon"
         if token[0].startswith("/eng_sk_"):
             name = token[0].removeprefix("/eng_sk_")
             if name in FAMILIES:
@@ -196,7 +232,7 @@ def examples(name, *, catalogue=None):
                 values = [value for value in (argument, route.get("flag")) if value]
                 line = " ".join((form, *values))
                 terminal = (["eng_sk", form, argument] if family["handler"] == "plan" else
-                            ["eng_sk", *shlex.split(line)] if route.get("slash") == DREAMON_SLASH else
+                            ["eng_sk", *shlex.split(line)] if route.get("mode") == "stage" else
                             ["eng_sk", *form.split(), *values]
                             if form.startswith("/") else ["eng_sk", "control", line])
                 yield dict(line=line, terminal=terminal, action=route["action"],
@@ -205,7 +241,7 @@ def examples(name, *, catalogue=None):
 
 
 def help_family(name):
-    return "dreamon" if name == DREAMON_SLASH else name.removeprefix("/eng_sk_")
+    return name.removeprefix("/eng_sk_")
 
 
 def help_result(name=None):

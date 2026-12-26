@@ -421,7 +421,7 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
 
         result, measurement = dreamon_run.collect_once(store)
         try:
-            result["dreamon"] = dreamon_run.command(store, ["run"], automatic=True, captured=measurement)
+            result["dreamon"] = dreamon_run.background(store, measurement)
         except dreamon_run.FAULTS as exc:
             result["dreamon"] = dict(status="PARTIAL", reason=str(exc))
         return result if transcript is None else dict(result, reply_findings=checked)

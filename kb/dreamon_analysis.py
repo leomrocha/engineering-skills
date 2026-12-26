@@ -292,10 +292,13 @@ def _observation_disposition(observation):
                 comparison = remedy_comparison
         check = dict(comparison, outcome=receipt.get("result") if receipt.get("result") in
                      ("PASS", "FAIL", "CONFLICT", "INCONCLUSIVE", "UNKNOWN") else None)
+        check["authenticated"] = receipt.get("authenticated") is True
         if check not in checks:
             checks.append(check)
 
     outcomes = {check["outcome"] for check in checks if check["result"] == "MATCH"}
+    verified = any(check["authenticated"] and check["result"] == "MATCH" and check["outcome"] == "PASS"
+                   for check in checks)
     missing = scope_check["missing"]
     if observation.get("scope_conflicts"):
         disposition, reason = "CONFLICT", "The source and review disagree on the observation scope."
@@ -303,7 +306,7 @@ def _observation_disposition(observation):
     elif "CONFLICT" in outcomes or {"PASS", "FAIL"} <= outcomes:
         disposition, reason = "CONFLICT", "Applicable verification receipts report conflicting results."
         next_fact = "resolve conflicting verification results"
-    elif claim and remedy_scope["result"] == "MATCH" and "PASS" in outcomes:
+    elif claim and remedy_scope["result"] == "MATCH" and verified:
         disposition, reason = "VERIFIED_REMEDY", "An applicable verification receipt supports the reported remedy."
         next_fact = None
     elif claim:
@@ -422,6 +425,13 @@ def propose(findings: list[dict]) -> list[dict]:
         contradictions.extend(check for check in checks if check["result"] == "CONFLICT")
         dispositions = _observation_dispositions(row)
         row["observation_dispositions"] = dispositions
+        if row.get("journal_links"):
+            if not remedy.get("risk"):
+                missing.append("risk")
+            if row.get("occurrences", 0) < row["minimum_occurrences"]:
+                missing.append("independent occurrence of the same scoped issue")
+            if not isinstance(scope, dict) or any(entry["scope"] != scope for entry in row["observations"]):
+                missing.append("matching observation scope")
         if row.get("observation_gaps"):
             missing.append("owned observation evidence")
         if dispositions:

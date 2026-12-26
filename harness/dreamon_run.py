@@ -13,6 +13,7 @@ import time
 import uuid
 
 from . import capture, dreamon, incidents, policy, reported_work, workflow_usage
+from . import dreamon_milestone as milestone
 from .commands import AREAS
 from .state import Store, digest, encode, private, require, unique_object
 
@@ -77,6 +78,7 @@ def database(store, write):
           area TEXT, id TEXT, revision TEXT, position INTEGER, body TEXT, trigger_seen INTEGER,
           PRIMARY KEY(area,id));
         CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, body TEXT);
+        CREATE TABLE IF NOT EXISTS milestones(id TEXT PRIMARY KEY, body TEXT);
         CREATE TABLE IF NOT EXISTS progress(area TEXT PRIMARY KEY, cursor TEXT);
         """)
     return db
@@ -141,7 +143,8 @@ def inspect(store, action, area, selector):
             resource_policy = limits(store)
             resource_policy.update(automatic_findings=min(resource_policy.get("findings", 1), 1),
                                    automatic_depth=min(resource_policy.get("depth", 3), 3))
-            return dict(status="OK", saved=saved, effective=effective, legacy=dreamon.settings(state),
+            return dict(status="OK", saved=saved, effective=effective,
+                        automatic_full=saved.get("automatic_full") is True, legacy=dreamon.settings(state),
                         source="project journal and area overrides", readers=readers, missing=missing,
                         remaining=len(queue), current=current, resources=resource_policy,
                         last_stop=latest.get("stop"),
@@ -317,7 +320,7 @@ def local_source(store, state, area, row):
     return source
 
 
-def sources(store, area, state, common, errors):
+def sources(store, area, state, common, errors, compact=False):
     """Use saved evidence only. A malformed row does not discard its neighbours."""
     if area == "memory":
         for row in workflow_usage.proposals(store, state)["proposals"]:
@@ -329,36 +332,74 @@ def sources(store, area, state, common, errors):
         return
     folder = store.project / dreamon.loop_folder(store, area)
     path = folder / "findings.jsonl"
+    owned_area = area == ("engine" if (store.project / dreamon.TARGETS).is_file() else "project")
+    local, scoped, resolved = [], {}, set()
+    if owned_area:
+        from . import dreamon_observations
+        for row in common:
+            try:
+                local.append(local_source(store, state, area, row))
+            except FAULTS as exc:
+                errors.append(f"source {row['id']}: {exc}")
+        try:
+            scoped, resolved = dreamon_observations.project(store, area, local, compact, errors)
+        except FAULTS as exc:
+            errors.append(f"journal import: {exc}")
+    private_refs = {ref for row in local if row.get("journal") or row.get("observation_gaps")
+                    for ref in row["refs"]}
     covered = set()
     if path.exists() or path.is_symlink():
-        require(path.resolve() == path and path.is_file(), "indirect findings file")
-        with path.open("rb") as stream:
-            for n, line in enumerate(stream, 1):
-                try:
-                    row = json.loads(line, object_pairs_hook=unique_object)
-                    require(type(row) is dict and row.get("item") is not None, "missing finding item")
-                    covered.update(row.get("refs", []))
-                    if row.get("status") in dreamon.ENDED or row.get("origin") == "dreamon":
-                        continue
-                    ident = digest([row.get("kb"), row.get("check"), row["item"]])
-                    source = dict(row, id=ident, kind=row.get("kind", "failure"), finding_revision=digest(row),
-                                  evidence=row.get("evidence") or [dreamon.relative(store, path) + "#" + str(n)])
-                    # A file cannot assert ownership of a private journal entry or its disposition.
-                    for reserved in ("observations", "observation_dispositions", "investigation_id", "investigation_error"):
-                        source.pop(reserved, None)
-                    attach_investigation(folder, source, ident)
-                    yield source
-                except FAULTS as exc:
-                    errors.append(f"{path.name} line {n}: {exc}")
-    if area == ("engine" if (store.project / dreamon.TARGETS).is_file() else "project"):
-        from itertools import chain
-        for row in chain(ordinary_findings(store, state, errors), common):
-            if covered.intersection(row["refs"]):
-                continue
+        if path.resolve() != path or not path.is_file():
+            errors.append("indirect findings file")
+        else:
+            with path.open("rb") as stream:
+                for n, line in enumerate(stream, 1):
+                    try:
+                        row = json.loads(line, object_pairs_hook=unique_object)
+                        require(type(row) is dict and row.get("item") is not None, "missing finding item")
+                        if row.get("status") in dreamon.ENDED or row.get("origin") == "dreamon":
+                            continue
+                        ident = digest([row.get("kb"), row.get("check"), row["item"]])
+                        source = dict(row, id=ident, kind=row.get("kind", "failure"), finding_revision=digest(row),
+                                      evidence=row.get("evidence") or [dreamon.relative(store, path) + "#" + str(n)])
+                        for reserved in ("observations", "observation_dispositions", "investigation_id",
+                                         "investigation_error", "journal", "journal_links", "reservation", "journal_consumed"):
+                            source.pop(reserved, None)
+                        if "journal_links" in row or re.fullmatch(r"journal-[0-9a-f]{64}", str(row["item"])):
+                            expected = scoped.get(row["item"])
+                            if not expected:
+                                # Older, superseded projections cannot consume live observations.
+                                continue
+                            require(row == expected[0], "journal projection differs from its owned observations")
+                            source.update(journal_links=row["journal_links"], observations=expected[1],
+                                          scope=expected[1][0]["scope"], investigation_id=ident)
+                        else:
+                            require(not private_refs.intersection(row.get("refs", [])),
+                                    "file references cannot establish journal ownership")
+                        attach_investigation(folder, source, ident)
+                        if "journal_links" in source:
+                            resolved.update(obs["id"] for obs in source["observations"])
+                        else:
+                            covered.update(row.get("refs", []))
+                        yield source
+                    except FAULTS as exc:
+                        errors.append(f"{path.name} line {n}: {exc}")
+    if owned_area:
+        for row in ordinary_findings(store, state, errors):
             try:
                 yield local_source(store, state, area, row)
             except FAULTS as exc:
                 errors.append(f"source {row['id']}: {exc}")
+        for row in local:
+            if row.get("observations"):
+                remaining = [obs for obs in row["observations"] if obs["id"] not in resolved]
+                row = dict(row, observations=remaining)
+                if not remaining and not row.get("observation_gaps"):
+                    # Retain this parent in SQLite but retire it from the candidate queue.
+                    row.update(eligible=False, journal_consumed=True)
+            elif not row.get("observation_gaps") and set(row["refs"]).issubset(covered):
+                continue
+            yield row
 
 
 def evidence(store, areas, state, compact, errors):
@@ -378,7 +419,7 @@ def evidence(store, areas, state, compact, errors):
     rows = {}
     for area in areas:
         try:
-            for source in sources(store, area, state, common, errors):
+            for source in sources(store, area, state, common, errors, compact):
                 try:
                     ident = str(source["id"])
                     if source.get("investigation_error"):
@@ -427,8 +468,10 @@ def read_inputs(db, store, areas, compact, errors):
         for key, row in rows.items():
             previous = db.execute("SELECT revision FROM work WHERE area=? AND id=?", key).fetchone()
             if not previous or previous[0] != row["revision"]:
-                save_work(db, row, 1, False)
-                new.append(row)
+                consumed = row.get("journal_consumed") is True
+                save_work(db, row, 4 if consumed else 1, consumed)
+                if not consumed:
+                    new.append(row)
         for area in areas:
             cursor = digest([v["revision"] for k, v in rows.items() if k[0] == area])
             db.execute("INSERT INTO progress VALUES(?,?) ON CONFLICT(area) DO UPDATE SET cursor=excluded.cursor "
@@ -458,25 +501,39 @@ def collect_once(store):
     return reply, stage
 
 
-def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured):
+def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
 
     start, clock = usage(store), time.time()
     errors, stages, results = [], [], []
+    if claim:
+        milestone.guard(db, claim)
     previous = history(db)
     blocked = exhausted(store, start, budget, 0, 0)
     if auto and previous and clock-previous[-1].get("finished_at", 0) < budget.get("interval_seconds", 0):
         blocked = "interval_seconds"
     if blocked or stop and stop():
+        if claim and claim["runner"]:
+            raise ValueError("resume awaits budget or permission to continue")
         return dict(status="PARTIAL", stop="budget_" + blocked if blocked else "user_stop",
-                    iterations=[], remaining=len(pending(db, areas)), report=render(store.project, []))
-    full = action == "run"
+                    iterations=[], remaining=len(pending(db, areas)), report=None if claim else render(store.project, []))
+    full = action in ("run", "background")
     compact = full or action == "consolidate"
     if captured:
         stages.append(captured)
         errors.extend(captured["missing"])
-    if action == "capture":
+    if claim and claim["runner"]:
+        original = milestone.interrupted_input(db, claim)
+        live, new = {(original["area"], original["id"]): original}, []
+        if original["position"] == 4:
+            run = next(r for r in previous if r["id"] == claim["runner"])
+            run.update(stop="recovered_effect", finished_at=time.time(), remaining=len(pending(db, areas)))
+            result = dict(status="COMPLETE", stop=run["stop"], iterations=[run], missing=[], remaining=run["remaining"])
+            db.execute("UPDATE runs SET body=? WHERE id=?", (encode(run), run["id"]))
+            milestone.outcome(store, db, claim, result)
+            return result
+    elif action == "capture":
         reply, measure = collect_once(store)
         errors.extend(measure["missing"])
         stages.append(measure)
@@ -487,13 +544,19 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             stages.append(observe("consolidate", list(live.values()), start, clock, store, errors, new))
     queue = pending(db, areas)
     resumed = next((r for r in reversed(previous) if r["stop"] == "interrupted" and
-                    r["area"] in areas and r.get("action") == action), None)
+                    r["area"] in areas and r.get("action") == action and
+                    (r.get("reservation") == (claim["id"] if claim else None)) and
+                    (not claim or r["id"] == claim["runner"])), None)
+    if claim and claim["runner"]:
+        require(resumed, "unresolved milestone progress")
     candidates = []
     fresh = {(x["area"], x["id"]) for x in new}
     for row in queue:
+        if claim and claim["runner"] and (row["area"], row["id"]) not in live:
+            continue
         if row.get("eligible") is False:
             continue
-        if full and row["position"] == 3 and row.get("proposal", {}).get("status") == "OPEN":
+        if full and not resumed and row["position"] == 3 and row.get("proposal", {}).get("status") == "OPEN":
             continue
         if action in STAGES[:2]:
             continue
@@ -514,7 +577,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         candidates.append(row)
     if action == "capture" and not reply.get("collected"):
         return dict(status="PARTIAL" if errors else "IDLE", iterations=[], stages=stages,
-                    stop="idle", missing=errors, remaining=len(queue), report=render(store.project, []))
+                    stop="idle", missing=errors, remaining=len(queue), report=None if claim else render(store.project, []))
     if auto:
         db.executemany("UPDATE work SET trigger_seen=1 WHERE area=? AND id=?", fresh)
     if resumed and auto:
@@ -523,10 +586,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if not candidates and not new and not stages and not errors:
         errors.append("no current output from " + STAGES[STAGES.index(action)-1] if not full else "idle")
     if not candidates and not new and action != "capture" and not resumed:
-        db.commit()
+        if not claim:
+            db.commit()
         return dict(status="PARTIAL" if errors and errors != ["idle"] else "IDLE", iterations=[],
                     stop="idle", missing=errors, stages=stages, remaining=len(queue),
-                    report=render(store.project, []))
+                    report=None if claim else render(store.project, []))
     if auto and not new:
         return dict(status="IDLE", iterations=[], stop="idle", missing=errors, remaining=len(queue))
     count = 0
@@ -561,6 +625,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             reason = "reconcile_interruption"
         run["stages"].extend(stages)
         stages = []
+        if claim:
+            run["reservation"] = claim["id"]
+            run["wave_id"] = str(claim["wave"])
+            milestone.advance(db, claim, runner=run["id"])
         checkpoint(db, run)
         depth, resource_stop = 0, None
         if row:
@@ -569,6 +637,15 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 if not full and stage != action:
                     break
                 state = store.snapshot()
+                if auto and not options(state, area)["enabled"]:
+                    reason = "automatic_off"
+                    break
+                if action == "background" and pos > 2:
+                    reason = "background_complete"
+                    break
+                if auto and action == "run" and not automatic_full(state):
+                    reason = "automatic_full_off"
+                    break
                 if auto and not options(state, area)[stage]:
                     reason = "automatic_" + stage + "_off"
                     break
@@ -595,12 +672,20 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         from .dreamon_effect import implement
 
                         def check():
+                            if claim:
+                                milestone.guard(db, claim)
+                                if milestone.head(store) != claim["revision"]:
+                                    return "revision_changed"
                             if stop and stop():
                                 return "user_stop"
                             return exhausted(store, start, budget, count, depth)
 
                         deadline = budget.get("seconds")
-                        receipt = implement(store, row, held, automatic=auto, resource_check=check,
+                        effect_input = row
+                        if claim:
+                            milestone.guard(db, claim)
+                            effect_input = dict(row, reservation=claim["id"])
+                        receipt = implement(store, effect_input, held, automatic=auto, resource_check=check,
                                             remaining_seconds=None if deadline is None else
                                             max(0, deadline - elapsed(store, start)["seconds"]))
                         records = [dict(row, receipt=receipt)]
@@ -624,6 +709,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 measurement["records"] = [*records, *ordinary]
                 run["stages"].append(measurement)
                 with db:
+                    if claim:
+                        milestone.guard(db, claim)
                     if not missing:
                         row = records[0]
                         save_work(db, row, pos, True)
@@ -642,6 +729,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if reason == "complete" and full and (not candidates or limit is not None and count >= limit):
             reason = "iteration_limit" if candidates else "no_distinct_work"
         run.update(stop=reason, finished_at=time.time(), missing=list(errors), remaining=len(pending(db, areas)))
+        if claim:
+            result = dict(status="PARTIAL" if errors or reason.startswith("budget_") else "COMPLETE",
+                          stop=reason, iterations=[run], missing=errors, remaining=run["remaining"])
+            db.execute("INSERT OR REPLACE INTO runs VALUES(?,?)", (run["id"], encode(run)))
+            milestone.outcome(store, db, claim, result)
+            return result
         checkpoint(db, run)
         try:
             report = render(store.project, history(db), persist=True)
@@ -666,14 +759,28 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 stop=reason, iterations=results, missing=errors, remaining=len(pending(db, areas)))
 
 
-def command(root, args, *, manual=False, deliver=None, stop=None, automatic=False, captured=None):
+def automatic_full(state):
+    # Neither a legacy area flag nor an enabled stage grants full dispatch.
+    return state.get(KEY, {}).get("automatic_full") is True
+
+
+def background(store, measurement):
+    action = "run" if automatic_full(store.snapshot()) else "background"
+    return command(store, [action], automatic=True, captured=measurement)
+
+
+def command(root, args, *, manual=False, deliver=None, stop=None, automatic=False, captured=None, milestone_request=None):
     """The CLI supplies manual=True only after a fresh interactive user confirmation."""
     store = root if isinstance(root, Store) else Store(root)
     words = list(args)
+    if milestone_request is not None:
+        require(type(milestone_request) is milestone.Milestone and manual is True and not automatic
+                and words == ["run"], "controlled round needs one explicit manual project run")
     action = words.pop(0) if words else "run"
     area = words.pop() if words and words[-1] in AREAS else None
     require(captured is None or automatic, "only the collector supplies capture measurements")
-    require(not automatic or action == "run", "automatic triggers can only start one run")
+    require(not automatic or action in ("run", "background"), "invalid automatic stage")
+    require(action != "background" or automatic, "collector only")
     if action in ("on", "off"):
         require(action == "off" or policy.resolve(store, store.snapshot())["harness"], "harness off")
         require(len(words) <= 1, "invalid setting")
@@ -682,7 +789,7 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         require(not words or action == "report" and len(words) == 1, "invalid report arguments")
         return inspect(store, action, area, words[0] if words else None)
     action = "implement" if action == "fix" else action
-    require(action in STAGES or action == "run", "unknown DreamOn stage")
+    require(action in STAGES or action in ("run", "background"), "unknown DreamOn stage")
     limit = 1
     if words:
         require(action == "run", "unexpected argument for " + action)
@@ -696,6 +803,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
     state = store.snapshot()
     require(policy.resolve(store, state)["harness"], "harness off")
     areas = [a for a in AREAS if (not area or a == area) and (not automatic or options(state, a)["enabled"])]
+    if automatic and action == "run" and not automatic_full(state):
+        return dict(status="IDLE", stop="automatic_full_off", iterations=[])
     if automatic and areas:
         setting = incidents.settings(store)
         if not setting["enabled"] or not setting["log"]:
@@ -710,6 +819,12 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         config["depth"] = min(3, config.get("depth", 3))
     try:
         with dreamon.only_run(store, area or "project") as held, closing(database(store, True)) as db:
+            if automatic and action == "run" and not automatic_full(store.snapshot()):
+                return dict(status="IDLE", stop="automatic_full_off", iterations=[])
+            if milestone_request is not None:
+                def invoke(claim):
+                    return execute(store, db, held, action, areas, False, config, None, 1, stop, None, claim)
+                return milestone.dispatch(store, db, milestone_request, areas, invoke, deliver)
             return execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured)
     except sqlite3.Error as exc:
         raise ValueError(f"DreamOn progress database unavailable: {exc}") from exc

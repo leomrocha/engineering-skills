@@ -29,7 +29,7 @@ RUN_CONFIG = Path("tools/improvement-loop/run-config.json")
 SOURCE_LOOPS, PROJECT_LOOPS = Path("tmp/improvement-loop/loops"), Path("_local/improvement-loop")
 LOCK, RUNNING = "dreamon.lock", "dreamon-run.json"
 ISSUES, GROUPS = 500, 50
-COMMAND = "eng_sk /eng_sk_dreamon"
+COMMAND = "eng_sk /eng_sk_dreamon area"
 ENDED = {"fixed", "obsolete", "closed"}
 # The arguments of share.py: the positions, the options, and the arguments that the user can leave out.
 SHARE_ARGUMENTS = {
@@ -275,6 +275,10 @@ def project_targets(store, folder):
     return path
 
 
+def journal_issue(row):
+    return bool(row.get("journal_links") or re.fullmatch(r"journal-[0-9a-f]{64}", str(row.get("item"))))
+
+
 def run_issues(area):
     def start(store, folder, held):
         if area == "engine":
@@ -296,6 +300,8 @@ def run_issues(area):
             steps = [shown_command(store, ENGINE, "brief", "--out", out, "--item", reply["findings"][0]["item"]),
                      shown_command(store, ENGINE, "propose", "--out", out, "--change", "CHANGE_FILE"),
                      shown_command(store, ENGINE, "apply", "--out", out, "--proposal", "PROPOSAL_FILE"), *steps]
+        if any(journal_issue(row) for row in reply["findings"]):
+            steps = ["/eng_sk_dreamon review " + area]
         result = dict(status="CONTINUED" if before and not before.get("end") else "STARTED", iteration=after["iteration"],
                       issues=reply["findings"], total=reply["total"], next=steps, without_target=reply["without_target_total"])
         if reply["total"] > len(reply["findings"]):
@@ -597,7 +603,10 @@ def file_proposals(store, area, folder, missing):
         lines = [known[key_of(key)] for key in proposal.get("finding_keys") or [] if isinstance(key, dict) and key_of(key) in known]
         if any(line.get("commit") and line.get("proposal") == name for line in lines):
             continue
-        if area == "knowledge":
+        keys = [key for key in proposal.get("finding_keys") or [] if isinstance(key, dict)]
+        if journal_issue(proposal) or any(journal_issue(row) for row in lines + keys):
+            command = "/eng_sk_dreamon review " + area
+        elif area == "knowledge":
             command = shown_command(store, KNOWLEDGE, "apply", "--proposal", name, "--findings", relative(store, folder / "findings.jsonl"))
         else:
             command = shown_command(store, ENGINE, "apply", "--out", relative(store, folder), "--proposal", name)
@@ -663,7 +672,7 @@ def share(store, action, record=None):
     required, words = [*positions, *options], action.replace("_", " ")
     if record is None:
         return dict(form=[*required, *optional], required=required, lists=sorted(SHARE_LISTS & set(optional)),
-                    command=f"eng_sk control --record '/eng_sk_dreamon {words}'")
+                    command=f"eng_sk control --record '/eng_sk_dreamon area {words}'")
     require(policy.resolve(store, store.snapshot())["harness"], "harness off")
     unknown, absent = sorted(set(record) - {*required, *optional}), [name for name in required if name not in record]
     require(not unknown, f"unknown fields: {', '.join(unknown)}")

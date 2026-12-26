@@ -25,7 +25,7 @@ class StageTest(Project):
         capture.turn_on(self.store)
 
     def cli(self, *args):
-        return self.eng("/dreamon", *args)
+        return self.eng("/eng_sk_dreamon", *args)
 
     def call(self, *args, **opts):
         return runner.command(self.store, args, **opts)
@@ -99,7 +99,7 @@ class StageTest(Project):
 
     def test_bare_explicit_and_area_each_run_one(self):
         self.supply("joint", "hinge", "sensor", "pin")
-        for args in ([], ["run"], ["run", "project"]):
+        for args in ([], ["run"], ["run", "--area", "project"]):
             result = self.cli(*args)
             self.assertEqual(len(result["iterations"]), 1, result)
             self.assertEqual(result["iterations"][0]["stages"], list(runner.STAGES[1:4]))
@@ -116,6 +116,8 @@ class StageTest(Project):
         self.assertTrue(self.cli("review")["pending"][0]["evidence"])
 
     def test_automatic_capture_worker_and_fresh_trigger(self):
+        with self.store.transaction() as state:
+            state.setdefault(runner.KEY, {})["automatic_full"] = True
         self.cli("on")
         self.supply("one", "two", "three")
         first = self.eng("capture", "collect", "--compact")["dreamon"]
@@ -210,6 +212,8 @@ class StageTest(Project):
         self.assertEqual(len(self.call("run")["iterations"]), 1)
 
     def test_concurrent_launch_does_not_duplicate(self):
+        with self.store.transaction() as state:
+            state.setdefault(runner.KEY, {})["automatic_full"] = True
         self.supply("one")
         self.call("on")
         with dreamon.only_run(self.store, "project"):
@@ -260,6 +264,8 @@ class StageTest(Project):
                 self.call(*args)
 
     def test_trigger_does_not_spend_disabled_stages(self):
+        with self.store.transaction() as state:
+            state.setdefault(runner.KEY, {})["automatic_full"] = True
         self.call("on")
         self.call("off", "analyse")
         self.supply("a")
@@ -361,6 +367,8 @@ class StageTest(Project):
         self.assertTrue(all(r["journal"] == [dict(request="reported:timer", revision=1)] for r in rows))
 
     def test_automatic_frequency_and_disabled_area(self):
+        with self.store.transaction() as state:
+            state.setdefault(runner.KEY, {})["automatic_full"] = True
         self.call("on", "project")
         self.supply("first")
         self.call("run", automatic=True)
@@ -500,8 +508,8 @@ class StageTest(Project):
             blocked, = self.call("review")["pending"]
             self.assertFalse(blocked["eligible"])
             self.assertEqual(blocked["observations"], row["observations"])
-        for units, outcome in (("mV", "VERIFIED_REMEDY"), ("V", "CLAIMED_REMEDY"),
-                               ("mV", "VERIFIED_REMEDY")):
+        for units, outcome in (("mV", "CLAIMED_REMEDY"), ("V", "CLAIMED_REMEDY"),
+                               ("mV", "CLAIMED_REMEDY")):
             proof["scope"] = dict(scope, units=units)
             path.write_text(json.dumps(companion))
             reply = self.call("run")

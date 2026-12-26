@@ -191,6 +191,27 @@ def relative(root, path):
     return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
 
 
+def import_observations(root, out, area, log, targets, findings):
+    """Project exact owned observation identities into the existing ignored loop folder."""
+    for name in ('engine.lock', 'engine.json', 'engine.json.part', 'findings.jsonl', 'findings.jsonl.part'):
+        path = loop_custody.local_path(root, out / name)
+        if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+            raise Stopped(f'unsafe observation import path {name}')
+    with locked(out):
+        settings = dict(area=area, log=relative(root, log), targets=relative(root, targets))
+        previous = improve.stored_value(out / 'engine.json')
+        if previous is not None and previous != settings:
+            raise Stopped('existing engine settings differ from the observation source')
+        path = out / 'findings.jsonl'
+        lines = improve.read_findings(path)
+        held = {line['item'] for line in lines if line.get('check') == improve.LOG_CHECK}
+        additions = [line for line in findings if line['item'] not in held]
+        if additions:
+            if previous is None:
+                improve.write_json(out / 'engine.json', settings)
+            improve.write_jsonl(path, lines + additions)
+
+
 def import_groups(root, out, log, targets):
     """Read all groups of the log into DIR/findings.jsonl, then move the pointer of the area. Result: the counts of the
     reply, the lines and the groups by item."""
@@ -203,6 +224,8 @@ def import_groups(root, out, log, targets):
         if line.get('check') == improve.LOG_CHECK:
             items[line['item']] = line
     for line in items.values():
+        if line.get('journal_links'):
+            continue  # One journal reference can hold several independent defects.
         target = items.get(line.get('joined_into'), line)
         for ref in line.get('refs') or []:
             known[line.get('log', store), ref] = target
@@ -473,6 +496,14 @@ def command_propose(root, out, a):
         number, folder = iteration_folder(out)
         proposals = folder / 'proposals'
         name = next_number(proposals, r'P-(\d+)\..*')
+        pinned = {}
+        if found[0].get('journal_links'):
+            if files != [found[0]['component']]:
+                raise Stopped('the patch must address only the journal component')
+            head = improve.git(root, 'rev-parse', '--verify', 'HEAD').stdout.strip()
+            if not head or improve.dirty_error(root, files):
+                raise Stopped('the observation proposal needs a clean component and a checkpoint')
+            pinned = dict(checkpoint=head, journal_links=found[0]['journal_links'])
         proof = improve.replay(root, patch, files, change['tests'], folder / 'trials' / str(name))
         reply = dict(status='refused', proposal=None, cause=proof['cause'], before=proof['before'], after=proof['after'])
         if proof['cause']:
@@ -482,8 +513,11 @@ def command_propose(root, out, a):
         proposal = improve.write_proposal(
             proposals, name, number, dict(change, finding=[dict(check=key['check'], item=key['item']) for key in keys]),
             files, text, proof['test_result'], root, targets[0] if len(targets) == 1 else None, keys,
-            replay={key: proof[key] for key in ('before', 'after', 'patch_sha256')}, blocks_apply=scope['errors'],
+            replay={key: proof[key] for key in ('before', 'after', 'patch_sha256')}, blocks_apply=scope['errors'], **pinned,
             **{key: change[key] for key in OPTIONAL_KEYS if change.get(key) is not None})
+        if pinned:
+            return 0, dict(reply, status='proposal', proposal=str(proposal), cause=None, scope=scope['scope'],
+                           blocks_apply=scope['errors'], next='/eng_sk_dreamon review')
         for line in found:
             line['cause_text'] = change['cause']
         improve.write_jsonl(path, lines)
@@ -557,6 +591,14 @@ def command_apply(root, out, a, *, before_effect=None):
             patch = loop_custody.sibling_patch(root, path, proposal['patch'])
         except ValueError as error:
             raise Stopped(str(error)) from None
+        if any(re.fullmatch('journal-[0-9a-f]{64}', str(key.get('item'))) for key in keys):
+            lines = improve.read_findings(out / 'findings.jsonl')
+            if before_effect is None or len(keys) != 1:
+                raise Stopped('journal corrections require the guarded DreamOn handler')
+            line = unfinished_line(lines, keys[0]['item'])
+            if not line.get('journal_links') or line['journal_links'] != proposal.get('journal_links'):
+                raise Stopped('journal links differ from the proposal')
+            return improve.apply_proposal(root, path, before_effect=before_effect)
         log, targets = settings_of(root, out)
         _, lines, groups = import_groups(root, out, log, targets)
         found = []

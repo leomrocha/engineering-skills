@@ -71,6 +71,49 @@ class SessionStartTests(unittest.TestCase):
         self.bound = project, nested, runtime, identity
 
 
+    def test_project_only_activation_keeps_existing_hooks_and_shared_launcher_mode(self):
+        project, _, _, _ = self.bound
+        target = project / ".codex/hooks.json"
+        before = activate_local.current(target)
+        binary = Path.home() / ".local/bin/eng_sk"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(activate_local.launcher_change(Path.home())[1])
+        binary.chmod(0o600)
+        launcher_before = activate_local.current(binary)
+        stage = project / "hook-stage"
+        approval = activate_local.preview(stage, project=project, session_project=project,
+                                          project_only=True)["approval"]
+        activate_local.install(stage, approval)
+        self.assertEqual(set(json.loads(target.read_text())["hooks"]), {"SessionStart", "UserPromptSubmit"})
+        self.assertTrue(call(self.bound).stdout)
+        activate_local.install(stage, approval, rollback=True)
+        self.assertEqual(activate_local.current(target), before)
+        self.assertEqual(activate_local.current(binary), launcher_before)
+        self.assertFalse((Path.home() / ".local/state/engineering-skills-activation").exists())
+
+    def test_project_only_startup_keeps_unrelated_hook_and_rechecks_binding(self):
+        project, _, _, _ = self.bound
+        (project / activate_local.SESSION_OWNER).unlink()
+        target = project / ".codex/hooks.json"
+        target.write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [
+            {"type": "command", "command": "echo independent"}]}]}}))
+        original = activate_local.current(target)
+        stage = project / "hook-stage"
+        approval = activate_local.preview(stage, session_project=project, project_only=True)["approval"]
+        binding = project / ".engineering-skills/binding.json"
+        prior = binding.read_text()
+        binding.write_text(prior + " ")
+        with self.assertRaisesRegex(ValueError, "startup input changed"):
+            activate_local.install(stage, approval)
+        self.assertEqual(activate_local.current(target), original)
+        binding.write_text(prior)
+        activate_local.install(stage, approval)
+        self.assertEqual(set(json.loads(target.read_text())["hooks"]), {"SessionStart", "PreToolUse"})
+        self.assertTrue(call(self.bound).stdout)
+        activate_local.install(stage, approval, rollback=True)
+        self.assertEqual(activate_local.current(target), original)
+        self.assertFalse((Path.home() / ".local").exists())
+
     def test_full_router_for_every_valid_source(self):
         for event in [*sorted(SOURCES), "compact"]:
             with self.subTest(event=event):

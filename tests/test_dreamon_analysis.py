@@ -146,7 +146,7 @@ class Investigation(unittest.TestCase):
     def test_verified_remedy_and_unresolved_source_each_hold_parent_proposal(self):
         scope_pins = dict(component="environment", requirement="preflight", revision="R1", conditions="offline")
         observation = dict(scope=scope_pins, prior_remedy=dict(claim="existing remedy", scope=scope_pins),
-                           verification_receipts=[dict(scope=scope_pins, result="PASS", evidence="receipt")])
+                           verification_receipts=[dict(scope=scope_pins, result="PASS", evidence="receipt", authenticated=True)])
         for fields, missing in (
             (dict(observations=[observation]), "new work beyond verified remedies"),
             (dict(observations=[dict(observation, verification_receipts=[])]), "observation evidence review"),
@@ -282,7 +282,7 @@ class ObservationDispositions(unittest.TestCase):
                          reported_cause="private cause", evidence=["private locator"], scope=pins), **changes)
 
     def proof(self, item, result="PASS", **changes):
-        return dict(result=result, evidence="private receipt", scope=dict(item["scope"], **changes))
+        return dict(result=result, evidence="private receipt", scope=dict(item["scope"], **changes), authenticated=True)
 
     def resolve(self, *items):
         finding, = analyse([record(observations=list(items), project="never a component")])

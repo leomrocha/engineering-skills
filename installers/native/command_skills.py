@@ -52,9 +52,9 @@ def render_skill(family, catalogue=None):
         ))
     if family == "dreamon":
         instructions.extend((
-            "Use `/dreamon` for project stages and reports. The `/eng_sk_dreamon` forms retain their earlier area behavior. "
+            "Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier workflows and `export stats` to write HTML. "
             "Stage and run controls can operate while continuous operation is off. "
-            "Pass a specific area when the work concerns only engine, project, memory or knowledge.",
+            "Use --area with run, on or off to distinguish a stage command from an earlier workflow.",
             "",
             "Only the operator can confirm a loop in the current interactive project terminal. "
             "Agents, hooks, schedulers and saved settings cannot grant repeat authorization.",

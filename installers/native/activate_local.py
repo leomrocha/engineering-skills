@@ -1,7 +1,7 @@
 """Install a local launcher, optional Codex project hook and verified skill deltas."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -180,7 +180,7 @@ def session_changes(project, prior, mode, owner_raw, owner_mode):
     return after, mode if mode is not None else 0o600, owner_data
 
 
-def changes(home, project, source, stamp, session_project=None):
+def launcher_change(home):
     command = shlex.join(launcher())
     binary = home / ".local/bin/eng_sk"
     before, _ = direct(binary)
@@ -191,7 +191,7 @@ def changes(home, project, source, stamp, session_project=None):
         '    /eng_sk_*) set -- control "$*" ;;\n'
         "esac\n"
     )
-    script = (
+    prior_session_script = (
         'session_selected=false\n'
         'if [ "${1-}" = --session ]; then\n'
         '    case "${2-}" in ""|-*|/eng_sk_*) printf "%s\\n" "supply a session ID" >&2; exit 2 ;; esac\n'
@@ -205,22 +205,34 @@ def changes(home, project, source, stamp, session_project=None):
         "esac\n"
         'if [ "$session_selected" = true ]; then set -- --session "$session_id" "$@"; fi\n'
     )
+    script = prior_session_script.replace(
+        '    /eng_sk_*)', f'    {slash("dreamon")}) ;;\n    /eng_sk_*)'
+    )
+
     def managed_scripts(command):
         launch = "exec " + command + ' "$@"\n'
         return tuple(MARK + (body + launch).encode()
-                     for body in (old_script, prior_script, script))
+                     for body in (old_script, prior_script, prior_session_script, script))
 
     current_versions = managed_scripts(command)
     if before is not None and before not in current_versions:
         legacy = managed_scripts(shlex.join(legacy_launcher()))
         require(before in legacy, "unmanaged eng_sk executable")
-    yield binary, current_versions[-1], 0o700
+    return binary, current_versions[-1], 0o700
+
+
+def changes(home, project, source, stamp, session_project=None, *, project_only=False):
+    if not project_only:
+        yield launcher_change(home)
+    else:
+        require(source is None and len({project, session_project} - {None}) == 1,
+                "project-only activation requires hook options for one project and no skills")
     if project:
         require(
             project.is_dir() and project.resolve() == project, "choose a direct project"
         )
         target = project / ".codex/hooks.json"
-        ownership = hook_ownership(project, command)
+        ownership = hook_ownership(project, shlex.join(launcher()))
         owner_path = project / HOOK_OWNER
         owner_data = (json.dumps(ownership, indent=2) + "\n").encode()
         prior_owner, prior_owner_mode = direct(owner_path)
@@ -319,7 +331,70 @@ def changes(home, project, source, stamp, session_project=None):
         )
 
 
-def preview(stage, *, project=None, source=None, session_project=None):
+def check_scope(stage, project):
+    from installers.native.component_controls import profile_config
+
+    require(project and project.is_dir() and project.resolve() == project and project != Path.home()
+            and project / ".codex" != profile_config().parent and project.parent != project,
+            "choose a direct project distinct from the user profile")
+    require(stage.is_relative_to(project) and stage != project and stage.resolve() == stage,
+            "choose a direct stage inside the project")
+
+
+def automation_guard(project):
+    """Fingerprint settings only. New activity is not a change of authorization."""
+    from harness.state import Store
+
+    store = Store(project)
+    state = store.snapshot()
+    return digest([str(store.base), state.get("dreamon"), state.get("dreamon_stages"),
+                   current(project / ".engineering-skills/capture.json")])
+
+
+def prompt_inputs(project):
+    """Check all prompt registration layers without adopting an unowned handler."""
+    from installers.native import component_controls as controls
+    from harness.state import project_binding
+
+    profile = controls.profile_config()
+    configs = [config for _, config in controls.codex_layers(project)]
+    # Require explicit enablement and a discoverable version for each active plugin.
+    list(controls.enabled_plugin_manifests(profile.parent, configs))
+    for market in controls.enabled_engineering_marketplaces(configs):
+        require(not controls.plugin_hook_possible(profile.parent, market),
+                "review plugin prompt ownership before project activation")
+    configs.append(controls.optional_json(profile.with_name("hooks.json"))[2])
+    for config in configs:
+        for group in controls.hook_groups(config):
+            for entry in group["hooks"]:
+                command = entry.get("command", "")
+                require(not ("launch.py" in command and "harness" in command and "hook" in command),
+                        "another Codex prompt hook owns this operation")
+    # Reject a second native command even if another registration has the exact receipt.
+    project_hooks = controls.optional_json(project / ".codex/hooks.json")[2]
+    native = [entry for group in controls.hook_groups(project_hooks) for entry in group["hooks"]
+              if all(word in entry.get("command", "") for word in ("launch.py", "harness", "hook"))]
+    require(len(native) <= 1, "duplicate native prompt owners")
+    binding = project / ".engineering-skills/binding.json"
+    require(project_binding(project) in (None, binding), "parent project owns the runtime")
+    paths = [profile, profile.with_name("hooks.json"), project / ".codex/config.toml",
+             binding, binding.with_name("run.py")]
+    if binding.exists():
+        from harness.session_start import HELPER, ROUTER, pins, verified_runtime
+
+        version, router, helper = pins(ROOT)
+        runtime = verified_runtime(binding, version, helper)
+        router_info = current(runtime / ROUTER)
+        require(router_info and router_info[0] == router, "review the project runtime upgrade")
+        paths.extend([runtime / HELPER, runtime / ROUTER, runtime / "engineering-package.json"])
+    return {str(path): current(path) for path in paths}
+
+
+def preview(stage, *, project=None, source=None, session_project=None, project_only=False):
+    if project_only:
+        check_scope(stage, project or session_project)
+        require(source is None and len({project, session_project} - {None}) == 1,
+                "project-only activation requires hook options for one project and no skills")
     stage.mkdir(mode=0o700)
     private(stage)
     plan = dict(
@@ -349,9 +424,25 @@ def preview(stage, *, project=None, source=None, session_project=None):
                  session_project / ".codex/config.toml")
         plan["session_guards"] = {str(path): current(path) for path in paths}
         plan["session_project"] = str(session_project)
-    for target, new, mode in changes(Path.home(), project, source, plan["stamp"], session_project):
+    if project_only:
+        for name in ("installers/native/activate_local.py", "installers/native/component_controls.py",
+                     "contracts/engineering-commands.json"):
+            plan["guards"][str(ROOT / name)] = digest((ROOT / name).read_bytes())
+        plan["project_only"] = str(project or session_project)
+        plan["automation_guard"] = automation_guard(project or session_project)
+        if project:
+            plan["prompt_guards"] = prompt_inputs(project)
+            require(direct(project / HOOK_OWNER)[0] is not None
+                    or direct(project / ".codex/hooks.json")[0] is None
+                    or direct(project / SESSION_OWNER)[0] is not None,
+                    "existing hooks.json requires manual integration")
+        plan["unchanged"] = {}
+    for target, new, mode in changes(Path.home(), project, source, plan["stamp"], session_project,
+                                     project_only=project_only):
         old, prior_mode = direct(target)
         if old == new and prior_mode == mode:
+            if project_only:
+                plan["unchanged"][str(target)] = [digest(old), mode]
             continue
         item = dict(path=str(target))
         for key, data, permissions in (
@@ -414,7 +505,27 @@ def replace(path, info, stage, expected):
 
 
 @contextmanager
-def activation_guard():
+def project_guard(project):
+    """Serialize project hook writers without creating state in the user profile."""
+    fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def activation_guard(*projects):
+    with ExitStack() as stack:
+        for project in sorted(set(projects)):
+            stack.enter_context(project_guard(project))
+        with shared_guard():
+            yield
+
+
+@contextmanager
+def shared_guard():
     lock = private(Path.home() / ".local/state/engineering-skills-activation") / "activation.lock"
     with os.fdopen(os.open(lock, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600), "r+") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
@@ -430,7 +541,27 @@ def install(stage, approval, rollback=False):
     )
     source, target = ("after", "before") if rollback else ("before", "after")
     mode = "rollback" if rollback else "apply"
-    with activation_guard():
+    projects = {Path(item["path"]).parents[1] for item in plan["files"]
+                if Path(item["path"]).parts[-2:] in ((".codex", "hooks.json"), Path(HOOK_OWNER).parts,
+                                                     Path(SESSION_OWNER).parts)}
+    if "project_only" in plan:
+        project = Path(plan["project_only"])
+        check_scope(stage, project)
+        allowed = {project / ".codex/hooks.json", project / HOOK_OWNER, project / SESSION_OWNER}
+        require(all(Path(item["path"]) in allowed for item in plan["files"]),
+                "project-only plan contains a shared target")
+        guard = project_guard(project)
+    else:
+        guard = activation_guard(*projects)
+    with guard:
+        if "project_only" in plan:
+            for path, state in plan["unchanged"].items():
+                require(current(Path(path)) == state, f"project input changed: {path}")
+            if not rollback:
+                require(automation_guard(project) == plan["automation_guard"],
+                        "DreamOn settings changed since preview")
+            if not rollback and "prompt_guards" in plan:
+                require(prompt_inputs(project) == plan["prompt_guards"], "prompt inputs changed")
         if not rollback:
             for path, sha in plan["guards"].items():
                 require(
@@ -475,7 +606,7 @@ def install(stage, approval, rollback=False):
             receipt = dict(action=mode, approval=approval, changed=len(pending), verified=len(plan["files"]))
             save(receipt_path, json.dumps(receipt).encode())
         except Exception:
-            if "session_project" in plan:
+            if "session_project" in plan or "project_only" in plan:
                 for item in reversed(attempted):
                     path = Path(item["path"])
                     if current(path) == item[target]:
@@ -494,6 +625,8 @@ def main():
     subs = parser.add_subparsers(dest="action", required=True)
     cmd = subs.add_parser("preview")
     cmd.add_argument("--hook-project", type=Path)
+    cmd.add_argument("--project-only", action="store_true",
+                     help="limit hook activation and receipts to one project and omit the shared launcher")
     cmd.add_argument("--session-hook-project", type=Path)
     cmd.add_argument("--skills", type=Path)
     for action in ("apply", "rollback"):
@@ -506,6 +639,7 @@ def main():
         if args.action == "preview":
             result = preview(
                 stage,
+                project_only=args.project_only,
                 project=args.hook_project.absolute() if args.hook_project else None,
                 source=args.skills.absolute() if args.skills else None,
                 session_project=args.session_hook_project.absolute() if args.session_hook_project else None,

@@ -94,6 +94,7 @@ def _grant(store, area, row, automatic):
         from .dreamon_run import options
 
         require(options(state, area)["implement"], "current settings disable automatic implementation")
+        require(state.get("dreamon_stages", {}).get("automatic_full") is True, "automatic full run disabled")
     return grant
 
 
@@ -103,6 +104,13 @@ def _current_finding(store, area, row):
     current = evidence(store, [area], store.snapshot(), False, []).get((area, row.get("id")))
     require(current is not None and current["revision"] == row["revision"],
             "the finding revision differs from the current input")
+    for key in ("journal_links", "item", "check", "kb", "component", "finding_revision", "input_revision", "scope"):
+        require(current.get(key) == row.get(key), "the finding identity differs from the current input")
+    if "journal_links" in current:
+        from kb.dreamon_analysis import propose
+        proposal = propose([current])[0]["proposal"]
+        require(proposal["status"] == "REVIEW" and proposal == row.get("proposal"),
+                "journal correction requires the current scoped investigation and review")
 
 
 def _proposal(store, area, row, grant, improve, custody):
@@ -127,7 +135,7 @@ def _proposal(store, area, row, grant, improve, custody):
     require(digest(patch_bytes) == grant["patch_sha256"], "patch content differs from the grant")
     keys = proposal["finding_keys"]
     require(isinstance(keys, list) and len(keys) == 1 and isinstance(keys[0], dict)
-            and all(keys[0].get(key) == row.get(key) for key in ("item", "check", "kb")),
+            and all(key in keys[0] and key in row and keys[0][key] == row[key] for key in ("item", "check", "kb")),
             "proposal finding key differs from the current finding")
     require((keys[0].get("check") == improve.LOG_CHECK) == (area in ("engine", "project")),
             "proposal finding key does not use this area's apply procedure")
@@ -148,7 +156,17 @@ def _proposal(store, area, row, grant, improve, custody):
             and all(isinstance(check, str) and check.count(".") >= 2 and check in tests for check in checks.values())
             and len(set(checks.values())) == len(CHECKS),
             "grant requires distinct failure, unaffected, counterexample and caller unittest methods in the proposal")
-    for role in ("unaffected", "counterexample"):
+    if "journal_links" in row:
+        require(proposal.get("journal_links") == row["journal_links"] and files == [row["component"]],
+                "proposal must address the exact journal observations and their single component")
+        require(proposal.get("checkpoint") == grant["head"], "proposal verification needs the correction checkpoint")
+        revision = row["input_revision"]
+        require(isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", revision)
+                and dreamon.git(store, "merge-base", "--is-ancestor", revision, grant["head"]).returncode == 0
+                and dreamon.git(store, "diff", "--quiet", revision, grant["head"], "--").returncode == 0,
+                "the observation input revision differs from the correction checkpoint")
+        _verify_checks(proposal, checks)
+    for role in CHECKS if "journal_links" in row else ("unaffected", "counterexample"):
         module = checks[role].rsplit(".", 2)[0]
         sources = [base.joinpath(*module.split(".")).with_suffix(".py")
                    for base in custody.test_search_roots(store.project)]
@@ -201,6 +219,33 @@ def _recover(store, receipt, path, proposal, patch, files, improve):
                 recovered=True)
 
 
+def _close_observations(store, row, receipt, engine, improve, custody):
+    """Retry only the missing closure record, never repeat an earlier Git effect."""
+    if not receipt.get("journal_links"):
+        return receipt["result"]
+    from .dreamon_observations import _confirmed
+
+    commit = _confirmed(store, receipt, row)
+    folder = custody.local_path(store.project, dreamon.loop_folder(store, row["area"]))
+    path = custody.local_path(store.project, folder / "findings.jsonl")
+    custody.local_path(store.project, folder / "engine.lock")
+    custody.local_path(store.project, folder / "findings.jsonl.part")
+    with engine.locked(folder):
+        lines = improve.read_findings(path)
+        matches = [line for line in lines if line.get("item") == row["item"]]
+        require(len(matches) == 1, "journal closure lacks a unique finding")
+        line = matches[0]
+        if line.get("status") == "closed":
+            require(line.get("commit") == commit and line.get("effect_revision") == row["revision"],
+                    "conflicting journal closure")
+        else:
+            require(digest(line) == receipt["finding_revision"], "journal finding changed before closure")
+            line.update(status="closed", log_state="fixed", commit=commit, effect_revision=row["revision"],
+                        tests=list(receipt["grant"]["checks"].values()), proposal=receipt["grant"]["proposal"])
+            improve.write_jsonl(path, lines)
+    return receipt["result"]
+
+
 def implement(store, row, held, *, automatic=False, resource_check=None, remaining_seconds=None):
     """Apply one authorized proposal, or reconcile its earlier effect within the same receipt."""
     started = monotonic()
@@ -228,8 +273,10 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             earlier = _private_json(receipt_path)
         except FileNotFoundError:
             earlier = None
+        if earlier and "reservation" in earlier:
+            require(earlier["reservation"] == row.get("reservation"), "effect belongs to another reservation")
         if earlier is not None and earlier.get("status") == "applied":
-            return earlier["result"]
+            return _close_observations(store, row, earlier, engine, improve, custody)
         if earlier is not None and earlier.get("status") == "applying":
             # Use the original private receipt to reconcile an already committed effect.
             original = earlier["grant"]
@@ -237,7 +284,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             recovered = _recover(store, earlier, path, proposal, patch, files, improve)
             if recovered is not None:
                 save(receipt_path, encode(dict(earlier, status="applied", result=recovered)))
-                return recovered
+                return _close_observations(store, row, _private_json(receipt_path), engine, improve, custody)
         require(remaining_seconds is None or (
             type(remaining_seconds) in (float, int) and math.isfinite(remaining_seconds)
         ), "remaining implementation seconds must be finite")
@@ -258,7 +305,10 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             _verify_checks(proof, grant["checks"])
             check_resources()
             save(receipt_path, encode(dict(status="applying", head=baseline, grant=grant,
-                                          verification=proof["replay"])))
+                                          verification=proof["replay"], isolation=proof["test_result"]["isolation"],
+                                          reservation=row.get("reservation"), project=store.key,
+                                          journal_links=row.get("journal_links"), scope=row.get("scope"),
+                                          finding_revision=row.get("finding_revision"), cause_key=row.get("cause_key"))))
 
         with improve.child_context(sandbox=True, trial_deadline=deadline):
             if area in ("engine", "project"):
@@ -269,7 +319,9 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         if result.get("status") == "applied":
             applied = _private_json(receipt_path)
             require(applied["status"] == "applying", "the apply path returned no guarded effect")
-            save(receipt_path, encode(dict(applied, status="applied", result=result)))
+            completed = dict(applied, status="applied", result=result)
+            save(receipt_path, encode(completed))
+            return _close_observations(store, row, completed, engine, improve, custody)
         if result.get("status") == "refused" and deadline is not None and monotonic() >= deadline:
             blocked_resource = blocked_resource or "seconds"
         if blocked_resource is not None:

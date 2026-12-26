@@ -3961,6 +3961,9 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
         errors.append('the key finding_keys holds an object without check')
     elif error := one_issue_error([key.get('item') for key in keys if key['check'] == LOG_CHECK]):
         errors.append(error)
+    if before_effect is None and isinstance(keys, list) and (proposal.get('journal_links') or any(
+            re.fullmatch('journal-[0-9a-f]{64}', str(key.get('item'))) for key in keys if isinstance(key, dict))):
+        errors.append('journal corrections require the guarded DreamOn handler')
     findings_files = [Path(name).resolve() for name in findings]
     errors += [f'no findings file {name}' for name in findings_files if not name.is_file()]
     if errors:

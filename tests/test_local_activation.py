@@ -23,7 +23,8 @@ class LocalActivation(unittest.TestCase):
         self.project = self.root / "project with space"
         self.project.mkdir()
         self.environment = patch.dict(
-            os.environ, HOME=str(self.home), XDG_STATE_HOME=str(self.home / "state")
+            os.environ, HOME=str(self.home), CODEX_HOME=str(self.home / ".codex"),
+            XDG_STATE_HOME=str(self.home / "state")
         )
         self.environment.start()
         self.addCleanup(self.environment.stop)
@@ -46,6 +47,174 @@ class LocalActivation(unittest.TestCase):
         )
         self.assertEqual(process.returncode, 0, process.stderr)
         return json.loads(process.stdout)
+
+    def test_project_prompt_without_shared_launcher(self):
+        self.stage = self.project / "review"
+        receipt = self.cli("preview", "--project-only", "--hook-project", self.project)
+        plan = json.loads((self.stage / "plan.json").read_text())
+        self.assertEqual({row["path"] for row in plan["files"]},
+                         {str(self.hook), str(self.project / local.HOOK_OWNER)})
+        options = ("--approval", receipt["approval"])
+        self.assertEqual(self.cli("apply", *options)["changed"], 2)
+        self.assertEqual(self.cli("apply", *options)["changed"], 0)
+        self.assertEqual(self.cli("rollback", *options)["changed"], 2)
+        self.assertFalse(self.hook.exists())
+        self.assertFalse((self.project / local.HOOK_OWNER).exists())
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_project_prompt_ignores_foreign_launcher_and_recovers_receipt_error(self):
+        self.binary.parent.mkdir(parents=True)
+        self.binary.write_text("# other project\n")
+        self.binary.chmod(0o644)
+        before = local.current(self.binary)
+        stage = self.project / "review"
+        preview = local.preview(stage, project=self.project, project_only=True)
+        save = local.save
+
+        def fail_receipt(path, data):
+            save(path, data)
+            if path.name == "apply.json":
+                raise OSError("receipt failure")
+
+        with patch.object(local, "save", fail_receipt), self.assertRaisesRegex(OSError, "receipt failure"):
+            local.install(stage, preview["approval"])
+        self.assertFalse(self.hook.exists())
+        self.assertFalse((stage / "apply.json").exists())
+        self.assertEqual(local.install(stage, preview["approval"])["changed"], 2)
+        self.assertEqual(local.current(self.binary), before)
+        self.assertFalse((self.home / ".local/state").exists())
+
+    def test_project_only_refuses_scope_expansion_and_preserves_launcher(self):
+        other = self.root / "other"
+        other.mkdir()
+        for case, options in [
+            ("two projects", dict(project=self.project, session_project=other)),
+            ("skill adoption", dict(project=self.project, source=self.home)),
+            ("no project", {}),
+        ]:
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                local.preview(self.project / case, **options, project_only=True)
+            self.assertFalse((self.project / case).exists())
+        with self.assertRaisesRegex(ValueError, "direct stage"):
+            local.preview(self.stage, project=self.project, project_only=True)
+        stage = self.project / "review"
+        local.preview(stage, project=self.project, project_only=True)
+        plan_path = stage / "plan.json"
+        plan = json.loads(plan_path.read_text())
+        plan["files"][0]["path"] = str(self.binary)
+        plan_path.write_text(json.dumps(plan))
+        with self.assertRaisesRegex(ValueError, "shared target"):
+            local.install(stage, local.digest(plan))
+        self.assertFalse(self.hook.exists())
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_prompt_refuses_owner_changes_between_preview_and_apply(self):
+        stage = self.project / "review"
+        approval = local.preview(stage, project=self.project, project_only=True)["approval"]
+        profile = self.home / ".codex"
+        profile.mkdir()
+        config = profile / "config.toml"
+        config.write_text('[plugins."engineering-skills@fixture"]\nenabled = true\n')
+        with self.assertRaisesRegex(ValueError, "unresolved Codex plugin version"):
+            local.install(stage, approval)
+        config.write_text("# independent setting\n")
+        with self.assertRaisesRegex(ValueError, "prompt inputs changed"):
+            local.install(stage, approval)
+        config.unlink()
+        competing = profile / "hooks.json"
+        competing.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [
+            {"type": "command", "command": "python launch.py harness hook"}]}]}}))
+        with self.assertRaisesRegex(ValueError, "another Codex prompt"):
+            local.install(stage, approval)
+        self.assertFalse(self.hook.exists())
+        competing.unlink()
+        self.assertEqual(local.install(stage, approval)["changed"], 2)
+
+    def test_noop_preview_checks_owner_mode_and_leaves_existing_hooks(self):
+        stage = self.project / "review"
+        approval = local.preview(stage, project=self.project, project_only=True)["approval"]
+        local.install(stage, approval)
+        before = local.current(self.hook)
+        next_stage = self.project / "repeat"
+        preview = local.preview(next_stage, project=self.project, project_only=True)
+        self.assertEqual(preview["files"], 0)
+        (self.project / local.HOOK_OWNER).chmod(0o640)
+        with self.assertRaisesRegex(ValueError, "project input changed"):
+            local.install(next_stage, preview["approval"])
+        self.assertEqual(local.current(self.hook), before)
+        self.assertFalse(self.binary.exists())
+
+    def test_project_automation_changes_reject_activation_but_new_history_does_not(self):
+        from harness.state import Store
+
+        store = Store(self.project)
+        stage = self.project / "review"
+        approval = local.preview(stage, project=self.project, project_only=True)["approval"]
+        for key, value in (("dreamon", {"engine": {"on": True, "auto": True}}),
+                           ("dreamon_stages", {"automatic_full": True}),
+                           ("dreamon_stages", {"areas": {"engine": {"propose": True}}})):
+            with self.subTest(key=key, value=value):
+                with store.transaction() as state:
+                    state[key] = value
+                with self.assertRaisesRegex(ValueError, "DreamOn settings changed"):
+                    local.install(stage, approval)
+                self.assertFalse(self.hook.exists())
+                with store.transaction() as state:
+                    del state[key]
+        self.assertEqual(local.install(stage, approval)["changed"], 2)
+
+    def test_project_only_refuses_duplicate_native_prompt(self):
+        stage = self.project / "review"
+        approval = local.preview(stage, project=self.project, project_only=True)["approval"]
+        local.install(stage, approval)
+        hooks = json.loads(self.hook.read_text())
+        hooks["hooks"]["UserPromptSubmit"].append({"hooks": [
+            {"type": "command", "command": "python alternate/launch.py harness hook"}]})
+        self.hook.write_text(json.dumps(hooks))
+        before = local.current(self.hook)
+        with self.assertRaisesRegex(ValueError, "duplicate native prompt owners"):
+            local.preview(self.project / "again", project=self.project, project_only=True)
+        self.assertEqual(local.current(self.hook), before)
+        self.assertFalse(self.binary.exists())
+
+    def test_project_startup_requires_a_binding(self):
+        with self.assertRaises((ValueError, FileNotFoundError)):
+            local.preview(self.project / "review", session_project=self.project, project_only=True)
+        self.assertFalse(self.hook.exists())
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_shared_wrapper_does_not_authorize_repetition_or_invalid_arguments(self):
+        preview = local.preview(self.stage)
+        local.install(self.stage, preview["approval"])
+        for args in (["run", "--until-idle"], ["run", "--iterations", "0"],
+                     ["status", "not-an-area"], ["run", "engine extra"]):
+            with self.subTest(args=args):
+                result = subprocess.run([self.binary, "/eng_sk_dreamon", *args], cwd=self.project,
+                                        capture_output=True, stdin=subprocess.DEVNULL)
+                self.assertEqual(result.returncode, 2, result)
+        status = json.loads(subprocess.check_output([self.binary, "/eng_sk_dreamon", "status"],
+                                                     cwd=self.project))
+        self.assertEqual(status["saved"], {})
+        self.assertFalse(any(self.project.iterdir()))
+
+    def test_upgrade_latest_wrapper_preserves_dreamon_arguments(self):
+        echo = [sys.executable, "-c", "import json,sys; print(json.dumps(sys.argv[1:]))"]
+        with patch.object(local, "launcher", return_value=echo):
+            binary, script, mode = local.launcher_change(self.home)
+            prior = script.replace(b"    /eng_sk_dreamon) ;;\n", b"")
+            self.assertNotEqual(prior, script)
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(prior)
+            binary.chmod(mode)
+            approval = local.preview(self.stage)["approval"]
+            local.install(self.stage, approval)
+            for args in (["status"], ["area", "stats"], ["report", "argument with spaces"],
+                         ["run", "--iterations", "2"], ["run", "--until-idle"]):
+                with self.subTest(args=args):
+                    argv = ["--session", "sample", "/eng_sk_dreamon", *args]
+                    self.assertEqual(json.loads(subprocess.check_output([binary, *argv])), argv)
+            local.install(self.stage, approval, rollback=True)
+            self.assertEqual(binary.read_bytes(), prior)
 
     def test_operator(self):
         preview = self.cli("preview", "--hook-project", self.project)

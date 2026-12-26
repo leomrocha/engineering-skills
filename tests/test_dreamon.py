@@ -47,7 +47,9 @@ class Project(unittest.TestCase):
         return json.loads(done.stderr if code == 2 else done.stdout)
 
     def dreamon(self, words, code=0):
-        return self.eng("/eng_sk_dreamon", *words.split(), code=code)
+        if words == "stats":
+            return self.eng("/eng_sk_dreamon", "export", "stats", code=code)
+        return self.eng("/eng_sk_dreamon", "area", *words.split(), code=code)
 
     def prompt(self, words, **fields):
         event = dict(hook_event_name="UserPromptSubmit", prompt=words, cwd=str(self.root), **fields)
@@ -292,7 +294,7 @@ class RunTest(Project):
         self.dreamon("on engine")
         self.dreamon("on memory")
         with self.held_log():
-            process = subprocess.Popen([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), "/eng_sk_dreamon", "run", "engine"], cwd=self.root,
+            process = subprocess.Popen([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), "/eng_sk_dreamon", "area", "run", "engine"], cwd=self.root,
                                        env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             lock = self.root / "tmp/improvement-loop/loops/engine/engine.lock"
             for _ in range(400):
@@ -342,7 +344,7 @@ class KnowledgeTest(Project):
     def test_a_wait_for_agents_a_continuation_and_a_second_iteration(self):
         build_out = self.fixture.write_build_state(self.repo)
         self.give()
-        done = self.run_program("scripts/eng_sk.py", "/eng_sk_dreamon", "run", "knowledge")
+        done = self.run_program("scripts/eng_sk.py", "/eng_sk_dreamon", "area", "run", "knowledge")
         first = json.loads(done.stdout)
         self.assertEqual((first["status"], first["iteration"], first["agents"]), ("WAITING_FOR_AGENTS", 1, 33), first)
         self.assertIn("maximum agent count: 33", done.stderr)
@@ -438,14 +440,14 @@ class ReadTest(Project):
     def test_the_prompt_hook_previews_a_write_and_gives_a_short_status(self):
         self.dreamon("on engine")
         before = self.files()
-        for words in ("on memory", "off engine", "run engine", "auto on engine", "auto off engine", "stats", "share patch", "share pr"):
+        for words in ("area on memory", "area off engine", "area run engine", "area auto on engine", "area auto off engine", "export stats", "area share patch", "area share pr"):
             with self.subTest(words=words):
                 reply = self.prompt(f"/eng_sk_dreamon {words}")
                 self.assertEqual((reply["decision"], json.loads(reply["reason"])["status"]), ("block", "PREVIEW"))
-        value = json.loads(self.prompt("/eng_sk_dreamon status")["reason"])
-        self.assertEqual((value["areas"]["engine"], value["running"], value["terminal"]), (dict(on=True, auto=False), None, "eng_sk /eng_sk_dreamon status"))
-        self.assertEqual(json.loads(self.prompt("/eng_sk_dreamon review")["reason"])["status"], "BLOCKED")
-        self.assertIn("/eng_sk_help dreamon", self.prompt("/eng_sk_dreamon on pump")["reason"])
+        value = json.loads(self.prompt("/eng_sk_dreamon area status")["reason"])
+        self.assertEqual((value["areas"]["engine"], value["running"], value["terminal"]), (dict(on=True, auto=False), None, "eng_sk /eng_sk_dreamon area status"))
+        self.assertEqual(json.loads(self.prompt("/eng_sk_dreamon area review")["reason"])["status"], "BLOCKED")
+        self.assertIn("/eng_sk_help dreamon", self.prompt("/eng_sk_dreamon area on pump")["reason"])
         self.assertNotEqual(self.prompt("DreamOn is the name of the command.").get("decision"), "block")
         self.assertEqual(self.files(), before)
 
@@ -531,7 +533,7 @@ class ShareTest(unittest.TestCase):
 
     def share(self, words, record=None, code=0):
         options = [] if record is None else ["--record"]
-        done = subprocess.run([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), "control", *options, f"/eng_sk_dreamon share {words}"],
+        done = subprocess.run([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), "control", *options, f"/eng_sk_dreamon area share {words}"],
                               cwd=self.case.project, env=self.case.env, input=json.dumps(record or {}), capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, code, done.stdout + done.stderr)
         return json.loads(done.stderr if code == 2 else done.stdout)

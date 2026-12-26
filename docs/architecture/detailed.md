@@ -300,20 +300,23 @@ flowchart LR
     proposal -->|decision of the user| memory
 ```
 
-The [DreamOn stage controller](../harness.md#improve-an-area-with-dreamon) admits one improvement iteration per launch by default. Only the operator can confirm repetition for a current manual launch. Each iteration ends with a local report before another can start. Separate stage commands consume saved inputs. Hooks admit fresh evidence only.
+The [DreamOn stage controller](../harness.md#improve-an-area-with-dreamon) admits one improvement iteration per launch by default. Only the operator can confirm repetition for a current manual launch. Each iteration ends with a local report before another can start. Separate stage commands consume saved inputs. Hooks admit fresh evidence only. With automatic full runs off, background work stops after at most one analysis. The four readers inspect evidence without starting a stage.
 
 ```mermaid
 flowchart LR
     Hook["Prompt or session"] --> Capture["Capture once"]
     Capture --> Log[("Original project events")]
     Log --> Compact["Consolidate evidence"]
-    User["Manual single run"] --> Compact
+    User["/eng_sk_dreamon run"] --> Compact
+    Reader["status, review, stats or report"] -->|Read only| View["Existing evidence"]
     Compact --> Resolve["Match event, journal revision and failure index"]
     Journal[("Owned project journal")] --> Resolve
     Resolve --> Work[("Private SQLite progress and evidence")]
     Review["Revision-specific investigation"] --> Work
     Work --> Analyse["Analyse one cause"]
-    Analyse --> Propose["Investigate and compare remedies"]
+    Analyse --> Continue{"Manual run or automatic full permission?"}
+    Continue -->|No| Report
+    Continue -->|Yes| Propose["Investigate and compare remedies"]
     Propose --> Ready{"Does evidence support review?"}
     Ready -->|No| Report["Report and return"]
     Ready -->|Yes| Gate{"Current grant and sandbox proof?"}
@@ -323,17 +326,17 @@ flowchart LR
     Report --> Files[("Local Markdown and JSON")]
 ```
 
-The legacy command `/eng_sk_dreamon` starts these loops. The private task state holds the setting of each area, and an absent setting means off. One lock for each project permits one run at a time. The automatic mode is a separate setting: the hooks then collect events and compact the project log, and they start no iteration. [DreamOn](../harness.md#improve-an-area-with-dreamon)
+The legacy command `/eng_sk_dreamon area run AREA` starts these loops. The private task state holds the setting of each area, and an absent setting means off. One lock for each project permits one run at a time. The automatic mode is a separate setting: the hooks then collect events and compact the project log, and they start no iteration. [DreamOn](../harness.md#improve-an-area-with-dreamon)
 
 ```mermaid
 flowchart LR
-    user["User at the terminal"] -->|on, off, auto| settings[("Setting of each area")]
-    user -->|run AREA| lock["One run for each project"]
+    user["User at the terminal"] -->|area on, area off, area auto| settings[("Setting of each area")]
+    user -->|area run AREA| lock["One run for each project"]
     settings -->|area is on| lock
     lock -->|engine, project| issues["kb/engine_loop.py findings"]
     lock -->|memory| records["Collect, compact, proposals, report, cleanup"]
     lock -->|knowledge| base["kb/improve.py"]
-    issues --> review["review: evidence, test, gain, case against"]
+    issues --> review["area review shows evidence, test, expected gain and counterexample"]
     records --> review
     base --> review
     review -->|decision of the user| apply["apply, record or share"]

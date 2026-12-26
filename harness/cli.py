@@ -144,7 +144,10 @@ def dreamon_loop(command):
 def confirm_dreamon(command, *, file):
     """Ask the current operator to confirm the displayed command at the local terminal."""
     confirmation = "apply " + secrets.token_hex(4)
-    print("DreamOn command: " + shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args]), file=file)
+    args = list(command.dreamon_args)
+    if len(args) == 2 and args[0] in ("on", "off", "run") and args[1] in catalogue.AREAS:
+        args.insert(1, "--area")
+    print("DreamOn command: " + shlex.join([catalogue.DREAMON_SLASH, *args]), file=file)
     print(f"Type {confirmation} to confirm: ", end="", file=file, flush=True)
     try:
         return input() == confirmation
@@ -199,7 +202,11 @@ def control(store, command, record=None, *, preview_revision=None):
 
 def menu_state(name, status, state):
     if name == "dreamon":
-        return ", ".join(area for area, row in dreamon.settings(state).items() if row["on"]) or "off"
+        from .dreamon_run import options
+
+        stages = ", ".join(a for a in catalogue.AREAS if options(state, a)["enabled"]) or "off"
+        legacy = ", ".join(a for a, row in dreamon.settings(state).items() if row["on"]) or "off"
+        return f"stage settings {stages}, legacy areas {legacy}"
     if name in status["effective"]:
         return str(status["effective"][name]).lower()
     if name in local_models.OPTIONS:
@@ -264,6 +271,8 @@ def handoff_receipt(command, scope, value, *, outcome=None):
         effective = "UNKNOWN" if outcome == "CANCELLED" else effective
     session_hook = family == "hook" and command.argument == components.SESSION_HOOK
     selection = "hook session" if session_hook else family
+    if family == "dreamon" and command.dreamon_args is None:
+        selection = "dreamon export" if action == "stats" else "dreamon area"
     recovery = "/eng_sk_hook session status" if session_hook else catalogue.FAMILIES[family]["recovery"]
     return dict(action=f"{selection} {action}", scope=scope, outcome=status, requested=requested,
                 effective=effective, policy_reason=reason, recovery=recovery)
@@ -399,6 +408,9 @@ def menu(store):
                 approval = line.removeprefix("rollback ")
                 confirm_host(host.rollback_preview(store, approval), lambda key: host.rollback(store, key))
                 continue
+            # Accept the exact terminal spelling shown in the menu without invoking a shell.
+            if line.split(maxsplit=2)[:2] == ["eng_sk", catalogue.DREAMON_SLASH]:
+                line = line.removeprefix("eng_sk ")
             command = catalogue.parse(line)
             if command.dreamon_args is not None:
                 if command.effect == "write" and not confirm_dreamon(command, file=sys.stdout):
@@ -754,7 +766,7 @@ def slash_arguments(argv):
     """Read the form `eng_sk /eng_sk_status` from each start point, as the installed program does."""
     start = 2 if argv[:1] == ["--session"] else 0
     head, rest = argv[:start], argv[start:]
-    if rest[:1] == [catalogue.DREAMON_SLASH]:
+    if rest[:1] in ([catalogue.DREAMON_SLASH], ["/dreamon"]):
         return [*head, "control", shlex.join(rest)]
     if not rest or not rest[0].startswith("/eng_sk_"):
         return argv
@@ -835,8 +847,8 @@ def main(argv=None):
         if args.action == "mcp":
             action_mcp.serve(store)
             return 0
-        if direct_dreamon:
-            command = catalogue.parse(args.command)
+        command = catalogue.parse(args.command) if direct_dreamon else None
+        if command and command.dreamon_args is not None:
             manual = False
             if (dreamon_loop(command) and process_entry and sys.stdin.isatty() and sys.stderr.isatty()):
                 if not confirm_dreamon(command, file=sys.stderr):

@@ -410,7 +410,7 @@ The pipeline excludes its own generated coverage warnings when it checks require
 
 ## Read DreamOn iteration and cumulative reports
 
-Use `eng_sk /dreamon report` to read Markdown or JSON statistics from DreamOn's stored stage observations. The command renders the existing ledger without running a stage. After DreamOn runs a stage or iteration, the local results index at `tmp/architecture-results/README.md` links to the DreamOn index, individual iterations and cumulative Markdown and JSON. If writing the report fails, use the read command to recover the view from saved stage observations.
+Use `eng_sk /eng_sk_dreamon report` to read Markdown or JSON statistics from DreamOn's stored stage observations. The command renders the existing ledger without running a stage. After DreamOn runs a stage or iteration, the local results index at `tmp/architecture-results/README.md` links to the DreamOn index, individual iterations and cumulative Markdown and JSON. If writing the report fails, use the read command to recover the view from saved stage observations.
 
 ```mermaid
 flowchart LR

@@ -79,9 +79,9 @@ Run `python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage` to r
 
 ## Improve the project and its memory
 
-Use `eng_sk /dreamon` for one improvement iteration. The [stage controls](../harness.md#improve-an-area-with-dreamon) separate capture, consolidation, analysis, proposals and implementation. The user alone can request repetition in the current manual launch. DreamOn links each captured failure to the private journal, distinguishes reported remedies from matching checks and writes local reports. An open proposal stops before implementation. A correction requires a specific owner grant.
+Use `eng_sk /eng_sk_dreamon` for one improvement iteration. The [stage controls](../harness.md#improve-an-area-with-dreamon) separate capture, consolidation, analysis, proposals and implementation. The user alone can request repetition in the current manual launch. DreamOn links each captured failure to the private journal, distinguishes reported remedies from matching checks and writes local reports. An open proposal stops before implementation. A correction requires a specific owner grant.
 
-With the legacy commands a user can turn on the improvement of an area with `eng_sk /eng_sk_dreamon on AREA`. The areas are `engine`, `project`, `memory` and `knowledge`, and each one is off after an installation. `run AREA` starts one iteration, and `review` shows its proposals. The automatic mode collects events and compacts the project log. It sends no model request. See [the DreamOn commands](../harness.md#improve-an-area-with-dreamon).
+With the legacy commands a user can turn on the improvement of an area with `eng_sk /eng_sk_dreamon area on AREA`. The areas are `engine`, `project`, `memory` and `knowledge`, and each one is off after an installation. `area run AREA` starts one iteration, and `area review` shows its proposals. The automatic mode collects events and compacts the project log. It sends no model request. See [the DreamOn commands](../harness.md#improve-an-area-with-dreamon).
 
 ## Know where work runs
 

@@ -40,7 +40,7 @@ class DreamOnTerminal(Project):
                 try:
                     process = subprocess.Popen(
                         [sys.executable, "-B", str(PACKAGE / "installers/native/launch.py"),
-                         "harness", "/dreamon", "run", *options],
+                         "harness", "/eng_sk_dreamon", "run", *options],
                         cwd=self.root, env=self.env, stdin=slave, stdout=output, stderr=slave,
                     )
                 finally:
@@ -86,23 +86,63 @@ class DreamOnTerminal(Project):
         self.assertEqual(len(first["iterations"]), 1, first)
         self.assertGreater(first["remaining"], 0)
 
-        denied = self.run_program("installers/native/launch.py", "harness", "/dreamon",
+        denied = self.run_program("installers/native/launch.py", "harness", "/eng_sk_dreamon",
                                   "run", "--until-idle", code=2)
         self.assertIn("only a current manual user can request repetition", denied.stderr)
 
         self.supply("fresh after restart")
-        restarted = json.loads(self.run_program("installers/native/launch.py", "harness", "/dreamon").stdout)
+        restarted = json.loads(self.run_program("installers/native/launch.py", "harness", "/eng_sk_dreamon").stdout)
         self.assertEqual(len(restarted["iterations"]), 1, restarted)
         rest = self.tty_run("--until-idle")
         self.assertEqual(len(rest["iterations"]), 2, rest)
         ids = {row["id"] for result in (first, restarted, rest) for row in result["iterations"]}
         self.assertEqual(len(ids), 4)
-        self.assertEqual(self.eng("/dreamon", "status")["saved"], {})
+        self.assertEqual(self.eng("/eng_sk_dreamon", "status")["saved"], {})
 
         self.supply("fresh one", "fresh two")
         bounded = self.tty_run("--iterations", "3")
         self.assertEqual(len(bounded["iterations"]), 2, bounded)
         for row in bounded["iterations"]:
             self.assertNotIn(row["id"], ids)
-            report = self.eng("/dreamon", "report", row["id"])
+            report = self.eng("/eng_sk_dreamon", "report", row["id"])
             self.assertEqual(report["stats"]["iteration"]["id"], row["id"])
+
+    def file_state(self):
+        """Check writes, even a replacement with identical content."""
+        result = {}
+        for path in self.home.rglob("*"):
+            if path.is_file():
+                info = path.stat()
+                result[path.relative_to(self.home)] = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_mode)
+        return result
+
+    def test_terminal_refuses_obsolete_and_ambiguous_writes_without_changes(self):
+        before = self.file_state()
+        for argv, message in (
+            (("/dreamon", "on"), "Obsolete command"),
+            (("/eng_sk_dreamon", "on", "memory"), "on --area memory"),
+            (("/eng_sk_dreamon", "off", "project"), "area off project"),
+            (("/eng_sk_dreamon", "run", "engine"), "area run engine"),
+            (("/eng_sk_dreamon", "auto", "on", "knowledge"), "/eng_sk_help dreamon"),
+            (("/eng_sk_dreamon", "share", "pr"), "/eng_sk_help dreamon"),
+            (("control", "/eng_sk_dreamon run engine"), "run --area engine"),
+        ):
+            with self.subTest(argv=argv):
+                self.assertIn(message, self.eng(*argv, code=2)["reason"])
+                self.assertEqual(self.file_state(), before)
+        self.assertFalse(self.eng("/eng_sk_dreamon", "status")["saved"])
+
+    def test_legacy_and_stage_choices_survive_each_other_and_readers_do_not_export(self):
+        for area in ("engine", "memory", "knowledge", "project"):
+            self.eng("/eng_sk_dreamon", "area", "on", area)
+            self.eng("/eng_sk_dreamon", "on", "--area", area)
+            self.eng("/eng_sk_dreamon", "off", "--area", area)
+            status = self.eng("/eng_sk_dreamon", "status", area)
+            self.assertTrue(status["legacy"][area]["on"])
+            self.assertFalse(status["effective"][area]["enabled"])
+            self.assertFalse(status["automatic_full"])
+        before = self.file_state()
+        for verb in ("stats", "review", "report", "status"):
+            with self.subTest(verb=verb):
+                self.assertEqual(self.eng("/eng_sk_dreamon", verb)["status"], "OK")
+                self.assertEqual(self.file_state(), before)

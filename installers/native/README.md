@@ -30,14 +30,31 @@ The MCP registration launches the existing Python environment through `uv run --
 
 ## Install the project-owned Codex SessionStart hook
 
-The project-owned hook is the preferred route for the current Engineering Skills installation. From the Engineering Skills checkout, stage the hook for the project, inspect the preview and plan, then apply the displayed plan ID:
+Select one owner for each event. Check hook permissions, the active plugin, previous detach receipts and pending automation before registration. Reattach a hook through the [host controls](../../docs/harness.md) if the project already owns a matching detach receipt. The installer cannot grant host trust, change automation settings or confirm delivery.
+
+Use `preview --project-only` for one project. Supply a new stage directory under an existing directory inside that project. For `SessionStart`, first verify the [project runtime binding](../multiclient/README.md), helper and router. For prompt commands alone, substitute `--hook-project` for `--session-hook-project`. A prompt hook can use the checkout directly when no binding exists. For both events, supply both options with the same project path.
 
 ```sh
-uv run --locked python -B installers/native/activate_local.py \
-  --stage /path/to/session-hook-stage preview --session-hook-project /path/to/project
-uv run --locked python -B installers/native/activate_local.py \
-  --stage /path/to/session-hook-stage apply --approval APPROVAL_VALUE
+uv run --offline --no-sync python -B installers/native/activate_local.py \
+  --stage /path/to/project/hook-stage preview --project-only --session-hook-project /path/to/project
+uv run --offline --no-sync python -B installers/native/activate_local.py \
+  --stage /path/to/project/hook-stage apply --approval APPROVAL_VALUE
 ```
+
+Check `plan.json` before applying. The project-only plan limits changes to `.codex/hooks.json` and the selected ownership receipts under `.engineering-skills/`. The installer saves approval evidence and recovery data in the stage. It locks the project directory while writing. It leaves the user launcher, its permissions, the shared activation lock and installed skills alone. Without `--project-only`, preview also considers the user launcher. The launcher passes `/eng_sk_dreamon` arguments individually, including the area controls and explicit repetition options.
+
+```mermaid
+flowchart LR
+    A[Project hook preview] --> B{One owner and valid runtime?}
+    B -->|No| C[Keep prior registration]
+    B -->|Yes| D[Inspect project targets and approval]
+    D --> E[Lock project and recheck inputs]
+    E -->|Drift| C
+    E -->|Match| F[Write hooks and receipts]
+    F --> G[Check host delivery after reload]
+```
+
+The installer rechecks ownership, runtime inputs, capture configuration, legacy automation and DreamOn stage settings before it changes the project. The settings check detects drift. Check active and pending workers separately. If another handler owns the event, retain that handler and inspect its registration. If settings change after preview, inspect the new inputs and create a fresh preview. Never remove a target from the plan by hand. If an interruption leaves some targets in their approved state, inspect the stage receipt and resume the same approval only while its inputs still match.
 
 Copy `APPROVAL_VALUE` from the `approval` field in the `preview` output. Use the same stage directory and approval value to roll back. After a runtime upgrade, preview and apply activation again so the hook records the updated router digest. Before rolling back that runtime, roll back activation first. In the project, inspect owner, permission, registration, trust, expected digest and recovery with `python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_hook session status'`. Open Codex `/hooks` and review and trust the exact hook definition. Review it again after its hash changes. Start a fresh CLI session after registration or trust changes. Restart Codex desktop after changing local plugin files. Record delivery only from a model request containing the expected router text and digest. Current trusted host delivery is `UNKNOWN`.
 

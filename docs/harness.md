@@ -592,12 +592,12 @@ uv run --offline --no-sync python -B benchmarks/project_loop.py
 
 ## Improve an area with DreamOn
 
-Run `eng_sk /dreamon` or `eng_sk /dreamon run` to start or resume **one iteration**. Both commands consolidate existing evidence, analyse one cause, investigate and propose a correction, check authority, verify any effect, report and return. A resume consumes that iteration. The command leaves other causes in the queue. An empty queue gives an idle response. Capture runs separately.
+Run `eng_sk /eng_sk_dreamon` or `eng_sk /eng_sk_dreamon run` to start or resume **one iteration**. Both commands consolidate existing evidence, analyse one cause, investigate and propose a correction, check authority, verify any effect, report and return. A resume consumes that iteration. The command leaves other causes in the queue. An empty queue gives an idle response. Capture runs separately.
 
-| Command after `eng_sk /dreamon` | Action |
+| Command after `eng_sk /eng_sk_dreamon` | Action |
 |---|---|
 | `on`, `off` | Start or stop continuous operation. Neither command starts an iteration. |
-| `on engine`, `off project` | Set an area override. The four areas are `engine`, `project`, `memory` and `knowledge`. |
+| `on --area engine`, `off --area project` | Set an area override. The four areas are `engine`, `project`, `memory` and `knowledge`. |
 | `off analyse`, `on propose memory`, `on implement engine` | Set an automatic stage flag at project or area level. Area choices take precedence. |
 | `capture` | Collect pending events once. Preserve evidence and skip compaction. |
 | `consolidate` | Compact log entries, retain original references and save the current finding revisions. Compaction groups records. Compression encodes bytes and uses a separate storage policy. |
@@ -608,11 +608,13 @@ Run `eng_sk /dreamon` or `eng_sk /dreamon run` to start or resume **one iteratio
 | `stats`, `report` | Read existing measures or render [Markdown and JSON](reporting.md). Use `report analyse` or `report ITERATION_ID` for one stage or iteration. |
 | `run --iterations 3`, `run --until-idle` | Confirm a loop at the interactive terminal for this launch only. Read each report before the next start. A stop, a budget limit, failed delivery or lack of distinct work ends the loop. |
 
-Append an area to limit a command, for example `eng_sk /dreamon analyse knowledge`. Manual stages work while continuous operation is off. They leave settings intact and never launch a prerequisite. When a stage lacks current input, inspect `review` and the named prerequisite. A changed finding needs consolidation. A failed implementation retains its evidence. Check the original receipt before retrying. Technical checks grant no publication rights and establish no physical capacity or user acceptance.
+Use `run --area engine` for one stage cycle in the engine area. Use `area run engine` for the [legacy engine workflow](#legacy-area-controls). The terminal rejects `run engine`, `on engine` and `off engine` because earlier clients used those forms for other operations. Run `eng_sk /eng_sk_help dreamon` for the replacement forms. In `eng_sk menu`, paste the DreamOn command with or without the `eng_sk` launcher name. Check the command before confirming a write. Bare `stats`, `status`, `report` and `review` read existing evidence. Only `export stats` requests the legacy HTML page. When an area includes journal findings, follow the review command. Use the guarded `implement` stage for journal corrections.
+
+Append an area to limit a single stage, for example `eng_sk /eng_sk_dreamon analyse knowledge`. Manual stages work while continuous operation is off. They leave settings intact and never launch a prerequisite. When a stage lacks current input, inspect `review` and the named prerequisite. A changed finding needs consolidation. A failed implementation retains its evidence. Check the original receipt before retrying. Technical checks grant no publication rights and establish no physical capacity or user acceptance.
 
 ### Continuous operation and evidence
 
-First activation enables capture, consolidation and deterministic analysis. Proposal and implementation each require a separate opt-in. Turning off capture or consolidation through DreamOn stops that scope. DreamOn preserves separate logging and explicit stage choices. Session and prompt hooks start the collector. Only fresh evidence can advance one automatic iteration. A backlog, a report or repeated delivery never authorizes another iteration. The project lock serializes work. Agents, schedules, saved settings and past sessions cannot grant a loop.
+First activation enables capture, consolidation and deterministic analysis. Proposal and implementation each require a separate opt-in. Turning off capture or consolidation through DreamOn stops that scope. DreamOn preserves separate logging and explicit stage choices. Session and prompt hooks start the collector. With `automatic_full` off, fresh evidence can advance background consolidation and analysis. The collector stops before proposing or implementing a correction. Only a separate `automatic_full` permission permits an automatic full cycle. Read `status` to check this permission, the saved stage preferences, effective settings and separate legacy choices. A backlog, a report or repeated delivery never authorizes another iteration. The project lock serializes work. Agents, schedules, saved settings and past sessions cannot grant a loop.
 
 DreamOn reads the project log, owned journal revisions, workflow checks, memory proposals and area `findings.jsonl` files. Engine source checkouts use `tmp/improvement-loop/loops/AREA`. Other projects use `_local/improvement-loop/AREA`. The project journal holds `dreamon_stages`. Its private sibling `dreamon.sqlite3` holds resumable work, area positions and iteration evidence. The [statistics reader](../kb/IMPROVEMENT-LOOP.md) uses the existing statistics database. Find the iteration reports under `tmp/architecture-results/dreamon/`. A failed report write leaves the SQLite evidence available through `report`.
 
@@ -620,7 +622,7 @@ To complete a finding without editing its original line, put a JSON object in `A
 
 ### Review a previous correction
 
-Run `eng_sk /dreamon review engine` to inspect private journal observations. Each observation identifies the original record, revision, zero-based failure index and log reference. One event can represent several failures. A file list for several failures cannot assign a file to each one. The [resolver](../harness/dreamon_evidence.py) checks ownership, event identity and the failure count when available. It keeps unresolved links in `observation_gaps`. Keep the private review with the project owner. Use `eng_sk /dreamon report analyse engine` for a summary across recorded analyses.
+Run `eng_sk /eng_sk_dreamon review engine` to inspect private journal observations. Each observation identifies the original record, revision, zero-based failure index and log reference. One event can represent several failures. A file list for several failures cannot assign a file to each one. The [resolver](../harness/dreamon_evidence.py) checks ownership, event identity and the failure count when available. It keeps unresolved links in `observation_gaps`. Keep the private review with the project owner. Use `eng_sk /eng_sk_dreamon report analyse engine` for a summary across recorded analyses.
 
 An investigator can add `observation_reviews` to a revision-matched investigation. Each list item needs the exact `observation_id` from the private observation’s `id` and a local evidence locator in `evidence`. Supply `scope` for the observation, `remedy_scope` for the previous correction and `verification_receipts` for independent checks. Each receipt gives `scope`, `result` and `evidence`. Compare the requirement, revision, component and conditions. Include every applicable constraint, including units, tolerance and procedure revision. The reader compares the supplied receipt fields. It does not execute the cited checks or authenticate a reviewer.
 
@@ -632,9 +634,9 @@ One project worker handles at most one cause per automatic launch. Each stage ru
 
 ### Legacy area controls
 
-The following commands keep their original settings and area procedures. Legacy `auto on AREA` authorizes only collection and compaction.
+The following commands keep their original settings and area procedures. A legacy suggestion in `next` grants no write permission. For a stage correction or recovery, use [the guarded implementation stage](dreamon-effects.md) with its exact grant. Legacy `area auto on AREA` authorizes only collection and compaction.
 
-`/eng_sk_dreamon` turns the improvement of an area on or off and runs its iterations. Each area is off until the user turns it on.
+`/eng_sk_dreamon area` turns the improvement of an area on or off and runs its iterations. Each area is off until the user turns it on.
 
 | Area | What improves | What one iteration does |
 |---|---|---|
@@ -647,48 +649,48 @@ First use, in the terminal of the project:
 
 ```sh
 eng_sk capture on
-eng_sk /eng_sk_dreamon on memory
-eng_sk /eng_sk_dreamon run memory
-eng_sk /eng_sk_dreamon review
+eng_sk /eng_sk_dreamon area on memory
+eng_sk /eng_sk_dreamon area run memory
+eng_sk /eng_sk_dreamon area review
 ```
 
 The third command gives `"status": "DONE"` and the path of the report. The fourth command shows each proposal.
 
 | Command after `eng_sk` | Effect |
 |---|---|
-| `/eng_sk_dreamon status` | For each area: `on`, `auto`, the last iteration, the issues and the change of the last iteration. `log` gives the waiting entries of each reader. `missing` names each source that the command cannot read. It writes nothing. |
-| `/eng_sk_dreamon on AREA`, `off AREA` | Store the setting. `off` also ends the automatic mode. It stops no running iteration and removes no file. |
-| `/eng_sk_dreamon run AREA` | Start an iteration, or continue the unfinished one. |
-| `/eng_sk_dreamon auto on AREA`, `auto off AREA` | Turn the automatic mode of the area on or off. |
-| `/eng_sk_dreamon review` | For each proposal: the text, the evidence, the test, the expected gain and one case against it. `missing` names each absent part. `next` gives the command that applies or answers the proposal. |
-| `/eng_sk_dreamon stats` | The measures of the iterations, the improvements and the regressions, and the path of a local HTML page. |
-| `/eng_sk_dreamon share patch`, `share pr` | Without a record, show the fields. With a record on standard input, call [the sharing step](../skills/verified-improvement/SKILL.md). |
+| `/eng_sk_dreamon area status` | For each area: `on`, `auto`, the last iteration, the issues and the change of the last iteration. `log` gives the waiting entries of each reader. `missing` names each source that the command cannot read. It writes nothing. |
+| `/eng_sk_dreamon area on AREA`, `area off AREA` | Store the setting. `off` also ends the automatic mode. It stops no running iteration and removes no file. |
+| `/eng_sk_dreamon area run AREA` | Start an iteration, or continue the unfinished one. |
+| `/eng_sk_dreamon area auto on AREA`, `area auto off AREA` | Turn the automatic mode of the area on or off. |
+| `/eng_sk_dreamon area review` | For each proposal: the text, the evidence, the test, the expected gain and one case against it. `missing` names each absent part. `next` gives the command that applies or answers the proposal. |
+| `/eng_sk_dreamon export stats` | Write legacy iteration statistics to a local HTML page and return the path. |
+| `/eng_sk_dreamon area share patch`, `area share pr` | Without a record, show the fields. With a record on standard input, call [the sharing step](../skills/verified-improvement/SKILL.md). |
 
-**Reply of `run`.** `status` has one of these values:
+**Reply of `area run`.** `status` has one of these values:
 
 - `IDLE` means the engine or project has no open finding and no unfinished iteration. The command creates no empty iteration. Inspect `damaged` and `without_target` before concluding that the log contains no issues.
 - `STARTED`: a new iteration of `engine` or `project` started. `next` gives the commands for the first issue and for the end. Example: iteration 2 after the end of iteration 1.
-- `CONTINUED`: the last iteration had no end, and the command read the log again. Example: a second `run engine` before the command `end`.
+- `CONTINUED`: the last iteration had no end, and the command read the log again. Example: a second `area run engine` before the command `end`.
 - `WAITING_FOR_AGENTS`: a step of `knowledge` waits for the files in `waiting_for`. Example: an agent must check 100 decisions. Repeat the command when the files exist.
-- `DONE`: the iteration has its end. Example: one `run memory`.
+- `DONE`: the iteration has its end. Example: one `area run memory`.
 - `BLOCKED`: a program refused, and `reason` gives its text. The exit code is 1. Example: the project has no Git repository.
 
 `run` starts no agent and sends no model request. `agents` is the maximum agent count that `kb/improve.py` prints before its work. `run` applies no change: `apply` stays a command of the user, and `APPLY_CHANGES` of `.env` decides for `knowledge`. An area that is off, a harness that is off and a second start give the exit code 2 before a program starts.
 
-**One iteration at a time.** A project runs one iteration at a time. A second `run` names the running area. The system frees the lock when the last program ends, so a stopped command needs no repair: repeat `run AREA`.
+**One iteration at a time.** A project runs one iteration at a time. A second `area run` names the running area. The system frees the lock when the last program ends, so a stopped command needs no repair: repeat `area run AREA`.
 
 **Measurement.** Read the engine or project report for the development interval, applied proposals and candidate test coverage. The memory report includes missing duty evidence. [The improvement loop](../kb/IMPROVEMENT-LOOP.md) defines the limits of these measurements.
 
 **Files.** The iterations stand in `_local/improvement-loop/AREA`, and in `tmp/improvement-loop/loops/AREA` when the project holds `tools/improvement-loop/targets.json`. Git must ignore the folder. `project` writes `targets.json` there one time, and you can edit it. `knowledge` reads `iteration.json` there: write its [input](../kb/IMPROVEMENT-LOOP.md#iteration-input) before the first run. It also reads `run-config.json` when you add this file. An iteration keeps a copy of both files in `inputs/`, so an edit belongs to the next iteration. The [cleanup](../kb/IMPROVEMENT-LOOP.md#cleanup) at the end of an iteration removes files of earlier iterations and the files that the cleanup policy of the project names.
 
-**Automatic mode.** `auto on` needs an area that is on and the event capture. The prompt hook and the session hook then collect the events and compact the project log in a separate process. They start no iteration and send no model request. A client without one of these hooks starts nothing. All areas share one project log, so one area with `auto` is sufficient.
+**Automatic mode.** `area auto on` needs an area that is on and the event capture. The prompt hook and the session hook then collect the events and compact the project log in a separate process. They start no iteration and send no model request. A client without one of these hooks starts nothing. All areas share one project log, so one area with `auto` is sufficient.
 
-**Prompt hook.** In a chat, `status` gives the settings and the running area. Each command that writes gives a preview. The terminal gives the complete replies.
+**Prompt hook.** In a chat, `area status` gives the settings and the running area. Each command that writes gives a preview. The terminal gives the complete replies.
 
 **Sharing.** This command shows the pull request and pushes nothing:
 
 ```sh
-eng_sk control --record '/eng_sk_dreamon share pr' < request.json
+eng_sk control --record '/eng_sk_dreamon area share pr' < request.json
 ```
 
 The record holds the arguments of `share.py`, for example `{"out": "contribution", "repository": "OWNER/NAME", "base": "main", "head": "my-branch", "clone": "../clone"}`. A relative path starts at the project. Read `title`, `body` and `diff` of the reply `WAITING_FOR_APPROVAL`. To approve them, add `approve` with the value of `approval` and repeat the command.

@@ -1,6 +1,18 @@
 # Authorize one DreamOn correction
 
-`/dreamon implement` and `/dreamon fix` use the same implementation path. A full run may reach that path once per iteration. The implementation path takes an existing proposal from the area's `iteration-N/proposals/P-K.json` folder. The proposal stage prepares a review record. It creates no authorization.
+`/eng_sk_dreamon implement` and `/eng_sk_dreamon fix` use the same implementation path. A full run may reach that path once per iteration. The implementation path takes an existing proposal from the area's `iteration-N/proposals/P-K.json` folder. The proposal stage prepares a review record. It creates no authorization.
+
+## Trace a direct report to a scoped correction
+
+Use `eng_sk /eng_sk_dreamon capture`, then `eng_sk /eng_sk_dreamon consolidate engine`. Inspect the original record with `eng_sk /eng_sk_dreamon review engine`. Follow [observation review](harness.md#review-a-previous-correction) for each unresolved cause. Supply the tracked component path, requirement, full Git input revision and conditions in the observation scope. Include every constraint that applies. A reviewer’s `PASS` entry alone cannot establish that a check ran.
+
+Consolidate again after the investigation changes. The [observation reader](../harness/dreamon_observations.py) checks the project, actor, session, event, journal revision, log reference and observation index. It looks up the component in the engine map or an existing project target map. Each match carries the finding item, `check` value `log.issue`, explicit `kb` value `null` and the original links. The reader keeps unmatched observations under the parent. Inspect `mapping_gap` or `observation_gaps` to identify a missing input. The reader never treats a reference in a findings file as proof of ownership.
+
+For example, two different direct reports can identify the same failing comparison in the same component, revision and operating conditions. Each can also report a separate defect. DreamOn counts the distinct reports for that comparison, keeps the other defects open and refuses to count a repeated submission twice. The single-target generic rule requires at least two occurrences. A later recurrence can reference a prior commit when the private receipt confirms the earlier scope and checks. A correction claim alone supplies no independent check.
+
+Complete the scoped finding’s investigation with its own `finding_revision`. Include the risk in `investigation.remedy.risk` along with costs, expected gain, counterexample, protected behavior, independent check and recovery. Use the same observation scope. Run `consolidate`, `analyse`, then `propose` for the relevant area. The review record gives the first evidenced cause and compares the remedy with leaving the behavior unchanged. An open proposal cannot reach the Git effect.
+
+Create or identify the authorized correction checkpoint before verifying the proposed patch. Run the [engine proposal procedure](../kb/IMPROVEMENT-LOOP.md#issues-of-the-project-log) through `propose` for this single finding. The patch can change only the named component. The checkpoint must preserve the input tree. All four test sources must already exist and stay outside the patch. Inspect the proposal and obtain a grant for that exact checkpoint. Only `/eng_sk_dreamon implement` or its guarded equivalent can apply or reconcile this journal correction. The lower-level apply commands refuse it. After a successful replay the private receipt identifies the project, observation links, scope, checkpoint, test methods, isolation mechanism, outcomes, reservation where applicable and result commit. DreamOn closes only the corresponding finding.
 
 ## Record the owner's grant
 
@@ -11,7 +23,7 @@ The owner places `dreamon-authority.json` in the private Engineering Skills stat
 | `version` | `1` |
 | `area` | `engine`, `project`, or `knowledge` |
 | `item` | The exact finding item |
-| `revision` | The current finding revision from `/dreamon review` |
+| `revision` | The current finding revision from `/eng_sk_dreamon review` |
 | `head` | The full current Git commit ID |
 | `policy` | The SHA-256 from `harness.dreamon_effect.policy_digest(store)` for the current project and session |
 | `expires_at` | The last time before which the grant may authorize a correction, as an ISO 8601 UTC timestamp |
@@ -23,7 +35,7 @@ The owner places `dreamon-authority.json` in the private Engineering Skills stat
 
 The `checks` object names `failure`, `unaffected`, `counterexample` and `caller`. The `failure` method reproduces the failure before the correction. The `unaffected` and `counterexample` methods protect behavior and must pass before and after the correction. Their sources must exist before implementation and the patch cannot change them. The `caller` method exercises the actual caller of the proposed change. Select that method when reviewing the grant. DreamOn runs all four methods after the correction in the existing sandbox against a disposable copy.
 
-The area setting must also enable automatic implementation for an automatic invocation. A manual invocation can reach the same grant check with continuous operation off. The grant covers one finding revision and one proposal. Updating configuration alone does not grant a Git effect. The bridge supports existing engine and project log issue application and the knowledge proposal application path. A memory finding remains available for review.
+An automatic invocation requires permission for both automatic full runs and automatic implementation in the selected area. A manual invocation can reach the same grant check with continuous operation off. The grant covers one finding revision and one proposal. Updating configuration alone does not grant a Git effect. The bridge supports existing engine and project log issue application and the knowledge proposal application path. A memory finding remains available for review.
 
 ## Apply and recover
 
