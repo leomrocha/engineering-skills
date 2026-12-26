@@ -71,10 +71,11 @@ def locked(out):
 
 def engine_errors(data, root=None):
     """The errors of the key engine of targets.json: unique names, the kind files and paths. With root, each path is
-    tracked by Git."""
+    tracked by Git, or is present in a copy of the files without a repository."""
     entries = data.get('engine') if isinstance(data, dict) else None
     if not isinstance(entries, list) or not entries:
         return ['the key engine is no list with a target']
+    repository = root is not None and improve.git(root, 'rev-parse', '--show-toplevel').stdout.strip() == str(Path(root).resolve())
     errors, names = [], Counter(entry.get('name') for entry in entries if isinstance(entry, dict)
                                 and isinstance(entry.get('name'), str))
     for index, entry in enumerate(entries):
@@ -88,7 +89,7 @@ def engine_errors(data, root=None):
             found = [f'engine entry {name}: paths is no non-empty list of texts']
         elif not found and root is not None:
             found = [f'engine entry {name}: path {path} is no tracked path' for path in entry['paths']
-                     if not improve.tracked(root, path)]
+                     if not (improve.tracked(root, path) if repository else (Path(root) / path).exists())]
         errors += found
     return errors + [f'engine entry {name}: the name occurs {count} times' for name, count in names.items() if count > 1]
 
