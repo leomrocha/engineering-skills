@@ -175,34 +175,41 @@ CAPTURE_PATHS = [CAPTURE_CONFIG.as_posix(), '_local/workflow-evidence.md', '_loc
 
 def add_capture_option(parser):
     parser.add_argument('--capture', choices=('on', 'off'),
-                        help='answer of the user to the capture question of the plan; without it the setup changes no capture')
+                        help='answer of the user to the capture question of the plan; without it the setup changes no capture and an existing setting stays')
 
 
 def capture_plan(project: Path, answer: str | None) -> dict:
     """Return the capture state of the project, the answer of the user, or the question for the user."""
     ensure_no_symlink_ancestors(project, CAPTURE_CONFIG)
+    present = None
     if (project / CAPTURE_CONFIG).exists():
-        return {'state': 'existing setting stays'}
-    if answer:
-        return {'state': answer}
+        try:
+            present = 'on' if json.loads((project / CAPTURE_CONFIG).read_bytes())['enabled'] is True else 'off'
+        except (ValueError, KeyError, TypeError):
+            present = 'not readable'
+    if answer and answer != present:
+        return {'state': answer, 'existing_setting': present} if present else {'state': answer}
+    if present:
+        return {'state': 'existing setting stays', 'existing_setting': present}
     return {'state': 'not asked',
             'question': 'Does this project record its events (corrections, failures, use of the knowledge) in its own folder _local/, on or off?',
             'command': 'python -B .engineering-skills/run.py scripts/eng_sk.py capture on'}
 
 
 def set_capture(project: Path, plan: dict) -> dict:
-    """Turn the capture on after the setup. A failure keeps the finished setup and names the command for a retry."""
+    """Store the answer of the user after the setup. A failure keeps the finished setup and names the command for a retry."""
     capture = dict(plan.get('capture') or {})
-    if capture.get('state') != 'on':
+    answer = capture.get('state')
+    if answer not in ('on', 'off'):
         return capture
     env = {key: value for key, value in os.environ.items() if not key.startswith('ENGINEERING_SKILLS_')}
-    result = subprocess.run([sys.executable, '-B', str(project / '.engineering-skills/run.py'), 'scripts/eng_sk.py', 'capture', 'on'],
+    result = subprocess.run([sys.executable, '-B', str(project / '.engineering-skills/run.py'), 'scripts/eng_sk.py', 'capture', answer],
                             cwd=project, env=env, text=True, capture_output=True)
     if result.returncode:
         message = (result.stderr or result.stdout).strip()
-        log_info(f'the setup is complete and the capture stays off: {message}')
-        return {'state': 'failed', 'message': message, 'command': 'python -B .engineering-skills/run.py scripts/eng_sk.py capture on'}
-    return {'state': 'on', 'reply': json.loads(result.stdout)}
+        log_info(f'the setup is complete and the capture setting did not change: {message}')
+        return {'state': 'failed', 'message': message, 'command': f'python -B .engineering-skills/run.py scripts/eng_sk.py capture {answer}'}
+    return {'state': answer, 'reply': json.loads(result.stdout)}
 
 
 def installing(path: Path) -> Path:
@@ -474,6 +481,8 @@ def plan_stage(args) -> None:
     plan['capture'] = capture_plan(project, getattr(args, 'capture', None))
     if plan['capture']['state'] == 'on':
         plan['planned_paths'] += CAPTURE_PATHS
+    elif plan['capture']['state'] == 'off':
+        plan['planned_paths'].append(CAPTURE_CONFIG.as_posix())
     plan['plan_id'] = sha_bytes(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode())[:24]
     atomic_write(stage_dir / 'plan.json', (json.dumps(plan, indent=2) + '\n').encode())
     shutil.copy2(HERE / 'run.py', stage_dir / 'run.py')

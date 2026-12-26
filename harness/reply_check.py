@@ -5,7 +5,7 @@ import unicodedata
 
 from .incidents import _masked
 
-RULE = "reply-check-1"
+RULE = "reply-check-2"
 CAUSES = {
     "waits-for-owner": "A reply says that a point waits for the owner and asks no direct question",
     "settled-point": "A reply raises a point that an order of the owner settles",
@@ -18,6 +18,18 @@ _WAITS = re.compile(
     rf"|\b(?:needs?|awaits?|requires?|waits? (?:for|on)|waiting (?:for|on)|awaiting|pending)\b[^.?!\n]{{0,30}}\b(?:you|your|owner['’]s|of the (?:owner|author|user))\b[^.?!\n]{{0,20}}\b{_POINT}\b"
     rf"|\b(?:needs?|awaits?|waits? for|waiting for|awaiting|requires?) (?:an? |the )?{_POINT} (?:of|from|by) {_OWNER}\b"
     rf"|\b{_POINT} for (?:you|the owner|the author)\b(?=[^\n]{{0,20}}(?:[:.]|$))", re.I | re.M)
+_GRANT = r"(?:go[- ]?ahead|approval|decision|confirmation|answer|choice|sign[- ]?off|agreement|consent|green light|instructions?|order)"
+_GRANT_FR = r"(?:décision|accord|approbation|validation|réponse|confirmation|choix|feu vert|autorisation|avis|consigne)"
+_OWNER_FR = r"(?:propriétaire|utilisateur|utilisatrice|auteure?)"
+# Further forms, in English and French: the reply expects an approval or a choice of the owner.
+_WAITS_MORE = re.compile(
+    rf"\b(?:i|we|it|this|that|work|agents?|the \w+)\b[^.?!\n]{{0,20}}\b(?:needs?|requires?|awaits?|lacks?) (?:your|the owner['’]s) (?:\w+ )?{_GRANT}\b"
+    rf"|\b(?:awaiting|waiting (?:for|on)|waits? (?:for|on)|pending|needs?|requires?|subject to) (?:the )?(?:your|owner|author)(?:['’]s)? {_GRANT}\b"
+    rf"|(?:^|[.;:!?]\s+|\b(?:it|that|this)(?:['’]s| is) )(?:your (?:call|choice|decision)|up to you)\b(?=\s*(?:[:.,;!?\-]|$))"
+    rf"|\b(?:let me know|tell me) (?:if|whether|which|what|when)\b[^.?!\n]{{0,30}}\byou\b"
+    rf"|\b(?:attend(?:s|ent|ons)?|en attente d[eu'’]|nécessite(?:nt)?|requi(?:ert|èrent)|exige(?:nt)?|besoin d[eu'’])\b[^.?!\n]{{0,30}}(?:\b(?:ton|ta|votre|vos|tes) {_GRANT_FR}\b|\b{_GRANT_FR} (?:du |de la |de l['’]){_OWNER_FR}\b)"
+    rf"|(?:^|[.;:!?]\s+|\bc['’]est )à (?:toi|vous) de (?:décider|choisir|trancher|voir)\b"
+    rf"|\b(?:dis-moi|dites-moi) (?:si|quel(?:le)?s?|ce que)\b", re.I | re.M)
 _IRREGULAR = ("begun|bent|bound|broken|brought|built|bought|caught|chosen|cut|done|drawn|driven|found|forgotten|frozen|given|gone|ground|held|hidden|hit|kept|"
               "known|laid|led|left|lost|made|meant|met|overwritten|paid|proven|put|read|rewritten|run|said|seen|sent|set|shown|shut|sold|"
               "spent|split|stopped|struck|sworn|taken|taught|thrown|told|torn|understood|withdrawn|won|worn|written")
@@ -65,15 +77,16 @@ def reply_findings(text, orders=()):
     masked = _masked(text)
     free = lambda start, end: not any(masked[start:end])
     found = []
-    for match in _WAITS.finditer(text):
-        if free(*match.span()) and not _asks_directly(text, *match.span()):
+    for match in sorted((*_WAITS.finditer(text), *_WAITS_MORE.finditer(text)), key=lambda match: match.span()):
+        if (free(*match.span()) and not _asks_directly(text, *match.span())
+                and not any(row["end"] > match.start() for row in found)):
             found.append(dict(rule="waits-for-owner", start=match.start(), end=match.end()))
     for match in _PASSIVE.finditer(text):
         if free(*match.span()) and match[1].casefold() not in _NO_PARTICIPLE:
             found.append(dict(rule="passive-wording", start=match.start(), end=match.end()))
     settled = [(ref, words) for ref, order in orders if len(words := _words(order)) >= 2]
     for start, end, sentence in _sentences(text) if settled else ():
-        if not free(start, end) or not (_RAISES.search(sentence) or _WAITS.search(sentence)):
+        if not free(start, end) or not (_RAISES.search(sentence) or _WAITS.search(sentence) or _WAITS_MORE.search(sentence)):
             continue
         said = _words(sentence)
         for ref, words in settled:

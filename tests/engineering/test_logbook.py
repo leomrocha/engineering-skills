@@ -601,8 +601,133 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual((len(names),{n[:13] for n in names}),(4,{'compaction-L0'}))
         live=next(self.root.glob('compaction-L1-*'))
         live.write_text(live.read_text().replace('Fault','Fxult'))
-        self.assertIn('changed compaction result',self.cli('groups',error=True)['error'])
+        self.assertIn('changed compaction result',self.groups()['damaged'][0]['reason'])
+        plan=self.cli('preview')['plan']
+        self.assertEqual(len([row for row in plan['blocked'] if 'changed compaction result' in row['reason']]),4)
         self.assertEqual(self.add('Fault 9.'),'1:5')
+
+    def test_an_absent_or_changed_result_comes_back_from_the_original_entries(self):
+        for damage in ('absent','changed'):
+            for joined in (False,True):
+                with self.subTest(damage=damage,joined=joined):
+                    root=self.base/f'{damage}-{joined}'
+                    self.new_log(root)
+                    for i in range(4 if joined else 2):
+                        self.add(f'Text {i}.',cause='Seal wear',case=f'c{i%3}',event_id=f'e{i}',outcome='not fixed',root=root)
+                        self.compact(root)
+                    whole=self.groups(root=root)
+                    record=self.cli('status',root=root)['settings']['results'][-1]
+                    path=root/record['name']
+                    path.unlink() if damage=='absent' else path.write_text(path.read_text().replace('Seal','Sexl'))
+                    reply=self.groups(root=root)
+                    self.assertEqual(reply['groups'],whole['groups'])
+                    self.assertEqual([(d['result'],d['state']) for d in reply['damaged']],[(record['name'],'read from the original entries')])
+                    self.assertFalse(damage=='absent' and path.exists())
+                    fixed=self.compact(root)
+                    self.assertEqual((fixed['state'],fixed['repaired'],fixed['damaged']),('repaired',[record['name']],[]))
+                    self.assertEqual(self.groups(root=root),whole)
+                    self.assertEqual(self.compact(root)['state'],'nothing waits')
+
+    def test_a_result_of_other_rules_gets_a_new_name_and_the_damaged_file_stays(self):
+        self.add('Leak.',cause='Seal wear')
+        with patch.object(log,'pack',side_effect=lambda rows:[dict(context={},entries=rows)]):
+            self.compact()
+        old,=self.cli('status')['settings']['results']
+        (self.root/old['name']).write_text('{}')
+        new,=self.compact()['repaired']
+        self.assertNotEqual(new,old['name'])
+        self.assertTrue((self.root/old['name']).exists())
+        self.assertEqual((self.groups()['total'],self.groups()['damaged']),(1,[]))
+        self.assertIn('changed compaction result',[row['reason'] for row in self.cli('preview')['plan']['blocked']][0])
+
+    def test_a_result_without_its_originals_stays_out_alone_and_the_compaction_goes_on(self):
+        self.add('Leak.')
+        self.compact()
+        self.close()
+        bad=self.cli('status')['settings']['results'][0]['name']
+        segment=self.root/log.seg(1)
+        good=segment.read_bytes()
+        segment.write_bytes(good.replace(b'Leak',b'Lead'))
+        (self.root/bad).unlink()
+        for i in range(5):
+            self.add(f'Noise {i}.')
+            self.assertEqual([d['state'] for d in self.compact()['damaged']],['not readable'])
+        reply=self.groups()
+        self.assertEqual((reply['total'],reply['damaged'][0]['entries']),(5,1))
+        self.assertIn('leave out 1 entries',reply['text'])
+        self.assertIn(log.seg(1),reply['damaged'][0]['reason'])
+        segment.write_bytes(good)
+        self.assertEqual(self.compact()['repaired'],[bad])
+        for i in range(5,9):
+            self.add(f'Noise {i}.')
+            self.compact()
+        reply=self.groups()
+        self.assertEqual((reply['total'],reply['damaged'],sum(g['count'] for g in reply['groups'])),(10,[],10))
+        # Each joined result holds one continuous part of the log, so its file can come back from the entries.
+        for record in self.cli('status')['settings']['results']:
+            (self.root/record['name']).unlink(missing_ok=True)
+        self.assertEqual(self.groups()['groups'],reply['groups'])
+
+    def test_the_case_and_a_link_join_two_components(self):
+        self.add('The reply names no owner.',case='report',component='agent reply',outcome='not fixed')
+        self.add('The program checks the reply.',case='report',component='discussion',outcome='fixed',kind='correction')
+        self.add('Valve stuck.',component='valve')
+        self.add('Pump dry.',component='pump',same_cause_as='1:3')
+        self.add('Pump dry.',component='tank')
+        self.compact()
+        report,valve,tank=sorted(self.groups()['groups'],key=lambda g:log.position(g['refs'][0]))
+        self.assertEqual((report['count'],report['states'],report['components'],report['candidate']),(1,{'fixed':1},['agent reply','discussion'],False))
+        self.assertEqual((valve['refs'],valve['context'],tank['refs']),(['1:3','1:4'],dict(project='P',scope='PROJECT'),['1:5']))
+        self.assertEqual(self.cli('original','1:4')['component'],'pump')
+
+    def test_a_link_without_effect_has_a_reason(self):
+        self.add('Pressure 5.',units='bar')
+        self.add('Pressure 6.',units='psi',same_cause_as='1:1')
+        self.add('Pressure 7.',units='psi',same_cause_as='9:9')
+        self.compact()
+        reply=self.groups()
+        self.assertEqual((reply['total'],[(row['ref'],row['same_cause_as'],row['reason']) for row in reply['links_without_effect']]),
+                         (3,[('1:2','1:1','different units'),('1:3','9:9','the groups hold no such entry')]))
+
+    def test_equal_issues_join_by_their_subject_or_by_the_name_in_the_text(self):
+        self.add('The agent asked again about the default.',subject='Settled points raised again',case='a')
+        self.add('The owner gave the order two times.',subject='settled point raised again',case='b',kind='correction')
+        self.add('The agent gave a table.',subject='Report in another form',case='c')
+        self.add('No question stood there. Entry "Report in another form" records the same wording.',subject='decision without a question',case='d')
+        self.add('Entry "Report in another form" does not show the same failure.',subject='Order of the parts',case='e')
+        self.add('Entry "Report in another form" stands in the list.',subject='Size of the list',case='f')
+        self.add('Page 1.',subject='Settled points raised again',kind='finding')
+        self.compact()
+        self.assertEqual([g['refs'] for g in sorted(self.groups()['groups'],key=lambda g:log.position(g['refs'][0]))],
+                         [['1:1','1:2'],['1:3','1:4'],['1:5'],['1:6'],['1:7']])
+
+    def test_values_with_other_letters_or_powers_never_join(self):
+        for a,b in (('The motor takes 5 mW.','The motor takes 5 MW.'),('The plate has 10\u00b2 mm2.','The plate has 102 mm2.'),
+                    ('The gauge shows 3 Mbar.','The gauge shows 3 mbar.'),('The line takes 5 MVAR.','The line takes 5 mvar.'),
+                    ('The gap is 1\u00bd mm.','The gap is 11/2 mm.'),('Use Pa.','Use PA.'),('Water is H\u2082O.','Water is H2O.')):
+            self.assertNotEqual(log.normal(a),log.normal(b),a)
+        for a,b in (('The pump leaks. It stops.','the  pump leaks. it stops.'),('SEAL WEAR','seal wear'),('Take 5\u00a0mm.','take 5 mm.'),
+                    ('5 \u00b5m','5 \u03bcm'),('A seal','a seal')):
+            self.assertEqual(log.normal(a),log.normal(b),a)
+        for text in ('5 mW','5 MW'):
+            self.add(f'The motor takes {text}.')
+        self.compact()
+        self.assertEqual([g['count'] for g in self.groups()['groups']],[1,1])
+
+    def test_the_similar_groups_have_a_limit_a_total_and_a_next_call(self):
+        for part in ('pump','valve','fan'):
+            for i in range(30):
+                self.add(f'The {part} gives the status FAILED without a reason code. Event: {log.digest(f"{part}{i}".encode())[:32]}.',
+                         case=f'{part}{i}',component=part)
+        self.compact()
+        reply=self.groups('--limit',2)
+        self.assertEqual((reply['total'],len(reply['near']),reply['near_total'],reply['near_next']),(90,2,3,2))
+        self.assertIn('--near-after 2',reply['text'])
+        rest=self.groups('--limit',2,'--near-after',2)
+        self.assertEqual((len(rest['near']),rest['near_next']),(1,None))
+        whole=self.groups('--limit','all')
+        self.assertEqual(([row['groups'] for row in whole['near']],sum(len(row['refs']) for row in whole['near'])),([30]*3,90))
+        self.cli('groups','--near-after',-1,error=True)
 
     def test_cause_and_link_need_the_written_form(self):
         for fields in (dict(cause=''),dict(cause='two\nlines'),dict(cause='x'*2001),dict(cause=5),dict(same_cause_as='1'),dict(same_cause_as=None)):

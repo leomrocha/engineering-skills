@@ -84,6 +84,30 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(self.events_file.read_bytes(), before)
         self.assertEqual(len(self.entries()), 1)
 
+    def test_off_without_a_setting_stores_the_answer(self):
+        self.assertEqual(self.launcher("capture", "off")["capture"], "off")
+        self.assertEqual(json.loads(self.config.read_text())["enabled"], False)
+        self.assertFalse((self.root / "_local").exists())
+        self.prompt("You used the wrong drawing.")
+        self.assertEqual(self.launcher("capture", "status")["capture"], "off")
+        self.assertEqual((self.launcher("capture", "on")["capture"], self.launcher("capture", "status")["events"]), ("on", 0))
+
+    def test_the_file_of_a_stopped_call_blocks_no_change_of_the_setting(self):
+        self.launcher("capture", "on")
+        self.config.with_name("capture.json.new").write_text("{")
+        for mode in ("off", "on", "off"):
+            self.assertEqual(self.launcher("capture", mode)["capture"], mode)
+        self.assertEqual(sorted(path.name for path in self.config.parent.glob("capture*")), ["capture.json", "capture.json.new"])
+
+    def test_corrections_with_equal_text_give_one_row_of_similar_groups(self):
+        self.launcher("capture", "on")
+        for number in range(40):
+            self.add(event_id=f"{number:032x}", kind="interaction.signal", signal="correction", rule="r")
+        self.launcher("capture", "collect")
+        self.script(LOGBOOK, "_local/project-log", "compact")
+        reply = json.loads(self.script(LOGBOOK, "_local/project-log", "groups").stdout)
+        self.assertEqual((reply["total"], [row["groups"] for row in reply["near"]], reply["signals"]["correction"]["count"]), (40, [40], 40))
+
     def test_on_uses_an_existing_log_and_keeps_its_entries_and_an_existing_event_file(self):
         self.launcher("capture", "on")
         self.script(LOGBOOK, "_local/project-log", "append", text=json.dumps(dict(
@@ -206,6 +230,17 @@ class CaptureTests(unittest.TestCase):
         rows = [row for row in self.entries() if row["component"] == "agent reply"]
         self.assertEqual([row["outcome"] for row in rows], ["not fixed", "not fixed", "not confirmed"])
         self.assertNotIn("awaits", self.events_file.read_text())
+
+    def test_the_check_finds_an_expected_approval_in_english_and_french(self):
+        for text in ("I need your go-ahead on the schema.", "Awaiting owner approval for the merge.", "Your call: keep or drop the index.",
+                     "Let me know which schema you want.", "Le point attend une décision du propriétaire.", "J'ai besoin de votre accord pour la fusion.",
+                     "À toi de décider."):
+            with self.subTest(text=text):
+                self.assertEqual([row["rule"] for row in self.launcher("capture", "check", text=text)["findings"]], ["waits-for-owner"])
+        for text in ("The form needs your name.", "The function requires user confirmation before the delete.", "Your call to the API returns 200.",
+                     "Le relais attend le signal de départ.", "QUESTION: Which schema applies?\n\nI need your decision."):
+            with self.subTest(text=text):
+                self.assertEqual(self.launcher("capture", "check", text=text)["total"], 0)
 
     def test_the_check_accepts_a_direct_question_active_text_code_and_a_quote(self):
         for text in ("QUESTION: Which limit does the search use, 100 or 1000?", "The program copies the file. The test passed.",
