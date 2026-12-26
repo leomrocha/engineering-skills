@@ -1,11 +1,13 @@
 """Owner setting of the event capture, and the step that turns events into entries of the project log."""
 
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import importlib.util
 import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -124,7 +126,98 @@ def _log_state(setting):
         return book.load(fd).state
 
 
+_REQUEST = "ENGINEERING_SKILLS_COLLECTOR_ID"
+_FAULTS = (OSError, sqlite3.Error, TypeError, KeyError, ValueError, RuntimeError)
+
+
+@contextmanager
+def _receipts(store, write=False):
+    """Keep local collection metadata out of the evidence stream that it measures."""
+    from .state import private, require
+
+    path = store.base / "collector.sqlite3"
+    require(path.resolve() == path, "invalid collection receipt path")
+    if not write and not path.exists():
+        yield None
+        return
+    if write:
+        private(store.base)
+        try:
+            _file(path, b"")
+        except FileExistsError:
+            pass
+    owner = store.base.stat()
+    require(owner.st_uid == os.getuid() and not owner.st_mode & 0o077, "collector state must be owner-private")
+    incidents._private_info(path.lstat())
+    with closing(sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"),
+                                 uri=True, timeout=.1)) as db, db:
+        if write:
+            db.execute("""CREATE TABLE IF NOT EXISTS receipts (
+                id TEXT PRIMARY KEY, project TEXT, trigger TEXT, submission TEXT,
+                requested TEXT, finished TEXT, state TEXT, reply TEXT,
+                collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT)""")
+        db.row_factory = sqlite3.Row
+        yield db
+
+
+def collector_status(store):
+    """Read one project's launch and completion counts. A missing receipt may still arrive."""
+    result = dict(requested=0, completed=0, failed=0, missing_receipts=0, unreadable=0,
+                  reply_checks={}, triggers={}, last=None)
+    try:
+        with _receipts(store) as db:
+            if db is None:
+                return result
+            for row in db.execute("""SELECT state, trigger, reply, count(*) AS n FROM receipts
+                                     WHERE project=? GROUP BY state, trigger, reply""", (store.key,)):
+                result["requested"] += row["n"]
+                result[row["state"]] += row["n"]
+                for key, field in (("reply_checks", "reply"), ("triggers", "trigger")):
+                    if row[field]:
+                        counts = result[key]
+                        counts[row[field]] = counts.get(row[field], 0) + row["n"]
+            last = db.execute("""SELECT id, trigger, submission, requested, finished, state, reply,
+                                        collected, waiting, truncated, error FROM receipts
+                                 WHERE project=? ORDER BY rowid DESC LIMIT 1""", (store.key,)).fetchone()
+            if last:
+                result["last"] = dict(last)
+    except _FAULTS:
+        return dict.fromkeys(result) | dict(unreadable=1)
+    return result
+
+
+def _request(store, trigger, submission=None):
+    token = secrets.token_hex(16)
+    try:
+        with _receipts(store, True) as db:
+            db.execute("""INSERT INTO receipts (id, project, trigger, submission, requested, state)
+                          VALUES (?,?,?,?,?,'missing_receipts')""",
+                       (token, store.key, trigger, submission, datetime.now(timezone.utc).isoformat()))
+        return token
+    except _FAULTS as exc:
+        print(f"incident capture gap: collector request ({type(exc).__name__})", file=sys.stderr, flush=True)
+
+
+def _finish(store, token, result=None, error=None):
+    if not token:
+        return
+    result = result or {}
+    try:
+        with _receipts(store, True) as db:
+            db.execute("""UPDATE receipts SET finished=?, state=?, reply=?, collected=?, waiting=?, truncated=?, error=?
+                          WHERE id=? AND project=? AND state='missing_receipts'""",
+                       (datetime.now(timezone.utc).isoformat(), "failed" if error else "completed",
+                        result.get("reply_status", "no_transcript"), result.get("collected"), result.get("waiting"),
+                        result.get("truncated"), error, token, store.key))
+    except _FAULTS as exc:
+        print(f"incident capture gap: collector receipt ({type(exc).__name__})", file=sys.stderr, flush=True)
+
+
 def status(store):
+    return dict(_status(store), collector=collector_status(store))
+
+
+def _status(store):
     """Return the setting, the count of events, the events that no log entry step has read, and the last submission."""
     empty = dict(capture="not configured", events=None, log=None, waiting=None, last_submission=None)
     try:
@@ -342,47 +435,74 @@ def check_reply(store, text, *, source=None):
     return dict(result, text=f"No owner order stands in the comparison: {problem}.") if problem else result
 
 
-def last_reply(path, before=None):
-    """Return the ID and the text of the last reply in a client transcript, or None. `before` leaves out later replies."""
+def last_reply(path, before=None, *, diagnostics=None):
+    """Read a bounded tail. Ignore earlier fragments and intermediate assistant commentary."""
+    info_out = diagnostics if diagnostics is not None else {}
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
             raise ValueError("the transcript is no regular file of this user")
-        stream.seek(max(0, info.st_size - 8_000_000))
-        lines = stream.read().splitlines()
+        offset = max(0, info.st_size - 8_000_000)
+        info_out.update(truncated=bool(offset), reply_status="empty")
+        stream.seek(max(0, offset - 1))
+        previous = stream.read(1) if offset else b""
+        data = stream.read(info.st_size - offset)
+        if previous and previous != b"\n":
+            data = data.partition(b"\n")[2]
+            info_out["reply_status"] = "truncated"
     limit = datetime.fromisoformat(before) if before else None
-    for line in reversed(lines):
+    for line in reversed(data.splitlines()):
         try:
             row = json.loads(line)
-            if row.get("type") != "assistant":
-                continue
             if limit and datetime.fromisoformat(row["timestamp"]) > limit:
+                info_out["reply_status"] = "outside_window"
                 continue
-            content = row["message"]["content"]
-            text = content if isinstance(content, str) else "\n\n".join(part["text"] for part in content if part.get("type") == "text")
-        except (ValueError, KeyError, TypeError, AttributeError):
-            continue
-        if text.strip():
-            ident = row.get("uuid")
-            return (ident if isinstance(ident, str) and incidents._identifier(ident) else None), text
+            if row.get("type") == "assistant":
+                message = row["message"]
+            elif row.get("type") == "response_item" and row["payload"].get("role") == "assistant":
+                message = row["payload"]
+                if message.get("type") != "message" or message.get("phase") not in (None, "final_answer"):
+                    continue
+            else:
+                info_out["reply_status"] = "unsupported"
+                continue
+            content = message["content"]
+            text = content if isinstance(content, str) else "\n\n".join(
+                part["text"] for part in content if part.get("type") in ("text", "output_text"))
+            if text.strip():
+                from .state import digest
+
+                ident = row.get("uuid") or message.get("id")
+                info_out["reply_status"] = "checked"
+                if not isinstance(ident, str) or not incidents._identifier(ident):
+                    ident = digest([os.fspath(path), row.get("timestamp"), message])
+                return ident, text
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            info_out["reply_status"] = "unsupported"
     return None
 
 
-def start_collect(store, transcript=None, before=None, compact=False):
+def start_collect(store, transcript=None, before=None, compact=False, *, submission=None):
     """Start the collection as a detached process. The hook waits for no result."""
+    if not incidents.enabled(store):
+        return
+    token = _request(store, "UserPromptSubmit" if before else "SessionStart", submission)
     command = [sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py")]
     if store.session:
         command += ["--session", str(store.session)]
     command += ["capture", "collect"]
     if transcript:
-        command += ["--transcript", transcript, "--before", before]
+        command += ["--transcript", transcript]
+        if before:
+            command += ["--before", before]
     if compact:
         command.append("--compact")
     try:
         subprocess.Popen(command, cwd=store.project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         close_fds=True, start_new_session=True)
-    except OSError as error:
+                         close_fds=True, start_new_session=True, env={**os.environ, _REQUEST: token or ""})
+    except _FAULTS as error:
+        _finish(store, token, error=type(error).__name__)
         print(f"incident capture gap: collection start failed ({type(error).__name__})", file=sys.stderr, flush=True)
 
 
@@ -408,13 +528,38 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
     if mode == "check":
         if not (reply or "").strip():
             raise ValueError("supply the text of the reply on standard input")
-        return check_reply(store, reply)
+        token = _request(store, "capture check") if incidents.enabled(store) else None
+        try:
+            result = check_reply(store, reply)
+        except Exception as exc:
+            _finish(store, token, error=type(exc).__name__)
+            raise
+        _finish(store, token, dict(reply_status="checked"))
+        return result
+    token = os.environ.pop(_REQUEST, None)
+    if token is None and transcript is not None and incidents.enabled(store):
+        token = _request(store, "capture collect")
+    try:
+        if token is not None and not incidents.enabled(store):
+            _finish(store, token, error="capture_off_or_unavailable")
+            return dict(status="SKIPPED", reason="capture_off_or_unavailable")
+        result = _collect_reply(store, transcript, before, compact)
+    except Exception as exc:
+        _finish(store, token, error=type(exc).__name__)
+        raise
+    _finish(store, token, result)
+    return result
+
+
+def _collect_reply(store, transcript, before, compact):
+    diagnostics = dict(reply_status="no_transcript")
     checked = None
     if transcript is not None:
         try:
-            found = last_reply(transcript, before)
+            found = last_reply(transcript, before, diagnostics=diagnostics)
             checked = check_reply(store, found[1], source=found[0])["logged"] if found else 0
         except (OSError, ValueError) as error:
+            diagnostics["reply_status"] = "unavailable"
             checked = f"The transcript gives no reply: {type(error).__name__}."
     if compact and store.snapshot().get("dreamon_stages", {}).get("enabled"):
         from . import dreamon_run
@@ -424,9 +569,9 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
             result["dreamon"] = dreamon_run.background(store, measurement)
         except dreamon_run.FAULTS as exc:
             result["dreamon"] = dict(status="PARTIAL", reason=str(exc))
-        return result if transcript is None else dict(result, reply_findings=checked)
+        return result if transcript is None else dict(result, reply_findings=checked, **diagnostics)
     result = collect(store, dispatch=not compact)
     if compact:
         done = logbook().compact(incidents.settings(store)["log"])
         result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
-    return result if transcript is None else dict(result, reply_findings=checked)
+    return result if transcript is None else dict(result, reply_findings=checked, **diagnostics)

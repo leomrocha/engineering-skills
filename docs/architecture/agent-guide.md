@@ -4,6 +4,10 @@
 
 Use this map to find the authoritative procedure in the source checkout. In a consuming project resolve components through its current binding. Follow its permissions and the scope of the user's request. [User guide and system context](overview.md).
 
+## Trace recall and collection
+
+Read [session memory evidence](../memory-and-knowledge.md) through `eng_sk /eng_sk_memory report`. Count a collector launch separately from a completion receipt. Check scope, revision and the first missing link before changing selection. Keep the primary operation available if optional capture fails. [The reader](../../harness/memory_report.py) accepts an independent task inventory. Match the task ID, journal revision and source commit. Verify results at the caller.
+
 ## Controlled DreamOn rounds
 
 For an explicit development milestone, use the [runner](../../harness/dreamon_run.py) with the parsed arguments of `/eng_sk_dreamon run`, `manual=True` and a [Milestone](../../harness/dreamon_milestone.py) carrying the stable sequence, wave and verified Git revision. First check the project root, both automation policies and the pending work. Set the private project field `dreamon_stages.automatic_full` to `false` under the project state transaction for manual-only cycles. The background collector can consolidate and analyse fresh input within its limits. A legacy area switch grants no full-cycle authority.
@@ -51,8 +55,9 @@ C4Container
     Rel(kb, models, "Encodes the query with each selected model")
     Rel(kb, vectors, "Reads vectors for each selected collection and model")
     Rel(host, kb, "Queries configured collections")
-    Rel(host, memory, "The native Claude session hook requests recorded work when the harness permits it")
+    Rel(host, memory, "Session hooks recover scoped work under project permissions")
     Rel(launcher, memory, "Requests scoped candidates and evidence links")
+    Rel(memory, report, "Joins recall opportunities with delivery, decisions and verified reuse")
     Rel(memory, state, "Reads five task-scoped memory roles")
     Rel(launcher, state, "Reads current authority and calculation receipts, records step permission checks and task results with their pins")
     Rel(launcher, libraries, "Lists, checks, resolves, packs and imports a library, and stages a procedure on request of the owner")

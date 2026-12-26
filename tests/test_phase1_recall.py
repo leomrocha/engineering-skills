@@ -81,6 +81,77 @@ class RecallProject(unittest.TestCase):
         return {row["reference"]["id"]: row for row in task["references"] if row["reference"]["kind"] == kind}
 
 
+class ShortRequestTests(RecallProject):
+    def test_exact_unit_precedes_newer_case_alternative(self):
+        for asked, other, full, wrong in (
+            ("coil 5 mohm", "coil 5 Mohm", "milliohm", "megaohm"),
+            ("bus 7 MW", "bus 7 mW", "megawatt", "milliwatt"),
+            ("Fuse 5mA", "Fuse 5MA", "milliampere", "megaampere"),
+            ("抵抗 mΩ", "抵抗 MΩ", "milliohm", "megaohm"),
+        ):
+            with self.subTest(asked=asked):
+                state = self.store.snapshot()
+                for clock, name in enumerate((asked, other), 1):
+                    ident = f"sample-{clock}"
+                    state["jobs"][ident] = self.job(ident, scope={"object": name}, clock=clock)
+                related = operations.related_recall(self.store, state, asked)
+                exact, alternative = [row for row in related["references"] if row["reference"]["kind"] == "case-memory"]
+                self.assertEqual(exact["scope"]["object"], asked)
+                self.assertIn(full, exact["match"]["reason"])
+                for word in (full, wrong, "Possible unit interpretation"):
+                    self.assertIn(word, alternative["match"]["reason"])
+                for command in related["commands"][:-1]:
+                    self.assertIn(asked, command)
+
+    def test_aliases_retain_original_names_and_units(self):
+        for name, alias in (("5 mohm", "5 mΩ"), ("7 MΩ", "7 Mohm"), ("45 μA", "45 uA")):
+            with self.subTest(name=name):
+                self.assertEqual(object_match(name, alias)["rank"], 0)
+                self.assertIn("Unit interpretation", object_match(name, alias)["reason"])
+        self.assertIsNone(object_match("5 mΩ", "7 mohm"))
+        self.assertIsNone(object_match("7 Mohm", "7 mV"))
+        self.assertGreaterEqual(object_match("5 mA", "6 mA")["rank"], 2)
+
+    def test_unit_case_alone_cannot_activate_a_rule(self):
+        from harness.policy import rule_applicability
+        for request, stored in (("mohm", "Mohm"), ("1 Pa", "1 pA"), ("8 MB", "8 Mb"), ("6 pa", "6 Pa")):
+            with self.subTest(request=request):
+                given = dict(project="project", domain="circuit", operation="audit", purpose="review")
+                rule = dict(given, conditions=dict(object=stored), exclusions=[])
+                matches = RelatedObjects([request])
+                self.assertGreaterEqual(matches[stored]["rank"], 2)
+                self.assertTrue(rule_applicability(rule, given, {}, objects=matches, now=0))
+                self.assertEqual(rule_applicability(rule, given, {}, objects=RelatedObjects([stored]), now=0), [])
+
+    def test_project_pins_precede_recency_without_losing_changed_records(self):
+        for change in ("input", "method", "artifact", "unavailable", "revision", "purpose", "stage"):
+            with self.subTest(change=change):
+                state = dict(self.store.snapshot(), **self.seeded())
+                recent = state["jobs"]["independent"]
+                recent["completed"] = 20
+                if change == "input":
+                    recent["request"]["input"] = {"value": 2}
+                elif change == "method":
+                    recent["revision"] = "B"
+                elif change == "artifact":
+                    recent["output_digest"] = digest(b"other")
+                elif change == "unavailable":
+                    recent["request"]["output_path"] = "absent"
+                else:
+                    recent["request"]["conditions"] = dict(SCOPE, **{"input_revision" if change == "revision" else change: "other"})
+                related = operations.related_recall(self.store, state, "fixture", task="original")
+                first, second = [row for row in related["references"] if row["reference"]["kind"] == "case-memory"]
+                self.assertEqual((first["reference"]["id"], first["eligibility"]), ("original", "ELIGIBLE"))
+                self.assertNotEqual(second["eligibility"], "ELIGIBLE")
+                self.assertEqual(second["authority"], "NONE")
+
+    def test_empty_or_unrelated_requests_disclose_no_history(self):
+        state = dict(self.store.snapshot(), **self.seeded())
+        for request in ("", "valve DP-76", "トルク", "réservoir"):
+            with self.subTest(request=request):
+                self.assertFalse(operations.related_recall(self.store, state, request)["references"])
+
+
 class RecallTests(RecallProject):
     def test_task_control_reports_recorded_recovery_without_retry(self):
         blocked = self.job("blocked", status="BLOCKED")
@@ -214,7 +285,7 @@ class RecallTests(RecallProject):
             request_id="prepared", input_digest=digest(request["input"]), request=request,
             revision="method-A", route="local-route",
         )
-        snapshot = {"host": "host-A", "contract": {"role": "audit", "cad_reader": False}}
+        snapshot = {"host": "host-A", "contract": {"role": "audit", "cad_reader": False, "conditions": {}}}
         observations = {}
         state = {"active": {"audit": "method-A"}}
         with patch.object(operations, "check_identity"), \

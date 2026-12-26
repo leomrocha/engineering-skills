@@ -115,6 +115,7 @@ Use `eng_sk menu` to read command examples, preview changes and confirm in the t
 | `/eng_sk_skills list` | List and inspect skills, or change skill preferences. |
 | `/eng_sk_mcp list` | List and inspect MCP servers, or change permissions. |
 | `/eng_sk_hook status` | Inspect hook settings or preview hook attachment. |
+| `/eng_sk_memory stats` and `/eng_sk_memory report` | [Check collection, retrieval and use](memory-and-knowledge.md). |
 | `/eng_sk_dreamon status` | [Improve an area with DreamOn](#improve-an-area-with-dreamon): the engine, the project, the memory or the knowledge bases. |
 
 Two operator commands measure and count. `eng_sk benchmark` runs the [benchmark](../benchmarks/README.md) offline and writes its report below `_local/benchmarks/`. `eng_sk kb-stats` reads the knowledge bases and writes their [statistics](kb-stats.md). Both have their own `--help` and start no model request. `eng_sk benchmark --levels` is the exception: it compares a named model [with and without the skills](../benchmarks/README.md#compare-a-model-with-and-without-the-skills) and makes model calls on the account of the user.

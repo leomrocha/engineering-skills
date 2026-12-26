@@ -7,6 +7,16 @@ title: Save and recall project evidence
 
 [Engineering Skills](https://leomrocha.github.io/engineering-skills/) › [Memory and knowledge](https://github.com/leomrocha/engineering-skills/blob/master/DOCUMENTATION.md#memory-and-knowledge)
 
+## Check journal coverage and memory use
+
+Run `eng_sk /eng_sk_memory stats` in the project terminal for counts. Run `eng_sk /eng_sk_memory report` for the underlying traces. Both commands read local evidence. The prompt hook keeps private results in the terminal. The reader counts direct journal records for the current session separately from managed operations. Project collector receipts show requests, completions, failures and missing acknowledgments. A missing acknowledgment can arrive later. The host can omit the final reply. An explicit transcript check requires an authorized local transcript.
+
+A journal record describes work that the caller reports. A capture event records submission. A collector cursor shows processing progress. DreamOn consolidation links failure evidence. Ordinary success needs no failure finding. A later reference cannot prove application. Read the decision and its check evidence before counting correct reuse. Read timing sums observed call durations in seconds. Overlap prevents interpreting that sum as task elapsed time.
+
+The command leaves direct task coverage unknown without an independent inventory. A coordinator can pass `inventory` to [the session reader](../harness/memory_report.py) as rows containing the full journal `id`, positive `revision` and source `commit`. Mark exclusions with `eligible: false`. Use a single observation window with one expected revision per task. The reader counts exact matches once and separates conflicting expectations, absent records and mismatched commits. A qualifying submission names the object, goal, result, check outcome and a decision with its reason. This checks documentation coverage only. Project milestone links show revision overlap only.
+
+For direct work, record a duty with `kind` equal to `memory`, the prior `source` journal ID, its `revision` and what the decision `requires`. In the matching observation give that revision, the recall event ID in `query`, `status` equal to `observed`, `retrieved` equal to true, a Boolean `used`, the `reason` and an `evidence` locator. Record the decision separately with its reason. The reader checks the order of the source submission, query and decision, and the query’s reference to the source. It counts reported use or rejection separately from independent verification. Missing or conflicting links keep the observation open.
+
 ## Reopen a logbook entry
 
 1. **Save the observation.** Start with an initialized private project logbook. Ask the assistant to append a test record for the bore. Include the drawing revision, both diameter limits, the measured diameter and the comparison result. [Logbook setup and append example](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md#project-local-log-for-skill-development)

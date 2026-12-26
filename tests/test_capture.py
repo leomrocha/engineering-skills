@@ -261,6 +261,102 @@ class CaptureTests(unittest.TestCase):
         entry, = self.settle(1)
         self.assertEqual((entry["component"], entry["kind"]), ("agent reply", "failure"))
         self.assertIn("waits for the owner", entry["cause"])
+        report = self.launcher("capture", "status")["collector"]
+        self.assertEqual((report["completed"], report["reply_checks"]), (1, {"checked": 1}))
+
+    def test_codex_final_response_without_a_following_prompt(self):
+        self.launcher("capture", "on")
+        path = self.root / "tail.jsonl"
+        def item(phase, text):
+            return json.dumps(dict(type="response_item", payload=dict(
+                type="message", role="assistant", phase=phase, content=[dict(type="output_text", text=text)])))
+        path.write_text(item("final_answer", "3 decisions wait for you.") + "\n" + item("commentary", "progress"))
+        for expected in [1, 0]:
+            result = self.launcher("capture", "collect", "--transcript", path)
+            self.assertEqual((result["reply_status"], result["collected"]), ("checked", expected))
+        self.assertEqual(len(self.entries()), 1)
+        self.assertEqual(self.launcher("capture", "status")["collector"]["reply_checks"], {"checked": 2})
+
+    def test_direct_check_reports_completion_without_copying_text(self):
+        self.launcher("capture", "on")
+        self.launcher("capture", "check", text="I measured the confidential pump.")
+        report = self.launcher("capture", "status")["collector"]
+        self.assertEqual((report["completed"], report["triggers"]), (1, {"capture check": 1}))
+        self.assertNotIn("confidential", json.dumps(report))
+
+    def test_collector_diagnostics_for_missing_unsupported_and_truncated_transcript(self):
+        self.launcher("capture", "on")
+        path = self.root / "tail.jsonl"
+        for data, expected in ((None, "unavailable"), ("", "empty"), ('{"unknown":true}', "unsupported"),
+                               ("x" * 8_000_001, "truncated")):
+            if data is not None:
+                path.write_text(data)
+            self.add(event_id=expected, kind="operation", operation="measure", status="FAILED")
+            result = self.launcher("capture", "collect", "--transcript", path)
+            self.assertEqual((result["reply_status"], result["collected"]), (expected, 1))
+        self.assertEqual(len(self.entries()), 4)
+        self.assertTrue(self.launcher("capture", "status")["collector"]["last"]["truncated"])
+
+    def test_launch_without_a_receipt_and_failed_launch_keep_prompt_routing(self):
+        from unittest.mock import patch
+        from harness import capture, incidents
+        from harness.state import Store
+
+        self.launcher("capture", "on")
+        with patch.dict(os.environ, self.env):
+            store = Store(self.root)
+            event = dict(hook_event_name="UserPromptSubmit", cwd=str(self.root), prompt="You ignored my order.")
+            for failure in (None, OSError("private"), ValueError("private")):
+                with patch.object(capture.subprocess, "Popen", side_effect=failure), patch("sys.stderr"):
+                    result = incidents.capture_hook(store, event, lambda *_: {"routed": True}, lambda _: 10)
+                    self.assertTrue(result["routed"])
+            report = capture.collector_status(store)
+            self.assertEqual((report["requested"], report["missing_receipts"], report["failed"]), (3, 1, 2))
+            self.assertEqual(report["last"]["submission"], [r for r in self.rows() if r["kind"] == "submission"][-1]["event_id"])
+            self.assertNotIn("private", json.dumps(report))
+            self.assertEqual(capture.run(store, "collect")["collected"], 3)
+            self.assertEqual(capture.collector_status(store)["missing_receipts"], 1)
+
+    def test_worker_failure_and_ownership_changes_leave_independent_collection_available(self):
+        from unittest.mock import patch
+        from harness import capture
+        from harness.state import Store
+
+        self.launcher("capture", "on")
+        self.add(event_id="a", kind="operation", status="FAILED")
+        with patch.dict(os.environ, self.env):
+            store = Store(self.root)
+            os.environ[capture._REQUEST] = capture._request(store, "SessionStart")
+            with patch.object(capture, "collect", side_effect=ValueError("test")):
+                with self.assertRaises(ValueError):
+                    capture.run(store, "collect")
+            os.environ[capture._REQUEST] = capture._request(store, "UserPromptSubmit")
+            capture.turn_off(store)
+            self.assertEqual(capture.run(store, "collect")["status"], "SKIPPED")
+            with patch.object(capture.subprocess, "Popen") as start:
+                capture.start_collect(store)
+                start.assert_not_called()
+            self.assertEqual(capture.collector_status(store)["failed"], 2)
+            capture.turn_on(store)
+            self.assertEqual(capture.run(store, "collect")["collected"], 1)
+            receipts = store.base / "collector.sqlite3"
+            receipts.chmod(0o644)
+            self.assertEqual(capture.status(store)["collector"]["unreadable"], 1)
+            self.assertEqual(capture.run(store, "collect")["collected"], 0)
+            receipts.chmod(0o600)
+            self.assertEqual(capture.collector_status(store)["failed"], 2)
+
+    def test_parallel_collectors_report_each_launch_and_one_delivery(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.launcher("capture", "on")
+        self.add(event_id="c", kind="operation", status="FAILED")
+        path = self.root / "tail.jsonl"
+        path.write_text("")
+        with ThreadPoolExecutor(3) as pool:
+            rows = list(pool.map(lambda _: self.launcher("capture", "collect", "--transcript", path), range(3)))
+        self.assertEqual(sum(r["collected"] for r in rows), 1)
+        report = self.launcher("capture", "status")["collector"]
+        self.assertEqual((report["completed"], report["missing_receipts"]), (3, 0))
 
     # Use of stored knowledge
 

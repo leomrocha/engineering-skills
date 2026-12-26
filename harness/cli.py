@@ -171,6 +171,9 @@ def control(store, command, record=None, *, preview_revision=None):
         return preview(store, command)
     if command.handler == "help":
         return catalogue.help_result(command.argument)
+    if command.handler == "memory":
+        from . import memory_report
+        return memory_report.read(store, detail=command.action == "report")
     if command.handler == "system_status":
         return system_status(store, store.snapshot())
     if command.handler == "component" and command.effect == "read":
@@ -409,7 +412,7 @@ def menu(store):
                 confirm_host(host.rollback_preview(store, approval), lambda key: host.rollback(store, key))
                 continue
             # Accept the exact terminal spelling shown in the menu without invoking a shell.
-            if line.split(maxsplit=2)[:2] == ["eng_sk", catalogue.DREAMON_SLASH]:
+            if line.split(maxsplit=2)[:2] in (["eng_sk", catalogue.DREAMON_SLASH], ["eng_sk", "/eng_sk_memory"]):
                 line = line.removeprefix("eng_sk ")
             command = catalogue.parse(line)
             if command.dreamon_args is not None:
@@ -709,7 +712,7 @@ def prompt_reply(store, event):
         return hook_reply(dict(policy={command.family: effective[command.family]}))
     if command.handler == "dreamon" and command.action == "status":
         return hook_reply(dreamon.short_status(store))
-    if command.handler in {"registry", "routing", "usage", "dreamon"}:
+    if command.handler in {"registry", "routing", "usage", "dreamon", "memory"}:
         return hook_reply(dict(status="BLOCKED", reason="Use the local terminal to read this control."))
     return hook_reply(control(store, prompt))
 

@@ -93,6 +93,8 @@
     "harness/components.py",
     "harness/dispatch.py",
     "harness/goal_protection.py",
+    "harness/memory_report.py",
+    "harness/memory_trace.py",
     "harness/operations.py",
     "harness/passages.py",
     "harness/planning.py",
@@ -203,6 +205,8 @@
     "skills/eng_sk_classifier/agents/openai.yaml",
     "skills/eng_sk_vectors/SKILL.md",
     "skills/eng_sk_vectors/agents/openai.yaml",
+    "skills/eng_sk_memory/SKILL.md",
+    "skills/eng_sk_memory/agents/openai.yaml",
     "skills/eng_sk_dreamon/SKILL.md",
     "skills/eng_sk_dreamon/agents/openai.yaml",
     "skills/engineering-router/SKILL.md",
@@ -2759,6 +2763,8 @@
     "tests/test_dreamon_analysis.py",
     "tests/test_dreamon_effect.py",
     "tests/test_dreamon_evidence.py",
+    "tests/test_memory_trace.py",
+    "tests/test_memory_report.py",
     "tests/test_goal_comparison.py",
     "tests/test_dreamon_report.py",
     "tests/test_dreamon_direct.py",
@@ -3032,7 +3038,8 @@
     "eng_sk_skills",
     "eng_sk_mcp",
     "eng_sk_hook",
-    "eng_sk_dreamon"
+    "eng_sk_dreamon",
+    "eng_sk_memory"
   ],
   "components": [
     {

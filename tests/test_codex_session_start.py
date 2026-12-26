@@ -114,6 +114,69 @@ class SessionStartTests(unittest.TestCase):
         self.assertEqual(activate_local.current(target), original)
         self.assertFalse((Path.home() / ".local").exists())
 
+    def test_recover_matching_session_work_without_authority(self):
+        from harness import session_start
+
+        store = Store(self.bound[0], SESSION)
+        with store.transaction() as state:
+            for n in range(120):
+                ident = f"proposal-{n}"
+                state["jobs"][ident] = dict(request_id=ident, operation="audit", status="INTERRUPTED",
+                    actor=store.actor, project=store.key, session=SESSION, revision="method-A", completed=n,
+                    request=dict(conditions=dict(object="pump"), input={"value": 1}, conversation="never disclose"))
+            state["jobs"]["other"] = dict(state["jobs"][ident], request_id="other", session="another",
+                                           request=dict(conditions=dict(object="unrelated secret")))
+        for event in ("startup", "resume", "compact"):
+            result = call(self.bound, event)
+            context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertLessEqual(len(context), session_start.SESSION_TEXT)
+            self.assertIn("proposal-119", context)
+            self.assertIn("unfinished_omitted", context)
+            self.assertIn(session_start.NO_PERMISSION, context)
+            self.assertNotIn("never disclose", context)
+            self.assertNotIn("unrelated secret", context)
+        cli.control(store, "/eng_sk_hook session off")
+        self.assertFalse(call(self.bound, "resume").stdout)
+
+    def test_recover_direct_reports_and_only_pointers_to_another_session(self):
+        from harness import operations, session_start
+
+        project = self.bound[0]
+        operations.record_work(Store(project), dict(id="external", object="confidential sheet", result="unshared"))
+        for source in ("startup", "resume", "compact"):
+            context = json.loads(call(self.bound, source).stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("other_sessions_next", context)
+            self.assertIn("eng_sk recall", context)
+            self.assertNotIn("confidential sheet", context)
+            self.assertNotIn("unshared", context)
+        store = Store(project, SESSION)
+        operations.record_work(store, dict(id="mine", object="sensor", result="See /private/trace.log"))
+        self.assertFalse(store.snapshot()["jobs"])
+        context = json.loads(call(self.bound, "resume").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("reported:mine", context)
+        self.assertIn("REPORTED", context)
+        self.assertNotIn("/private/trace.log", context)
+        self.assertIn(session_start.NO_PERMISSION, context)
+
+    def test_damaged_router_starts_no_collector(self):
+        from harness import capture, session_start
+
+        project, nested, runtime, pins_ = self.bound
+        with Store(project, SESSION).transaction() as state:
+            state["dreamon_stages"] = dict(enabled=True)
+        raw = json.dumps(dict(hook_event_name=EVENT, session_id=SESSION, source="resume", cwd=str(nested))).encode()
+        with patch.object(capture, "start_collect") as start:
+            prior = Path.cwd()
+            self.addCleanup(os.chdir, prior)
+            os.chdir(nested)
+            (runtime / ROUTER).write_text("wrong")
+            with self.assertRaises(ValueError):
+                session_start.context(ROOT, raw, "project", *pins_)
+            start.assert_not_called()
+            (runtime / ROUTER).write_bytes((ROOT / ROUTER).read_bytes())
+            self.assertTrue(session_start.context(ROOT, raw, "project", *pins_))
+            start.assert_called_once()
+
     def test_full_router_for_every_valid_source(self):
         for event in [*sorted(SOURCES), "compact"]:
             with self.subTest(event=event):

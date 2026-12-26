@@ -45,7 +45,7 @@ NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel 
                  "in this session.")
 
 
-def recorded_work(directory, limit=SESSION_TEXT):
+def recorded_work(directory, limit=SESSION_TEXT, *, caller=None, snapshot=None):
     """Return the recorded work of a project for a new or a compacted context, in at most `limit` characters, or an empty text.
 
     The text names open tasks, each different cause of a failure, the counterexamples and the REPORTED records. It gives no permission. The function
@@ -54,9 +54,11 @@ def recorded_work(directory, limit=SESSION_TEXT):
     try:
         from . import operations
 
-        binding = project_binding(directory)
-        store = Store(binding.parent.parent if binding else directory)
-        state = store.snapshot()
+        if caller is None:
+            binding = project_binding(directory)
+            caller = Store(binding.parent.parent if binding else directory)
+        store = caller
+        state = store.snapshot() if snapshot is None else snapshot
         if not permission(store, state):
             return ""
         found = operations.session_records(store, state)
@@ -191,12 +193,16 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     if not router_host_enabled(store.project, (root / ROUTER, runtime / ROUTER), directory,
                                root if owner == "plugin" else None):
         return None
+    router = (version, components.ROUTER, "full", router_sha)
+    marker = f"[Engineering Router {version} sha256={router_sha}]"
+    body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)
+    if (state.get("jobs") or state.get("reported_work")) and len(body) < SESSION_TEXT:
+        recovery = recorded_work(directory, SESSION_TEXT - len(body) - 1, caller=store, snapshot=state)
+        if recovery and len(body) + 1 + len(recovery) <= SESSION_TEXT:
+            body += "\n" + recovery
     if "dreamon" in state or "dreamon_stages" in state:
         from . import capture, dreamon
 
         if dreamon.automatic(state):
             capture.start_collect(store, compact=True)
-    router = (version, components.ROUTER, "full", router_sha)
-    marker = f"[Engineering Router {version} sha256={router_sha}]"
-    body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)
     return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": body}}

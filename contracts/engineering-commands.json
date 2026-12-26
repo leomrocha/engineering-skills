@@ -455,6 +455,41 @@
         {"action": "share_patch", "suffix": "area share patch", "effect": "write", "record": true, "summary": "Show the fields of the record. With the record, write a patch file from a reviewed COMMON change after a privacy test.", "mode": "area"},
         {"action": "share_pr", "suffix": "area share pr", "effect": "write", "record": true, "summary": "Show the fields of the record. With the record, show the exact text and diff, and open or prepare the pull request after the approval of the user. The command pushes nothing.", "mode": "area"}
       ]
+    },
+    {
+      "id": "memory",
+      "slash": "/eng_sk_memory",
+      "handler": "memory",
+      "description": "Measure journal coverage and memory use.",
+      "menu_choices": "Measure journal coverage and memory use.",
+      "scopes": [
+        "project"
+      ],
+      "result_fields": [
+        "direct",
+        "managed",
+        "collector", "scope", "read_timing", "later_references", "capture_diagnostics", "gaps"
+      ],
+      "recovery": "/eng_sk_help memory",
+      "host_routes": [
+        "terminal",
+        "menu"
+      ],
+      "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
+      "authority": "Use the local terminal. The prompt hook cannot deliver private records.",
+      "routes": [
+        {
+          "action": "stats",
+          "suffix": "stats",
+          "summary": "Count journal records and memory opportunities."
+        },
+        {
+          "action": "report",
+          "suffix": "report",
+          "summary": "Trace missing evidence and decisions in this session."
+        }
+      ]
     }
   ],
   "operations": [
@@ -496,7 +531,7 @@
       "name": "capture",
       "summary": "turn the event capture on or off, show it, and turn events into entries of the project log",
       "effect": "write",
-      "authorization": "The local user who owns the project state. It writes below _local and .engineering-skills of the project only.",
+      "authorization": "The local user who owns the project state. Project capture writes local event and log files. The detached collector also writes private receipts in project state.",
       "inputs": [
         {"name": "mode", "type": "text", "required": true, "argument": true, "choices": ["on", "off", "status", "collect", "check"], "help": "on creates the absent files; off keeps each file; collect adds the new events to the project log; check reads a reply of the assistant from standard input"},
         {"name": "log", "type": "text", "required": false, "option": "--log", "help": "with on: folder of the project log below _local. The default is _local/project-log"},
@@ -505,12 +540,12 @@
         {"name": "compact", "type": "flag", "required": false, "option": "--compact", "help": "with collect: compact the project log after the collection"},
         {"name": "reply", "type": "text", "required": false, "stdin": true, "note": "with check: the text of the reply"}
       ],
-      "reply": {"fields": ["capture", "events", "path", "log", "waiting", "last_submission"], "varies": "collect gives collected, kinds, log and waiting. collect --compact adds compaction. check gives total, findings, orders_read and logged"},
+      "reply": {"fields": ["capture", "events", "path", "log", "waiting", "last_submission", "collector"], "varies": "collect gives collected, kinds, log and waiting. collect --compact adds compaction. check gives total, findings, orders_read and logged"},
       "refusals": [
         {"when": "the folder stands outside _local", "reason": "project log must stay under _local"},
         {"when": "collect runs and the setting names no project log", "reason": "the capture setting names no project log. eng_sk capture on --log FOLDER sets it"}
       ],
-      "reads": ["capture setting", "capture file", "project log", "client transcript"],
+      "reads": ["capture setting", "capture file", "project log", "client transcript", "private collector receipts"],
       "interfaces": {
         "terminal": {"command": "eng_sk capture on|off|status|collect|check"},
         "action_service": {"absent": "The owner sets the capture at the trusted terminal."},

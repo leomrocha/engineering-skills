@@ -3495,6 +3495,19 @@ def recall_fit(payload, related, render):
                         best = candidate
                     else:
                         found.pop()
+    # Add decision reasons only in spare space. Keep each mandatory row, conflict and continuation verbatim.
+    for row in rows[:placed]:
+        ref = row["reference"]
+        if ref["kind"] not in {"decision", "option-decision"}:
+            continue
+        if not (hint := related.get("decision_hints", {}).get(ref["id"])):
+            continue
+        for detail in (hint, {key: value for key, value in hint.items() if key != "owner_reason"}):
+            row["decision_context"] = detail
+            if fits(candidate := reply(placed, command, given, refuted, sessions, named)):
+                best = candidate
+                break
+            del row["decision_context"]
     return best, (max(rules + conflicts - placed, 0), len(limits) - len(given), len(set(names)) - len(set(names[:placed])),
                   len(related["causes"]) - given_causes[placed], total - given_rows[placed])
 
@@ -7012,8 +7025,19 @@ def prepare(store, op, request):
         scope = job_recall_scope(dict(request=scoped_request, operation=op, input_digest=digest(data),
                                       functional_context=functional, stage_ref=stage_ref))
         # Without an object, only the project rules and the conflicts of this request apply.
+        lookup_start = time.monotonic()
+        comparison = None
         recall = recall_projection(store, state, scope, excluded=ident, current_request=request, operation=op,
                                    only=None if scope["object"] else ident)
+        lookup_seconds = time.monotonic() - lookup_start
+
+        def observed_reply(candidate):
+            from . import memory_trace
+            ranking = ranked_recall(recall)
+            reply = prepare_recall_reply(candidate, recall, ranking=ranking)
+            memory_trace.observe(store, state, candidate, ranking[0], reply, comparison, lookup_seconds)
+            return reply
+
         recall["other_sessions"] = other_sessions(other_session_tasks(store, state, lambda name: name == scope["object"]))
         if ident in state["jobs"]:
             previous = state["jobs"][ident]
@@ -7024,7 +7048,7 @@ def prepare(store, op, request):
                 reply = dict(previous, status="CONFLICT", receipt_conflict=projection,
                              gap="receipt conflict requires an owner decision",
                              functional_context=functional)
-                return prepare_recall_reply(reply, recall)
+                return observed_reply(reply)
             if projection and not request.get("recheck"):
                 selected = selected_conflict_receipt(comparison, projection)
                 if selected is not None and digest(_receipt_outcome(previous)) != digest(projection["selected_outcome"]):
@@ -7033,7 +7057,7 @@ def prepare(store, op, request):
                                  receipt=selected, receipt_conflict=projection,
                                  functional_context=functional)
                     choose_receipt(store, state, previous, selected, PROJECT_CHOICE, projection=projection)
-                    return prepare_recall_reply(reply, recall)
+                    return observed_reply(reply)
             if previous["status"] == "BLOCKED":
                 retry_receipt = previous
             if previous["status"] != "BLOCKED":
@@ -7052,7 +7076,7 @@ def prepare(store, op, request):
                 # Preserve observed coverage on replay. Rebuilding the questions
                 # alone would erase which checks the stored operation performed.
                 reply.setdefault("functional_context", functional)
-                return prepare_recall_reply(recorded_evidence(state, state["jobs"][ident], reply), recall)
+                return observed_reply(recorded_evidence(state, state["jobs"][ident], reply))
         job = dict(
             request_id=ident,
             operation=op,
@@ -7096,7 +7120,7 @@ def prepare(store, op, request):
                 stage_ready(state, job)
             state["jobs"][ident] = job
             job["functional_context"] = functional
-            return prepare_recall_reply(job, recall)
+            return observed_reply(job)
         revision = state["active"].get(op)
         if (revision is None and op in {"status", "inventory"}
                 and (data or request.get("conditions") or "output_path" in request
@@ -7107,7 +7131,7 @@ def prepare(store, op, request):
             )
             job = persist_prepare_blocked(store, state, job, state["jobs"].get(ident))
             job["functional_context"] = functional
-            return prepare_recall_reply(job, recall)
+            return observed_reply(job)
         if (revision is None and runner == "local" and op in {"status", "inventory"}
                 and not data and not request.get("conditions")
                 and "output_path" not in request and "stage_ref" not in request):
@@ -7123,7 +7147,7 @@ def prepare(store, op, request):
             job["gap"] = f"no eligible registered read-only entry point for {op}"
             job = persist_prepare_blocked(store, state, job, state["jobs"].get(ident))
             job["functional_context"] = functional
-            return prepare_recall_reply(job, recall)
+            return observed_reply(job)
         if revision is None and runner == "local" and op in {"plan", "report", "prepare"}:
             from .capabilities import resolve as resolve_capability
 
@@ -7148,7 +7172,7 @@ def prepare(store, op, request):
             job["next"] = f"Correct the input or permission that the gap names. Then run eng_sk execute {op}."
             job = persist_prepare_blocked(store, state, job, state["jobs"].get(ident))
             job["functional_context"] = functional
-            return prepare_recall_reply(job, recall)
+            return observed_reply(job)
         if (revision is None and runner == "local" and not request.get("conditions")
                 and not any(key in request for key in ("output_path", "stage_ref", "recheck", "questions"))):
             pinned_request = None
@@ -7449,7 +7473,7 @@ def prepare(store, op, request):
             require_same_request(store, old, op, request)
             if old["status"] != "BLOCKED":
                 old["functional_context"] = functional
-                return prepare_recall_reply(old, recall)
+                return observed_reply(old)
         if job["status"] == "BLOCKED":
             job = persist_prepare_blocked(store, state, job, old)
         else:
@@ -7465,7 +7489,7 @@ def prepare(store, op, request):
         reply["route"] = full_route
     if job.get("reuse"):
         reply["receipt"] = reused
-    return prepare_recall_reply(reply, recall)
+    return observed_reply(reply)
 
 
 def job_route(state, job):
@@ -10385,8 +10409,17 @@ def task_command(session, request_id):
     return shlex.join(["eng_sk", *session_option(session), "status", request_id, "--detail", "task"])
 
 
-def prepare_recall_reply(job, recall):
+def ranked_recall(recall):
+    """Rank the full candidate list once, before the reply applies its page limit."""
     rows = [row for row in recall["references"] if row["reference"]["kind"] != "procedure-revision"]
+    mandatory = [row for row in rows if row["reference"]["kind"] in MANDATORY_KINDS]
+    others = sorted((row for row in rows if row["reference"]["kind"] not in MANDATORY_KINDS),
+                    key=lambda row: -(row["recorded_at"] or 0))
+    return sorted(mandatory, key=lambda row: MANDATORY_KINDS.index(row["reference"]["kind"])) + others, len(mandatory)
+
+
+def prepare_recall_reply(job, recall, *, ranking=None):
+    rows, required = ranking or ranked_recall(recall)
     result = dict(job)
     if recall.get("other_sessions"):
         result["other_sessions"] = recall["other_sessions"]
@@ -10394,11 +10427,7 @@ def prepare_recall_reply(job, recall):
     if control and "control" not in result:
         result["control"] = control
     if rows or recall["diagnostics"]:
-        mandatory = [row for row in rows if row["reference"]["kind"] in MANDATORY_KINDS]
-        others = sorted((row for row in rows if row["reference"]["kind"] not in MANDATORY_KINDS),
-                        key=lambda row: -(row["recorded_at"] or 0))
-        shown = sorted(mandatory, key=lambda row: MANDATORY_KINDS.index(row["reference"]["kind"]))
-        shown += others[:max(0, RECALL_PAGE - len(mandatory))]
+        shown = rows[:max(RECALL_PAGE, required)]
         result["recall"] = dict(references=shown, diagnostics=recall["diagnostics"],
                                 more_references=len(rows) > len(shown), reference_count=len(rows))
         if len(rows) > len(shown):
@@ -11637,6 +11666,8 @@ def related_recall(store, state, text, *, operation=None, task=None):
     `task` names a verified current task. Only a record with the scope and the pins of that task can be ELIGIBLE.
     Without a text, each task of the project, user and session matches.
     """
+    from .decision_memory import prompt_decision
+
     state = readable_journal(store, state)
     objects = EveryObject() if text is None else RelatedObjects(*request_names(text))
     parts = ([], []) if text is None else request_parts(text)
@@ -11665,10 +11696,19 @@ def related_recall(store, state, text, *, operation=None, task=None):
         RELATED_KINDS.index(row["reference"]["kind"]) if row["reference"]["kind"] in MANDATORY_KINDS else 2,
         row["reference"]["kind"] == "decision-rule" and row["eligibility"] != "ELIGIBLE", row.get("match", {}).get("rank", 0),
         "replaced_by" in row,
-        RELATED_KINDS.index(row["reference"]["kind"]), row["recorded_at"] is None, -(row["recorded_at"] or 0),
+        RELATED_KINDS.index(row["reference"]["kind"]),
+        row["eligibility"] == "STALE",
+        row["eligibility"] != "ELIGIBLE",
+        row.get("pins") != "verified",
+        bool(task) and row["scope"] != scope,
+        row["recorded_at"] is None, -(row["recorded_at"] or 0),
         str(row["reference"]["id"]), str(row["reference"]["revision"]),
     ))
+    hints = {}
     for row in rows:
+        ref = row["reference"]
+        if ref["kind"] in {"decision", "option-decision"}:
+            hints[ref["id"]] = prompt_decision(store, state, row, PRIVATE_TEXT)
         if "match" in row:
             row["match"] = {key: row["match"][key] for key in ("reason", "terms")}
     matched = {name: match["rank"] == RESTRICTED for name, match in objects.items() if match}
@@ -11677,7 +11717,7 @@ def related_recall(store, state, text, *, operation=None, task=None):
         # Offer a shorter text only when it finds the same objects.
         again = RelatedObjects(*request_names(candidate))
         found = {name: match["rank"] == RESTRICTED for name in objects if (match := again[name])}
-        if candidate and candidate.isprintable() and found == matched and (
+        if candidate and candidate.isprintable() and found == matched and again.quantities() == objects.quantities() and (
                 not tasks or named_tasks(state, *request_parts(candidate)).keys() == tasks.keys()):
             commands.insert(0, recall_command(store, candidate, operation=operation, task=task))
     named = None if text is None else RelatedObjects(*request_names(text))
@@ -11704,7 +11744,7 @@ def related_recall(store, state, text, *, operation=None, task=None):
                 if row["reference"]["kind"] == "failure" and asked_row(related, row)
                 and (ident := row["reference"]["id"]) in state["jobs"]}
     refuted, gaps, malformed = recorded_counterexamples(store, state, task_rows(state, related))
-    return dict(related, parts=parts, exclusions=exclusions, unread_exclusions=unread,
+    return dict(related, decision_hints=hints, parts=parts, exclusions=exclusions, unread_exclusions=unread,
                 withheld_exclusions=omitted, attempts=attempts, causes=failure_groups(store, state["jobs"], attempts),
                 counterexamples=refuted, counterexample_gaps=gaps,
                 diagnostics=sorted({*projection["diagnostics"], *malformed}))

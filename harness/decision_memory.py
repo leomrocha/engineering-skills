@@ -545,6 +545,31 @@ def own_event(store, event):
         record.get("action") in ("select_option", "outcome") or event.get("session") == store.session)
 
 
+def prompt_decision(store, state, row, private_text):
+    """Offer one original reason only with an intact matching event. Its chain keeps all alternatives and evidence."""
+    ref = row["reference"]
+    ident = ref["id"]
+    event = _dict(state["decision_events"].get(ident))
+    record = _dict(event.get("record"))
+    if not record or not own_event(store, event):
+        return {}
+    pointer = dict(open=status_command(store, ident), authority="NONE")
+    if row["eligibility"] == "STALE":
+        return pointer
+    if event.get("fingerprint") != digest(record) or ref["digest"] != digest(event):
+        row.update(eligibility="UNKNOWN", reason="decision digest missing or changed")
+        return pointer
+    reasons = record.get("reasons") or record.get("rationale")
+    if isinstance(reasons, str):
+        reasons = [reasons]
+    if isinstance(reasons, list) and len(reasons) == 1:
+        reason = reasons[0]
+        if isinstance(reason, str) and reason.isprintable() and reason.strip() and not private_text.search(reason):
+            # A fragment can reverse the meaning of an exception. Keep the full reason or the pointer.
+            return dict(pointer, owner_reason=reason)
+    return pointer
+
+
 def event_item(store, state, ident, event, current, private_text, **fields):
     """One decision of the owner for a reader. `intact` compares the record with the digest of its recording."""
     record = event["record"]

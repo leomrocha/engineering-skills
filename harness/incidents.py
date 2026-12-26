@@ -239,7 +239,7 @@ def frames(raw):
         yield event, None, end
 
 
-def events(store):
+def events(store, *, offsets=None):
     """Read complete frames on demand and collapse exact retry duplicates."""
     diagnostics = []
     try:
@@ -250,7 +250,9 @@ def events(store):
         return [], [f"incident log unavailable: {error}"]
     rows = []
     by_id = {}
-    for event, diagnostic, _ in frames(raw):
+    if offsets is not None:
+        offsets['size'] = len(raw)
+    for event, diagnostic, end in frames(raw):
         if diagnostic:
             diagnostics.append(diagnostic)
             continue
@@ -258,6 +260,8 @@ def events(store):
         identity = (event.get("project"), event.get("session"), event_id)
         previous = by_id.get(identity)
         if previous is None:
+            if offsets is not None:
+                offsets[identity] = end
             by_id[identity] = event
             rows.append(event)
         else:
@@ -650,4 +654,5 @@ def capture_hook(store, event, route, response_size):
         if setting["log"] and (signals or isinstance(transcript, str) or automatic):
             from . import capture
 
-            capture.start_collect(store, transcript if isinstance(transcript, str) else None, received, compact=automatic)
+            capture.start_collect(store, transcript if isinstance(transcript, str) else None, received,
+                                  compact=automatic, submission=submission_id)

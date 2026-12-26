@@ -741,6 +741,8 @@ class RelatedObjects(dict):
     def __init__(self, clauses, originals=(), subjects=None):
         super().__init__()
         self.subject = None if subjects is None else RelatedObjects(subjects)
+        self.clauses = clauses
+        self._quantities = None
         self.terms = [object_terms(clause) for clause in clauses]
         self.identifiers = [row for terms in self.terms for row in _identifiers(terms)]
         self.words = {term.text: term for terms in self.terms for term in terms}
@@ -793,8 +795,40 @@ class RelatedObjects(dict):
         return f"the request names {kept[0]} and does not give {', '.join(absent)}; the request names " + ", ".join(
             dict.fromkeys(others)) + ", and the record does not" if others else None
 
+    def quantities(self):
+        """Preserve the case of the original request when a shorter command would change a unit."""
+        if self._quantities is None:
+            from . import operations  # noqa: F401  the import puts the folder kb/ on the module path
+            from catalog_ranking import asked
+
+            self._quantities = asked(" ".join(self.clauses))
+        return self._quantities
+
+    def unit_match(self, recorded, result):
+        """Use the catalogue interpretation after lexical matching. A case alternative grants no exact match."""
+        if not self.quantities():
+            return result
+        from catalog_ranking import SYMBOL, judge, unit_key, unit_name
+
+        matches = [(key, *judge([quantity], recorded)) for quantity in self.quantities() for key in [quantity[1]]]
+        warnings = list(dict.fromkeys(text for _, _, notes in matches for text in notes))
+        names = [f"{key} ({unit_name(key)})" for key, exact, _ in matches if exact and unit_name(key)]
+        if not names and not warnings:
+            return result
+        if not result:
+            # Retry a literal unit alias only when the rest of the name agrees. Keep the original text.
+            def canonical(text):
+                return search_key(SYMBOL.sub(lambda found: unit_key(found[0]), text))
+
+            if canonical(recorded) not in map(canonical, self.clauses):
+                return None
+            result = dict(rank=0, reason="same object with a unit alias", terms=[term.text for term in object_terms(recorded)])
+        if warnings:
+            return dict(result, rank=max(2, result["rank"]), reason="Possible unit interpretation. " + " ".join(warnings))
+        return dict(result, reason=result["reason"] + ". Unit interpretation: " + ", ".join(dict.fromkeys(names)))
+
     def __missing__(self, recorded):
-        result = self.match(recorded) if type(recorded) is str else None
+        result = self.unit_match(recorded, self.match(recorded)) if type(recorded) is str else None
         if result and result["rank"] == 1 and (reason := self.incomplete_name(recorded)):
             result = dict(result, rank=3, reason=reason)
         if result and result["rank"] and self.subject is not None:
