@@ -1,4 +1,5 @@
-"""Show how a subject library is listed, checked, resolved, packed and approved, with invented libraries in a disposable project.
+"""Show how a subject library is listed, checked, resolved, packed, approved and shared, with invented libraries in disposable
+projects.
 
     uv run --offline --no-sync python -B benchmarks/library_manifest.py [--source DIRECTORY]
 
@@ -118,6 +119,39 @@ def cases(project, place):
     project.call('eng_sk.py', 'activate', 'shim-thickness', revision, '--reviewer', 'reviewer')
     last = project.call('eng_sk.py', 'execute', 'shim-thickness', data=dict(request, request_id='r2')).get('status')
     yield 'procedure before and after its approval', [first, last], first != 'VERIFIED' and last == 'VERIFIED'
+    yield from shared(project, Project(place / 'second', project.source), place)
+
+
+def shared(giver, taker, place):
+    """Yield the cases of an exchange between two projects. The second one has an own library, file and procedure."""
+    reply = giver.library('build', 'joints', place / 'shim.zip', '--member', 'shim')
+    held = sorted(ZipFile(place / 'shim.zip').namelist()) if (place / 'shim.zip').exists() else []
+    yield 'archive of one selected member', held or reply.get('refused'), (
+        held == ['engineering-library.json', 'half.py', 'shim.json'] and reply['omitted'] == ['terms'])
+    own = dict(CONTRACT, cases=[dict(CONTRACT['cases'][0], expected={'shim': 1.0})])
+    (taker.folder / 'half.py').write_text(HALF.replace('/ 2', '/ 4'))
+    (taker.folder / 'shim.json').write_text(json.dumps(own))
+    taker.library('complete', 'engineering-libraries/joints.json', '--write')
+    first = taker.call('eng_sk.py', 'stage', data=own).get('revision')
+    taker.call('eng_sk.py', 'activate', 'shim-thickness', first, '--reviewer', 'reviewer')
+    before = {path: path.read_bytes() for path in (place / 'second').rglob('*') if path.is_file()}
+    reply = taker.library('import', place / 'shim.zip')
+    kept = all(path.read_bytes() == raw for path, raw in before.items())
+    found = [reply.get('state', reply.get('refused')), states(taker.library('check', 'joints')), kept]
+    yield 'import beside an own library with the same ID', found, found == ['imported', dict(shim='complete', terms='complete'), True]
+
+    def thickness(number):
+        request = dict(request_id=f's{number}', conditions={}, input=dict(gap=dict(value=8, unit='mm')))
+        return (taker.call('eng_sk.py', 'execute', 'shim-thickness', data=request).get('result') or {}).get('shim')
+
+    staged = taker.library('stage', reply.get('manifest', 'joints'), 'shim')
+    second, results = staged.get('revision'), [thickness(1)]
+    for new, old in ((second, first), (first, second)):
+        if new and old:
+            taker.call('eng_sk.py', 'activate', 'shim-thickness', new, '--previous', old, '--reviewer', 'reviewer')
+        results.append(thickness(len(results) + 1))
+    yield 'shared procedure before and after its activation', results[:2], results[:2] == [2.0, 4.0]
+    yield 'earlier procedure after the return', results[2], second is not None and results[2] == 2.0
 
 
 def main():

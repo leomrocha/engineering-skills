@@ -1150,7 +1150,9 @@ def interface_change(previous, current, *, earlier=(), rollback=False):
     )
 
 
-def stage(store, contract, *, bundle=None):
+def stage(store, contract, *, bundle=None, files=None):
+    """Test a contract and store it as an inactive revision. `files` holds the content of each file of a library, by its path.
+    It counts as not reviewed. Without it and without `bundle`, the files come from the project."""
     from . import components, operations
 
     require("cad_reader" not in contract or bundle is not None,
@@ -1194,12 +1196,13 @@ def stage(store, contract, *, bundle=None):
     require(timeout is None or type(timeout) in (int, float) and timeout > 0, "timeout_s is a positive number or null")
     require(shown is None or type(shown) is int and shown >= 0, "message_limit is a number of bytes or null")
     require(most is None or type(most) is int and most >= 0, "output_limit is a number of bytes or null")
-    files = {}
+    given, files = files if bundle is None else bundle, {}
     for name in [contract["entry"], *contract.get("dependencies", [])]:
-        if bundle is not None:
-            # Only the operator's typed compiler supplies a bundle. CLI JSON cannot set it.
+        if given is not None:
+            # The operator's typed compiler supplies a bundle, and harness/library.py files. CLI JSON sets neither.
             relative(name)
-            files[name] = base64.b64encode(bundle[name]).decode()
+            require(name in given, f"missing dependency {name}")
+            files[name] = base64.b64encode(given[name]).decode()
             continue
         path = store.project / relative(name)
         require(
