@@ -100,7 +100,7 @@ CREATE POLICY kb_visible ON {0}.kb_publication FOR SELECT USING (EXISTS (SELECT 
 CREATE POLICY kb_written ON {0}.kb_publication_member FOR INSERT WITH CHECK (true);
 CREATE POLICY kb_written ON {0}.kb_publication FOR INSERT WITH CHECK (true);
 GRANT SELECT(publication_id, publisher, base_revision, revision, checks, replaces, published_at) ON {0}.kb_publication TO PUBLIC;
-GRANT SELECT(publication_id, position, member, kind, record_key, action, sha256, closed, content) ON {0}.kb_publication_member TO PUBLIC;"""
+GRANT SELECT(publication_id, member, kind, record_key, action, sha256, closed, content) ON {0}.kb_publication_member TO PUBLIC;"""
 
 # The functions of SQLite that a CHECK or a statement of the load path uses. kb_key keeps an entry of a unique index short:
 # PostgreSQL refuses an index entry above about 2,700 bytes.

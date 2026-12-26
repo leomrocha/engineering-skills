@@ -146,7 +146,7 @@ class PublishTests(PublicationCase):
             found = self.run_command('received', project=self.other, profile='readers', collection=name)
             row = found['publications'][0]
             self.assertEqual((row['publication_id'], row['publisher'], row['revision'], row['replaces']), (done['publication_id'], 'team', '1.1', None))
-            self.assertEqual([(member['member'], member['state']) for member in row['members']], [(f'rule:rule:{key}:1', 'inactive'), (f'fact:fact-{key}', 'available')])
+            self.assertEqual([(member['member'], member['state']) for member in row['members']], [(f'fact:fact-{key}', 'available'), (f'rule:rule:{key}:1', 'inactive')])
             actions, reply = self.rules(key)
             self.assertEqual((actions, reply['inactive_candidates']), ([], 1))
             self.run_command('activate', '--publication', done['publication_id'], '--save', project=self.other, profile='readers', collection=name)
@@ -440,6 +440,8 @@ class RightsTests(PublicationCase):
         text, members = replies()
         done = self.publish(self.select(rules=['rule:secret'], facts=['fact-pool']), code=1)
         self.assertEqual(done['audience']['profiles'][0]['not_visible'], ['fact:fact-pool', 'rule:rule:secret:1'])
+        self.assertEqual(self.sql("SELECT has_column_privilege(%s::name, %s::text, 'position', 'SELECT'), has_column_privilege(%s::name, %s::text, 'member', 'SELECT')",
+                                  self.reader, f'{schema}.kb_publication_member', self.reader, f'{schema}.kb_publication_member'), [(False, True)])
         after, listed = replies()
         self.assertEqual(listed, members)
         for word in ('secret', 'hidden', 'pool', 'Pool'):

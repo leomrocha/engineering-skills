@@ -1358,7 +1358,9 @@ def visible_publications(server):
         return [], []
     rows = server.session.run('SELECT publication_id,publisher,revision,checks,replaces,published_at::text AS published_at FROM kb_publication')
     rows.sort(key=lambda row: ([int(part) if part.isdigit() else 0 for part in row['revision'].split('.')], row['publication_id']))
-    members = server.session.run('SELECT publication_id,member,kind,record_key,action FROM kb_publication_member ORDER BY publication_id,position')
+    # The place of a member in its release is no part of a reply: a gap would show a record that this identity cannot read.
+    members = server.session.run('SELECT publication_id,member,kind,record_key,action FROM kb_publication_member')
+    members.sort(key=lambda row: (row['publication_id'], list(FIELDS).index(row['kind']) if row['kind'] in FIELDS else len(FIELDS), row['member']))
     return rows, members
 
 
