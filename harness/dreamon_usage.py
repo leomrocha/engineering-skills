@@ -270,7 +270,7 @@ def accounting(store, state, selected, attempts, diagnostics, request_id, goal_i
                 time_to_verified_success=summary["time_to_verified_success"])
 
 
-def observations(store, row) -> list[dict]:
+def _read(store, row):
     """Read the scoped incident, journal, operation, and managed dispatch records."""
     state = store.snapshot()
     events, diagnostics = incidents.events(store)
@@ -287,6 +287,35 @@ def observations(store, row) -> list[dict]:
                 and attempt.get("request_id") in requests}
     _, _, invalid_links, _ = workflow_usage._retry_links([r for r in selected if r.get("kind") == "operation"])
     records = _project(goals, selected, attempts, [*diagnostics, *invalid_links])
+    return selected, records
+
+
+def follow_up(store, source):
+    """Match only ordinary local goal checks in the current project, actor and session."""
+    from kb import ordinary_review
+
+    keys = ordinary_review.receipt_ids(source.get("effect_review"))
+    receipts = {}
+    if keys:
+        events, records = _read(store, {"refs": sorted(keys)})
+        by_id = {event["event_id"]: event for event in events}
+        for outcome in records:
+            if outcome.get("kind") != "goal_outcome" or not outcome.get("traceable"):
+                continue
+            linked = [by_id[key] for key in outcome["evidence"]]
+            if any(row.get("origin") == "dreamon" or row.get("work", "ordinary") != "ordinary"
+                   for row in linked):
+                continue
+            for event in linked:
+                if (event["kind"] == "goal" and event["event_id"] in keys and len(_owners(event)) == 1
+                        and event.get("check_digest") == outcome["check_digest"]
+                        and event.get("status") in (("complete",) if outcome["verified"] else ("partial", "failed"))):
+                    receipts[event["event_id"]] = outcome
+    return ordinary_review.follow_up(source, receipts)
+
+
+def observations(store, row) -> list[dict]:
+    selected, records = _read(store, row)
     journal = [dict(id="journal:" + event["event_id"], kind="journal_revision",
                     revision=event.get("revision"), occurrences=event.get("failures"),
                     evidence=[event["event_id"]]) for event in selected if event.get("kind") == "work.reported"]

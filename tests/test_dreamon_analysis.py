@@ -44,7 +44,8 @@ class Ranking(unittest.TestCase):
         rows = [record("failure", occurrences=5, avoidable_expenditure=expense(4)),
                 record("success", kind="success", avoidable_expenditure=expense(8)),
                 record("priority", priority=2, avoidable_expenditure=expense(1))]
-        self.assertEqual(["priority", "success", "failure"], [row["id"] for row in analyse(rows)])
+        self.assertEqual(["priority", "success", "failure"],
+                         [row["id"] for row in analyse([dict(row, scope=scope()) for row in rows])])
 
     def test_ties_use_occurrences_then_id(self):
         rows = [record("z", occurrences=4), record("b", occurrences=4), record("a", occurrences=2)]
@@ -67,6 +68,53 @@ class Ranking(unittest.TestCase):
         finding, = analyse([row])
         self.assertEqual(["evidence"], finding["analysis_coverage"]["missing"])
         self.assertEqual({"id": "missing"}, row)
+
+
+    def test_interruption_safety_and_single_exception_survive_frequency(self):
+        for state in (dict(interrupted_effect=True), dict(effect_state="UNCERTAIN"),
+                      dict(effect_state="INTERRUPTED")):
+            with self.subTest(state=state):
+                rows = [record("routine", occurrences=900, priority=10),
+                        record("safety", risk="safety", occurrences=1, valid_exception=True),
+                        record("recovery", **state)]
+                ordered = rank_inputs(rows, include_ranking=True)
+                self.assertEqual(["recovery", "safety", "routine"], [row["id"] for row in ordered])
+                self.assertTrue(ordered[1]["ranking"]["valid_exception"])
+                self.assertNotIn("ranking", rows[0])
+
+    def test_measure_directions_and_queue_analysis_agree(self):
+        for field, a, b in (
+            ("avoidable_delay_seconds", 5, 6), ("verified_success_rate", 0, 1),
+            ("repeatability_rate", 0.4, 0.7), ("exposures", 5, 8),
+            ("intervention_cost", dict(amount=10, currency="EUR", basis="task"),
+             dict(amount=0, currency="EUR", basis="task")),
+        ):
+            with self.subTest(field=field):
+                rows = [record(name, scope=scope(), **{field: value}) for name, value in (("a", a), ("b", b))]
+                self.assertEqual("b", rank_inputs(rows)[0]["id"])
+                result = analyse(rows)[0]
+                self.assertEqual(("b", "CONSISTENT_ORDER"), (result["id"], result["ranking"]["comparison"]))
+
+    def test_scope_and_invalid_measure_prevent_cost_comparison(self):
+        price = dict(amount=1, currency="EUR", basis="goal")
+        for change in (dict(scope=None), dict(scope=scope(units="mm")), dict(evidence=[]),
+                       dict(scope=scope(tolerance=1)), dict(repeatability_rate=1.1),
+                       dict(exposures=False), dict(avoidable_delay_seconds=-1),
+                       dict(intervention_cost=dict(price, amount=float("nan")))):
+            with self.subTest(change=change):
+                rows = [record("a", scope=scope(), avoidable_expenditure=price),
+                        record("b", scope=scope(), avoidable_expenditure=dict(price, amount=20)) | change]
+                findings = analyse(rows)
+                self.assertEqual("a", findings[0]["id"])
+                self.assertFalse(any(row["ranking"]["comparable_expenditure"] for row in findings))
+
+    def test_more_costly_intervention_prevents_weighted_tradeoff(self):
+        def row(name, delay, amount):
+            return record(name, scope=scope(), avoidable_delay_seconds=delay,
+                          intervention_cost=dict(amount=amount, currency="USD", basis="goal"))
+        results = analyse([row("b", 9, 4), row("a", 3, 1)])
+        self.assertEqual(["a", "b"], [row["id"] for row in results])
+        self.assertEqual(["TRADE_OFF"] * 2, [row["ranking"]["comparison"] for row in results])
 
 
 class RepeatedContext(unittest.TestCase):
@@ -111,6 +159,40 @@ class Investigation(unittest.TestCase):
         self.assertEqual(row["id"], proposed["id"])
         self.assertEqual(row["evidence"], proposed["evidence"])
         return proposed["proposal"]
+
+    def test_local_repair_research_and_procedure_have_separate_authority(self):
+        for action in ("REPAIR", "CONTROLLED_RESEARCH", "PROCEDURE_PROPOSAL", "NO_ACTION", "OTHER"):
+            with self.subTest(action=action):
+                checks = {"knowledge": self.check("FAIL")}
+                remedy = self.proposal(checks)["remedy"] | {"action": action}
+                proposal = self.proposal(checks, investigation={"remedy": remedy})
+                self.assertEqual("NO_ACTION" if action == "OTHER" else action, proposal["action"])
+                self.assertTrue(proposal["action_reason"])
+                self.assertEqual(action == "REPAIR", proposal["implementation_candidate"])
+                self.assertEqual("NONE", proposal["authority"])
+
+    def test_uncertainty_or_nonlocal_action_never_allows_implementation(self):
+        for change in (dict(valid_exception=True), dict(effect_state="UNCERTAIN"),
+                       dict(eligible=False), dict(transfer=dict(source_scope=scope(), evidence=["receipt"])),
+                       dict(journal_links=["missing"]), dict(follow_up={"reuse_invalidated": True}),
+                       dict(investigation={"alternatives": "repair"}), dict(investigation={"contradictions": ["X"]})):
+            with self.subTest(change=change):
+                proposal = propose([record(scope=scope(), eligible=False)])[0]["proposal"] if "eligible" in change else (
+                    self.proposal({"knowledge": self.check("FAIL")}, **change))
+                self.assertEqual(("OPEN", "NO_ACTION", False),
+                                 (proposal["status"], proposal["action"], proposal["implementation_candidate"]))
+
+    def test_matching_history_avoids_duplicate_repair_and_blocks_ambiguous_reuse(self):
+        prior = record("prior", scope=scope(), cause="knowledge")
+        for items, expected in (([prior], "REUSE"), ([prior, dict(prior, id="other")], "NO_ACTION"),
+                                ([dict(prior, missing=["cost"])], "NO_ACTION"),
+                                ([dict(prior, status="STALE")], "NO_ACTION"),
+                                ([dict(prior, follow_up={"decision": "REVIEW"})], "NO_ACTION")):
+            with self.subTest(items=items):
+                result = self.proposal({"knowledge": self.check("FAIL")}, investigation={"prior_proposals": items})
+                self.assertEqual(expected, result["action"])
+                self.assertFalse(result["implementation_candidate"])
+                self.assertEqual(prior if expected == "REUSE" else None, result["reused_proposal"])
 
     def test_first_evidenced_decision_distinguishes_knowledge_setup_and_retrieval(self):
         order = ("knowledge", "inventory", "access", "configuration", "retrieval",

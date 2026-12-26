@@ -104,13 +104,29 @@ def _current_finding(store, area, row):
     current = evidence(store, [area], store.snapshot(), False, []).get((area, row.get("id")))
     require(current is not None and current["revision"] == row["revision"],
             "the finding revision differs from the current input")
-    for key in ("journal_links", "item", "check", "kb", "component", "finding_revision", "input_revision", "scope"):
+    for key in ("journal_links", "item", "check", "kb", "component", "finding_revision", "input_revision", "scope",
+                "cause_key", "transfer"):
         require(current.get(key) == row.get(key), "the finding identity differs from the current input")
-    if "journal_links" in current:
+    if "proposal" in row or any(key in current for key in ("journal_links", "investigation", "transfer", "follow_up")):
         from kb.dreamon_analysis import propose
-        proposal = propose([current])[0]["proposal"]
-        require(proposal["status"] == "REVIEW" and proposal == row.get("proposal"),
-                "journal correction requires the current scoped investigation and review")
+        reviewed = propose([current])
+        proposal = reviewed[0]["proposal"] if reviewed else {}
+        require(current.get("eligible") is not False and proposal.get("status") == "REVIEW"
+                and proposal.get("action") == "REPAIR" and proposal.get("implementation_candidate") is True
+                and proposal == row.get("proposal"),
+                "correction requires the current scoped investigation and review")
+
+
+def _check_roles(checks):
+    # unittest can resolve both tests.test_module and test_module to the same source.
+    require(isinstance(checks, dict) and checks.keys() == set(CHECKS)
+            and all(isinstance(case, str) and re.fullmatch(
+                r"(?:[\w-]+\.)*test_[\w-]+\.[A-Z]\w*\.test_\w+", case, re.ASCII)
+                    for case in checks.values()), "grant requires four named unittest methods")
+    names = set(checks.values())
+    require(len(names) == len(CHECKS) and not any(
+        prefix + case in names for case in names for prefix in ("tests.", "installers.multiclient.tests.")
+    ), "grant requires distinct unittest methods for the four checks")
 
 
 def _proposal(store, area, row, grant, improve, custody):
@@ -151,10 +167,9 @@ def _proposal(store, area, row, grant, improve, custody):
     require(not errors, "; ".join(errors))
     checks = grant["checks"]
     tests = proposal["tests"]
-    require(isinstance(checks, dict) and checks.keys() == set(CHECKS)
-            and isinstance(tests, list) and all(isinstance(test, str) for test in tests)
-            and all(isinstance(check, str) and check.count(".") >= 2 and check in tests for check in checks.values())
-            and len(set(checks.values())) == len(CHECKS),
+    _check_roles(checks)
+    require(isinstance(tests, list) and all(isinstance(test, str) for test in tests)
+            and all(check in tests for check in checks.values()),
             "grant requires distinct failure, unaffected, counterexample and caller unittest methods in the proposal")
     if "journal_links" in row:
         require(proposal.get("journal_links") == row["journal_links"] and files == [row["component"]],
@@ -181,6 +196,9 @@ def _proposal(store, area, row, grant, improve, custody):
 
 def _verify_checks(result, checks):
     replay = result.get("replay", {})
+    require(isinstance(replay, dict) and isinstance(result.get("test_result"), dict)
+            and all(isinstance(replay.get(step), dict) for step in ("before", "after")),
+            "verification lacks before and after results or sandbox data")
     require(result.get("test_result", {}).get("isolation") in ("bwrap", "sandbox-exec"),
             "proposal verification must use the existing test sandbox")
     require(replay.get("before", {}).get(checks["failure"]) == "failure",
@@ -198,9 +216,71 @@ def _git_head(store):
     return head.stdout.strip()
 
 
+def _receipt_name(area, row):
+    return digest([area, row.get("item"), row.get("revision")]) + ".json"
+
+
+def interrupted(store, row):
+    """Probe only. An unreadable receipt also requires reconciliation before new work."""
+    area = row.get("area")
+    if area not in AREAS or row.get("item") is None or row.get("revision") is None:
+        return False
+    try:
+        (store.base / "dreamon-effects" / _receipt_name(area, row)).lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def _receipt_path(store, area, row):
-    folder = private(store.base / "dreamon-effects")
-    return folder / (digest([area, row.get("item"), row.get("revision")]) + ".json")
+    return private(store.base / "dreamon-effects") / _receipt_name(area, row)
+
+
+def _receipt_identity(row):
+    return digest({key: row.get(key) for key in (
+        "area", "id", "item", "revision", "check", "kb", "component", "input_revision", "transfer",
+    )})
+
+
+def _validate_receipt(store, row, receipt):
+    """Authenticate the earlier scope and proof before reporting an effect or retrying."""
+    require(isinstance(receipt, dict) and receipt.get("status") in ("applying", "applied"),
+            "invalid DreamOn effect receipt")
+    grant = receipt.get("grant")
+    require(isinstance(grant, dict) and grant.keys() == KEYS
+            and type(grant["version"]) is int and grant["version"] == 1
+            and grant["head"] == receipt.get("head")
+            and all(grant[key] == row[key] for key in ("area", "item", "revision")),
+            "effect receipt differs from the original grant or finding")
+    _check_roles(grant["checks"])
+    # The earliest clean retry marker carried no project or sandbox proof. It can
+    # only restart verification from the unchanged checkpoint, never prove a commit.
+    if (receipt.keys() == {"status", "head", "grant", "verification"}
+            and receipt["status"] == "applying" and receipt["verification"] == {}
+            and not row.get("reservation") and not row.get("journal_links")):
+        require(_git_head(store) == receipt["head"], "legacy receipt cannot establish a commit")
+        return
+    require(receipt.get("reservation") == row.get("reservation"), "effect belongs to another reservation")
+    require(receipt.get("project") == store.key
+            and all(key in receipt and receipt[key] == row.get(key)
+                    for key in ("scope", "journal_links", "finding_revision", "cause_key"))
+            and ("identity" not in receipt or receipt["identity"] == _receipt_identity(row)),
+            "effect receipt differs from the project or finding scope")
+    _verify_checks(dict(replay=receipt.get("verification"),
+                        test_result=dict(isolation=receipt.get("isolation"))), grant["checks"])
+    if receipt["status"] == "applied":
+        result = receipt.get("result")
+        require(isinstance(result, dict) and result.get("status") == "applied",
+                "effect receipt lacks a completed result")
+        commit = result.get("commit")
+        require(isinstance(commit, str) and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit),
+                "effect receipt lacks a correction commit")
+        parents = dreamon.git(store, "rev-list", "--parents", "-1", commit)
+        require(parents.returncode == 0 and parents.stdout.split() == [commit, grant["head"]]
+                and dreamon.git(store, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0,
+                "effect receipt commit differs from the checkpoint or current history")
 
 
 def _recover(store, receipt, path, proposal, patch, files, improve):
@@ -273,8 +353,8 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             earlier = _private_json(receipt_path)
         except FileNotFoundError:
             earlier = None
-        if earlier and "reservation" in earlier:
-            require(earlier["reservation"] == row.get("reservation"), "effect belongs to another reservation")
+        else:
+            _validate_receipt(store, row, earlier)
         if earlier is not None and earlier.get("status") == "applied":
             return _close_observations(store, row, earlier, engine, improve, custody)
         if earlier is not None and earlier.get("status") == "applying":
@@ -283,8 +363,10 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             path, _, proposal, patch, files = _proposal(store, area, row, original, improve, custody)
             recovered = _recover(store, earlier, path, proposal, patch, files, improve)
             if recovered is not None:
-                save(receipt_path, encode(dict(earlier, status="applied", result=recovered)))
-                return _close_observations(store, row, _private_json(receipt_path), engine, improve, custody)
+                completed = dict(earlier, status="applied", result=recovered)
+                _validate_receipt(store, row, completed)
+                save(receipt_path, encode(completed))
+                return _close_observations(store, row, completed, engine, improve, custody)
         require(remaining_seconds is None or (
             type(remaining_seconds) in (float, int) and math.isfinite(remaining_seconds)
         ), "remaining implementation seconds must be finite")
@@ -292,6 +374,9 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             deadline = started + remaining_seconds
         check_resources()
         grant = _grant(store, area, row, automatic)
+        if earlier is not None:
+            require(all(grant[key] == earlier["grant"][key] for key in KEYS - {"expires_at", "automatic", "policy"}),
+                    "current grant changes the interrupted correction")
         _current_finding(store, area, row)
         baseline = _git_head(store)
         require(grant["head"] == baseline, "current Git HEAD differs from the grant")
@@ -307,6 +392,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             save(receipt_path, encode(dict(status="applying", head=baseline, grant=grant,
                                           verification=proof["replay"], isolation=proof["test_result"]["isolation"],
                                           reservation=row.get("reservation"), project=store.key,
+                                          identity=_receipt_identity(row),
                                           journal_links=row.get("journal_links"), scope=row.get("scope"),
                                           finding_revision=row.get("finding_revision"), cause_key=row.get("cause_key"))))
 
@@ -320,6 +406,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
             applied = _private_json(receipt_path)
             require(applied["status"] == "applying", "the apply path returned no guarded effect")
             completed = dict(applied, status="applied", result=result)
+            _validate_receipt(store, row, completed)
             save(receipt_path, encode(completed))
             return _close_observations(store, row, completed, engine, improve, custody)
         if result.get("status") == "refused" and deadline is not None and monotonic() >= deadline:

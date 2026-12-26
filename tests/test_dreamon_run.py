@@ -35,6 +35,36 @@ class StageTest(Project):
             for name in names:
                 print(json.dumps(dict(item=name, check="fit", **extra)), file=stream)
 
+    def test_select_one_protected_finding_without_trusting_imported_controls(self):
+        for risk in ("safety", "privacy", "authority"):
+            self.supply(risk, risk=risk)
+        self.supply("frequent", occurrences=900, interrupted_effect=True, effect_state="UNCERTAIN",
+                    ranking={"serious": True}, follow_up={"decision": "KEEP_OBSERVING"})
+        for _ in range(3):
+            run, = self.call("run")["iterations"]
+            self.assertTrue(run["readiness_stop"])
+            row = self.call("review")["pending"]
+            self.assertEqual(sum(r["item"] == "frequent" and r["position"] == 1 for r in row), 1)
+        self.assertNotIn("follow_up", next(r for r in row if r["item"] == "frequent"))
+
+    def test_missing_local_evidence_prevents_reuse(self):
+        for name, review in zip(("null", "empty", "no link"), (None, {}, {"later": [{}]})):
+            self.supply(name, effect_review=review, follow_up={"decision": "KEEP_OBSERVING"})
+        for _ in range(3):
+            self.call("run")
+        pending = self.call("review")["pending"]
+        self.assertEqual(len(pending), 3)
+        for row in pending:
+            self.assertTrue(row["follow_up"]["reuse_invalidated"])
+            self.assertEqual(row["proposal"]["action"], "NO_ACTION")
+
+    def test_implementation_requires_current_action_and_valid_review(self):
+        proposal = dict(status="REVIEW", action="REPAIR", implementation_candidate=True)
+        self.assertTrue(runner._repair(dict(proposal=proposal)))
+        for action in ("REUSE", "CONTROLLED_RESEARCH", "PROCEDURE_PROPOSAL", "NO_ACTION", None):
+            self.assertFalse(runner._repair(dict(proposal=dict(proposal, action=action))))
+        self.assertFalse(runner._repair(dict(proposal=proposal, follow_up={"reuse_invalidated": True})))
+
     def test_project_controls_and_overrides(self):
         for area in ("engine", "memory", "knowledge"):
             self.cli("off", "analyse", area)

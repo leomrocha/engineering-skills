@@ -594,6 +594,10 @@ uv run --offline --no-sync python -B benchmarks/project_loop.py
 
 ## Improve an area with DreamOn
 
+Run `eng_sk /eng_sk_dreamon review` for private selection reasons and alternatives. The report lists risks, comparable measures, proposed action and later outcomes without exporting free text. Conflicting objectives preserve queue order. Only a current repair proposal can proceed to grant checks. Reassess earlier proposals that lack an action. A private effect receipt takes priority for reconciliation.
+
+To follow a correction, include an `effect_review` in the scoped finding. Supply the correction revision and time, baseline and later ordinary exposures, local goal check receipts and observed costs. See [the comparison rules](../kb/IMPROVEMENT-LOOP.md). Missing checks, recurrence or uncertain benefit require review. DreamOn never replays work for measurement or reverses a change on that basis.
+
 Run `eng_sk /eng_sk_dreamon` or `eng_sk /eng_sk_dreamon run` to start or resume **one iteration**. Both commands consolidate existing evidence, analyse one cause, investigate and propose a correction, check authority, verify any effect, report and return. A resume consumes that iteration. The command leaves other causes in the queue. An empty queue gives an idle response. Capture runs separately.
 
 | Command after `eng_sk /eng_sk_dreamon` | Action |

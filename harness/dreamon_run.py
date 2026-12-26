@@ -103,8 +103,15 @@ def history(db, area=None):
     return list(_runs(db, area))
 
 
+def _repair(row):
+    proposal = row.get("proposal", {})
+    return (proposal.get("status") == "REVIEW" and proposal.get("action") == "REPAIR"
+            and proposal.get("implementation_candidate") is True
+            and not row.get("follow_up", {}).get("reuse_invalidated"))
+
+
 def _next(row):
-    if row.get("eligible") is False or (row["position"] == 3 and row.get("proposal", {}).get("status") != "REVIEW"):
+    if row.get("eligible") is False or (row["position"] == 3 and not _repair(row)):
         return "review"
     return STAGES[row["position"]+1]
 
@@ -432,6 +439,11 @@ def evidence(store, areas, state, compact, errors):
                     if source.get("investigation_error"):
                         errors.append(f"source {ident}: {source['investigation_error']}")
                     # Imported evidence can never supply an effect receipt or stage position.
+                    for field in ("follow_up", "interrupted_effect", "effect_state"):
+                        source.pop(field, None)
+                    if "effect_review" in source:
+                        from .dreamon_usage import follow_up
+                        source = follow_up(store, source)
                     clean = {k: v for k, v in source.items() if k not in
                              ("position", "fresh", "proposal", "receipt", "revision", "ranking",
                               "ordinary_effect", "work", "managed_attribution_complete")}
@@ -573,7 +585,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             continue
         if row.get("eligible") is False:
             continue
-        if full and not resumed and row["position"] == 3 and row.get("proposal", {}).get("status") == "OPEN":
+        if full and not resumed and row["position"] == 3 and not _repair(row):
             continue
         if action in STAGES[:2]:
             continue
@@ -609,10 +621,14 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         return dict(status="IDLE", iterations=[], stop="idle", missing=errors, remaining=len(queue))
     count = 0
     active = store.snapshot()
-    if len(candidates) > 1 and (action == "analyse" or full and
+    if (action in ("analyse", "implement") or full and
             (not auto or any(options(active, r["area"])["analyse"] for r in candidates))):
         from kb.dreamon_analysis import rank_inputs
-        candidates = rank_inputs(candidates)
+        from .dreamon_effect import interrupted
+        for candidate in candidates:
+            if candidate["position"] == 3:
+                candidate["interrupted_effect"] = interrupted(store, candidate)
+        candidates = rank_inputs(candidates, include_ranking=True)
     if resumed:
         prior = next((r for r in candidates if r["id"] == resumed["item"] and
                       r["area"] == resumed["area"] and r["revision"] == resumed["revision"]), None)
@@ -669,7 +685,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 if (key := exhausted(store, start, budget, count, depth)):
                     reason = "budget_" + key
                     break
-                if stage == "implement" and row.get("proposal", {}).get("status") != "REVIEW":
+                if stage == "implement" and not _repair(row):
                     run["readiness_stop"] = True
                     reason = "decision_required"
                     errors.append("proposal requires evidence or a decision")
@@ -680,6 +696,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     require(policy.resolve(store, state)["harness"], "harness off")
                     if stage == "analyse":
                         records = analyse([row])
+                        if records and "ranking" in row:
+                            records[0]["ranking"] = row["ranking"]
                     elif stage == "propose":
                         records = propose([row])
                         if area == "knowledge" and row.get("acquisition_key") and records:

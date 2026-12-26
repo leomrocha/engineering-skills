@@ -86,6 +86,91 @@ class Grants(engine_fixture.EngineCase):
             self.unchanged()
             self.skipTest(result["cause"])
 
+    def test_receipt_probe_preserves_missing_and_unreadable_inputs(self):
+        folder = self.store.base / "dreamon-effects"
+        for row in (self.row, {}, dict(self.row, area="memory")):
+            self.assertFalse(dreamon_effect.interrupted(self.store, row))
+        self.assertFalse(folder.exists())
+        self.store.base.mkdir(mode=0o700, exist_ok=True)
+        path = dreamon_effect._receipt_path(self.store, self.area, self.row)
+        for marker in (None, [], {"status": "other"}):
+            with self.subTest(marker=marker):
+                save(path, encode(marker))
+                self.assertTrue(dreamon_effect.interrupted(self.store, self.row))
+                self.assertFalse(dreamon_effect.interrupted(self.store, dict(self.row, item="independent")))
+                self.assertIn("invalid DreamOn effect receipt", self.effect()["cause"])
+                self.assertEqual(marker, json.loads(path.read_bytes()))
+        self.unchanged()
+
+    def test_refuse_substitution_after_clean_interruption(self):
+        grant = self.give()
+        path = dreamon_effect._receipt_path(self.store, self.area, self.row)
+        save(path, encode(dict(status="applying", head=self.head, grant=grant, verification={})))
+        for replacement in (dict(proposal="another.json"), dict(checks=CHECKS | {"caller": "test_x.X.test_y"}),
+                            dict(patch_sha256="0" * 64)):
+            with self.subTest(replacement=replacement):
+                self.give(**replacement)
+                self.assertIn("changes the interrupted correction", self.effect()["cause"])
+                self.assertEqual(grant, json.loads(path.read_bytes())["grant"])
+        self.unchanged()
+        self.give()
+        result = self.effect()
+        self.verify_sandbox(result)
+        self.assertEqual(result["status"], "applied", result)
+        self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)
+
+    def test_caller_requires_a_distinct_test_method(self):
+        for caller in ("tests." + CHECKS["failure"], "test_torque.TorqueTest", "tests.test_torque.TorqueTest"):
+            with self.subTest(caller=caller):
+                self.give(checks=CHECKS | {"caller": caller})
+                self.assertIn("unittest methods", self.effect()["cause"])
+        self.unchanged()
+
+    def test_completed_receipt_requires_scope_checks_and_commit(self):
+        self.give()
+        result = self.effect()
+        self.verify_sandbox(result)
+        self.assertEqual(result["status"], "applied", result)
+        path = dreamon_effect._receipt_path(self.store, self.area, self.row)
+        original = json.loads(path.read_bytes())
+        self.authority.unlink()
+        for change in (dict(project="different"), dict(scope={"discipline": "electrical"}),
+                       dict(verification=None), dict(verification=original["verification"] | {"after": {}}),
+                       dict(result=result | {"commit": self.head}), dict(reservation="different"),
+                       dict(identity="different")):
+            with self.subTest(change=list(change)):
+                save(path, encode(original | change))
+                self.assertEqual("refused", self.effect()["status"])
+                self.assertEqual(result["commit"], self.git("rev-parse", "HEAD"))
+        save(path, encode(original))
+        self.assertEqual(result, self.effect())
+        self.git("commit", "--allow-empty", "-qm", "Independent work")
+        self.assertEqual(result, self.effect())
+        self.assertEqual(result["commit"], self.git("rev-parse", "HEAD^"))
+
+    def test_valid_local_grant_cannot_promote_a_transfer_or_research(self):
+        from kb.dreamon_analysis import propose
+        self.give_runner_grant()
+        path = self.out / "investigations" / (self.row["id"] + ".json")
+        original = json.loads(path.read_bytes())
+        for fields in ({"source_scope": original["scope"], "evidence": ["source"]},
+                       {"source_scope": original["scope"] | {"discipline": "thermal"}, "evidence": ["source"]},
+                       {"source_scope": original["scope"]}, {}):
+            with self.subTest(fields=fields):
+                path.write_bytes(encode(original | dict(transfer=fields)))
+                self.row = propose([self.current_row("torque-limit")])[0]
+                self.give()
+                self.assertIn("scoped investigation", self.effect()["cause"])
+        for action in ("CONTROLLED_RESEARCH", "PROCEDURE_PROPOSAL", "NO_ACTION"):
+            original["investigation"]["remedy"]["action"] = action
+            path.write_bytes(encode(original))
+            self.row = self.current_row("torque-limit")
+            self.give()
+            self.assertIn("scoped investigation", self.effect()["cause"])
+            self.row = propose([self.row])[0]
+            self.assertIn("scoped investigation", self.effect()["cause"])
+        self.unchanged()
+
     def test_missing_expired_and_automatic_grants_refuse_independently(self):
         self.assertIn("is absent", self.effect()["cause"])
         self.give(expires_at="2000-01-01T00:00:00Z")

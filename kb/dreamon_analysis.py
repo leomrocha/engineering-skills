@@ -5,6 +5,7 @@ only the supplied records and never dispatches work or grants authority.
 """
 from collections import defaultdict
 from copy import deepcopy
+import json
 from math import isfinite
 
 if __package__:
@@ -25,7 +26,7 @@ PROPOSAL_FIELDS = (
     "baseline", "expected_gain", "implementation_cost", "verification_cost",
     "protected_behavior", "counterexample", "independent_check", "recovery",
 )
-RISK_TYPES = ("correctness", "authority", "privacy", "recovery")
+RISK_TYPES = ("correctness", "safety", "authority", "privacy", "recovery")
 EXPENSE_FIELDS = ("currency", "basis")
 REMEDY_SCOPE = ("component", "requirement", "revision", "conditions")
 
@@ -64,12 +65,35 @@ def _compare_scope(first, second, fields=SCOPE_FIELDS):
                 missing=missing, changed=changed)
 
 
-def _cost_basis(record):
-    expense = _mapping(record.get("avoidable_expenditure"))
+def _cost_basis(record, field="avoidable_expenditure"):
+    expense = _mapping(record.get(field))
     qualifiers = tuple(expense.get(key) for key in EXPENSE_FIELDS)
-    if _number(expense.get("amount")) is not None and all(isinstance(value, str) and value for value in qualifiers):
+    if _nonnegative(expense.get("amount")) is not None and all(
+            isinstance(value, str) and value.strip() for value in qualifiers):
         return qualifiers
     return None
+
+
+def _comparison_values(record):
+    """Use one compatible set of measures. A smaller intervention costs less."""
+    values = {}
+    missing = []
+    for field in ("avoidable_expenditure", "intervention_cost"):
+        if field in record:
+            if _cost_basis(record, field):
+                values[field] = record[field]["amount"]
+            else:
+                missing.append(field)
+    for field in ("avoidable_delay_seconds", "verified_success_rate", "repeatability_rate", "exposures"):
+        if field not in record:
+            continue
+        value = _nonnegative(record[field])
+        if (value is None or (field.endswith("_rate") and value > 1)
+                or (field == "exposures" and type(value) is not int)):
+            missing.append(field)
+        else:
+            values[field] = value
+    return values, missing
 
 
 def _rank_factors(record):
@@ -78,8 +102,16 @@ def _rank_factors(record):
         risks = [risks]
     risks = [risk for risk in RISK_TYPES if isinstance(risks, list) and risk in risks]
     serious = record.get("severity") in ("critical", "serious", "severe")
+    interrupted = (record.get("interrupted_effect") is True
+                   or record.get("effect_state") in ("INTERRUPTED", "UNCERTAIN"))
+    values, missing = _comparison_values(record)
     return dict(
+        interrupted_effect=interrupted,
         risk=risks,
+        values=values,
+        invalid_measures=missing,
+        comparison="NO_COMPARABLE_PEER",
+        valid_exception=record.get("valid_exception") is True,
         serious=serious,
         priority=_number(record.get("priority")),
         occurrences=_nonnegative(record.get("occurrences")),
@@ -90,6 +122,7 @@ def _rank_factors(record):
 def _rank_prefix(finding):
     factors = finding["ranking"]
     return (
+        not factors["interrupted_effect"],
         not (factors["risk"] or factors["serious"]),
         not factors["serious"],
         -(factors["priority"] or 0),
@@ -100,15 +133,34 @@ def _perform_ranking(findings):
     findings.sort(key=lambda row: (*_rank_prefix(row), -(row["ranking"]["occurrences"] or 0), str(row.get("id"))))
     comparable = defaultdict(list)
     for position, row in enumerate(findings):
-        if (basis := _cost_basis(row)) is not None:
-            comparable[_rank_prefix(row), basis].append(position)
+        factors = row["ranking"]
+        scope = row.get("scope")
+        if not factors["values"] or factors["invalid_measures"] or not row.get("evidence"):
+            continue
+        if _compare_scope(scope, scope)["result"] != "MATCH":
+            factors["comparison"] = "INCOMPLETE_SCOPE"
+            continue
+        key = (_rank_prefix(row), json.dumps(scope, sort_keys=True), tuple(factors["values"]),
+               _cost_basis(row), _cost_basis(row, "intervention_cost"))
+        comparable[key].append(position)
+
     for positions in comparable.values():
         if len(positions) < 2:
             continue
-        rows = sorted((findings[position] for position in positions),
-                      key=lambda row: -row["avoidable_expenditure"]["amount"])
-        for position, row in zip(positions, rows):
-            row["ranking"]["comparable_expenditure"] = True
+        # A monotone order exists only when every axis agrees, including ties.
+        # Otherwise retain the queue order and surface the competing objectives.
+        def order(row):
+            return tuple(value if field == "intervention_cost" else -value
+                         for field, value in row["ranking"]["values"].items())
+
+        peers = [findings[position] for position in positions]
+        rows = sorted(peers, key=order)
+        conflict = any(any(a > b for a, b in zip(order(left), order(right)))
+                       for left, right in zip(rows, rows[1:]))
+        for position, row in zip(positions, peers if conflict else rows):
+            factors = row["ranking"]
+            factors["comparable_expenditure"] = "avoidable_expenditure" in factors["values"]
+            factors["comparison"] = "TRADE_OFF" if conflict else "CONSISTENT_ORDER"
             findings[position] = row
     return findings
 
@@ -303,13 +355,14 @@ def _effect_review(review, scope):
     )
 
 
-def rank_inputs(records: list[dict]) -> list[dict]:
-    """Order eligible inputs without copying, investigating or modifying their records."""
+def rank_inputs(records: list[dict], *, include_ranking=False) -> list[dict]:
+    """Return original eligible inputs or shallow copies with queue comparison evidence."""
     sortable = [
         dict(row, ranking=_rank_factors(row), original=row)
         for row in records if isinstance(row, dict) and row.get("eligible") is not False
     ]
-    return [row["original"] for row in _perform_ranking(sortable)]
+    return [dict(row["original"], ranking=row["ranking"]) if include_ranking else row["original"]
+            for row in _perform_ranking(sortable)]
 
 
 def _observation_disposition(observation):
@@ -428,15 +481,52 @@ def _transfer_review(transfer, target):
     return dict(comparison, status=status, generalization="OPEN")
 
 
-def _scoped_proposal(proposals, scope, cause):
+def _scoped_proposals(proposals, scope, cause):
     if cause is None or not isinstance(proposals, list):
-        return None
+        return []
     matches = [
         item for item in proposals
         if isinstance(item, dict) and item.get("id") and item.get("evidence")
         and item.get("cause") == cause and _compare_scope(item.get("scope"), scope)["result"] == "MATCH"
     ]
-    return matches[0] if len(matches) == 1 else None
+    return matches
+
+
+def _select_action(row, remedy, matches, missing, contradictions):
+    requested = remedy.get("action", "REPAIR")
+    if row.get("eligible") is False:
+        return "NO_ACTION", "The finding falls outside the eligible queue."
+    if _rank_factors(row)["interrupted_effect"]:
+        return "NO_ACTION", "The runner must resolve the interrupted effect first."
+    if row.get("valid_exception") is True:
+        return "NO_ACTION", "The finding identifies a valid exception."
+    if requested == "NO_ACTION":
+        return "NO_ACTION", "The investigation recommends leaving the behavior unchanged."
+    if missing or contradictions:
+        return "NO_ACTION", "The investigation lacks evidence or contains contradictory results."
+    for source in (row, *matches):
+        review = _mapping(source.get("follow_up"))
+        if review.get("reuse_invalidated") or review.get("decision") == "REVIEW":
+            return "NO_ACTION", "Ordinary use requires review before reuse or a new effect."
+    if row.get("transfer") is not None:
+        return "NO_ACTION", "The owner must review transfer separately for the target scope."
+    if requested not in ("REPAIR", "CONTROLLED_RESEARCH", "PROCEDURE_PROPOSAL", "REUSE"):
+        return "NO_ACTION", "The remedy names an unsupported action."
+    if len(matches) > 1:
+        return "NO_ACTION", "Several prior proposals match the cause and scope."
+    if matches:
+        prior = matches[0]
+        if (prior.get("contradictions") or prior.get("missing") or prior.get("eligible") is False
+                or prior.get("status") in ("OPEN", "REJECTED", "STALE", "INVALID")):
+            return "NO_ACTION", "The prior proposal lacks current evidence for reuse."
+        return "REUSE", "One prior proposal covers the same cause and scope. Review it before new work."
+    if requested == "REUSE":
+        return "NO_ACTION", "No prior proposal matches this cause and scope."
+    if requested == "CONTROLLED_RESEARCH":
+        return requested, "The investigation requests research before changing the local behavior."
+    if requested == "PROCEDURE_PROPOSAL":
+        return requested, "The investigation requests a procedure review before any implementation."
+    return "REPAIR", "The investigation supports a local remedy and identifies no matching prior proposal."
 
 
 def propose(findings: list[dict]) -> list[dict]:
@@ -449,15 +539,19 @@ def propose(findings: list[dict]) -> list[dict]:
         scope = row.get("scope")
         scope_check = _compare_scope(scope, scope)
         transfer = _transfer_review(row.get("transfer"), scope)
-        reused = _scoped_proposal(investigation.get("prior_proposals"), scope, cause)
+        matches = _scoped_proposals(investigation.get("prior_proposals"), scope, cause)
         remedy = _mapping(investigation.get("remedy"))
         missing = [f"scope.{field}" for field in scope_check["missing"]]
-        missing.extend(field for field in PROPOSAL_FIELDS if not _provided(remedy.get(field)))
+        missing.extend(field for field in PROPOSAL_FIELDS if not _provided(remedy.get(field))
+                       or isinstance(remedy.get(field), bool)
+                       or (isinstance(remedy.get(field), str) and not remedy[field].strip()))
         if not cause:
             missing.append("first evidenced incorrect decision")
         if not row.get("evidence"):
             missing.append("finding evidence")
-        if not investigation.get("alternatives"):
+        if not row.get("id"):
+            missing.append("finding identifier")
+        if not isinstance(investigation.get("alternatives"), list) or not any(investigation["alternatives"]):
             missing.append("alternative remedies")
         if transfer and transfer["status"] != "REVIEW":
             missing.append("applicable transfer evidence")
@@ -469,9 +563,13 @@ def propose(findings: list[dict]) -> list[dict]:
         if row.get("journal_links"):
             if not remedy.get("risk"):
                 missing.append("risk")
-            if row.get("occurrences", 0) < row["minimum_occurrences"]:
+            minimum = _nonnegative(row.get("minimum_occurrences"))
+            occurrences = _nonnegative(row.get("occurrences"))
+            if minimum is None or occurrences is None or occurrences < minimum:
                 missing.append("independent occurrence of the same scoped issue")
-            if not isinstance(scope, dict) or any(entry["scope"] != scope for entry in row["observations"]):
+            observations = row.get("observations")
+            if (not isinstance(scope, dict) or not isinstance(observations, list) or not observations
+                    or any(_mapping(entry).get("scope") != scope for entry in observations)):
                 missing.append("matching observation scope")
         if row.get("observation_gaps"):
             missing.append("owned observation evidence")
@@ -481,13 +579,15 @@ def propose(findings: list[dict]) -> list[dict]:
             elif any(item["disposition"] in ("CONFLICT", "CLAIMED_REMEDY", "UNRESOLVED")
                      for item in dispositions):
                 missing.append("observation evidence review")
+        action, reason = _select_action(row, remedy, matches, missing, contradictions)
         row["proposal"] = dict(
-            status="REVIEW" if not missing and not contradictions else "OPEN",
+            status="OPEN" if action == "NO_ACTION" else "REVIEW",
+            action=action, action_reason=reason, implementation_candidate=action == "REPAIR",
             authority="NONE", first_cause=cause, cause_checks=checks,
             open_causes=[] if cause else [check["step"] for check in checks if check["result"] != "PASS"],
             source_claims=investigation.get("source_claims"),
             reasoning=investigation.get("reasoning"), contradictions=contradictions, transfer=transfer,
-            reused_proposal=reused, remedy=remedy,
+            reused_proposal=matches[0] if action == "REUSE" else None, remedy=remedy,
             alternatives=["leave behavior unchanged", *(investigation.get("alternatives") or [])]
             if isinstance(investigation.get("alternatives"), list) else ["leave behavior unchanged"],
             missing=missing,

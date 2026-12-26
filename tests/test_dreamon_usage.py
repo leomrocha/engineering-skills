@@ -239,3 +239,84 @@ class DreamOnUsageTests(unittest.TestCase):
             self.assertEqual(outcome["capture_diagnostics"], 1)
             self.assertIsNone(outcome["retries"])
             self.assertNotIn("managed_attribution_complete", outcome)
+
+
+class OrdinaryGoalReceipts(unittest.TestCase):
+    def setUp(self):
+        from test_ordinary_review import source
+        self.source = source(baseline=[])
+        self.goal = goal(status="COMPLETED", completed=19)
+        scope = dict(goal_id="g", goal_revision=1)
+        self.events = [event("start", "submission", received_at=11, **scope),
+                       event("op", "operation", attempt_id="a", status="VERIFIED",
+                             input_digest="input", output_digest="output", **scope),
+                       event("new", "goal", status="complete", remaining_count=0, **scope)]
+
+    def read(self, diagnostics=None):
+        store = SimpleNamespace(key="project", session="session", actor="actor",
+                                snapshot=lambda: {"decision_goals": {"g": self.goal}})
+        with patch.object(dreamon_usage.incidents, "events", return_value=(self.events, diagnostics or [])) as read:
+            result = dreamon_usage.follow_up(store, self.source)
+            read.assert_called_once_with(store)
+            return result
+
+    def test_runner_binds_receipts_and_rejects_stale_injected_follow_up(self):
+        from harness import dreamon_run
+        with tempfile.TemporaryDirectory() as folder:
+            store = SimpleNamespace(key="project", session="session", actor="actor", project=Path(folder),
+                                    snapshot=lambda: {"decision_goals": {"g": self.goal}})
+            for start in (11, 12, 13, 10, 9, None):
+                with self.subTest(start=start):
+                    self.events[0]["received_at"] = start
+                    errors = []
+                    source = dict(self.source, follow_up={"decision": "KEEP_OBSERVING"})
+                    with patch.object(dreamon_run, "sources", return_value=[source]), \
+                            patch.object(dreamon_usage.incidents, "events", return_value=(self.events, [])):
+                        rows = dreamon_run.evidence(store, ["knowledge"], {}, False, errors)
+                    self.assertEqual(errors, [])
+                    follow = rows["knowledge", "finding"]["follow_up"]
+                    self.assertEqual(follow["later_exposures"], int(start is not None and start > 10))
+                    self.assertEqual(follow["decision"], "REVIEW")
+
+    def test_goal_observations_supply_time_and_outcome(self):
+        for duration in (0, 1, 8):
+            with self.subTest(duration=duration):
+                self.goal["completed"] = 11 + duration
+                row, = self.read()["effect_review"]["later"]
+                self.assertEqual(row["elapsed_seconds"], duration)
+                self.assertTrue(row["verified_success"])
+
+    def test_local_failure_supersedes_asserted_success(self):
+        self.source["effect_review"]["later"][0].update(verified_success=True, recurrence=True)
+        self.goal["status"] = "FAILED"
+        self.events[-1].update(status="failed", checks_passed=0)
+        result = self.read()
+        self.assertFalse(result["effect_review"]["later"][0]["verified_success"])
+        self.assertEqual(result["follow_up"]["recurrence_rate"], 1)
+        self.assertIn("contradictory outcome", result["follow_up"]["reasons"])
+
+    def test_current_actor_revision_and_session_constrain_follow_up(self):
+        for changes in (dict(actor="other"), dict(session="other"), dict(project="other"),
+                        dict(revision=2), dict(verification={})):
+            with self.subTest(changes=changes):
+                self.goal = goal(status="COMPLETED", completed=19) | changes
+                self.assertEqual(self.read()["follow_up"]["later_exposures"], 0)
+
+    def test_self_generated_missing_and_conflicting_evidence(self):
+        for row in self.events:
+            with self.subTest(key=row["event_id"]):
+                row["origin"] = "dreamon"
+                self.assertEqual(self.read()["follow_up"]["later_exposures"], 0)
+                del row["origin"]
+        self.assertEqual(self.read(["truncated"])["follow_up"]["later_exposures"], 0)
+        self.events.append(dict(self.events[-1], status="failed"))
+        self.assertEqual(self.read()["follow_up"]["later_exposures"], 0)
+        self.events.pop()
+        self.assertEqual(self.read()["follow_up"]["later_exposures"], 1)
+
+    def test_empty_receipts_skip_incident_read(self):
+        for value in (None, {}, {"later": [None]}):
+            with patch.object(dreamon_usage.incidents, "events") as read:
+                result = dreamon_usage.follow_up(None, {"effect_review": value})
+                self.assertTrue(result["follow_up"]["reuse_invalidated"])
+                read.assert_not_called()

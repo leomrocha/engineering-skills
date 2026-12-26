@@ -213,6 +213,35 @@ def _public_dispositions(values):
     ))
 
 
+def _selection(record):
+    """Expose controlled labels only. Raw reasons can contain private material."""
+    rank = record.get("ranking")
+    result = {}
+    if isinstance(rank, dict):
+        risks = rank.get("risk")
+        result["risk"] = [name for name in ("correctness", "safety", "authority", "privacy", "recovery")
+                          if isinstance(risks, list) and name in risks]
+        for key in ("interrupted_effect", "serious", "valid_exception"):
+            if rank.get(key) is True:
+                result[key] = True
+        if rank.get("comparison") in ("TRADE_OFF", "CONSISTENT_ORDER", "INCOMPLETE_SCOPE", "NO_COMPARABLE_PEER"):
+            result["comparison"] = rank["comparison"]
+        if _number(rank.get("priority")) is not None:
+            result["priority"] = rank["priority"]
+    proposal = record.get("proposal")
+    if isinstance(proposal, dict) and proposal.get("action") in (
+            "REUSE", "REPAIR", "CONTROLLED_RESEARCH", "PROCEDURE_PROPOSAL", "NO_ACTION"):
+        result["choice"] = proposal["action"]
+    review = record.get("follow_up")
+    if isinstance(review, dict) and review.get("decision") in ("REVIEW", "KEEP_OBSERVING"):
+        result["follow_up"] = review["decision"]
+        total = _number(review.get("later_exposures"), count=True)
+        repeated = _number(review.get("recurrences"), count=True)
+        if total is not None and repeated is not None and repeated <= total:
+            result.update(exposures=total, recurrences=repeated)
+    return result
+
+
 def _project(record):
     data = {field: _token(record.get(field)) for field in TEXT_FIELDS if field in record}
     for field in METRICS + ("charge", "started_at", "finished_at"):
@@ -255,6 +284,9 @@ def _project(record):
         refs = (_token(value.get("ref") or value.get("path") or value.get("id"))
                 if isinstance(value, dict) else _token(value) for value in evidence)
         data["evidence"] = list(dict.fromkeys(filter(None, refs)))
+    selection = _selection(record)
+    if selection:
+        data["selection"] = selection
     effect = _ordinary_effect(record.get("ordinary_effect"))
     if effect is not None:
         data["ordinary_effect"] = effect
@@ -597,6 +629,31 @@ def _markdown(title, iterations, summary):
              f"{len(summary['evidence'])} distinct evidence references.", "",
              "Stage duration sums can include overlapping work. Wall coverage uses the union of intervals "
              "within each recorded clock. Peak memory uses the maximum observed value.", ""]
+    for iteration in iterations:
+        decisions = [r["selection"] for stage in iteration["stages"] if stage.get("stage") in
+                     ("analyse", "propose", "implement") for r in stage["records"] if r.get("selection")]
+        if not decisions:
+            continue
+        decision = decisions[-1]
+        factors = list(decision.get("risk", []))
+        for key in ("interrupted_effect", "serious", "valid_exception"):
+            if decision.get(key):
+                factors.append(key.replace("_", " "))
+        if "priority" in decision:
+            factors.append(f"owner priority {decision['priority']}")
+        if "comparison" in decision:
+            factors.append(decision["comparison"].lower().replace("_", " "))
+        lines.append(f"**Selection for {_cell(iteration['id'])}**")
+        if factors:
+            lines.append("Selection factors — " + ", ".join(factors) + ".")
+        if "choice" in decision:
+            lines.append("Proposed action — " + decision["choice"].lower().replace("_", " ") +
+                         ". The proposal grants no permission.")
+        if "follow_up" in decision:
+            lines.append("Later work — " + decision["follow_up"].lower().replace("_", " ") + ".")
+            if "exposures" in decision:
+                lines.append(f"Ordinary exposures — {decision['exposures']}. Recurrences — {decision['recurrences']}.")
+        lines.append("")
     if summary["readiness_only_stages"]:
         lines.extend(["Older receipts include the proposal readiness check as a partial implementation "
                       "stage invocation. The check stopped before any patch attempt.", ""])

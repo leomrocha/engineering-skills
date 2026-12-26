@@ -2785,6 +2785,8 @@
     "tests/test_software_checks.py",
     "docs/software-checks.md",
     "docs/discipline-checks.md",
+    "kb/ordinary_review.py",
+    "tests/test_ordinary_review.py",
     "tests/test_goal_comparison.py",
     "tests/test_dreamon_report.py",
     "tests/test_dreamon_direct.py",

@@ -21,6 +21,25 @@ class DreamOnReportTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
 
+    def test_selection_deduplicates_stages_and_filters_private_reasons(self):
+        for choice in ("REPAIR", "CONTROLLED_RESEARCH", "PROCEDURE_PROPOSAL", "REUSE", "NO_ACTION"):
+            row = dict(ranking=dict(risk=["safety", "private"], comparison="TRADE_OFF"),
+                       proposal=dict(action=choice, action_reason="private"),
+                       follow_up=dict(decision="REVIEW", later_exposures=3, recurrences=1, reasons=["private"]))
+            result = render(self.root, [run("x", *(stage(s, records=[row]) for s in ("analyse", "propose")))])
+            self.assertNotIn("private", json.dumps(result))
+            self.assertEqual(result["markdown"].count("Recurrences — 1."), 1)
+            self.assertIn("safety, trade off", result["markdown"])
+            self.assertIn(choice.lower().replace("_", " "), result["markdown"])
+
+    def test_malformed_selection_withholds_untrusted_values(self):
+        for count in (True, -1, 4, None):
+            row = dict(ranking={"comparison": ["secret"]}, proposal={"action": "secret"},
+                       follow_up=dict(decision="REVIEW", later_exposures=3, recurrences=count))
+            result = render(self.root, [run("x", stage("analyse", records=[row]))])
+            self.assertNotIn("secret", json.dumps(result))
+            self.assertNotIn("Recurrences —", result["markdown"])
+
     def test_direct_success_and_offline_render(self):
         data = [run("first", stage(seconds=2, cpu_seconds=1, peak_kib=400, inputs=3, outputs=2))]
         original = copy.deepcopy(data)
