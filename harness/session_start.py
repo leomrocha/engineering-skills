@@ -46,7 +46,7 @@ NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel 
 
 
 def recorded_work(directory, limit=SESSION_TEXT, *, caller=None, snapshot=None):
-    """Return the recorded work of a project for a new or a compacted context, in at most `limit` characters, or an empty text.
+    """Return the recorded work of a project for a new or a compacted context, in at most `limit` UTF-8 bytes, or an empty text.
 
     The text names open tasks, each different cause of a failure, the counterexamples and the REPORTED records. It gives no permission. The function
     writes nothing.
@@ -92,11 +92,11 @@ def recorded_work(directory, limit=SESSION_TEXT, *, caller=None, snapshot=None):
                 continue
             shown[name].append({key: operations.shortened(value) if isinstance(value, str) and key != "command" else value
                                 for key, value in row.items()})
-            if len(written()) > limit:
+            if len(written().encode("utf-8")) > limit:
                 shown[name].pop()
                 del waiting[name]
     text = written()
-    return text if len(text) <= limit else ""
+    return text if len(text.encode("utf-8")) <= limit else ""
 
 
 def parse_event(raw):
@@ -199,9 +199,10 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     router = (version, components.ROUTER, "full", router_sha)
     marker = f"[Engineering Router {version} sha256={router_sha}]"
     body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)
-    if (state.get("jobs") or state.get("reported_work")) and len(body) < SESSION_TEXT:
-        recovery = recorded_work(directory, SESSION_TEXT - len(body) - 1, caller=store, snapshot=state)
-        if recovery and len(body) + 1 + len(recovery) <= SESSION_TEXT:
+    remaining = SESSION_TEXT - len(body.encode("utf-8")) - 1
+    if (state.get("jobs") or state.get("reported_work")) and remaining > 0:
+        recovery = recorded_work(directory, remaining, caller=store, snapshot=state)
+        if recovery:
             body += "\n" + recovery
     observe_session_start(store, state, raw, session)
     return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": body}}

@@ -26,6 +26,7 @@ _TOKEN = re.compile(r"[0-9a-f]{48}")
 DEFAULT_HOOK_BYTES = sys.maxsize
 DEFAULT_HOOK_REFERENCES = sys.maxsize
 _HOOK = ContextVar("scoped_prompt_delivery", default=(True, DEFAULT_HOOK_BYTES, DEFAULT_HOOK_REFERENCES))
+_UNNEGOTIATED = ContextVar("unnegotiated_prompt_delivery", default=False)
 _PENDING = ContextVar("scoped_prompt_candidates", default=None)
 _INITIAL_REFERENCES = ("goal_evidence", "skill_references", "recall", "goal_routes")
 
@@ -41,11 +42,14 @@ def prompt_delivery(*, live, capabilities=None, defer=False):
 
     token = _HOOK.set((live, limit("context_bytes", DEFAULT_HOOK_BYTES),
                        limit("references", DEFAULT_HOOK_REFERENCES)))
+    unnegotiated = _UNNEGOTIATED.set(live and not any(type(capabilities.get(key)) is int
+                                                   and capabilities[key] > 0 for key in ("context_bytes", "references")))
     pending = _PENDING.set({} if defer and live else None)
     try:
         yield
     finally:
         _PENDING.reset(pending)
+        _UNNEGOTIATED.reset(unnegotiated)
         _HOOK.reset(token)
 
 
@@ -271,12 +275,58 @@ def retain(store, state, payload, scope, *, required, token=None):
     return token, summary
 
 
+def progressive(payload):
+    """Select a brief first response by record shape when the host supplies no envelope."""
+    goals = payload.get("goal_routes", ())
+    return _UNNEGOTIATED.get() and (
+        len(goals) > 1 or any(payload.get(name) for name in ("recall", "goal_evidence", "unrouted_goals"))
+        or any(_title(row) == row["id"] for row in _records(payload).get("goals", ()))
+    )
+
+
+def _progressive_reply(store, state, payload, render_reply, scope):
+    groups = _records(payload)
+    revision = digest(payload)
+    # Optional expansion must not become a prerequisite unless an effect depends on it.
+    token, fields = retain(store, state, payload, scope, required=bool(scope["effects"]))
+    optional = {"goal_routes", "recall", "goal_evidence", "unrouted_goals", "source_spans",
+                "optional_evidence_order", "detail", "goal_route_guidance", "evidence"}
+    summary = {name: value for name, value in payload.items() if name not in optional}
+    summary.update(fields)
+    if scope["effects"]:
+        summary["status"] = fields["continuation_status"]
+    if token and not scope["effects"]:
+        summary["continuation_status"] = "available"
+    if groups.get("goals"):
+        summary["goal_routes"] = []
+        for row in groups["goals"]:
+            goal = row["value"]
+            if not isinstance(goal, dict):
+                continue
+            deferred = {"source_spans", "evidence_refs", "optional_viewpoints"}
+            lead = {key: value for key, value in goal.items() if key not in deferred}
+            lead["title"] = _title(row)
+            if isinstance(lead.get("request"), str) and lead["title"] == row["id"]:
+                lead.pop("request")
+            if token:
+                lead["expand"] = _expand(token, record=row["id"])
+            summary["goal_routes"].append(lead)
+    summary["inventory"] = {
+        group: dict(total=len(rows), **({"expand": _expand(token, group=group)} if token else {}))
+        for group, rows in groups.items() if group == "goals" or group in optional
+    }
+    summary["task_revision"] = revision
+    return render_reply(summary)
+
+
 def render(store, state, payload, render_reply, *, budget, size, initial=None, scope=None):
     """Deliver a complete interpretation or a pinned, bounded continuation."""
     allowed_bytes, reference_limit = hook_limits()
     budget = min(budget, allowed_bytes)
     fits_full = _fits(payload, render_reply, size, budget, reference_limit)
     scope = decision_memory.continuation_scope(payload) if scope is None else scope
+    if progressive(payload) and allowed_bytes == budget:
+        return _progressive_reply(store, state, payload, render_reply, scope)
     if fits_full and not scope["effects"]:
         return render_reply(dict(payload))
     groups = _records(payload)

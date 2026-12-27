@@ -625,6 +625,15 @@ class StateTests(PiTests):
         rows = pi_host.texts(self.model.seen[1])
         self.assertEqual(rows[-2][1], WORK[0][4])
         self.assertIn("leave-named-object-unchanged", rows[-1][1])
+        entries = [json.loads(line) for line in self.host.files()[-1].read_text().splitlines()]
+        receipts = {entry["data"]["event"]: entry["data"] for entry in entries
+                    if entry.get("type") == "custom" and entry.get("customType") == "engineering-skills"
+                    and entry["data"]["event"] in {"hook_context_received", "hook_context_selected"}}
+        self.assertEqual(set(receipts), {"hook_context_received", "hook_context_selected"})
+        received, selected = receipts["hook_context_received"], receipts["hook_context_selected"]
+        self.assertEqual(received["digest"], selected["digest"])
+        self.assertEqual(received["utf8Bytes"], selected["utf8Bytes"])
+        self.assertNotIn("content", received)
         found = self.run_view()
         self.assertEqual([(run["completed"], len(run["instructions"])) for run in found["runs"]], [(True, 0), (True, 1)])
         self.assertTrue(found["session"]["settled"])

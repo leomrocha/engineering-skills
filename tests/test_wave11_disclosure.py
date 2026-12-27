@@ -195,6 +195,35 @@ class DisclosureTest(unittest.TestCase):
             args = page.get("next", {}).get("arguments")
         self.assertEqual(json.loads(fragments), payload["constraints"][0])
 
+    def test_unnegotiated_delivery_keeps_all_goal_ids_and_reopens_optional_detail(self):
+        goals = [dict(goal_id=f"goal-{index}", revision=2, request="Review " + "é" * 6500)
+                 for index in range(10)]
+        payload = dict(goal_routes=goals, constraints=["No edits"], evidence=["source"])
+        with disclosure.prompt_delivery(live=True):
+            budget, _ = disclosure.hook_limits()
+            result = disclosure.render(self.store, self.state, payload, dict, budget=budget,
+                                       size=lambda value: len(encode(value)))
+        self.assertEqual([row["goal_id"] for row in result["goal_routes"]], [goal["goal_id"] for goal in goals])
+        self.assertEqual(result["constraints"], ["No edits"])
+        self.assertNotIn("evidence", result)
+        self.assertEqual(result["inventory"]["evidence"]["total"], 1)
+        self.assertNotIn("request", result["goal_routes"][0])
+        page = self.receive(dict(result["goal_routes"][0]["expand"]["arguments"]))
+        self.assertEqual(page["total"], 1)
+
+    def test_unnegotiated_storage_failure_keeps_independent_goal_summaries(self):
+        goals = [dict(goal_id=f"goal-{index}", request="é" * 6500) for index in range(3)]
+        payload = dict(goal_routes=goals, constraints=["Read only"])
+        with disclosure.prompt_delivery(live=True), patch.object(disclosure, "_runtime", side_effect=OSError):
+            budget, _ = disclosure.hook_limits()
+            result = disclosure.render(self.store, self.state, payload, dict, budget=budget,
+                                       size=lambda value: len(encode(value)))
+        self.assertEqual(result["continuation_status"], "unavailable")
+        self.assertIsNone(result.get("expand"))
+        self.assertEqual(result["inventory"]["goals"], {"total": 3})
+        self.assertEqual(result["constraints"], ["Read only"])
+        self.assertEqual([row["goal_id"] for row in result["goal_routes"]], [goal["goal_id"] for goal in goals])
+
     def test_larger_host_envelope_can_hold_a_complete_ten_goal_reply(self):
         payload = dict(goal_routes=[dict(request="Review " + "révision" * 85, goal_id=f"goal-{i}") for i in range(10)])
         with disclosure.prompt_delivery(live=True, capabilities={"context_bytes": 12_000, "references": 12}):

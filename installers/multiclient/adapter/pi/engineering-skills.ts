@@ -15,7 +15,7 @@ const SELF = realpathSync(fileURLToPath(import.meta.url));
 const PACKAGE = resolve(dirname(SELF), "../../../..");
 
 const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
-const measure = (text: string) => ({ digest: digest(text), characters: [...text].length });
+const measure = (text: string) => ({ digest: digest(text), characters: [...text].length, utf8Bytes: Buffer.byteLength(text, "utf8") });
 const reasonOf = (error: any) => String(error?.message ?? error);
 const within = (path: string, folder: string) => path.startsWith(folder + sep);
 // Pi loads this file again for each new session. The approvals belong to the process.
@@ -380,6 +380,7 @@ export default function (pi: any) {
           return { action: "handled" };
         }
         content = reply.hookSpecificOutput?.additionalContext;
+        if (typeof content === "string") note("hook_context_received", { prompt: prompt.digest, ...measure(content) });
       } catch (error) {
         note("context_unavailable", { reason: "the prompt hook did not supply context" });
         tell(ctx, "context_unavailable", `context unavailable: ${reasonOf(error)}`);
@@ -396,7 +397,9 @@ export default function (pi: any) {
   pi.on("before_agent_start", (_event: any, ctx: any) => {
     const message = context;
     context = null;
-    return message && contextCurrent(ctx) ? { message } : undefined;
+    if (!message || !contextCurrent(ctx)) return undefined;
+    note("hook_context_selected", measure(message.content));
+    return { message };
   });
 
   // The model gets no reply of a control, and it gets the context of a waiting prompt directly after that prompt.
@@ -413,6 +416,7 @@ export default function (pi: any) {
       if (!added && (added = same.find((row) => row.at === null && row.since <= message.timestamp))) {
         added.at = message.timestamp;
         note("instructions", { ...added.message.details, prompt });
+        note("hook_context_selected", { prompt, ...measure(added.message.content) });
       }
       if (added) messages.push({ role: "custom", timestamp: message.timestamp, ...added.message });
     }

@@ -4128,6 +4128,8 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
         if related["references"] or related["diagnostics"]:
             complete = recall_fit(dict(selected, work=forms[0]), related, dict, complete=True)
             scope = prompt_continuation_scope(store, state, complete, [(selected, found)], context)
+            if disclosure.progressive(complete):
+                return disclosure.render(store, state, complete, render, budget=budget, size=hook_size, scope=scope)
             skill_refs = selected.get("skill_references", ())
             recall_rows = len(complete["recall"])
             needs_continuation = len(skill_refs) + recall_rows > references or hook_size(render(complete)) > budget

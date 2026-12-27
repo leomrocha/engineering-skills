@@ -87,7 +87,7 @@ def record(store, state, row, previous, kind, *, producer, reason, event_id=None
 
 
 def stop(store, state, goal_id, *, producer, event_id=None):
-    """Narrow a stable owned goal even when the owner has revised it since the prompt."""
+    """Record the owner stop and queue its session notice. Neither confirms worker cancellation."""
     current = state["decision_goals"].get(goal_id)
     require(current is not None and owned(store, current), "current owned goal unavailable")
     if current["status"] == "STOPPED":
@@ -100,7 +100,8 @@ def stop(store, state, goal_id, *, producer, event_id=None):
 
 
 def pending(store, state):
-    return [dict(row) for row in state.get("goal_deliveries", {}).values()
+    return [dict(row, receipt_scope="goal_notice", worker_cancellation="unobserved")
+            for row in state.get("goal_deliveries", {}).values()
             if owned(store, row) and row["state"] == "pending"]
 
 
