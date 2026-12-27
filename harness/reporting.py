@@ -113,7 +113,7 @@ def dictionary(data):
 def pipeline(data, *, structured=False, locator="pipeline.data"):
     """Count distinct supported items per stage against the corresponding population."""
     rows = []
-    outstanding_by_operation = {row["operation"]: row for row in pipeline_outstanding(data)}
+    pending_by_operation = {row["operation"]: row for row in pipeline_pending(data)}
     for index, step in enumerate(entries(data["steps"])):
         operation, location, unit = labels(step, "operation location unit")
         done = set(names(step["done"]))
@@ -132,9 +132,9 @@ def pipeline(data, *, structured=False, locator="pipeline.data"):
             ratio = f"{count(len(done))} / {count(total)}"
             if total:
                 percent = percentage(len(done), total)
-        pending = outstanding_by_operation.get(operation)
+        pending = pending_by_operation.get(operation)
         if pending:
-            value += " · Outstanding: " + ", ".join(pending["items"])
+            value += " · Pending: " + ", ".join(pending["items"])
             pending["locator"] = f"{locator}.steps[{index}].population"
         rows.append([operation, location, value, ratio, percent])
     rendered = table(
@@ -147,26 +147,26 @@ def pipeline(data, *, structured=False, locator="pipeline.data"):
         ],
         rows,
     )
-    outstanding = list(outstanding_by_operation.values())
-    result = dict(markdown=rendered, outstanding=outstanding)
+    pending = list(pending_by_operation.values())
+    result = dict(markdown=rendered, pending=pending)
     return result if structured else rendered
 
 
-def pipeline_outstanding(data):
+def pipeline_pending(data):
     """Return exact population differences in supplied order."""
-    outstanding = []
+    pending = []
     for step in entries(data["steps"]):
         population = step["population"]
         if population is None:
             continue
         completed = set(names(step["done"]))
         population_ids = list(dict.fromkeys(names(population)))
-        pending = [ident for ident in population_ids if ident not in completed]
-        if pending:
-            outstanding.append(dict(operation=text(step["operation"]), unit=text(step["unit"]),
-                                    count=len(pending), items=pending,
-                                    locator="steps.population"))
-    return outstanding
+        pending_items = [ident for ident in population_ids if ident not in completed]
+        if pending_items:
+            pending.append(dict(operation=text(step["operation"]), unit=text(step["unit"]),
+                                count=len(pending_items), items=pending_items,
+                                locator="steps.population"))
+    return pending
 
 
 # Keys describe what this report measures. Each output location comes from the current input.
@@ -1076,7 +1076,7 @@ def completion(data):
         markdown=markdown,
         open_checks=missing,
         missing_outputs=absent,
-        outstanding=explanations,
+        pending=explanations,
         complete=not (endpoint.intersection(missing) or absent),
     )
 

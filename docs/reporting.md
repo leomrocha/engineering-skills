@@ -229,7 +229,7 @@ This synthetic example counts files once per stage. The input supplies two match
 
 The report shows `2 / 3` and `66.7%`. Use a separate stage for proposed statements and imported facts. Supply `null` for an unknown population. The renderer prints a dash for an unknown ratio and for a percentage with a zero denominator.
 
-When a population is known, the report places the exact outstanding identifiers in population order once in that pipeline row. The JSON result also returns them in each pipeline section's `outstanding` array with the operation, unit, count, identifiers and the JSON locator of the population field. The percentage shows `100.0%` only for a complete count and `0.0%` only for an empty one. Other values that round to these numbers show `>99.9%` and `<0.1%`. A `null` population produces no outstanding list because its membership is unknown. A duplicate completion counts once.
+For each known population, the report lists each identifier absent from `done` once under `Pending`, in population order. For example, `population: [a, b, c]` and `done: [a, b]` produce `Pending: c`. The JSON result also returns them in each pipeline section's `pending` array with the operation, unit, count, identifiers and the JSON locator of the population field. The percentage shows `100.0%` only for a complete count and `0.0%` only for an empty one. Other values that round to these numbers show `>99.9%` and `<0.1%`. A `null` population produces no pending list because its membership is unknown. A duplicate completion counts once.
 
 ## Section records
 
@@ -268,7 +268,7 @@ The JSON view returns `markdown`, individual sections, input gaps and the comple
 
 For a legacy comparison whose compatibility fields differ, the report body names every differing field with left and right values and available source locators. It also names both observed values, units, stages and locators. Structured gaps retain each differing field with its left and right value. The section remains failed, `gaps` retains the section error, and Markdown CLI output also writes the technical error to standard error. Private absolute paths and `file:` locators do not appear in rendered diagnostics. Compatible sections remain visible. Typed inspection views identify each differing unit, scope or condition and suppress the supplied finding when those facts are incompatible.
 
-Completion reports retain `open_checks`, `missing_outputs`, `outstanding` and `complete`. The existing table distinguishes a missing check record from a recorded non-passing value and names endpoint tasks with no task record. Structured completion fields retain the same reasons. Only an explicit `PASS` completes a prerequisite. Pipeline reports leave outstanding work unknown when the population is `null`.
+Completion reports return `open_checks`, `missing_outputs`, `pending` and `complete`. The existing table distinguishes a missing check record from a recorded non-passing value and names endpoint tasks with no task record. Structured completion fields retain the same reasons. Only an explicit `PASS` completes a prerequisite. Pipeline reports leave pending work unknown when the population is `null`.
 
 ## Compare two reports from one work revision
 

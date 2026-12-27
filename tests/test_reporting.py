@@ -363,20 +363,20 @@ class Reports(unittest.TestCase):
             population=None,
         )
         result = r.pipeline({"steps": [a, b, c]})
-        self.assertIn("2 files of 3 files on disk · Outstanding: c | 2 / 3 | 66.7%", result)
+        self.assertIn("2 files of 3 files on disk · Pending: c | 2 / 3 | 66.7%", result)
         self.assertLess(result.index("records.json"), result.index("kb_fact"))
         self.assertIn("2 facts, total target – | – | –", result)
-        self.assertIn("Outstanding: c", result)
-        self.assertEqual(r.pipeline_outstanding({"steps": [a, b, c]}), [
+        self.assertIn("Pending: c", result)
+        self.assertEqual(r.pipeline_pending({"steps": [a, b, c]}), [
             dict(operation="Register files", unit="files", count=1, items=["c"], locator="steps.population"),
             dict(operation="Prepare statements", unit="batches", count=1, items=["y"], locator="steps.population"),
         ])
         many = dict(a, population=["a", "b", "c", "d", "e"], done=[], location="register.json")
         large_result = r.report(dict(request_id="large", original_request="Show work.",
                                      sections=[section("pipeline", steps=[many])]))
-        self.assertIn("Outstanding: a, b, c, d, e", large_result["markdown"])
-        self.assertEqual(large_result["sections"][0]["outstanding"][0]["items"], ["a", "b", "c", "d", "e"])
-        self.assertEqual(large_result["sections"][0]["outstanding"][0]["locator"], "sections[0].data.steps[0].population")
+        self.assertIn("Pending: a, b, c, d, e", large_result["markdown"])
+        self.assertEqual(large_result["sections"][0]["pending"][0]["items"], ["a", "b", "c", "d", "e"])
+        self.assertEqual(large_result["sections"][0]["pending"][0]["locator"], "sections[0].data.steps[0].population")
         self.assertRaises(ValueError, r.pipeline, {"steps": [dict(a, done=["absent"])]})
         self.assertIn(
             "0 / 0 | –", r.pipeline({"steps": [dict(a, done=[], population=[])]})
@@ -391,10 +391,10 @@ class Reports(unittest.TestCase):
         })
         self.assertIn("missing-check (record missing)", result["markdown"])
         self.assertIn("failed-check (recorded FAIL)", result["markdown"])
-        self.assertEqual(result["markdown"].count("Outstanding requirements"), 0)
+        self.assertEqual(result["markdown"].count("Pending requirements"), 0)
         self.assertEqual(result["open_checks"], {
             "Missing evidence": ["missing-check"], "Failed evidence": ["failed-check"]})
-        self.assertEqual(result["outstanding"], [
+        self.assertEqual(result["pending"], [
             "Missing evidence requires missing-check (record missing)",
             "Failed evidence requires failed-check (recorded FAIL)",
         ])
@@ -728,7 +728,7 @@ class Reports(unittest.TestCase):
         )
         self.assertEqual(result["missing_outputs"], ["Inventory"])
         restraint_gap = "Joint requires restraint (recorded FAIL)"
-        self.assertIn(restraint_gap, result["outstanding"])
+        self.assertIn(restraint_gap, result["pending"])
         self.assertIn("restraint (recorded FAIL)", result["markdown"])
         self.assertIn("right end (recorded UNKNOWN)", result["markdown"])
         self.assertIn("floor (recorded PENDING)", result["markdown"])
@@ -738,7 +738,7 @@ class Reports(unittest.TestCase):
         without_restraint_receipt = dict(a, checks={key: value for key, value in checks.items()
                                                     if key != "restraint"})
         missing_receipt = r.completion(without_restraint_receipt)
-        self.assertIn("Joint requires restraint (record missing)", missing_receipt["outstanding"])
+        self.assertIn("Joint requires restraint (record missing)", missing_receipt["pending"])
         self.assertNotIn("restraint (recorded FAIL)", missing_receipt["markdown"])
         self.assertIn("restraint (record missing)", missing_receipt["markdown"])
         self.assertTrue(r.completion(dict(a, endpoint=["Sheet"]))["complete"])
