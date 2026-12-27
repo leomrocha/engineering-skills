@@ -2354,14 +2354,15 @@ def stop_request(clause):
     return match if OWN_ACTION.match(target) or not re.search("[:;]" + QUESTION_TAIL, target, re.I) else None
 
 
-def stop_parts(clause):
+def stop_parts(clause, source=None):
     """Split "review A and stop B" and "stop A and stop B" before each further stop order."""
+    source = clause if source is None else source
     parts, start = [], 0
     for joined in STOP_JOINED.finditer(clause):
         if stop_request(clause[joined.end():]):
-            parts.append(clause[start:joined.start()].strip())
+            parts.append(source[start:joined.start()].strip())
             start = joined.end()
-    return [part for part in (*parts, clause[start:].strip()) if part]
+    return [part for part in (*parts, source[start:].strip()) if part]
 RESUME_REQUEST = re.compile(r"^(?:please\s+)?(?:continue|resume|carry on)\b", re.I)
 GOAL_ACTION = re.compile(r"(?:please\s+)?(?:audit|assess|calculate|check|compare|design|determine|discuss|"
                          r"evaluate|execute|explain|fix|inspect|plan|propose|review|verify)\b", re.I)
@@ -2422,17 +2423,20 @@ def routing_decision(intent, operation, mode, evidence, reason, next_action, *,
     }
 
 
+def _mask_instruction(match, *, delimiters=False):
+    if match["fence"]:
+        return re.sub(r"[^\n]", " ", match[0])
+    return "\ufff0" + ("\ufff0" if delimiters else " ") * (len(match[0]) - 1)
+
+
 def active_clauses(prompt):
     """Mask quoted and fenced data before recognizing conversational instructions."""
-    def mask(match):
-        if match["fence"]:
-            return re.sub(r"[^\n]", " ", match[0])
-        return "\ufff0" + " " * (len(match[0]) - 1)
-
-    masked = INACTIVE_TEXT.sub(mask, prompt)
+    masked = INACTIVE_TEXT.sub(_mask_instruction, prompt)
     clauses, constraints, original = [], [], []
     start = 0
-    for boundary in (*CLAUSE_BREAK.finditer(masked), None):
+    # A boundary must not consume spaces used to mask the tail of a quoted value.
+    delimited = INACTIVE_TEXT.sub(lambda part: _mask_instruction(part, delimiters=True), prompt)
+    for boundary in (*CLAUSE_BREAK.finditer(delimited), None):
         end = boundary.start() if boundary else len(masked)
         active = masked[start:end].strip()
         raw = prompt[start:end].strip()
@@ -4926,10 +4930,33 @@ def apply_hook_goal_stops(store, selected, event):
         match = stop_request(restriction)
         if match:
             targets.append(match["target"].strip())
-    references = {
-        match[1] for target in targets
-        if (match := re.fullmatch(r"(?:goal|objectif)\s+([a-z0-9._-]+)", target, flags=re.I))
-    }
+    if not targets:
+        return selected
+    prompt = event.get("prompt", "")
+    # A bare stop can acquire a display subject from task context. Only an
+    # explicit goal stop in the current prompt can change the goal journal.
+    references = set()
+    for clause in active_clauses(prompt)[2]:
+        delimited = INACTIVE_TEXT.sub(lambda part: _mask_instruction(part, delimiters=True), clause)
+        for part in stop_parts(delimited, clause):
+            active = INACTIVE_TEXT.sub(_mask_instruction, part).rstrip()
+            if not (match := stop_request(active)):
+                continue
+            continuation = STOP_THEN.search(match["target"])
+            end = match.start("target") + continuation.start() if continuation else len(part)
+            target = active[match.start("target"):end].strip(" .!?")
+            if target not in targets:
+                continue
+            reference = re.fullmatch(r"(?:goal|objectif)\s+(.+)", target, flags=re.I)
+            if reference is None:
+                continue
+            key = reference[1]
+            if "\ufff0" in key:
+                literal = re.fullmatch(r"(?:goal|objectif)\s+`([^`]+)`",
+                                       part[match.start("target"):end].strip(), flags=re.I)
+                key = literal[1] if literal else ""
+            if key.isprintable() and key.strip():
+                references.add(key)
     if not references:
         return selected
     stopped, unavailable = [], []
@@ -6471,6 +6498,7 @@ def stage_check(store, request):
             return dict(status="BLOCKED", request_id=job["request_id"], effect_id=effect_id,
                         gap="An earlier handoff of the same effect is open. " + effects_gap(same), open_effects=same,
                         next=" ".join(dict.fromkeys(row["next"] for row in same)))
+        goal_revisions = {goal["goal_id"]: goal["revision"] for goal in eligible_receipt_goals(store, state, job)}
         state["stage_handoffs"][handoff_id] = dict(
             request,
             status="HANDED_OFF",
@@ -6479,6 +6507,7 @@ def stage_check(store, request):
             handoff_id=handoff_id,
             input_digest=job["input_digest"],
             handed_off=time.time(),
+            **(dict(goal_revisions=goal_revisions) if goal_revisions else {}),
         )
         job["status"] = "HANDED_OFF"
         end_run_instruction(job)
@@ -6559,6 +6588,8 @@ RESULT_PASS = {"PASS", "VERIFIED"}
 
 def current_cad_result(store, state, policy, row, job, statuses):
     require(job["policy_revision"] == operation_policy(policy), "stale CAD job policy")
+    require_goal_request_guard(store, state, job)
+    require_original_goal_consumer(store, state, job, row.get("goal_revisions"), "handoff")
     authority = stage_eligibility(
         store,
         state,
@@ -6697,7 +6728,8 @@ def stage_result(store, request):
                 row["effect_check"] = reply["effect_check"] = check
             row.update(status="QUARANTINED", receipt=request, gap=reason)
             state["quarantine"].append(
-                dict(handoff_id=row["handoff_id"], receipt=request, reason=reason)
+                dict(handoff_id=row["handoff_id"], receipt=request, reason=reason,
+                     **(dict(goal_revisions=row["goal_revisions"]) if "goal_revisions" in row else {}))
             )
             job.setdefault("effect_gaps", {})[row["effect_id"]] = reason
             if not reading or job["status"] not in {"CANCELLED", "QUARANTINED"}:
@@ -8788,6 +8820,7 @@ def with_output_reading(store, job):
 def reconcile_local_publication(store, state, job, snapshot, *, resumed=False):
     """Publish the prepared output. A resumed request reads its target first and writes only on the state READY."""
     require_goal_request_guard(store, state, job)
+    require_original_goal_consumer(store, state, job, job.get("claim_goal_revisions"), "claim")
     receipt = job["publication"]
     if "output" in receipt and hold_result(store, state, job, snapshot, receipt["output"], receipt["checks"]):
         return job
@@ -8869,7 +8902,7 @@ def goal_request_guard(store, state, job, *, goal_guard=None):
     request_id = job.get("request_id")
     stage_ref = job.get("stage_ref") or {}
     scope = job_recall_scope(job)
-    blockers, stopped = [], []
+    blockers, unavailable = [], []
     named, admitted = False, False
     for goal in sorted(state.get("decision_goals", {}).values(), key=lambda row: row.get("goal_id", "")):
         if (goal.get("status") not in {"ACTIVE", "STOPPED", "SUSPENDED"} or goal.get("session") != store.session
@@ -8880,14 +8913,14 @@ def goal_request_guard(store, state, job, *, goal_guard=None):
             continue
         named = True
         if goal["status"] in {"STOPPED", "SUSPENDED"}:
-            stopped.append(dict(goal_id=goal["goal_id"], reason=f"the goal is {goal['status'].lower()}"))
+            unavailable.append(dict(goal_id=goal["goal_id"], reason=f"the goal is {goal['status'].lower()}"))
             continue
         if len(refs) != 1:
-            blockers.append(dict(goal_id=goal["goal_id"], reason="goal has duplicate request references"))
+            unavailable.append(dict(goal_id=goal["goal_id"], reason="goal has duplicate request references"))
             continue
         ref = refs[0]
         if not goal_request_pin_matches(ref, job):
-            blockers.append(dict(goal_id=goal["goal_id"], reason="goal request reference differs from the prepared request"))
+            unavailable.append(dict(goal_id=goal["goal_id"], reason="goal request reference differs from the prepared request"))
             continue
         # The direct and shared paths can enter here without traversing the goal scheduler.
         choices = [item for item in goal.get("decision_choices", []) if request_id in item["request_ids"]]
@@ -8905,8 +8938,7 @@ def goal_request_guard(store, state, job, *, goal_guard=None):
         holding = level_blockers(state, stage_ref, permission)
         blockers.extend(holding)
         admitted |= not holding
-    if stopped and (not admitted or goal_guard and any(item["goal_id"] == goal_guard[0] for item in stopped)):
-        blockers.extend(stopped)
+    blockers.extend(item for item in unavailable if not admitted or goal_guard and item["goal_id"] == goal_guard[0])
     if not named:
         # A preference of the owner also applies to a request that no goal names.
         blockers += level_blockers(state, stage_ref, owner_level(store, state, job))
@@ -8960,10 +8992,12 @@ def request_levels(store, state, job, field=None):
 
 def effect_blockers(store, state, job):
     """Each level that holds an effect of another program. A draft publishes nothing, so it starts no such effect."""
-    rows = request_levels(store, state, job)
-    return [found for row in rows for found in level_blockers(state, job.get("stage_ref") or {}, row)] + [
-        dict(goal_id=row["goal_id"], level="draft", level_set_by=row["level_set_by"],
-             reason="the level draft starts no effect outside the launcher") for row in rows if row.get("level") == "draft"]
+    blockers = goal_request_guard(store, state, job)
+    if blockers:
+        return blockers
+    return [dict(goal_id=row["goal_id"], level="draft", level_set_by=row["level_set_by"],
+                 reason="the level draft starts no effect outside the launcher")
+            for row in request_levels(store, state, job) if row.get("level") == "draft"]
 
 
 def level_holds(store, state, job, output):
@@ -9014,6 +9048,14 @@ def level_reply(store, state, job, blockers):
 def require_unprotected(conflicts):
     require(not conflicts, "goal-protected artifact write blocked: " + "; ".join(
         f"{item['goal_id']} protects {item['target']} ({item['reason']})" for item in conflicts))
+
+
+def require_original_goal_consumer(store, state, job, revisions, origin):
+    """Keep an in-flight result with the goal revisions that admitted its work."""
+    if revisions:
+        require(any(revisions.get(goal["goal_id"]) == goal["revision"]
+                    for goal in eligible_receipt_goals(store, state, job)),
+                f"the effect no longer has an eligible goal revision from its {origin}")
 
 
 def require_goal_request_guard(store, state, job, *, goal_guard=None):
@@ -9441,8 +9483,9 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
         job.update(
             status="CLAIMED", started=time.time(), claim=digest([ident, time.time_ns()]),
             runner_process=dict(pid=os.getpid(), started=time.time()),
-            claim_goal_revisions={row["goal_id"]: row["revision"] for row in eligible_receipt_goals(store, state, job)},
         )
+        if not kept or "claim_goal_revisions" not in job:
+            job["claim_goal_revisions"] = {row["goal_id"]: row["revision"] for row in eligible_receipt_goals(store, state, job)}
         take_claim(job["claim"])
         stored = None
         record = {}
@@ -9474,6 +9517,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             active = scopes["jobs"][ident]
             require_goal_guard(scopes, goal_guard, ident)
             require_goal_request_guard(store, scopes, active, goal_guard=goal_guard)
+            require_original_goal_consumer(store, scopes, active, job.get("claim_goal_revisions"), "claim")
         except (OSError, ValueError, KeyError):
             return True
         read = found
@@ -9494,6 +9538,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                 raise AuthorityEnded(str(error)) from error
             try:
                 require_goal_request_guard(store, state, active, goal_guard=goal_guard)
+                require_original_goal_consumer(store, state, active, job.get("claim_goal_revisions"), "claim")
             except ValueError as error:
                 raise AuthorityEnded(str(error), "INTERRUPTED") from error
             # Commit the check with the intermediate results. A failed check leaves the previous
@@ -9516,6 +9561,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             )
             check(store, state, active, observations=observations)
             require_goal_request_guard(store, state, active, goal_guard=goal_guard)
+            require_original_goal_consumer(store, state, active, job.get("claim_goal_revisions"), "claim")
             if via_mcp:
                 require(components.effective(store, state, "mcp", components.ACTIONS), "engineering-actions MCP is disabled")
             if "output_path" in request:
@@ -9554,6 +9600,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             active["output_digest"] = digest(output) if "output_path" in request else active.get("output_digest")
             try:
                 require_goal_request_guard(store, state, active, goal_guard=goal_guard)
+                require_original_goal_consumer(store, state, active, job.get("claim_goal_revisions"), "claim")
             except ValueError as error:
                 retain_late_output(state, job, output, reason=str(error))
                 active.update(status="INTERRUPTED", gap=str(error),

@@ -12,6 +12,7 @@ from unittest.mock import patch
 from harness import cli, goal_events, operations, registry, session_start
 from harness.state import Store, digest
 import test_harness
+import test_stage_decisions
 
 
 class Fixture(unittest.TestCase):
@@ -64,6 +65,57 @@ class GoalContinuityTests(Fixture):
         self.assertEqual(state["goal_revisions"]["first"]["1"]["status"], "ACTIVE")
         event = next(row for row in state["goal_transitions"].values() if row["kind"] == "stopped")
         self.assertEqual((event["producer"], event["previous_revision"], event["goal_revision"]), ("prompt-router", 1, 2))
+
+    def test_goal_stop_matches_complete_identifier_with_space_unicode_and_punctuation(self):
+        targets = ("beta:2", "task 7", "résumé", "case/run[3]", "A1", "x.y")
+        siblings = ("beta", "task", "resume", "case/run", "x")
+        for ident in (*targets, *siblings):
+            operations.record_goal(self.store, self.specification(ident))
+        for ident in targets:
+            self.hook(f"Stop goal {ident}.")
+            self.hook(f"Stop goal {ident}.")
+        state = self.store.snapshot()
+        self.assertEqual({ident for ident, row in state["decision_goals"].items() if row["status"] == "STOPPED"}, set(targets))
+        self.assertEqual({ident for ident, row in state["decision_goals"].items() if row["status"] == "ACTIVE"}, set(siblings))
+        self.assertEqual(len([row for row in state["goal_transitions"].values() if row["kind"] == "stopped"]), len(targets))
+
+    def test_unknown_literal_goal_does_not_stop_similar_name(self):
+        operations.record_goal(self.store, self.specification("task 7"))
+        reply = self.hook("Stop goal task 70.")
+        rendered = reply["hookSpecificOutput"]["additionalContext"]
+        decision = json.loads(rendered.rsplit("Routing decision: ", 1)[1])
+        self.assertEqual(decision["unavailable_goal_stops"], ["task 70"])
+        self.assertEqual(self.store.snapshot()["decision_goals"]["task 7"]["status"], "ACTIVE")
+
+    def test_literal_stop_delimits_punctuation_without_stopping_the_plain_id(self):
+        for ident in ("trial", "trial!", "draft;next"):
+            operations.record_goal(self.store, self.specification(ident))
+        self.hook("`Stop goal trial.`")
+        self.hook("Stop goal `trial!`.")
+        self.hook("Stop goal `draft;next`.")
+        goals = self.store.snapshot()["decision_goals"]
+        self.assertEqual(goals["trial"]["status"], "ACTIVE")
+        self.assertEqual(goals["trial!"]["status"], "STOPPED")
+        self.assertEqual(goals["draft;next"]["status"], "STOPPED")
+
+    def test_mixed_stop_uses_only_active_exact_backtick_targets(self):
+        ids = ("trial", "trial!", "draft;next", "x and stop goal trial", "another!")
+        for ident in ids:
+            operations.record_goal(self.store, self.specification(ident))
+        self.hook("`Stop goal another!`. Compare software designs and stop goal `trial!`.")
+        self.hook("Stop goal `draft;next`. Then show results.")
+        self.hook("Stop goal `x and stop goal trial` and stop goal `another!`.")
+        reply = self.hook("Compare software designs and stop goal `absent!`.")
+        decision = json.loads(reply["hookSpecificOutput"]["additionalContext"].rsplit("Routing decision: ", 1)[1])
+        self.assertEqual(decision["unavailable_goal_stops"], ["absent!"])
+        goals = self.store.snapshot()["decision_goals"]
+        self.assertEqual(goals["trial"]["status"], "ACTIVE")
+        self.assertTrue(all(goals[ident]["status"] == "STOPPED" for ident in ids[1:]))
+
+    def test_bare_stop_context_cannot_supply_a_literal_goal_identifier(self):
+        operations.record_goal(self.store, self.specification("task 7"))
+        self.hook("Stop.", task_context={"current_task": {"scope": "goal task 7"}})
+        self.assertEqual(self.store.snapshot()["decision_goals"]["task 7"]["status"], "ACTIVE")
 
     def test_synthetic_hook_cannot_stop_a_goal(self):
         operations.record_goal(self.store, self.specification("first"))
@@ -164,32 +216,102 @@ class GoalContinuityTests(Fixture):
 
 
 class ClaimedGoalTests(Fixture):
-    def prepared(self):
+    def prepared(self, **fields):
         revision = registry.stage(self.store, test_harness.Work.contract(self, 2))["revision"]
         registry.activate(self.store, "measure", revision, None, "reviewer")
         with patch.object(operations, "evidence", return_value={"search": {"matches": []}}):
-            prepared = operations.prepare(self.store, "measure", dict(request_id="measured", input={"length": 2}, conditions={"unit": "mm"}))
+            prepared = operations.prepare(self.store, "measure", dict(request_id="measured", input={"length": 2},
+                                                                     conditions={"unit": "mm"}, **fields))
         self.assertEqual(prepared["status"], "PENDING")
         return prepared
 
     def test_stop_after_worker_claim_keeps_late_evidence_at_original_revision(self):
-        prepared = self.prepared()
-        first = operations.record_goal(self.store, self.specification("first", prepared))
+        target = self.project / "measurement.json"
+        prior = b'{"previous": true}'
+        target.write_bytes(prior)
+        prepared = self.prepared(output_path=target.name, previous_digest=digest(prior))
+        first = operations.record_goal(self.store, self.specification("task 7", prepared))
 
         def worker(*_):
             active = self.store.snapshot()["jobs"]["measured"]
             self.assertEqual(active["status"], "CLAIMED")
-            self.decision("goal_stop", "stop-claimed", goal_id="first")
+            self.hook("Stop goal task 7.")
             return {"result": 4}
 
         with patch.object(registry, "invoke", side_effect=worker):
-            result = operations.run(self.store, "measured", goal_guard=("first", first["revision"]))
+            result = operations.run(self.store, "measured", goal_guard=("task 7", first["revision"]))
         state = self.store.snapshot()
         self.assertNotEqual(result["status"], "VERIFIED")
-        self.assertEqual(state["decision_goals"]["first"]["status"], "STOPPED")
+        self.assertEqual(state["decision_goals"]["task 7"]["status"], "STOPPED")
+        self.assertEqual(target.read_bytes(), prior)
+        self.assertNotIn("publication", state["jobs"]["measured"])
         late, = state["quarantine"]
         self.assertEqual((late["session"], late["goal_revisions"], late["result"]),
-                         ("original", {"first": 1}, {"result": 4}))
+                         ("original", {"task 7": 1}, {"result": 4}))
+
+    def test_stale_reference_blocks_its_own_consumer_only(self):
+        prepared = self.prepared()
+        stale = self.specification("stale", prepared)
+        stale["request_refs"][0]["request_digest"] = digest("older prepared input")
+        old = operations.record_goal(self.store, stale)
+        with patch.object(registry, "invoke", return_value={"result": 4}) as worker:
+            self.assertEqual(operations.run(self.store, "measured")["status"], "BLOCKED")
+            worker.assert_not_called()
+            current = operations.record_goal(self.store, self.specification("eligible", prepared))
+            self.assertEqual(operations.run(self.store, "measured", goal_guard=("stale", old["revision"]))["status"], "BLOCKED")
+            worker.assert_not_called()
+            self.assertEqual(operations.run(self.store, "measured", goal_guard=("eligible", current["revision"]))["status"], "VERIFIED")
+            worker.assert_called_once()
+        self.assertEqual(self.store.snapshot()["jobs"]["measured"]["claim_goal_revisions"], {"eligible": current["revision"]})
+
+    def test_operation_wide_ask_still_blocks_a_valid_consumer(self):
+        prepared = self.prepared()
+        operations.record_goal(self.store, self.specification("current", prepared))
+        stale = self.specification("stale", prepared)
+        stale["request_refs"][0]["request_digest"] = digest("older request")
+        operations.record_goal(self.store, stale)
+        self.decision("preference", "operation-ask", preference="ask", scope={"request_id": "measured"})
+        with patch.object(registry, "invoke") as worker:
+            self.assertEqual(operations.run(self.store, "measured")["status"], "BLOCKED")
+        worker.assert_not_called()
+
+    def test_a_consumer_joining_after_stop_needs_a_fresh_claim(self):
+        target = self.project / "measurement.json"
+        prepared = self.prepared(output_path=target.name)
+        operations.record_goal(self.store, self.specification("original", prepared))
+
+        def worker(*_):
+            self.hook("Stop goal original.")
+            operations.record_goal(self.store, self.specification("late-consumer", prepared))
+            return {"result": 4}
+
+        with patch.object(registry, "invoke", side_effect=worker):
+            result = operations.run(self.store, "measured")
+        self.assertEqual(result["status"], "INTERRUPTED")
+        self.assertFalse(target.exists())
+        prior, = self.store.snapshot()["quarantine"]
+        self.assertEqual(prior["goal_revisions"], {"original": 1})
+        with patch.object(registry, "invoke", return_value={"result": 4}) as fresh_worker:
+            recovered = operations.run(self.store, "measured", resume=True)
+        self.assertEqual(recovered["status"], "VERIFIED")
+        fresh_worker.assert_called_once()
+        self.assertEqual(recovered["claim_goal_revisions"], {"late-consumer": 1})
+        self.assertEqual(json.loads(target.read_text()), {"result": 4})
+        self.assertEqual(self.store.snapshot()["quarantine"], [prior])
+
+    def test_completed_output_remains_at_its_original_revision_after_stop(self):
+        target = self.project / "measurement.json"
+        prepared = self.prepared(output_path=target.name)
+        goal = operations.record_goal(self.store, self.specification("résumé", prepared))
+        with patch.object(registry, "invoke", return_value={"result": 4}) as worker:
+            self.assertEqual(operations.run(self.store, "measured")["status"], "VERIFIED")
+        worker.assert_called_once()
+        self.hook("Stop goal résumé.")
+        state = self.store.snapshot()
+        self.assertEqual(json.loads(target.read_text()), {"result": 4})
+        self.assertEqual(state["jobs"]["measured"]["status"], "VERIFIED")
+        self.assertEqual(state["decision_goals"]["résumé"]["status"], "STOPPED")
+        self.assertEqual(state["goal_revisions"]["résumé"][str(goal["revision"])]["status"], "ACTIVE")
 
     def test_stop_after_claim_preserves_a_shared_authorized_consumer(self):
         prepared = self.prepared()
@@ -227,3 +349,49 @@ class ClaimedGoalTests(Fixture):
         self.assertNotEqual(result["status"], "VERIFIED")
         late, = self.store.snapshot()["quarantine"]
         self.assertEqual(late["goal_revisions"], {"first": 1})
+
+
+class CadGoalTests(Fixture):
+    def setUp(self):
+        self.fixture = test_stage_decisions.StageDecisions()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+        self.store = self.fixture.store
+
+    def cad_goal(self, ident, prepared):
+        goal = self.specification(ident, prepared)
+        goal["permitted_operations"] = [prepared["operation"]]
+        return operations.record_goal(self.store, goal)
+
+    def test_cad_stop_denies_handoff_until_an_independent_consumer_is_eligible(self):
+        effect = self.fixture.effect("cad-stop")
+        ref = self.fixture.authorize("fixing", "cad-fixing", "fix", [effect])
+        job = self.fixture.prepared("cad-fixing", "fix", ref)
+        self.cad_goal("beta:2", job)
+        self.hook("Stop goal beta:2.")
+        request = self.fixture.handoff("cad-fixing", "fix", ref, effect)
+        denied = self.fixture.cli("stage-check", request, code=1)
+        self.assertEqual(denied["status"], "BLOCKED")
+        self.assertIn("beta:2", denied["gap"])
+        self.assertEqual(self.store.snapshot()["stage_handoffs"], {})
+        self.cad_goal("independent", job)
+        admitted = self.fixture.cli("stage-check", request)
+        self.assertEqual(admitted["status"], "AUTHORIZED")
+        self.assertEqual(self.fixture.receipt("fix", admitted["handoff_id"], "observed")["status"], "RECORDED")
+
+    def test_cad_late_receipt_stays_bound_to_the_stopped_original_goal(self):
+        effect = self.fixture.effect("cad-late")
+        ref = self.fixture.authorize("fixing", "cad-fixing", "fix", [effect])
+        job = self.fixture.prepared("cad-fixing", "fix", ref)
+        original = self.cad_goal("task 7", job)
+        admitted = self.fixture.cli("stage-check", self.fixture.handoff("cad-fixing", "fix", ref, effect))
+        self.hook("Stop goal task 7.")
+        self.cad_goal("new-consumer", job)
+        result = self.fixture.receipt("fix", admitted["handoff_id"], "reported observation", code=1)
+        self.assertEqual(result["status"], "QUARANTINED")
+        self.assertEqual(self.fixture.receipt("fix", admitted["handoff_id"], "reported observation", code=1)["status"],
+                         "QUARANTINED")
+        state = self.store.snapshot()
+        late, = state["quarantine"]
+        self.assertEqual(late["goal_revisions"], {"task 7": original["revision"]})
+        self.assertEqual(state["decision_goals"]["new-consumer"]["status"], "ACTIVE")

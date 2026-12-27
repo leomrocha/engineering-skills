@@ -280,12 +280,24 @@ def protocol_observation(protocol, observation):
         high = _converted(high, unit, target, difference=True)
     if None in (number, low, high):
         return dict(status="INCOMPLETE", reason="measurement units do not convert to protocol units")
+    ranges = protocol.get("instrument_range", ())
     rows = (protocol["criterion"], *protocol["protective_limits"])
+    range_results = None
     try:
         with localcontext() as context:
             context.traps[Inexact] = True
+            range_results = [_verdict(number, low, high, row, (_decimal(row["value"]), row["inclusive"]))
+                             for row in ranges]
+            if any(result != "PASS" for result in range_results):
+                return dict(status="RANGE_UNVERIFIED", instrument_range=range_results,
+                            reason="the measurement interval is outside or crosses the instrument range")
             results = [_verdict(number, low, high, row, (_decimal(row["value"]), row["inclusive"])) for row in rows]
     except (DecimalException, ValueError):
-        return dict(status="INCOMPLETE", reason="measurement or bound precision is unavailable")
+        if ranges and range_results is None:
+            return dict(status="RANGE_UNVERIFIED", instrument_range=["UNKNOWN"] * len(ranges),
+                        reason="the measurement cannot be checked against the instrument range at the available precision")
+        return dict(status="PROTECTION_UNVERIFIED", reason="measurement or bound precision is unavailable",
+                    **(dict(instrument_range=range_results) if ranges else {}))
     return dict(status="COMPLETE", criterion=results[0], protective=results[1:],
-                flags=flags(results[0], sources=[protocol["criterion"]["source"]]))
+                flags=flags(results[0], sources=[protocol["criterion"]["source"]]),
+                **(dict(instrument_range=range_results) if ranges else {}))

@@ -150,6 +150,90 @@ class ExperimentTests(unittest.TestCase):
         self.observe(other, oref, oat, 19)
         self.assertEqual(self.decide("review", protocol=oref)["review"]["result"], "PASS")
 
+    def test_revised_same_source_reading_stops_before_cause_exclusion(self):
+        spec = self.protocol("revised-protective")
+        ref, exposure = self.start(spec)
+        source = pin("roller-reading")
+        revised = dict(source, revision="fixture-r2", digest=digest("revised roller reading"))
+        self.observe(spec, ref, exposure, 19, source=source)
+        result = self.observe(spec, ref, exposure, 31, source=revised)
+        self.assertEqual(result["phase"], "STOPPED")
+        self.assertEqual(result["stop"]["protection"], "FAIL")
+        self.assertEqual(result["reading"]["flags"]["result"], "FAIL")
+        with self.assertRaisesRegex(ValueError, "requires a new authorized"):
+            self.decide("expose", protocol=ref)
+        review = self.decide("review", protocol=ref)["review"]
+        self.assertEqual((review["result"], review["evidence"]), ("UNKNOWN", [source]))
+        protocol = self.plan({"experiment": ref})
+        self.assertEqual([row["observation"]["source"] for row in protocol["observations"]], [source, revised])
+        decision = self.plan(self.question(spec, ref))
+        self.assertEqual(decision["weighing"]["excluded"], [])
+        self.assertIn("probe", decision["next_test"]["closed_tests"])
+
+    def test_revised_same_source_conflicting_reading_stays_visible(self):
+        spec = self.protocol("revised-conflict")
+        ref, exposure = self.start(spec)
+        source = pin("roller-reading")
+        revised = dict(source, revision="fixture-r2", digest=digest("revised reading above criterion"))
+        self.observe(spec, ref, exposure, 19, source=source)
+        result = self.observe(spec, ref, exposure, 21, source=revised)
+        self.assertEqual((result["phase"], result["reading"]["finding"]), ("EXPOSED", "FAIL"))
+        review = self.decide("review", protocol=ref)["review"]
+        self.assertEqual((review["result"], review["evidence"]), ("CONFLICT", [source, revised]))
+        decision = self.plan(self.question(spec, ref))["weighing"]
+        self.assertEqual(decision["excluded"], [])
+        self.assertEqual(decision["contradictions"], [dict(test_id="probe", values=["PASS", "FAIL"])])
+
+    def test_conflicting_digests_cannot_validate_the_same_measurement_revision(self):
+        spec = self.protocol("conflicting-pin")
+        ref, exposure = self.start(spec)
+        pin_a = pin("same-measurement")
+        pin_b = dict(pin_a, digest=digest("other reported bytes"))
+        original = self.observe(spec, ref, exposure, 19, source=pin_a)
+        self.assertEqual(original["reading"]["source_binding"], "OWNER_SUPPLIED")
+        wrong_run = self.observe(spec, ref, exposure, 31, source=pin_b, run="different run")
+        self.assertEqual((wrong_run["phase"], wrong_run["reading"]["status"]), ("EXPOSED", "EXCLUDED"))
+        updated = self.observe(spec, ref, exposure, 31, source=pin_b)
+        self.assertEqual((updated["phase"], updated["stop"]["protection"]), ("STOPPED", "UNKNOWN"))
+        reading = updated["reading"]
+        self.assertEqual((reading["source_binding"], reading["conflicting_source"]), ("CONFLICT", pin_a))
+        self.assertEqual(reading["observation"]["source"], pin_b)
+        self.assertNotIn("criterion_finding", reading)
+        self.assertEqual(self.decide("review", protocol=ref)["review"]["evidence"], [pin_a])
+        self.assertEqual(self.plan(self.question(spec, ref))["weighing"]["excluded"], [])
+
+    def test_retransmission_and_source_revision_do_not_supply_independent_samples(self):
+        spec = dict(self.protocol("source-reuse"), minimum_observations=2)
+        ref, exposure = self.start(spec)
+        source = pin("one-original-reading")
+        revised = dict(source, revision="fixture-r2", digest=digest("same reading, revised source"))
+        self.observe(spec, ref, exposure, 19, source=source)
+        repeated = self.observe(spec, ref, exposure, 19, source=source)
+        self.assertEqual(repeated["reading"]["status"], "EXCLUDED")
+        self.assertIn("exact measurement", repeated["reading"]["reason"])
+        self.assertEqual(self.observe(spec, ref, exposure, 19, source=revised)["reading"]["status"], "ADMITTED")
+        review = self.decide("review", protocol=ref)["review"]
+        self.assertEqual((review["result"], review["evidence"]), ("UNKNOWN", [source, revised]))
+
+    def test_instrument_range_keeps_unverified_protection_separate_from_confirmed_breach(self):
+        for value, uncertainty, expected in ((31, 0.1, "FAIL"), (50, 0.1, "UNKNOWN"),
+                                             (40, 0.1, "UNKNOWN"), (30, 0.1, "INCONCLUSIVE")):
+            with self.subTest(value=value):
+                spec = dict(self.protocol(f"instrument-{value}"), instrument_range=[
+                    dict(side="max", value=40, inclusive=True, source=pin("calibrated-range"))])
+                ref, exposure = self.start(spec)
+                prior = self.observe(spec, ref, exposure, 19)
+                self.assertEqual(prior["reading"]["instrument_range"], ["PASS"])
+                flagged = self.observe(spec, ref, exposure, value, uncertainty=uncertainty)
+                reading = flagged["reading"]
+                self.assertEqual((flagged["phase"], flagged["stop"]["protection"]), ("STOPPED", expected))
+                self.assertEqual((reading["status"], reading["flags"]["result"]), ("PROTECTIVE", expected))
+                self.assertEqual(reading["observation"]["value"], value)
+                if expected == "UNKNOWN":
+                    self.assertNotIn("criterion_finding", reading)
+                self.assertEqual(self.decide("review", protocol=ref)["review"]["result"], "UNKNOWN")
+                self.assertEqual(self.plan(self.question(spec, ref))["weighing"]["excluded"], [])
+
     def test_replayed_exposure_receipt_cannot_reopen_after_stop(self):
         spec = self.protocol("replay")
         ref, exposure = self.start(spec)

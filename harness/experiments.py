@@ -41,7 +41,8 @@ def _bound(row):
 
 
 def _specification(value):
-    require(type(value) is dict and value.keys() == FIELDS, "experiment protocol has missing or unknown fields")
+    require(type(value) is dict and FIELDS <= value.keys() <= FIELDS | {"instrument_range"},
+            "experiment protocol has missing or unknown fields")
     for field in ("id", "question_id", "test_id", "discipline", "hypothesis", "comparison", "specimen", "run",
                   "quantity", "unit", "uncertainty_method", "sample_rationale"):
         text(value[field], strict=field in ("id", "question_id", "test_id"))
@@ -62,6 +63,14 @@ def _specification(value):
     require(not discipline_checks._conflict([(limit["side"],
                  (discipline_checks._decimal(limit["value"]), limit["inclusive"])) for limit in limits]),
             "experiment protective limits are contradictory")
+    if "instrument_range" in value:
+        limits = value["instrument_range"]
+        require(type(limits) is list and limits and all(map(_bound, limits))
+                and len({limit["side"] for limit in limits}) == len(limits),
+                "instrument range needs one source-pinned bound per stated side")
+        require(not discipline_checks._conflict([(limit["side"],
+                     (discipline_checks._decimal(limit["value"]), limit["inclusive"])) for limit in limits]),
+                "instrument range bounds are contradictory")
     predictions = value["predictions"]
     require(type(predictions) is dict and all(isinstance(key, str) and key
                 and result in ("PASS", "FAIL") for key, result in predictions.items()), "invalid experiment predictions")
@@ -78,15 +87,16 @@ def _scope(store):
 
 
 def _review(row):
-    findings = [item["finding"] for item in row["observations"] if item["status"] == "ADMITTED"]
-    outcomes = set(findings)
+    admitted = [item for item in row["observations"] if item["status"] == "ADMITTED"]
+    outcomes = {item["finding"] for item in admitted}
+    sources = [item["observation"]["source"] for item in admitted]
     if row["stop"] is not None:
         result, explanation = "UNKNOWN", "protective stop left the comparison incomplete"
     elif {"PASS", "FAIL"} <= outcomes:
         result, explanation = "CONFLICT", "admitted readings support competing verdicts"
     elif row["protocol"]["purpose"] != "confirmatory":
         result, explanation = "UNKNOWN", "this protocol does not support a confirmatory comparison"
-    elif len(findings) < row["protocol"]["minimum_observations"]:
+    elif len({source["id"] for source in sources}) < row["protocol"]["minimum_observations"]:
         result, explanation = "UNKNOWN", "sample target remains incomplete"
     elif "INCONCLUSIVE" in outcomes:
         result, explanation = "INCONCLUSIVE", "measurement uncertainty crosses the criterion"
@@ -98,7 +108,7 @@ def _review(row):
         result, explanation = "UNKNOWN", "no eligible verdict is available"
     missing = [{"field": explanation, "affects": "experiment comparison"}] if result == "UNKNOWN" else []
     return dict(protocol=reference(row), result=result, reason=explanation, flags=flags.flags(result, missing),
-                evidence=[item["observation"]["source"] for item in row["observations"] if item["status"] == "ADMITTED"],
+                evidence=sources,
                 author_acceptance="UNRECORDED")
 
 
@@ -120,21 +130,46 @@ def _reading(row, supplied, now, event_id):
             return dict(entry, status="EXCLUDED", reason=f"measurement {field} differs from the protocol")
     if observation.get("kind") != "measured" or not _pin(observation.get("source")):
         return dict(entry, status="EXCLUDED", reason="measurement evidence requires its exact source pin")
-    pin = observation["source"]
-    if any(item["status"] in ("ADMITTED", "PROTECTIVE")
-           and item["observation"]["source"]["id"] == pin["id"] for item in row["observations"]):
-        return dict(entry, status="EXCLUDED", reason="this measurement source was recorded already")
     verdicts = discipline_checks.protocol_observation(protocol, observation)
-    if verdicts["status"] != "COMPLETE":
+    if verdicts["status"] == "INCOMPLETE":
         return dict(entry, status="EXCLUDED", reason=verdicts["reason"])
-    if any(value != "PASS" for value in verdicts["protective"]):
+    source = observation["source"]
+    conflicting_source = next((prior for item in row["observations"] if item["status"] == "ADMITTED"
+                               and (prior := item["observation"]["source"])["id"] == source["id"]
+                               and prior["revision"] == source["revision"] and prior["digest"] != source["digest"]), None)
+    if conflicting_source:
+        reason = "the supplied measurement source revision has conflicting digests"
         row["phase"] = "STOPPED"
-        row["stop"] = dict(event_id=event_id, time=now, reason="protective bound failed or remained unresolved")
-        protection = "FAIL" if "FAIL" in verdicts["protective"] else "INCONCLUSIVE"
-        return dict(entry, status="PROTECTIVE", criterion_finding=verdicts["criterion"],
-                    reason=row["stop"]["reason"], flags=flags.flags(
-                        protection, sources=[limit["source"] for limit in protocol["protective_limits"]]))
-    return dict(entry, status="ADMITTED", finding=verdicts["criterion"], flags=verdicts["flags"])
+        row["stop"] = dict(event_id=event_id, time=now, reason=reason, protection="UNKNOWN")
+        return dict(entry, status="PROTECTIVE", reason=reason, source_binding="CONFLICT",
+                    conflicting_source=conflicting_source,
+                    flags=flags.flags("UNKNOWN", ["a consistent measurement source revision"],
+                                      sources=[conflicting_source, source]))
+    entry["source_binding"] = "OWNER_SUPPLIED"
+    range_evidence = {"instrument_range": verdicts["instrument_range"]} if "instrument_range" in verdicts else {}
+    protective = verdicts.get("protective", ())
+    if verdicts["status"] != "COMPLETE" or any(value != "PASS" for value in protective):
+        if verdicts["status"] == "COMPLETE":
+            protection = "FAIL" if "FAIL" in protective else "INCONCLUSIVE"
+            reason = "protective bound failed" if protection == "FAIL" else "measurement uncertainty crosses a protective bound"
+            comparison = {"criterion_finding": verdicts["criterion"]}
+            missing = []
+        else:
+            protection, reason = "UNKNOWN", verdicts["reason"]
+            comparison = {}
+            missing = ["an observation that establishes protection"]
+        bounds = protocol["instrument_range"] if verdicts["status"] == "RANGE_UNVERIFIED" else protocol["protective_limits"]
+        row["phase"] = "STOPPED"
+        row["stop"] = dict(event_id=event_id, time=now, reason=reason, protection=protection)
+        return dict(entry, status="PROTECTIVE", reason=reason,
+                    flags=flags.flags(protection, missing, sources=[limit["source"] for limit in bounds]),
+                    **comparison, **range_evidence)
+    observation_digest = digest(observation)
+    if any(item["status"] == "ADMITTED" and item["observation"]["source"] == observation["source"]
+           and digest(item["observation"]) == observation_digest
+           for item in row["observations"]):
+        return dict(entry, status="EXCLUDED", reason="this exact measurement was recorded already")
+    return dict(entry, status="ADMITTED", finding=verdicts["criterion"], flags=verdicts["flags"], **range_evidence)
 
 
 def _permission(store, state):
