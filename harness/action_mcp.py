@@ -11,8 +11,7 @@ _PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 def serve(store):
     initialized = ready = False
-    binding_pin = None
-    allows_bound_effects = False
+    initial_binding = ("unavailable", None)
     for line in sys.stdin:
         ident = None
         action = request_id = None
@@ -42,8 +41,7 @@ def serve(store):
                     serverInfo={"name": "engineering-actions", "version": "1"},
                 )
                 if not initialized:
-                    binding_pin = initial_pin
-                    allows_bound_effects = binding_state in ("unbound", "contract_pinned")
+                    initial_binding = (binding_state, initial_pin)
                 initialized = True
             elif method == "ping":
                 result = {}
@@ -59,12 +57,12 @@ def serve(store):
                 contract = interface.find(action)
                 effect = interface.form(contract, "action_service").get("effect", contract.get("effect"))
                 if effect != "read":
-                    require(allows_bound_effects, "initial project action binding unavailable; open the selected runtime before an effect")
+                    require(initial_binding[0] in ("unbound", "contract_pinned"),
+                            "initial project action binding unavailable; open the selected runtime before an effect")
                     require(interface.current_contract(),
                             "loaded action contract differs; restart the scoped reader before a write or dispatch")
-                    if binding_pin is not None:
-                        require(interface.contract_binding(store)[1] == binding_pin,
-                                "project action binding changed; restart the scoped reader before a write or dispatch")
+                    require(interface.contract_binding(store) == initial_binding,
+                            "project action binding changed; restart the scoped reader before a write or dispatch")
                 args = event["params"].get("arguments")
                 if type(args) is dict and type(args.get("request_id")) is str:
                     request_id = args["request_id"]

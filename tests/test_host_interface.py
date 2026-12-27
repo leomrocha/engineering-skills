@@ -561,6 +561,32 @@ class ContractTests(Host):
                 self.assertIn("result", independent)
                 self.assertFalse(self.journal.exists())
 
+    def test_existing_service_cannot_write_after_an_unbound_project_selects_runtime(self):
+        def requests():
+            yield json.dumps(dict(jsonrpc="2.0", id=1, method="initialize")) + "\n"
+            yield json.dumps(dict(jsonrpc="2.0", method="notifications/initialized")) + "\n"
+            bound = self.project / ".engineering-skills" / "runtime" / "new"
+            bound.mkdir(parents=True)
+            (bound / "engineering-package.json").write_bytes((ROOT / "engineering-package.json").read_bytes())
+            version = interface.runtime_contract()
+            (bound.parents[1] / "binding.json").write_text(json.dumps(dict(
+                runtime_path=bound.relative_to(self.project).as_posix(), package_version=version["package_version"],
+                code_sha256={"contracts/engineering-commands.json": version["contract_digest"]})))
+            for ident, name, args in ((2, "eng_sk_execute", dict(request_id="held")), (3, "eng_sk_inspect", {})):
+                yield json.dumps(dict(jsonrpc="2.0", id=ident, method="tools/call",
+                                      params=dict(name=name, arguments=args))) + "\n"
+
+        out = io.StringIO()
+        with (patch("sys.stdin", requests()), patch("sys.stdout", out),
+              patch.object(interface, "call", wraps=interface.call) as call):
+            action_mcp.serve(self.store)
+            self.assertEqual([item.args[1] for item in call.call_args_list], ["inspect"])
+        initial, effect, independent = map(json.loads, out.getvalue().splitlines())
+        self.assertEqual(initial["result"]["capabilities"]["experimental"]["engineering_skills"]["project_binding"], "unbound")
+        self.assertIn("project action binding changed", effect["error"]["message"])
+        self.assertIn("result", independent)
+        self.assertFalse(self.journal.exists())
+
     def test_existing_service_cannot_write_after_the_bound_runtime_changes(self):
         binding = self.project / ".engineering-skills" / "binding.json"
         original, later = (binding.parent / "runtime" / name for name in ("current", "replacement"))
