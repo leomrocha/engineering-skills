@@ -63,7 +63,7 @@ DreamOn uses one elapsed-time budget for both sandbox runs. Each test run uses t
 
 ### Challenge an assisted fix
 
-Set `requires_agent_review` on the remedy to request a counterexample from the current agent. The response must match the reviewed counterexample and the authorized check. DreamOn replays that check before committing. Setting `independent_agent_required` also requires review. This build cannot attest a separate host agent, so it holds that effect even when the current agent answers. Neither assistance nor a reply grants permission to apply a fix.
+Set `requires_agent_review` on the remedy to request a counterexample from the current agent. The response must match the reviewed counterexample and the authorized check. DreamOn replays that check before committing. Setting `independent_agent_required` also requires review. The original host must record dispatch and completed execution for the same assignment, receipt and worker before DreamOn uses the independent return. The assigned check must still match and pass the authorized replay. Neither assistance nor a reply grants permission to apply a fix.
 
 ## Review an investigation assignment
 
@@ -84,3 +84,12 @@ flowchart LR
     E --> F["Reopen evidence and check scoped correction"]
     F --> G["Original receiver acknowledges durable result"]
 ```
+
+
+## Record a memory proposal decision
+
+Use `/eng_sk_dreamon memory-decision ITERATION accept` or `reject` in the trusted terminal after the original manual memory iteration has reached review. The terminal checks the original receiver, current proposal revision, decision and authority. The approved operation records the decision in the existing proposal journal. It does not activate a memory rule. A repeated request returns the same record. A different existing decision remains in the journal and blocks the write.
+
+## Stop and reconcile an iteration
+
+The original receiver can record `event: "stop_iteration"` and `iteration` in the `dreamon_advice` envelope. DreamOn blocks further launches and effects for that finding revision and returns any pending host worker handles to the original receiver. The receiver uses its host to cancel those workers when the host supports cancellation. Use `event: "recover_stop"` with the same iteration to inspect the saved effect state. This readback can report an existing verified commit or memory decision, a missing effect receipt, or an interrupted effect that needs reconciliation. It never repeats an effect. Independent findings can continue.

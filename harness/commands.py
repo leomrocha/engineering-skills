@@ -141,6 +141,10 @@ def stage_arguments(line):
                 and all(re.fullmatch(r"[a-z_]+=[A-Za-z0-9_.]+", check) for check in options[2:]),
                 "Use prepare ITERATION PATCH ROLE=TEST [ROLE=TEST ...]")
         return tuple(args)
+    if verb == "memory-decision":
+        require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{32}", options[0])
+                and options[1] in ("accept", "reject"), "Use memory-decision ITERATION accept|reject")
+        return tuple(args)
     if verb == "authorize":
         require(len(options) == 1 and options[0].strip(), "Use authorize PROPOSAL")
         return tuple(args)

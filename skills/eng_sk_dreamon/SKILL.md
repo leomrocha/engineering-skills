@@ -16,6 +16,7 @@ Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier wor
 Only the operator can confirm a loop in the current interactive project terminal. Agents, hooks, schedulers and saved settings cannot grant repeat authorization.
 
 - `/eng_sk_dreamon prepare 0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry` — Prepare one correction for a manual iteration and name its checks. Terminal: `eng_sk /eng_sk_dreamon prepare 0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry`.
+- `/eng_sk_dreamon memory-decision 0123456789abcdef0123456789abcdef reject` — Record an explicit decision on one memory proposal in the original session. Terminal: `eng_sk /eng_sk_dreamon memory-decision 0123456789abcdef0123456789abcdef reject`.
 - `/eng_sk_dreamon authorize proposal.json` — Review the exact correction and grant its scope through the local terminal. Terminal: `eng_sk /eng_sk_dreamon authorize proposal.json`.
 - `/eng_sk_dreamon` — Run or resume one iteration and return its report. Terminal: `eng_sk /eng_sk_dreamon`.
 - `/eng_sk_dreamon run` — Run or resume one iteration and return its report. Terminal: `eng_sk /eng_sk_dreamon run`.

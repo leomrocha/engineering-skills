@@ -40,6 +40,24 @@ class Hybrid(Project):
             _, reason = helpdesk.fix_review(self.store, dict(self.row, proposal=dict(remedy=remedy)))
             self.assertEqual(reason, "agent evidence required")
 
+    def test_independent_fix_requires_matching_observed_host_and_counterexample(self):
+        remedy = dict(independent_agent_required=True, counterexample="test_example.Rule.test_limit")
+        row = dict(self.row, proposal={"remedy": remedy})
+        request, reason = helpdesk.fix_review(self.store, row)
+        self.assertEqual(reason, "agent evidence required")
+        answer = dict(counterexample=remedy["counterexample"])
+        with self.store.transaction() as state:
+            state.setdefault("dreamon_advice", {})[request["assignment"]] = answer
+        self.assertEqual(helpdesk.fix_review(self.store, row)[1], "independent host receipt required")
+        with self.store.transaction() as state:
+            state["dreamon_advice"][request["assignment"]]["host_execution"] = digest("observed host receipt")
+        aid, reason = helpdesk.fix_review(self.store, row)
+        self.assertIsNone(reason)
+        self.assertEqual(aid["outcome"], "check_at_replay")
+        helpdesk.guard_fix(self.store, row, aid, {"checks": {"counterexample": remedy["counterexample"]}})
+        with self.assertRaisesRegex(ValueError, "differs from the granted replay"):
+            helpdesk.guard_fix(self.store, row, aid, {"checks": {}})
+
     def test_command_controls(self):
         for stage in helpdesk.METHODS:
             self.eng("/eng_sk_dreamon", "on", "assist-" + stage)

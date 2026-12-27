@@ -700,9 +700,11 @@ def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=N
     if auto:
         return next(_runs(db, newest=True), None) if budget.get("interval_seconds") else None
     receiver = digest([store.key, store.actor, store.session]) if store else None
-    advice = store.snapshot().get("dreamon_advice", {}) if store else {}
+    settings = store.snapshot() if store else {}
+    advice = settings.get("dreamon_advice", {})
+    stopped = settings.get("dreamon_stops", {})
     return next((row for row in _runs(db, newest=True)
-                 if (row["stop"] == "interrupted" or (
+                 if not stopped.get(row["id"]) and (row["stop"] == "interrupted" or (
                      receiver is not None and row.get("receiver") == receiver
                      and (row["stop"] == "effect_ready" or row["stop"] == "assistance_pending"
                           and any(assignment["assignment"] in advice
@@ -720,6 +722,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     start, clock = usage(store), time.time()
     errors, stages, results = [], [], []
     dispatches = {}
+    active_run = None
 
     def record_dispatch(receipt):
         if isinstance(receipt, dict) and isinstance(receipt.get("id"), str):
@@ -733,7 +736,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         resolved = policy.resolve(store, state)
         if not resolved["harness"]:
             return "harness_off"
-        if stop and stop():
+        if (stop and stop()) or (active_run and state.get("dreamon_stops", {}).get(active_run)):
             return "user_stop"
         if claim:
             milestone.guard(db, claim)
@@ -752,6 +755,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if claim:
         milestone.guard(db, claim)
     previous = prior_receipt(db, action, areas, claim, auto, budget, store, selected)
+    if previous:
+        active_run = previous["id"]
     blocked = permission()
     if auto and previous and clock-previous.get("finished_at", 0) < budget.get("interval_seconds", 0):
         blocked = "budget_interval_seconds"
@@ -794,6 +799,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             require(effect and any(stage["stage"] == "implement" and any(
                 rec.get("receipt", {}).get("commit") == effect for rec in stage["records"])
                 for stage in resumed["stages"]), "reconcile missing implementation progress")
+            resumed.pop("readiness_stop", None)
             resumed.update(stop="recovered_effect", finished_at=time.time(), remaining=len(pending(db, areas)))
             if claim:
                 result = dict(status="COMPLETE", stop=resumed["stop"], iterations=[resumed], missing=[],
@@ -817,7 +823,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if prior["stop"] != "assistance_pending" or prior["area"] not in areas:
                 continue
             current = live.get((prior["area"], prior["item"]))
-            if current is not None and current["revision"] != prior["revision"]:
+            if store.snapshot().get("dreamon_stops", {}).get(prior["id"]):
+                prior["stop"] = "user_stop"
+                with db:
+                    db.execute("UPDATE run_work SET active=0 WHERE runner=?", (prior["id"],))
+                    checkpoint(db, prior)
+            elif current is not None and current["revision"] != prior["revision"]:
                 prior["stop"] = "stale_assistance_input"
                 with db:
                     db.execute("UPDATE run_work SET active=0 WHERE runner=?", (prior["id"],))
@@ -838,7 +849,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 and resumed.get("reservation") == claim["id"], "unresolved milestone progress")
     candidates = []
     fresh = {(row["area"], row["id"]) for row in new}
+    stops = store.snapshot().get("dreamon_stopped_findings", {})
     for row in queue:
+        if digest([row["area"], row["id"], row["revision"]]) in stops:
+            continue
         if selected and row["id"] != selected:
             continue
         if claim and claim["runner"] and row is not original:
@@ -919,6 +933,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                               action=action, stages=[], stop="interrupted",
                               receiver=digest([store.key, store.actor, store.session]) if not auto else None,
                               started_at=time.time() if results else clock)
+        active_run = run["id"]
         if resumed and not row:
             reason = "reconcile_interruption"
         if row and row["position"] == 4:
@@ -1082,6 +1097,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         if aid["outcome"] == "check_at_replay" and receipt["status"] == "applied":
                             aid["outcome"] = "counterexample_verified"
                         records = [dict(row, receipt=receipt, fix_assistance=aid)]
+                        if receipt["status"] == "applied":
+                            run.pop("readiness_stop", None)
                         if receipt["status"] != "applied":
                             try:
                                 private_effect = read_receipt(store, effect_input)
@@ -1293,6 +1310,55 @@ def background(store, measurement, *, ticket=None):
     return command(store, [action], automatic=True, captured=measurement, ticket=ticket)
 
 
+
+def memory_decision(store, iteration, decision, confirm):
+    """Record an owner decision about one current memory proposal through the journal."""
+    from . import operations
+
+    require(decision in ("accept", "reject"), "memory decision must be accept or reject")
+    receiver = digest([store.key, store.actor, store.session])
+    with closing(database(store, False)) as db:
+        run = next(_runs(db, ident=iteration), None)
+        require(run and run.get("receiver") == receiver and run.get("area") == "memory"
+                and run.get("trigger") == "manual" and not run.get("reservation"),
+                "unknown memory iteration for this receiver")
+        row = pinned_work(db, run, inactive=True)
+    require(row["position"] == 3, "review the current memory proposal first")
+    require(run["stop"] != "assistance_pending", "resolve the pending memory assignment before deciding")
+    source = row["id"]
+    name = workflow_usage.ANSWER + source
+    ident = reported_work.PREFIX + name
+    body = dict(kind="DreamOn memory proposal decision", object=source,
+                decisions=[dict(decision=decision)], dreamon_iteration=iteration)
+
+    def verify(state):
+        access = policy.resolve(store, state)
+        require(access["harness"] and "local" in access["locations"]
+                and not state.get("dreamon_stops", {}).get(iteration), "memory decision is stopped or denied")
+        existing = reported_work.entries(state).get(ident)
+        if existing is not None:
+            reported_work.check_entry(existing)
+            require(reported_work.owned(store, existing) and reported_work.present(existing) == body,
+                    "the memory proposal already has a different decision")
+            return existing
+        current = evidence(store, ["memory"], state, False, []).get(("memory", source))
+        require(current and current["revision"] == row["revision"], "the memory proposal changed")
+        return None
+
+    existing = verify(store.snapshot())
+    if existing is not None:
+        return dict(status="REPORTED", iteration=iteration, decision=decision, id=ident,
+                    revision=len(existing["revisions"]), recovered=True, authority="NONE")
+    require(callable(confirm), "memory decision requires the trusted owner confirmation")
+    if not confirm(dict(area="memory", iteration=iteration, proposal=source, revision=row["revision"],
+                        decision=decision, scope=row.get("scope"))):
+        return dict(status="CANCELLED")
+    with dreamon.only_run(store, "memory"):
+        receipt = reported_work.record(
+            store, dict(body, id=name), private_text=operations.PRIVATE_TEXT, allowed=verify,
+            command=lambda name: operations.task_status_command(store, name))
+    return dict(receipt, iteration=iteration, decision=decision)
+
 def command(root, args, *, manual=False, deliver=None, stop=None, automatic=False, captured=None,
             milestone_request=None, ticket=None, confirm=None):
     """The CLI supplies manual=True only after a fresh interactive user confirmation."""
@@ -1302,6 +1368,9 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         require(type(milestone_request) is milestone.Milestone and manual is True and not automatic
                 and words == ["run"], "controlled round needs one explicit manual project run")
     action = words.pop(0) if words else "run"
+    if action == "memory-decision":
+        require(not automatic and len(words) == 2, "use memory-decision ITERATION accept|reject")
+        return memory_decision(store, words[0], words[1], confirm)
     if action == "prepare":
         from .dreamon_effect import prepare
 

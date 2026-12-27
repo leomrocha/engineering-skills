@@ -425,6 +425,7 @@
       "authority": "The operator launches writes in the local terminal. Only a current interactive terminal confirmation permits a DreamOn loop. The prompt hook returns a preview for writes.",
       "routes": [
         {"action": "prepare", "suffix": "prepare", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry", "effect": "write", "summary": "Prepare one correction for a manual iteration and name its checks.", "mode": "stage"},
+        {"action": "memory-decision", "suffix": "memory-decision", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef reject", "effect": "write", "summary": "Record an explicit decision on one memory proposal in the original session.", "mode": "stage"},
         {"action": "authorize", "suffix": "authorize", "argument": "dreamon_options", "example": "proposal.json", "effect": "write", "summary": "Review the exact correction and grant its scope through the local terminal.", "mode": "stage"},
         {"action": "run", "effect": "write", "summary": "Run or resume one iteration and return its report.", "mode": "stage"},
         {"action": "run", "suffix": "run", "effect": "write", "summary": "Run or resume one iteration and return its report.", "mode": "stage"},

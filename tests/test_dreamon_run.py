@@ -100,7 +100,7 @@ class StageTest(Project):
     def test_manual_host_tracks_distinct_dispatch_phases(self):
         from harness import operations
 
-        run, packet, _ = self.host_packet("partial")
+        run, packet, answer = self.host_packet("partial")
         identity = {key: packet[key] for key in ("assignment", "receipt")}
         for phase in ("dispatching", "dispatched", "executed"):
             event = dict(identity, event=phase, worker="observed host worker" if phase != "dispatching" else None)
@@ -109,6 +109,13 @@ class StageTest(Project):
             stored, = runner._runs(database, ident=run["id"])
         self.assertEqual(set(stored["pending_assignments"][0]["host_events"]),
                          {"dispatching", "dispatched", "executed"})
+        operations.record_work(self.store, {"dreamon_advice": answer})
+        self.assertTrue(self.store.snapshot()["dreamon_advice"][packet["assignment"]]["host_execution"])
+        self.call("run")
+        result = self.call("report", run["id"])["stats"]["summary"]
+        self.assertEqual(result["observed_host_executions"], 1)
+        self.assertEqual(result["work"]["improvement"]["metrics"]["calls"]["observed"], 0)
+
 
     def test_manual_host_finding_selection_keeps_queue_and_pending_packet(self):
         self.supply("first", "selected", "last")
@@ -139,6 +146,50 @@ class StageTest(Project):
             reply = operations.record_work(self.store, {"dreamon_advice": answer})
             self.assertEqual(reply["original_acknowledgment"], duplicate)
         self.assertTrue(self.call("report", run["id"])["deliveries"][run["delivery_id"]]["acknowledged"])
+
+    def test_manual_host_stop_prevents_launch_and_recovers_no_effect(self):
+        from harness import operations
+
+        run, packet, _ = self.host_packet("partial")
+        stop = {"event": "stop_iteration", "iteration": run["id"]}
+        operations.record_work(self.store, {"dreamon_advice": stop})
+        event = dict(assignment=packet["assignment"], receipt=packet["receipt"], event="dispatching")
+        with self.assertRaisesRegex(ValueError, "stopped"):
+            operations.record_work(self.store, {"dreamon_advice": event})
+        stop["event"] = "recover_stop"
+        recovered = operations.record_work(self.store, {"dreamon_advice": stop})
+        self.assertEqual(recovered["effect"], "no_effect_receipt")
+        self.supply("independent")
+        next_run, = self.call("run")["iterations"]
+        self.assertNotEqual(run["id"], next_run["id"])
+
+    def test_memory_decision_requires_confirmation_and_preserves_a_prior_decision(self):
+        from harness import cli, commands, reported_work
+
+        candidate = dict(id="fixture-memory", tasks=["fixture evidence"], kind="rule", count=2,
+                         decided=None, scope={"object": "counter"})
+        with mock.patch.object(runner.workflow_usage, "proposals", return_value={"proposals": [candidate]}):
+            self.call("off", "agents", "memory")
+            run, = self.call("run", "memory")["iterations"]
+            words = ("memory-decision", run["id"], "accept")
+            self.assertEqual(self.call(*words, confirm=lambda _: False)["status"], "CANCELLED")
+            with self.assertRaisesRegex(ValueError, "confirmation"):
+                self.call(*words)
+            parsed = commands.parse("/eng_sk_dreamon " + " ".join(words))
+            self.assertEqual(parsed.action, "memory-decision")
+            with mock.patch.object(cli.sys.stdin, "isatty", return_value=True), mock.patch.object(
+                cli.sys.stderr, "isatty", return_value=True
+            ), mock.patch.object(cli, "confirm_dreamon", return_value=True) as confirm:
+                written = cli.dreamon_command(self.store, parsed)
+            confirm.assert_called_once()
+            self.assertEqual(written["revision"], 1)
+            repeated = self.call(*words)
+            self.assertTrue(repeated["recovered"])
+            with self.assertRaisesRegex(ValueError, "different decision"):
+                self.call("memory-decision", run["id"], "reject", confirm=lambda _: True)
+            entries = reported_work.entries(self.store.snapshot())
+            self.assertEqual(list(entries), [written["id"]])
+            self.assertEqual(len(entries[written["id"]]["revisions"]), 1)
 
     def test_manual_host_missing_return_preserves_independent_candidate(self):
         from harness import operations

@@ -298,7 +298,7 @@ def _project(record):
             for item in record["assistance"] if type(item) is dict
             and item.get("stage") in ("investigate", "propose", "fix")
             and item.get("outcome") in ("policy_off", "code_sufficient", "owner_confirmation",
-                                        "awaiting_agent", "advice_requires_check")]
+                                        "awaiting_agent", "advice_requires_check", "advice_used")]
     if "elapsed_seconds" in record:
         data["elapsed_seconds"] = _number(record["elapsed_seconds"])
     for key in ("traceable", "first_pass", "eligible", "verified", "managed_attribution_complete", "dispatch_settled"):
@@ -385,6 +385,21 @@ def _normalize(runs):
             fields["malformed_records"] += sum(not isinstance(record, dict) for record in records)
             fields["records"] = [_project(record) for record in records if isinstance(record, dict)]
             row["stages"].append(fields)
+        row["observed_host_executions"] = sorted({
+            packet["assignment"] for key in ("pending_assignments", "continued_assignments")
+            for packet in (run.get(key) if isinstance(run.get(key), list) else ())
+            if isinstance(packet, dict) and isinstance(packet.get("assignment"), str)
+            and re.fullmatch(r"[a-f0-9]{64}", packet["assignment"])
+            and isinstance(packet.get("host_events"), dict)
+            and isinstance(packet["host_events"].get("executed"), dict)
+            and packet["host_events"]["executed"] == packet["host_events"].get("dispatched")
+            and isinstance(packet["host_events"]["executed"].get("worker"), str)
+            and packet["host_events"]["executed"]["worker"].strip()
+        })
+        if any(record.get("receipt", {}).get("status") == "applied"
+               for stage in row["stages"] if stage.get("stage") == "implement" and stage.get("status") == "COMPLETE"
+               for record in stage["records"]):
+            row.pop("readiness_stop", None)
         if row.get("readiness_stop"):
             row["readiness_reason"] = {
                 "evidence_required": "DreamOn needs the next fact in the observation table before it can propose a repair.",
@@ -623,6 +638,7 @@ def _summary(iterations, malformed_iterations=0):
                 source_observations=sources["observed"], source_observation_coverage=sources,
                 stage_attempts=len(stages), duplicated_stages=repeated_stages,
                 readiness_stops=sum(run.get("readiness_stop") is True for run in runs),
+                observed_host_executions=len({assignment for run in runs for assignment in run.get("observed_host_executions", ())}),
                 readiness_only_stages=sum(stage.get("readiness_only") is True for stage in stages),
                 execution_errors=sum(stage.get("execution_error") is True
                                      or ("execution_error" not in stage and (stage.get("status") or "").lower()
@@ -752,8 +768,10 @@ def _markdown(title, iterations, summary):
     assistance = Counter((request["stage"], request["outcome"]) for run in unique_runs
                          for stage in run["stages"] if stage.get("stage") == "propose"
                          for item in stage["records"] for request in item.get("assistance", []))
-    if assistance:
-        lines.extend(["## Agent assistance", "", "| Stage | Outcome | Decisions |", "|---|---|---:|"])
+    if assistance or summary["observed_host_executions"]:
+        lines.extend(["## Agent assistance", "",
+                      f"Observed host executions — {summary['observed_host_executions']}.",
+                      "", "| Stage | Outcome | Decisions |", "|---|---|---:|"])
         for (stage, outcome), count in sorted(assistance.items()):
             lines.append(f"| {stage} | {outcome.replace('_', ' ')} | {count} |")
         lines.extend(["", "Each row counts decisions. A request alone establishes no model use.", ""])

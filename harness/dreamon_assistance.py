@@ -313,6 +313,8 @@ def record_host_event(store, event):
         else:
             require(run["stop"] == "assistance_pending", "DreamOn assignment no longer accepts host events")
             if phase == "dispatching":
+                require(not store.snapshot().get("dreamon_stops", {}).get(run["id"]), "DreamOn iteration stopped")
+            if phase == "dispatching":
                 row = dreamon_run.pinned_work(db, run)
                 state = store.snapshot()
                 current = dreamon_run.evidence(store, [row["area"]], state, False, [])
@@ -329,6 +331,59 @@ def record_host_event(store, event):
             dreamon_run.checkpoint(db, run)
     return dict(status="REPORTED", assignment=ident, receipt=receipt, event=phase,
                 reconnect=phase == "dispatching" and repeated, authority="NONE")
+
+
+def stop_iteration(store, answer):
+    """Persist a stop before requesting any host cancellation."""
+    from contextlib import closing
+    from . import dreamon_run
+
+    ident = answer.get("iteration")
+    require(isinstance(ident, str), "missing DreamOn iteration")
+    with closing(dreamon_run.database(store, False)) as db:
+        run = next(dreamon_run._runs(db, ident=ident), None)
+    require(run and run.get("receiver") == digest([store.key, store.actor, store.session]),
+            "the iteration belongs to another receiver")
+    with store.transaction() as state:
+        state.setdefault("dreamon_stops", {})[ident] = True
+        state.setdefault("dreamon_stopped_findings", {})[digest([run["area"], run["item"], run["revision"]])] = ident
+    workers = [packet["host_events"]["dispatched"]["worker"]
+               for packet in run.get("pending_assignments", ())
+               if "dispatched" in packet.get("host_events", {})
+               and "executed" not in packet["host_events"]]
+    return dict(status="RECORDED", iteration=ident, stopped=True, host_cancel_workers=workers,
+                effect_reconciliation=run["stop"] == "interrupted", authority="NONE")
+
+
+def recover_stopped_iteration(store, answer):
+    """Report the original effect state without resuming or repeating any effect."""
+    from contextlib import closing
+    from . import dreamon_effect, dreamon_run
+
+    ident = answer.get("iteration")
+    require(isinstance(ident, str), "missing DreamOn iteration")
+    with dreamon_run.dreamon.only_run(store, "project"), closing(dreamon_run.database(store, False)) as db:
+        state = store.snapshot()
+        run = next(dreamon_run._runs(db, ident=ident), None)
+        require(run and run.get("receiver") == digest([store.key, store.actor, store.session])
+                and state.get("dreamon_stops", {}).get(ident), "no stopped iteration for this receiver")
+        row = dict(dreamon_run.pinned_work(db, run, inactive=True), runner=ident,
+                   reservation=run.get("reservation"))
+        commit = None
+        try:
+            receipt = dreamon_effect.read_receipt(store, row)
+        except FileNotFoundError:
+            outcome = "no_effect_receipt"
+            if row["area"] == "memory":
+                from . import reported_work, workflow_usage
+                name = reported_work.PREFIX + workflow_usage.ANSWER + row["id"]
+                entry = reported_work.entries(state).get(name)
+                if entry and reported_work.owned(store, entry) and reported_work.present(entry).get("dreamon_iteration") == ident:
+                    outcome = "memory_decision_recorded"
+        else:
+            commit = dreamon_effect.validate_receipt(store, row, receipt)
+            outcome = "verified_commit" if commit else "interrupted_effect_requires_reconciliation"
+    return dict(status="REPORTED", iteration=ident, effect=outcome, commit=commit, authority="NONE")
 
 
 def acknowledge_result(store, answer):
@@ -358,6 +413,10 @@ def receive(store, answer):
     from . import dreamon_run
     from .commands import AREAS
     require(type(answer) is dict, "invalid DreamOn record")
+    if answer.get("event") == "stop_iteration":
+        return stop_iteration(store, answer)
+    if answer.get("event") == "recover_stop":
+        return recover_stopped_iteration(store, answer)
     if answer.get("event") == "received_result":
         return acknowledge_result(store, answer)
     require(isinstance(answer.get("assignment"), str), "missing assignment")
@@ -409,6 +468,16 @@ def receive(store, answer):
                 require(len(latest) == 1, "stale pending assignment")
                 packet = delivery(store, latest[0], req, state=state, include_received=True)
                 require(packet is not None and packet["receipt"] == checked["delivery_receipt"], "stale assignment receipt")
+                for run in dreamon_run._runs(db, newest=True):
+                    for issued_packet in run.get("pending_assignments", ()):
+                        if issued_packet["receipt"] != packet["receipt"]:
+                            continue
+                        require(not state.get("dreamon_stops", {}).get(run["id"]), "DreamOn iteration stopped")
+                        events = issued_packet.get("host_events", {})
+                        executed = events.get("executed")
+                        if executed and events.get("dispatched") == executed:
+                            checked["host_execution"] = digest([run["id"], packet["receipt"], executed])
+
         replies = state.setdefault("dreamon_advice", {})
         require(replies.setdefault(req["assignment"], checked) == checked, "conflicting return")
     status = dict(status="REPORTED", assignment=req["assignment"], authority="NONE")
@@ -462,7 +531,7 @@ def fix_review(store, row, state=None):
         return aid, "agent evidence required"
     if answer.get("counterexample") != remedy.get("counterexample"):
         return dict(aid, outcome="advice_requires_check"), "counterexample differs from the reviewed repair"
-    if remedy.get("independent_agent_required"):
+    if remedy.get("independent_agent_required") and not answer.get("host_execution"):
         return dict(aid, outcome="advice_requires_check"), "independent host receipt required"
     return dict(aid, outcome="check_at_replay", evidence=digest(answer)), None
 
@@ -471,5 +540,5 @@ def guard_fix(store, row, aid, grant):
     current, reason = fix_review(store, row)
     require(not reason and current == aid, "review or assistance settings changed")
     if current["outcome"] == "check_at_replay":
-        require(grant["checks"]["counterexample"] == row["proposal"]["remedy"]["counterexample"],
+        require(grant["checks"].get("counterexample") == row["proposal"]["remedy"]["counterexample"],
                 "the agent counterexample differs from the granted replay")

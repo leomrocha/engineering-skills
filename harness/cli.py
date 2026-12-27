@@ -140,7 +140,7 @@ def dreamon_command(store, command, *, manual=False, deliver=None):
     from . import dreamon_run
 
     options = {}
-    if command.action == "authorize" and sys.stdin.isatty() and sys.stderr.isatty():
+    if command.action in ("authorize", "memory-decision") and sys.stdin.isatty() and sys.stderr.isatty():
         def review(grant):
             print(json.dumps(grant, indent=2, ensure_ascii=False), file=sys.stderr)
             return confirm_dreamon(command, file=sys.stderr)
@@ -441,7 +441,7 @@ def menu(store):
                 line = line.removeprefix("eng_sk ")
             command = catalogue.parse(line)
             if command.dreamon_args is not None:
-                if command.effect == "write" and command.action != "authorize" and not confirm_dreamon(command, file=sys.stdout):
+                if command.effect == "write" and command.action not in ("authorize", "memory-decision") and not confirm_dreamon(command, file=sys.stdout):
                     print(json.dumps(dict(status="CANCELLED")))
                     continue
                 manual = dreamon_loop(command)
