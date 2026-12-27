@@ -297,7 +297,7 @@ def _progressive_reply(store, state, payload, render_reply, scope):
 
         required = [row["value"] for row in groups["recall"] if isinstance(row["value"], dict)
                     and isinstance(row["value"].get("reference"), dict)
-                    and row["value"]["reference"].get("kind") in MANDATORY_KINDS]
+                    and row["value"]["reference"].get("kind") in (*MANDATORY_KINDS, "decision")]
         summary.update(recall=required, more_references=len(required) < len(groups["recall"]))
     summary.update(fields)
     if scope["effects"]:
@@ -359,6 +359,13 @@ def render(store, state, payload, render_reply, *, budget, size, initial=None, s
     restrictions = dict(constraints=payload["constraints"]) if "constraints" in payload else {}
     if size(render_reply({**core, **restrictions})) <= budget:
         core.update(restrictions)
+    for name in ("obligation_ids", "owner_profile", "mode", "operation", "recall_total"):
+        if name in payload and size(render_reply({**core, name: payload[name]})) <= budget:
+            core[name] = payload[name]
+    if "recall_next" in payload:
+        recall_command = {key: payload[key] for key in ("recall_next", "recall_input") if key in payload}
+        if size(render_reply({**core, **recall_command})) <= budget:
+            core.update(recall_command)
     for name in ("goals", "unrouted_goals", "constraints", *groups):
         if not groups.get(name):
             continue

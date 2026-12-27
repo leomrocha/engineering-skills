@@ -79,9 +79,13 @@ def skill_hash(files):
 
 
 def launcher():
-    interpreter = ROOT / ".venv/bin/python"
+    return _native_launcher(ROOT)
+
+
+def _native_launcher(root):
+    interpreter = root / ".venv/bin/python"
     require(interpreter.is_absolute() and interpreter.is_file(), "shared project Python is unavailable")
-    return [str(interpreter), "-B", str(ROOT / "installers/native/launch.py"), "harness"]
+    return [str(interpreter), "-B", str(root / "installers/native/launch.py"), "harness"]
 
 
 def legacy_launcher():
@@ -111,6 +115,12 @@ def hook_ownership(project, command, *, allow_legacy=False, lifecycle=False):
         launch_path = Path(argv[9])
     else:
         require(False, "unrecognized native prompt launcher")
+    return _hook_receipt(project, handler, launch_path, lifecycle)
+
+
+def _hook_receipt(project, handler, launch_path, lifecycle):
+    require(launch_path.is_absolute() and launch_path.resolve() == launch_path and launch_path.is_file(),
+            "invalid project launcher file")
     receipt = dict(schema=2 if lifecycle else 1, owner="engineering-skills native installer", project=str(project),
                    user=os.getuid(), event="UserPromptSubmit", handler=handler,
                    launcher_sha256=digest(launch_path.read_bytes()))
@@ -124,11 +134,26 @@ def verify_hook_ownership(project, record, *, allow_legacy=False):
     prefix = argv[3:-1]
     require(argv[:3] == ["cd", str(project), "&&"] and argv[-1] == "hook",
             "invalid project hook command")
-    expected = hook_ownership(project, shlex.join(prefix), allow_legacy=allow_legacy,
-                              lifecycle=record.get("schema") == 2)
-    launch_path = ROOT / "installers/native/launch.py"
-    require(launch_path.is_absolute() and launch_path.resolve() == launch_path and launch_path.is_file()
-            and record == expected, "project hook ownership differs from its launcher")
+    lifecycle = record.get("schema") == 2
+    try:
+        expected = hook_ownership(project, shlex.join(prefix), allow_legacy=allow_legacy, lifecycle=lifecycle)
+    except (OSError, ValueError):
+        # The installed copy has no checkout virtual environment. Only the exact
+        # owning project's verified runtime may examine the checkout's launcher.
+        from harness.state import project_binding, project_root
+
+        binding = project_binding(project)
+        if binding is None or binding.parent.parent != project or not ROOT.is_relative_to(binding.parent):
+            raise
+        require(project_root() == project, "project prompt launcher requires a verified project binding")
+        data = json.loads(binding.read_bytes())
+        require((project / data["runtime_path"]).resolve(strict=True) == ROOT,
+                "project prompt launcher requires the loaded bound runtime")
+        command = _native_launcher(project)
+        require(prefix == command, "unrecognized project prompt launcher")
+        handler = {"type": "command", "command": f"cd {shlex.quote(str(project))} && {shlex.join(command)} hook"}
+        expected = _hook_receipt(project, handler, Path(command[2]), lifecycle)
+    require(record == expected, "project hook ownership differs from its launcher")
 
 
 def session_handler(root, owner, pins, *, interpreter=None):

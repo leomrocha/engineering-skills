@@ -855,8 +855,9 @@ def continuation_scope(payload, *, tasks=(), requirements=()):
     for row in tasks:
         ident = row.get("request_id") if type(row) is dict else None
         if isinstance(ident, str):
-            effects[ident] = bool(effects.get(ident) or row.get("refused"))
-    refs.update(("jobs", ident) for ident in effects)
+            refs.add(("jobs", ident))
+            if row.get("dependent_effect", True):
+                effects[ident] = bool(effects.get(ident) or row.get("refused"))
     artifacts = {}
     for key in ("goal_evidence", "recall"):
         for item in payload.get(key, ()):

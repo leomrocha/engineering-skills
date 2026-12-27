@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import cli, operations, registry
+from harness import cli, disclosure, operations, registry
 from harness.planning import plan
 from harness.state import PassageMatch, RelatedObjects, Store, digest, object_match, reference_identity, store_reference
 import test_phase1_retrieval as retrieval
@@ -503,7 +503,8 @@ class RecallTests(RecallProject):
 
         def hook(selector):
             event = dict(hook_event_name="UserPromptSubmit", prompt=prompt,
-                         task_context={"current_task": selector})
+                         task_context={"current_task": selector},
+                         host_capabilities={"context_bytes": operations.MAX_HOOK_BYTES})
             reply = self.cli("hook", event=event)
             self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
             self.assertNotIn(SECRET, json.dumps(reply))
@@ -920,8 +921,9 @@ class RelatedWorkTests(RecallProject):
         state = self.store.snapshot()
         for length in range(1400, 2400, 25):
             prompt = "Review the drawing of wall anchor A-12 with note " + "x" * length
-            reply = operations.prompt_route(self.store, prompt, state=state)
-            other = operations.prompt_route(self.store, prompt.replace("anchor A-12", "bracket"), state=state)
+            with disclosure.prompt_delivery(live=True, capabilities={"context_bytes": operations.MAX_HOOK_BYTES}):
+                reply = operations.prompt_route(self.store, prompt, state=state)
+                other = operations.prompt_route(self.store, prompt.replace("anchor A-12", "bracket"), state=state)
             self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
             self.assertEqual("decision" in reply, "decision" in other, length)
             if "decision" not in reply:
@@ -1001,7 +1003,16 @@ class RelatedWorkTests(RecallProject):
         }.items():
             for prompt in prompts:
                 with self.subTest(prompt=prompt):
-                    self.assertEqual(self.found(prompt), {f"task-{number}" for number in expected})
+                    declared = self.ask(prompt)
+                    desired = {f"task-{number}" for number in expected}
+                    shown = {row.get("task", row["reference"]["id"]) for row in declared["recall"]}
+                    self.assertLessEqual(shown, desired)
+                    if shown != desired:
+                        self.assertTrue(declared["more_references"])
+                        complete = self.pages(declared["recall_next"])
+                        self.assertEqual({row.get("task", row["reference"]["id"]) for row in complete}, desired)
+                    inline = self.ask(prompt, host_capabilities={"context_bytes": 8192})
+                    self.assertEqual({row.get("task", row["reference"]["id"]) for row in inline["recall"]}, desired)
                     page = self.cli("recall", prompt)
                     self.assertEqual(page["total"], 2 * len(expected))
         self.open("Fan 2")
@@ -1049,7 +1060,7 @@ class RelatedWorkTests(RecallProject):
         prompt = "Fan 1 again, please."
         reply = self.ask(prompt)
         self.assertNotIn("recall_input", reply)
-        with patch.object(operations.RelatedObjects, "short_text", return_value=""):
+        with patch.object(operations.RelatedObjects, "short_text", return_value=""), disclosure.prompt_delivery(live=True):
             reply = operations.prompt_route(self.store, "Fan 1 again.\nIt is loud.")
         payload = json.loads(reply["hookSpecificOutput"]["additionalContext"].split("Earlier work: ", 1)[1])
         self.assertEqual((payload["recall_next"], payload["recall_input"]), ("eng_sk recall -", operations.RECALL_INPUT))

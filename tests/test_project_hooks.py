@@ -138,6 +138,51 @@ class HookEvidenceTests(unittest.TestCase):
         self.assertEqual(result["invocation_records"], [])
         self.assertEqual(result["stages"]["invoked"], "UNKNOWN")
 
+    def test_bound_registration_verifies_checkout_launcher_and_rejects_drift(self):
+        import shlex
+
+        controls = project_hooks.component_controls
+        local = controls.local
+        project = self.project.resolve()
+        launcher = project / "installers/native/launch.py"
+        launcher.parent.mkdir(parents=True)
+        launcher.write_text("# Native fixture launcher\n")
+        python = project / ".venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.symlink_to(sys.executable)
+
+        with patch.object(local, "ROOT", project):
+            command = local.launcher()
+            receipt = local.hook_ownership(project, shlex.join(command), lifecycle=True)
+
+        state = project / ".engineering-skills"
+        runtime = state / "runtime/fixture"
+        runtime.mkdir(parents=True)
+        helper = state / "run.py"
+        helper.write_text("# Bound launcher fixture\n")
+        binding = state / "binding.json"
+        binding.write_text(json.dumps(dict(scope="project", code_binding_version=1, package_version="fixture",
+                                          runtime_path=str(runtime.relative_to(project)),
+                                          runtime_helper_sha256=digest(helper.read_bytes()))))
+        (runtime / "engineering-package.json").write_text(json.dumps({"version":"fixture"}))
+        config = {"hooks": {event:[{"hooks":[receipt["handler"]]}] for event in local.hook_events(receipt)}}
+        with patch.object(local, "ROOT", runtime), patch.object(Path, "cwd", return_value=project), patch.dict(
+            os.environ, ENGINEERING_SKILLS_BINDING=str(binding), ENGINEERING_SKILLS_RUNTIME=str(runtime)
+        ):
+            with patch.object(controls, "read_json", side_effect=[(b"",0o600,receipt),(b"",0o600,config)]):
+                self.assertEqual(controls.observed_hook(self.store, "PostToolUse"), "attached")
+            with patch.object(controls, "read_json", side_effect=[(b"",0o600,receipt),(b"",0o600,config)]):
+                self.assertEqual(controls.observed_hook(self.store), "attached")
+            with self.assertRaisesRegex(ValueError, "differs from its launcher"):
+                local.verify_hook_ownership(project, dict(receipt, launcher_sha256="0"*64))
+            changed = dict(receipt, handler=dict(receipt["handler"], command=receipt["handler"]["command"].replace(
+                str(python), sys.executable)))
+            with self.assertRaisesRegex(ValueError, "unrecognized project prompt launcher"):
+                local.verify_hook_ownership(project, changed)
+            helper.write_text("# Changed binding helper\n")
+            with self.assertRaisesRegex(ValueError, "unverified project runtime helper"):
+                local.verify_hook_ownership(project, receipt)
+
     def test_denied_source_and_changed_bytes_do_not_create_a_hook_observation(self):
         (self.project / "harness/session_start.py").write_text("EVENT = 'new revision'\n")
         self.assertEqual(project_hooks.read(self.store, "SessionStart")["stages"]["source"], "UNKNOWN")

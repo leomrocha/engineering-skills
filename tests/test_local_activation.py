@@ -124,7 +124,7 @@ class LocalActivation(unittest.TestCase):
         competing = profile / "hooks.json"
         competing.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [
             {"type": "command", "command": "python launch.py harness hook"}]}]}}))
-        with self.assertRaisesRegex(ValueError, "another Codex prompt"):
+        with self.assertRaisesRegex(ValueError, "another Codex UserPromptSubmit hook"):
             local.install(stage, approval)
         self.assertFalse(self.hook.exists())
         competing.unlink()
@@ -172,7 +172,7 @@ class LocalActivation(unittest.TestCase):
             {"type": "command", "command": "python alternate/launch.py harness hook"}]})
         self.hook.write_text(json.dumps(hooks))
         before = local.current(self.hook)
-        with self.assertRaisesRegex(ValueError, "duplicate native prompt owners"):
+        with self.assertRaisesRegex(ValueError, "duplicate native UserPromptSubmit owners"):
             local.preview(self.project / "again", project=self.project, project_only=True)
         self.assertEqual(local.current(self.hook), before)
         self.assertFalse(self.binary.exists())
