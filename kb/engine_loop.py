@@ -539,9 +539,10 @@ def applied_commit(root, path, proposal, patch, files):
     others = {(improve.stored_value(name) or {}).get('commit') for name in path.parent.glob('P-*.apply.json')
               if name != path.with_suffix('.apply.json')}
     receipt = improve.stored_value(path.with_suffix('.apply.json')) or {}
-    current = receipt.get('message') or improve.public_change_message()
+    current = receipt.get('message') or improve.public_change_message(files=files)
     legacy = improve.commit_message(proposal['iteration'], files, proposal['reason'], proposal.get('round'))
     return (improve.commit_of_patch(root, patch, files, current, None, others)
+            or improve.commit_of_patch(root, patch, files, improve.public_change_message(), None, others)
             or improve.commit_of_patch(root, patch, files, legacy, None, others))
 
 

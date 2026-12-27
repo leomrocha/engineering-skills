@@ -342,10 +342,13 @@ def make_branch(clone, base, branch, message, files, place):
         sys.path.insert(0, str(ROOT))
     from harness import commit_service
 
-    subject = commit_service.public_message('fix', 'improvement', 'share a reviewed correction')
+    subject = commit_service.file_change_message(
+        'fix', files, 'apply the selected change to',
+        verification='The export verifies the selected tree against the reviewed Git candidate.')
     try:
         return commit_service.commit_branch(clone, base=base, branch=branch, allowed=files, message=subject,
-                                            env=index, actor=ANONYMOUS, legacy_message=message)
+                                            env=index, actor=ANONYMOUS, legacy_message=message,
+                                            legacy_messages=('fix(improvement): share a reviewed correction',))
     except (commit_service.Refused, commit_service.WrittenError) as error:
         raise Refused(str(error)) from error
 

@@ -333,7 +333,8 @@ def validate_receipt(store, row, receipt):
     _, _, proposal, patch, files = _proposal(store, row["area"], row, grant, improve, custody, historical=True)
     subject = dreamon.git(store, "show", "-s", "--format=%s", commit).stdout.strip()
     legacy = improve.commit_message(proposal["iteration"], files, proposal["reason"], proposal.get("round"))
-    require(subject in (improve.public_change_message(), legacy), "interrupted effect message was not issued")
+    current = improve.public_change_message(files=files).splitlines()[0]
+    require(subject in (current, improve.public_change_message(), legacy), "interrupted effect message was not issued")
     _commit_matches(store, commit, grant["head"], patch, files, subject, improve)
     return commit
 

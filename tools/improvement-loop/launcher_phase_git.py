@@ -205,7 +205,8 @@ def custody(root, folder, slot, verb):
     if set(paths(root, 'diff', '--cached', '--name-only', '--no-renames')) != set(added):
         raise ValueError('the staged paths differ from the reviewed paths')
     candidate = commit_service.review_index(root, allowed=added)
-    message = commit_service.public_message('fix', 'kb', 'apply a reviewed round correction')
+    message = commit_service.file_change_message('fix', added, 'correct',
+                                                 verification='The exact staged change passed the approved test run.')
     return {'committed': True, 'no_change': False, 'hash': commit_service.commit_staged(root, candidate, message)}
 
 
@@ -233,7 +234,9 @@ def run(root, verb, number, launch, value):
         approved = [os.fsdecode(name) for name in changed.split(b'\0') if name]
         git(root, 'revert', '--no-commit', value)
         candidate = commit_service.review_index(root, allowed=approved)
-        message = commit_service.public_message('revert', 'kb', 'withdraw a stopped round correction')
+        message = commit_service.file_change_message('revert', approved, 'restore',
+                                                     cause='The operator authorized withdrawal of the stopped change.',
+                                                     effect='Restore the previous content at the reviewed paths.')
         return {'committed': True, 'hash': commit_service.commit_staged(root, candidate, message)}
     raise ValueError('invalid verb or operand')
 

@@ -3522,16 +3522,22 @@ def commit_message(iteration, files, reason, round_number=None):
     return f'fix({scope}): {origin}, {title}'
 
 
-def public_change_message(*, reverting=False):
-    if reverting:
-        return commit_service.public_message('revert', 'kb', 'withdraw an improvement after verification')
-    return commit_service.public_message('fix', 'kb', 'apply a verified improvement')
+def public_change_message(*, reverting=False, files=None):
+    """Generate for the actual files. With no files, return the earlier recovery subject."""
+    if files is None:
+        return ('revert(kb): withdraw an improvement after verification' if reverting else
+                'fix(kb): apply a verified improvement')
+    return commit_service.file_change_message(
+        'revert' if reverting else 'fix', files, 'restore' if reverting else 'correct',
+        effect='Restore the previously committed file content.' if reverting else '',
+        verification='' if reverting else 'The selected change passed its scoped test before application.')
 
 
 def commit_of_patch(root, patch, files, subject, tag, excluded=()):
     """The commit of the range TAG..HEAD (HEAD without tag) that holds the change of the file patch, else None: its
     subject equals subject, its files equal files, no other record names it (excluded), and the patch on the tree of its
     parent gives the tree of the commit. A later commit of another writer and an equal subject change no result."""
+    subject = subject.splitlines()[0]
     log = git(root, 'log', '--format=%H %s', f'{tag}..HEAD' if tag else 'HEAD')
     if log.returncode != 0:
         raise ValueError(f'git log: {log.stderr.strip()}')
@@ -3778,7 +3784,7 @@ def process_change(context, number, finding, target_files):
     errors = path_errors(files) or loop_custody.patch_file_errors(root, patch, files)
     if errors:
         return failed('; '.join(errors))
-    message = public_change_message()
+    message = public_change_message(files=files)
     if earlier and earlier.get('status') == 'applying':
         others = {(stored_value(path) or {}).get('commit') for path in result_file.parent.glob('*.result.json')
                   if path != result_file}
@@ -3987,7 +3993,7 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
     scope = scope_check(root, files, keys, findings_files)
     folder = path.parent / f'{path.stem}.apply'
     result_file = path.parent / f'{path.stem}.apply.json'
-    message = public_change_message()
+    message = public_change_message(files=files)
     result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now(),
                   scope=scope['scope'], kb=scope['kb'], targets=scope['targets'], occurrences=scope['occurrences'],
                   findings=[str(name) for name in findings_files], absent_findings_files=absent,
@@ -4294,7 +4300,7 @@ def revert_change(context, change, folder):
     Result: the change with the status proposal, the keys proposal, revert_commit and the reason in kept_as_proposal."""
     root, iteration, number = context['root'], context['iteration'], change['number']
     files = change['files']
-    message = public_change_message(reverting=True)
+    message = public_change_message(reverting=True, files=files)
     diff = git(root, 'diff', '--binary', change['commit'], f'{change["commit"]}^', '--', *files)
     if diff.returncode != 0 or not diff.stdout:
         raise ValueError('read the reverse diff of the approved change')
@@ -4302,7 +4308,8 @@ def revert_change(context, change, folder):
     patch.parent.mkdir(parents=True, exist_ok=True)
     patch.write_text(diff.stdout, encoding='utf-8')
     tag = (context['outputs'].get('start') or {}).get('tag')
-    revert = commit_of_patch(root, patch, files, message, tag)
+    revert = (commit_of_patch(root, patch, files, message, tag)
+              or commit_of_patch(root, patch, files, public_change_message(reverting=True), tag))
     if not revert:
         revert = commit_of_patch(root, patch, files, revert_message(iteration, change), tag)
     if not revert:
@@ -5917,7 +5924,7 @@ def revert_generic_change(root, rdir, state, change, check_number):
     the test modules of its files in the key tests, the scope keys).
     Result: the change with the keys reverted, revert_commit and proposal."""
     number, commit, files = state['round'], change['commit'], change['files']
-    message = public_change_message(reverting=True)
+    message = public_change_message(reverting=True, files=files)
     forward = git(root, 'diff', '--binary', f'{commit}^', commit, '--', *files)
     reverse = git(root, 'diff', '--binary', commit, f'{commit}^', '--', *files)
     if reverse.returncode != 0 or not reverse.stdout or forward.returncode != 0:

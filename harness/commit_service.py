@@ -21,6 +21,13 @@ LOCAL = re.compile(r"(?<![\w/])(?:~|/(?:home|Users|root|tmp|private)|[A-Za-z]:)/
 TMP = re.compile(r"(?<![\w/])tmp/[\w./-]+")
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{30,}|\bAKIA[0-9A-Z]{16}\b")
 ACTOR = "Leo Rocha (@leomrocha)"
+_GENERIC_SCOPE = re.compile(r"(?:wave[- ]?\d+|general|misc|improvements?)", re.I)
+_GENERIC_CHANGE = re.compile(
+    r"(?:apply (?:a )?(?:(?:reviewed|verified) )?(?:(?:round) )?(?:corrections?|improvements?|changes?)"
+    r"|(?:make|fix|update|complete) (?:various |some |the )?(?:changes|fixes|work|things|issues)"
+    r"|share a reviewed correction|withdraw (?:a stopped round correction|an improvement after verification))",
+    re.I,
+)
 
 
 class Refused(ValueError):
@@ -81,10 +88,50 @@ def validate_message(message, *, root=None, public_ids=(), tag=False):
     return value
 
 
-def public_message(kind, scope, summary, *, body="", breaking=False):
-    prefix = kind + (f"({scope})" if scope else "") + ("!" if breaking else "")
-    return validate_message(f"{prefix}: {summary}" + (f"\n\n{body}" if body else ""))
 
+def _check_what(message, *, checkpoint=False):
+    subject = message.splitlines()[0]
+    command, summary = subject.split(": ", 1)
+    before, _, scope = command.rstrip("!").partition("(")
+    scope = scope.removesuffix(")")
+    if scope and _GENERIC_SCOPE.fullmatch(scope):
+        raise Refused("name the affected public component in the commit scope")
+    if checkpoint:
+        if before != "chore" or not scope or not summary.startswith("record ") or summary in {
+            "record state", "record the state", "record current state", "record the current state",
+        }:
+            raise Refused("an empty checkpoint must name the existing component state it records")
+    elif (_GENERIC_CHANGE.fullmatch(summary.rstrip(".")) or summary.lower().startswith(("checkpoint ", "record checkpoint"))
+          or not any(character.isspace() for character in summary)):
+        raise Refused("name the concrete action and its affected component in the commit subject")
+    return message
+
+
+def public_message(kind, scope, summary, *, cause="", effect="", verification="", body="", breaking=False,
+                   checkpoint=False, public_ids=()):
+    """Format the concrete action and any independently supported public details."""
+    if any(not isinstance(value, str) or "\n" in value for value in (kind, scope or "", summary)):
+        raise Refused("commit type, scope and action must each fit one line")
+    prefix = kind + (f"({scope})" if scope else "") + ("!" if breaking else "")
+    details = "\n\n".join(text.strip() for text in (cause, effect, verification, body) if text.strip())
+    value = validate_message(f"{prefix}: {summary}" + (f"\n\n{details}" if details else ""), public_ids=public_ids)
+    return _check_what(value, checkpoint=checkpoint)
+
+
+def file_change_message(kind, files, action, *, cause="", effect="", verification=""):
+    """Name approved public paths when an automated writer lacks approved prose."""
+    ordered = sorted({path_name(name) for name in files})
+    if not ordered:
+        raise Refused("name the files of the automated change")
+    first = PurePosixPath(ordered[0])
+    name = first.stem if len(first.parts) == 1 else first.parts[0]
+    scope = re.sub(r"[^a-z0-9._-]+", "-", name.lower()).strip("-.") or "source"
+    if _GENERIC_SCOPE.fullmatch(scope):
+        scope = re.sub(r"[^a-z0-9._-]+", "-", first.stem.lower()).strip("-.") + "-source"
+    other = len(ordered) - 1
+    suffix = f" and {other} other {'files' if other != 1 else 'file'}" if other else ""
+    return public_message(kind, scope, f"{action} {first}{suffix}", cause=cause, effect=effect,
+                          verification=verification, body="Affected paths\n" + "\n".join(f"- {path}" for path in ordered))
 
 def path_name(path):
     item = PurePosixPath(path)
@@ -148,7 +195,7 @@ def lock(root):
 
 def _same_tree(root, commit, expected_tree, message):
     tree = git(root, "rev-parse", commit + "^{tree}").decode().strip()
-    actual = git(root, "log", "-1", "--no-show-signature", "--format=%B", commit).decode().rstrip("\n")
+    actual = git(root, "log", "-1", "--no-show-signature", "--encoding=UTF-8", "--format=%B", commit).decode().rstrip("\n")
     if tree != expected_tree or actual != message:
         raise WrittenError("Git wrote an object that differs from the review; preserve it for inspection")
 
@@ -205,7 +252,8 @@ def _commit_staged(root, candidate, value, *, env=None):
     try:
         with tempfile.TemporaryDirectory() as folder:
             hooks = _guarded_hooks(root, Path(folder), candidate, value)
-            git(root, "-c", f"core.hooksPath={hooks}", "commit", "--cleanup=verbatim", *flags, "-F", "-",
+            git(root, "-c", f"core.hooksPath={hooks}", "-c", "i18n.commitEncoding=UTF-8",
+                "commit", "--cleanup=verbatim", *flags, "-F", "-",
                 data=(value + "\n").encode(), env=identity(env))
     except Refused:
         if git(root, "rev-parse", "HEAD").decode().strip() != candidate.base:
@@ -221,7 +269,7 @@ def _commit_staged(root, candidate, value, *, env=None):
 
 def commit_staged(root, candidate, message, *, public_ids=()):
     root = repo_root(root)
-    value = validate_message(message, root=root, public_ids=public_ids)
+    value = _check_what(validate_message(message, root=root, public_ids=public_ids), checkpoint=not candidate.paths)
     with lock(root):
         return _commit_staged(root, candidate, value)
 
@@ -229,7 +277,7 @@ def commit_staged(root, candidate, message, *, public_ids=()):
 def commit_paths(root, paths, message):
     """Review supplied working paths in a separate index before writing."""
     root = repo_root(root)
-    value = validate_message(message, root=root)
+    value = _check_what(validate_message(message, root=root))
     chosen = tuple(sorted({path_name(path) for path in paths}))
     if not chosen:
         raise Refused("supply the approved files")
@@ -252,10 +300,10 @@ def commit_paths(root, paths, message):
         return head
 
 
-def commit_branch(root, *, base, branch, allowed, message, env, actor=None, legacy_message=None):
+def commit_branch(root, *, base, branch, allowed, message, env, actor=None, legacy_message=None, legacy_messages=()):
     """Write an independently staged export branch without altering the working checkout."""
     root = repo_root(root)
-    value = validate_message(message, root=root)
+    value = _check_what(validate_message(message, root=root))
     ref = f"refs/heads/{branch}"
     git(root, "check-ref-format", ref)
     with lock(root):
@@ -265,19 +313,18 @@ def commit_branch(root, *, base, branch, allowed, message, env, actor=None, lega
         if present:
             if git(root, "rev-parse", present + "^").decode().strip() != candidate.base:
                 raise Refused("branch exists with another base")
-            try:
-                _same_tree(root, present, tree, value)
-            except WrittenError:
-                if legacy_message is None:
-                    raise Refused("branch exists with another candidate") from None
+            messages = [value, *legacy_messages, *([legacy_message] if legacy_message is not None else [])]
+            for previous in messages:
                 try:
-                    _same_tree(root, present, tree, legacy_message.rstrip("\n"))
+                    _same_tree(root, present, tree, previous.rstrip("\n"))
                 except WrittenError:
-                    raise Refused("branch exists with another candidate") from None
-            return present
+                    continue
+                return present
+            raise Refused("branch exists with another candidate")
         if review_index(root, allowed=allowed, base=base, env=env) != candidate:
             raise Refused("branch candidate changed since review")
-        commit = git(root, "commit-tree", tree, "-p", candidate.base, data=(value + "\n").encode(),
+        commit = git(root, "-c", "i18n.commitEncoding=UTF-8", "commit-tree", tree, "-p", candidate.base,
+                     data=(value + "\n").encode(),
                      env={**identity(env), **(actor or {})}).decode().strip()
         git(root, "update-ref", ref, commit, "0" * len(commit))
         return commit
@@ -300,7 +347,7 @@ def create_tag(root, name, target, *, message=None, actor=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("verb", choices=["review", "commit", "check-message", "check-final"])
+    parser.add_argument("verb", choices=["compose", "review", "commit", "check-message", "check-final"])
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--path", action="append", default=[])
     parser.add_argument("--allow-empty", action="store_true")
@@ -309,16 +356,32 @@ def main():
     parser.add_argument("--expect-head")
     parser.add_argument("--expect-index")
     parser.add_argument("--public-id", action="append", default=[])
+    parser.add_argument("--type")
+    parser.add_argument("--scope")
+    parser.add_argument("--what")
+    parser.add_argument("--cause", default="")
+    parser.add_argument("--effect", default="")
+    parser.add_argument("--verification", default="")
+    parser.add_argument("--checkpoint", action="store_true")
+    parser.add_argument("--breaking", action="store_true")
     args = parser.parse_args()
     try:
-        if args.verb == "check-final":
+        if args.verb == "compose":
+            if args.type is None or args.what is None:
+                parser.error("--type and --what are required to compose a message")
+            draft = public_message(args.type, args.scope, args.what, cause=args.cause, effect=args.effect,
+                                   verification=args.verification, checkpoint=args.checkpoint, breaking=args.breaking,
+                                   public_ids=args.public_id)
+            print(validate_message(draft, root=repo_root(args.repo), public_ids=args.public_id))
+        elif args.verb == "check-final":
             if args.message_file is None or args.approved_file is None:
                 parser.error("--message-file and --approved-file are required")
             _check_final(args.repo, args.approved_file, args.message_file)
         elif args.verb == "check-message":
             if args.message_file is None:
                 parser.error("--message-file is required")
-            validate_message(args.message_file.read_text(), root=repo_root(args.repo), public_ids=args.public_id)
+            _check_what(validate_message(args.message_file.read_text(), root=repo_root(args.repo),
+                                         public_ids=args.public_id), checkpoint=args.checkpoint)
             print(json.dumps({"result": "PASS"}))
         else:
             candidate = review_index(args.repo, allowed=args.path, allow_empty=args.allow_empty)

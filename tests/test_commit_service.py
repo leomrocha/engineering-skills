@@ -37,10 +37,49 @@ class CommitServiceTest(unittest.TestCase):
 
     def test_empty_checkpoint(self):
         candidate = service.review_index(self.root, allowed=[], allow_empty=True)
-        revision = service.commit_staged(self.root, candidate, "chore(git): checkpoint fixture")
+        revision = service.commit_staged(self.root, candidate, "chore(git): record fixture base and staged state")
         self.assertEqual(self.git("rev-parse", "HEAD"), revision)
         self.assertEqual(self.git("diff-tree", "--no-commit-id", "--name-only", "-r", revision), "")
         self.assertEqual(self.git("log", "-1", "--format=%an|%ae"), "Leo Rocha (@leomrocha)|")
+
+    def test_generator_records_action_and_optional_verified_facts(self):
+        what = "stop exposure when a revised reading exceeds the instrument limit"
+        message = service.public_message("fix", "experiments", what,
+                                         cause="Readmission discarded the revised reading before checking protection.",
+                                         effect="The revised reading now stops the affected exposure.",
+                                         verification="The scoped experiment fixture verifies the stop and independent operation.")
+        subject, body = message.split("\n\n", 1)
+        self.assertEqual(subject, f"fix(experiments): {what}")
+        self.assertGreater(len(subject), 72)
+        self.assertIn("Readmission discarded the revised reading", body)
+        self.assertIn("independent operation", body)
+        self.stage("owned.txt", "verified example\n")
+        candidate = service.review_index(self.root, allowed=["owned.txt"])
+        revision = service.commit_staged(self.root, candidate, message)
+        self.assertEqual(self.git("log", "-1", "--format=%B", revision), message)
+
+    def test_generator_rejects_vague_results_and_false_checkpoints(self):
+        for kind, scope, what, checkpoint in (
+                ("fix", "wave-11", "explain the test behavior", False),
+                ("fix", "knowledge", "apply a verified improvement", False),
+                ("chore", "git", "record the current state", True),
+                ("fix", "git", "record an exact staged candidate", True)):
+            with self.subTest(scope=scope, what=what), self.assertRaises(service.Refused):
+                service.public_message(kind, scope, what, checkpoint=checkpoint)
+        self.stage("owned.txt", "scoped work\n")
+        candidate = service.review_index(self.root, allowed=["owned.txt"])
+        with self.assertRaisesRegex(service.Refused, "concrete action"):
+            service.commit_staged(self.root, candidate, "fix(git): make changes")
+        self.assertEqual(self.git("rev-parse", "HEAD"), candidate.base)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "owned.txt")
+
+    def test_automated_message_names_files_without_proposal_or_hash_material(self):
+        message = service.file_change_message("fix", ["harness/operations.py", "tests/test_scope.py"], "correct",
+                                              verification="The scoped candidate passed its observed checks.")
+        self.assertEqual(message.splitlines()[0], "fix(harness): correct harness/operations.py and 1 other file")
+        self.assertIn("- tests/test_scope.py", message)
+        with self.assertRaises(service.Refused):
+            service.file_change_message("fix", ["_local" + "/private.md"], "correct")
 
     def test_selected_commit_preserves_unrelated_staging(self):
         self.write("owned.txt", "authorized\n")
@@ -101,9 +140,9 @@ class CommitServiceTest(unittest.TestCase):
 
     def test_void_candidate_retry_creates_one_commit(self):
         review = service.review_index(self.root, allowed=[], allow_empty=True)
-        revision = service.commit_staged(self.root, review, "chore(git): checkpoint fixture")
+        revision = service.commit_staged(self.root, review, "chore(git): record fixture base and staged state")
         with self.assertRaisesRegex(service.Refused, "changed since review"):
-            service.commit_staged(self.root, review, "chore(git): checkpoint fixture")
+            service.commit_staged(self.root, review, "chore(git): record fixture base and staged state")
         self.assertEqual(self.git("rev-parse", "HEAD"), revision)
 
 
