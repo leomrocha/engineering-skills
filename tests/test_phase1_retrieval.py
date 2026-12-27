@@ -189,6 +189,27 @@ class Phase1Retrieval(unittest.TestCase):
                 results.append((data, len(wire(envelope))))
         return results
 
+    def test_open_catalog_finds_new_discovery_layer_without_listing_again(self):
+        path = self.database("fixture")
+        self.catalog({"fixture": path})
+        with self.coordinator() as call:
+            self.assertTrue(call("search_kbs", sources=["fixture"], term="needle", kinds=["statement"])["matches"])
+            with closing(sqlite3.connect(path)) as writer:
+                writer.executescript((ROOT / "kb/discovery.sql").read_text())
+                writer.executescript("""
+                    INSERT INTO discovery_source(source_id,edition_id,source_sha256,source_kind,title,
+                        discovery_status,text_status,ocr_status,updated_at)
+                    VALUES('source','edition',hex(zeroblob(32)),'text','Guide','ready','extracted_text','not_applicable','t');
+                    INSERT INTO discovery_record(discovery_id,source_id,edition_id,source_sha256,source_kind,
+                        locator,source_title,content,discovery_status,text_status,ocr_status,created_at)
+                    VALUES('late','source','edition',hex(zeroblob(32)),'text','Appendix','Guide','sprocket',
+                           'ready','extracted_text','not_applicable','t');
+                """)
+            args = dict(sources=["fixture"], term="sprocket", kinds=["discovery"])
+            result = call("search_kbs", **args)
+            self.assertEqual([m["record"]["locator"] for m in result["matches"]], ["Appendix"])
+            self.assertTrue(call("search_kbs", detail="references", **args)["matches"])
+
     def test_public_schemas_tools_caps_and_legacy_results(self):
         self.catalog({"fixture": self.database("fixture", 25, body="fixture needle " + "文" * 800)})
         init = {"jsonrpc": "2.0", "id": 0, "method": "initialize",

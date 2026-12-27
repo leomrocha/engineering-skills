@@ -1731,10 +1731,12 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
 
     with ExitStack() as workspace, ThreadPoolExecutor(max_workers=2) as outbound:
         session = workspace.enter_context(ExitStack())
+        opened_stamps = {}
         def refresh(configured, official):
             """Close every reader and read the catalogue again. No file is open after this call."""
             nonlocal session
             session.close()
+            opened_stamps.clear()
             plan = Storage(project)
             return {}, {}, {}, catalog_metadata(configured, official, project=project, storage=plan), plan, set()
         catalog, connections, access, metadata, storage, tried = None, None, None, None, None, None
@@ -1751,6 +1753,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 wanted = with_same_file({alias: paths[alias] for alias in wanted}, aliases)
             running = {}
             if wanted:
+                before = {alias: catalog_file_stamp(paths[alias]) for alias in wanted}
                 entries, readers = open_until(until, session, launch_paths(config, data_root)[1], project=project, access=access,
                                               selected=set(wanted), metadata=metadata, storage=storage, opened=catalog)
                 running = {alias: row for alias, row in entries.items() if '_checking' in row}
@@ -1758,6 +1761,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 catalog = {alias: known[alias] for alias in paths if alias in known and alias not in running}
                 connections.update(readers)
                 tried.update(set(wanted) - set(running))
+                opened_stamps.update((alias, before[alias]) for alias in wanted if alias not in running)
             # A private record can name a resource of each other file.
             if aliases is not None and any('private_records' in catalog.get(alias, {}).get('tools', ()) for alias in aliases):
                 running |= open_files(None, until)
@@ -1776,7 +1780,11 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             collections itself and closes them. until is the last time for the wait for a file check (None: no limit).
             attempt is the run of the call."""
             nonlocal catalog, connections, access, metadata, storage, tried
-            if catalog is None or again or Storage(project).text != storage.text:
+            # A writer can add a layer after the first query. Reuse readers only while
+            # the requested local files and their write-ahead logs retain their stamps.
+            if (catalog is None or again or Storage(project).text != storage.text
+                    or any(catalog_file_stamp(metadata[1][alias]) != opened_stamps[alias]
+                           for alias in (opened_stamps if aliases is None else aliases) if alias in opened_stamps)):
                 configured, official = launch_paths(config, data_root)
                 catalog = connections = access = metadata = storage = tried = None      # refresh closes the readers, also when it fails
                 catalog, connections, access, metadata, storage, tried = refresh(configured, official)
