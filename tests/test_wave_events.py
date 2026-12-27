@@ -24,6 +24,54 @@ class WaveEvents(unittest.TestCase):
         self.root = Path(disposable.name).resolve()
         self.db = self.root / "derived.sqlite3"
 
+    def test_native_response_scope_replay_review_and_cutoff(self):
+        path = self.root / "private.jsonl"
+        usage = dict(input_tokens=10, cached_input_tokens=8, output_tokens=4,
+                     reasoning_output_tokens=1, total_tokens=14, cache_write_input_tokens=0)
+        record = dict(session_id="s", thread_id="s", turn_id="a", response_id="r", model="model",
+                      usage=usage, turn_token_usage=usage, thread_token_usage={"input_tokens": 500})
+        rows = [("session_meta", dict(id="s", thread_source="user", model_provider="provider")),
+                ("turn_context", dict(turn_id="a", model="model", effort="low")),
+                ("token_usage_record", record), ("token_usage_record", record),
+                ("token_usage_record", dict(record, thread_id="child", response_id="child")),
+                ("event_msg", dict(type="raw_response_completed", response_id="review",
+                                   guardian=dict(parent_turn_id="a", model="reviewer"), token_usage=usage)),
+                ("response_item", dict(content="private content")),
+                ("token_usage_record", dict(record, response_id="late"))]
+        def write():
+            path.write_text("".join(json.dumps(dict(timestamp=TIMES[2 if i == 7 else 0], type=k, payload=p)) + "\n"
+                                    for i, (k, p) in enumerate(rows)))
+        write()
+        def read():
+            return wave_events.native_usage(self.root, path, "s", ["a"], TIMES[1])
+        result = read()
+        self.assertNotIn("private content", json.dumps(result))
+        group, = result["coordinator"]
+        self.assertEqual(group["responses"], 1)
+        self.assertEqual(group["reconciliation"], "MATCH")
+        self.assertEqual(group["metrics"]["input_tokens"]["observed"], 10)
+        self.assertEqual(result["automatic_review"][0]["responses"], 1)
+        rows.append(("token_usage_record", dict(record, response_id="partial",
+                     usage=dict(usage, output_tokens=None), turn_token_usage={"input_tokens": "private content"})))
+        write()
+        partial = read()
+        group, = partial["coordinator"]
+        self.assertEqual(group["metrics"]["output_tokens"]["missing"], 1)
+        self.assertEqual(group["reconciliation"], "UNAVAILABLE")
+        self.assertNotIn("private content", json.dumps(partial))
+        rows.pop()
+        rows.append(("token_usage_record", dict(record, response_id="different")))
+        write()
+        self.assertEqual(read()["coordinator"][0]["reconciliation"], "MISMATCH")
+        rows.pop()
+        rows.append(("token_usage_record", dict(record, usage=dict(usage, input_tokens=0))))
+        write()
+        result = read()
+        self.assertEqual(result["conflicting_ids"], ["r"])
+        self.assertNotEqual(result["coordinator"][0]["reconciliation"], "MATCH")
+        with self.assertRaises(ValueError):
+            wave_events.native_usage(self.root, path, "other", ["a"], TIMES[1])
+
     def record(self, name, index=0, **fields):
         defaults = dict(attempt_id="A", producer="producer", scope="tracked")
         with patch.object(wave_events, "_now", return_value=TIMES[index]):

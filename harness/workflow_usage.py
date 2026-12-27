@@ -649,10 +649,10 @@ _TOKEN_FIELDS = {"input_tokens": ("input_tokens", "prompt_tokens"),
                  "total_tokens": ("total_tokens",)}
 
 
-def _token_values(attempt, summary):
+def _token_values(attempt, summary, fields=_TOKEN_FIELDS):
     usage = attempt.get("usage")
     values = {}
-    for field, aliases in _TOKEN_FIELDS.items():
+    for field, aliases in fields.items():
         row = summary.setdefault(field, dict(observed="UNKNOWN", measured=0, eligible=0,
                                              missing=0, invalid=0, conflicting=0))
         row["eligible"] += 1

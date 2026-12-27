@@ -314,6 +314,103 @@ def _totals(attempts):
     return totals
 
 
+def native_usage(root, path, session, turns, cutoff):
+    """Read selected native counters without retaining message bodies or adding cumulative counters."""
+    from .capture import host_transcript
+    from .incidents import _identifier
+    from .state import Store
+    from .workflow_usage import _token_values
+
+    limit = _time(cutoff)
+    if not _identifier(session) or not turns or not all(map(_identifier, turns)):
+        raise ValueError("specify the session and selected turns")
+    if not host_transcript(Store(root), str(path)):
+        raise ValueError("expected an owned absolute transcript in the project or host session directory")
+    fields = {name: (name,) for name in ("input_tokens", "cached_input_tokens", "cache_write_input_tokens",
+                                          "output_tokens", "reasoning_output_tokens", "total_tokens")}
+    contexts, counters, records, conflicts, gaps = {}, {}, {}, set(), []
+    requested = set(turns)
+    provider = role = None
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError("expected an owned regular transcript")
+        for line, raw in enumerate(stream, 1):
+            try:
+                entry = json.loads(raw, object_pairs_hook=unique_object)
+                kind, data = entry["type"], entry["payload"]
+                if not isinstance(data, dict):
+                    raise ValueError
+                if _time(entry["timestamp"]) > limit:
+                    continue
+            except (ValueError, KeyError, TypeError, RecursionError, OverflowError):
+                gaps.append(line)
+                continue
+            if kind == "session_meta":
+                if data.get("id") != session or data.get("session_id", session) != session:
+                    raise ValueError("native session identity differs")
+                provider = data.get("model_provider") if _identifier(data.get("model_provider")) else None
+                role = "coordinator" if data.get("thread_source") == "user" else "worker_or_unknown"
+                continue
+            turn = data.get("turn_id")
+            if kind == "turn_context" and _text(turn) and turn in requested:
+                contexts[turn] = (data.get("model"), data.get("effort"))
+                continue
+            if kind == "token_usage_record":
+                if data.get("thread_id") != session or data.get("session_id") != session:
+                    continue
+                actor, model, usage = role, data.get("model"), data.get("usage")
+            elif kind == "event_msg" and data.get("type") == "raw_response_completed" and isinstance(data.get("guardian"), dict):
+                guardian = data["guardian"]
+                turn, actor = guardian.get("parent_turn_id"), "automatic_review"
+                model, usage = guardian.get("model"), data.get("token_usage")
+            else:
+                continue
+            if not _text(turn) or turn not in requested:
+                continue
+            ident = data.get("response_id")
+            if not actor or not _identifier(ident) or not _identifier(model):
+                gaps.append(line)
+                continue
+            context = contexts.get(turn)
+            effort = context[1] if context and context[0] == model and _identifier(context[1]) else None
+            key = actor, turn, model, effort
+            values = {k: v if type(v) is int or v is None else "invalid"
+                      for k in fields for v in [usage.get(k)]} if isinstance(usage, dict) else None
+            if ident in records:
+                if _encode(records[ident][:2]) != _encode((key, values)):
+                    conflicts.add(ident)
+                continue
+            records[ident] = (key, values, line)
+            if actor != "automatic_review":
+                total = data.get("turn_token_usage")
+                counters[turn] = (line, {k: total[k] for k in fields if type(total.get(k)) is int and total[k] >= 0}
+                                  if isinstance(total, dict) else None)
+    if not role:
+        raise ValueError("no matching native session metadata before cutoff")
+    groups = defaultdict(list)
+    for ident, (key, usage, line) in records.items():
+        groups[key].append((ident, usage, line))
+    result = dict(session=session, cutoff=cutoff, provider=provider, coordinator=[], automatic_review=[],
+                  worker_or_unknown=[], conflicting_ids=sorted(conflicts), unreadable_lines=gaps,
+                  missing_turns=sorted(requested - counters.keys()), charge=None, currency=None)
+    for (actor, turn, model, effort), rows in groups.items():
+        metrics = {}
+        for ident, usage, _ in rows:
+            _token_values(dict(usage=None if ident in conflicts else usage), metrics, fields)
+        line, counter = counters.get(turn, (None, None)) if actor != "automatic_review" else (None, None)
+        status = "UNAVAILABLE"
+        if (isinstance(counter, dict) and not gaps and not conflicts
+                and sum(k[:2] == (actor, turn) for k in groups) == 1
+                and all(type(counter.get(k)) is int and counter[k] >= 0 and metrics[k]["measured"] == len(rows)
+                        for k in fields)):
+            status = "MATCH" if all(metrics[k]["observed"] == counter[k] for k in fields) else "MISMATCH"
+        result[actor].append(dict(turn=turn, model=model, effort=effort, responses=len(rows), metrics=metrics,
+                                  response_lines={i: n for i, _, n in rows}, reconciliation=status, counter_line=line,
+                                  turn_counter={k: counter.get(k) for k in fields} if isinstance(counter, dict) else None))
+    return result
+
+
 def summarize(records, *, cutoff=None):
     """Reconstruct known attempt totals. The ledger does not prove a complete Wave census."""
     cutoff_time = _time(cutoff) if cutoff is not None else None

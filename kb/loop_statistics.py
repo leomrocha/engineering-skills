@@ -639,6 +639,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--root', type=Path, default=PACKAGE, metavar='DIR', help='repository of the loops')
     commands = parser.add_subparsers(dest='command', required=True)
+    native = commands.add_parser('native-usage', help='read native response counters for explicit session turns')
+    native.add_argument('--transcript', required=True, type=Path)
+    native.add_argument('--session', required=True)
+    native.add_argument('--turn', required=True, action='append')
+    native.add_argument('--cutoff', required=True)
     recover = commands.add_parser('recover-wave', help='retry Wave receipts from an owned saved DreamOn iteration')
     recover.add_argument('--iteration', required=True)
     recover.add_argument('--session', help='original session when the iteration has one')
@@ -664,7 +669,9 @@ def main(argv=None):
             raise Refused(f'--root {a.root}: no folder')
         root = a.root.resolve()
         file = within(root, getattr(a, 'file', FILE))
-        if a.command == 'recover-wave':
+        if a.command == 'native-usage':
+            reply = wave_events.native_usage(root, a.transcript, a.session, a.turn, a.cutoff)
+        elif a.command == 'recover-wave':
             from harness.dreamon_run import recover_wave
             from harness.state import Store
 

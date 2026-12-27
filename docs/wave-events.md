@@ -11,8 +11,18 @@ flowchart LR
     R --> S[Derived SQLite statistics]
     S --> W[Wave receipt and attempt report]
     S --> I[Iteration report]
+    T[Selected native session and turns] --> N[Private response usage report]
+    U[Native turn counters] --> N
     C[Declared comparison and independent evidence] --> M[Matched comparison reader]
 ```
+
+## Read native response usage
+
+Run `python -B kb/loop_statistics.py native-usage --transcript ABSOLUTE_JSONL_PATH --session SESSION_ID --turn TURN_ID --cutoff ISO_TIMESTAMP` on an authorized, owner-held transcript. Repeat `--turn` for each selected turn. The cutoff requires a time zone. Keep the output private. The reader scans the selected file without importing its contents into SQLite.
+
+Use `response_lines` to reopen each response by ID and line. The reader counts a repeated ID once and excludes conflicting values. Inspect missing turns, unreadable lines and per-field coverage before using totals. Each coordinator group reports its model and recorded effort. A turn with multiple model groups has no individual group reconciliation. Compare the observed sums with the turn counter at the reported line. Never add cumulative counters, cached input or reasoning subtotals to the response totals. Automatic reviews and separate worker sessions have their own results. The native counts alone establish no cost, per-change allocation or owner labor.
+
+## Project receipts
 
 Project producers write private receipts. The statistics rebuild combines those receipts with the existing iteration reports and DreamOn projection. The matched comparison reader consumes its declared cohort and independent proof sources.
 
