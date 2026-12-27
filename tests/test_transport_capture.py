@@ -213,6 +213,39 @@ class Transport(unittest.TestCase):
         self.assertEqual(delayed["operation_version"], "1")
         self.assertEqual(delayed["missing"][0]["field"], "operation completion receipt")
 
+    def test_knowledge_terminal_receipts_retain_safe_failure_identity(self):
+        from concurrent.futures import Future
+
+        future = Future()
+        private_label = "fixture-party-private"
+        bad_class = type("PrivateFixtureFailure", (Exception,), {})
+        query = unittest.mock.Mock(side_effect=[FileNotFoundError(private_label), future, bad_class(private_label)])
+        requests = [
+            dict(jsonrpc="2.0", id=1, method="initialize", params={"protocolVersion":"1"}),
+            dict(jsonrpc="2.0", method="notifications/initialized"),
+        ]
+        for ident, name in enumerate(("facts", "facts", "facts", private_label), 2):
+            requests.append(dict(jsonrpc="2.0", id=ident, method="tools/call",
+                                 params={"name":name, "arguments":{"kb":private_label}}))
+        wire = io.StringIO()
+        with contextlib.redirect_stderr(io.StringIO()):
+            resource_mcp.serve(None, query, instream=io.StringIO("\n".join(map(json.dumps, requests))),
+                               outstream=wire, schemas={"facts": ("Read facts", "kb", "kb")},
+                               boundary=lambda text: Boundary(self.store, "mcp", "knowledge", text))
+        self.assertNotIn(3, {json.loads(line)["id"] for line in wire.getvalue().splitlines()})
+        future.set_exception(TimeoutError(private_label))
+        self.assertIn(3, {json.loads(line)["id"] for line in wire.getvalue().splitlines()})
+        failed = [row for row in self.records() if row["outcome"] == "FAILED"]
+        self.assertEqual(len(failed), 4)
+        sources = {row["source"]["error_class"]: row["source"] for row in failed}
+        for error_class in ("FileNotFoundError", "TimeoutError", "Exception"):
+            self.assertEqual(sources[error_class], dict(tool="facts", error_class=error_class, error_code="tool_error"))
+        self.assertEqual(sources["ValueError"], dict(error_class="ValueError", error_code=-32602))
+        self.assertNotIn(private_label, json.dumps(failed))
+        self.assertNotIn("PrivateFixtureFailure", json.dumps(failed))
+        self.assertTrue(all(row["metrics"]["response_wire_bytes"]["value"] > 0 for row in failed))
+        self.assertTrue(all(row["source"] is None for row in self.records() if row["outcome"] == "RETURNED"))
+
     def test_knowledge_standalone_errors_do_not_require_harness(self):
         import builtins
 

@@ -93,6 +93,20 @@ class Boundary:
     def bind(self):
         return _active.set(self)
 
+    def record_mcp_failure(self, tool, error, code):
+        """Keep fixed error metadata and the registered tool without request or exception text."""
+        error_names = {
+            "ValueError", "TypeError", "KeyError", "LookupError", "JSONDecodeError",
+            "UnicodeDecodeError", "RecursionError", "OverflowError", "FileNotFoundError",
+            "PermissionError", "TimeoutError", "OSError", "OperationalError",
+            "IntegrityError", "DatabaseError", "CancelledError", "RuntimeError",
+        }
+        name = type(error).__name__
+        metadata = {"error_class": name if name in error_names else "Exception", "error_code": code}
+        if isinstance(tool, str) and re.fullmatch(r"[a-zA-Z0-9_.-]+", tool):
+            metadata["tool"] = tool
+        self.source = {**(self.source or {}), **metadata}
+
     def finish(self, reply, failed=False, *, token=None, observed=False, request_id=None):
         if token is not None:
             _active.reset(token)

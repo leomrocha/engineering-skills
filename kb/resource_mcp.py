@@ -383,12 +383,16 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
     out=outstream or sys.stdout
     write_lock=Lock()
 
-    def send(message, span, observed):
+    def send(message, span, observed, *, tool=None, error=None):
         with write_lock:
             wire = wire_text(message) + "\n"
             print(wire, end="", file=out, flush=True)
         if span is not None:
-            span.finish(wire, "error" in message or message.get("result", {}).get("isError"), observed=observed)
+            failed = "error" in message or message.get("result", {}).get("isError")
+            metadata = getattr(span, "record_mcp_failure", None)
+            if failed and error is not None and metadata is not None:
+                metadata(tool, error, message.get("error", {}).get("code", "tool_error"))
+            span.finish(wire, failed, observed=observed)
 
     def refused_tool(exc, tool, requested):
         reason = package.reason(exc, tool)
@@ -402,13 +406,15 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
 
     def send_future(future, ident, tool, span, projection, requested):
         observed = False
+        failure = None
         try:
             data = future.result()
             response = tool_result(projection(data) if projection else data)
         except Exception as exc:
             observed = getattr(exc, "_engsk_observed", False)
             response = refused_tool(exc, tool, requested)
-        send(dict(jsonrpc='2.0',id=ident,result=response), span, observed)
+            failure = exc
+        send(dict(jsonrpc='2.0',id=ident,result=response), span, observed, tool=tool, error=failure)
 
     initialized=False
     ready=False
@@ -417,12 +423,18 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
         observed = False
         request=None
         ident=None
+        tool=None
+        failure=None
         try:
             request=parse_json(line if isinstance(line,str) else line.decode('utf-8'))
             if not isinstance(request,dict) or request.get('jsonrpc')!='2.0' or not isinstance(request.get('method'),str):
                 raise ValueError('invalid JSON-RPC request')
             method=request['method']
             params=request.get('params',{})
+            if method == 'tools/call' and isinstance(params, dict):
+                candidate = params.get('name')
+                if isinstance(candidate, str) and candidate in schemas:
+                    tool = candidate
             if 'id' not in request:
                 if method=='notifications/initialized' and initialized:
                     ready=True
@@ -474,6 +486,7 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                 except Exception as exc:
                     observed = getattr(exc, "_engsk_observed", False)
                     response = refused_tool(exc, name, requested)
+                    failure = exc
             else:
                 raise LookupError('method not found')
             msg=dict(jsonrpc='2.0',id=ident,result=response)
@@ -484,4 +497,5 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                   else str(exc) if isinstance(exc,LookupError) else package.reason(exc))
             data = refusal_fields(exc)
             msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=text, **({'data': data} if data else {})))
-        send(msg, span, observed)
+            failure = exc
+        send(msg, span, observed, tool=tool, error=failure)
