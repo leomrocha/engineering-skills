@@ -106,7 +106,13 @@ class Boundary:
         """Read the scoped owned request before dispatch. Eligibility supplies no use claim."""
         try:
             from . import incidents
-            if not incidents.settings(self.store, validate_destination=False)["enabled"]:
+            try:
+                setting = incidents.settings(self.store, validate_destination=False)
+            except FileNotFoundError:
+                if self.store.project.is_dir():
+                    return  # Capture is optional on an unconfigured project.
+                raise
+            if not setting["enabled"]:
                 return
             if contract is None:
                 from . import interface

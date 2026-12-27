@@ -66,6 +66,19 @@ class Transport(unittest.TestCase):
                                      cwd=self.root, input="", text=True, capture_output=True, timeout=30)
             self.assertEqual(refused.returncode, 2)
 
+    def test_missing_capture_setting_is_quiet_but_missing_contract_is_reported(self):
+        project = self.root / "unconfigured"
+        project.mkdir()
+        store = Store(project, session="no-setting")
+        with contextlib.redirect_stderr(self.output):
+            Boundary(store, "mcp", "knowledge").pin_request()
+        self.assertEqual(self.output.getvalue(), "")
+        self.assertFalse((project / ".engineering-skills").exists())
+        with contextlib.redirect_stderr(self.output), patch(
+                "harness.interface.runtime_contract", side_effect=FileNotFoundError):
+            Boundary(self.store, "mcp", "knowledge").pin_request()
+        self.assertIn("boundary attribution unavailable: FileNotFoundError", self.output.getvalue())
+
     def test_action_and_knowledge_wire(self):
         for method in ("ping", "missing", "initialize"):
             line = json.dumps(dict(jsonrpc="2.0", id="é", method=method, params={"protocolVersion":"1"}),

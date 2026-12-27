@@ -1,5 +1,4 @@
 """Verify the native package layout and execute its shared MCP registration."""
-import asyncio
 import json
 import shutil
 import sqlite3
@@ -390,37 +389,27 @@ class NativeMarketplace(unittest.TestCase):
                     else:
                         self.assertTrue(mcp_catalog.store_file_check(path))
 
-            async def launch(cwd):
-                start = time.monotonic()
-                process = await asyncio.create_subprocess_exec(
-                    spec['command'], *spec['args'], cwd=cwd, env=env, stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE)
-                try:
-                    process.stdin.write(('\n'.join(map(json.dumps, requests))+'\n').encode())
-                    await process.stdin.drain()
-                    process.stdin.close()
-                    replies = {}
-                    for _ in range(3):
-                        line = await process.stdout.readline()
-                        self.assertTrue(line, 'launcher stopped before a reply')
-                        reply = json.loads(line)
-                        self.assertIn('result', reply, reply)
-                        replies[reply['id']] = reply['result']
-                        if reply['id'] == 2:
-                            self.assertFalse(reply['result']['isError'], reply)
-                            elapsed = time.monotonic() - start
-                    self.assertEqual(await process.wait(), 0)
-                    return replies[2], replies[3], elapsed
-                finally:
-                    if process.returncode is None:
-                        process.kill()
-                        await process.wait()
-
             def verify(cwd, expected):
-                inventory, resource, elapsed = asyncio.run(asyncio.wait_for(launch(cwd), timeout))
+                start = time.monotonic()
+                process = subprocess.run(
+                    [spec['command'], *spec['args']], cwd=cwd, env=env, timeout=timeout,
+                    input=('\n'.join(map(json.dumps, requests))+'\n').encode(), capture_output=True)
+                elapsed = time.monotonic() - start
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertNotIn(b'boundary attribution unavailable', process.stderr)
+                replies = {}
+                for line in process.stdout.splitlines():
+                    reply = json.loads(line)
+                    self.assertIn('result', reply, reply)
+                    self.assertNotIn(reply['id'], replies)
+                    replies[reply['id']] = reply['result']
+                self.assertEqual(set(replies), {1, 2, 3})
+                inventory, resource = replies[2], replies[3]
+                self.assertFalse(inventory['isError'], inventory)
+                self.assertFalse(resource['isError'], resource)
                 result = inventory['structuredContent']['result']
                 self.assert_catalog(result, expected)
-                print(f'list_kbs cwd={cwd.name} aliases={len(expected)} elapsed_s={elapsed:.3f} timeout_s={timeout}',
+                print(f'catalog_session cwd={cwd.name} aliases={len(expected)} elapsed_s={elapsed:.3f} timeout_s={timeout}',
                       file=sys.stderr, flush=True)
                 detail = resource['structuredContent']['result']['result']
                 self.assertEqual((detail['id'], detail['rev'], detail['source']),

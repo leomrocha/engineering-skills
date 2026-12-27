@@ -1,5 +1,7 @@
 # Record and replay Wave observations
 
+A project without a capture setting receives no attribution warning and no automatic configuration. With capture enabled, an unavailable command contract still produces a warning.
+
 Engineering Skills producers can record observed operation metadata in the project’s private Wave event store. Producers keep request text, response text, secrets and source contents out of the store. A receipt can contain caller, receiver, original request, project, thread, goal revision, attempt, loaded contract, declared scope, observed endpoints, outcomes and metric provenance. The recorder accepts incomplete observations. A producer can supply separate receipts for actual use, an independent check, user intervention and effect.
 
 ```mermaid
