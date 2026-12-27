@@ -12,7 +12,7 @@ import subprocess
 import sys
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
-from .state import Store, require, text, unique_object
+from .state import Store, digest, require, text, unique_object
 
 
 _PROMPT_REFRESH_STOP = ContextVar("prompt_refresh_stop", default=None)
@@ -772,6 +772,17 @@ def confirm_owner(record):
             if record.get("action") in ("discussion_consent", "discussion_withdraw"):
                 print(json.dumps({key: record[key] for key in ("discussion_id", "spec", "reason")
                                   if key in record}, ensure_ascii=False), file=terminal_out)
+            if record.get("action") in ("handoff_issue", "handoff_withdraw"):
+                if record["action"] == "handoff_issue":
+                    receipt = record.get("receipt")
+                    require(type(receipt) is dict and type(receipt.get("assignment")) is dict,
+                            "owner issue needs an assignment receipt")
+                    assignment = receipt["assignment"]
+                    preview = {key: assignment.get(key) for key in ("request", "task", "inputs", "outputs", "handoff", "digest")}
+                    preview["receipt_digest"] = digest(receipt)
+                else:
+                    preview = {key: record.get(key) for key in ("assignment_id", "revision")}
+                print(json.dumps(preview, ensure_ascii=False), file=terminal_out)
             print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
             require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
     except OSError as error:
@@ -827,6 +838,10 @@ def invoke(store, args):
             from .delegation import record_discussion
 
             return record_discussion(store, given["data"])
+        if given["data"]["action"] in ("handoff_issue", "handoff_withdraw"):
+            from .delegation import record_handoff
+
+            return record_handoff(store, given["data"])
         return operations.record_conflict_decision(store, given["data"], origin="operator")
     return interface.call(store, action, given, side="terminal")
 

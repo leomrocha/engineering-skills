@@ -4,6 +4,7 @@ from base64 import b64decode
 from binascii import Error as Base64Error
 import re
 import sqlite3
+import time
 
 from .policy import resolve
 from .state import digest, printable, require
@@ -13,6 +14,8 @@ PIN = re.compile(r"[0-9a-f]{64}")
 FIELDS = {"id", "revision", "worker", "role", "activity", "scope", "plan", "format", "budget"}
 PLAN = {"path", "sha256", "revision"}
 RETURN_LIMIT = 256 * 1024
+OWNER_ACTIONS = ("handoff_issue", "handoff_withdraw")
+REVIEW_FIELDS = {"case", "discipline", "artifact_revision", "input_digest", "sources", "duties", "reviewer"}
 
 
 def _identity(value):
@@ -23,9 +26,109 @@ def _sha(value):
     return isinstance(value, str) and PIN.fullmatch(value) is not None
 
 
+def _requirements(value, worker):
+    require(type(value) is dict and value.keys() == REVIEW_FIELDS
+            and all(_identity(value[key]) for key in ("case", "discipline", "artifact_revision"))
+            and _sha(value["input_digest"]), "handoff requires a case, discipline, input and artifact revision")
+    reviewer, sources, duties = value["reviewer"], value["sources"], value["duties"]
+    require(type(sources) is dict and len(sources) <= 24 and all(_identity(key)
+            and type(pin) is dict and pin.keys() == {"path", "sha256"} and isinstance(pin["path"], str)
+            and _sha(pin["sha256"]) for key, pin in sources.items()), "handoff requires exact permitted source pins")
+    require(type(duties) is list and len(duties) <= 24 and all(type(duty) is dict
+            and {"id", "subject", "discipline", "requirement", "revision"} <= duty.keys()
+            and _identity(duty["id"]) and all(isinstance(duty[key], str) and duty[key].strip()
+                                             for key in ("subject", "requirement"))
+            and duty["discipline"] == value["discipline"] and duty["revision"] == value["artifact_revision"]
+            for duty in duties) and len({duty["id"] for duty in duties}) == len(duties),
+            "handoff requires distinct duties in the exact discipline and artifact revision")
+    require((_identity(reviewer) and reviewer != worker and sources) if duties else reviewer is None,
+            "handoff duties require a distinct named reviewer and permitted sources")
+    return value
+
+
+def _latest_issue(store, state, assignment_id):
+    events = (event for event in state.get("decision_events", {}).values()
+              if event.get("actor") == store.actor and event.get("session") == store.session
+              and event.get("project") == store.key and event.get("handoff_id") == assignment_id
+              and event.get("action") in OWNER_ACTIONS)
+    return max(events, key=lambda event: event["sequence"], default=None)
+
+
+def current_assignment(store, state, receipt, read_file, *, live_current=None):
+    """Check the coordinator's current issue independently of the supplied worker packet."""
+    workflow = receipt["assignment"]["handoff"]
+    latest = _latest_issue(store, state, workflow["id"])
+    if live_current is not None:
+        require(latest is None, "a recorded assignment already controls this identity")
+        latest = live_current(store, workflow["id"])
+    if latest is None and "requirements" not in workflow:
+        return None  # Older receipts can still supply transport observations.
+    require(latest is not None and latest["action"] == "handoff_issue",
+            "current coordinator assignment unavailable or withdrawn")
+    require((latest["project"], latest["actor"], latest["session"], latest["handoff_id"], latest["revision"]) ==
+            (store.key, store.actor, store.session, workflow["id"], workflow["revision"])
+            and latest["receipt_digest"] == digest(receipt), "assignment receipt is superseded or differs from the current issue")
+    policy = resolve(store, state)
+    require(policy["harness"] and policy["revision"] == workflow["policy"], "assignment owner permission changed")
+    require(all(read_file(store, name) == pin for name, pin in receipt["files"].items()),
+            "a pinned assignment source or prerequisite changed or is unavailable")
+    return dict(issue_event_id=latest["event_id"], assignment_revision=workflow["revision"],
+                receipt_digest=latest["receipt_digest"])
+
+
+def record_assignment(store, item, read_file):
+    """Journal a confirmed issue or withdrawal and keep assignment content outside the journal."""
+    action, event_id = item.get("action"), item.get("event_id")
+    issue = action == "handoff_issue"
+    keys = {"receipt"} if issue else {"assignment_id", "revision"}
+    require(action in OWNER_ACTIONS and _identity(event_id) and item.keys() == {"action", "event_id", *keys}
+            and _identity(store.session), "assignment decision needs an exact action, event and coordinator session")
+    if issue:
+        receipt = item["receipt"]
+        workflow = receipt["assignment"].get("handoff", {})
+        require("requirements" in workflow, "an issued assignment requires exact scoped requirements")
+        assignment_id, revision = workflow["id"], workflow["revision"]
+    else:
+        assignment_id, revision = item["assignment_id"], item["revision"]
+    require(_identity(assignment_id) and type(revision) is int and revision > 0, "invalid assignment identity or revision")
+    fingerprint = digest(item)
+    with store.transaction() as state:
+        policy = resolve(store, state)
+        require(policy["harness"], "harness off")
+        events = state["decision_events"]
+        if earlier := events.get(event_id):
+            require(earlier.get("fingerprint") == fingerprint and earlier.get("actor") == store.actor
+                    and earlier.get("session") == store.session, "assignment decision event ID conflict")
+            return earlier
+        latest = _latest_issue(store, state, assignment_id)
+        if issue:
+            require(latest is None or revision > latest["revision"], "assignment issue needs a newer revision")
+            prepare(store, state, {key: value for key, value in workflow.items()
+                                  if key in FIELDS | {"independent_of", "requirements"}}, read_file)
+            pins = {workflow["plan"]["path"]: workflow["plan"]["sha256"]}
+            pins.update((pin["path"], pin["sha256"]) for pin in workflow["requirements"]["sources"].values())
+            require(all(receipt["files"].get(name) == pin for name, pin in pins.items())
+                    and set(receipt["assignment"]["inputs"]) <= receipt["files"].keys(),
+                    "issued receipt omits a required plan, source or input pin")
+            require((workflow["project"], workflow["actor"], workflow["session"], workflow["policy"]) ==
+                    (store.key, store.actor, store.session, policy["revision"]), "assignment has different current coordinator authority")
+            require(all(read_file(store, name) == pin for name, pin in receipt["files"].items()),
+                    "a pinned assignment source or prerequisite changed or is unavailable")
+        else:
+            require(latest and latest["action"] == "handoff_issue" and latest["revision"] == revision,
+                    "assignment withdrawal requires the current issued revision")
+        record = dict(action=action, event_id=event_id, assignment_id=assignment_id, revision=revision)
+        event = dict(action=action, event_id=event_id, handoff_id=assignment_id, revision=revision, record=record,
+                     project=store.key, actor=store.actor, session=store.session, sequence=len(events) + 1,
+                     receipt_digest=digest(receipt) if issue else latest["receipt_digest"], fingerprint=fingerprint,
+                     authority="owner decision", time=time.time())
+        events[event_id] = event
+        return event
+
+
 def prepare(store, state, value, read_file):
     """The owner supplies a plan pin and the coordinator supplies the worker and revision."""
-    require(type(value) is dict and FIELDS <= value.keys() <= FIELDS | {"independent_of"} and all(_identity(value[key])
+    require(type(value) is dict and FIELDS <= value.keys() <= FIELDS | {"independent_of", "requirements"} and all(_identity(value[key])
             for key in ("id", "worker", "role", "activity", "scope"))
             and type(value["revision"]) is int and value["revision"] > 0
             and value["format"] in ("chat", "artifact"), "invalid handoff identity, role or format")
@@ -33,6 +136,11 @@ def prepare(store, state, value, read_file):
     require(type(excluded) is list and len(excluded) <= 12 and all(_identity(item) for item in excluded),
             "invalid independence constraint")
     require(value["worker"] not in excluded, "assigned reviewer is named as a prior worker")
+    if "requirements" in value:
+        requirements = _requirements(value["requirements"], value["worker"])
+        require(requirements["reviewer"] not in excluded, "reviewer is named as a participant in the underlying work")
+        require(all(read_file(store, pin["path"]) == pin["sha256"] for pin in requirements["sources"].values()),
+                "handoff source or prerequisite is stale or unavailable")
     plan = value["plan"]
     require(type(plan) is dict and plan.keys() == PLAN and isinstance(plan["path"], str)
             and _sha(plan["sha256"]) and _identity(plan["revision"]), "handoff requires an exact plan pin")
@@ -47,7 +155,7 @@ def prepare(store, state, value, read_file):
     return dict(value, project=store.key, actor=store.actor, session=store.session, policy=policy["revision"])
 
 
-def delivery(store, state, assignment, files, record, read_file):
+def delivery(store, state, assignment, files, record, read_file, *, current=None):
     """Use only the exact bytes supplied by the coordinator, and retain no chat bytes."""
     workflow = assignment["handoff"]
     require(type(record) is dict and record.keys() <= {
@@ -59,8 +167,8 @@ def delivery(store, state, assignment, files, record, read_file):
     require((record["assignment_id"], record["revision"], record["worker"], record["scope"]) ==
             (workflow["id"], workflow["revision"], workflow["worker"], workflow["scope"]),
             "handoff delivery names a different or superseded assignment")
-    current = resolve(store, state)
-    require((store.key, store.actor, store.session, current["revision"]) ==
+    policy = resolve(store, state)
+    require((store.key, store.actor, store.session, policy["revision"]) ==
             (workflow["project"], workflow["actor"], workflow["session"], workflow["policy"]),
             "handoff project, coordinator session or permission changed")
     plan = workflow["plan"]
@@ -93,6 +201,8 @@ def delivery(store, state, assignment, files, record, read_file):
                        input_pin=digest(files), usage=usage, limits_exceeded=exceeded,
                        independence="NAMED_WORKER_EXCLUSION_CHECKED"
                        if workflow.get("independent_of") else "UNKNOWN", authority="NONE")
+    if current:
+        attestation["current_assignment"] = current
     attestation["digest"] = digest([store.key, store.actor, store.session, assignment["digest"], attestation])
     return raw, attestation
 
@@ -138,7 +248,7 @@ def affected_plan(store, request, alternatives):
                 graph=impacts, authority="NONE")
 
 
-def observed_effects(store, assignment, delivery_record, check_path, read_file):
+def observed_effects(store, assignment, delivery_record, check_path, read_file, *, expected_paths=None):
     """Treat reported effects as scoped evidence only with an exact coordinator identity."""
     given = delivery_record.get("observed_writes")
     if given is None:
@@ -156,6 +266,8 @@ def observed_effects(store, assignment, delivery_record, check_path, read_file):
         if row["transport_receipt"] != delivery_record["transport_receipt"]:
             continue
         path = row["path"]
+        if expected_paths is not None and path not in expected_paths:
+            conflicts.append(f"{path}: the host observed a write outside the reported and phase-checked effects")
         if read_file(store, path) != row["sha256"]:
             continue
         if reason := check_path(path):
@@ -268,5 +380,29 @@ def check_review(store, assignment, attestation, request):
             "reviewer is named as a participant in the underlying work")
     require(request["assignment_digest"] == assignment["digest"]
             and request["delivery_digest"] == attestation["digest"], "engineering review names a different delivery")
+    if requirements := workflow.get("requirements"):
+        require(request["reviewer"] == requirements["reviewer"], "handoff has a different assigned reviewer")
+        evidence = request["evidence"]
+        duties = {duty["id"]: duty for duty in requirements["duties"]}
+        require(duties and type(evidence.get("inventory")) is list
+                and len(evidence["inventory"]) == len(duties)
+                and all(type(duty) is dict and isinstance(duty.get("id"), str) and duties.get(duty["id"]) == duty
+                        for duty in evidence["inventory"])
+                and len({duty["id"] for duty in evidence["inventory"]}) == len(duties),
+                "review does not reopen the independently assigned duties")
+        bindings = {key: requirements[key] for key in ("case", "input_digest", "artifact_revision")}
+        require(evidence.get("handoff_scope") == bindings, "review belongs to a different case, input or artifact")
+        sources = requirements["sources"]
+        inputs = evidence.get("sources")
+        require(type(inputs) is list and inputs and all(type(item) is dict and isinstance(item.get("id"), str)
+                and item["id"] in sources and item.get("locator") == sources[item["id"]]["path"] for item in inputs),
+                "review cites an unassigned source")
+        items = evidence.get("items")
+        require(type(items) is list and len(items) == len(duties) and all(type(item) is dict
+                and isinstance(item.get("id"), str) and (duty := duties.get(item["id"])) is not None
+                and all(item.get(key) == duty[key] for key in ("subject", "discipline", "requirement", "revision"))
+                for item in items) and len({item["id"] for item in items}) == len(duties),
+                "review evidence belongs to a different duty, discipline or artifact revision")
     _, outcome = assess(request["evidence"], project=store)
-    return dict(reviewer=request["reviewer"], delivery=attestation["digest"], assessment=outcome)
+    return dict(reviewer=request["reviewer"], delivery=attestation["digest"], assessment=outcome,
+                scope="ISSUED_DUTIES" if attestation.get("current_assignment") else "UNVERIFIED")

@@ -821,7 +821,7 @@
       "effect": "write",
       "authorization": "The local user who owns the project state. A record with the field action needs a typed confirmation at an interactive terminal.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the decision with event_id, and with disposition or action"}
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the decision with event_id, and with disposition or action. handoff_issue takes a scoped preparation receipt. handoff_withdraw takes its current assignment_id and revision"}
       ],
       "refusals": [
         {"when": "the project policy names no stage operator", "reason": "project stage control unavailable"},
@@ -1478,11 +1478,11 @@
           }
         }
       },
-      "summary": "prepare a part of a request for another agent from JSON on stdin",
+      "summary": "prepare or verify a part of a request for another agent from JSON on stdin",
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on. It starts no agent.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task with inputs, outputs, or an exact handoff or discussion; with check, receipt and result plus a bound delivery and optional review"},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task with optional inputs, outputs, handoff or discussion. The verify object takes receipt, phase, worker, read and effect for before_effect. With --check, pass receipt, result and a bound delivery, worker_checks for issued work and the applicable review"},
         {"name": "check", "type": "flag", "required": false, "option": "--check", "help": "compare the return of the agent with its receipt from JSON on stdin"}
       ],
       "refusals": [

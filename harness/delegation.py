@@ -1,4 +1,4 @@
-"""Prepare a part of a request for another agent, and check the return of that agent. No function writes or starts work."""
+"""Prepare, verify and check delegated work. Record separate confirmed owner decisions."""
 
 from fnmatch import fnmatch
 import os
@@ -219,6 +219,9 @@ def _unread_parts(task):
 
 def delegate(store, value):
     """Return the assignment for the receiver and the receipt for the caller. The digests of the files stay in the receipt."""
+    if isinstance(value, dict) and "verify" in value:
+        _fields(value, ("verify",), (), "delegate verification")
+        return verify_worker(store, value["verify"])
     _fields(value, ("request", "task"), ("inputs", "outputs", "handoff", "discussion"), "delegate")
     request, task = (_request_text(value[name], name) for name in ("request", "task"))
     inputs, outputs = (_paths(value.get(name, []), name) for name in ("inputs", "outputs"))
@@ -236,7 +239,8 @@ def delegate(store, value):
 
         handoff = prepare(store, state, value["handoff"], _file_digest)
         require(handoff["format"] != "chat" or not outputs, "chat handoff cannot declare artifact outputs")
-        inputs = list(dict.fromkeys([*inputs, handoff["plan"]["path"]]))
+        sources = handoff.get("requirements", {}).get("sources", {}).values()
+        inputs = list(dict.fromkeys([*inputs, handoff["plan"]["path"], *(pin["path"] for pin in sources)]))
     page = recall_page(store, state, request)
     context = page["context"]
     asked, part = request_work(request), request_work(task)
@@ -349,6 +353,57 @@ def record_discussion(store, given):
     return record(store, given, _file_digest)
 
 
+def record_handoff(store, given):
+    """Record an assignment decision after interactive owner confirmation."""
+    from .handoffs import record_assignment
+
+    if given["action"] == "handoff_issue":
+        _receipt(store, given.get("receipt"))
+    return record_assignment(store, given, _file_digest)
+
+
+def _worker_check(store, receipt, current, phase, worker, read, effect=None):
+    assignment, files = receipt["assignment"], receipt["files"]
+    require(current is not None, "no current coordinator issue for this check")
+    require(worker == assignment["handoff"]["worker"], "worker differs from the issued assignment")
+    require(read == files, "worker must reopen each issued input and prerequisite")
+    require(phase in ("start", "before_effect") and ((effect is None) == (phase == "start")),
+            "worker check requires an exact start or pre-effect target")
+    if effect is not None:
+        require(isinstance(effect, str) and effect in assignment["outputs"] and _direct_output(store, effect),
+                "worker effect is outside the named output targets")
+        permission = assignment["work"]["permissions"]["edit"]
+        require(permission["requested"] and not _refused_file(permission["refused"], effect, store.project,
+                                                               new=effect not in receipt["existing_outputs"]),
+                "worker effect is not permitted by the original restrictions")
+    return dict(status="READY", phase=phase, worker=worker, effect=effect, issue=current, read_digest=digest(read),
+                authority="NONE")
+
+
+def verify_worker(store, value, *, live_current=None, host_worker=None):
+    """Check the phase. Only the effect-owning host can supply an observed worker identity."""
+    from .handoffs import current_assignment
+
+    _fields(value, ("receipt", "phase", "worker", "read"), ("effect",), "worker verification")
+    receipt = value["receipt"]
+    assignment = _receipt(store, receipt)
+    require(assignment.get("handoff"), "worker verification requires a plan-bound assignment")
+    current = current_assignment(store, store.snapshot(), receipt, _file_digest, live_current=live_current)
+    answer = _worker_check(store, receipt, current, value["phase"], value["worker"],
+                           value["read"], value.get("effect"))
+    require(host_worker is None or host_worker == answer["worker"], "host observed a different worker")
+    if value["phase"] == "before_effect":
+        effect = value["effect"]
+        path = store.project / effect
+        require((not path.exists() or path.is_file()) and _file_digest(store, effect) == receipt["existing_outputs"].get(effect),
+                "worker output changed after issue or is not a file")
+        require(current == current_assignment(store, store.snapshot(), receipt, _file_digest, live_current=live_current),
+                "assignment authority changed during the pre-effect check")
+    return dict(answer, worker_observation="HOST_OBSERVED" if host_worker is not None else "UNVERIFIED",
+                effect_gate=("HOST_CONTROLLED" if host_worker is not None else "BLOCKED")
+                if value["phase"] == "before_effect" else "NOT_APPLICABLE")
+
+
 def _receipt(store, value):
     _fields(value, ("version", "project", "assignment", "files", "existing_outputs"), ("rules",), "receipt")
     assignment = value["assignment"]
@@ -400,9 +455,9 @@ def _result(value, assignment):
     return read, found, value.get("written"), value.get("retained")
 
 
-def check_delegation(store, value):
-    """Compare the return of a receiver with the receipt and the present files. PASS says nothing about the work itself."""
-    _fields(value, ("receipt", "result"), ("delivery", "review"), "delegate --check")
+def check_delegation(store, value, *, live_current=None, observe_worker=None):
+    """Check a return. A trusted host callback supplies separately observed phases and writes."""
+    _fields(value, ("receipt", "result"), ("delivery", "review", "worker_checks"), "delegate --check")
     state = store.snapshot()
     effective = resolve(store, state)
     require(effective["harness"], "harness off")
@@ -411,12 +466,40 @@ def check_delegation(store, value):
     handoff = assignment.get("handoff")
     raw, attestation = None, None
     if handoff:
-        from .handoffs import chat_span, check_review, delivery, observed_effects
+        from .handoffs import chat_span, check_review, current_assignment, delivery, observed_effects
 
-        raw, attestation = delivery(store, state, assignment, receipt["files"], value.get("delivery"), _file_digest)
+        current = current_assignment(store, state, receipt, _file_digest, live_current=live_current)
+        raw, attestation = delivery(store, state, assignment, receipt["files"], value.get("delivery"), _file_digest,
+                                    current=current)
     else:
-        require(not ({"delivery", "review"} & value.keys()), "delivery or review requires a plan-bound assignment")
+        require(not ({"delivery", "review", "worker_checks"} & value.keys()), "delivery or review requires a plan-bound assignment")
+        current = None
     read, stated, written, retained = _result(result, assignment)
+    observed_phases, host_writes = "UNVERIFIED", None
+    if current:
+        checks = value.get("worker_checks")
+        require(type(checks) is list and all(type(check) is dict for check in checks),
+                "a current return requires the worker's separate reopening report")
+        worker = handoff["worker"]
+        expected = [_worker_check(store, receipt, current, "start", worker, read)]
+        expected.extend(_worker_check(store, receipt, current, "before_effect", worker, read, effect)
+                        for effect in written or ())
+        details = {"worker_observation", "effect_gate"}
+        claims = [{key: item for key, item in check.items() if key not in details} for check in checks]
+        require(claims == expected, "worker reports do not match the issued start and exact reported effects")
+        if observe_worker is not None:
+            observation = observe_worker(store, dict(current), attestation["transport_receipt"])
+            if observation is not None:
+                _fields(observation, ("phases", "writes"), (), "host worker observation")
+                expected_host = [dict(check, worker_observation="HOST_OBSERVED",
+                                      effect_gate="HOST_CONTROLLED" if check["effect"] else "NOT_APPLICABLE")
+                                 for check in expected]
+                require(observation["phases"] == expected_host,
+                        "host phases do not match the current issued worker and exact effects")
+                require(type(observation["writes"]) is list, "the host must list the independently observed writes")
+                observed_phases, host_writes = "HOST_OBSERVED", observation["writes"]
+    elif "worker_checks" in value:
+        raise ValueError("worker checks require a current coordinator issue")
     permissions, outputs = assignment["work"]["permissions"], assignment["outputs"]
     # `failed` holds the facts that contradict the assignment, and `open_facts` the absent facts that the result needs.
     failed, open_facts, missing = [], [], []
@@ -549,8 +632,10 @@ def check_delegation(store, value):
             answer = "not_verified", "the result names no evidence"
         elif any("chat" in proof for proof in row["evidence"]):
             answer = ("verified", "the coordinator's received bytes contain each exact cited span") if all(
-                "chat" in proof and chat_span(raw, proof["chat"]) for proof in row["evidence"]) else (
-                "not_verified", "a chat evidence span differs or lacks exact received bytes")
+                "chat" in proof and chat_span(raw, proof["chat"])
+                and (current is None or (proof["chat"]["start"], proof["chat"]["end"]) != (0, len(raw)))
+                for proof in row["evidence"]) else (
+                "not_verified", "a chat evidence span differs, lacks exact received bytes or names the whole issued return")
             if answer[0] != "verified":
                 failed.append(f"{ident}: {answer[1]}")
         else:
@@ -567,25 +652,45 @@ def check_delegation(store, value):
             absent("obligations", f"the obligation; {answer[1]}", id=ident)
         obligations.append(dict(id=ident, state=answer[0], reason=answer[1]))
     unknown = [ident for ident in stated if ident not in {item["id"] for item in assignment["work"]["obligations"]}]
+    if current and attestation["limits_exceeded"]:
+        failed.append("the observed return exceeds the issued time or call budget")
     observed, effect_state, review = [], "UNKNOWN", "REQUIRED"
     if attestation:
         if "review" in value:
             review = check_review(store, assignment, attestation, value["review"])
+        delivery_record = value["delivery"]
+        if current:
+            delivery_record = dict(delivery_record, observed_writes=host_writes)
         observed, conflicts, effect_state = observed_effects(
-            store, assignment, value["delivery"],
+            store, assignment, delivery_record,
             lambda path: edit_refusal(path) if path in earlier else (
                 _refused_file(permissions["edit"]["refused"], path, store.project, new=True)
-                if in_outputs(path) else "the assignment does not name this observed write"), _file_digest)
+                if in_outputs(path) else "the assignment does not name this observed write"), _file_digest,
+            expected_paths=set(written or ()) if current else None)
         failed.extend(conflicts)
-        current = resolve(store, store.snapshot())
-        require(current["revision"] == handoff["policy"]
+        if current:
+            observed_paths = {row["path"] for row in observed}
+            for row in effects:
+                path = row["path"]
+                if row["state"] != "allowed":
+                    continue
+                if path is None or observed_phases != "HOST_OBSERVED" or path not in observed_paths:
+                    row.update(state="not_verified", reason="required host phase or effect observation is absent")
+                    absent("worker_effect_observation", "verification of the named worker's effect", id=path)
+        live_state = store.snapshot()
+        require(current == current_assignment(store, live_state, receipt, _file_digest, live_current=live_current),
+                "assignment authority changed during return verification")
+        current_policy = resolve(store, live_state)
+        require(current_policy["revision"] == handoff["policy"]
                 and _file_digest(store, handoff["plan"]["path"]) == handoff["plan"]["sha256"],
                 "handoff scope or plan changed during return verification")
     word = "FAIL" if failed else "UNKNOWN" if open_facts else "PASS"
     return dict(flags(word, missing=missing), obligations=obligations, instructions=instructions, effects=effects,
                 **({"contradictions": failed} if failed else {}), **({"unknown_obligations": unknown} if unknown else {}),
                 **({"delivery": attestation, "effect_observation": effect_state, "observed_writes": observed,
-                    "engineering_review": review} if attestation else {}),
+                    "engineering_review": review, "assignment_authority": "CURRENT" if current else "UNVERIFIED",
+                    "worker_phase_observation": observed_phases}
+                   if attestation else {}),
                 scope=("The receipt checks delivery and attributed effects in the named scope. "
                        "The engineering review and owner decision are separate." if attestation else SCOPE),
                 authority="NONE")
