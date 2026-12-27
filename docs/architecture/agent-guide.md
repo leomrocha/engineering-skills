@@ -211,6 +211,13 @@ For an authorized later-section edit, the owner supplies the file `readme-edit-a
 Keep verified public changes in the [changelog](../../CHANGELOG.md). Use the [read-only release check](../../contracts/package.md#verify-a-proposed-release) with the exact approved notes and version. Keep implementation, package verification and publication evidence separate.
 
 
+### Version implementation waves
+
+Within the `0.6.X` series, increment the final version component exactly once for each implementation wave. Use the resulting version for every internal build of that wave. Internal build fingerprints may distinguish different package contents under the same wave version.
+
+Keep each wave's notes under `Unreleased` in the [changelog](../../CHANGELOG.md). Only the owner can authorize a public release or tag. Follow the [package release checks](../../contracts/package.md#verify-a-proposed-release) when the owner authorizes a release.
+
+
 ## Consume routed goals and paginated evidence
 
 Read `goal_routes` in the request's order. Use `task_id` and `goal_revision` for the whole interpretation, and use each row's `goal_id` and `revision` for its exact scope. Keep independent and unresolved clauses, shared restrictions and each explicit prerequisite. Use `goal_evidence` to locate earlier work for each goal. Check its applicability before reuse and record actual use separately. The [owner-confirmed goal transition](../harness.md) checks the current advisory ID, revision and object against the owner-private volatile metadata. It grants no stage effect. Resolve a required action continuation through [`eng_sk recall` or `eng_sk_recall`](../harness.md#find-earlier-work-by-its-object) in the same project, principal and session. If the continuation expired or the scope changed, keep the affected action paused and continue independent permitted work.
