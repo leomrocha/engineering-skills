@@ -469,7 +469,27 @@ class ReviewedMethodPublication(Project):
         from contextlib import closing
         from resource_store import canonical
 
-        resources_fixture = Resources()
+        method_scope = "benchtop equipment rating"
+        premise = f"For {method_scope}, compare the nameplate to the required rating."
+        original = premise + " This method excludes field deployment."
+        limits = "field deployment excluded"
+        self.source = "SYNTHETIC-FIELDS"
+        synthetic = self.source
+
+        class ReviewedSources(Resources):
+            def cli(self, tool, db, *args, **options):
+                if tool == "knowledge" and args[:2] == ("build", "--seed"):
+                    import json
+                    from pathlib import Path
+
+                    seedfile = Path(args[2])
+                    seed = json.loads(seedfile.read_text())
+                    row = next(item for item in seed["evidence"] if item["id"] == synthetic)
+                    row.update(claim=original, scope=method_scope, limits=limits)
+                    seedfile.write_text(json.dumps(seed))
+                return super().cli(tool, db, *args, **options)
+
+        resources_fixture = ReviewedSources()
         self.addCleanup(resources_fixture.doCleanups)
         resources_fixture.setUp()
         self.path = self.root / "kb" / "engineering" / "engineering.sqlite3"
@@ -481,14 +501,23 @@ class ReviewedMethodPublication(Project):
         launcher.start()
         self.addCleanup(launcher.stop)
         with closing(sqlite3.connect(self.path)) as db:
-            edition, locator, original = db.execute(
-                "SELECT edition_id,locator,statement_text FROM citation_path WHERE statement_id='FHWA-METHOD'").fetchone()
+            edition, locator, stored, scope, stored_limits = db.execute(
+                "SELECT edition_id,locator,statement_text,scope,limits FROM citation_path WHERE statement_id=?",
+                (self.source,)).fetchone()
+        self.assertEqual((stored, scope, stored_limits), (original, method_scope, limits))
         _, revision = procedure.candidate_base(self.store, self.store.snapshot())
-        self.data.update(kb="engineering", target="engineering", revision=revision, expected_claim=original)
-        self.item.update(edition=edition, locator=locator, original=original, claim=original)
+        self.data.update(kb="engineering", target="engineering", revision=revision, expected_claim=original,
+                         conditions={"scope": method_scope, "deployment": "bench"})
+        self.application = dict(premise=premise, conditions={"scope": method_scope}, exclusions=[{"deployment": "field"}])
+        self.item.update(edition=edition, locator=locator, original=original, claim=original,
+                         source_scope=method_scope, source_limits=limits, method_applicability=self.application)
         self.key = rules.key(dict(self.data, project=self.store.key))
         resource = dict(id="OwnerReviewedMethod", rev=1, kind="protocol", title="Owner reviewed method",
-                        scope="fixture", goal=self.data["requirement"], source="FHWA-METHOD")
+                        scope=method_scope, goal=self.data["requirement"], source=self.source,
+                        steps=[dict(id="S1", action="Compare rated capacity", input="nameplate", criterion="capacity stated",
+                                    condition="during benchtop rating")],
+                        checklist=[dict(id="C1", step="S1", action="Read nameplate", input="equipment", criterion="label readable")],
+                        details=dict(method_applicability=encode(self.application).decode()))
         import hashlib
         review = dict(parent="v1", author="fixture-author", reviewer="fixture-reviewer", scope="COMMON",
                       reviewed_at="2026-12-03T00:00:00+00:00", content_checked=True, rights_checked=True,
@@ -498,24 +527,162 @@ class ReviewedMethodPublication(Project):
         self.binding_id = digest([self.data["requirement"], self.data["conditions"], revision])
         self.spec = dict(path=self.path.relative_to(self.root).as_posix(), writer="engineering-in-place",
                          binding_digest=digest(self.data), candidate=digest(self.item), resource=resource,
-                         source_revision=digest([edition, locator, original]), review=review)
+                         source_revision=digest([edition, locator, original, method_scope, limits]), review=review)
         self.set_config(network=False, reviewed={self.key: [digest(self.item)]}, promote={self.key: "authority"},
                         method_needs={self.binding_id: self.data}, method_publications={self.key: self.spec})
+
+    def find(self, store=None, **options):
+        from harness import procedure
+
+        return procedure.find(store or self.store, self.data["requirement"], conditions=self.data["conditions"], **options)
+
+    def rebind_conditions(self, conditions):
+        self.data["conditions"] = conditions
+        self.key = rules.key(dict(self.data, project=self.store.key))
+        self.binding_id = digest([self.data["requirement"], conditions, self.data["revision"]])
+        self.spec["binding_digest"] = digest(self.data)
+        self.set_config(reviewed={self.key: [digest(self.item)]}, promote={self.key: "authority"},
+                        method_needs={self.binding_id: self.data}, method_publications={self.key: self.spec})
+
+    def test_unrelated_resource_scope_remains_private_and_cannot_reselect(self):
+        from resource_store import canonical
+        import hashlib
+        import resources
+
+        self.spec["resource"]["scope"] = "hydroelectric spillway inspection"
+        self.spec["review"]["input_sha256"] = hashlib.sha256(canonical(self.spec["resource"]) + b"\n").hexdigest()
+        self.set_config()
+        before = self.path.read_bytes()
+        with patch.object(resources, "publish_method", side_effect=AssertionError("unrelated scope called writer")):
+            result = self.call("improve", candidates=[self.item])
+        self.assertEqual(result["integration"]["result"], "PASS")
+        self.assertEqual(result["publication"]["status"], "blocked")
+        self.assertIn("scope", result["publication"]["reason"])
+        self.assertEqual(self.path.read_bytes(), before)
+        checked = self.find(record=False)
+        self.assertEqual(checked["method_status"], "NO_MATCH")
+        self.assertEqual(checked["knowledge"]["status"], "local_retrieval")
+        self.assertNotIn("selected_method", checked)
+
+    def test_exact_source_scope_cannot_be_substituted_by_a_requested_scope(self):
+        import resources
+
+        self.item["source_scope"] = "hydroelectric spillway inspection"
+        self.spec["candidate"] = digest(self.item)
+        self.spec["source_revision"] = digest([self.item[field] for field in
+            ("edition", "locator", "original", "source_scope", "source_limits")])
+        self.set_config(reviewed={self.key: [digest(self.item)]})
+        before = self.path.read_bytes()
+        with patch.object(resources, "publish_method", side_effect=AssertionError("mismatched source entered writer")):
+            response = self.call("improve", candidates=[self.item])
+        self.assertEqual(response["integration"]["result"], "PASS")
+        self.assertIn("source premise or scope differs", response["publication"]["reason"])
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertNotIn("selected_method", self.find(record=False))
+
+    def test_original_exclusion_requires_known_facts_and_denies_an_excluded_request(self):
+        import resources
+
+        scope = self.application["conditions"]["scope"]
+        before = self.path.read_bytes()
+        for conditions, reason in (({"scope": scope}, "exclusion is unresolved"),
+                                   ({"scope": scope, "deployment": "field"}, "exclusion applies"),
+                                   ({"scope": "spillway inspection", "deployment": "bench"}, "does not apply")):
+            with self.subTest(conditions=conditions):
+                self.rebind_conditions(conditions)
+                with patch.object(resources, "publish_method", side_effect=AssertionError("inapplicable method called writer")):
+                    response = self.call("improve", candidates=[self.item])
+                self.assertEqual(response["integration"]["result"], "PASS")
+                self.assertEqual(response["publication"]["status"], "blocked")
+                self.assertIn(reason, response["publication"]["reason"])
+                self.assertEqual(self.path.read_bytes(), before)
+                self.assertNotIn("selected_method", self.find(record=False))
+
+    def test_changed_source_scope_and_missing_exact_index_withhold_publication_selection(self):
+        from contextlib import closing
+        import sqlite3
+
+        published = self.call("improve", candidates=[self.item])["publication"]
+        self.assertEqual(published["status"], "published")
+        before = self.path.read_bytes()
+        with a.database(self.store, True) as db, db:
+            db.execute("DELETE FROM acquisition_steps WHERE candidate=? AND effect='index'", (digest(self.item),))
+        self.assertNotIn("selected_method", self.find(record=False))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.call("integrate")["publication"]["status"], "published")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE source_statement SET limits=? WHERE statement_id=?", ("changed scope limits", self.source))
+        self.assertNotIn("selected_method", self.find(record=False))
+        self.assertEqual(self.call("verify")["verification"]["result"], "PASS")
+
+    def test_index_withdrawal_between_integration_and_owner_check_denies_write(self):
+        import resources
+
+        write = resources.publish_method
+        before = self.path.read_bytes()
+
+        def withdraw(*arguments):
+            with a.database(self.store, True) as db, db:
+                db.execute("DELETE FROM acquisition_steps WHERE candidate=? AND effect='index'", (digest(self.item),))
+            return write(*arguments)
+
+        with patch.object(resources, "publish_method", side_effect=withdraw) as writer:
+            response = self.call("improve", candidates=[self.item])
+        writer.assert_called_once()
+        self.assertEqual(response["integration"]["result"], "PASS")
+        self.assertEqual(response["publication"]["status"], "blocked")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertNotIn("selected_method", self.find(record=False))
+
+    def test_ordinary_action_mcp_reads_exact_owner_method_without_journal_write(self):
+        from contextlib import redirect_stdout
+        import io
+        import json
+        import sys
+        from harness import action_mcp, interface
+
+        publication = self.call("improve", candidates=[self.item])["publication"]
+        request = dict(goal=self.data["requirement"], conditions=self.data["conditions"])
+        events = [dict(jsonrpc="2.0", id=1, method="initialize"),
+                  dict(jsonrpc="2.0", method="notifications/initialized"),
+                  dict(jsonrpc="2.0", id=2, method="tools/call",
+                       params=dict(name="eng_sk_procedure_find", arguments=request))]
+        state = self.store.snapshot()
+        output = io.StringIO()
+        with patch.object(sys, "stdin", io.StringIO("\n".join(map(json.dumps, events)))), redirect_stdout(output):
+            action_mcp.serve(self.store)
+        response = json.loads(output.getvalue().splitlines()[-1])["result"]["structuredContent"]
+        self.assertEqual(response["selected_method"]["reference"], publication["reselection"]["reference"])
+        self.assertEqual(self.store.snapshot(), state)
+        ordinary = interface.call(self.store, "procedure.find", request, side="terminal")
+        self.assertEqual(ordinary["selected_method"], response["selected_method"])
+        self.assertIn(ordinary["search"], self.store.snapshot()["procedure_searches"])
 
     def test_owner_publication_and_original_reselection(self):
         from harness import procedure
         import resources
         from unittest.mock import patch
 
-        old = procedure.find(self.store, self.data["requirement"], record=False)
+        old = self.find(record=False)
         self.assertNotIn("selected_method", old)
         with patch.object(a, "needed", side_effect=AssertionError("recursive acquisition")):
             result = self.call("improve", candidates=[self.item])
         self.assertEqual(result["integration"]["result"], "PASS")
+        self.assertEqual(result["integration"]["writes"]["authority"], 0)
+        self.assertEqual(result["integration"]["writes"]["procedure"], 0)
         self.assertEqual(result["publication"]["status"], "published", result)
         selection = result["publication"]["reselection"]
         self.assertEqual(selection["status"], "selected", selection)
         self.assertEqual(selection["reference"]["id"], "OwnerReviewedMethod")
+        own = result["publication"]["receipt"]["method"]
+        self.assertEqual(own["applicability"], self.application)
+        self.assertEqual([row["id"] for row in own["steps"]], ["S1"])
+        self.assertEqual([row["id"] for row in own["checklist"]], ["C1"])
+        selected = self.find(record=False)
+        row = next(candidate for candidate in selected["candidates"] if candidate["kind"] == "resource-method")
+        self.assertEqual(row["conditions"], self.application["conditions"])
+        self.assertEqual(row["method"], own)
+        self.assertEqual(result["publication"]["decision"]["status"], "unobserved")
         first = self.path.read_bytes()
         with patch.object(resources, "publish_method", side_effect=AssertionError("duplicate write")):
             repeated = self.call("integrate")
@@ -552,7 +719,7 @@ class ReviewedMethodPublication(Project):
             result = self.call("improve", candidates=[self.item])
         self.assertEqual(result["publication"]["status"], "blocked")
         self.assertEqual(before, self.path.read_bytes())
-        exact = procedure.find(self.store, self.data["requirement"], record=False)
+        exact = self.find(record=False)
         self.assertEqual(exact["status"], "NO_MATCH")
         self.assertEqual(exact["knowledge"]["status"], "local_retrieval")
 
@@ -579,7 +746,7 @@ class ReviewedMethodPublication(Project):
         with patch.object(resources, "publish_method", side_effect=withdraw), patch.object(
                 a, "needed", side_effect=AssertionError("recursive acquisition")):
             outcome = self.call("improve", candidates=[self.item])
-            result = procedure.find(self.store, self.data["requirement"], record=False)
+            result = self.find(record=False)
         self.assertEqual(outcome["publication"]["status"], "withheld")
         self.assertNotIn("receipt", outcome["publication"])
         self.assertNotIn("selected_method", result)
@@ -609,8 +776,8 @@ class ReviewedMethodPublication(Project):
 
         with patch.object(procedure, "goal_matcher", unrelated), patch.object(
                 a, "needed", side_effect=AssertionError("recursive acquisition")):
-            first = procedure.find(self.store, self.data["requirement"], limit=1, record=False)
-            last = procedure.find(self.store, self.data["requirement"], limit=1,
+            first = self.find(limit=1, record=False)
+            last = self.find(limit=1,
                                   after=f"{first['catalogue_revision']}:{first['total'] - 1}", record=False)
         self.assertTrue(first["candidates"][0]["match"])
         self.assertNotIn("knowledge", first)
@@ -670,8 +837,8 @@ class ReviewedMethodPublication(Project):
             self.assertEqual(db.execute("SELECT count(*) FROM dispatches").fetchone()[0], 0)
         with denied.transaction() as state:
             state["sessions"].setdefault("denied", {})["location"] = "external"
-        self.assertIn("selected_method", procedure.find(allowed, self.data["requirement"], record=False))
-        self.assertNotIn("selected_method", procedure.find(denied, self.data["requirement"], record=False))
+        self.assertIn("selected_method", self.find(allowed, record=False))
+        self.assertNotIn("selected_method", self.find(denied, record=False))
 
     def test_interrupted_private_delivery_reconciles_using_owner_receipt(self):
         from harness import method_publication
@@ -695,11 +862,11 @@ class ReviewedMethodPublication(Project):
 
         result = self.call("improve", candidates=[self.item])
         self.assertEqual(result["publication"]["status"], "published")
-        stored = procedure.find(self.store, self.data["requirement"], record=True)
+        stored = self.find(record=True)
         self.assertEqual(procedure.searches(self.store, stored["search"])["searches"][0]["status"], "CURRENT")
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("UPDATE source_statement SET status='withdrawn' WHERE statement_id='FHWA-METHOD'")
-        checked = procedure.find(self.store, self.data["requirement"], record=False)
+            db.execute("UPDATE source_statement SET status='withdrawn' WHERE statement_id=?", (self.source,))
+        checked = self.find(record=False)
         self.assertNotIn("selected_method", checked)
         self.assertEqual(checked["knowledge"]["status"], "local_retrieval")
         self.assertEqual(procedure.searches(self.store, stored["search"])["searches"][0]["status"], "CHANGED")

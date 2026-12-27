@@ -203,6 +203,23 @@ def build(source,dest,input_path,review_path,source_seed=None):
     return dict(result,database=str(source))
 
 
+def _method_view(resource):
+    from harness.method_publication import method_requirements
+
+    def entries(name):
+        keys = ("id", "action", "input", "criterion", "condition")
+        if name == "checklist":
+            keys += ("step",)
+        return [{key: item.get(key) for key in keys} for item in resource.get(name, ())]
+
+    steps = entries("steps")
+    for original, step in zip(resource.get("steps", ()), steps):
+        step["fields"] = sorted(set(original.get("fields", ())))
+    return dict(scope=resource["scope"], goal=resource["goal"], source=resource["source"],
+                applicability=method_requirements(resource), steps=steps, checklist=entries("checklist"),
+                checks=resource.get("checks", []), branches=resource.get("branches", {}))
+
+
 def _method_receipt(db, spec):
     from resource_store import canonical, digest
 
@@ -218,23 +235,29 @@ def _method_receipt(db, spec):
     content = canonical(resource)
     require(tuple(row[:3]) == (digest(content + b"\n"), digest(canonical(review)), digest(content)),
             "owner method receipt differs from the approved publication")
-    edition, locator, source, status = _method_source(db, row[3])
+    edition, locator, source, scope, limits, status = _method_source(db, row[3])
     from harness.state import digest as reference_digest
 
-    require(reference_digest([edition, locator, source]) == spec["source_revision"],
-            "published method source revision changed")
+    require(reference_digest([edition, locator, source, scope, limits]) == spec["source_revision"],
+            "published method source revision or scope changed")
     require(status != "withdrawn", "published method source was withdrawn")
     require(db.execute("SELECT max(revision) FROM resource_revision WHERE resource_id=?",
                        (resource["id"],)).fetchone()[0] == resource["rev"], "published method revision is no longer current")
-    dates = db.execute("SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?",
-                       (resource["id"], resource["rev"])).fetchone()
+    reopened = get(db, resource["id"], rev=resource["rev"], snapshot=review["snapshot"])
+    method = _method_view(reopened)
+    require(method == _method_view(resource) and reopened["kind"] == resource["kind"]
+            and method["scope"] == scope and method["applicability"]["premise"] in source,
+            "reopened method applicability or content differs")
+    method.update(source_scope=scope, source_limits=limits)
+    dates = {key: reopened["dates"][key] for key in ("applicable_from", "applicable_until")}
+    require(all(dates[key] == resource.get("dates", {}).get(key) for key in dates), "reopened method validity differs")
     return dict(publication=spec["identity"], snapshot=review["snapshot"], id=resource["id"], revision=resource["rev"],
                 method_digest=row[2], source_revision=spec["source_revision"], edition=edition, locator=locator,
-                dates=dict(applicable_from=dates[0], applicable_until=dates[1]))
+                dates=dates, method=method)
 
 
 def _method_source(db, statement):
-    rows = db.execute("""SELECT DISTINCT edition_id,locator,statement_text,status FROM citation_path
+    rows = db.execute("""SELECT DISTINCT edition_id,locator,statement_text,scope,limits,status FROM citation_path
                          WHERE statement_id=?""", (statement,)).fetchall()
     require(len(rows) == 1, "reviewed method source is absent or ambiguous")
     return rows[0]
@@ -243,6 +266,8 @@ def _method_source(db, statement):
 def method_publication_receipt(path, spec):
     """Read the exact receipt carried by the owning resource snapshot."""
     with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
         return _method_receipt(db, spec)
 
 
@@ -251,8 +276,10 @@ def publish_method(path, spec, candidate, permit):
     import one_database
     from resource_store import canonical
     from settings import engineering_layout
+    from harness.method_publication import require_applicable
     from harness.state import digest as reference_digest
 
+    require_applicable(spec, candidate)
     mode = spec["writer"]
     layout = engineering_layout(path)
     require(layout != "retired" and not path.name.startswith("mini-")
@@ -268,10 +295,10 @@ def publish_method(path, spec, candidate, permit):
             require(permit(), "method publication permission changed")
             return before
         verify_common(db)
-        edition, locator, source, status = _method_source(db, resource["source"])
+        edition, locator, source, scope, limits, status = _method_source(db, resource["source"])
         require(candidate["edition"] == edition and candidate["locator"] == locator and candidate["claim"] in source
-                and status != "withdrawn" and reference_digest([edition, locator, source]) == spec["source_revision"],
-                "reviewed method source does not match the acquired evidence")
+                and status != "withdrawn" and reference_digest([edition, locator, source, scope, limits]) == spec["source_revision"],
+                "reviewed method source revision or scope does not match the acquired evidence")
         require(permit(), "method publication permission changed")
         import_reviewed(db, canonical(resource) + b"\n", review, one_database.file_sha256(db, path))
         receipt = _method_receipt(db, spec)

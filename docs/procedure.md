@@ -258,3 +258,9 @@ A test that needs a database or Git does not pass in the clean copy. `scripts/ru
 The program reads the names of `cases` before the first step. A case without an entry of the project gives the exit code 2, and no step runs. An empty list `cases` appends nothing.
 
 Each step writes `DIR/steps/NAME.json`. After a correction, the same command keeps the valid proofs and continues at the first absent one. Another commit or another specification starts at the first step. Exit code 0: each step has its proof. Exit code 1: stopped, with `stopped_at` and `reason`. Exit code 2: wrong specification. The program pushes nothing and copies no database.
+
+## Use an owner-published resource as method evidence
+
+The procedure reader can offer a reviewed protocol or checklist from an owner-approved catalogue for the exact question, supplied conditions and base catalogue revision. The reader reopens the exact indexed candidate and the sealed resource in that catalogue. It keeps the resource’s original scope, cited premise, reviewed conditions and exclusions, and stored protocol or checklist steps. Request conditions establish whether the method applies. If a necessary fact is absent or differs, or an exclusion applies, that method cannot supply evidence for the current question. Other permitted procedures and direct reads remain available. [Method publication procedure](memory-and-knowledge.md#publish-and-reselect-a-reviewed-method)
+
+A selected resource method provides evidence for the original question. Use the existing owner decision or procedure activation path for a separate decision or executable revision. A read-only verification search can report a private index result without selecting a method from the catalogue.

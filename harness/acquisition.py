@@ -425,11 +425,15 @@ def run(store, action, data=None, *, trigger="manual", adapter=None, budget=None
                     db.execute("BEGIN IMMEDIATE")
                     result["stage"] = acquisition_store.run(db, request, local, "stage", permit)
             if integrate:
-                request.update(reviewed=config["reviewed"][key], promote=config.get("promote", {}).get(key))
+                reviewed_method = key in config.get("method_publications", {})
+                requested_effect = config.get("promote", {}).get(key)
+                # The owning writer records the method's authoritative effect only after its scope check.
+                private_effect = None if reviewed_method and requested_effect == "authority" else requested_effect
+                request.update(reviewed=config["reviewed"][key], promote=private_effect)
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     result["integration"] = acquisition_store.run(db, request, local, "integrate", permit)
-                if key in config.get("method_publications", {}):
+                if reviewed_method:
                     from .method_publication import publish_and_reselect
 
                     publication = publish_and_reselect(store, config, request, result["integration"], permit)
@@ -499,6 +503,21 @@ def needed(store, request, *, adapter=None):
     return run(store, "improve" if mode == "on-demand" else "investigate",
                data, trigger="on-demand", adapter=adapter)
 
+def indexed_method(store, request, candidate=None):
+    """Reopen the original private index and one verified candidate under the subscriber's scope."""
+    if not can_read(store, request):
+        return None, None
+    proof, evidence = None, None
+    with database(store) as db:
+        if db is not None:
+            db.execute("BEGIN")
+            proof = acquisition_store.run(db, request, [], "verify", lambda _: False)
+            if candidate in proof["retrieved"] and proof["result"] == "PASS" and not proof["gaps"]:
+                scope = digest([request["key"], rules.key(request), request.get("date")])
+                evidence = acquisition_store._prior(db, scope)[candidate]["stage"]
+    return (proof, evidence) if can_read(store, request) else (None, None)
+
+
 def method_gap(store, goal, conditions, revision, *, allow_acquisition=True):
     """Read indexed sources for this exact scoped method question through its caller."""
     try:
@@ -511,16 +530,11 @@ def method_gap(store, goal, conditions, revision, *, allow_acquisition=True):
         request = request_for(store, binding)
         if not can_read(store, request):
             return dict(status="source_scope_error")
-        with database(store) as db:
-            if db is not None:
-                proof = acquisition_store.run(db, request, [], "verify", lambda _: False)
-                if not can_read(store, request) or settings(store).get("method_needs", {}).get(identifier) != config[
-                        "method_needs"][identifier]:
-                    return dict(status="source_scope_error")
-                if proof["retrieved"]:
-                    return dict(status="local_retrieval", scope=request["key"], revision=revision, verification=proof)
+        proof, _ = indexed_method(store, request)
         if settings(store).get("method_needs", {}).get(identifier) != binding or not can_read(store, request):
             return dict(status="source_scope_error")
+        if proof is not None and proof["retrieved"]:
+            return dict(status="local_retrieval", scope=request["key"], revision=revision, verification=proof)
         return needed(store, request) if allow_acquisition else dict(status="no_accessible_index")
     except FAULTS as exc:
         return dict(status="incomplete", error=type(exc).__name__)

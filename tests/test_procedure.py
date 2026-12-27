@@ -41,6 +41,27 @@ class Procedure(unittest.TestCase):
         )
         return json.loads(result.stderr if code == 2 else result.stdout)
 
+    def test_late_method_visibility_loss_preserves_the_permitted_procedure_view(self):
+        from harness import method_publication
+
+        goal = "project inventory"
+        prior = procedure.find(self.store, goal, record=False)
+        row = dict(kind="resource-method", id="withheld-method", revision=1, digest=digest("withheld-method"),
+                   operation="private:method", goal=goal, conditions={}, absent=[], steps=[],
+                   method={"scope": "withheld scope"})
+        candidate = dict(row=row, key=digest(procedure.reference(row)), names=[goal],
+                         availability={"active": True, "available": True, "reason": "verified method"},
+                         authority={"state": "PERMITTED", "reason": "initial read grant"},
+                         evidence={"id": row["id"]}, current=lambda: False)
+        before = self.store.snapshot()
+        with patch.object(method_publication, "consumer_candidate", return_value=candidate):
+            checked = procedure.find(self.store, goal, record=False)
+            before_record = procedure.find(self.store, goal, record=True)
+        self.assertEqual(checked, prior)
+        self.assertEqual(before_record, prior)
+        self.assertEqual(self.store.snapshot(), before)
+        self.assertNotIn("withheld", json.dumps(checked))
+
     def test_cad_catalogue_and_reader_availability_are_independent(self):
         self.assertEqual(
             procedure.cad_availability(self.store, "cad-purpose"),

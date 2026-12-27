@@ -1010,7 +1010,7 @@ def stated_conditions(row, request):
         parent, name = registry.locate(data, path)
         value = parent and parent[name]
         compare(f"input {path}", expected, value is not None, value)
-    for name in given if own else ():
+    for name in given if own and row["kind"] != "resource-method" else ():
         if name not in own:
             record(f"{row['id']} holds for {equality(name, given[name])}", None, None)
     limits = row.get("limits")
@@ -1141,7 +1141,7 @@ def candidate_base(store, state):
     return result, catalogue_rows(pairs)[1]
 
 
-def candidates(store, state, request, *, strict=False, base=None, known=None):
+def candidates(store, state, request, *, strict=False, base=None, known=None, keep_applicable_answers=False):
     """Assess every stored revision and capability for one request, in the reading order. It writes nothing.
 
     `known` holds the earlier match of each judged candidate, or None. Then the result holds the matched candidates
@@ -1169,7 +1169,7 @@ def candidates(store, state, request, *, strict=False, base=None, known=None):
     stated = {number: stated_conditions(base[number]["row"], request) for number in order}
     texts = {text for conditions, _ in stated.values() for text in conditions}
     answers = request["answers"]
-    if not strict:
+    if not strict or keep_applicable_answers:
         answers = [row for row in answers if row["condition"] in texts]
     answers = read_answers(answers, texts)
     result = []
@@ -1181,7 +1181,8 @@ def candidates(store, state, request, *, strict=False, base=None, known=None):
             match=match and {name: match[name] for name in ("reason", "terms")},
             applicability=applicability(conditions, answers, matched=bool(match), strict=strict),
             missing_inputs=missing, absent=row["absent"],
-            availability=item["availability"], authority=item["authority"]))
+            availability=item["availability"], authority=item["authority"],
+            **({"method": row["method"]} if row["kind"] == "resource-method" else {})))
     return result
 
 
@@ -1330,9 +1331,15 @@ def selection_view(store, state, record, rows):
                 alternatives=[reference(row) for row in rows if obstacle(row) is None and reference(row) != own], runs=runs)
 
 
-def record_search(store, search, request, result, scope, rows):
+class MethodVisibilityChanged(ValueError):
+    """The governed resource cannot be recorded in the current search."""
+
+
+def record_search(store, search, request, result, scope, rows, *, current=None):
     """Store the result of a search in the private journal and return its selection."""
     with store.transaction() as state:
+        if current is not None and not current():
+            raise MethodVisibilityChanged("method visibility changed before recording the search")
         record = state.setdefault("procedure_searches", {}).setdefault(
             search, dict(session=store.session, **request, selection=None, history=[]))
         earlier = {name: record.get(name) for name in result}
@@ -1355,12 +1362,13 @@ def governed_method_base(store, base, revision, request):
 
 
 def find(store, goal=None, *, conditions=None, data=None, answers=None, search=None, limit=PAGE, after=None, partial_after=None,
-         record=True):
+         record=True, _include_published_method=True):
     """Search the stored procedures and the capabilities for a goal, and record the result in the private journal.
 
     `record=False` changes no journal. The reply then holds no search ID for a goal without a stored search.
     """
     require(goal is not None or search is not None, "give a goal or --search")
+    original_search = search
     state = store.snapshot()
     if search is None:
         request = search_request(goal, conditions, data, answers)
@@ -1368,8 +1376,20 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
         require(goal is None, "give a goal or --search")
         request = {name: stored_search(store, state, search)[name] for name in SEARCH_FIELDS}
     base, original_revision = candidate_base(store, state)
-    base, revision, governed = governed_method_base(store, base, original_revision, request)
-    rows = candidates(store, state, request, strict=search is None, base=base)
+    if _include_published_method:
+        base, revision, governed = governed_method_base(store, base, original_revision, request)
+    else:
+        revision, governed = original_revision, None
+
+    def without_method():
+        arguments = (dict(search=original_search) if original_search else
+                     dict(goal=request["goal"], conditions=request["conditions"], data=request["input"],
+                          answers=request["answers"]))
+        return find(store, **arguments, limit=limit, after=after, partial_after=partial_after, record=False,
+                    _include_published_method=False)
+
+    rows = candidates(store, state, request, strict=search is None, base=base,
+                      keep_applicable_answers=not _include_published_method)
     if search is None:
         # Two orders of the same answers are one search.
         request["answers"] = [dict(condition=name, **row) for name, row in sorted(read_answers(
@@ -1386,7 +1406,11 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
     result, policy = search_result(rows, revision), resolve(store, state)
     scope = dict(project=store.key, session=store.session, locations=policy["locations"], policy_revision=policy["revision"])
     if record:
-        selection = record_search(store, search, request, result, scope, rows)
+        try:
+            selection = record_search(store, search, request, result, scope, rows,
+                                      current=governed["current"] if governed else None)
+        except MethodVisibilityChanged:
+            return without_method()
     else:
         selection = selection_view(store, state, stored, rows) if stored else None
     questions = {}
@@ -1403,6 +1427,9 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
     response["coverage"] = dict(assessed=len(rows), returned=end-start, start=start, end=end,
                                 inventory_revision=original_revision)
     if governed is not None:
+        if not governed["current"]():
+            # Reopen the ordinary sibling candidates without delivering the withdrawn resource.
+            return without_method()
         selected = next((row for row in rows if reference(row) == reference(governed["row"])
                          and obstacle(row) is None), None)
         if selected is not None:
