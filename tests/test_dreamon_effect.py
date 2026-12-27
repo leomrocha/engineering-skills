@@ -114,12 +114,55 @@ class Grants(engine_fixture.EngineCase):
         self.assertFalse(dreamon_effect._scoped_authority(self.store, run["id"]).exists())
         self.unchanged()
 
-    def test_project_draft_preserves_absent_knowledge_base(self):
+    def project_finding(self):
         self.area = "project"
         folder = self.root / dreamon.loop_folder(self.store, self.area)
         folder.mkdir(parents=True, exist_ok=True)
         finding = dict(item="torque-limit", check="limit", evidence=["harness/torque.py"])
         (folder / "findings.jsonl").write_text(json.dumps(finding) + "\n")
+
+    def worker_patch(self):
+        from types import SimpleNamespace
+        self.project_finding()
+
+        def launch(packet):
+            patch = self.root / "tmp" / (packet["assignment"] + ".patch")
+            patch.write_text(engine_fixture.CODE_PATCH)
+            answer = dict(outcome="discovered_source", source="harness/torque.py", text="Include the boundary",
+                          counterexample="Values below the limit must still fail",
+                          correction=dict(patch_sha256=digest(patch.read_bytes()), checkpoint=self.head,
+                                          checks=dict(failure=CHECKS["failure"], counterexample=CHECKS["unaffected"])))
+            return dict(status="executed", worker="engineer", answer=answer)
+
+        started = dreamon_run.command(self.store, ["run", self.area], host=SimpleNamespace(launch=launch))
+        self.assertEqual(started["host_progress"][0]["status"], "returned")
+        return started["iterations"][0]
+
+    def test_changed_worker_patch_cannot_create_a_draft(self):
+        started = self.worker_patch()
+        ident = started["pending_assignments"][0]["assignment"]
+        (self.root / "tmp" / (ident + ".patch")).write_text(engine_fixture.TEST_PATCH)
+        resumed, = dreamon_run.command(self.store, ["run", self.area])["iterations"]
+        self.assertEqual(resumed["correction"]["status"], "REFUSED")
+        self.assertIn("patch changed", resumed["correction"]["reason"])
+        folder = self.root / dreamon.loop_folder(self.store, self.area)
+        self.assertFalse(list(folder.rglob("P-*.json")))
+        self.unchanged()
+
+    def test_worker_patch_reaches_manual_draft_without_a_grant(self):
+        started = self.worker_patch()
+        resumed, = dreamon_run.command(self.store, ["run", self.area])["iterations"]
+        self.assertEqual(resumed["id"], started["id"])
+        draft = resumed["correction"]
+        self.assertEqual(draft["status"], "DRAFT")
+        self.assertEqual(draft["authority"], "NONE")
+        self.assertEqual(draft["files"], ["harness/torque.py"])
+        self.assertEqual((self.root / draft["proposal"]).with_suffix(".patch").read_text(), engine_fixture.CODE_PATCH)
+        self.assertFalse(dreamon_effect._scoped_authority(self.store, resumed["id"]).exists())
+        self.unchanged()
+
+    def test_project_draft_preserves_absent_knowledge_base(self):
+        self.project_finding()
         run, draft = self.scoped_draft()
         reply = dreamon_run.command(self.store, ["authorize", draft], confirm=lambda _: False)
         self.assertEqual(reply["status"], "CANCELLED")

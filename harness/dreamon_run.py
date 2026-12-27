@@ -1355,6 +1355,15 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         from .wave_measurements import stage_measurements
 
         run["measurement_boundaries"] = stage_measurements(run["stages"], runner=run)
+        if (row and not auto and not claim and action == "run" and reason == "evidence_required"
+                and run.get("continued_assignments") and not run.get("scoped_effect") and not effect_pending):
+            from .dreamon_effect import worker_draft
+            try:
+                draft = worker_draft(store, db, run, row)
+                if draft:
+                    run["correction"] = draft
+            except FAULTS as exc:
+                run["correction"] = dict(status="REFUSED", reason=str(exc), authority="NONE")
         if effect_pending:
             run.update(stop="interrupted", effect_recovery="required")
             checkpoint(db, run)
@@ -1380,6 +1389,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             report = render(store.project, [run], persist=True, selected=True)
             result = dict(id=run["id"], area=area, stop=reason, report=report["markdown"],
                           readiness_stop=run.get("readiness_stop", False), paths=report["paths"], stages=[s["stage"] for s in run["stages"]])
+            if run.get("correction") and not run.get("scoped_effect"):
+                result["correction"] = run["correction"]
             if run.get("pending_assignments"):
                 result["pending_assignments"] = run["pending_assignments"]
             if not auto:

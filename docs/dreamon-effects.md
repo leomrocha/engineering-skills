@@ -73,6 +73,10 @@ Use `eng_sk record` with the `dreamon_advice` JSON envelope for each host observ
 
 For the worker return, copy `assignment_version`, `assignment`, `revision` and `receipt` into the envelope. Add `outcome` with one of `answer`, `partial`, `discovered_source` or `missing_source`. Put the result in `text`. Use `references` for the supplied locator digests that support claims, and `source` for a discovered project-relative locator. A partial return or missing-source reason can carry no references. The receiver checks the current authorization, finding revision and exact receipt. A duplicate return reads the original receipt.
 
+When a manual run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. It grants no write permission. When authorized, save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`.
+
+On resumption, a manual run with proposal assistance on can prepare the draft when the finding still needs evidence. DreamOn checks recorded worker execution, reopens the source, compares the patch digest and checkpoint, then uses the same scoped preparation procedure as `prepare`. Inspect the iteration’s `correction` for the draft path or refusal. Review and authorize the exact proposal through the existing menu. No worker return authorizes application.
+
 After a lost response, repeat `eng_sk /eng_sk_dreamon run` in the original session with the same trusted helper integration. DreamOn processes independent eligible work first. When no other candidate remains, it checks the saved assignment against the current finding and permission, then asks the host for the original result by assignment ID. If several helpers have pending results, DreamOn first selects an eligible iteration with the fewest ordinary reconnect selections. It saves that count before contacting the host. For example, when a lookup for A returns nothing, a second ordinary run can retrieve B while A remains pending. The selection count measures scheduling decisions. Only the host can confirm worker execution. Use `--finding FINDING_ID` to select a specific finding. Without an adapter, an idle result can still leave open questions in `review`.
 
 Run the ordinary command again in the original session. DreamOn resumes the same iteration, reopens applicable sources and records which stage reads the contribution. Source availability establishes only that the reader reopened its bytes. Evidence of the claim and effect still needs the applicable check. The original receiver acknowledges the returned result by recording `event: "received_result"` with matching `iteration`, `delivery_id` and `delivery_digest` in the same envelope. Read the iteration's `report` for the durable delivery ID if the acknowledgment goes missing. Repeating the acknowledgment does not repeat the correction.
@@ -86,7 +90,10 @@ flowchart LR
     C --> D["Host records execution and typed return"]
     D --> E["Runner resumes the original iteration"]
     E --> F["Reopen evidence and check scoped correction"]
-    F --> G["Original receiver acknowledges durable result"]
+    F --> I["Prepare a checked worker patch as a draft when supplied"]
+    I --> J["Owner reviews the exact proposal before verification and application"]
+    J --> G["Original receiver acknowledges durable result"]
+    F --> G
 ```
 
 

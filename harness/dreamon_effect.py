@@ -143,50 +143,79 @@ def prepare(store, iteration, patch_path, checks):
     """Save a reviewed patch candidate for the original manual finding. This grants no effect."""
     from . import dreamon_run
     _check_roles(checks, scoped=True)
-    _, improve, custody = _modules()
     with dreamon.only_run(store, "project"), closing(dreamon_run.database(store, True)) as db:
         run = next(dreamon_run._runs(db, ident=iteration), None)
         require(run is not None, "unknown DreamOn iteration")
-        row = _scoped_row(store, db, run)
-        _current_finding(store, row["area"], row, scoped=True)
-        require(run["stop"] not in ("assistance_pending", "effect_ready", "interrupted", "user_stop"),
-                "finish the authorized iteration or recover its effect first")
-        fresh = store.snapshot()
-        require(policy.resolve(store, fresh)["harness"] and "local" in policy.resolve(store, fresh)["locations"],
-                "current policy denies local proposal preparation")
-        patch = custody.local_path(store.project, patch_path)
-        require(patch.is_file(), "scoped correction patch missing")
-        text = patch.read_text(encoding="utf-8")
-        files = improve.parse_patch(text)["files"]
-        require(files and not (improve.path_errors(files) or custody.patch_file_errors(store.project, patch, files)),
-                "patch names an unsupported destination")
-        if row.get("journal_links"):
-            require(files == [row["component"]], "patch differs from the original journal component")
-        require(improve.dirty_error(store.project, files) is None, "the correction needs clean affected files")
-        _verify_sources(store, improve, custody, files, checks)
-        head = _git_head(store)
-        directory = custody.local_path(store.project, dreamon.loop_folder(store, row["area"]))
-        try:
-            directory = improve.out_dir(store.project, directory)
-        except improve.Refusal as exc:
-            raise ValueError(str(exc).replace(str(store.project) + "/", "")) from exc
-        # Keep each reviewed draft under the existing proposal format without overwriting an earlier draft.
-        folder = directory / "iteration-1" / "proposals"
-        custody.local_path(store.project, folder)
-        number = max((int(path.stem.removeprefix("P-")) for path in folder.glob("P-*.json")
-                      if path.stem.removeprefix("P-").isdecimal()), default=0) + 1
-        key = _scoped_key(row)
-        reason = "Scoped DreamOn correction"
-        change = dict(finding=[key], tests=list(checks.values()), reason=reason, evidence=row.get("evidence", []))
-        path = improve.write_proposal(folder, number, 1, change, files, text, None, store.project, None, [key],
-                                      dreamon_runner=run["id"], dreamon_checks=checks, checkpoint=head,
-                                      journal_links=row.get("journal_links"))
-        # The reusable proposal writer emits an absolute patch locator. Store the sibling name in new proposals.
-        proposal = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
-        proposal["patch"] = path.with_suffix(".patch").name
-        improve.write_json(path, proposal)
-        return dict(status="DRAFT", iteration=iteration, proposal=str(path.relative_to(store.project)),
-                    files=files, authority="NONE")
+        return _prepare_locked(store, db, run, patch_path, checks)
+
+
+def worker_draft(store, db, run, row):
+    """Reuse the scoped writer for one current, executed and source-checked return."""
+    from .dreamon_assistance import settings
+    investigation = row.get("investigation") or {}
+    for packet in reversed(run.get("continued_assignments", ())):
+        ident = packet["assignment"]
+        answer = investigation.get("advice", {}).get(ident, {})
+        candidate = answer.get("correction")
+        if not candidate or not answer.get("host_execution") or answer.get("delivery_receipt") != packet["receipt"]:
+            continue
+        if settings(store.snapshot(), row["area"])["propose"]["mode"] != "on":
+            return None
+        check = investigation.get("return_checks", {}).get(ident, {})
+        require(check.get("result") == "PASS", "worker correction source unavailable")
+        return _prepare_locked(store, db, run, f"tmp/{ident}.patch", candidate["checks"],
+                               candidate=candidate, source=check["locator"]) | dict(
+                                   assignment=ident, counterexample=answer["counterexample"])
+
+
+def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, source=None):
+    _, improve, custody = _modules()
+    iteration = run["id"]
+    row = _scoped_row(store, db, run)
+    _current_finding(store, row["area"], row, scoped=True)
+    require(run["stop"] not in ("assistance_pending", "effect_ready", "interrupted", "user_stop"),
+            "finish the authorized iteration or recover its effect first")
+    fresh = store.snapshot()
+    require(policy.resolve(store, fresh)["harness"] and "local" in policy.resolve(store, fresh)["locations"],
+            "current policy denies local proposal preparation")
+    patch = custody.local_path(store.project, patch_path)
+    require(patch.is_file(), "scoped correction patch missing")
+    raw = patch.read_bytes()
+    if candidate:
+        require(digest(raw) == candidate["patch_sha256"], "worker correction patch changed")
+    text = raw.decode("utf-8")
+    files = improve.parse_patch(text)["files"]
+    require(files and not (improve.path_errors(files) or custody.patch_file_errors(store.project, patch, files)),
+            "patch names an unsupported destination")
+    if row.get("journal_links"):
+        require(files == [row["component"]], "patch differs from the original journal component")
+    require(improve.dirty_error(store.project, files) is None, "the correction needs clean affected files")
+    _verify_sources(store, improve, custody, files, checks)
+    head = _git_head(store)
+    if candidate:
+        require(head == candidate["checkpoint"] and source in files, "worker correction scope or checkpoint differs")
+    directory = custody.local_path(store.project, dreamon.loop_folder(store, row["area"]))
+    try:
+        directory = improve.out_dir(store.project, directory)
+    except improve.Refusal as exc:
+        raise ValueError(str(exc).replace(str(store.project) + "/", "")) from exc
+    # Keep each reviewed draft under the existing proposal format without overwriting an earlier draft.
+    folder = directory / "iteration-1" / "proposals"
+    custody.local_path(store.project, folder)
+    number = max((int(path.stem.removeprefix("P-")) for path in folder.glob("P-*.json")
+                  if path.stem.removeprefix("P-").isdecimal()), default=0) + 1
+    key = _scoped_key(row)
+    reason = "Scoped DreamOn correction"
+    change = dict(finding=[key], tests=list(checks.values()), reason=reason, evidence=row.get("evidence", []))
+    path = improve.write_proposal(folder, number, 1, change, files, text, None, store.project, None, [key],
+                                  dreamon_runner=run["id"], dreamon_checks=checks, checkpoint=head,
+                                  journal_links=row.get("journal_links"))
+    # The reusable proposal writer emits an absolute patch locator. Store the sibling name in new proposals.
+    proposal = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+    proposal["patch"] = path.with_suffix(".patch").name
+    improve.write_json(path, proposal)
+    return dict(status="DRAFT", iteration=iteration, proposal=str(path.relative_to(store.project)),
+                files=files, authority="NONE")
 
 
 def authorize(store, proposal_path, confirm):

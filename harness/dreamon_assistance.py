@@ -170,6 +170,18 @@ def contribution(store, row, pending, answer, *, delegated=None):
     from . import operations
     require(all(isinstance(answer[k], str) and not operations.private_report(answer[k])
                 and not reported_work.outside(answer[k]) for k in fields), "restricted advisory text")
+    if "correction" in answer:
+        from .dreamon_effect import HEX, _check_roles
+        candidate = answer["correction"]
+        require(outcome in ("answer", "discovered_source") and answer.get("source")
+                and answer.get("counterexample", "").strip() and pending["stage"] in ("investigate", "propose")
+                and type(candidate) is dict and set(candidate) == {"patch_sha256", "checkpoint", "checks"}
+                and HEX.fullmatch(str(candidate["patch_sha256"])) and isinstance(candidate["checkpoint"], str)
+                and len(candidate["checkpoint"]) in (40, 64)
+                and all(c in "0123456789abcdef" for c in candidate["checkpoint"]),
+                "invalid worker correction")
+        _check_roles(candidate["checks"], scoped=True)
+        fields += ("correction",)
     if delegated is not None:
         from .delegation import check_delegation
         check = check_delegation(store, delegated)
@@ -364,7 +376,14 @@ def read_assignment(store, ident):
         row, fresh = _current_assignment(store, db, run, packet)
     context = {key: value for key in ("item", "check") if isinstance(value := row.get(key), str)
                and not reported_work.outside(value) and project_evidence(value) == value}
-    return dict(status="OK", packet=fresh, context=context, iteration=run["id"],
+    optional = {}
+    if (run.get("trigger") == "manual" and not run.get("reservation") and run.get("action") == "run"
+            and fresh["stage"] in ("investigate", "propose")
+            and settings(store.snapshot(), row["area"])["propose"]["mode"] == "on"):
+        optional["correction_format"] = dict(patch=f"tmp/{ident}.patch", authority="NONE",
+            required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
+                      "correction.checks.failure"])
+    return dict(status="OK", packet=fresh, context=context, iteration=run["id"], **optional,
                 return_fields={k: fresh[k] for k in ("assignment_version", "assignment", "revision", "receipt")})
 
 
