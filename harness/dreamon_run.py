@@ -667,16 +667,24 @@ def read_inputs(db, store, areas, compact, errors, permission=None):
     return rows, new
 
 
+def _wave_enabled(store):
+    try:
+        return incidents.settings(store, validate_destination=False)["enabled"]
+    except FAULTS:
+        return False
+
+
 def _wave_observations(store, run, known):
     """Project saved DreamOn evidence without reflecting private prompt or response text."""
     from . import wave_events
     from .wave_measurements import stage_measurements
 
-    if not incidents.settings(store, validate_destination=False)["enabled"]:
+    if not _wave_enabled(store) or run.get("wave_capture_enabled") is False:
         return
     scope = dict(measurement="dreamon", area=run["area"])
     common = dict(request_id=run["id"], thread=store.session, consumer=run.get("receiver"))
     advice = store.snapshot().get("dreamon_advice", {})
+    results = []
 
     def emit(kind, identity, *, attempt, source, **fields):
         if identity in known:
@@ -684,6 +692,7 @@ def _wave_observations(store, run, known):
         receipt = wave_events.capture(store.project, kind, event_id=identity, attempt_id=attempt,
                                       scope=dict(scope, boundary=kind), source=dict(source, database=DATABASE),
                                       once=True, **common, **fields)
+        results.append(receipt)
         if receipt["status"] == "RECORDED":
             known.add(identity)
         else:
@@ -729,6 +738,56 @@ def _wave_observations(store, run, known):
                      attempt=None, producer="dreamon-investigation",
                      source=dict(locator, receipt=used["receipt"], related_attempt=used["assignment"]), actual_use=used.get("receiver_event"),
                      independent_check=used.get("independent_outcome"))
+    return results
+
+
+def recover_wave(store, ident):
+    """Retry only Wave receipts from an exactly selected and owned saved run."""
+    from . import wave_events
+
+    require(isinstance(ident, str) and re.fullmatch(r"[a-f0-9]{32}", ident), "choose an exact DreamOn iteration ID")
+    require(policy.resolve(store, store.snapshot())["harness"]
+            and _wave_enabled(store), "Wave capture is disabled")
+    with closing(database(store, False)) as db:
+        require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").fetchone(),
+                "no saved DreamOn iterations")
+        run = next(_runs(db, ident=ident), None)
+    require(run is not None and run.get("receiver") == digest([store.key, store.actor, store.session]),
+            "DreamOn iteration is unavailable in this owner and session scope")
+    existing, _ = wave_events.replay(store.project)
+    prior = [row["event"] for row in existing if row["event"].get("request_id") == ident]
+    original = run.get("wave_capture_enabled")
+    stage_ids = {stage["id"]: stage for stage in run["stages"]}
+    observed = any(event.get("kind") in {"dreamon-stage", "pilot-observation", "retained-observation"}
+                   and (stage := stage_ids.get(event.get("attempt_id"))) is not None
+                   and stage.get("started_at") is not None and stage.get("finished_at") is not None
+                   and event.get("started_at") == stage["started_at"]
+                   and event.get("ended_at") == stage["finished_at"] for event in prior)
+    require(original is True or (original is None and observed),
+            "No enabled Wave capture evidence belongs to this saved iteration")
+    # Earlier receipts may use another event ID. Match immutable attempt/commit facts.
+    known = set()
+    for event in prior:
+        if event.get("kind") not in {"pilot-observation", "retained-observation"} or not isinstance(event.get("scope"), str):
+            continue
+        attempt = event.get("attempt_id")
+        for stage in run["stages"]:
+            if (attempt == stage["id"] and event.get("started_at") == stage.get("started_at")
+                    and event.get("ended_at") == stage.get("finished_at")):
+                known.add("dreamon-stage-" + stage["id"])
+            commit = (event.get("effect") or {}).get("commit")
+            if commit and event.get("outcome") == "applied":
+                for record in stage.get("records", ()):
+                    effect = record.get("receipt") or {}
+                    if effect.get("commit") == commit and effect.get("status") == "applied":
+                        known.add("dreamon-effect-" + digest([stage["id"], record.get("id"), "applied"]))
+        if isinstance((event.get("source") or {}).get("receipts"), dict) and event.get("actual_use"):
+            known.update("dreamon-helper-return-" + assignment["receipt"]
+                         for assignment in run.get("continued_assignments", ()) if assignment["assignment"] == attempt)
+    receipts = _wave_observations(store, run, known)
+    require(receipts is not None, "Wave capture is disabled")
+    return dict(iteration=ident, status="PARTIAL" if any(item["status"] != "RECORDED" for item in receipts) else "RECORDED",
+                receipts=receipts)
 
 
 def _capture_wave(store, run, known):
@@ -955,6 +1014,14 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if auto and (row["area"], row["id"]) not in fresh:
             continue
         candidates.append(row)
+    if action == "implement" and not candidates and not resumed:
+        earlier = next((prior for prior in _runs(db, newest=True)
+                        if prior["stop"] == "assistance_pending" and prior.get("receiver") == receiver
+                        and prior["area"] in areas and prior.get("action") in ("run", "propose")), None)
+        if earlier is not None:
+            return dict(status="PARTIAL", stop="assistance_pending", iterations=[], stages=[],
+                        continuation=dict(iteration=earlier["id"], finding_id=earlier["item"],
+                                          action=earlier["action"]), remaining=len(queue))
     if selected and not candidates and not resumed:
         if db.in_transaction:
             db.commit()
@@ -1002,7 +1069,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         area = row["area"] if row else (areas[0] if len(areas) == 1 else "project")
         run = resumed or dict(id=uuid.uuid4().hex, area=area, revision=row["revision"] if row else digest(stages),
                               item=row["id"] if row else None, trigger="automatic" if auto else "manual",
-                              action=action, stages=[], stop="interrupted",
+                              action=action, stages=[], stop="interrupted", wave_capture_enabled=_wave_enabled(store),
                               receiver=digest([store.key, store.actor, store.session]) if not auto else None,
                               started_at=time.time() if results else clock)
         active_run = run["id"]
@@ -1071,17 +1138,19 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         def remaining():
                             return max(0, deadline - elapsed(store, start)["seconds"]) if deadline is not None else 2
 
-                        records = [assistance.investigate(store, row)]
-                        investigation = records[0]["investigation"]
-                        questions = investigation["questions"]
+                        questions = assistance.investigation_questions(row)
+                        retrieval = {}
                         scope = row.get("scope") or {}
                         ordinary = next((q["lookup"] for q in questions
                                          if q["wake"] != "matching journal revision"), None)
                         local_input = row
                         if ordinary and not scope.get("knowledge"):
                             local_input = dict(row, scope=dict(scope, knowledge=dict(recall=ordinary)))
-                        local = retrieve(store, local_input, seconds=remaining())
-                        investigation["local_retrieval"] = local
+                        try:
+                            local = retrieve(store, local_input, seconds=remaining())
+                        except FAULTS as exc:
+                            local = dict(status="local lookup failed", error=type(exc).__name__)
+                        retrieval["local_retrieval"] = local
 
                         original_query = (local_input.get("scope") or {}).get("knowledge")
                         lookup_results = {}
@@ -1114,7 +1183,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                 continuation=dict(finding=row["id"], revision=row["revision"], recall=lookup),
                             )
                         if lookup_results:
-                            investigation["journal_retrieval"] = list(lookup_results.values())
+                            retrieval["journal_retrieval"] = list(lookup_results.values())
+                        records = [assistance.investigate(store, row, retrieval=retrieval)]
                         if area == "knowledge" and row.get("acquisition_key") and records:
                             from . import acquisition
                             if isinstance(row["acquisition_key"], str) and row["id"] == "knowledge-" + row["acquisition_key"]:
@@ -1234,9 +1304,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             reason = "budget_" + over
         if resource_stop:
             reason = "budget_" + resource_stop if resource_stop in LIMITS else resource_stop
-        if row and not auto and not claim and action == "run":
+        if row and not auto and not claim and action in ("run", "propose", "implement"):
+            stages_for_action = {"run": assistance.METHODS, "propose": ("investigate", "propose"),
+                                 "implement": ("fix",)}
             pending_requests = [request for request in row.get("assistance", ())
-                                if request.get("outcome") == "awaiting_agent"]
+                                if request.get("outcome") == "awaiting_agent"
+                                and request.get("stage") in stages_for_action[action]]
             packets = [packet for request in pending_requests
                        if (packet := assistance.delivery(store, row, request)) is not None]
             if packets:
@@ -1435,7 +1508,7 @@ def memory_decision(store, iteration, decision, confirm):
     return dict(receipt, iteration=iteration, decision=decision)
 
 def command(root, args, *, manual=False, deliver=None, stop=None, automatic=False, captured=None,
-            milestone_request=None, ticket=None, confirm=None):
+            milestone_request=None, ticket=None, confirm=None, host=None):
     """The CLI supplies manual=True only after a fresh interactive user confirmation."""
     store = root if isinstance(root, Store) else Store(root)
     words = list(args)
@@ -1443,6 +1516,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         require(type(milestone_request) is milestone.Milestone and manual is True and not automatic
                 and words == ["run"], "controlled round needs one explicit manual project run")
     action = words.pop(0) if words else "run"
+    require(host is None or action in ("run", "propose", "implement", "fix") and not automatic
+            and milestone_request is None, "a host adapter requires an ordinary manual stage")
     if action == "memory-decision":
         require(not automatic and len(words) == 2, "use memory-decision ITERATION accept|reject")
         return memory_decision(store, words[0], words[1], confirm)
@@ -1482,6 +1557,7 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         selected = words[1]
         words = []
     if words:
+        require(host is None, "a host adapter requires a single iteration")
         require(action == "run", "unexpected argument for " + action)
         require(manual is True and not automatic, "only a current manual user can request repetition")
         if words == ["--until-idle"]:
@@ -1522,7 +1598,20 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                     def invoke(claim):
                         return execute(store, db, held, action, areas, False, config, None, 1, stop, None, claim)
                     return milestone.dispatch(store, db, milestone_request, areas, invoke, deliver)
-                return execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
-                               ticket=ticket, selected=selected)
+                result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
+                                 ticket=ticket, selected=selected)
+        if host is not None:
+            packets = result.get("pending_assignments", []) or [
+                packet for iteration in result.get("iterations", ()) for packet in iteration.get("pending_assignments", ())
+            ]
+            if packets:
+                progress = result["host_progress"] = []
+                for packet in packets:
+                    try:
+                        progress.append(assistance.dispatch_host(store, packet, host))
+                    except FAULTS as exc:
+                        progress.append(dict(assignment=packet["assignment"], status="host_observation_unavailable",
+                                             reason=type(exc).__name__, continuation="reconnect by assignment ID"))
+        return result
     except sqlite3.Error as exc:
         raise ValueError(f"DreamOn progress database unavailable: {exc}") from exc

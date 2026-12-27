@@ -195,6 +195,61 @@ class Replay(unittest.TestCase):
                              ['second'])
             self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())
 
+    def test_removal_preview_reports_indexed_alias_and_preserves_independent_edition(self):
+        target = self.root / "aliased.jsonl"
+        target.write_text(json.dumps(dict(locator="line 1", content="Original label", evidence={
+            "reviewed_aliases": [dict(written="Original label", equivalent="Fixture reviewed alias",
+                                      start=0, review="checked fixture")]
+        })) + "\n")
+        selected = self.batch("aliased", {}, page_records=target, edition_id="selected")
+        sibling = self.batch("sibling", {}, edition_id="sibling")
+        for batch in (selected, sibling):
+            discovery.import_batch(self.db, batch)
+        with closing(self.connection()) as db:
+            before, _ = discovery.search_discoveries(db, {"term":"Fixture reviewed alias", "edition_id":"selected"})
+            self.assertTrue(before)
+        preview = discovery.remove_source(self.db, "spec", "selected")
+        self.assertEqual(preview["affected_indexes"], ["discovery_fts"])
+        self.assertEqual(preview["reviewed_search_aliases"], ["Fixture reviewed alias"])
+        self.assertEqual(preview["record_kinds"], {"discovery": 2})
+        self.assertEqual(preview["record_rows"], 2)
+        with self.assertRaisesRegex(ValueError, "another target"):
+            discovery.remove_source(self.db, "spec", "sibling", confirm=preview["preview"])
+        receipt = discovery.remove_source(self.db, "spec", "selected", confirm=preview["preview"])
+        self.assertEqual(receipt["removed"], 2)
+        self.assertEqual(discovery.remove_source(self.db, "spec", "selected", confirm=preview["preview"])["outcome"],
+                         "already_absent")
+        with closing(self.connection()) as db:
+            self.assertFalse(discovery.search_discoveries(db, {"term":"Fixture reviewed alias", "edition_id":"selected"})[0])
+            self.assertEqual(discovery.get_discovery(db, "spec", "sibling")["edition_id"], "sibling")
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+        discovery.import_batch(self.db, selected)
+        with closing(self.connection()) as db:
+            self.assertTrue(discovery.search_discoveries(db, {"term":"Fixture reviewed alias", "edition_id":"selected"})[0])
+
+    def test_removal_keeps_external_dependent_claim_and_identifies_missing_alias_detail(self):
+        for edition in ("selected", "independent"):
+            discovery.import_batch(self.db, self.batch(edition, {}, edition_id=edition))
+        initial = discovery.remove_source(self.db, "spec", "selected")
+        with closing(self.connection()) as db, db:
+            db.execute("CREATE TABLE external_claim(id TEXT PRIMARY KEY, ref TEXT REFERENCES discovery_record(discovery_id) ON DELETE CASCADE)")
+            chosen, = db.execute("SELECT discovery_id FROM discovery_record WHERE edition_id='selected'").fetchone()
+            sibling, = db.execute("SELECT discovery_id FROM discovery_record WHERE edition_id='independent'").fetchone()
+            db.executemany("INSERT INTO external_claim VALUES (?,?)", [("chosen", chosen), ("sibling", sibling)])
+            db.execute("UPDATE discovery_record SET evidence_json='null' WHERE discovery_id=?", (chosen,))
+        preview = discovery.remove_source(self.db, "spec", "selected")
+        self.assertEqual(preview["unreadable_alias_records"], 1)
+        self.assertEqual(preview["dependent_tables"], [
+            dict(table="external_claim", foreign_key=0, target="discovery_record", rows=1)])
+        with self.assertRaisesRegex(ValueError, "stale"):
+            discovery.remove_source(self.db, "spec", "selected", confirm=initial["preview"])
+        with self.assertRaisesRegex(ValueError, "dependent rows outside discovery"):
+            discovery.remove_source(self.db, "spec", "selected", confirm=preview["preview"])
+        with closing(self.connection()) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM external_claim").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM discovery_source").fetchone()[0], 2)
+            self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
+
     def test_member_line_locators_and_per_target_import(self):
         entries = []
         for i, data in enumerate((b'# reserved\nunique_identifier = 1\n', b'\x00')):

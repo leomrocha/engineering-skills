@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from datetime import date
 import json
+import hashlib
 from pathlib import Path
 import sqlite3
 import sys
@@ -382,6 +383,13 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
     inp=instream or sys.stdin
     out=outstream or sys.stdout
     write_lock=Lock()
+    contract_pin = None
+    if boundary:
+        try:
+            advertised = tools_list(schemas, negotiation=negotiation)
+            contract_pin = dict(protocol=VERSION, tools_sha256=hashlib.sha256(wire_text(advertised).encode("utf-8")).hexdigest())
+        except (AttributeError, OSError, TypeError, ValueError):
+            contract_pin = None
 
     def send(message, span, observed, *, tool=None, error=None):
         with write_lock:
@@ -420,6 +428,9 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
     ready=False
     for line in getattr(inp,'buffer',inp):      # the bytes, so that a line without a UTF-8 form gets an error reply
         span = boundary(line) if boundary else None
+        pin_request = getattr(span, "pin_request", None)
+        if pin_request is not None and contract_pin is not None:
+            pin_request(contract=contract_pin)
         observed = False
         request=None
         ident=None

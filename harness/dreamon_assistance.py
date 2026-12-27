@@ -183,20 +183,59 @@ def contribution(store, row, pending, answer, *, delegated=None):
                     "receiver": packet["receiver"]} if packet else {}))
 
 
-def investigate(store, row):
-    """Use observations first. Preserve the earlier investigation and separate competing causes."""
-    from kb.dreamon_analysis import propose
-    investigation = dict(row.get("investigation") or {})
-    dispositions = row.get("observation_dispositions", [])
+def investigation_questions(row):
+    """Describe each scoped evidence question before opening the local reader."""
     questions = [dict(observation=d["observation_id"], lookup=d["next_fact"],
                       producer="owner check journal", wake="matching check or changed observation")
-                 for d in dispositions if d.get("next_fact")]
+                 for d in row.get("observation_dispositions", ()) if d.get("next_fact")]
     for gap in row.get("observation_gaps", ()):
         ref = gap.get("log_ref")
         questions.append(dict(observation=ref, lookup=(
             f"Find the owned journal revision for log reference {ref}. "
             f"Current gap: {gap['reason']}. Return the matching source or the reason it is missing."
         ), producer="owner check journal", wake="matching journal revision"))
+    return questions
+
+
+def proposal_state(row, proposal, dispositions, questions):
+    """Update readiness and its continuation fingerprint from the rebuilt proposal."""
+    complete = bool(dispositions) and all(d["disposition"] == "VERIFIED_REMEDY" for d in dispositions)
+    if complete and not row.get("observation_gaps") and not proposal["contradictions"]:
+        wait = "verified_remedy"
+    elif proposal["contradictions"] or any(d["disposition"] == "CONFLICT" for d in dispositions):
+        wait = "resolve_conflict"
+    elif row.get("valid_exception") is True and proposal.get("reasoning") and row.get("evidence"):
+        wait = "justified_no_action"
+    elif proposal["action"] == "REPAIR":
+        wait = "check_grant"
+    elif proposal["action"] != "NO_ACTION":
+        wait = "review_" + proposal["action"].lower()
+    else:
+        wait = "evidence_required"
+    proposal["disposition"] = wait
+    inputs = [row["revision"], questions, proposal["missing"]]
+    execution = [check for check in proposal["cause_checks"] if check["step"].startswith("execution.")]
+    if execution:
+        inputs.append(execution)
+    if proposal.get("checked_sources"):
+        inputs.append(proposal["checked_sources"])
+    proposal["wake_on"] = digest(inputs)
+    return wait
+
+
+def investigate(store, row, *, retrieval=None):
+    """Apply current observations and checked advice to the same scoped proposal."""
+    from kb.dreamon_analysis import _observation_dispositions, propose
+    from .dreamon_evidence import finalize_checks
+
+    state = store.snapshot()
+    if row.get("observations"):
+        row = finalize_checks(store, state, row)
+        row["observation_dispositions"] = _observation_dispositions(row)
+    investigation = dict(row.get("investigation") or {})
+    questions = investigation_questions(row)
+    if retrieval is not None:
+        investigation.update(retrieval)
     investigation.update(questions=questions, input_revision=row["revision"])
     if not investigation.get("alternatives"):
         investigation["alternatives"] = ["check an existing remedy", "obtain the missing evidence"]
@@ -212,21 +251,7 @@ def investigate(store, row):
                     investigation["dependencies"][key] = []
     result, = propose([dict(row, investigation=investigation)])
     proposal = result["proposal"]
-    complete = bool(dispositions) and all(d["disposition"] == "VERIFIED_REMEDY" for d in dispositions)
-    if complete and not row.get("observation_gaps") and not proposal["contradictions"]:
-        wait = "verified_remedy"
-    elif proposal["contradictions"] or any(d["disposition"] == "CONFLICT" for d in dispositions):
-        wait = "resolve_conflict"
-    elif row.get("valid_exception") is True and investigation.get("reasoning") and row.get("evidence"):
-        wait = "justified_no_action"
-    elif proposal["action"] == "REPAIR":
-        wait = "check_grant"
-    elif proposal["action"] != "NO_ACTION":
-        wait = "review_" + proposal["action"].lower()
-    else:
-        wait = "evidence_required"
-    proposal["disposition"] = wait
-    proposal["wake_on"] = digest([row["revision"], questions, proposal["missing"]])
+    wait = proposal_state(row, proposal, result["observation_dispositions"], questions)
     needs = wait in ("resolve_conflict", "evidence_required")
     gap_question = next((q["lookup"] for q in questions if q["wake"] == "matching journal revision"), None)
     result["assistance"] = [
@@ -234,7 +259,7 @@ def investigate(store, row):
                 if needs and (gap_question or not proposal["first_cause"]) else None),
         request(store, row, "propose", "compare alternatives against the protected behavior"
                 if needs and proposal["first_cause"] and not gap_question else None)]
-    state = store.snapshot()
+    checked_sources = []
     for req in result["assistance"]:
         ident = req.get("assignment")
         saved = state.get("dreamon_advice", {}).get(ident)
@@ -253,11 +278,24 @@ def investigate(store, row):
             investigation.setdefault("return_checks", {})[ident] = checked
             if result.get("assistance_receipts"):
                 result["assistance_receipts"][-1]["independent_outcome"] = checked["result"]
+            if checked.get("result") == "PASS":
+                checked_sources.append({key: checked[key] for key in ("locator", "source_digest")})
             if checked.get("result") == "PASS" or saved["outcome"] in ("partial", "missing_source"):
                 req["outcome"] = "advice_used"
         investigation.setdefault("advice", {})[ident] = saved
         result["investigation"] = investigation
 
+    if checked_sources:
+        current = investigation["source_claims"]
+        if not isinstance(current, list):
+            current = [current] if current is not None else []
+        new = dict.fromkeys(source["locator"] for source in checked_sources)
+        investigation["source_claims"] = [*current, *(locator for locator in new if locator not in current)]
+        # Reopening bytes establishes a source locator. It does not establish a causal check.
+        rebuilt, = propose([dict(row, investigation=investigation)])
+        rebuilt["proposal"]["checked_sources"] = checked_sources
+        proposal_state(row, rebuilt["proposal"], rebuilt["observation_dispositions"], questions)
+        result["proposal"] = rebuilt["proposal"]
     return result
 
 
@@ -294,7 +332,7 @@ def record_host_event(store, event):
     ident, receipt = event.get("assignment"), event.get("receipt")
     phase, worker = event.get("event"), event.get("worker")
     require(isinstance(ident, str) and isinstance(receipt, str)
-            and phase in ("dispatching", "dispatched", "executed", "unavailable")
+            and phase in ("dispatching", "dispatched", "executed", "unavailable", "cancelled")
             and (phase in ("dispatching", "unavailable") or isinstance(worker, str) and worker.strip())
             and project_evidence(event) == event, "invalid DreamOn host observation")
     with dreamon_run.dreamon.only_run(store, "project"), closing(dreamon_run.database(store, True)) as db:
@@ -308,24 +346,27 @@ def record_host_event(store, event):
         events = packet.setdefault("host_events", {})
         observation = dict(worker=worker)
         repeated = phase in events
+        if phase == "dispatching":
+            state = store.snapshot()
+            require(not state.get("dreamon_stops", {}).get(run["id"]), "DreamOn iteration stopped")
+            row = dreamon_run.pinned_work(db, run)
+            current = dreamon_run.evidence(store, [row["area"]], state, False, [])
+            require(_matches_finding(row, current.get((row["area"], row["id"]))),
+                    "stale DreamOn host assignment")
+            require(any(req.get("assignment") == ident and delivery(store, row, req, state=state)
+                        for req in row.get("assistance", ())), "DreamOn assistance permission changed")
         if repeated:
             require(events[phase] == observation, "conflicting DreamOn host observation")
         else:
-            require(run["stop"] == "assistance_pending", "DreamOn assignment no longer accepts host events")
-            if phase == "dispatching":
-                require(not store.snapshot().get("dreamon_stops", {}).get(run["id"]), "DreamOn iteration stopped")
-            if phase == "dispatching":
-                row = dreamon_run.pinned_work(db, run)
-                state = store.snapshot()
-                current = dreamon_run.evidence(store, [row["area"]], state, False, [])
-                require(_matches_finding(row, current.get((row["area"], row["id"]))),
-                        "stale DreamOn host assignment")
-                require(any(req.get("assignment") == ident and delivery(store, row, req, state=state)
-                            for req in row.get("assistance", ())), "DreamOn assistance permission changed")
-            elif phase in ("dispatched", "executed"):
+            stopped = store.snapshot().get("dreamon_stops", {}).get(run["id"])
+            require(run["stop"] == "assistance_pending" or stopped and phase in ("dispatched", "executed", "cancelled"),
+                    "DreamOn assignment no longer accepts host events")
+            if phase in ("dispatched", "executed", "cancelled"):
                 require("dispatching" in events, "host must reserve dispatch first")
-                if phase == "executed":
+                if phase in ("executed", "cancelled"):
                     require(events.get("dispatched") == observation, "worker differs from dispatch")
+                if phase == "cancelled":
+                    require(stopped and "executed" not in events, "assignment is not pending cancellation")
             events[phase] = observation
             packet["dispatch_state"] = phase
             dreamon_run.checkpoint(db, run)
@@ -333,7 +374,66 @@ def record_host_event(store, event):
                 reconnect=phase == "dispatching" and repeated, authority="NONE")
 
 
-def stop_iteration(store, answer):
+def dispatch_host(store, packet, host):
+    """Use a trusted host adapter outside the project lock. Never retry an uncertain launch."""
+    ident = packet["assignment"]
+    scope = dict(assignment=ident, receipt=packet["receipt"])
+    if not callable(getattr(host, "launch", None)):
+        return dict(scope, status="host_unavailable")
+    started = record_host_event(store, dict(scope, event="dispatching"))
+    method = getattr(host, "lookup" if started["reconnect"] else "launch", None)
+    if not callable(method):
+        return dict(scope, status="reconnect_required" if started["reconnect"] else "host_unavailable")
+    if store.snapshot().get("dreamon_stops", {}).get(packet["iteration"]):
+        return dict(scope, status="stopped")
+    try:
+        observation = method(ident if started["reconnect"] else packet)
+    except OSError:
+        return dict(scope, status="reconnect_required")
+    if observation is None:
+        return dict(scope, status="reconnect_required")
+    require(isinstance(observation, dict) and observation.get("status") in
+            {"unavailable", "dispatched", "executed"}, "invalid host observation")
+    phase = observation["status"]
+    if phase == "unavailable":
+        record_host_event(store, dict(scope, event=phase))
+        return dict(scope, status=phase)
+    worker = observation.get("worker")
+    record_host_event(store, dict(scope, event="dispatched", worker=worker))
+    if store.snapshot().get("dreamon_stops", {}).get(packet["iteration"]):
+        if phase == "executed":
+            record_host_event(store, dict(scope, event="executed", worker=worker))
+            return dict(scope, status="stopped_after_execution", worker=worker)
+        return dict(scope, status="cancelled" if _cancel_pending(store, packet, worker, host) else "cancel_pending")
+    if phase == "dispatched":
+        return dict(scope, status=phase)
+    record_host_event(store, dict(scope, event="executed", worker=worker))
+    answer = observation.get("answer")
+    if answer is None:
+        return dict(scope, status="return_pending")
+    binding = dict(scope, revision=packet["revision"], assignment_version=packet["assignment_version"])
+    require(type(answer) is dict and all(answer.get(key, value) == value for key, value in binding.items()),
+            "host return differs from the issued assignment")
+    reply = receive(store, answer | binding)
+    return dict(scope, status="returned", reply=reply, iteration=packet["iteration"],
+                finding_id=packet["finding_id"])
+
+
+def _cancel_pending(store, packet, worker, host):
+    cancel = getattr(host, "cancel", None)
+    if not callable(cancel):
+        return False
+    try:
+        if cancel(packet["assignment"], worker) is not True:
+            return False
+    except OSError:
+        return False
+    record_host_event(store, dict(assignment=packet["assignment"], receipt=packet["receipt"],
+                                  event="cancelled", worker=worker))
+    return True
+
+
+def stop_iteration(store, answer, *, host=None):
     """Persist a stop before requesting any host cancellation."""
     from contextlib import closing
     from . import dreamon_run
@@ -347,11 +447,36 @@ def stop_iteration(store, answer):
     with store.transaction() as state:
         state.setdefault("dreamon_stops", {})[ident] = True
         state.setdefault("dreamon_stopped_findings", {})[digest([run["area"], run["item"], run["revision"]])] = ident
-    workers = [packet["host_events"]["dispatched"]["worker"]
-               for packet in run.get("pending_assignments", ())
-               if "dispatched" in packet.get("host_events", {})
-               and "executed" not in packet["host_events"]]
-    return dict(status="RECORDED", iteration=ident, stopped=True, host_cancel_workers=workers,
+    remaining, reconnect = [], []
+    for packet in run.get("pending_assignments", ()):
+        events = packet.get("host_events", {})
+        if "executed" in events or "cancelled" in events or "unavailable" in events:
+            continue
+        if "dispatched" in events:
+            worker = events["dispatched"]["worker"]
+            if not _cancel_pending(store, packet, worker, host):
+                remaining.append(worker)
+        elif "dispatching" in events:
+            lookup = getattr(host, "lookup", None)
+            found = None
+            try:
+                if callable(lookup):
+                    found = lookup(packet["assignment"])
+            except OSError:
+                pass
+            if (not isinstance(found, dict) or found.get("status") not in ("dispatched", "executed")
+                    or not isinstance(found.get("worker"), str) or not found["worker"].strip()):
+                reconnect.append(packet["assignment"])
+                continue
+            worker = found["worker"]
+            scoped = dict(assignment=packet["assignment"], receipt=packet["receipt"], worker=worker)
+            record_host_event(store, dict(scoped, event="dispatched"))
+            if found["status"] == "executed":
+                record_host_event(store, dict(scoped, event="executed"))
+            elif not _cancel_pending(store, packet, worker, host):
+                remaining.append(worker)
+    return dict(status="RECORDED", iteration=ident, stopped=True, host_cancel_workers=remaining,
+                host_reconnect_assignments=reconnect,
                 effect_reconciliation=run["stop"] == "interrupted", authority="NONE")
 
 
@@ -407,14 +532,14 @@ def acknowledge_result(store, answer):
     return dict(status="REPORTED", iteration=ident, delivery_id=delivery_id, delivery_digest=observed,
                 original_acknowledgment=repeated, authority="NONE")
 
-def receive(store, answer):
+def receive(store, answer, *, host=None):
     """Match one handoff in the private queue. Never evaluate text as a command."""
     from contextlib import closing
     from . import dreamon_run
     from .commands import AREAS
     require(type(answer) is dict, "invalid DreamOn record")
     if answer.get("event") == "stop_iteration":
-        return stop_iteration(store, answer)
+        return stop_iteration(store, answer, host=host)
     if answer.get("event") == "recover_stop":
         return recover_stopped_iteration(store, answer)
     if answer.get("event") == "received_result":

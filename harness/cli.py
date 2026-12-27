@@ -542,7 +542,7 @@ def plan_request(store, value):
     if type(value) is dict and set(value) == {"investigation"}:
         from .investigations import prepare
 
-        return prepare(value["investigation"])
+        return prepare(value["investigation"], store=store)
     if type(value) is dict and set(value) == {"experiment"}:
         from .experiments import view
 
@@ -1003,6 +1003,7 @@ def main(argv=None):
             span = Boundary(store, "hook" if args.action == "hook" else "cli",
                             "dreamon" if direct_dreamon else args.action, single_process=process_entry)
             span.metric("argument_bytes", sum(len(arg.encode("utf-8", "surrogatepass")) for arg in raw_args), "bytes")
+            span.pin_request(getattr(args, "request_id", None))
             token = span.bind()
         if command and command.dreamon_args is not None:
             manual = False

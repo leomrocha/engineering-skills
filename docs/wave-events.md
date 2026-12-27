@@ -61,3 +61,15 @@ With project capture enabled, DreamOn projects its saved stage records into the 
 When an ordinary run resumes from a helper return, DreamOn records the returned assignment. When an investigation records use, DreamOn records the receiving event and independent check separately. Implementation stages record the outcome and any commit from their effect receipt. A report read does not create these observations. A resumed run reuses its saved IDs and looks up exact receipts directly. The recorder retains competing observations under the same ID for the conflict report. A storage failure leaves engineering output available and the ordinary recorder can retry the missing receipt from the saved stage.
 
 When a Knowledge MCP call fails, the terminal receipt records the registered tool name when the reader resolved it. It also records a safe error class and the JSON-RPC code or `tool_error` for a tool refusal. This applies when a tool completes asynchronously. The receipt excludes the arguments and error prose. An unknown tool name stays outside capture. An initialized notification expects no reply, so its response length stays unavailable.
+
+## Recover a missing Wave projection
+
+If neither receipt directory accepted a Wave write, select the exact saved DreamOn iteration.
+
+```sh
+uv run --offline --no-sync python -B kb/loop_statistics.py recover-wave --iteration ITERATION_ID --session ORIGINAL_SESSION
+```
+
+Omit `--session` only if the original run had no session. The command checks current harness and capture settings and verifies the saved receiver against that project, actor and session. The saved iteration records whether capture was enabled. For an older iteration, the command checks a stage, pilot or retained observation from that run against the saved stage ID and both timestamps. It reads the saved DreamOn database without writing to it and projects only its existing observations. It preserves any earlier exact Wave receipt, including the pilot observation at its recorded scope. The command does not start a run, call a helper, apply a correction or acknowledge delivery. Run the existing statistics build separately to read the new projection.
+
+When a transport request belongs to named original goals, the boundary retains those exact eligible goal revisions at dispatch. The receipt also identifies the loaded command contract, or the Knowledge reader's advertised tool schema. This records eligibility and contract identity. Actual use, check and effect require their own receiving evidence.

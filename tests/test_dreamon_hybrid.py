@@ -58,6 +58,32 @@ class Hybrid(Project):
         with self.assertRaisesRegex(ValueError, "differs from the granted replay"):
             helpdesk.guard_fix(self.store, row, aid, {"checks": {}})
 
+    def test_reopened_applicable_check_changes_disposition_and_wake_fingerprint(self):
+        observation = dict(id="observation:" + digest("new proof"), scope=self.scope,
+                           evidence=["log:1"], prior_remedy=dict(claim="fix", scope=self.scope))
+        row = dict(self.row, observations=[observation])
+        old = helpdesk.investigate(self.store, row)
+        self.assertEqual(old["proposal"]["disposition"], "evidence_required")
+        item = dict(discipline="software", subject="counter", conditions="local", requirement="return count",
+                    software=dict(revision="R1", tickets=[dict(id="count", test="count", expected=8)]))
+        def count():
+            return 8
+
+        evidence.observe_check(self.store, observation["id"], self.scope, item, "count", "run", count)
+        updated = helpdesk.investigate(self.store, row)
+        self.assertEqual(updated["proposal"]["disposition"], "verified_remedy")
+        self.assertNotEqual(updated["proposal"]["wake_on"], old["proposal"]["wake_on"])
+        self.assertEqual(updated["proposal"]["cause_checks"][0]["result"], "PASS")
+        self.assertEqual(updated["proposal"]["authority"], "NONE")
+
+    def test_valid_exception_keeps_justified_no_action_without_host_request(self):
+        row = dict(self.row, valid_exception=True, investigation={"reasoning": "A checked exception applies."})
+        result = helpdesk.investigate(self.store, row)
+        self.assertEqual(result["proposal"]["disposition"], "justified_no_action")
+        self.assertEqual(result["proposal"]["action"], "NO_ACTION")
+        self.assertEqual([item["outcome"] for item in result["assistance"]],
+                         ["code_sufficient", "code_sufficient"])
+
     def test_command_controls(self):
         for stage in helpdesk.METHODS:
             self.eng("/eng_sk_dreamon", "on", "assist-" + stage)
@@ -171,10 +197,12 @@ class Hybrid(Project):
         self.assertEqual(pending["outcome"], "owner_confirmation")
         for approve, result in ((False, "CANCELLED"), (True, "RECORDED")):
             self.assertEqual(helpdesk.confirm(self.store, pending["confirmation"], lambda _: approve)["status"], result)
-        call("propose")
+        offered = call("propose")
+        packet, = offered["iterations"][0]["pending_assignments"]
         row, = call("review")["pending"]
         req = row["assistance"][0]
-        answer = dict(req, hypothesis="gap", alternative="wire", counterexample="other result",
+        answer = dict(req, assignment_version=packet["assignment_version"], receipt=packet["receipt"],
+                      hypothesis="gap", alternative="wire", counterexample="other result",
                       consequence="no proof", assumptions="none", model="fixture")
         with self.assertRaises(ValueError):
             helpdesk.receive(self.store, dict(answer, private=True))

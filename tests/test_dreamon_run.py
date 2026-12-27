@@ -140,6 +140,127 @@ class StageTest(Project):
         self.assertEqual({row["item"]: row["position"] for row in pending},
                          {"first": 1, "selected": 3, "last": 1})
 
+    def test_callable_host_launches_outside_lock_and_returns_for_same_iteration(self):
+        from types import SimpleNamespace
+
+        self.supply("gap")
+
+        def launch(packet):
+            self.assertIsNone(dreamon.running(self.store))
+            return dict(status="executed", worker="helper-a", answer=dict(outcome="partial", text="Partial result"))
+
+        host = SimpleNamespace(launch=mock.Mock(side_effect=launch))
+        response = self.call("run", host=host)
+        run, = response["iterations"]
+        progress, = response["host_progress"]
+        self.assertEqual((progress["status"], progress["iteration"]), ("returned", run["id"]))
+        continued, = self.call("run")["iterations"]
+        self.assertEqual(continued["id"], run["id"])
+        host.launch.assert_called_once()
+
+    def test_callable_host_reconnects_uncertain_launch_without_relaunch(self):
+        from types import SimpleNamespace
+
+        self.supply("gap")
+        host = SimpleNamespace(launch=mock.Mock(side_effect=OSError("response lost")))
+        response = self.call("run", host=host)
+        run, = response["iterations"]
+        packet, = run["pending_assignments"]
+        self.assertEqual(response["host_progress"][0]["status"], "reconnect_required")
+        retry = self.call("run", "--finding", packet["finding_id"], host=host)
+        self.assertEqual(retry["host_progress"][0]["status"], "reconnect_required")
+        host.lookup = mock.Mock(return_value=dict(status="executed", worker="helper-a",
+                                                 answer=dict(outcome="missing_source", text="Source remains missing")))
+        retry = self.call("run", "--finding", packet["finding_id"], host=host)
+        self.assertEqual(retry["host_progress"][0]["status"], "returned")
+        host.lookup.assert_called_once_with(packet["assignment"])
+        host.launch.assert_called_once()
+
+    def test_callable_host_runs_isolated_proposal_without_implementation(self):
+        from types import SimpleNamespace
+
+        self.supply("gap")
+        self.call("consolidate")
+        self.call("analyse")
+        host = SimpleNamespace(launch=lambda _: dict(status="executed", worker="helper-a",
+                               answer=dict(outcome="partial", text="Partial result")))
+        response = self.call("propose", host=host)
+        run, = response["iterations"]
+        self.assertEqual(run["stages"], ["propose"])
+        self.assertEqual(response["host_progress"][0]["status"], "returned")
+        amended, = self.call("propose")["iterations"]
+        self.assertEqual(amended["id"], run["id"])
+        self.assertNotIn("implement", amended["stages"])
+
+    def test_callable_host_serves_isolated_fix_review_without_applying_effect(self):
+        from types import SimpleNamespace
+        from harness import dreamon_assistance as assistance
+
+        self.supply("gap")
+        self.call("consolidate")
+        self.call("analyse")
+        self.call("off", "assist-investigate")
+        self.call("propose")
+
+        def fix_review(store, row):
+            return assistance.request(store, row, "fix", "Review the protected failure"), "independent check needed"
+
+        host = SimpleNamespace(launch=lambda _: dict(status="dispatched", worker="helper-a"))
+        with mock.patch.object(runner, "_repair", return_value=True), mock.patch.object(assistance, "fix_review", fix_review):
+            result = self.call("implement", host=host)
+        iteration, = result["iterations"]
+        packet, = iteration["pending_assignments"]
+        self.assertEqual(packet["stage"], "fix")
+        self.assertEqual(iteration["stages"], [])
+        self.assertEqual(result["host_progress"][0]["status"], "dispatched")
+
+    def test_callable_host_invalid_return_preserves_independent_queued_work(self):
+        from types import SimpleNamespace
+
+        self.supply("gap")
+        host = SimpleNamespace(launch=lambda _: dict(status="executed", worker="helper-a",
+                               answer=dict(outcome="partial", text="Other result", revision="foreign")))
+        result = self.call("run", host=host)
+        self.assertEqual(result["host_progress"][0]["status"], "host_observation_unavailable")
+        self.assertEqual(result["iterations"][0]["stop"], "assistance_pending")
+        self.assertEqual(self.store.snapshot().get("dreamon_advice", {}), {})
+        self.supply("independent")
+        run, = self.call("run")["iterations"]
+        self.assertNotEqual(run["id"], result["iterations"][0]["id"])
+
+    def test_callable_host_stop_during_launch_cancels_the_late_worker(self):
+        from types import SimpleNamespace
+        from harness import dreamon_assistance as assistance
+
+        self.supply("gap")
+
+        def launch(packet):
+            stopped = assistance.receive(self.store, dict(event="stop_iteration", iteration=packet["iteration"]))
+            self.assertEqual(stopped["host_reconnect_assignments"], [packet["assignment"]])
+            return dict(status="dispatched", worker="helper-a")
+
+        host = SimpleNamespace(launch=launch, cancel=mock.Mock(return_value=True))
+        result = self.call("run", host=host)
+        progress, = result["host_progress"]
+        self.assertEqual(progress["status"], "cancelled")
+        host.cancel.assert_called_once_with(progress["assignment"], "helper-a")
+
+    def test_callable_host_stop_reconnects_when_dispatch_handle_was_lost(self):
+        from types import SimpleNamespace
+        from harness import dreamon_assistance as assistance
+
+        self.supply("gap")
+        host = SimpleNamespace(launch=mock.Mock(side_effect=OSError("unconfirmed")),
+                               lookup=mock.Mock(return_value=dict(status="dispatched", worker="helper-a")),
+                               cancel=mock.Mock(return_value=True))
+        run, = self.call("run", host=host)["iterations"]
+        packet, = run["pending_assignments"]
+        reply = assistance.receive(self.store, dict(event="stop_iteration", iteration=run["id"]), host=host)
+        self.assertEqual(reply["host_cancel_workers"], [])
+        self.assertEqual(reply["host_reconnect_assignments"], [])
+        host.lookup.assert_called_once_with(packet["assignment"])
+        host.cancel.assert_called_once_with(packet["assignment"], "helper-a")
+
     def test_manual_host_lost_acknowledgment_reopens_exact_receipt(self):
         from harness import operations
 
@@ -372,9 +493,13 @@ class StageTest(Project):
             if stage == "capture":
                 self.assertEqual([s["stage"] for s in response["stages"]], [stage])
                 self.assertFalse(response["iterations"])
+            elif stage == "implement":
+                self.assertEqual(response["stop"], "assistance_pending")
+                self.assertEqual(response["iterations"], [])
+                self.assertEqual(response["stages"], [])
             else:
-                self.assertEqual(response["iterations"][0]["stages"], [] if stage == "implement" else [stage], response)
-        self.assertTrue(self.cli("fix")["iterations"][0]["readiness_stop"])
+                self.assertEqual(response["iterations"][0]["stages"], [stage], response)
+        self.assertEqual(self.cli("fix")["stop"], "assistance_pending")
         self.assertFalse(self.cli("status")["saved"])
         self.assertEqual(self.cli("review")["pending"][0]["proposal"]["status"], "OPEN")
         for command in ("review", "stats", "report", "status"):
@@ -559,12 +684,14 @@ class StageTest(Project):
     def test_alias_stage_and_scope_failures(self):
         self.supply("a")
         for stage in ("consolidate", "analyse", "propose"):
-            self.call(stage)
+            prior = self.call(stage)
+        proposal_run, = prior["iterations"]
         for verb in ("implement", "fix", "implement"):
             result = self.call(verb)
-            self.assertEqual(result["stop"], "evidence_required")
-            self.assertEqual(result["iterations"][0]["stages"], [])
-            self.assertTrue(result["iterations"][0]["readiness_stop"])
+            self.assertEqual(result["stop"], "assistance_pending")
+            self.assertEqual(result["iterations"], [])
+            self.assertEqual(result["stages"], [])
+            self.assertEqual(result["continuation"]["iteration"], proposal_run["id"])
         for args in (["on", "loop"], ["off", "any"], ["run", "--until-idle", "engine", "memory"],
                      ["status", "none"], ["capture", "twice"], ["loop"], ["report", "../"]):
             with self.assertRaises(ValueError):
@@ -713,6 +840,69 @@ class StageTest(Project):
         runner._capture_wave(self.store, run, set())
         self.call("report")
         self.assertEqual(stages, stage_events())
+
+    def test_completed_wave_recovery_obeys_owner_scope_and_keeps_run_read_only(self):
+        from harness import wave_events
+        self.supply("observed")
+        with mock.patch.object(wave_events, "_write", side_effect=OSError("fixture disk unavailable")):
+            result = self.call("run")
+        ident = result["iterations"][0]["id"]
+        with closing(runner.database(self.store, False)) as db:
+            prior = next(runner._runs(db, ident=ident))
+        self.assertTrue(prior["stages"])
+        alien = Store(self.root, session="other")
+        with self.assertRaisesRegex(ValueError, "owner and session"):
+            runner.recover_wave(alien, ident)
+        capture.turn_off(self.store)
+        with self.assertRaisesRegex(ValueError, "capture is disabled"):
+            runner.recover_wave(self.store, ident)
+        capture.turn_on(self.store)
+        with mock.patch.object(wave_events, "_write", side_effect=OSError("fixture disk unavailable")):
+            self.assertEqual(runner.recover_wave(self.store, ident)["status"], "PARTIAL")
+        self.assertEqual(runner.recover_wave(self.store, ident)["status"], "RECORDED")
+        rows, _ = wave_events.replay(self.root)
+        self.assertEqual(len([row for row in rows if row["event"]["kind"] == "dreamon-stage"]), len(prior["stages"]))
+        import subprocess
+        import sys
+        from pathlib import Path
+        program = Path(runner.__file__).resolve().parents[1] / "kb/loop_statistics.py"
+        recovered = subprocess.run([sys.executable, "-B", str(program), "--root", str(self.root),
+                                    "recover-wave", "--iteration", ident], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(recovered.stdout)["status"], "RECORDED")
+        self.assertEqual(wave_events.replay(self.root)[0], rows)
+        with closing(runner.database(self.store, False)) as db:
+            self.assertEqual(next(runner._runs(db, ident=ident)), prior)
+
+    def test_recovery_reuses_a_historical_stage_receipt_and_respects_original_capture(self):
+        from harness import wave_events
+        ident = "a" * 32
+        owner = runner.digest([self.store.key, self.store.actor, self.store.session])
+        stage = dict(id="existing-stage", stage="analyse", status="COMPLETE", started_at=100, finished_at=200)
+        later = dict(stage, id="missing-stage")
+        run = dict(id=ident, area="project", receiver=owner, stages=[stage, later])
+        with closing(runner.database(self.store, True)) as db:
+            runner.checkpoint(db, run)
+        with self.assertRaisesRegex(ValueError, "No enabled"):
+            runner.recover_wave(self.store, ident)
+        wave_events.capture(self.root, "cli", event_id="unrelated-boundary", request_id=ident,
+                            producer="unrelated", outcome="RETURNED")
+        with self.assertRaisesRegex(ValueError, "No enabled"):
+            runner.recover_wave(self.store, ident)
+        observed = wave_events.capture(self.root, "retained-observation", event_id="historic-event",
+                                       request_id=ident, attempt_id=stage["id"], producer="analyse",
+                                       started_at=100, ended_at=200, scope="historic fixture")
+        self.assertEqual(observed["status"], "RECORDED")
+        with closing(runner.database(self.store, True)) as db:
+            runner.checkpoint(db, dict(run, wave_capture_enabled=False))
+        with self.assertRaisesRegex(ValueError, "No enabled"):
+            runner.recover_wave(self.store, ident)
+        self.assertEqual(len(wave_events.replay(self.root)[0]), 2)
+        with closing(runner.database(self.store, True)) as db:
+            runner.checkpoint(db, run)
+        self.assertEqual(runner.recover_wave(self.store, ident)["status"], "RECORDED")
+        self.assertEqual(sorted(row["event"]["attempt_id"] for row in wave_events.replay(self.root)[0]
+                                if row["event"]["attempt_id"] is not None),
+                         ["existing-stage", "missing-stage"])
 
     def test_wave_stage_capture_falls_back_without_holding_engineering(self):
         from harness import wave_events

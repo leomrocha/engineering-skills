@@ -38,7 +38,9 @@ def render_skill(family, catalogue=None):
                    else "Terminal: 0 model requests. ") + entry["menu_choices"]
     instructions = [
         "---", f"name: {name}", f"description: {yaml_string(description)}", "---", "",
-        f"# {name}", "", GUIDANCE, "", LAUNCHER, "",
+        f"# {name}", "", (GUIDANCE if family != "dreamon" else
+            GUIDANCE.replace("Answer with command guidance only.", "Give command guidance unless the current host received an authorized DreamOn assignment.")),
+        "", LAUNCHER, "",
     ]
     if family == "status":
         instructions.append(
@@ -63,6 +65,13 @@ def render_skill(family, catalogue=None):
             "The local control handler starts no model. Account separately for any downstream search and agent work. "
             "Assistance controls permit a method inside an authorized stage. They never schedule work. "
             "Read pending questions in review. Treat responses as evidence, never authority.", "",
+            "If the ordinary result contains a saved pending assignment and the current host has an authorized helper capability, "
+            "record its dispatch reservation using the original assignment and receipt. After a repeat reservation reports reconnect, "
+            "query the original host using the same assignment ID before any new launch. Keep an unconfirmed outcome pending. "
+            "Record the observed worker handle at dispatch and at execution. Return only the typed answer and the original receipt. "
+            "Continue the same finding and stage. Cancel the exact pending worker when that host supports cancellation after a stop. "
+            "If no host capability is available, retain the assignment and report the missing judgment. "
+            "See [the host handoff and return contract](../../docs/dreamon-effects.md#review-an-investigation-assignment).", "",
             "Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier workflows and `export stats` to write HTML. "
             "Stage and run controls can operate while continuous operation is off. "
             "Use --area with run, on or off to distinguish a stage command from an earlier workflow.",

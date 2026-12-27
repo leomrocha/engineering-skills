@@ -318,6 +318,21 @@ def _progressive_reply(store, state, payload, render_reply, scope):
             if token:
                 lead["expand"] = _expand(token, record=row["id"])
             summary["goal_routes"].append(lead)
+    if groups.get("unrouted_goals"):
+        summary["unrouted_goals"] = []
+        for row in groups["unrouted_goals"]:
+            value = row["value"]
+            if isinstance(value, dict):
+                lead = {key: value[key] for key in ("task_id", "goal_id", "id", "revision", "reason",
+                                                   "status", "operation", "restrictions") if key in value}
+                title = _title(row)
+            else:
+                lead = {"id": row["id"], "reason": "no applicable route"}
+                title = value if isinstance(value, str) and len(value.encode("utf-8")) <= 160 else row["id"]
+            lead["title"] = title
+            if token:
+                lead["expand"] = _expand(token, record=row["id"])
+            summary["unrouted_goals"].append(lead)
     summary["inventory"] = {
         group: dict(total=len(rows), **({"expand": _expand(token, group=group)} if token else {}))
         for group, rows in groups.items() if group == "goals" or group in optional

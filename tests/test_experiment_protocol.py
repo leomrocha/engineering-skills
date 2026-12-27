@@ -325,8 +325,10 @@ class ExperimentTests(unittest.TestCase):
         paths = ["permitted", "unused"]
         decision = "choose a follow-up check"
         quality = ["actual scope"]
-        provenance = dict(document_id="located-report", edition="1", locator="section-a",
-                          date="2026-01-04", pin=pin("report"))
+        path = self.project / "report.txt"
+        path.write_text("a load path exists", encoding="utf-8")
+        provenance = dict(document_id="located-report", edition="1", locator="whole source",
+                          date="2026-01-04", path=path.name, pin=dict(pin("report"), digest=digest(path.read_bytes())))
         scope = dict(discipline="civil", subject="fixture", baseline=pin("load-baseline"),
                      conditions=conditions, duties=["mechanism", "location"],
                      reviewer=dict(id="same", previously_exposed=False))
@@ -343,7 +345,8 @@ class ExperimentTests(unittest.TestCase):
                                                        source=pin("checked-sources")))
         result = self.plan({"investigation": scope})
         self.assertEqual([row["status"] for row in result["packet"]["questions"]], ["SUPPORTED", "OPEN"])
-        self.assertEqual(result["research"]["stop_condition"], "no_new_leads")
+        self.assertEqual(result["research"]["stop_condition"], "open")
+        self.assertIn("reported_stop_observation", result["research"])
         self.assertNotIn("out of scope", json.dumps(result))
         scope["research"]["stop_observation"]["scope_digest"] = digest("another scope")
         with self.assertRaisesRegex(ValueError, "different evidence scope"):
@@ -352,9 +355,12 @@ class ExperimentTests(unittest.TestCase):
     def test_research_copies_share_an_origin_and_opposition_remains_visible(self):
         conditions = {"load": "known"}
         def found(name, origin, doc, side):
+            path = self.project / f"{name}.txt"
+            path.write_text(name, encoding="utf-8")
             return dict(id=name, duty="mechanism", origin_id=origin, side=side, claim=name, assertion="load-path",
                         applicability=conditions, quality_checked=["method and conditions"],
-                        source=dict(document_id=doc, edition="1", locator=f"section-{name}", date="2026-01-04", pin=pin(name)))
+                        source=dict(document_id=doc, edition="1", locator="whole source", path=path.name,
+                                    date="2026-01-04", pin=dict(pin(name), digest=digest(path.read_bytes()))))
         spec = dict(discipline="electrical", subject="mock assembly", baseline=pin("assembly"),
                     conditions=conditions, duties=["mechanism"], reviewer=dict(id="reviewer", previously_exposed=False),
                     research=dict(decision="review the evidence", permitted_origins=["main", "mirror", "independent"],
@@ -369,3 +375,38 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(opposed["flags"]["result"], "CONFLICT")
         self.assertEqual(opposed["research"]["stop_condition"], "budget_exhausted")
         self.assertEqual([row["id"] for row in opposed["research"]["claims"]], ["source", "copy", "opposition"])
+
+    def test_investigation_reads_exact_sources_and_keeps_unverified_claims_open(self):
+        conditions = {"load": "known"}
+        raw = b"Recorded support.\nExpected condition."
+        path = self.project / "report.txt"
+        path.write_bytes(raw)
+
+        def citation(ident, duty, source, claim):
+            return dict(id=ident, duty=duty, origin_id="permitted", claim=claim, assertion=ident, side="for",
+                        source=source, applicability=conditions, quality_checked=["scope"])
+
+        source = dict(document_id="report", edition="1", date="2026-01-04", path=path.name,
+                      locator=dict(start_byte=0, end_byte=17), pin=dict(pin("report"), digest=digest(raw)))
+        valid = citation("exact", "mechanism", source, "Recorded support.")
+        invalid = (
+            citation("locator", "location", dict(source, locator="unverified"), "Recorded support."),
+            citation("outside", "location", dict(source, path="../report.txt"), "Recorded support."),
+            citation("offset", "location", dict(source, locator=dict(start_byte=False, end_byte=17)), "Recorded support."),
+            citation("forged", "location", source, "Invented support."),
+            citation("stale", "location", dict(source, pin=pin("report")), "Recorded support."),
+            citation("absent", "location", dict(source, path="missing.txt"), "Recorded support."),
+        )
+        for claim in invalid:
+            with self.subTest(claim=claim["id"]):
+                specification = dict(
+                    discipline="civil", subject="fixture", baseline=pin("fixture"), conditions=conditions,
+                    duties=["mechanism", "location"], reviewer=dict(id="reviewer", previously_exposed=False),
+                    research=dict(decision="review the evidence", permitted_origins=["permitted"], quality_criteria=["scope"],
+                                  max_reads=2, required_independent_origins=1, returns=[valid, claim]),
+                )
+                prepared = self.plan({"investigation": specification})
+                self.assertEqual([row["status"] for row in prepared["packet"]["questions"]], ["SUPPORTED", "OPEN"])
+                self.assertEqual([row["id"] for row in prepared["research"]["claims"]], ["exact"])
+                self.assertEqual([row["id"] for row in prepared["research"]["reported_claims"]], [claim["id"]])
+                self.assertEqual(prepared["research"]["method_verification"], "UNESTABLISHED")

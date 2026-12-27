@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Resume [DreamOn host dispatch and checked advice](docs/dreamon-effects.md) under the original assignment. Recover missing [attempt measurements](docs/wave-events.md) by receipt and preview [scoped source impact](docs/kb-discovery-index.md#preview-exact-discovery-edition-removal) before removal.
+
 - Resume a [DreamOn helper assignment](docs/dreamon-effects.md) in the original iteration. Record a memory proposal decision, stop an iteration and inspect the effect without repeating it.
 - Rebuild [attempt statistics](docs/wave-events.md) from event receipts. Keep late observations separate from the original measurement.
 - Read [goal summaries](docs/harness.md) and expand each goal by reference. Keep available roadmap records when cursor storage fails.

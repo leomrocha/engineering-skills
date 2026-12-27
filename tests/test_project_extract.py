@@ -92,6 +92,33 @@ class Extractors(unittest.TestCase):
         literal, = [row for row in shell["records"] if row["role"] == "literal"]
         self.assertEqual(literal["location"]["start_line"], 2)
 
+    def test_sqlite_static_forms_retain_exact_source_positions(self):
+        cases = (
+            (b"-- Schema\r\nPRAGMA foreign_keys = ON;\r\n", "sqlite-pragma", b"PRAGMA foreign_keys = ON;"),
+            (b'PRAGMA main.table_info("record");', "sqlite-pragma", b'PRAGMA main.table_info("record");'),
+            (b"CREATE TABLE record (id INTEGER PRIMARY KEY) WITHOUT ROWID, STRICT;", "sqlite-table-option",
+             b"WITHOUT ROWID, STRICT"),
+            (b"CREATE TABLE a(id INTEGER PRIMARY KEY) WITHOUT ROWID;\nCREATE TABLE b(id INTEGER, key TEXT NOT NULL);",
+             "sqlite-column", b", key TEXT NOT NULL"),
+        )
+        for raw, syntax, expected in cases:
+            with self.subTest(syntax=syntax, raw=raw):
+                result = extract("schema.sql", raw)
+                entry, = [row for row in result["records"] if row.get("syntax") == syntax]
+                place = entry["location"]
+                self.assertEqual(raw[place["start_byte"]:place["end_byte"]], expected)
+                self.assertFalse(any(gap["reason"] == "invalid or unsupported dialect syntax" for gap in result["gaps"]))
+
+    def test_sqlite_unsupported_and_ambiguous_forms_keep_gaps(self):
+        for raw in (b"PRAGMA foreign_keys =;", b"CREATE TABLE a(id INTEGER PRIMARY KEY) STRICT, STRICT;",
+                    b"CREATE TABLE a(id INTEGER PRIMARY KEY) WITHOUT ROWID, WITHOUT ROWID;",
+                    b"CREATE TABLE a(id INTEGER, key TEXT NOT NULL);",
+                    b"SELECT 'PRAGMA foreign_keys=ON;'; WITHOUT ROWID;"):
+            with self.subTest(raw=raw):
+                result = extract("schema.sql", raw)
+                self.assertTrue(any(gap["reason"] == "invalid or unsupported dialect syntax" for gap in result["gaps"]))
+                self.assertFalse(any(row.get("syntax", "").startswith("sqlite-") for row in result["records"]))
+
     def test_python_encoding_cookie_and_bom_keep_original_byte_spans(self):
         cases = [
             ("# coding: latin-1\r\ndef café():\r\n    return 'é'".encode("latin-1"),

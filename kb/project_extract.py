@@ -15,7 +15,7 @@ import tomllib
 from tokenize import detect_encoding
 from urllib.parse import unquote, urlsplit
 
-PRODUCER_VERSION = "4"
+PRODUCER_VERSION = "5"
 STREAM_FAMILIES = {"jsonl", "csv", "tsv"}
 _CSV_LIMIT = Lock()
 FAMILY = {
@@ -461,8 +461,41 @@ def ecmascript(source):
     return f"{grammar.__name__}@{version(grammar.__name__.replace('_', '-'))}"
 
 
+_SQL_NAME = rb'(?:[A-Za-z_][A-Za-z_0-9]*|"(?:""|[^"])+")'
+_SQL_VALUE = rb"""(?:[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)|[A-Za-z_][A-Za-z_0-9]*|'(?:''|[^'])*'|"(?:""|[^"])*")"""
+_SQLITE_PRAGMA = re.compile(rb"PRAGMA\s+" + _SQL_NAME + rb"(?:\s*\.\s*" + _SQL_NAME
+                            + rb")?(?:\s*=\s*" + _SQL_VALUE + rb"|\s*\(\s*" + _SQL_VALUE
+                            + rb"\s*\))?\s*;?", re.I)
+_SQLITE_TABLE_OPTIONS = re.compile(
+    rb"(?:WITHOUT\s+ROWID(?:\s*,\s*STRICT)?|STRICT(?:\s*,\s*WITHOUT\s+ROWID)?)\s*;?", re.I)
+_SQLITE_KEY_COLUMN = re.compile(rb"^[\s,]*(key)\s+(?:text|integer|real|blob|numeric|int|any)\b", re.I)
+
+
+def _sqlite_table_option(raw, node):
+    previous = node.prev_named_sibling
+    return (node.parent.type == "program" and previous is not None and previous.type == "statement"
+            and not raw[previous.end_byte:node.start_byte].strip()
+            and any(child.type == "create_table" for child in previous.named_children)
+            and _SQLITE_TABLE_OPTIONS.fullmatch(raw[node.start_byte:node.end_byte].strip()))
+
+
+def _sqlite_key_column(raw, node, parser):
+    """Check a non-reserved SQLite column name with an equivalent quoted parser input."""
+    match = _SQLITE_KEY_COLUMN.match(raw[node.start_byte:node.end_byte])
+    if not match or node.parent.type not in {"column_definitions", "constraints"}:
+        return False
+    table = node.parent
+    while table is not None and table.type != "create_table":
+        table = table.parent
+    if table is None:
+        return False
+    start, end = (node.start_byte + offset for offset in match.span(1))
+    quoted = raw[table.start_byte:start] + b'"' + raw[start:end] + b'"' + raw[end:table.end_byte]
+    return not parser.parse(quoted).root_node.has_error
+
+
 def dialect_structure(source):
-    """Read Bash and generic SQL syntax. Preserve shell literal bodies without interpreting them."""
+    """Read Bash and SQL syntax, including selected SQLite forms, without execution."""
     from tree_sitter import Language, Parser
 
     if source.family == "bash":
@@ -472,11 +505,26 @@ def dialect_structure(source):
 
     parser = Parser(Language(grammar.language()))
     root = parser.parse(source.raw).root_node
+    sqlite_forms = {}
+    if source.family == "sql":
+        for node in root.named_children:
+            if node.is_error and _SQLITE_PRAGMA.fullmatch(source.raw[node.start_byte:node.end_byte].strip()):
+                sqlite_forms[node.start_byte] = "sqlite-pragma"
+            elif node.is_error and _sqlite_table_option(source.raw, node):
+                sqlite_forms[node.start_byte] = "sqlite-table-option"
     pending = [root]
     while pending:
         node = pending.pop()
         loc = source.loc(node.start_byte, node.end_byte)
         if node.is_error or node.is_missing:
+            syntax = sqlite_forms.get(node.start_byte) if node.is_error else None
+            if syntax:
+                source.record("syntax-statement", f"{syntax}@{node.start_byte}", role_of(source.path), loc, syntax=syntax)
+                continue
+            if sqlite_forms and node.is_error and _sqlite_key_column(source.raw, node, parser):
+                source.record("syntax-statement", f"sqlite-column@{node.start_byte}", role_of(source.path), loc,
+                              syntax="sqlite-column")
+                continue
             source.gap("invalid or unsupported dialect syntax", loc)
         elif node.type == "heredoc_body":
             source.record("shell-literal", f"heredoc@{node.start_byte}", "literal", loc)

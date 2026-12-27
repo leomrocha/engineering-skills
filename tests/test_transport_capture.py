@@ -52,6 +52,35 @@ class Transport(unittest.TestCase):
                 self.assertEqual(log.called, method == "missing")
                 self.assertNotIn("é", json.dumps(event, ensure_ascii=False))
 
+    def test_wave_request_pins_only_eligible_original_goals(self):
+        from harness.state import digest
+
+        request = {"conditions": {"private": "fixture raw request"}}
+        job = dict(request_id="request-id", request=request, operation="inspect", input_digest="input")
+        ref = dict(request_id="request-id", operation="inspect", input_digest="input", request_digest=digest(request))
+        owner = dict(status="ACTIVE", session=self.store.session, project=self.store.key,
+                     actor=self.store.actor, permitted_operations=["inspect"], request_refs=[ref])
+        with self.store.transaction() as state:
+            state["jobs"]["request-id"] = job
+            state["decision_goals"] = {
+                "first": dict(owner, goal_id="first", revision="R1"),
+                "second": dict(owner, goal_id="second", revision=2),
+                "foreign": dict(owner, goal_id="foreign", session="other", revision="R1"),
+                "stale": dict(owner, goal_id="stale", revision="R3", request_refs=[dict(ref, input_digest="stale")]),
+            }
+        span = Boundary(self.store, "cli", "inspect")
+        span.pin_request("request-id")
+        with self.store.transaction() as state:
+            state["decision_goals"]["first"]["revision"] = "R2"
+        span.finish("fixture raw reply", request_id="request-id")
+        event, = self.records()
+        self.assertEqual(event["goals"], {"first": "R1", "second": "2"})
+        self.assertEqual(event["source"], {"goal_link": "eligible_at_dispatch"})
+        self.assertTrue(event["contract"]["contract_digest"])
+        self.assertIsNone(event["actual_use"])
+        self.assertIsNone(event["consumer"])
+        self.assertNotIn("fixture raw", json.dumps(event))
+
     def test_cli_and_failed_input(self):
         for text in ('{"prompt":"é","hook_event_name":"Other"}', "{", "[]"):
             old = len(self.records())

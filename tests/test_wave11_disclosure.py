@@ -224,6 +224,24 @@ class DisclosureTest(unittest.TestCase):
         self.assertEqual(result["constraints"], ["Read only"])
         self.assertEqual([row["goal_id"] for row in result["goal_routes"]], [goal["goal_id"] for goal in goals])
 
+    def test_unrouted_goal_keeps_its_identity_reason_and_exact_source_scope(self):
+        payload = dict(goal_routes=[dict(goal_id="known", request="Read"), dict(goal_id="second", request="Plan")],
+                       unrouted_goals=[dict(goal_id="unknown", request="Other work", revision=2, reason="unsupported"), "Original unrouted request", "é" * 150])
+        with disclosure.prompt_delivery(live=True):
+            capacity, _ = disclosure.hook_limits()
+            response = disclosure.render(self.store, self.state, payload, dict, budget=capacity,
+                                         size=lambda value: len(encode(value)))
+            args = response["unrouted_goals"][0]["expand"]["arguments"]
+            self.assertEqual(self.receive(args)["records"][0]["value"], payload["unrouted_goals"][0])
+            with patch.object(disclosure, "_runtime", side_effect=OSError):
+                response = disclosure.render(self.store, self.state, payload, dict, budget=capacity,
+                                             size=lambda value: len(encode(value)))
+        self.assertEqual(response["unrouted_goals"],
+                         [dict(goal_id="unknown", revision=2, reason="unsupported", title="Other work"),
+                          dict(id="unrouted_goals:2", reason="no applicable route", title="Original unrouted request"),
+                          dict(id="unrouted_goals:3", reason="no applicable route", title="unrouted_goals:3")])
+        self.assertEqual(response["continuation_status"], "unavailable")
+
     def test_larger_host_envelope_can_hold_a_complete_ten_goal_reply(self):
         payload = dict(goal_routes=[dict(request="Review " + "révision" * 85, goal_id=f"goal-{i}") for i in range(10)])
         with disclosure.prompt_delivery(live=True, capabilities={"context_bytes": 12_000, "references": 12}):

@@ -1352,6 +1352,36 @@ def _allow_failed_metadata(db):
     db.execute("INSERT INTO discovery_fts(discovery_fts,rank) VALUES('integrity-check',1)")
 
 
+def _removal_dependencies(db, pair):
+    """Count matching foreign keys outside the discovery tables that the command owns."""
+    def quoted(name):
+        return '"' + name.replace('"', '""') + '"'
+
+    joins = {}
+    primary = {"discovery_source": ("source_id", "edition_id"), "discovery_record": ("discovery_id",)}
+    for table, ident, seq, target, from_col, to_col in db.execute(
+        """SELECT m.name, f.id, f.seq, lower(f."table"), f."from", f."to"
+           FROM sqlite_master AS m JOIN pragma_foreign_key_list(m.name) AS f
+           WHERE m.type='table' AND lower(m.name) NOT IN ('discovery_source', 'discovery_record')
+             AND lower(f."table") IN ('discovery_source', 'discovery_record')
+           ORDER BY m.name, f.id, f.seq"""
+    ):
+        if to_col is None and not 0 <= seq < len(primary[target]):
+            raise ValueError("unsupported dependency key on discovery table")
+        field = to_col or primary[target][seq]
+        joins.setdefault((table, ident, target), []).append(f"child.{quoted(from_col)} = parent.{quoted(field)}")
+    dependencies = []
+    for (table, ident, target), keys in joins.items():
+        count, = db.execute(
+            f"SELECT count(*) FROM {quoted(table)} AS child WHERE EXISTS "
+            f"(SELECT 1 FROM {quoted(target)} AS parent WHERE parent.source_id=? AND parent.edition_id=? "
+            f"AND {' AND '.join(keys)})", pair
+        ).fetchone()
+        if count:
+            dependencies.append(dict(table=table, foreign_key=ident, target=target, rows=count))
+    return dependencies
+
+
 def remove_source(db_path, source_id, edition_id, *, confirm=None):
     """Preview an exact edition. A writer must present the preview fingerprint."""
     path = Path(db_path).resolve(strict=True)
@@ -1373,17 +1403,41 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
         source = db.execute('SELECT * FROM discovery_source ' + where, pair).fetchone()
         digest = hashlib.sha256(_json([str(path), pair, source]).encode())
         count = 0
-        for row in db.execute('SELECT * FROM discovery_record ' + where + ' ORDER BY discovery_id', pair):
+        kinds = Counter()
+        aliases = set()
+        unreadable_alias_records = 0
+        cursor = db.execute('SELECT * FROM discovery_record ' + where + ' ORDER BY discovery_id', pair)
+        columns = [item[0] for item in cursor.description]
+        for row in cursor:
             digest.update(_json(row).encode())
+            record = dict(zip(columns, row))
+            kinds[record["kind"]] += 1
+            try:
+                evidence = json.loads(record["evidence_json"])
+                review = evidence.get("reviewed_aliases", []) if isinstance(evidence, dict) else None
+                if not isinstance(review, list) or not all(isinstance(item, dict)
+                                                           and isinstance(item.get("equivalent"), str) for item in review):
+                    raise ValueError("invalid reviewed aliases")
+                aliases.update(alias["equivalent"] for alias in review)
+            except (TypeError, ValueError, RecursionError):
+                unreadable_alias_records += 1
             count += 1
+        dependents = _removal_dependencies(db, pair)
+        if dependents:
+            digest.update(_json(dependents).encode())
         result = dict(source_id=source_id, edition_id=edition_id, source_rows=int(source is not None),
-                      record_rows=count, preview=digest.hexdigest(), removed=0)
+                      record_rows=count, preview=digest.hexdigest(), removed=0,
+                      affected_indexes=["discovery_fts"] if count else [],
+                      record_kinds=dict(kinds), reviewed_search_aliases=sorted(aliases),
+                      unreadable_alias_records=unreadable_alias_records, dependent_tables=dependents)
         if confirm is None:
             return dict(result, outcome='preview')
         if not source and count == 0:
             return dict(result, outcome='already_absent')
         if confirm != result['preview']:
             raise ValueError('removal preview is stale or names another target')
+        if dependents:
+            raise ValueError('selected edition has dependent rows outside discovery')
         db.execute('DELETE FROM discovery_source ' + where, pair)
         if db.execute('SELECT 1 FROM discovery_record ' + where, pair).fetchone():
             raise ValueError('dependent discovery records remain')

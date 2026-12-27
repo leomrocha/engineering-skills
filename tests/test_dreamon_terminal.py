@@ -80,21 +80,34 @@ class DreamOnTerminal(Project):
         finally:
             os.close(master)
 
+    def assert_findings(self, result, *lines):
+        actual = [
+            reference["locator"]
+            for row in result["iterations"]
+            for assignment in row["pending_assignments"]
+            for reference in assignment["evidence_references"]
+        ]
+        self.assertCountEqual(actual, [f"{self.findings.relative_to(self.root)}#{line}" for line in lines])
+
+    def test_noninteractive_repeat_requires_a_current_manual_user(self):
+        denied = self.run_program("installers/native/launch.py", "harness", "/eng_sk_dreamon",
+                                  "run", "--until-idle", code=2)
+        self.assertIn("only a current manual user can request repetition", denied.stderr)
+
     def test_confirmed_repeat_reports_each_distinct_iteration_and_restart_runs_once(self):
         self.supply("first", "second", "third")
         first = self.tty_run("--iterations", "1")
         self.assertEqual(len(first["iterations"]), 1, first)
         self.assertGreater(first["remaining"], 0)
-
-        denied = self.run_program("installers/native/launch.py", "harness", "/eng_sk_dreamon",
-                                  "run", "--until-idle", code=2)
-        self.assertIn("only a current manual user can request repetition", denied.stderr)
+        self.assert_findings(first, 1)
 
         self.supply("fresh after restart")
         restarted = json.loads(self.run_program("installers/native/launch.py", "harness", "/eng_sk_dreamon").stdout)
         self.assertEqual(len(restarted["iterations"]), 1, restarted)
+        self.assert_findings(restarted, 4)
         rest = self.tty_run("--until-idle")
         self.assertEqual(len(rest["iterations"]), 2, rest)
+        self.assert_findings(rest, 2, 3)
         ids = {row["id"] for result in (first, restarted, rest) for row in result["iterations"]}
         self.assertEqual(len(ids), 4)
         self.assertEqual(self.eng("/eng_sk_dreamon", "status")["saved"], {})
@@ -102,6 +115,7 @@ class DreamOnTerminal(Project):
         self.supply("fresh one", "fresh two")
         bounded = self.tty_run("--iterations", "3")
         self.assertEqual(len(bounded["iterations"]), 2, bounded)
+        self.assert_findings(bounded, 5, 6)
         for row in bounded["iterations"]:
             self.assertNotIn(row["id"], ids)
             report = self.eng("/eng_sk_dreamon", "report", row["id"])

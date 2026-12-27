@@ -246,6 +246,79 @@ class FailureObservationTests(unittest.TestCase):
         row, = failure.todo(self.store)["todo"]
         self.assertEqual(row["acknowledgments"], [acknowledgment["event_id"]])
 
+    def test_reply_identity_survives_new_detector_groups_and_replay(self):
+        passive = dict(rule="passive-wording", start=4, end=9)
+        wait = dict(rule="waits-for-owner", start=0, end=3)
+        decisions = dict(rule="settled-point", start=10, end=14, order="1:1")
+        with patch.object(reply_linguistics, "_parser", return_value=None):
+            for groups in ([passive], [wait, passive, decisions], [decisions, passive, wait]):
+                with patch.object(capture, "reply_findings", return_value=groups):
+                    capture.check_reply(self.store, "was a file deleted?", source="reply-1")
+        rows = [row for row in self.rows() if row["kind"] == "reply.finding"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual({row["rule"] for row in rows}, {"passive-wording", "waits-for-owner", "settled-point"})
+
+    def test_changed_finding_span_appends_one_conflict_and_keeps_original(self):
+        def check(end):
+            with patch.object(capture, "reply_findings", return_value=[dict(rule="passive-wording", start=0, end=end)]):
+                return capture.check_reply(self.store, "worked", source="reply-1")
+
+        original = check(3)
+        old = self.events.read_bytes()
+        conflict = check(4)
+        self.assertEqual(original["logged"], 1)
+        self.assertEqual(len(conflict["conflicts"]), 1)
+        self.assertTrue(self.events.read_bytes().startswith(old))
+        self.assertEqual(check(4)["logged"], 0)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_reply_storage_fallback_and_dual_failure_expose_stable_identity(self):
+        text = "The file was deleted."
+        with patch.object(failure, "_pending", side_effect=OSError("retry storage")), patch.object(reply_linguistics, "_parser", return_value=None):
+            primary = capture.check_reply(self.store, text, source="reply-primary")
+            self.events.chmod(0o644)
+            unavailable = capture.check_reply(self.store, text, source="reply-needs-retry")
+        self.assertEqual(primary["logged"], 1)
+        missing, = unavailable["unavailable"]
+        self.assertEqual(unavailable["logged"], 0)
+        self.events.chmod(0o600)
+        self.assertEqual(capture.check_reply(self.store, text, source="reply-needs-retry")["logged"], 1)
+        self.assertEqual(self.rows()[-1]["event_id"], missing)
+
+    def test_reply_pending_recovery_applies_current_message_permission(self):
+        config = self.store.project / incidents._CONFIG
+        controls = json.loads(config.read_text())
+        config.write_text(json.dumps(dict(controls, message_text=True)))
+        self.events.chmod(0o644)
+        with patch.object(reply_linguistics, "_parser", return_value=None):
+            checked = capture.check_reply(self.store, "The file was deleted.", source="reply-queued")
+        ident, = checked["pending"]
+        config.write_text(json.dumps(dict(controls, message_text=False)))
+        self.events.chmod(0o600)
+        self.assertEqual(failure.recover(self.store)["delivered"], [ident])
+        self.assertNotIn("message", self.rows()[0])
+
+    def test_detector_receipt_covers_zero_findings_and_optional_fallback(self):
+        for detector in ("spacy-en-dependency", "unavailable", "no_english_passive_auxiliary"):
+            with patch.object(reply_linguistics, "passive_findings", return_value=([], detector)):
+                self.assertEqual(capture.run(self.store, "check", reply="The tool ran.")["total"], 0)
+        self.assertEqual(capture.collector_status(self.store)["linguistic_detectors"],
+                         {name: 1 for name in ("spacy-en-dependency", "unavailable", "no_english_passive_auxiliary")})
+
+    def test_detector_receipt_migrates_an_older_collector(self):
+        import sqlite3
+        from contextlib import closing
+
+        capture.run(self.store, "check", reply="The tool ran.")
+        with closing(sqlite3.connect(self.store.base / "collector.sqlite3")) as db, db:
+            db.execute("ALTER TABLE receipts DROP COLUMN linguistic_detector")
+        self.assertEqual(capture.collector_status(self.store)["linguistic_detectors"], {})
+        with patch.object(reply_linguistics, "passive_findings", return_value=([], "unavailable")):
+            capture.run(self.store, "check", reply="The tool ran.")
+        report = capture.collector_status(self.store)
+        self.assertEqual(report["completed"], 2)
+        self.assertEqual(report["linguistic_detectors"], {"unavailable": 1})
+
     @staticmethod
     def raise_error(error):
         raise error

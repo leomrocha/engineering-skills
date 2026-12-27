@@ -32,11 +32,14 @@ def _pending(store):
         yield db
 
 
-def _deliver(db, store, rows, known=()):
+def _deliver(db, store, rows, known=(), *, message_text=False):
     delivered = []
     remaining = []
     for ident, payload in rows:
         fields = json.loads(payload)
+        if not message_text:
+            fields.pop("message", None)
+            fields.pop("excerpt_json", None)
         kind = fields.pop("_kind", "failure.observation")
         result = ident if ident in known else incidents.emit(store, kind, event_id=ident, durable=True, **fields)
         if result is None:
@@ -62,6 +65,34 @@ def retain(store, kind, ident, fields):
         return False
 
 
+
+def queue_reply_finding(store, ident, fields):
+    """Deduplicate a typed reply finding and retain contradictory evidence separately."""
+    try:
+        with _pending(store) as db:
+            prior = db.execute("SELECT payload, delivered FROM observation WHERE id=?", (ident,)).fetchone()
+            status = "PENDING"
+            if prior:
+                previous = json.loads(prior[0])
+                evidence = ("count", "start", "end")
+                if all(previous.get(name) == fields.get(name) for name in evidence):
+                    return ("REPEATED" if prior[1] else "PENDING"), ident
+                conflict = digest([ident, *(fields.get(name) for name in evidence)])[:32]
+                fields = dict(outcome="CONFLICT", channel="reply", operation="reply.check",
+                              code="finding_changed", conflicts_with=ident, source_event_id=fields["source_event_id"],
+                              reported_start=fields["start"], reported_end=fields["end"], reported_count=fields["count"])
+                ident = conflict
+                status = "CONFLICT"
+            kind = "failure.observation" if status == "CONFLICT" else "reply.finding"
+            payload = json.dumps(dict(fields, _kind=kind), sort_keys=True)
+            inserted = db.execute("INSERT OR IGNORE INTO observation(id, payload) VALUES (?, ?)",
+                                  (ident, payload)).rowcount
+            return (status if inserted else "REPEATED"), ident
+    except FAULTS as error:
+        print(f"incident capture gap: {ident} private retry storage unavailable ({type(error).__name__}).",
+              file=sys.stderr, flush=True)
+        return "UNAVAILABLE", ident
+
 def recover(store):
     """Retry pending writes by original ID after restoring the authorized destination."""
     setting = incidents.settings(store, validate_destination=False)
@@ -75,7 +106,7 @@ def recover(store):
             known = {event["event_id"] for event, _, _ in incidents.frames(incidents.read_capture(store)) if event}
         except FAULTS:
             return dict(delivered=[], pending=[ident for ident, _ in rows])
-        delivered, remaining = _deliver(db, store, rows, known)
+        delivered, remaining = _deliver(db, store, rows, known, message_text=setting["message_text"])
         return dict(delivered=delivered, pending=remaining)
 
 

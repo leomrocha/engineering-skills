@@ -47,3 +47,8 @@ Run `eng_sk project-inventory --mode coherence --command plan` or pass `mode: co
 The skill checker resolves `SKILL_DIR` under the exact direct skill file given to the checker. A command in Knowledge Search resolves against that skill’s scripts. Use a project-relative `skills/NAME/…` path to identify another skill explicitly. The checker reports an owner gap when it cannot identify the declaring skill.
 
 The package generator ignores headings inside code fences and pins each route section to its original byte bounds and digest. A metadata-only preamble remains separate from the prose passage index.
+
+
+### Check recognized SQLite syntax without execution
+
+The SQL reader uses the generic syntax tree and recognizes selected SQLite forms at their original byte ranges. These forms include syntactic PRAGMA assignments and calls, distinct `WITHOUT ROWID` and `STRICT` table options, and a `key` column in a file with a recognized SQLite form when the equivalent quoted declaration parses. A quoted example, unattached table option, duplicate option or ambiguous dialect keeps its own syntax disposition. The reader retains the original bytes and records a separate gap for runtime behavior and dialect semantics.

@@ -28,7 +28,7 @@ def link_hook_submission(store, submission):
     span = _active.get()
     if (span is not None and span.store is store and span.channel == "hook"
             and isinstance(submission, str) and re.fullmatch(r"[a-f0-9]{32}", submission)):
-        span.source = {"submission_event_id": submission}
+        span.source = {**(span.source or {}), "submission_event_id": submission}
         return span.identifier
     return None
 
@@ -67,6 +67,8 @@ class Boundary:
         self.identifier = secrets.token_hex(16)
         self.metrics = {}
         self.source = None
+        self.contract = None
+        self.goals = None
         self.single_process = single_process and channel in {"cli", "hook"}
         self.disk_start = None
         self.producer = operation or channel
@@ -92,6 +94,27 @@ class Boundary:
 
     def bind(self):
         return _active.set(self)
+
+    def pin_request(self, request_id=None, *, contract=None, binding_state=None):
+        """Read the scoped owned request before dispatch. Eligibility supplies no use claim."""
+        try:
+            from . import incidents
+            if not incidents.settings(self.store, validate_destination=False)["enabled"]:
+                return
+            if contract is None:
+                from . import interface
+                contract = interface.runtime_contract(self.store, binding_state=binding_state)
+            self.contract = contract
+            if isinstance(request_id, str) and request_id:
+                from . import operations
+                state = self.store.snapshot()
+                job = state.get("jobs", {}).get(request_id)
+                goals = operations.eligible_receipt_goals(self.store, state, job)
+                self.goals = {goal["goal_id"]: str(goal["revision"]) for goal in goals} or None
+                if self.goals:
+                    self.source = {**(self.source or {}), "goal_link": "eligible_at_dispatch"}
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            print("boundary attribution unavailable:", type(error).__name__, file=sys.stderr)
 
     def record_mcp_failure(self, tool, error, code):
         """Keep fixed error metadata and the registered tool without request or exception text."""
@@ -148,6 +171,7 @@ class Boundary:
             attempt_id=self.identifier, producer=self.producer, caller=self.operation,
             request_id=request_id, thread=self.store.session, started_at=self.started,
             ended_at=None if start else datetime.now(timezone.utc).isoformat(), outcome=outcome,
-            scope=self.scope, metrics=self.metrics, source=None if start else self.source)
+            scope=self.scope, metrics=self.metrics, source=None if start else self.source,
+            goals=None if start else self.goals, contract=None if start else self.contract)
         if receipt.get("status") != "RECORDED" or receipt.get("capture_errors"):
             print("boundary capture gap:", self.channel, file=sys.stderr)

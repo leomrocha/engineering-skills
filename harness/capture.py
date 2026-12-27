@@ -153,10 +153,13 @@ def _receipts(store, write=False):
     with closing(sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"),
                                  uri=True, timeout=.1)) as db, db:
         if write:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS receipts (
                 id TEXT PRIMARY KEY, project TEXT, trigger TEXT, submission TEXT,
                 requested TEXT, finished TEXT, state TEXT, reply TEXT,
-                collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT)""")
+                collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT, linguistic_detector TEXT)""")
+            if "linguistic_detector" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+                db.execute("ALTER TABLE receipts ADD COLUMN linguistic_detector TEXT")
         db.row_factory = sqlite3.Row
         yield db
 
@@ -164,7 +167,7 @@ def _receipts(store, write=False):
 def collector_status(store):
     """Read one project's launch and completion counts. A missing receipt may still arrive."""
     result = dict(requested=0, completed=0, failed=0, missing_receipts=0, unreadable=0,
-                  reply_checks={}, triggers={}, last=None)
+                  reply_checks={}, linguistic_detectors={}, triggers={}, last=None)
     try:
         with _receipts(store) as db:
             if db is None:
@@ -177,8 +180,14 @@ def collector_status(store):
                     if row[field]:
                         counts = result[key]
                         counts[row[field]] = counts.get(row[field], 0) + row["n"]
-            last = db.execute("""SELECT id, trigger, submission, requested, finished, state, reply,
-                                        collected, waiting, truncated, error FROM receipts
+            detector = "NULL"
+            if "linguistic_detector" in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+                detector = "linguistic_detector"
+                result["linguistic_detectors"] = dict(db.execute(
+                    "SELECT linguistic_detector, count(*) FROM receipts WHERE project=? "
+                    "AND linguistic_detector IS NOT NULL GROUP BY linguistic_detector", (store.key,)))
+            last = db.execute(f"""SELECT id, trigger, submission, requested, finished, state, reply,
+                                        collected, waiting, truncated, error, {detector} AS linguistic_detector FROM receipts
                                  WHERE project=? ORDER BY rowid DESC LIMIT 1""", (store.key,)).fetchone()
             if last:
                 result["last"] = dict(last)
@@ -208,11 +217,11 @@ def _finish(store, token, result=None, error=None):
         error = "partial_collection"
     try:
         with _receipts(store, True) as db:
-            db.execute("""UPDATE receipts SET finished=?, state=?, reply=?, collected=?, waiting=?, truncated=?, error=?
+            db.execute("""UPDATE receipts SET finished=?, state=?, reply=?, collected=?, waiting=?, truncated=?, error=?, linguistic_detector=?
                           WHERE id=? AND project=? AND state='missing_receipts'""",
                        (datetime.now(timezone.utc).isoformat(), "failed" if error else "completed",
                         result.get("reply_status", "no_transcript"), result.get("collected"), result.get("waiting"),
-                        result.get("truncated"), error, token, store.key))
+                        result.get("truncated"), error, result.get("linguistic_detector"), token, store.key))
     except _FAULTS as exc:
         print(f"incident capture gap: collector receipt ({type(exc).__name__})", file=sys.stderr, flush=True)
 
@@ -493,7 +502,7 @@ def check_reply(store, text, *, source=None):
     for row in found:
         groups.setdefault((row["rule"], row.get("order")), []).append(row)
     logged = 0
-    pending = []
+    pending, unavailable, conflicts, queued = [], [], [], {}
     for (rule, order), rows in groups.items():
         first = rows[0]
         fields = dict(rule=rule, revision=RULE, count=len(rows), start=first["start"], end=first["end"])
@@ -501,10 +510,24 @@ def check_reply(store, text, *, source=None):
         if order:
             fields["order_ref"] = order
         if source:
-            fields.update(source_event_id=source, ordinal=sorted(map(str, groups)).index(str((rule, order))))
+            fields["source_event_id"] = source
         if setting and setting["message_text"]:
             fields["message"] = " ".join(text[first["start"]:first["end"]].split())
         ident = incidents._event_id(store, "reply.finding", fields)
+        if source and setting and setting["enabled"]:
+            from .failure_observation import queue_reply_finding
+            from .state import digest
+
+            ident = digest([store.key, store.session, "reply.finding", source, rule, order])[:32]
+            state, identity = queue_reply_finding(store, ident, fields)
+            if state in {"PENDING", "CONFLICT"}:
+                queued[identity] = state
+            elif state == "UNAVAILABLE":
+                if incidents.emit(store, "reply.finding", event_id=ident, **fields):
+                    logged += 1
+                else:
+                    unavailable.append(ident)
+            continue
         if incidents.emit(store, "reply.finding", event_id=ident, **fields):
             logged += 1
         elif setting and setting["enabled"]:
@@ -512,10 +535,28 @@ def check_reply(store, text, *, source=None):
 
             if retain(store, "reply.finding", ident, fields):
                 pending.append(ident)
+    if queued:
+        from .failure_observation import recover
+
+        try:
+            recovery = recover(store)
+        except _FAULTS:
+            pending.extend(sorted(queued))
+        else:
+            for ident in recovery["delivered"]:
+                if queued.get(ident) == "PENDING":
+                    logged += 1
+                elif queued.get(ident) == "CONFLICT":
+                    conflicts.append(ident)
+            pending.extend(ident for ident in recovery["pending"] if ident in queued)
     result = dict(total=len(found), linguistic_detector=detector, findings=[dict(row, cause=CAUSES[row["rule"]], words=text[row["start"]:row["end"]]) for row in found],
                   orders_read=len(settled), logged=logged)
     if pending:
         result["pending"] = pending
+    if conflicts:
+        result["conflicts"] = conflicts
+    if unavailable:
+        result["unavailable"] = unavailable
     return dict(result, text=f"No owner order stands in the comparison: {problem}.") if problem else result
 
 
@@ -655,7 +696,7 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         except Exception as exc:
             _finish(store, token, error=type(exc).__name__)
             raise
-        _finish(store, token, dict(reply_status="checked"))
+        _finish(store, token, dict(reply_status="checked", linguistic_detector=result["linguistic_detector"]))
         return result
     token = os.environ.pop(_REQUEST, None)
     launched = token

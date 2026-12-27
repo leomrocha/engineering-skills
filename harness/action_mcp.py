@@ -70,6 +70,7 @@ def serve(store):
                 args = event["params"].get("arguments")
                 if type(args) is dict and type(args.get("request_id")) is str:
                     request_id = args["request_id"]
+                span.pin_request(request_id, binding_state=initial_binding[0])
                 value = interface.call(store, action, args, side="action_service")
                 notices = ([value["conflict_notice"]] if value.get("conflict_notice") else [])
                 notices.extend(item.get("notice", "") for item in value.get("conflict_notices", [])

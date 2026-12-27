@@ -639,6 +639,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--root', type=Path, default=PACKAGE, metavar='DIR', help='repository of the loops')
     commands = parser.add_subparsers(dest='command', required=True)
+    recover = commands.add_parser('recover-wave', help='retry Wave receipts from an owned saved DreamOn iteration')
+    recover.add_argument('--iteration', required=True)
+    recover.add_argument('--session', help='original session when the iteration has one')
     commands.add_parser('compare').add_argument('--file', type=Path, required=True, metavar='FILE')
     for name in ('build', 'show', 'page', 'wave'):
         sub = commands.add_parser(name)
@@ -660,8 +663,15 @@ def main(argv=None):
         if not a.root.is_dir():
             raise Refused(f'--root {a.root}: no folder')
         root = a.root.resolve()
-        file = within(root, a.file)
-        if a.command == 'compare':
+        file = within(root, getattr(a, 'file', FILE))
+        if a.command == 'recover-wave':
+            from harness.dreamon_run import recover_wave
+            from harness.state import Store
+
+            reply = recover_wave(Store(root, a.session), a.iteration)
+            if reply['status'] == 'PARTIAL':
+                code = 1
+        elif a.command == 'compare':
             from kb.goal_comparison import assess, markdown
             source = read_object(file.read_bytes(), str(file))
             reply = assess(source.get('before'), source.get('after'), source.get('policy'))

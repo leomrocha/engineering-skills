@@ -121,7 +121,47 @@ def _rejection_answers(research, duties):
     return requested
 
 
-def _research(specification, questions):
+def _read_claim_source(store, row):
+    """Match an explicitly named local source and its quoted passage under current access."""
+    from . import policy, project_graph
+    from .operations import project_file
+
+    source = row["source"]
+    pin = source["pin"]
+    name = source.get("path", pin["id"])
+    try:
+        effective = policy.resolve(store, store.snapshot())
+        path = project_graph.relative(name)
+        require(effective["harness"] and "local" in effective["locations"] and not project_graph._protected(path.parts),
+                "local investigation source unavailable")
+        if path.parts[0] in project_graph.PRIVATE_SOURCE_ROOTS:
+            scope, _, _ = project_graph.owner_scope(store)
+            require(project_graph.visible(scope, name), "private source outside access scope")
+        raw = project_file(store, name).read_bytes()
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None, "exact local source is unavailable under current scope"
+    if digest(raw) != pin["digest"]:
+        return None, "exact local source digest differs"
+    locator = source["locator"]
+    if isinstance(locator, dict):
+        if locator.keys() != {"start_byte", "end_byte"}:
+            return None, "exact source byte range is unavailable"
+        start, end = locator["start_byte"], locator["end_byte"]
+        if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(raw):
+            return None, "exact source byte range is outside the source"
+        raw = raw[start:end]
+    elif locator != "whole source":
+        return None, "exact source byte range is unavailable"
+    try:
+        passage = raw.decode("utf-8")
+    except UnicodeError:
+        return None, "exact source passage is not UTF-8"
+    if passage != row["claim"]:
+        return None, "exact passage does not match the reported wording"
+    return dict(path=name, sha256=pin["digest"], locator=locator, result="EXACT"), None
+
+
+def _research(specification, questions, *, store=None):
     research = specification.get("research")
     if research is None:
         return None
@@ -146,7 +186,7 @@ def _research(specification, questions):
                 and stop["kind"] == "no_new_leads" and _pin(stop["source"])
                 and stop["scope_digest"] == digest([research["decision"], origins, specification["conditions"]]),
                 "research stop observation has different evidence scope")
-    accepted, gaps = [], []
+    accepted, gaps, reported = [], [], []
     seen = set()
     used_origins = set()
     duties = {row["id"] for row in questions}
@@ -176,6 +216,14 @@ def _research(specification, questions):
                 or row["applicability"] != specification["conditions"] or row["quality_checked"] != quality):
             gaps.append(dict(id=key, duty=row["duty"], reason="source pin, quality or applicable conditions are missing"))
             continue
+        if store is not None:
+            checked, reason = _read_claim_source(store, row)
+            if checked is None:
+                reported.append(dict(row, verification="REPORTED"))
+                gaps.append(dict(id=key, duty=row["duty"], reason=reason))
+                continue
+            row = dict(row, verification="SOURCE_TEXT_MATCHED", evidence=checked,
+                       source=dict(source, sha256=checked["sha256"]))
         accepted.append(row)
     for question in questions:
         duty = question["id"]
@@ -196,14 +244,18 @@ def _research(specification, questions):
             question["status"] = states.pop() if len(states) == 1 else "RESOLVED"
     open_questions = [row["id"] for row in questions if row["status"] in {"OPEN", "CONFLICT"}]
     reason = ("sufficient" if not open_questions else "budget_exhausted" if len(returns) == budget
-              else "no_new_leads" if stop else "scope_exhausted" if used_origins == set(origins) else "open")
+              else "no_new_leads" if stop and store is None else "scope_exhausted"
+              if used_origins == set(origins) and not stop else "open")
     return dict(decision=research["decision"], claims=accepted, open_questions=open_questions, gaps=gaps,
                 read_count=len(returns), max_reads=budget, stop_condition=reason,
-                assessment_scope="supplied local source records",
-                **({"stop_observation": stop} if stop else {}))
+                assessment_scope=("exact local source text and caller-reported applicability and methods"
+                                  if store is not None else "supplied local source records"),
+                **({"reported_claims": reported, "method_verification": "UNESTABLISHED"} if store is not None else {}),
+                **({"stop_observation": stop} if stop and store is None else
+                   {"reported_stop_observation": stop} if stop else {}))
 
 
-def prepare(specification):
+def prepare(specification, *, store=None):
     """Build the neutral investigator packet without sending the preferred solution."""
     require(type(specification) is dict and specification.keys() <= FIELDS
             and {"discipline", "subject", "baseline", "conditions", "duties", "reviewer"} <= specification.keys(),
@@ -217,7 +269,7 @@ def prepare(specification):
             "investigation reviewer must state prior exposure")
     text(reviewer["id"])
     questions = _questions(specification)
-    research = _research(specification, questions)
+    research = _research(specification, questions, store=store)
     diagnosis = _diagnosis(specification)
     packet = {field: specification[field] for field in ("discipline", "subject", "baseline", "conditions",
                                                          "constraints", "criteria", "contrary")
