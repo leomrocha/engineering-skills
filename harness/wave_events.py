@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import math
@@ -186,7 +187,10 @@ def capture(project_root, kind, *, event_id, attempt_id=None, producer, consumer
             location = _write(root, path, record, once=True) if once else _write(root, path, record)
             return dict(status="RECORDED", event_id=event_id, path=location, capture_errors=problems)
         except (OSError, OverflowError, ValueError, TypeError, KeyError, RecursionError, AttributeError) as failure:
-            problems.append(dict(path=str(path), reason=str(failure)))
+            name = type(failure).__name__
+            problems.append(dict(path=str(path), reason=str(failure),
+                                 code=errno.errorcode.get(failure.errno) if isinstance(failure, OSError) else None,
+                                 error_class=name if type(failure).__module__ == "builtins" else "Exception"))
     return dict(status="UNAVAILABLE", event_id=event_id, capture_errors=problems)
 
 
@@ -267,12 +271,20 @@ def _attempts(events, conflicted_events):
                     key = (metric["value"], metric["unit"], metric.get("basis"), metric.get("status", "observed"))
                     candidates[name][key] = metric
         # A conflicting receipt cannot erase values from independent events of the same attempt.
-        conflicts = uncertain[attempt_id] | {name for name, values in candidates.items() if len(values) > 1}
+        conflicts = uncertain.get(attempt_id, set()) | {name for name, values in candidates.items() if len(values) > 1}
         metrics = {name: next(iter(values.values())) for name, values in sorted(candidates.items()) if name not in conflicts}
         goals = {(key, value) for row in rows for key, value in (row.get("goals") or {}).items()}
         events = [row["event_id"] for row in rows]
+        terminal = [row for row in rows if row.get("outcome") != "STARTED"]
+        excluded = set()
+        if (len(terminal) == 1 and terminal[0]["kind"] == "mcp" and attempt_id not in uncertain
+                and isinstance(terminal[0].get("source"), dict)
+                and terminal[0]["source"].get("response_expected") is False
+                and "response_wire_bytes" not in candidates):
+            excluded.add("response_wire_bytes")
         result.append(dict(attempt_id=attempt_id, event_ids=events, metrics=metrics, metric_conflicts=sorted(conflicts),
-                           unavailable=sorted(set(METRICS) - metrics.keys() - conflicts),
+                           not_applicable=sorted(excluded),
+                           unavailable=sorted(set(METRICS) - metrics.keys() - conflicts - excluded),
                            original_goals=[dict(id=key, revision=value) for key, value in sorted(goals)],
                            goal_mapping="observed" if goals else "unavailable"))
     return result
@@ -294,8 +306,11 @@ def _totals(attempts):
             amount = max(amounts) if name in {"peak_memory_bytes", "peak_memory_kib"} else sum(amounts)
             if type(amount) is int or math.isfinite(amount):
                 known.append(dict(amount=amount, unit=unit, basis=basis, status=status, attempts=len(amounts)))
+        eligible = sum(name not in row["not_applicable"] for row in attempts)
         totals[name] = dict(known=known, attempts_with_values=count, recorded_attempts=len(attempts),
-                            status="UNAVAILABLE" if not known else "PARTIAL" if count < len(attempts) else "OBSERVED")
+                            eligible_attempts=eligible,
+                            status="NOT_APPLICABLE" if attempts and not eligible else
+                            "UNAVAILABLE" if not known else "PARTIAL" if count < eligible else "OBSERVED")
     return totals
 
 

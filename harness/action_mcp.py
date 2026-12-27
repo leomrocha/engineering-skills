@@ -27,6 +27,7 @@ def serve(store):
                 type(event) is dict and event.get("jsonrpc") == "2.0", "invalid request"
             )
             method = event["method"]
+            span.record_protocol(method, "id" in event)
             if "id" not in event:
                 if method == "notifications/initialized" and initialized:
                     ready = True
@@ -58,6 +59,7 @@ def serve(store):
                 require(components.effective(store, store.snapshot(), "mcp", components.ACTIONS),
                         "engineering-actions MCP is disabled")
                 action = interface.tool_operation(event["params"]["name"])
+                span.record_protocol(method, True, event["params"]["name"])
                 contract = interface.find(action)
                 effect = interface.form(contract, "action_service").get("effect", contract.get("effect"))
                 if effect != "read":
@@ -85,6 +87,7 @@ def serve(store):
                 raise ValueError("unknown method")
             response = dict(jsonrpc="2.0", id=ident, result=result)
         except (ValueError, KeyError, TypeError, OSError) as exc:
+            span.record_mcp_failure(None, exc, -32602)
             observed = getattr(exc, "_engsk_observed", False)
             from .flags import refusal
 

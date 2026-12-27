@@ -50,6 +50,10 @@ class Transport(unittest.TestCase):
                 self.assertEqual(event["metrics"]["request_wire_bytes"]["value"], len(line.encode()))
                 self.assertEqual(event["metrics"]["response_wire_bytes"]["value"], len(wire.getvalue().encode()))
                 self.assertEqual(log.called, method == "missing")
+                self.assertEqual(event["source"]["method"], "unknown" if method == "missing" else method)
+                self.assertTrue(event["source"]["response_expected"])
+                if method == "missing":
+                    self.assertEqual(event["source"]["error_class"], "ValueError")
                 self.assertNotIn("é", json.dumps(event, ensure_ascii=False))
 
     def test_wave_request_pins_only_eligible_original_goals(self):
@@ -196,6 +200,8 @@ class Transport(unittest.TestCase):
         self.assertEqual(data["information"], "INCOMPLETE")
         self.assertEqual(data["missing"][0]["field"], "method")
         self.assertEqual(data["validity"], [])
+        failure, = [r for r in self.records() if r["outcome"] == "FAILED"]
+        self.assertEqual(failure["source"]["error_code"], -32602)
 
     def test_knowledge_rpc_preserves_legacy_error_and_flags_negotiated_refusal(self):
         from concurrent.futures import Future
@@ -248,12 +254,12 @@ class Transport(unittest.TestCase):
         future = Future()
         private_label = "fixture-party-private"
         bad_class = type("PrivateFixtureFailure", (Exception,), {})
-        query = unittest.mock.Mock(side_effect=[FileNotFoundError(private_label), future, bad_class(private_label)])
+        query = unittest.mock.Mock(side_effect=[FileNotFoundError(private_label), future, bad_class(private_label), {"ok": True}])
         requests = [
             dict(jsonrpc="2.0", id=1, method="initialize", params={"protocolVersion":"1"}),
             dict(jsonrpc="2.0", method="notifications/initialized"),
         ]
-        for ident, name in enumerate(("facts", "facts", "facts", private_label), 2):
+        for ident, name in enumerate(("facts", "facts", "facts", private_label, "facts"), 2):
             requests.append(dict(jsonrpc="2.0", id=ident, method="tools/call",
                                  params={"name":name, "arguments":{"kb":private_label}}))
         wire = io.StringIO()
@@ -266,6 +272,9 @@ class Transport(unittest.TestCase):
         self.assertIn(3, {json.loads(line)["id"] for line in wire.getvalue().splitlines()})
         failed = [row for row in self.records() if row["outcome"] == "FAILED"]
         self.assertEqual(len(failed), 4)
+        for row in failed:
+            self.assertEqual(row["source"].pop("method"), "tools/call")
+            self.assertTrue(row["source"].pop("response_expected"))
         sources = {row["source"]["error_class"]: row["source"] for row in failed}
         for error_class in ("FileNotFoundError", "TimeoutError", "Exception"):
             self.assertEqual(sources[error_class], dict(tool="facts", error_class=error_class, error_code="tool_error"))
@@ -273,7 +282,17 @@ class Transport(unittest.TestCase):
         self.assertNotIn(private_label, json.dumps(failed))
         self.assertNotIn("PrivateFixtureFailure", json.dumps(failed))
         self.assertTrue(all(row["metrics"]["response_wire_bytes"]["value"] > 0 for row in failed))
-        self.assertTrue(all(row["source"] is None for row in self.records() if row["outcome"] == "RETURNED"))
+        returned = {row["source"]["method"]: row for row in self.records() if row["outcome"] == "RETURNED"}
+        self.assertTrue(returned["initialize"]["source"]["response_expected"])
+        notice = returned["notifications/initialized"]
+        self.assertFalse(notice["source"]["response_expected"])
+        self.assertNotIn("response_wire_bytes", notice["metrics"])
+        self.assertEqual(returned["tools/call"]["source"]["tool"], "facts")
+        summary = wave_events.summarize(wave_events.replay(self.root)[0])
+        metric = summary["scopes"][0]["metrics"]["response_wire_bytes"]
+        self.assertEqual(metric["status"], "OBSERVED")
+        self.assertEqual((metric["attempts_with_values"], metric["eligible_attempts"],
+                          metric["recorded_attempts"]), (6, 6, 7))
 
     def test_knowledge_standalone_errors_do_not_require_harness(self):
         import builtins
@@ -312,6 +331,18 @@ class Transport(unittest.TestCase):
             self.assertIsNone(rows[0]["ended_at"])
             span.finish(None)
             self.assertEqual(len([r for r in self.records(True) if r["attempt_id"] == span.identifier]), 2)
+
+    def test_storage_gap_names_attempt_and_fallback_without_private_text(self):
+        with patch.object(wave_events, "_write", side_effect=PermissionError(13, "private-path")), contextlib.redirect_stderr(self.output):
+            span = Boundary(self.store, "mcp")
+            span.finish("private-reply")
+        lines = self.output.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        for line, suffix in zip(lines, ("-start", "")):
+            self.assertIn(span.identifier + suffix, line)
+            self.assertIn("UNAVAILABLE", line)
+            self.assertIn("PermissionError/EACCES", line)
+            self.assertNotIn("private", line)
 
     def test_capture_isolation(self):
         for problem in (OSError(), ValueError(), RuntimeError()):

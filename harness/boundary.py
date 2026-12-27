@@ -116,6 +116,14 @@ class Boundary:
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             print("boundary attribution unavailable:", type(error).__name__, file=sys.stderr)
 
+    def record_protocol(self, method, response_expected, tool=None):
+        """Keep only fixed methods and tool names resolved by the service registry."""
+        known = ("initialize", "notifications/initialized", "ping", "tools/list", "tools/call")
+        self.source = {**(self.source or {}), "method": method if method in known else "unknown",
+                       "response_expected": response_expected}
+        if isinstance(tool, str) and re.fullmatch(r"[a-zA-Z0-9_.-]+", tool):
+            self.source["tool"] = tool
+
     def record_mcp_failure(self, tool, error, code):
         """Keep fixed error metadata and the registered tool without request or exception text."""
         error_names = {
@@ -174,4 +182,8 @@ class Boundary:
             scope=self.scope, metrics=self.metrics, source=None if start else self.source,
             goals=None if start else self.goals, contract=None if start else self.contract)
         if receipt.get("status") != "RECORDED" or receipt.get("capture_errors"):
-            print("boundary capture gap:", self.channel, file=sys.stderr)
+            status = "FALLBACK" if receipt.get("status") == "RECORDED" else "UNAVAILABLE"
+            errors = [item.get("error_class", "unknown") + ("/" + item["code"] if item.get("code") else "")
+                      for item in receipt.get("capture_errors", [])]
+            print("boundary capture gap:", self.channel, receipt.get("event_id"), status,
+                  ",".join(errors) or "invalid_record", file=sys.stderr)

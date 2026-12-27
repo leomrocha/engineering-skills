@@ -446,6 +446,9 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                 candidate = params.get('name')
                 if isinstance(candidate, str) and candidate in schemas:
                     tool = candidate
+            protocol = getattr(span, "record_protocol", None)
+            if protocol is not None:
+                protocol(method, 'id' in request, tool)
             if 'id' not in request:
                 if method=='notifications/initialized' and initialized:
                     ready=True
