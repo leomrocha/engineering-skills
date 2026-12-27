@@ -244,6 +244,8 @@ Advice carries no execution authority. The ordinary live hook keeps the latest i
 
 A request to compare a modular monolith with microservices, propose a software architecture and plan its implementation gives three goals under the software engineer profile. The hook assigns each goal an ID within the task revision. `after` preserves the order of the requested results. `depends_on` names a prerequisite when the wording identifies one. The plan is a proposal and the route's `work.authority` remains `NONE`. `goal_evidence` lists each reference once and gives its applicability separately for every goal that matched it. A match does not establish that the consumer used the reference. If a necessary part does not fit, use the [scoped continuation](#find-earlier-work-by-its-object) before acting on that part. Independent permitted reads remain available.
 
+When one route exceeds the host context budget, the hook can return the obligation IDs, the route reason and an exact continuation. Read that continuation before an affected action. The full route command supplies route procedure guidance. It does not substitute for the captured interpretation. Earlier-work rows can take the place of skill sections that the exact continuation can reopen.
+
 For example, “EXECUTE the IFC reconstruction correction” requests an authority check and the applicable procedure sections. Check the actual permission before editing. Carry the procedure's exclusions into the model inputs. A source may establish a profile while leaving its dimensions unknown. Use current project evidence to resolve the missing values and continue independent work. The hook supplies guidance and scoped references. Direct modeling scripts still own their input checks and failure records.
 
 The public `eng_sk route ROLE --mode MODE` command keeps full output as its default. Use `--detail compact` when a caller needs operation-specific context references. A compact route gives the selected operation, mode, owner, skill IDs, mandatory obligation IDs, package version, digest, and section references. Each section reference gives a skill ID, section, package revision, source path, byte bounds, and SHA-256. Resolve one requested section with `uv run --offline --no-sync python -B .engineering-skills/run.py scripts/package.py resolve-section SKILL_ID SECTION --sha256 DIGEST`. The resolver returns text only after it verifies the section digest against the package section map and current source bytes.
@@ -521,7 +523,13 @@ Run the demonstration from a source checkout. It uses invented records in a disp
 uv run --offline --no-sync python -B benchmarks/session_recovery.py
 ```
 
-### Record work outside the launcher
+### Select a software delivery responsibility
+
+Use `Load the software architect`, `Load the product owner` or another exact responsibility from the [profile catalogue](../profiles/disciplines.md#software-delivery-responsibilities). A role-only prompt acknowledges the scope and waits. Name the task to request work, for example `Use the UX designer to propose an import recovery flow`. The route includes the responsibility ID, concept revision and professional profile. A named responsibility guides the response. The author still supplies the decisions, acceptance and any permission to make changes.
+
+Scope a restriction to a responsibility or the whole profile. `Do not use the software developer` excludes that responsibility. `Do not use the software engineer` excludes the owning profile. A request outside the responsibility's discipline asks for clarification before a dependent action. The [local vocabulary](terminology.md) preserves separate English and French senses and historical revisions.
+
+## Record work outside the launcher
 
 The launcher records its own tasks. An agent that changes files or examines a question without the launcher records this work with `eng_sk record`. The command reads one JSON object from standard input:
 

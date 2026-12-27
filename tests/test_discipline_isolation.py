@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from test_method_selection import KNOWN, SCRIPT, amount, contract
 
-from harness import cli, disclosure, operations, registry
+from harness import cli, disclosure, operations, registry, vocabulary
 from harness.state import Store
 
 
@@ -60,7 +60,7 @@ class DisciplineRouting(Fixture):
                     "architecture_design", "planning",
                 ])
                 self.assertEqual(route["work"]["authority"], "NONE")
-                self.assertEqual(route["vocabulary_revision"], 1)
+                self.assertEqual(route["vocabulary_revision"], vocabulary.load()["vocabulary_revision"])
                 full = render.call_args.args[2]
                 self.assertEqual([goal["activity_concept"]["id"] for goal in full["goal_routes"]][1:],
                                  ["activity.architecture_design", "activity.planning"])

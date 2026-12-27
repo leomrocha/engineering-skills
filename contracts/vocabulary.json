@@ -2016,6 +2016,225 @@
       "valid_until": null
     },
     {
+      "id": "responsibility.requirements_analyst",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Software delivery responsibilities",
+        "path": "profiles/disciplines.md",
+        "revision": "software-delivery-responsibilities-v1"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "responsibility",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "software analyst",
+            "analyst"
+          ],
+          "definition": "Clarify the need, identify requirements and trace them to their sources and checks.",
+          "examples": [
+            "Identify which stakeholder evidence supports the import requirement."
+          ],
+          "exclusions": [
+            "Approve a requirement or choose its implementation."
+          ],
+          "label": "requirements analyst"
+        },
+        "fr": {
+          "aliases": [
+            "analyste logiciel",
+            "analyste"
+          ],
+          "definition": "Clarifier le besoin, identifier les exigences et les relier aux sources et aux contrôles.",
+          "examples": [
+            "Identifier les preuves qui soutiennent l’exigence d’importation."
+          ],
+          "exclusions": [
+            "Approuver une exigence ou choisir son implémentation."
+          ],
+          "label": "analyste des exigences"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "responsibility.product_manager",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Software delivery responsibilities",
+        "path": "profiles/disciplines.md",
+        "revision": "software-delivery-responsibilities-v1"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "responsibility",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "Propose software product outcomes and priorities from user needs, constraints and evidence.",
+          "examples": [
+            "Compare priorities for two proposed software improvements."
+          ],
+          "exclusions": [
+            "Accept an outcome or authorize project work."
+          ],
+          "label": "product manager"
+        },
+        "fr": {
+          "aliases": [
+            "gestionnaire de produit"
+          ],
+          "definition": "Proposer les résultats et les priorités du produit logiciel à partir des besoins, des contraintes et des preuves.",
+          "examples": [
+            "Comparer les priorités de deux améliorations logicielles proposées."
+          ],
+          "exclusions": [
+            "Accepter un résultat ou autoriser les travaux du projet."
+          ],
+          "label": "responsable produit"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "responsibility.product_owner",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Software delivery responsibilities",
+        "path": "profiles/disciplines.md",
+        "revision": "software-delivery-responsibilities-v1"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "responsibility",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [],
+          "definition": "Prepare software work priorities and acceptance criteria for a decision by the named project owner.",
+          "examples": [
+            "Draft acceptance criteria for the import change."
+          ],
+          "exclusions": [
+            "Treat a role selection as owner consent or acceptance."
+          ],
+          "label": "product owner"
+        },
+        "fr": {
+          "aliases": [
+            "responsable fonctionnel du produit"
+          ],
+          "definition": "Préparer les priorités des travaux logiciels et les critères d’acceptation pour décision du propriétaire désigné du projet.",
+          "examples": [
+            "Rédiger les critères d’acceptation de la modification de l’importation."
+          ],
+          "exclusions": [
+            "Assimiler la sélection du rôle au consentement ou à l’acceptation du propriétaire."
+          ],
+          "label": "propriétaire produit"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "responsibility.ux_designer",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Software delivery responsibilities",
+        "path": "profiles/disciplines.md",
+        "revision": "software-delivery-responsibilities-v1"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "responsibility",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "user experience designer"
+          ],
+          "definition": "Design and review software interaction flows with stated users, tasks and usability checks.",
+          "examples": [
+            "Propose an interaction flow for recovering a failed import."
+          ],
+          "exclusions": [
+            "Select a physical interface, deploy software or approve technical requirements."
+          ],
+          "label": "UX designer"
+        },
+        "fr": {
+          "aliases": [
+            "concepteur UX",
+            "concepteur d’expérience utilisateur"
+          ],
+          "definition": "Concevoir et examiner les parcours d’interaction du logiciel avec les utilisateurs, les tâches et les contrôles d’utilisabilité indiqués.",
+          "examples": [
+            "Proposer un parcours de reprise après un échec d’importation."
+          ],
+          "exclusions": [
+            "Choisir une interface physique, déployer un logiciel ou approuver des exigences techniques."
+          ],
+          "label": "designer UX"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
+      "id": "responsibility.software_developer",
+      "links": [],
+      "owner": "Engineering Skills",
+      "provenance": {
+        "locator": "Software delivery responsibilities",
+        "path": "profiles/disciplines.md",
+        "revision": "software-delivery-responsibilities-v1"
+      },
+      "replacement": null,
+      "revision": 1,
+      "scope": "responsibility",
+      "status": "active",
+      "translations": {
+        "en": {
+          "aliases": [
+            "developer"
+          ],
+          "definition": "Design and implement authorized software changes and check the affected requirements.",
+          "examples": [
+            "Verify the changed parser against its authorized inputs and tests."
+          ],
+          "exclusions": [
+            "Start edits from a role selection, a proposal or a plan."
+          ],
+          "label": "software developer"
+        },
+        "fr": {
+          "aliases": [
+            "développeur"
+          ],
+          "definition": "Concevoir et implémenter les modifications logicielles autorisées et vérifier les exigences concernées.",
+          "examples": [
+            "Vérifier l’analyseur modifié sur ses entrées et essais autorisés."
+          ],
+          "exclusions": [
+            "Commencer une modification à partir d’une sélection de rôle, d’une proposition ou d’un plan."
+          ],
+          "label": "développeur logiciel"
+        }
+      },
+      "valid_from": null,
+      "valid_until": null
+    },
+    {
       "id": "specialty.software_architecture",
       "links": [
         {
@@ -2249,5 +2468,5 @@
     }
   ],
   "schema_version": 1,
-  "vocabulary_revision": 1
+  "vocabulary_revision": 2
 }

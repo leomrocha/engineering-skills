@@ -1,7 +1,7 @@
 # Engineering vocabulary
 
 Generate this reference from the [canonical vocabulary](../contracts/vocabulary.json).
-Vocabulary revision 1.
+Vocabulary revision 2.
 
 A written form can name several concepts. Select its scope and revision before use.
 
@@ -388,6 +388,46 @@ Revision 1. Scope `responsibility`. Status `active`.
 The responsibility for proposing and evaluating a software system architecture.
 
 **Français** architecte logiciel. Responsabilité de proposer et d’évaluer l’architecture d’un système logiciel.
+
+## requirements analyst — responsibility.requirements_analyst
+
+Revision 1. Scope `responsibility`. Status `active`.
+
+Clarify the need, identify requirements and trace them to their sources and checks.
+
+**Français** analyste des exigences. Clarifier le besoin, identifier les exigences et les relier aux sources et aux contrôles.
+
+## product manager — responsibility.product_manager
+
+Revision 1. Scope `responsibility`. Status `active`.
+
+Propose software product outcomes and priorities from user needs, constraints and evidence.
+
+**Français** responsable produit. Proposer les résultats et les priorités du produit logiciel à partir des besoins, des contraintes et des preuves.
+
+## product owner — responsibility.product_owner
+
+Revision 1. Scope `responsibility`. Status `active`.
+
+Prepare software work priorities and acceptance criteria for a decision by the named project owner.
+
+**Français** propriétaire produit. Préparer les priorités des travaux logiciels et les critères d’acceptation pour décision du propriétaire désigné du projet.
+
+## UX designer — responsibility.ux_designer
+
+Revision 1. Scope `responsibility`. Status `active`.
+
+Design and review software interaction flows with stated users, tasks and usability checks.
+
+**Français** designer UX. Concevoir et examiner les parcours d’interaction du logiciel avec les utilisateurs, les tâches et les contrôles d’utilisabilité indiqués.
+
+## software developer — responsibility.software_developer
+
+Revision 1. Scope `responsibility`. Status `active`.
+
+Design and implement authorized software changes and check the affected requirements.
+
+**Français** développeur logiciel. Concevoir et implémenter les modifications logicielles autorisées et vérifier les exigences concernées.
 
 ## software architecture — specialty.software_architecture
 

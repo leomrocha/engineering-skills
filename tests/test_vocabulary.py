@@ -1,13 +1,17 @@
 """Check the authored vocabulary, offline projection and the normal prompt consumer."""
 from copy import deepcopy
 from fractions import Fraction
+import io
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from harness import flags, operations, vocabulary
+from harness import cli, flags, operations, vocabulary
+from harness.state import Store
 from kb import units
 
 
@@ -31,6 +35,55 @@ class VocabularyTests(unittest.TestCase):
                 self.assertEqual((route["owner_profile"], route["mode"]), (owner, "wait"))
         route = operations.classify_prompt("Plan the software implementation.")
         self.assertEqual((route["owner_profile"], route["activity"]), ("software-engineer", "planning"))
+
+    def test_ordinary_hook_routes_named_bilingual_responsibilities_without_effects(self):
+        expected = {
+            "Load the analyst": "requirements_analyst",
+            "Chargez le profil de responsable produit": "product_manager",
+            "Load the product owner": "product_owner",
+            "Chargez le profil de concepteur UX": "ux_designer",
+            "Load the software architect": "software_architect",
+            "Chargez le profil de développeur logiciel": "software_developer",
+        }
+        def hook(store, prompt):
+            value = dict(hook_event_name="UserPromptSubmit", prompt=prompt)
+            with patch("sys.stdin", io.StringIO(json.dumps(value))):
+                reply = cli.invoke(store, SimpleNamespace(action="hook"))
+            if reply.get("decision") == "block":
+                return json.loads(reply["reason"])["route"]
+            return json.loads(reply["hookSpecificOutput"]["additionalContext"].split("Routing decision: ")[-1])
+
+        with TemporaryDirectory() as work, patch.dict(os.environ, XDG_STATE_HOME=work + "/state",
+                                                       XDG_CONFIG_HOME=work + "/config"):
+            store = Store(Path(work), session="role-fixture")
+            old = store.snapshot()
+            for prompt, ident in expected.items():
+                with self.subTest(prompt=prompt):
+                    route = hook(store, prompt)
+                    role = route["responsibility"]
+                    self.assertEqual((route["mode"], route["owner_profile"], route["work"]["authority"]),
+                                     ("wait", "software-engineer", "NONE"))
+                    self.assertEqual((role["id"], role["revision"]), ("responsibility." + ident, 1))
+                    self.assertEqual(route["skills"], [])
+            route = hook(store, "Use the UX designer to propose a software recovery flow. Do not edit any file.")
+            self.assertEqual(route["responsibility"]["id"], "responsibility.ux_designer")
+            self.assertEqual(route["work"]["permissions"]["edit"]["state"], "refused")
+            self.assertEqual(route["work"]["authority"], "NONE")
+            self.assertEqual(store.snapshot()["jobs"], old["jobs"])
+            self.assertEqual(store.snapshot()["decision_events"], old["decision_events"])
+
+    def test_responsibility_exclusion_is_distinct_from_profile_exclusion(self):
+        with_role = "Use the software architect to review the software architecture. "
+        result = operations.classify_prompt(with_role + "Do not use the developer.")
+        self.assertEqual(result["responsibility"]["id"], "responsibility.software_architect")
+        blocked = operations.classify_prompt(with_role + "Do not use the software engineer.")
+        self.assertEqual(blocked["mode"], "clarify")
+        blocked = operations.classify_prompt(with_role + "Do not use the software architect.")
+        self.assertEqual(blocked["mode"], "clarify")
+        physical = operations.classify_prompt("Use the product owner to verify the structural load case.")
+        self.assertEqual((physical["mode"], physical["reason"], physical["owner_profile"]),
+                         ("clarify", "responsibility-outside-discipline", "structural-engineer"))
+        self.assertNotIn("responsibility", physical)
 
     def test_explicit_revision_requires_a_matching_form(self):
         source = deepcopy(vocabulary.load())

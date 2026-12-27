@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "fe1065ec2b43ceba2d38bd1a1420927d74fb5cc418e692e5ef7e112408e90e8a"
+    "sha256": "31dd6cb9222b3988ce23f7519f5a15e5cea4c96ac78fe5a04e567e8174c9070d"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",

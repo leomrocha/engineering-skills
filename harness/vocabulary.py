@@ -17,6 +17,9 @@ TERMINOLOGY = ROOT / "docs/terminology.md"
 LANGUAGES = ("en", "fr")
 STATUSES = ("active", "deprecated")
 CONCEPT_ID = re.compile(r"[a-z][a-z0-9_]*(?:[.][a-z][a-z0-9_]*)+")
+SOFTWARE_RESPONSIBILITIES = tuple(f"responsibility.{name}" for name in (
+    "requirements_analyst", "product_manager", "product_owner", "ux_designer", "software_architect", "software_developer",
+))
 
 
 def unique(pairs):
@@ -169,6 +172,19 @@ def reference(ident, revision=None):
     if revision is None:
         return max(rows, key=lambda row: row["revision"], default=None)
     return next((row for row in rows if row["revision"] == revision), None)
+
+
+def responsibility_forms():
+    """Return owned role forms with their exact responsibility and professional profile."""
+    current = snapshot()["latest"]
+    for ident in SOFTWARE_RESPONSIBILITIES:
+        row = reference(ident, current.get(ident))
+        if row is None or row["status"] != "active" or row["scope"] != "responsibility":
+            continue
+        for words in row["translations"].values():
+            role = dict(id=ident, revision=row["revision"], label=words["label"], owner_profile="software-engineer")
+            for name in (words["label"], *words["aliases"]):
+                yield name, role
 
 
 def resolve(text, language, scope=None, revision=None):

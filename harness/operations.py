@@ -2386,7 +2386,9 @@ ROLE_ORDER = re.compile(
     r"^(?:please\s+)?(?:use|assign|select)\s+(?P<roles>.+?)"
     r"\s+(?:(?:as\s+(?:the\s+)?reviewer\s+)?to\s+|for\s+)(?P<subject>.+)$", re.I
 )
-LOAD_ORDER = re.compile(r"^(?:please\s+)?load\s+(?P<role>.+?)(?:\s*,?\s+and\s+wait)?$", re.I)
+ROLE_WAIT = re.compile(r"\b(?:and\s+wait|et\s+attend(?:s|ez|re))$", re.I)
+LOAD_ORDER = re.compile(r"^(?:please\s+)?(?:load|charge(?:r|z)?)\s+(?P<role>.+?)"
+                        r"(?:\s*,?\s+(?:and\s+wait|et\s+attend(?:s|ez|re)))?$", re.I)
 FRENCH_REVIEW = re.compile(
     r"^(?:(?:please|veuillez|merci\s+de|s['’]il\s+(?:te|vous)\s+pla[îi]t,?)\s+)?(?:v[ée]rifi(?:e[rsz]?)|contr[ôo]le[rsz]?|reli(?:s|sez|re)"
     # "compare" and "examine" are also English. The next words decide.
@@ -2807,29 +2809,33 @@ def restriction_line(line):
 
 def profile_phrase(value):
     phrase = " ".join(re.findall(r"[^\W_]+", value.casefold()))
-    phrase = phrase.removeprefix("the ").removeprefix("a ")
+    phrase = re.sub(r"^(?:the|a|an|le|la|un|une|l) ", "", phrase)
+    phrase = re.sub(r"^(?:profil|rôle) (?:de |d )?", "", phrase)
     for suffix in (" profile", " role"):
         phrase = phrase.removesuffix(suffix)
     return phrase
 
 
-def profile_names():
+def responsibility_names():
     from . import vocabulary
 
-    names = {
-        profile_phrase(value): item["id"]
-        for item in package.manifest()["components"]
-        if item["kind"] == "profile"
-        for value in (item["id"], item["name"])
-    }
     try:
-        responsibility = vocabulary.reference("responsibility.software_architect")
+        candidates = tuple(vocabulary.responsibility_forms())
     except (ValueError, KeyError, OSError):
-        return names
-    if responsibility and responsibility["status"] == "active":
-        for translation in responsibility["translations"].values():
-            key = profile_phrase(translation["label"])
-            names.setdefault(key, "software-engineer")
+        return {}
+    forms = {}
+    for label, role in candidates:
+        key = profile_phrase(label)
+        claims = forms.setdefault(key, {})
+        claims.setdefault(role["id"], role)
+    return {name: next(iter(claims.values())) for name, claims in forms.items() if len(claims) == 1}
+
+
+def profile_names(responsibilities=None):
+    names = {profile_phrase(value): item["id"] for item in package.manifest()["components"]
+             if item["kind"] == "profile" for value in (item["id"], item["name"])}
+    for name, role in (responsibility_names() if responsibilities is None else responsibilities).items():
+        names.setdefault(name, role["owner_profile"])
     return names
 
 
@@ -2924,14 +2930,19 @@ def route_independent_goals(original, context, constraints):
 def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None):
     """Classify a literal request. This function grants no operation authority."""
     clauses, constraints, original = active_clauses(prompt)
-    excluded_owners = set()
+    excluded_owners, excluded_responsibilities = set(), set()
+    responsibility = None
 
     def decision(intent, operation, mode, evidence, reason, next_action, **fields):
-        if fields.get("owner") in excluded_owners:
+        excluded_role = (responsibility and responsibility["id"] in excluded_responsibilities
+                         and fields.get("owner") == responsibility["owner_profile"])
+        if excluded_role or fields.get("owner") in excluded_owners:
             fields.update(owner=None, readers=(), skills=())
             mode = "clarify"
             reason = "owner-excluded-by-constraint"
             next_action = "Which permitted engineer should own this operation?"
+        if responsibility and fields.get("owner") == responsibility["owner_profile"]:
+            fields["responsibility"] = responsibility
         return routing_decision(intent, operation, mode, evidence, reason, next_action,
                                 constraints=constraints, **fields)
 
@@ -3015,11 +3026,16 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
     if re.match(r"^(?:please\s+)?(?:correction|correct (?:the )?wording)\b", start, re.I):
         return decision("correction", "correct wording", "read-only", "previous answer", "wording-correction",
                         "Apply the wording correction to the previous answer.")
-    profiles = profile_names()
+    responsibilities = responsibility_names()
+    profiles = profile_names(responsibilities)
     for action in constraint_actions(constraints):
         match = ROLE_CONSTRAINT.fullmatch(action)
-        if match and (excluded := profiles.get(profile_phrase(match["role"]))):
-            excluded_owners.add(excluded)
+        if match:
+            name = profile_phrase(match["role"])
+            if excluded := responsibilities.get(name):
+                excluded_responsibilities.add(excluded["id"])
+            elif name in profiles:
+                excluded_owners.add(profiles[name])
     if separate and not (LOAD_ORDER.fullmatch(start) or stop_clauses):
         if compound := route_independent_goals(original, context, constraints):
             return compound
@@ -3053,8 +3069,9 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
         return continuation_decision(context, profiles, constraints, excluded_owners)
 
     load = LOAD_ORDER.fullmatch(start)
-    bare = profiles.get(profile_phrase(start)) if len(clauses) == 1 else None
-    load_owner = profiles.get(profile_phrase(load["role"])) if load else bare
+    requested_role = profile_phrase(load["role"]) if load else profile_phrase(start) if len(clauses) == 1 else None
+    load_owner = profiles.get(requested_role)
+    responsibility = responsibilities.get(requested_role)
     if load_owner and len(clauses) == 1:
         return decision("role-only", "wait", "wait", "none", "role-selected",
                         "Acknowledge this role and wait.", owner=load_owner)
@@ -3064,18 +3081,20 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
     subject = active
     original_subject = ". ".join(original)
     if load_owner:
-        if re.search(r"\band\s+wait$", start, re.I):
+        if ROLE_WAIT.search(start):
             return decision("ambiguous", "clarify requested action", "clarify", "none", "wait-conflicts-with-action",
                             "Should the selected role wait or address the following request?", owner=load_owner)
         subject = ". ".join(clauses[1:])
         original_subject = ". ".join(original[1:])
     elif selection:
         roles = re.split(r"\s+or\s+|\s+and\s+|\s*,\s*", selection["roles"], flags=re.I)
-        requested = [profiles.get(profile_phrase(re.sub(r"^either\s+", "", part, flags=re.I))) for part in roles]
+        names = [profile_phrase(re.sub(r"^either\s+", "", part, flags=re.I)) for part in roles]
+        requested = [profiles.get(name) for name in names]
         if len(roles) > 1 and any(requested):
             return decision("ambiguous", "clarify review owner", "clarify", "none", "multiple-requested-owners",
                             "Which engineer should own the review?")
         explicit = requested[0]
+        responsibility = responsibilities.get(names[0])
         if explicit:
             subject = ". ".join((selection["subject"], *clauses[1:]))
             raw_selection = ROLE_ORDER.fullmatch(original[0])
@@ -3116,6 +3135,10 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
 
             found = [row["id"] for row in disciplines(subject.replace("’", "'")) if row["strong"]]
             inferred = found[0] if found else inferred
+    if responsibility and inferred and inferred != responsibility["owner_profile"]:
+        return decision("ambiguous", "clarify responsibility scope", "clarify", "named discipline and responsibility",
+                        "responsibility-outside-discipline", "Identify the responsible discipline for this request.",
+                        owner=inferred, subject=original_subject)
     owner = explicit or inferred
     current = context.get("current_task") if isinstance(context, dict) else None
     context_owner = current.get("owner") if isinstance(current, dict) else None
@@ -3555,18 +3578,25 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
     """Keep independent goals usable when a sibling needs a different or unavailable procedure."""
     constraints = selected["constraints"]
     actions = tuple(constraint_actions(constraints))
-    profiles = profile_names()
+    responsibilities = responsibility_names()
+    profiles = profile_names(responsibilities)
     routes = []
     for request, route in selected["goal_routes"]:
         route = dict(route, constraints=constraints)
         found = request_work(". ".join((request, *constraints)))
         obligations = route_obligations(route, found)
         try:
-            excluded = any(
-                (match := ROLE_CONSTRAINT.fullmatch(action))
-                and profiles.get(profile_phrase(match["role"])) == route["owner_profile"]
-                for action in actions
-            )
+            excluded = False
+            for action in actions:
+                match = ROLE_CONSTRAINT.fullmatch(action)
+                if match is None:
+                    continue
+                name = profile_phrase(match["role"])
+                if name in responsibilities:
+                    selected_role = route.get("responsibility", {})
+                    excluded |= selected_role.get("id") == responsibilities[name]["id"]
+                else:
+                    excluded |= profiles.get(name) == route["owner_profile"]
             require(not excluded, "owner-excluded-by-constraint")
             require(route["mode"] != "local-retrieval" or not any(map(RETRIEVAL_CONSTRAINT.match, actions)),
                     "retrieval-conflicts-with-constraint")
@@ -3584,7 +3614,9 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
     fields = ("owner_profile", "mode", "operation", "evidence_obligation", "skills", "obligation_ids", "reason")
     requests = [request for request, _, _ in routes]
     revision = digest(dict(goals=requests, constraints=constraints))
-    task_scope = sorted(digest([row.get("subject"), row["owner_profile"]]) for _, row, _ in routes)
+    task_scope = sorted(digest([row.get("subject"), row["owner_profile"],
+                                *([row["responsibility"]["id"], row["responsibility"]["revision"]]
+                                  if row.get("responsibility") else [])]) for _, row, _ in routes)
     task_id = "task-" + digest([store.key, store.actor, store.session, task_scope])[:20]
     occurrences, spans = Counter(), _request_source_spans(prompt)
     goals = []
@@ -3606,6 +3638,7 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
             relations=dict(after=previous, depends_on=dependencies, prerequisites=prerequisites),
             restrictions=constraints, required_duties=row["obligation_ids"], state_ref=None, evidence_refs=[],
             **{key: row[key] for key in fields},
+            **({"responsibility": row["responsibility"]} if row.get("responsibility") else {}),
         ))
     parent, current_ids, authority = None, set(), "UNAVAILABLE"
     if getattr(disclosure, "live_prompt", lambda: False)():
@@ -4090,16 +4123,24 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
         if related["references"] or related["diagnostics"]:
             complete = recall_fit(dict(selected, work=forms[0]), related, dict, complete=True)
             scope = prompt_continuation_scope(store, state, complete, [(selected, found)], context)
-            needs_continuation = (len(complete["recall"]) + len(selected.get("skill_references", ())) > references
-                                  or hook_size(render(complete)) > budget)
+            skill_refs = selected.get("skill_references", ())
+            recall_rows = len(complete["recall"])
+            needs_continuation = len(skill_refs) + recall_rows > references or hook_size(render(complete)) > budget
             additions = {}
+            display = selected
             if needs_continuation or scope["effects"]:
                 _, retained = disclosure.retain(store, state, complete, scope, required=needs_continuation)
                 additions = retained if needs_continuation else {}
-            response = fit_work(forms, lambda work: recall_fit(dict(selected, work=work, **additions), related, render))
+            if needs_continuation and recall_rows:
+                available = max(0, references - min(recall_rows, references))
+                if len(skill_refs) > available:
+                    display = dict(selected, skill_references=skill_refs[:available],
+                                   skill_references_omitted=len(skill_refs) - available)
+            response = fit_work(forms, lambda work: recall_fit(dict(display, work=work, **additions), related, render))
             if response is None and len(selected["subject"]) > 400 and hook_size(render(fallback)) <= budget:
                 # A shorter display subject leaves space for the exact continuation and the ordinary read.
-                response = fit_recall(dict(fallback, subject=selected["subject"][:-300] + "...", **additions), related, render)
+                response = fit_recall(dict(display, work=forms[-1], subject=shortened(selected["subject"]),
+                                           **additions), related, render)
             if response or related["references"]:
                 return response or disclosure.render(store, state, complete, render, budget=budget, size=hook_size, scope=scope)
         elif related["other_sessions"]:
@@ -4120,8 +4161,20 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
         return (response if hook_size(response) <= budget else None), ()
 
     response = None if force_scoped else fit_work(forms, build)
-    return response or disclosure.render(store, state, dict(selected, work=forms[0]), render,
-                                         budget=budget, size=hook_size, scope=scope)
+    if response:
+        return response
+    full = dict(selected, work=forms[0])
+    reason = "compact-reference-limit" if len(selected.get("skill_references", ())) > references else "compact-byte-limit"
+    if mode in package.ROUTE_MODES and role:
+        initial = dict(owner_profile=role, mode=mode, operation=selected["operation"], reason=reason,
+                       obligation_ids=obligations, fallback=f"eng_sk route {role} --mode {mode} --detail full")
+        provisional = dict(operation_version=disclosure.VERSION, continuation_status="resolution_required",
+                           required_before_dependent_action=True, task_revision="0" * 64,
+                           expand=disclosure._expand("0" * 48))
+        if hook_size(render(dict(initial, **provisional))) <= budget:
+            _, bounds = disclosure.retain(store, state, full, scope, required=True)
+            return render(dict(initial, **bounds))
+    return disclosure.render(store, state, full, render, budget=budget, size=hook_size, scope=scope)
 
 
 def target(store, name):

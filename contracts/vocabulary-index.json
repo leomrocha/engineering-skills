@@ -716,10 +716,100 @@
         ]
       },
       "responsibility": {
+        "analyst": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "requirements analyst",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "developer": [
+          {
+            "id": "responsibility.software_developer",
+            "label": "software developer",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "product manager": [
+          {
+            "id": "responsibility.product_manager",
+            "label": "product manager",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "product owner": [
+          {
+            "id": "responsibility.product_owner",
+            "label": "product owner",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "requirements analyst": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "requirements analyst",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "software analyst": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "requirements analyst",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
         "software architect": [
           {
             "id": "responsibility.software_architect",
             "label": "software architect",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "software developer": [
+          {
+            "id": "responsibility.software_developer",
+            "label": "software developer",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "user experience designer": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "UX designer",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "ux designer": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "UX designer",
             "replacement": null,
             "revision": 1,
             "scope": "responsibility",
@@ -1530,10 +1620,130 @@
         ]
       },
       "responsibility": {
+        "analyste": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "analyste des exigences",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "analyste des exigences": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "analyste des exigences",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "analyste logiciel": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "analyste des exigences",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
         "architecte logiciel": [
           {
             "id": "responsibility.software_architect",
             "label": "architecte logiciel",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "concepteur d’expérience utilisateur": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "designer UX",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "concepteur ux": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "designer UX",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "designer ux": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "designer UX",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "développeur": [
+          {
+            "id": "responsibility.software_developer",
+            "label": "développeur logiciel",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "développeur logiciel": [
+          {
+            "id": "responsibility.software_developer",
+            "label": "développeur logiciel",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "gestionnaire de produit": [
+          {
+            "id": "responsibility.product_manager",
+            "label": "responsable produit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "propriétaire produit": [
+          {
+            "id": "responsibility.product_owner",
+            "label": "propriétaire produit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "responsable fonctionnel du produit": [
+          {
+            "id": "responsibility.product_owner",
+            "label": "propriétaire produit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "responsable produit": [
+          {
+            "id": "responsibility.product_manager",
+            "label": "responsable produit",
             "replacement": null,
             "revision": 1,
             "scope": "responsibility",
@@ -1667,13 +1877,18 @@
     "discipline.software_engineering": 1,
     "interaction.discussion": 1,
     "profile.building_architect": 1,
+    "responsibility.product_manager": 1,
+    "responsibility.product_owner": 1,
+    "responsibility.requirements_analyst": 1,
     "responsibility.software_architect": 1,
+    "responsibility.software_developer": 1,
+    "responsibility.ux_designer": 1,
     "specialty.software_architecture": 1,
     "terminology.revision": 1,
     "terminology.sense": 1,
     "unit.megaohm": 1,
     "unit.milliohm": 1
   },
-  "source_sha256": "08fcf1368b1697bbdb790e91eaefab85438925fb8da5ea74c1b35f2ef77beb5e",
-  "vocabulary_revision": 1
+  "source_sha256": "a896e49f8b9f9a2e92fc874f46d266e6d9efec8c1b90179a3d86ea39a3edc418",
+  "vocabulary_revision": 2
 }

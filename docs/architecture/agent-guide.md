@@ -162,6 +162,10 @@ Use the [shared local Git service](../../harness/commit_service.py) for new chec
 
 The local commit service calls existing hooks and verifies the final message and staged entries before Git creates the commit. It also checks the commit tree and message afterward. An unexpected written outcome requires inspection of the existing commit. Preserve it and avoid undoing associated work or retrying the commit blindly. The service installs no persistent hooks, and it performs no remote operation. A manually authorized integration in progress needs a separately reviewed final candidate. Follow the repository Git rules in `AGENTS.md` for local commit authority.
 
+## Software responsibilities in ordinary work
+
+Check the [named responsibility and duty](../../profiles/disciplines.md#software-delivery-responsibilities) against the current request. A role-only prompt asks the agent to wait. For a requested action, apply the selected professional procedure and use the exact owner instructions, source revisions, conditions and exclusions. Record a proposal, plan, executed result or independent check at its applicable state. The [harness routing procedure](../harness.md#select-a-software-delivery-responsibility) explains the role and profile exclusions. A role name cannot appoint an agent as the project owner or grant authority for an effect.
+
 ## Documentation procedure
 
 Apply this procedure to every development change, including fixes, removals and changed defaults. The implementer owns the affected documentation. The coordinator reviews it with the same change.
