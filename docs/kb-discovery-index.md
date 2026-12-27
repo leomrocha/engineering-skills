@@ -12,7 +12,7 @@ Observation date: 2026-12-17. Implementation model: `gpt-6-luna`.
 
 For UTF-8 reStructuredText (`.rst`), preparation uses the existing heading reader. The locator includes the section ordinal, part number and heading path. The evidence gives the complete passage digest and the source digest. Directives remain source text. Preparation does not execute them. For an older metadata-only batch, prepare a fresh selection of the affected files and import it to add the missing passages. Resume skips previously prepared entries.
 
-Prepare at most 100 sources from an existing source list by default. `--limit` accepts 1–1000, `--offset` selects the starting row, and `--resume` continues an existing selection whose input rows have not changed.
+Prepare at most 100 sources from an existing source list by default. `--limit` accepts 1–1000, `--offset` skips eligible sources after filtering by kind (zero starts with the first match), and `--resume` continues an existing selection whose input rows have not changed. For image selection, start with `--source-kind image --offset 0`. The classifier uses the registered asset type, media type, recognized file format and filename suffix in that order. GIF and SVG count as images. For an extensionless image, declare the type or format. For a base64 inline image, register the HTML file in `path`, its digest in `file_sha256`, the exact embedded data URI in `download_url` and the decoded image digest in `sha256`. Preparation checks the parent, locates the URI and validates the decoded bytes. The batch records the parent digest and URI byte offset without indexing the encoded payload. Selection does not verify its pixels or perform OCR.
 
 ```sh
 uv run --offline --no-sync python -B kb/discovery.py prepare-many \

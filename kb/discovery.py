@@ -280,8 +280,32 @@ def prepare_batch(source_list, source_id, out, *, edition_id=None, page_records=
     if discovery_status not in DISCOVERY_STATES:
         raise ValueError('unsupported discovery status')
     source_path = acquire.entry_path(source_list, entry).resolve(strict=False)
+    kind = source_kind or registered_kind(entry)
+    uri = entry.get('download_url')
+    embedded = kind == 'image' and isinstance(uri, str) and uri.lower().startswith('data:image/')
     if discovery_status == 'failed':
         digest = None
+    elif embedded and entry.get('file_sha256'):
+        import base64
+
+        parent = source_path.read_bytes()
+        parent_digest = hashlib.sha256(parent).hexdigest()
+        if parent_digest != entry['file_sha256']:
+            raise ValueError('inline image parent SHA-256 differs from registered file')
+        offset = parent.find(uri.encode('utf-8'))
+        if offset < 0:
+            raise ValueError('registered inline image absent from parent')
+        header, separator, encoded = uri.partition(',')
+        if not separator or not header.lower().endswith(';base64') or not encoded:
+            raise ValueError('inline image requires a nonempty base64 payload')
+        data = base64.b64decode(encoded, validate=True)
+        digest = hashlib.sha256(data).hexdigest()
+        if entry.get('sha256') != digest:
+            raise ValueError('registered source SHA-256 differs from inline image bytes')
+        if entry.get('bytes') is not None and entry['bytes'] != len(data):
+            raise ValueError('registered inline image byte count differs')
+        evidence = _merge_evidence(evidence or {}, dict(inline_image=dict(
+            parent_sha256=parent_digest, uri_byte_offset=offset, bytes=len(data))))
     else:
         source_path = source_path.resolve(strict=True)
         digest = _source_sha256 or _digest(source_path)
@@ -292,7 +316,8 @@ def prepare_batch(source_list, source_id, out, *, edition_id=None, page_records=
         raise ValueError('edition_id must not be empty')
     metadata = {k: entry[k] for k in ('title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'language')
                 if entry.get(k) is not None}
-    kind = source_kind or _source_kind(source_path)
+    if embedded:
+        metadata.pop('download_url', None)
     if text_status is None:
         text_status = 'metadata_only'
     if ocr_status is None:
@@ -536,8 +561,7 @@ def _register_selection(rows, offset, limit, source_kinds=None):
                               'reason': 'repeated source ID has an edition with no label'})
             continue
         for row in distinct:
-            kind = _source_kind(row['entry']['path'], row['entry'].get('media_type'),
-                                row.get('inventory_status'))
+            kind = registered_kind(row['entry'], row.get('inventory_status'))
             if row.get('inventory_status') == 'existing_curated_source':
                 conflicts.append({'source_id': source_id, 'status': 'skipped',
                                   'reason': 'source already has a curated source identity'})
@@ -1277,21 +1301,39 @@ def _atomic_write(path, text):
     os.replace(temp, path)
 
 
-def _source_kind(path, media_type=None, inventory_status=None):
+IMAGE_FORMATS = frozenset({'jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp', 'webp', 'gif', 'svg'})
+
+
+def registered_kind(entry, inventory_status=None):
+    """Classify the registered asset, including an image embedded in a parent file."""
+    return _source_kind(entry.get('path') or '', entry.get('media_type'),
+                        inventory_status or entry.get('inventory_status'),
+                        asset_type=entry.get('asset_type'), file_format=entry.get('file_format'))
+
+
+def _source_kind(path, media_type=None, inventory_status=None, *, asset_type=None, file_format=None):
     if inventory_status == 'catalogue_reference_only':
         return 'metadata'
-    if isinstance(media_type, str):
-        if media_type.lower().startswith('image/'):
-            return 'image'
-        if media_type.lower() == 'application/pdf':
-            return 'pdf'
+    asset = str(asset_type or '').strip().lower()
+    if asset in {'image', 'pdf'}:
+        return asset
+    mime = str(media_type or '').partition(';')[0].strip().lower()
+    if mime.startswith('image/'):
+        return 'image'
+    if mime == 'application/pdf':
+        return 'pdf'
+    fmt = str(file_format or '').strip().lower().lstrip('.')
+    if fmt in IMAGE_FORMATS:
+        return 'image'
+    if fmt == 'pdf':
+        return 'pdf'
     raw_path = str(path)
     suffix = Path(raw_path).suffix.lower()
     if suffix == '.part':
         suffix = Path(raw_path[:-5]).suffix.lower()
     if suffix == '.pdf':
         return 'pdf'
-    if suffix in {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}:
+    if suffix[1:] in IMAGE_FORMATS:
         return 'image'
     if suffix in {'.csv', '.tsv', '.xlsx', '.xls', '.parquet', '.tabs', '.xml', '.json', '.sqlite', '.sqlite3', '.db'}:
         return 'structured'
@@ -2866,7 +2908,7 @@ def main(argv=None):
     many.add_argument('--source-list', required=True)
     many.add_argument('--out', required=True)
     many.add_argument('--limit', type=int, default=100)
-    many.add_argument('--offset', type=int, default=0)
+    many.add_argument('--offset', type=int, default=0, help='skip this many eligible sources after filtering by kind')
     many.add_argument('--source-kind', action='append', choices=('pdf', 'image', 'metadata', 'structured', 'text'))
     many.add_argument('--pdf-pages', help='extract this inclusive physical page range for each selected PDF')
     many.add_argument('--page-statuses', help='JSONL per-source page_states inventory')

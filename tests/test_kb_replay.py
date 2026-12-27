@@ -207,6 +207,59 @@ class Replay(unittest.TestCase):
             self.assertEqual([r[0] for r in reader.execute(query)], [r[0] for r in previous if r[0] == "a"])
             self.assertEqual(reader.execute("SELECT count(*) FROM claim").fetchone()[0], 1)
 
+    def test_image_selection_filters_before_offset_and_resumes_exact_rows(self):
+        images = [dict(id="inline", path="page.html", asset_type="image"),
+                  dict(id="opaque", path="item.img", file_format="WebP"),
+                  dict(id="mime", path="blob", media_type="image/jpeg"),
+                  dict(id="vector", path="figure.svg"), dict(id="moving", path="animation.GIF"),
+                  dict(id="failed", path="absent", asset_type="image", status="invalid-source",
+                       reason="transfer refused")]
+        for entry in images[:-1]:
+            (self.root / entry["path"]).write_text(entry["id"])
+        self.register.write_text("".join(json.dumps(r) + "\n" for r in [self.entry, *images]))
+        out = self.root / "selected"
+        result = discovery.prepare_many(self.register, out, source_kinds=["image"], limit=1000)
+        self.assertEqual([r["source_id"] for r in result["items"]], [i["id"] for i in images])
+        for item in result["items"]:
+            manifest, _ = discovery._validated_batch(item["batch"])
+            self.assertEqual(manifest["source_kind"], "image")
+            if item["source_id"] == "failed":
+                self.assertEqual(manifest["discovery_status"], "failed")
+                self.assertEqual(manifest["evidence"]["acquisition_attempts"][0]["reason"], "transfer refused")
+        saved = Path(result["selection"]).read_bytes()
+        discovery.prepare_many(self.register, out, resume=True)
+        self.assertEqual(Path(result["selection"]).read_bytes(), saved)
+        window = discovery.prepare_many(self.register, self.root / "window", source_kinds=["image"],
+                                        offset=1, limit=1)
+        self.assertEqual(window["items"][0]["source_id"], "opaque")
+        single = discovery.prepare_batch(self.register, "mime", self.root / "single")
+        self.assertEqual(discovery._validated_batch(single["batch"])[0]["source_kind"], "image")
+
+    def test_inline_image_requires_matching_parent_and_embedded_bytes(self):
+        import hashlib
+        uri = "data:image/png;base64,YWJj"
+        parent = self.root / "host.html"
+        parent.write_text(f'<img src="{uri}">')
+        image = dict(id="inline", path="host.html", asset_type="image", download_url=uri,
+                     file_sha256=hashlib.sha256(parent.read_bytes()).hexdigest(),
+                     sha256=hashlib.sha256(b"abc").hexdigest(), bytes=3)
+
+        def prepare(entry):
+            self.register.write_text(json.dumps(entry) + "\n")
+            return discovery.prepare_batch(self.register, "inline", self.root / "batch")
+
+        manifest, _ = discovery._validated_batch(prepare(image)["batch"])
+        self.assertEqual(manifest["source_sha256"], image["sha256"])
+        self.assertEqual(manifest["evidence"]["inline_image"]["parent_sha256"], image["file_sha256"])
+        self.assertNotIn(uri, json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "source SHA-256"):
+            prepare(dict(image, sha256="0" * 64))
+        parent.write_text("removed")
+        with self.assertRaisesRegex(ValueError, "parent"):
+            prepare(image)
+        with self.assertRaisesRegex(ValueError, "absent"):
+            prepare(dict(image, file_sha256=hashlib.sha256(parent.read_bytes()).hexdigest()))
+
     def test_exact_removal(self):
         for edition in ('first', 'second'):
             discovery.import_batch(self.db, self.batch(edition, {}, edition_id=edition))

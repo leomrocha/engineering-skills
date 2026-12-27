@@ -565,8 +565,8 @@ class Loop:
     def source_kind(self, source_id):
         """The kind of the source file from its source list entry, and the kind of the stored source without an entry."""
         entry = self.sources.get(source_id)
-        if entry and (entry.get('path') or entry.get('media_type')):
-            return discovery._source_kind(entry.get('path') or '', entry.get('media_type'))
+        if entry and any(entry.get(key) for key in ('path', 'media_type', 'asset_type', 'file_format')):
+            return discovery.registered_kind(entry)
         row = self.db.execute('SELECT source_kind FROM discovery_source WHERE source_id=? LIMIT 1', (source_id,)).fetchone()
         return row[0] if row else ''
 
