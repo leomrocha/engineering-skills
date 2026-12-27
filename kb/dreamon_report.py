@@ -264,6 +264,15 @@ def _project(record):
             data[field] = _number(record[field], count=field in COUNT_FIELDS)
     if record.get("action") in ("run", "capture", "consolidate", "analyse", "propose", "implement"):
         data["action"] = record["action"]
+    if isinstance(record.get("measurement_boundaries"), dict):
+        from harness.wave_measurements import stage_measurements
+
+        supported = stage_measurements([])
+        data["measurement_boundaries"] = {key: _number(record["measurement_boundaries"].get(key)) for key in supported}
+    for key in ("stage_monotonic_seconds", "process_or_child_peak_kib", "encoded_input_bytes", "encoded_output_bytes",
+                "event_log_bytes_examined"):
+        if key in record:
+            data[key] = _number(record[key])
     currency = record.get("currency")
     if isinstance(currency, str) and re.fullmatch("[A-Z]{3}", currency):
         data["currency"] = currency

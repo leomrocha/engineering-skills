@@ -188,7 +188,9 @@ def inspect(store, action, area, selector):
         if action == "review":
             decisions = [stage for run in _runs(db, area) for stage in run["stages"]
                          if stage["stage"] == "implement"]
-            return dict(status="OK", pending=pending(db, areas), decisions=decisions)
+            rows = pending(db, areas)
+            return dict(status="OK", pending=rows, decisions=decisions,
+                        pending_assignments=assistance.pending_deliveries(store, rows, state=state))
         selected_id = selector if selector and selector not in STAGES else None
         missing_rows = []
         runs = list(_runs(db, area, ident=selected_id, missing_rows=missing_rows))
@@ -570,6 +572,8 @@ def observe(stage, rows, start, clock, store, errors, records, *, ordinary=(), d
                   primary_output_revision=digest(records), clock="unix", started_at=clock, finished_at=finish,
                   peak_kib=peak(), calls=0 if dispatch is None else dispatch.get("calls"),
                   evidence=[r["id"] for r in rows], **elapsed(store, start), **extra)
+    result.update(encoded_input_bytes=result["bytes_read"], encoded_output_bytes=result["bytes_written"],
+                  stage_monotonic_seconds=result["seconds"], process_or_child_peak_kib=result["peak_kib"])
     if dispatch is not None:
         result["dispatch"] = dispatch
     return result
@@ -631,7 +635,9 @@ def collect_once(store, *, before_write=None):
     for key in ("inputs", "received", "examined", "outputs", "unique", "bytes_read", "bytes_written"):
         stage[key] = counters.get(key)
     stage.update(counters)
-    for field in ("record_schema", "primary_outputs", "ordinary_outputs", "primary_output_revision"):
+    stage["event_log_bytes_examined"] = counters.get("bytes_read")
+    for field in ("record_schema", "primary_outputs", "ordinary_outputs", "primary_output_revision",
+                  "encoded_input_bytes", "encoded_output_bytes"):
         stage.pop(field, None)
     stage["counter_source"] = "event_cursor"
     return reply, stage
@@ -814,7 +820,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         area = row["area"] if row else (areas[0] if len(areas) == 1 else "project")
         run = resumed or dict(id=uuid.uuid4().hex, area=area, revision=row["revision"] if row else digest(stages),
                               item=row["id"] if row else None, trigger="automatic" if auto else "manual",
-                              action=action, stages=[], stop="interrupted")
+                              action=action, stages=[], stop="interrupted",
+                              started_at=time.time() if results else clock)
         if resumed and not row:
             reason = "reconcile_interruption"
         if row and row["position"] == 4:
@@ -996,6 +1003,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if reason == "complete" and full and (not candidates or limit is not None and count >= limit):
             reason = "iteration_limit" if candidates else "no_distinct_work"
         run.update(stop=reason, finished_at=time.time(), missing=list(errors), remaining=len(pending(db, areas)))
+        from .wave_measurements import stage_measurements
+
+        run["measurement_boundaries"] = stage_measurements(run["stages"], runner=run)
         if effect_pending:
             run.update(stop="interrupted", effect_recovery="required")
             checkpoint(db, run)

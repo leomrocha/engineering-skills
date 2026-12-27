@@ -62,6 +62,65 @@ def request(store, row, stage, need, *, state=None):
     return result
 
 
+def _gap_revision(row):
+    return digest([row.get("observation_dispositions"), row.get("observation_gaps")])
+
+
+def _matches_finding(row, current):
+    return (current is not None and current["revision"] == row["revision"]
+            and all(current[key] == row.get(key) for key in ("observation_dispositions", "observation_gaps")
+                    if key in current))
+
+
+def _issued_receipts(db, ident):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='milestones' AND type='table'").fetchone():
+        return set()
+    return {row[0] for row in db.execute("""
+        SELECT json_extract(packet.value, '$.receipt')
+        FROM milestones m, json_each(m.body, '$.delivery.pending_assignments') packet
+        WHERE json_extract(packet.value, '$.assignment') = ?
+    """, (ident,))}
+
+
+def delivery(store, row, pending, *, state=None, include_received=False):
+    """Offer the exact current investigation to the authorized record receiver."""
+    state = store.snapshot() if state is None else state
+    if pending.get("outcome") != "awaiting_agent":
+        return None
+    if request(store, row, pending["stage"], pending["question"], state=state) != pending:
+        return None
+    ident = pending["assignment"]
+    if not include_received and ident in state.get("dreamon_advice", {}):
+        return None
+    proposal = row.get("proposal", {})
+    decision = {key: proposal[key] for key in ("action", "disposition", "wake_on") if key in proposal}
+    gap = _gap_revision(row)
+    references = [dict(locator=ref, locator_digest=digest(ref)) for ref in row.get("evidence", ())
+                  if isinstance(ref, str) and digest(ref) in pending["references"]]
+    packet = dict(assignment_version="1", assignment=ident, area=row["area"], finding_id=row["id"],
+                  revision=row["revision"], decision=decision, gap_revision=gap, question=pending["question"],
+                  evidence_references=references,
+                  receiver=digest([store.key, store.actor, store.session]), authority="NONE")
+    if project_evidence(packet) != packet:
+        return None
+    return dict(packet, receipt=digest(packet),
+                return_operation=dict(command="eng_sk record", envelope="dreamon_advice"))
+
+
+def pending_deliveries(store, rows, *, state=None):
+    from . import dreamon_run
+
+    state = store.snapshot() if state is None else state
+    candidates = [row for row in rows if any(req.get("outcome") == "awaiting_agent" for req in row.get("assistance", ()))]
+    if not candidates:
+        return []
+    current = dreamon_run.evidence(store, sorted({row["area"] for row in candidates}), state, False, [])
+    state = store.snapshot()
+    return [packet for row in candidates for pending in row.get("assistance", ())
+            if _matches_finding(row, current.get((row["area"], row["id"])))
+            and (packet := delivery(store, row, pending, state=state)) is not None]
+
+
 def contribution(store, row, pending, answer, *, delegated=None):
     """Validate an advisory return against the current owner, revision and references."""
     require(pending.get("outcome") == "awaiting_agent" and
@@ -74,6 +133,11 @@ def contribution(store, row, pending, answer, *, delegated=None):
             "no matching evidence")
     fields = ("hypothesis", "alternative", "counterexample", "consequence", "assumptions", "model")
     require(all(isinstance(answer.get(k), str) and answer[k].strip() for k in fields), "incomplete reasoning")
+    packet = None
+    if "assignment_version" in answer or "receipt" in answer:
+        packet = delivery(store, row, pending)
+        require(answer.get("assignment_version") == "1" and packet is not None
+                and answer.get("receipt") == packet["receipt"], "missing or stale assignment receipt")
     from . import operations, reported_work
     require(all(not operations.private_report(answer[k]) and not reported_work.outside(answer[k])
                 for k in fields), "restricted advisory text")
@@ -85,7 +149,9 @@ def contribution(store, row, pending, answer, *, delegated=None):
                 "delegation does not establish assignment coverage")
     return dict(assignment=pending["assignment"], references=refs, authority="NONE",
                 route="unverified delegation" if delegated is not None else "current agent",
-                status="requires independent check", **{k:answer[k] for k in fields})
+                status="requires independent check", **{k:answer[k] for k in fields},
+                **({"delivery_receipt": packet["receipt"], "gap_revision": packet["gap_revision"],
+                    "receiver": packet["receiver"]} if packet else {}))
 
 
 def investigate(store, row):
@@ -134,11 +200,21 @@ def investigate(store, row):
         request(store, row, "propose", "compare alternatives against the protected behavior" if needs and proposal["first_cause"] else None)]
     state = store.snapshot()
     for req in result["assistance"]:
-        if req.get("assignment") in state.get("dreamon_advice", {}) and request(
-                store, row, req["stage"], req["question"], state=state) == req:
-            req["outcome"] = "advice_requires_check"
-            investigation.setdefault("advice", {})[req["assignment"]] = state["dreamon_advice"][req["assignment"]]
-            result["investigation"] = investigation
+        ident = req.get("assignment")
+        saved = state.get("dreamon_advice", {}).get(ident)
+        if not saved or request(store, row, req["stage"], req["question"], state=state) != req:
+            continue
+        if saved.get("delivery_receipt"):
+            packet = delivery(store, row, req, state=state, include_received=True)
+            if packet is None or packet["receipt"] != saved["delivery_receipt"]:
+                continue
+            result.setdefault("assistance_receipts", []).append(dict(
+                assignment=ident, receipt=packet["receipt"], revision=row["revision"],
+                receiver_event="read_by_investigation", independent_outcome="UNKNOWN"))
+        req["outcome"] = "advice_requires_check"
+        investigation.setdefault("advice", {})[ident] = saved
+        result["investigation"] = investigation
+
     return result
 
 
@@ -149,18 +225,58 @@ def receive(store, answer):
     from .commands import AREAS
     require(type(answer) is dict and isinstance(answer.get("assignment"), str), "missing assignment")
     with closing(dreamon_run.database(store, False)) as db:
+        issued = _issued_receipts(db, answer["assignment"])
         matches = [(row, req) for row in dreamon_run.pending(db, AREAS)
                    for req in row.get("assistance", []) if req.get("assignment") == answer["assignment"]]
+    if issued:
+        receipt = answer.get("receipt")
+        require(answer.get("assignment_version") == "1" and isinstance(receipt, str) and receipt in issued,
+                "missing or stale assignment receipt")
+    if not matches:
+        prior = store.snapshot().get("dreamon_advice", {}).get(answer["assignment"])
+        if prior and prior.get("receiver") == digest([store.key, store.actor, store.session]):
+            require(prior.get("delivery_receipt") == answer.get("receipt")
+                    and prior.get("return_digest") == digest(answer), "different historical worker return")
+            return dict(status="REPORTED", assignment=answer["assignment"], authority="NONE",
+                        receipt=prior["delivery_receipt"], original_return=True, applicable_now=False)
     require(len(matches) == 1, "unknown or ambiguous assignment")
     row, req = matches[0]
+    prior = store.snapshot().get("dreamon_advice", {}).get(req["assignment"])
+    if prior and prior.get("delivery_receipt"):
+        require(prior["delivery_receipt"] == answer.get("receipt") and prior.get("return_digest") == digest(answer)
+                and prior.get("receiver") == digest([store.key, store.actor, store.session]),
+                "different historical worker return")
+        fresh = request(store, row, req["stage"], req["question"])
+        packet = delivery(store, row, fresh, include_received=True)
+        current = dreamon_run.evidence(store, [row["area"]], store.snapshot(), False, [])
+        applies = (_matches_finding(row, current.get((row["area"], row["id"])))
+                   and packet is not None and packet["receipt"] == prior["delivery_receipt"])
+        return dict(status="REPORTED", assignment=req["assignment"], authority="NONE",
+                    receipt=prior["delivery_receipt"], original_return=True, applicable_now=applies)
     checked = contribution(store, row, req, answer, delegated=answer.get("delegation"))
+    if checked.get("delivery_receipt"):
+        checked["return_digest"] = digest(answer)
     with dreamon_run.dreamon.only_run(store, row["area"]), store.transaction() as state:
         require(request(store, row, req["stage"], req["question"], state=state) == req, "permission changed")
         current = dreamon_run.evidence(store, [row["area"]], state, False, [])
-        require(current.get((row["area"], row["id"]), {}).get("revision") == row["revision"], "stale finding")
+        require(_matches_finding(row, current.get((row["area"], row["id"]))), "stale finding")
+        with closing(dreamon_run.database(store, False)) as db:
+            issued = _issued_receipts(db, req["assignment"])
+            if issued:
+                require(checked.get("delivery_receipt") in issued, "missing or stale assignment receipt")
+            if checked.get("delivery_receipt"):
+                latest = [item for item in dreamon_run.pending(db, (row["area"],))
+                          if item["id"] == row["id"] and item["revision"] == row["revision"]]
+                require(len(latest) == 1, "stale pending assignment")
+                packet = delivery(store, latest[0], req, state=state, include_received=True)
+                require(packet is not None and packet["receipt"] == checked["delivery_receipt"], "stale assignment receipt")
         replies = state.setdefault("dreamon_advice", {})
         require(replies.setdefault(req["assignment"], checked) == checked, "conflicting return")
-    return dict(status="REPORTED", assignment=req["assignment"], authority="NONE")
+    status = dict(status="REPORTED", assignment=req["assignment"], authority="NONE")
+    if checked.get("delivery_receipt"):
+        status.update(receipt=checked["delivery_receipt"], applicable_now=True,
+                      independent_check="required before use")
+    return status
 
 
 def has_return(store, row):

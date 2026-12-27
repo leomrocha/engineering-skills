@@ -54,3 +54,17 @@ DreamOn uses one elapsed-time budget for both sandbox runs. Each test run uses t
 ### Challenge an assisted fix
 
 Set `requires_agent_review` on the remedy to request a counterexample from the current agent. The response must match the reviewed counterexample and the authorized check. DreamOn replays that check before committing. Setting `independent_agent_required` also requires review. This build cannot attest a separate host agent, so it holds that effect even when the current agent answers. Neither assistance nor a reply grants permission to apply a fix.
+
+## Review an investigation assignment
+
+Run `eng_sk /eng_sk_dreamon review` to read `pending_assignments` for the current authorized receiver. Each entry gives the finding and gap revisions, the applicable decision, the question, evidence locators and their locator digests, and the original delivery receipt. Return an advisory worker response through `eng_sk record` in the `dreamon_advice` envelope. Version 1 requires the original assignment and receipt. The receiver checks the current authorized scope again. It reports whether an earlier response still applies and preserves its original receipt.
+
+A later investigation records when it reads the matching advisory response. A separate evidence check establishes the effect of using the advice. A display, acknowledgment or worker return carries no authority to implement a change. A completed milestone can reopen its saved report by the original receipt. Its historical receipt preserves the earlier dispatch bytes.
+
+```mermaid
+flowchart LR
+    A["Current DreamOn review"] --> B["Scoped assignment receipt"]
+    B --> C["Operator records the worker response"]
+    C --> D["Investigation checks the current receipt"]
+    D --> E["Independent evidence check"]
+```

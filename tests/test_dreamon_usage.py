@@ -122,6 +122,23 @@ class DreamOnUsageTests(unittest.TestCase):
             self.assertTrue(outcome["verified"])
             self.assertNotIn("requested_at", outcome)
 
+    def test_legacy_goal_rows_cannot_claim_prior_completion_without_current_transition(self):
+        owner = dict(project="project", actor="actor", session="session")
+        current = dict(goal(status="COMPLETED", completed=9), revision=2, digest="same-input")
+        original = dict(current, revision=1, status="ACTIVE")
+        rows = [event("submission", "submission", goal_id="g", goal_revision=1, received_at=1),
+                event("complete", "goal", goal_id="g", goal_revision=1, status="complete", remaining_count=0)]
+        legacy, = dreamon_usage._goal_rows({"g": (current, {"req-1"})}, rows, [], [])
+        self.assertNotIn("verified", legacy)
+        state = {"decision_goals": {"g": current}, "goal_revisions": {"g": {"1": original}},
+                 "goal_transitions": {"done": dict(owner, kind="completed", goal_id="g", goal_revision=2,
+                                                       previous_revision=1)}}
+        result, = [item for item in self.collect(state, rows, {"goal_id": "g"}) if item["kind"] == "goal_outcome"]
+        self.assertEqual((result["goal_id"], result["verified"]), ("g@2", True))
+        state["goal_transitions"]["done"]["session"] = "other"
+        foreign, = [item for item in self.collect(state, rows, {"goal_id": "g"}) if item["kind"] == "goal_outcome"]
+        self.assertNotIn("verified", foreign)
+
     def test_goal_population_shared_dispatch_and_failed_goal(self):
         goals = {name: goal(status=status, completed=9) for name, status in (("a", "COMPLETED"), ("b", "FAILED"))}
         rows = [event("start-a", "submission", goal_id="a", goal_revision=1, received_at=1),

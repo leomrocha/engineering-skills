@@ -223,13 +223,16 @@ def deliver_outcome(store, db, claim, deliver):
 
 def closure_payload(result, delivery, reservation):
     public = {field: result[field] for field in ("status", "stop", "remaining", "paths", "report") if field in result}
+    if delivery.get("pending_assignments"):
+        public["pending_assignments"] = delivery["pending_assignments"]
     return dict(public, status=result.get("status", "UNKNOWN"), iterations=delivery["iterations"],
                 missing_count=len(result.get("missing", ())), delivery_id=delivery["id"], reservation=reservation)
 
 
 def deliver_closure(store, db, claim, receiver):
     """Save the result, dispatch its exact bytes once and wait for a separate receipt."""
-    from .dreamon_run import _runs
+    from .dreamon_run import _runs, pending
+    from .dreamon_assistance import pending_deliveries
     from kb.dreamon_report import render
 
     guard(db, claim)
@@ -247,6 +250,13 @@ def deliver_closure(store, db, claim, receiver):
         ident = digest([store.key, claim["id"], claim["runner"]])
         delivery = dict(id=ident, state="saved", recipient=claim["closure"]["receiver"],
                         iterations=report["stats"]["iterations"])
+        if match := claim.get("runner"):
+            run = next(_runs(db, ident=match), None)
+            if run is not None:
+                rows = [row for row in pending(db, (run["area"],))
+                        if row["id"] == run.get("item") and row["revision"] == run.get("revision")]
+                if assignments := pending_deliveries(store, rows):
+                    delivery["pending_assignments"] = assignments
         delivery["sha256"] = digest(encode(closure_payload(result, delivery, claim["id"])))
         with db:
             advance(db, claim, phase="saved", delivery=delivery, result=result)

@@ -34,6 +34,10 @@ def _scope(store, goal_id, request_id):
                 goal_id=goal_id, request_id=request_id)
 
 
+def _binding(scope, goal, job, facts):
+    return digest([scope, goal["revision"], job["input_digest"], job.get("revision"), facts])
+
+
 def run(store, goal_id, request_id, *, notice_id=None, stage=None, evidence_id=None):
     """Offer one safe read. Store acknowledged lifecycle events without altering work authority."""
     require(wave_measurements._id(goal_id) and wave_measurements._id(request_id), "feedback requires a goal and request ID")
@@ -45,35 +49,37 @@ def run(store, goal_id, request_id, *, notice_id=None, stage=None, evidence_id=N
         require(policy.resolve(store, state)["harness"], "harness off")
         notices = state.get("workflow_feedback", {})
         goal, job = _current(store, state, goal_id, request_id)
+        facts = _facts(job) if job else []
+        fingerprint = _binding(scope, goal, job, facts) if goal and facts else None
         if stage:
             row = notices.get(notice_id)
             require(row is not None and row["scope"] == scope, "feedback notice does not belong to this caller")
             # Authority to record the receiver's statement does not attest independence or verification.
             status = "pending_independent_evidence" if stage == "verified" else "receiver_reported"
-            basis = dict(notice_id=notice_id, stage=stage, evidence_id=evidence_id, status=status,
-                         current=bool(goal and row["goal_revision"] == goal.get("revision") and
-                                      row["input_digest"] == job.get("input_digest")))
+            current = notice_id == fingerprint and row.get("binding") == fingerprint
+            basis = dict(notice_id=notice_id, stage=stage, evidence_id=evidence_id, status=status, current=current)
             ident = digest([notice_id, stage, evidence_id])
             prior = row["receipts"].get(ident)
             if prior:
-                return dict(prior)
+                return dict(prior, applicable_now=current)
             receipt = dict(basis, id=ident, recorded_at=time.time())
             row["receipts"][ident] = receipt
-            return dict(receipt)
-        if goal is None or (facts := _facts(job)) == []:
+            return dict(receipt, applicable_now=current)
+        if fingerprint is None:
             return dict(status="no_actionable_discrepancy")
         first = facts[0]
-        fingerprint = digest([scope, goal["revision"], job["input_digest"], job.get("revision"), facts])
         if fingerprint in notices:
             return dict(status="unchanged", notice_id=fingerprint)
         notices[fingerprint] = dict(scope=scope, goal_revision=goal["revision"], input_digest=job["input_digest"],
+                                    binding=fingerprint, job_revision=job.get("revision"), gap_revision=digest(facts),
                                     receipts={}, offered_at=time.time())
         state["workflow_feedback"] = notices
         return dict(status="returned_to_caller", notice_id=fingerprint,
                     problem="A required functional question still has unresolved evidence.",
                     effect="The request cannot establish this outcome with its current evidence.",
                     source=dict(request_id=request_id, input_digest=job["input_digest"], question_id=first[0],
-                                evidence_requirement=first[1], evidence_status=first[2]),
+                                evidence_requirement=first[1], evidence_status=first[2], job_revision=job.get("revision"),
+                                gap_revision=digest(facts)),
                     scope=dict(goal_id=goal_id, goal_revision=goal["revision"], request_id=request_id),
                     proposed_check=dict(operation="status", arguments=dict(request_id=request_id, detail="task")),
                     repair_authorized=False)

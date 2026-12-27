@@ -79,6 +79,37 @@ class ControlledClosure(Project):
         with patch.object(runner, "execute", side_effect=AssertionError("closure must not rerun")):
             self.assertEqual(self.cli("recover")[1]["runner"], complete["runner"])
 
+    def test_disposable_receiver_reads_the_exact_pending_investigation_in_its_inbox(self):
+        from harness import dreamon_assistance
+
+        dreamon_assistance.configure(self.store, None, "assist-investigate", "on")
+        self.write("/".join(("_local", "improvement-loop", "project", "findings.jsonl")),
+                   json.dumps(dict(item="investigation-gap", check="scope", evidence=["fixture evidence"])) + "\n")
+        self.assertEqual(self.cli("reserve")[0], 0)
+        code, result = self.cli("dispatch")
+        self.assertEqual((code, result["phase"]), (0, "dispatched"))
+        delivery = result["delivery"]
+        raw = wave_closure.inbox(self.store, delivery["id"]).read_bytes()
+        self.assertEqual(digest(raw), delivery["sha256"])
+        packet, = json.loads(raw)["pending_assignments"]
+        self.assertEqual(delivery["pending_assignments"], [packet])
+        self.assertEqual(packet["receiver"], digest([self.store.key, self.store.actor, self.store.session]))
+        self.assertEqual((packet["assignment_version"], packet["authority"]), ("1", "NONE"))
+        self.assertTrue(packet["question"])
+        self.assertTrue(packet["receipt"])
+        answer = dict(assignment=packet["assignment"], revision=packet["revision"],
+                      references=[row["locator_digest"] for row in packet["evidence_references"]],
+                      hypothesis="Scope gap", alternative="Read the original", counterexample="A second receipt",
+                      consequence="No remedy proof", assumptions="One exact scope", model="fixture")
+        missing = self.eng("--session", self.store.session, "record", record={"dreamon_advice": answer}, code=2)
+        self.assertIn("assignment receipt", json.dumps(missing))
+        answer.update(assignment_version="1", receipt=packet["receipt"])
+        accepted = self.eng("--session", self.store.session, "record", record={"dreamon_advice": answer})
+        self.assertEqual(accepted["receipt"], packet["receipt"])
+        self.assertEqual(self.cli("acknowledge", "--delivery", delivery["id"], "--sha256", delivery["sha256"])[0], 0)
+        with patch.object(wave_closure.Receiver, "__call__", side_effect=AssertionError("already received")):
+            self.assertEqual(self.cli("recover")[1]["delivery"]["pending_assignments"], [packet])
+
     def test_missing_receiver_stays_saved_and_later_recovers_same_id(self):
         self.cli("reserve")
         saved = runner.command(self.store, ["run"], manual=True, milestone_request=self.request)

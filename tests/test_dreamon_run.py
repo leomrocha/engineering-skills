@@ -35,6 +35,37 @@ class StageTest(Project):
             for name in names:
                 print(json.dumps(dict(item=name, check="fit", **extra)), file=stream)
 
+    def test_ordinary_investigation_delivery_requires_current_exact_receipt(self):
+        self.cli("on", "assist-investigate")
+        self.supply("gap", evidence=["fixture evidence"])
+        self.cli("run")
+        review = self.cli("review")
+        packet, = review["pending_assignments"]
+        pending, = review["pending"]
+        self.assertEqual(packet["revision"], pending["revision"])
+        self.assertEqual(packet["finding_id"], pending["id"])
+        self.assertTrue(packet["gap_revision"])
+        answer = dict(assignment=packet["assignment"], revision=packet["revision"], assignment_version="1",
+                      references=[row["locator_digest"] for row in packet["evidence_references"]],
+                      hypothesis="Scope gap", alternative="Read the original", counterexample="A second receipt",
+                      consequence="No remedy proof", assumptions="One exact scope", model="fixture")
+        withheld = self.eng("record", record={"dreamon_advice": answer}, code=2)
+        self.assertIn("assignment receipt", json.dumps(withheld))
+        answer["receipt"] = packet["receipt"]
+        returned = self.eng("record", record={"dreamon_advice": answer})
+        self.assertEqual((returned["authority"], returned["receipt"]), ("NONE", packet["receipt"]))
+        self.assertTrue(returned["applicable_now"])
+        self.assertEqual(self.cli("review")["pending_assignments"], [])
+        self.cli("propose")
+        kept, = self.cli("review")["pending"]
+        self.assertEqual(kept["assistance_receipts"][0]["receiver_event"], "read_by_investigation")
+        self.assertEqual(kept["assistance_receipts"][0]["independent_outcome"], "UNKNOWN")
+        self.path.write_text(json.dumps(dict(item="gap", check="later evidence")) + "\n")
+        retry = self.eng("record", record={"dreamon_advice": answer})
+        self.assertEqual(retry["receipt"], packet["receipt"])
+        self.assertTrue(retry["original_return"])
+        self.assertFalse(retry["applicable_now"])
+
     def test_select_one_protected_finding_without_trusting_imported_controls(self):
         for risk in ("safety", "privacy", "authority"):
             self.supply(risk, risk=risk)

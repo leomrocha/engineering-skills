@@ -135,8 +135,10 @@ def _completion_revisions(state, goals):
     return revisions
 
 
-def _goal_rows(goals, events, dispatch, diagnostics, evidence_revisions):
-    """Join verified checks and their time basis to one owned goal revision."""
+def _goal_rows(goals, events, dispatch, diagnostics, evidence_revisions=None):
+    """Use the current goal revision unless its caller has already checked a completion transition."""
+    if evidence_revisions is None:
+        evidence_revisions = {}
     index = defaultdict(list)
     by_request = defaultdict(list)
     owners = {(key, evidence_revisions.get(key, goal.get("revision"))) for key, (goal, _) in goals.items()}
