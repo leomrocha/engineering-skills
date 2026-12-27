@@ -73,12 +73,16 @@ Use `eng_sk record` with the `dreamon_advice` JSON envelope for each host observ
 
 For the worker return, copy `assignment_version`, `assignment`, `revision` and `receipt` into the envelope. Add `outcome` with one of `answer`, `partial`, `discovered_source` or `missing_source`. Put the result in `text`. Use `references` for the supplied locator digests that support claims, and `source` for a discovered project-relative locator. A partial return or missing-source reason can carry no references. The receiver checks the current authorization, finding revision and exact receipt. A duplicate return reads the original receipt.
 
+After a lost response, repeat `eng_sk /eng_sk_dreamon run` in the original session with the same trusted helper integration. DreamOn processes independent eligible work first. When no other candidate remains, it checks the saved assignment against the current finding and permission, then asks the host for the original result by assignment ID. Use `--finding FINDING_ID` to select a specific finding. Without an adapter, an idle result can still leave open questions in `review`.
+
 Run the ordinary command again in the original session. DreamOn resumes the same iteration, reopens applicable sources and records which stage reads the contribution. Source availability establishes only that the reader reopened its bytes. Evidence of the claim and effect still needs the applicable check. The original receiver acknowledges the returned result by recording `event: "received_result"` with matching `iteration`, `delivery_id` and `delivery_digest` in the same envelope. Read the iteration's `report` for the durable delivery ID if the acknowledgment goes missing. Repeating the acknowledgment does not repeat the correction.
 
 ```mermaid
 flowchart LR
     A["Ordinary manual DreamOn run"] --> B["Save current assignment and release lock"]
     B --> C["Original receiver uses its authorized host"]
+    C --> H["After uncertain dispatch, look up the original assignment"]
+    H --> D
     C --> D["Host records execution and typed return"]
     D --> E["Runner resumes the original iteration"]
     E --> F["Reopen evidence and check scoped correction"]

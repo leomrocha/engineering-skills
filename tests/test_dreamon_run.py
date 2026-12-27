@@ -185,6 +185,59 @@ class StageTest(Project):
         self.assertEqual(continued["id"], run["id"])
         host.launch.assert_called_once()
 
+    def test_plain_run_reconnects_worker_and_reopens_source_without_selection(self):
+        import io
+        import subprocess
+        import sys
+        from types import SimpleNamespace
+        from harness import cli
+        from harness.state import digest
+
+        source = self.root / "measurement.json"
+        source.write_text(json.dumps(dict(limit=10, measured=12, unit="mm")))
+        self.supply("clearance", evidence=[source.name])
+        finished = {}
+        worker = """
+import json, os, sys
+from pathlib import Path
+packet = json.load(sys.stdin)
+assert packet["authority"] == "NONE" and packet["question"]
+ref = next(r for r in packet["evidence_references"] if r["locator"] == "measurement.json")
+data = json.loads(Path(ref["locator"]).read_bytes())
+delta = data["measured"] - data["limit"]
+answer = dict(outcome="discovered_source", source=ref["locator"], references=[ref["locator_digest"]],
+              text=f"Clearance difference {delta} {data['unit']}")
+print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=answer)))
+"""
+        def launch(packet):
+            self.assertIsNone(dreamon.running(self.store))
+            result = subprocess.run([sys.executable, "-B", "-c", worker], cwd=self.root, text=True,
+                                    input=json.dumps(packet), capture_output=True, check=True, timeout=10)
+            finished[packet["assignment"]] = json.loads(result.stdout)
+            raise OSError("lost delivery after worker exit")
+
+        host = SimpleNamespace(launch=mock.Mock(side_effect=launch), lookup=mock.Mock(side_effect=finished.get))
+        def invoke():
+            with mock.patch.object(cli, "Store", return_value=self.store), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(cli.main(["/eng_sk_dreamon", "run"], dreamon_host=host), 0)
+                return json.loads(out.getvalue())
+
+        first = invoke()
+        self.assertEqual(first["host_progress"][0]["status"], "reconnect_required")
+        iteration, = first["iterations"]
+        assignment, = finished
+        retry = invoke()
+        self.assertEqual(retry["stop"], "assistance_pending")
+        self.assertEqual(retry["host_progress"][0]["status"], "returned")
+        continued, = invoke()["iterations"]
+        self.assertEqual(continued["id"], iteration["id"])
+        pending, = self.call("review")["pending"]
+        investigation = pending["investigation"]
+        self.assertEqual(investigation["advice"][assignment]["text"], "Clearance difference 2 mm")
+        self.assertEqual(investigation["return_checks"][assignment]["source_digest"], digest(source.read_bytes()))
+        host.launch.assert_called_once()
+        host.lookup.assert_called_once_with(assignment)
+
     def test_callable_host_reconnects_uncertain_launch_without_relaunch(self):
         from types import SimpleNamespace
 

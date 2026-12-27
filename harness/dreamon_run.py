@@ -845,7 +845,7 @@ def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=N
 
 
 def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None, ticket=None,
-            selected=None, assisted_milestone=False):
+            selected=None, host_available=False):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
 
@@ -961,6 +961,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if compact:
             stages.append(observe("consolidate", list(live.values()), start, clock, store, errors, new))
     receiver = digest([store.key, store.actor, store.session])
+    reconnect = []
     if not auto and not claim:
         for prior in _runs(db, newest=True):
             if prior.get("reservation") or prior["stop"] != "assistance_pending" or prior["area"] not in areas:
@@ -976,11 +977,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 with db:
                     db.execute("UPDATE run_work SET active=0 WHERE runner=?", (prior["id"],))
                     checkpoint(db, prior)
-            elif selected and previous is None and selected == prior["item"] and prior.get("receiver") == receiver:
-                if db.in_transaction:
-                    db.commit()
-                return dict(status="PARTIAL", stop="assistance_pending", iterations=[], iteration=prior["id"],
-                            pending_assignments=prior["pending_assignments"], remaining=len(pending(db, areas)))
+            elif (previous is None and prior.get("receiver") == receiver and prior.get("action") == action
+                  and (not selected or selected == prior["item"]) and current is not None):
+                reconnect.append(prior)
     queue = pending(db, areas)
     protected = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
     queue = [row for row in queue if (row["area"], row["id"], row["revision"]) not in protected]
@@ -1026,6 +1025,20 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if auto and (row["area"], row["id"]) not in fresh:
             continue
         candidates.append(row)
+    if reconnect and (selected or host_available and not candidates):
+        # Keep independent work eligible. Reconnect only a live, still authorized request.
+        state = store.snapshot()
+        for prior in reversed(reconnect):
+            pinned = pinned_work(db, prior)
+            if not assistance._matches_finding(pinned, live.get((prior["area"], prior["item"]))):
+                continue
+            allowed = {packet["receipt"] for request in pinned.get("assistance", ())
+                       if (packet := assistance.delivery(store, pinned, request, state=state))}
+            packets = [packet for packet in prior["pending_assignments"] if packet["receipt"] in allowed]
+            if packets:
+                db.commit()
+                return dict(status="PARTIAL", stop="assistance_pending", iterations=[], iteration=prior["id"],
+                            pending_assignments=packets, remaining=len(pending(db, areas)), missing=errors)
     if action == "implement" and not candidates and not resumed:
         earlier = next((prior for prior in _runs(db, newest=True)
                         if prior["stop"] == "assistance_pending" and prior.get("receiver") == receiver
@@ -1316,7 +1329,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             reason = "budget_" + over
         if resource_stop:
             reason = "budget_" + resource_stop if resource_stop in LIMITS else resource_stop
-        if row and not auto and (not claim or assisted_milestone) and action in ("run", "propose", "implement"):
+        if row and not auto and (not claim or host_available) and action in ("run", "propose", "implement"):
             stages_for_action = {"run": assistance.METHODS, "propose": ("investigate", "propose"),
                                  "implement": ("fix",)}
             pending_requests = [request for request in row.get("assistance", ())
@@ -1612,11 +1625,11 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                 if milestone_request is not None:
                     def invoke(claim):
                         return execute(store, db, held, action, areas, False, config, None, 1, stop, None, claim,
-                                       assisted_milestone=host is not None)
+                                       host_available=host is not None)
                     result = milestone.dispatch(store, db, milestone_request, areas, invoke, deliver)
                 else:
                     result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
-                                     ticket=ticket, selected=selected)
+                                     ticket=ticket, selected=selected, host_available=host is not None)
         if host is not None:
             packets = result.get("pending_assignments", []) or [
                 packet for iteration in result.get("iterations", ()) for packet in iteration.get("pending_assignments", ())
