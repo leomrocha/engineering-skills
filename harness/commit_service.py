@@ -122,7 +122,10 @@ def _check_what(message, *, checkpoint=False):
             "record state", "record the state", "record current state", "record the current state",
         }:
             raise Refused("an empty checkpoint must name the existing component state it records")
-    elif (_GENERIC_CHANGE.fullmatch(summary.rstrip(".")) or summary.lower().startswith(("checkpoint ", "record checkpoint"))
+    elif (_GENERIC_CHANGE.fullmatch(summary.rstrip("."))
+          or re.fullmatch(r"(?:correct|restore|apply the selected change to) \S*[/.]\S+(?: and \d+ other files?)?",
+                          summary.rstrip("."), flags=re.IGNORECASE)
+          or summary.lower().startswith(("checkpoint ", "record checkpoint"))
           or not any(character.isspace() for character in summary)):
         raise Refused("name the concrete action and its affected component in the commit subject")
     return message
@@ -140,7 +143,38 @@ def public_message(kind, scope, summary, *, cause="", effect="", verification=""
 
 
 def file_change_message(kind, files, action, *, cause="", effect="", verification=""):
-    """Name approved public paths when an automated writer lacks approved prose."""
+    """Build a prospective message from the reviewed public component paths."""
+    ordered = sorted({path_name(name) for name in files})
+    if not ordered:
+        raise Refused("name the files of the automated change")
+    production = [name for name in ordered if not name.startswith("tests/")]
+    first = PurePosixPath((production or ordered)[0])
+    name = first.stem if len(first.parts) == 1 else first.parts[0]
+    scope = re.sub(r"[^a-z0-9._-]+", "-", name.lower()).strip("-.") or "source"
+    if _GENERIC_SCOPE.fullmatch(scope):
+        scope = re.sub(r"[^a-z0-9._-]+", "-", first.stem.lower()).strip("-.") + "-source"
+    component = {
+        "harness/dreamon_run.py": "DreamOn iteration and evidence recovery",
+        "harness/dreamon_effect.py": "DreamOn correction verification",
+        "harness/operations.py": "request execution and recovery",
+        "harness/commit_service.py": "local commit review",
+    }.get(str(first))
+    if component is None:
+        component = re.sub(r"[_-]+", " ", first.stem).strip() or scope
+        if not production:
+            component = component.removeprefix("test ") + " tests"
+        elif first.suffix in {".md", ".rst"}:
+            component += " guidance"
+        elif first.suffix in {".json", ".toml", ".yaml", ".yml"}:
+            component += " configuration"
+    verb = {"correct": "repair", "restore": "restore prior", "apply the selected change to": "export corrections for"}.get(action)
+    if verb is None:
+        raise Refused("name the supported automated commit action")
+    return public_message(kind, scope, f"{verb} {component}", cause=cause, effect=effect,
+                          verification=verification, body="Affected paths\n" + "\n".join(f"- {path}" for path in ordered))
+
+def legacy_file_change_message(kind, files, action, *, cause="", effect="", verification=""):
+    """Reconstruct the exact pre-correction message for a historical receipt."""
     ordered = sorted({path_name(name) for name in files})
     if not ordered:
         raise Refused("name the files of the automated change")
@@ -151,8 +185,10 @@ def file_change_message(kind, files, action, *, cause="", effect="", verificatio
         scope = re.sub(r"[^a-z0-9._-]+", "-", first.stem.lower()).strip("-.") + "-source"
     other = len(ordered) - 1
     suffix = f" and {other} other {'files' if other != 1 else 'file'}" if other else ""
-    return public_message(kind, scope, f"{action} {first}{suffix}", cause=cause, effect=effect,
-                          verification=verification, body="Affected paths\n" + "\n".join(f"- {path}" for path in ordered))
+    sections = [f"{kind}({scope}): {action} {first}{suffix}", cause, effect, verification,
+                "Affected paths\n" + "\n".join(f"- {path}" for path in ordered)]
+    return validate_message("\n\n".join(part.strip() for part in sections if part.strip()))
+
 
 def path_name(path):
     item = PurePosixPath(path)
@@ -420,7 +456,7 @@ def commit_paths(root, paths, message):
         return head
 
 
-def commit_branch(root, *, base, branch, allowed, message, env, actor=None, legacy_message=None, legacy_messages=()):
+def commit_branch(root, *, base, branch, allowed, message, env, legacy_message=None, legacy_messages=()):
     """Write an independently staged export branch without altering the working checkout."""
     root = repo_root(root)
     value = _check_what(validate_message(message, root=root))
@@ -431,7 +467,7 @@ def commit_branch(root, *, base, branch, allowed, message, env, actor=None, lega
         tree = git(root, "write-tree", env=env).decode().strip()
         present = git(root, "rev-parse", "--verify", "-q", ref, missing_ok=True).decode().strip()
         if present:
-            if git(root, "rev-parse", present + "^").decode().strip() != candidate.base:
+            if git(root, "rev-parse", "--verify", "-q", present + "^", missing_ok=True).decode().strip() != candidate.base:
                 raise Refused("branch exists with another base")
             messages = [value, *legacy_messages, *([legacy_message] if legacy_message is not None else [])]
             for previous in messages:
@@ -445,7 +481,8 @@ def commit_branch(root, *, base, branch, allowed, message, env, actor=None, lega
             raise Refused("branch candidate changed since review")
         commit = git(root, "-c", "i18n.commitEncoding=UTF-8", "commit-tree", tree, "-p", candidate.base,
                      data=(value + "\n").encode(),
-                     env={**identity(env), **(actor or {})}).decode().strip()
+                     env=identity(env)).decode().strip()
+        _same_tree(root, commit, tree, value)
         git(root, "update-ref", ref, commit, "0" * len(commit))
         return commit
 

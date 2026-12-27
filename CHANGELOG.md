@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Resume a [DreamOn helper assignment](docs/dreamon-effects.md) in the original iteration. Record a memory proposal decision, stop an iteration and inspect the effect without repeating it.
+- Rebuild [attempt statistics](docs/wave-events.md) from event receipts. Keep late observations separate from the original measurement.
+- Read [goal summaries](docs/harness.md) and expand each goal by reference. Keep available roadmap records when cursor storage fails.
+- Preserve [source passages](docs/knowledge-source-intake.md), quotations and equations. Match each [reported quantity](docs/report-evidence-and-wording.md) to its evidence.
+- Check the complete [generated commit message](docs/local-generated-commits.md) when recovering a correction.
+
 - Apply the [MIT + No Capture License (MITNC-1.1)](LICENSE) to Engineering Skills first-party software and documentation.
 
 - Preserve route obligations and earlier work when the prompt hook uses a scoped continuation. Reopen the exact interpretation before an affected action. See [launcher guidance](docs/harness.md).

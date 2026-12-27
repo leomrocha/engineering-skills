@@ -547,9 +547,9 @@ import engine_loop
 sandbox = engine_loop.improve.loop_sandbox
 check_uv_runtime = sandbox.project_uv_runtime
 
-def check_with_runtime_home(base):
+def check_with_runtime_home(base, project=None):
     with patch.object(Path, 'home', return_value=runtime_home):
-        return check_uv_runtime(base)
+        return check_uv_runtime(base, project)
 
 sandbox.project_uv_runtime = check_with_runtime_home
 sys.exit(engine_loop.main(sys.argv[1:]))

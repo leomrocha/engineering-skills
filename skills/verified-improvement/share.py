@@ -19,7 +19,6 @@ from zipfile import BadZipFile, ZipFile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FILES = dict(patch='improvement.patch', text='pull-request.md', receipt='share.json')
-ANONYMOUS = {f'GIT_{role}_{field}': value for role in ('AUTHOR', 'COMMITTER') for field, value in (('NAME', 'Anonymous'), ('EMAIL', ''))}
 # A caller such as a Git hook sets these names, and they would send a command to another repository.
 CALLER = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY')
 HEADER = re.compile(r'diff --git .+|index [0-9a-f]+\.\.[0-9a-f]+(?: \d{6})?|(?:old|new|new file|deleted file) mode \d{6}'
@@ -345,10 +344,13 @@ def make_branch(clone, base, branch, message, files, place):
     subject = commit_service.file_change_message(
         'fix', files, 'apply the selected change to',
         verification='The export verifies the selected tree against the reviewed Git candidate.')
+    previous = commit_service.legacy_file_change_message(
+        'fix', files, 'apply the selected change to',
+        verification='The export verifies the selected tree against the reviewed Git candidate.')
     try:
         return commit_service.commit_branch(clone, base=base, branch=branch, allowed=files, message=subject,
-                                            env=index, actor=ANONYMOUS, legacy_message=message,
-                                            legacy_messages=('fix(improvement): share a reviewed correction',))
+                                            env=index, legacy_message=message,
+                                            legacy_messages=('fix(improvement): share a reviewed correction', previous))
     except (commit_service.Refused, commit_service.WrittenError) as error:
         raise Refused(str(error)) from error
 

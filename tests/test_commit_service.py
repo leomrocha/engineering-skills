@@ -79,10 +79,40 @@ class CommitServiceTest(unittest.TestCase):
     def test_automated_message_names_files_without_proposal_or_hash_material(self):
         message = service.file_change_message("fix", ["harness/operations.py", "tests/test_scope.py"], "correct",
                                               verification="The scoped candidate passed its observed checks.")
-        self.assertEqual(message.splitlines()[0], "fix(harness): correct harness/operations.py and 1 other file")
+        self.assertEqual(message.splitlines()[0], "fix(harness): repair request execution and recovery")
         self.assertIn("- tests/test_scope.py", message)
+        legacy = service.legacy_file_change_message("fix", ["harness/operations.py", "tests/test_scope.py"], "correct")
+        self.assertEqual(legacy.splitlines()[0], "fix(harness): correct harness/operations.py and 1 other file")
+        with self.assertRaisesRegex(service.Refused, "concrete action"):
+            service.public_message("fix", "harness", "correct harness/operations.py and 1 other file")
+        revert = service.file_change_message("revert", ["harness/dreamon_run.py"], "restore")
+        self.assertEqual(revert.splitlines()[0], "revert(harness): restore prior DreamOn iteration and evidence recovery")
+        exported = service.file_change_message("fix", ["docs/README.md"], "apply the selected change to")
+        self.assertEqual(exported.splitlines()[0], "fix(docs): export corrections for README guidance")
         with self.assertRaises(service.Refused):
             service.file_change_message("fix", ["_local" + "/private.md"], "correct")
+
+    def test_export_branch_uses_canonical_actor_and_accepts_exact_legacy_retry(self):
+        self.stage("owned.txt", "authorized\n")
+        base = self.git("rev-parse", "HEAD")
+        tree = self.git("write-tree")
+        file = ["owned.txt"]
+        message = service.file_change_message("fix", file, "apply the selected change to")
+        env = dict(GIT_AUTHOR_NAME="injected", GIT_AUTHOR_EMAIL="invalid@example.org",
+                   GIT_COMMITTER_NAME="injected", GIT_COMMITTER_EMAIL="invalid@example.org")
+        commit = service.commit_branch(self.root, base=base, branch="safe-export", allowed=file,
+                                       message=message, env=env)
+        self.assertEqual(self.git("show", "-s", "--format=%an|%ae|%cn|%ce", commit),
+                         f"{service.ACTOR}||{service.ACTOR}|")
+        self.assertEqual(self.git("rev-parse", "HEAD"), base)
+        legacy = service.legacy_file_change_message("fix", file, "apply the selected change to")
+        previous = self.git("commit-tree", tree, "-p", base, "-m", legacy)
+        self.git("update-ref", "refs/heads/legacy-export", previous)
+        self.assertEqual(service.commit_branch(self.root, base=base, branch="legacy-export", allowed=file,
+                                               message=message, env=env, legacy_message=legacy), previous)
+        with self.assertRaisesRegex(service.Refused, "another candidate"):
+            service.commit_branch(self.root, base=base, branch="legacy-export", allowed=file,
+                                  message=message, env=env, legacy_message="fix(source): different method")
 
     def test_selected_commit_preserves_unrelated_staging(self):
         self.write("owned.txt", "authorized\n")

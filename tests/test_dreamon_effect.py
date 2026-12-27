@@ -199,10 +199,10 @@ class Grants(engine_fixture.EngineCase):
         self.assertEqual(result["status"], "applied", result)
         path = dreamon_effect._receipt_path(self.store, self.area, self.row)
         private = json.loads(path.read_bytes())
-        subject = self.git("show", "-s", "--format=%s", result["commit"])
+        message = self.git("show", "-s", "--format=%B", result["commit"])
         self.git("checkout", "--detach", self.head)
         self.update_baseline("harness/torque.py", engine_fixture.FIXED + "# different content\n")
-        self.git("commit", "--amend", "-qm", subject)
+        self.git("commit", "--amend", "-qm", message)
         wrong = self.git("rev-parse", "HEAD")
         save(path, encode(private | {"result": result | {"commit": wrong}}))
         self.assertIn("tree differs", self.effect()["cause"])
@@ -258,7 +258,7 @@ class Grants(engine_fixture.EngineCase):
         for fields, reason in [
             (dict(proposal_sha256="0" * 64), "proposal content differs"),
             (dict(patch_sha256="0" * 64), "patch content differs"),
-            (dict(checks=CHECKS | {"caller": CHECKS["failure"]}), "requires distinct"),
+            (dict(checks=CHECKS | {"caller": CHECKS["failure"]}), "require distinct"),
         ]:
             with self.subTest(fields=fields):
                 self.give(**fields)
@@ -289,6 +289,14 @@ class Grants(engine_fixture.EngineCase):
         self.assertEqual("?? unrelated.txt", self.git("status", "--porcelain"))
         self.authority.unlink()
         self.assertEqual(result, self.effect())
+        path = dreamon_effect._receipt_path(self.store, self.area, self.row)
+        saved = json.loads(path.read_bytes())
+        self.assertEqual(saved["message"], self.git("show", "-s", "--format=%B", result["commit"]))
+        save(path, encode(dict(saved, message=saved["message"] + "\n\nChecked-by: alternate")))
+        refused = self.effect()
+        self.assertEqual(refused["status"], "refused")
+        self.assertIn("interrupted effect message was not issued", refused["cause"])
+        self.assertEqual(result["commit"], self.git("rev-parse", "HEAD"))
 
     def test_exhausted_budget_refuses_before_sandbox_replay(self):
         self.give()

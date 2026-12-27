@@ -3522,15 +3522,28 @@ def commit_message(iteration, files, reason, round_number=None):
     return f'fix({scope}): {origin}, {title}'
 
 
+def _public_change_fields(reverting):
+    return dict(effect='Restore the previously committed file content.' if reverting else '',
+                verification='' if reverting else 'The selected change passed its scoped test before application.')
+
+
 def public_change_message(*, reverting=False, files=None):
-    """Generate for the actual files. With no files, return the earlier recovery subject."""
+    """Describe approved components. The no-file compatibility form is for recovery only."""
+    if files is None:
+        return legacy_public_change_message(reverting=reverting)
+    return commit_service.file_change_message(
+        'revert' if reverting else 'fix', files, 'restore' if reverting else 'correct',
+        **_public_change_fields(reverting))
+
+
+def legacy_public_change_message(*, reverting=False, files=None):
+    """Reconstruct earlier receipt messages for exact recovery only."""
     if files is None:
         return ('revert(kb): withdraw an improvement after verification' if reverting else
                 'fix(kb): apply a verified improvement')
-    return commit_service.file_change_message(
+    return commit_service.legacy_file_change_message(
         'revert' if reverting else 'fix', files, 'restore' if reverting else 'correct',
-        effect='Restore the previously committed file content.' if reverting else '',
-        verification='' if reverting else 'The selected change passed its scoped test before application.')
+        **_public_change_fields(reverting))
 
 
 def commit_of_patch(root, patch, files, subject, tag, excluded=()):
@@ -4309,7 +4322,8 @@ def revert_change(context, change, folder):
     patch.write_text(diff.stdout, encoding='utf-8')
     tag = (context['outputs'].get('start') or {}).get('tag')
     revert = (commit_of_patch(root, patch, files, message, tag)
-              or commit_of_patch(root, patch, files, public_change_message(reverting=True), tag))
+              or commit_of_patch(root, patch, files, legacy_public_change_message(reverting=True, files=files), tag)
+              or commit_of_patch(root, patch, files, legacy_public_change_message(reverting=True), tag))
     if not revert:
         revert = commit_of_patch(root, patch, files, revert_message(iteration, change), tag)
     if not revert:

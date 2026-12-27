@@ -516,7 +516,14 @@ def validate_receipt(store, row, receipt):
     subject = dreamon.git(store, "show", "-s", "--format=%s", commit).stdout.strip()
     legacy = improve.commit_message(proposal["iteration"], files, proposal["reason"], proposal.get("round"))
     current = improve.public_change_message(files=files).splitlines()[0]
-    require(subject in (current, improve.public_change_message(), legacy), "interrupted effect message was not issued")
+    if "message" in receipt:
+        full = dreamon.git(store, "show", "-s", "--format=%B", commit)
+        require(isinstance(receipt["message"], str) and full.returncode == 0
+                and full.stdout.rstrip("\n") == receipt["message"], "interrupted effect message was not issued")
+    else:
+        generated = improve.legacy_public_change_message(files=files).splitlines()[0]
+        require(subject in (current, generated, improve.legacy_public_change_message(), legacy),
+                "interrupted effect message was not issued")
     _commit_matches(store, commit, grant["head"], patch, files, subject, improve)
     return commit
 
@@ -631,6 +638,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                                           verification=proof["replay"], isolation=proof["test_result"]["isolation"],
                                           reservation=row.get("reservation"), runner=row.get("runner"),
                                           branch=branch, project=store.key,
+                                          message=improve.public_change_message(files=files),
                                           identity=_receipt_identity(row),
                                           journal_links=row.get("journal_links"), scope=row.get("scope"),
                                           finding_revision=row.get("finding_revision"), cause_key=row.get("cause_key"))))
