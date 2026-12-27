@@ -644,37 +644,60 @@ def _resource_reviews(rows, state, store):
     return records
 
 
-def _actual_tokens(attempts):
-    attempts = list(attempts)
-    totals = Counter()
-    total_values = []
+_TOKEN_FIELDS = {"input_tokens": ("input_tokens", "prompt_tokens"),
+                 "output_tokens": ("output_tokens", "completion_tokens"),
+                 "total_tokens": ("total_tokens",)}
+
+
+def _token_values(attempt, summary):
+    usage = attempt.get("usage")
+    values = {}
+    for field, aliases in _TOKEN_FIELDS.items():
+        row = summary.setdefault(field, dict(observed="UNKNOWN", measured=0, eligible=0,
+                                             missing=0, invalid=0, conflicting=0))
+        row["eligible"] += 1
+        if usage is not None and type(usage) is not dict:
+            row["invalid"] += 1
+            continue
+        supplied = [usage[key] for key in aliases if usage and key in usage and usage[key] is not None]
+        if not supplied:
+            row["missing"] += 1
+            continue
+        valid = [value for value in supplied if type(value) is int and value >= 0]
+        if len(valid) != len(supplied):
+            row["invalid"] += 1
+        if not valid:
+            continue
+        if len(set(valid)) != 1:
+            row["conflicting"] += 1
+        # The canonical counter precedes provider aliases. Diagnostics can overlap coverage.
+        values[field] = valid[0]
+        row["observed"] = (row["observed"] if row["measured"] else 0) + valid[0]
+        row["measured"] += 1
+    return values
+
+
+def _token_report(summary):
+    complete = {key: row["observed"] for key, row in summary.items()
+                if row["measured"] == row["eligible"]}
+    covered = {"input_tokens", "output_tokens"} <= complete.keys()
+    return dict(token_subtotals=summary, actual_tokens=complete if covered else "UNKNOWN",
+                token_coverage="complete" if covered else "incomplete" if summary else "UNKNOWN")
+
+
+def _token_summary(attempts):
+    summary = {}
     for attempt in attempts:
-        usage = attempt.get("usage")
-        usage = usage if type(usage) is dict else {}
-        for key, aliases in (("input_tokens", ("input_tokens", "prompt_tokens")),
-                             ("output_tokens", ("output_tokens", "completion_tokens"))):
-            value = next((usage[name] for name in aliases
-                          if type(usage.get(name)) is int and usage[name] >= 0), None)
-            if value is not None:
-                totals[key] += value
-        total = usage.get("total_tokens")
-        total_values.append(total if type(total) is int and total >= 0 else None)
-    if _token_coverage(attempts) != "complete":
-        return "UNKNOWN"
-    if total_values and all(value is not None for value in total_values):
-        totals["total_tokens"] = sum(total_values)
-    return dict(totals) if totals else "UNKNOWN"
+        _token_values(attempt, summary)
+    return _token_report(summary)
+
+
+def _actual_tokens(attempts):
+    return _token_summary(attempts)["actual_tokens"]
 
 
 def _token_coverage(attempts):
-    attempts = list(attempts)
-    if not attempts:
-        return "UNKNOWN"
-    return "complete" if all(type(item.get("usage")) is dict and
-                             any(type(item["usage"].get(key)) is int and item["usage"][key] >= 0
-                                 for key in ("input_tokens", "prompt_tokens")) and
-                             any(type(item["usage"].get(key)) is int and item["usage"][key] >= 0
-                                 for key in ("output_tokens", "completion_tokens")) for item in attempts) else "incomplete"
+    return _token_summary(attempts)["token_coverage"]
 
 
 def _dispatch_usage(attempts):
@@ -697,9 +720,8 @@ def _dispatch_usage(attempts):
         return integer(value)
 
     model_fields = ("actual_model", "actual_model_version", "deployment_revision", "billing", "rate_version")
-    token_fields = {"input_tokens": ("input_tokens", "prompt_tokens"),
-                    "output_tokens": ("output_tokens", "completion_tokens"),
-                    "total_tokens": ("total_tokens",)}
+    token_fields = _TOKEN_FIELDS
+    summary = {}
     confirmed_states = {"VERIFIED", "FAILED", "QUARANTINED", "CANCELLED", "HELD"}
     summaries = defaultdict(lambda: (Counter(), Counter()))
     task_attempts = {}
@@ -717,10 +739,7 @@ def _dispatch_usage(attempts):
         counts["attempts"] += 1
         counts["verified"] += status == "VERIFIED"
         counts["pending"] += status not in confirmed_states
-        usage = attempt.get("usage")
-        usage = usage if isinstance(usage, dict) else {}
-        values = {field: next((value for alias in aliases if (value := integer(usage.get(alias))) is not None), None)
-                  for field, aliases in token_fields.items()}
+        values = _token_values(attempt, summary)
         values.update(charge=charge, elapsed_s=duration, retries=retries)
         for field, value in values.items():
             if value is not None:
@@ -752,8 +771,7 @@ def _dispatch_usage(attempts):
                            actual_tokens={field: complete[field] for field in token_fields},
                            observed=dict(totals), coverage={field: counts[field] for field in qty_fields}))
     usage = dispatch.usage({"attempts": task_attempts})
-    return dict(cohorts=usage["cohorts"], by_model=models, actual_tokens=_actual_tokens(attempts.values()),
-                token_coverage=_token_coverage(attempts.values()))
+    return dict(cohorts=usage["cohorts"], by_model=models, **_token_report(summary))
 
 
 def _retry_links(operations):

@@ -74,6 +74,26 @@ class ModelUsage(unittest.TestCase):
         self.assertEqual((recovered["cost_per_verified"], recovered["retries"], recovered["elapsed_s"]), (15, 1, 3))
         self.assertEqual(recovered["actual_tokens"]["total_tokens"], "UNKNOWN")
 
+    def test_partial_token_accounting_across_models_and_conflicting_aliases(self):
+        partial = self.attempt(actual_model="B", usage=dict(prompt_tokens=0, output_tokens=True))
+        conflict = self.attempt(usage=dict(input_tokens=2, prompt_tokens=4, completion_tokens=1))
+        usage = self.usage(self.attempt(), partial, conflict, self.attempt(usage=None))
+        self.assertEqual(usage["actual_tokens"], "UNKNOWN")
+        self.assertEqual(usage["token_coverage"], "incomplete")
+        summary = usage["token_subtotals"]
+        self.assertEqual(summary["input_tokens"], dict(observed=122, measured=3, eligible=4,
+                                                       missing=1, invalid=0, conflicting=1))
+        self.assertEqual(summary["output_tokens"], dict(observed=21, measured=2, eligible=4,
+                                                        missing=1, invalid=1, conflicting=0))
+        self.assertEqual(summary["total_tokens"]["observed"], 140)
+        self.assertEqual(summary["total_tokens"]["measured"], 1)
+        self.assertEqual(self.usage(partial)["token_subtotals"]["input_tokens"]["observed"], 0)
+        self.assertEqual(self.usage(partial)["token_subtotals"]["output_tokens"]["observed"], "UNKNOWN")
+        row, = self.usage(conflict)["by_model"]
+        self.assertEqual(row["actual_tokens"]["input_tokens"], 2)
+        self.assertEqual(row["actual_tokens"]["output_tokens"], 1)
+        self.assertEqual(self.usage(conflict)["token_coverage"], "complete")
+
     def test_pending_charge_and_zero_verified_have_unknown_ratio(self):
         with_pending, = self.usage(self.attempt(), self.attempt(status="RESULT", charge=2))["by_model"]
         self.assertEqual((with_pending["pending"], with_pending["charge"], with_pending["cost_per_verified"]),
