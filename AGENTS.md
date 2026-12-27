@@ -402,6 +402,16 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
    affects the 3D view, and a full output volume pauses writes while
    completed results remain readable.
 
+
+7. Account for every eligible input in queries, retrieval, traversal, intake,
+   project graphs and reporting. Apply the current owner's explicit scope and
+   access exclusions first. A fixed source-size or item-count limit must never
+   silently remove eligible work. When an actual host or resource limit pauses
+   work, report the covered portion, the limit and an exact continuation. If
+   continuation is unavailable, state the cause and how to recover. Keep
+   admission, extraction, evidence checks and runtime use separate. A selected
+   subset supports a claim only for its checked population.
+
 ## Git and workspace preservation
 
 

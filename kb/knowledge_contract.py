@@ -22,6 +22,18 @@ CURSOR_FIELD = {
     "additionalProperties": False,
     "description": "Pass the prior page cursor on the same reader with the original query and filters.",
 }
+IMPACT_FRONTIER_FIELDS = {
+    "frontier": {"type": "boolean", "description": "Use a private resumable frontier and return verified supporting edges."},
+    "after": {"type": "string", "description": "Exact frontier handle from the earlier page."},
+    "nodes": {"type": "integer", "minimum": 1},
+    "work": {"type": "integer", "minimum": 1},
+    "examined": {"type": "integer", "minimum": 1},
+    "milliseconds": {"type": "integer", "minimum": 1},
+    "database_work": {"type": "integer", "minimum": 1},
+    "path_work": {"type": "integer", "minimum": 1},
+    "path_targets": {"type": "array", "items": {"type": "string"}},
+}
+
 MEANING_FIELDS = {
     "definition_source": {"type": "string", "enum": ["catalog", "contract"],
                           "description": "Read the catalogue or the bundled vocabulary contract."},
@@ -38,8 +50,9 @@ def describe(tool):
     if tool in PAGED:
         properties["cursor"] = CURSOR_FIELD
     if tool == "impact":
-        properties["direction"] = {"type": "string", "enum": ["reverse"],
-                                   "description": "Follow dependents of the root."}
+        properties["direction"] = {"type": "string", "enum": ["reverse", "forward"],
+                                   "description": "Forward follows references and requires frontier=true."}
+        properties.update(IMPACT_FRONTIER_FIELDS)
     if tool == "meanings":
         properties.update(MEANING_FIELDS)
     return properties, dict(capability_id=CAPABILITIES[tool], read_versions=[VERSION],
@@ -67,8 +80,17 @@ def start(tool, arguments):
         if "offset" in args or "snapshot" in args:
             raise ValueError("send the cursor or the offset and snapshot")
         args.update(cursor)
-    if tool == "impact" and args.pop("direction", "reverse") != "reverse":
-        raise ValueError("impact supports reverse direction")
+    if tool == "impact":
+        frontier = args.get("frontier", False)
+        if frontier is True:
+            if {"offset", "snapshot"} & args.keys():
+                raise ValueError("private frontier uses its after handle instead of offset and snapshot")
+        else:
+            if frontier is not False or (IMPACT_FRONTIER_FIELDS.keys() - {"frontier"}) & args.keys():
+                raise ValueError("private frontier controls require frontier=true and its after handle")
+            if args.pop("direction", "reverse") != "reverse":
+                raise ValueError("impact supports reverse direction unless frontier=true")
+            args.pop("frontier", None)
     if tool == "search_kbs" and (args.get("access", "local") != "local"
                                   or args.get("public_query") or args.get("dbpedia_resource")):
         raise ValueError("version 1 search requires local access")
@@ -116,7 +138,9 @@ def finish(tool, data, versioned):
         payload = dict(payload)
         result["result"] = payload
     if tool == "impact":
-        payload["direction"] = "reverse"
+        payload.setdefault("direction", "reverse")
+        if payload.get("frontier") is True:
+            return result
     page = payload.get("page")
     if isinstance(page, dict):
         payload["page"] = page = dict(page)

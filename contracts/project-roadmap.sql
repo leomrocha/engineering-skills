@@ -28,7 +28,7 @@ CREATE INDEX roadmap_kind ON roadmap_revisions(kind, id, revision);
 CREATE TABLE roadmap_relationships (
     owner_id TEXT NOT NULL,
     owner_revision INTEGER NOT NULL,
-    relation TEXT NOT NULL CHECK (relation IN ('dependency','supersedes','acceptance_criterion','implementation','verification','observed_use','decision','progress')),
+    relation TEXT NOT NULL CHECK (relation IN ('dependency','supersedes','acceptance_criterion','comparison','implementation','verification','observed_use','decision','rationale','runtime_result','progress')),
     target_owner TEXT NOT NULL CHECK (target_owner IN ('roadmap','inventory','journal')),
     target_kind TEXT NOT NULL,
     target_id TEXT NOT NULL,
@@ -39,3 +39,11 @@ CREATE TABLE roadmap_relationships (
 );
 
 CREATE INDEX roadmap_target ON roadmap_relationships(target_owner, target_id, target_revision);
+
+CREATE TABLE roadmap_coherence (
+    id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    evidence TEXT NOT NULL,
+    PRIMARY KEY (id, revision),
+    FOREIGN KEY (id, revision) REFERENCES roadmap_revisions(id, revision)
+);

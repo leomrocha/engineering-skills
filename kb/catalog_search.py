@@ -2884,60 +2884,137 @@ def _facts_of_proofs(tables):
             'SELECT fact_id FROM uses ORDER BY fact_id')
 
 
-def _incoming(db, tables, key, selected, predicates):
-    """Yield (relation, dependent key, confirm) for each stored link of a selected name to key, in a fixed order.
-
-    The SQL reads every selected link with no row limit: the caller counts the links and applies the limits.
-    """
-    alias, kind, ident, revision = key
+def _incoming_queries(tables, key, selected, predicates):
+    """Describe each indexed reverse-link query in legacy order with a stable row identity."""
+    _, kind, ident, revision = key
     if kind == 'statement':
         if 'source-statement' in selected and 'src_source_passage' in tables:
-            yield from (('source-statement', (alias, 'passage', r[0], None), False) for r in db.execute(
-                'SELECT passage_id FROM src_source_passage WHERE statement_id=? ORDER BY passage_id', (ident,)))
+            yield 'source-statement', 'passage', False, (
+                'SELECT passage_id AS ident, 0 AS revision, \'\' AS variant FROM src_source_passage WHERE statement_id=?', (ident,))
         if 'source-statement' in selected and 'resource_revision' in tables:
-            yield from (('source-statement', (alias, 'resource', r[0], r[1]), False) for r in db.execute(
-                'SELECT resource_id,revision FROM resource_revision WHERE statement_id=? ORDER BY resource_id,revision',
-                (ident,)))
+            yield 'source-statement', 'resource', False, (
+                "SELECT resource_id AS ident, revision, '' AS variant FROM resource_revision WHERE statement_id=?", (ident,))
         if predicates and 'statement_relationship' in tables:
-            yield from ((r[1], (alias, 'statement', r[0], None), False) for r in db.execute(
-                'SELECT subject_id,predicate FROM statement_relationship WHERE object_id=? '
-                'AND predicate IN (SELECT value FROM json_each(?)) ORDER BY subject_id,predicate',
-                (ident, json.dumps(list(selected)))))
+            yield None, 'statement', False, (
+                'SELECT subject_id AS ident, 0 AS revision, predicate AS variant FROM statement_relationship '
+                'WHERE object_id=? AND predicate IN (SELECT value FROM json_each(?))', (ident, json.dumps(list(selected))))
         if 'media-source-statement' in selected and 'media_reference' in tables:
-            yield from (('media-source-statement', (alias, 'media', r[0], None), False) for r in db.execute(
-                'SELECT media_reference_id FROM media_reference WHERE source_statement_id=? ORDER BY media_reference_id',
-                (ident,)))
+            yield 'media-source-statement', 'media', False, (
+                "SELECT media_reference_id AS ident, 0 AS revision, '' AS variant FROM media_reference WHERE source_statement_id=?",
+                (ident,))
     elif kind == 'passage':
-        if 'kb_fact' in tables and {'asserted-passage', 'direct_attestations'} & set(selected):
-            if 'asserted-passage' in selected:
-                for row in facts_of_passage(db, tables, ident):
-                    yield 'asserted-passage', (alias, 'fact', row[0], None), False
-            if 'direct_attestations' in selected:
-                from fact_attestations import OCCURRENCE_PREFIX
-                params = (ident, ident, len(OCCURRENCE_PREFIX), OCCURRENCE_PREFIX,
-                          len(OCCURRENCE_PREFIX), OCCURRENCE_PREFIX)
-                for row in db.execute(
-                        'SELECT fact_id FROM kb_fact WHERE passage_id=? UNION '
-                        'SELECT f.fact_id FROM kb_fact f WHERE f.subject IN ('
-                        'SELECT o.object FROM kb_fact o WHERE o.passage_id=? AND substr(o.subject,1,?)=?) '
-                        'AND substr(f.subject,1,?)<>? ORDER BY fact_id', params):
-                    yield 'direct_attestations', (alias, 'fact', row[0], None), True
+        if 'kb_fact' in tables and 'asserted-passage' in selected:
+            further = (" UNION SELECT fact_id,0,'' FROM src_fact_passage WHERE passage_id=?1 AND status='active'"
+                       if 'src_fact_passage' in tables else '')
+            yield 'asserted-passage', 'fact', False, (
+                "SELECT fact_id AS ident,0 AS revision,'' AS variant FROM kb_fact WHERE passage_id=?1" + further, (ident,))
+        if 'kb_fact' in tables and 'direct_attestations' in selected:
+            from fact_attestations import OCCURRENCE_PREFIX
+            yield 'direct_attestations', 'fact', True, (
+                "SELECT fact_id AS ident,0 AS revision,'' AS variant FROM kb_fact WHERE passage_id=? UNION "
+                "SELECT f.fact_id,0,'' FROM kb_fact f WHERE f.subject IN ("
+                'SELECT o.object FROM kb_fact o WHERE o.passage_id=? AND substr(o.subject,1,?)=?) '
+                'AND substr(f.subject,1,?)<>?',
+                (ident, ident, len(OCCURRENCE_PREFIX), OCCURRENCE_PREFIX, len(OCCURRENCE_PREFIX), OCCURRENCE_PREFIX))
         if 'inferred_support' in selected and {'kb_fact', 'kb_fact_trace', 'kb_fact_premise'} <= tables:
-            yield from (('inferred_support', (alias, 'fact', r[0], None), True) for r in db.execute(
-                _facts_of_proofs(tables), (ident,)))
+            yield 'inferred_support', 'fact', True, (
+                "SELECT fact_id AS ident,0 AS revision,'' AS variant FROM (" + _facts_of_proofs(tables) + ')', (ident,))
         if 'media-source-passage' in selected and 'media_reference' in tables:
-            yield from (('media-source-passage', (alias, 'media', r[0], None), False) for r in db.execute(
-                'SELECT media_reference_id FROM media_reference WHERE passage_id=? ORDER BY media_reference_id',
-                (ident,)))
+            yield 'media-source-passage', 'media', False, (
+                "SELECT media_reference_id AS ident,0 AS revision,'' AS variant FROM media_reference WHERE passage_id=?",
+                (ident,))
     elif kind == 'resource' and 'resource_link' in tables:
-        yield from ((r[2], (alias, 'resource', r[0], r[1]), False) for r in db.execute(
-            'SELECT resource_id,revision,relation FROM resource_link WHERE target_id=? AND target_revision=? '
-            'AND relation IN (SELECT value FROM json_each(?)) ORDER BY resource_id,revision,relation',
-            (ident, revision, json.dumps(list(selected)))))
+        yield None, 'resource', False, (
+            'SELECT resource_id AS ident,revision,relation AS variant FROM resource_link '
+            'WHERE target_id=? AND target_revision=? AND relation IN (SELECT value FROM json_each(?))',
+            (ident, revision, json.dumps(list(selected))))
     elif kind == 'fact' and 'proof-premise-N' in selected and 'kb_fact_premise' in tables:
-        yield from ((f'proof-premise-{r[1]}', (alias, 'fact', r[0], None), False) for r in db.execute(
-            'SELECT fact_id,position FROM kb_fact_premise WHERE premise_fact_id=? ORDER BY fact_id,position',
-            (ident,)))
+        yield 'proof-premise-N', 'fact', False, (
+            'SELECT fact_id AS ident,0 AS revision,position AS variant FROM kb_fact_premise WHERE premise_fact_id=?',
+            (ident,))
+
+
+def _outgoing_queries(reader, key, selected, predicates, computed):
+    """Describe verified forward links using the same stable lane and row identities as reverse links."""
+    _, kind, ident, revision = key
+    tables = reader.tables
+    if kind == 'statement' and predicates and 'statement_relationship' in tables:
+        yield None, 'statement', False, (
+            'SELECT object_id AS ident,0 AS revision,predicate AS variant FROM statement_relationship '
+            'WHERE subject_id=? AND predicate IN (SELECT value FROM json_each(?))', (ident, json.dumps(list(selected))))
+    elif kind == 'resource':
+        if 'source-statement' in selected:
+            yield 'source-statement', 'statement', False, (
+                "SELECT statement_id AS ident,0 AS revision,'' AS variant FROM resource_revision "
+                'WHERE resource_id=? AND revision=?', (ident, revision))
+        if 'resource_link' in tables:
+            yield None, 'resource', False, (
+                'SELECT target_id AS ident,target_revision AS revision,relation AS variant FROM resource_link '
+                'WHERE resource_id=? AND revision=? AND relation IN (SELECT value FROM json_each(?))',
+                (ident, revision, json.dumps(list(selected))))
+    elif kind == 'fact':
+        if 'asserted-passage' in selected:
+            extra = (" UNION SELECT passage_id,0,'' FROM src_fact_passage WHERE fact_id=?1 AND status='active'"
+                     if 'src_fact_passage' in tables else '')
+            yield 'asserted-passage', 'passage', False, (
+                "SELECT passage_id AS ident,0 AS revision,'' AS variant FROM kb_fact "
+                'WHERE fact_id=?1 AND passage_id IS NOT NULL' + extra, (ident,))
+        for relation in ('direct_attestations', 'inferred_support'):
+            if relation in selected:
+                if relation not in computed:
+                    computed[relation] = sorted({row['passage_id'] for row in reader.record(key).get(relation, ())})
+                yield relation, 'passage', False, computed[relation]
+        if 'proof-premise-N' in selected and 'kb_fact_premise' in tables:
+            yield 'proof-premise-N', 'fact', False, (
+                'SELECT premise_fact_id AS ident,0 AS revision,position AS variant FROM kb_fact_premise WHERE fact_id=?',
+                (ident,))
+    elif kind in {'media', 'passage'}:
+        record = reader.record(key)
+        for relation, far_kind, field in (
+                (('source-statement', 'statement', 'statement_id'),) if kind == 'passage' else (
+                    ('media-source-statement', 'statement', 'source_statement_id'),
+                    ('media-source-passage', 'passage', 'passage_id'))):
+            if relation in selected and record.get(field):
+                yield relation, far_kind, False, [record[field]]
+
+
+def _impact_rows(db, alias, sources, position=None):
+    """Read the next keyset row without replaying earlier endpoints of the current node."""
+    from bisect import bisect_right
+
+    offset, after = position if position is not None else (0, None)
+    for lane, (relation, kind, confirm, source) in enumerate(sources):
+        if lane < offset:
+            continue
+        key = after if offset == lane else None
+        if isinstance(source, list):
+            index = bisect_right(source, key[0]) if key is not None else 0
+            rows = [(source[index], 0, '')] if index < len(source) else []
+        else:
+            sql, params = source
+            if key is not None:
+                sql = 'SELECT * FROM (' + sql + ') WHERE (ident,revision,variant)>(?,?,?)'
+                if '?1' in sql:
+                    # The compound query intentionally shares its first bound parameter.
+                    sql = sql.replace('>(?,?,?)', '>(?2,?3,?4)')
+                params = (*params, *key)
+            sql += ' ORDER BY ident,revision,variant'
+            if position is not None:
+                sql += ' LIMIT 1'
+            rows = db.execute(sql, params)
+        for row in rows:
+            ident, revision, variant = row
+            name = f'proof-premise-{variant}' if relation == 'proof-premise-N' else relation or variant
+            item = (name, (alias, kind, ident, revision if kind == 'resource' else None), confirm)
+            if position is None:
+                yield item
+            else:
+                yield [lane, list(row)], item
+                return
+
+
+def _incoming(db, tables, key, selected, predicates, position=None):
+    yield from _impact_rows(db, key[0], _incoming_queries(tables, key, selected, predicates), position)
 
 
 def _confirmed(relation, record, key):
@@ -3057,7 +3134,7 @@ def impact_kinds(info):
 
 
 def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nodes=None,
-           max_edges=None, today=None, wrap=None):
+           max_edges=None, today=None, wrap=None, cursor_store=None):
     """List the records that depend on one record through stored links, level by level, read-only.
 
     A request without a date gets no date. The reply then gives the validity dates of the dependents of the page.
@@ -3104,6 +3181,9 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
             today = date.fromisoformat(args['as_of']).isoformat()
         except (TypeError, ValueError):
             raise ValueError(f"as_of must be a date in the form YYYY-MM-DD, for example 2026-12-20; the call gives {args['as_of']!r}") from None
+    if args.get('frontier') is True:
+        return _impact_frontier(databases, catalog, dispatch, records, db, tables, args, selected, predicates,
+                                before, today, cursor_store=cursor_store)
     result = _impact_levels(databases, dispatch, records, db, tables, args, selected, predicates, depth, limit,
                             offset, max_nodes, max_edges, today, observe)
     if before != catalog_revision(db, catalog[alias])[0]:
@@ -3114,6 +3194,125 @@ def impact(databases, catalog, dispatch, records, args, observe=None, *, max_nod
         result.update(detail='references', root=reference_row(result['root'], versions), dependents=[])
         return compact_page(result, rows, 'dependents', wire_limit=wire_limit,
                             diagnostic_tool='impact', wrap=wrap, dates=shown_dates(result, rows))
+    return result
+
+
+def _impact_frontier(databases, catalog, dispatch, records, db, tables, args, selected, predicates, revision, today,
+                     *, cursor_store=None):
+    """Continue a bounded verified traversal of exactly one admitted local catalogue."""
+    from harness import policy, project_inventory as traversal
+    from harness.state import Store, digest, require
+
+    require(isinstance(db, sqlite3.Connection), 'private impact frontier requires a local SQLite catalogue')
+    store = cursor_store or Store()
+
+    def access():
+        current = policy.resolve(store, store.snapshot())
+        require('local' in current['locations'], 'local catalogue access is disallowed by current policy')
+        return digest([store.actor, store.key, store.session,
+                       {name: value for name, value in current.items() if name not in {'revision', 'generation'}}])
+
+    binding = access()
+    alias, kind, ident = args['kb'], args['kind'], args['id']
+    direction, depth = args.get('direction', 'reverse'), args.get('depth') or 2**63 - 1
+    edge_limit, work = args.get('limit') or 80, args.get('work', 200)
+    traversal._trace_limits(direction, depth, edge_limit, work, list(selected))
+    options = traversal._traversal_options(args.get('nodes'), args.get('examined'), args.get('reply_bytes', SEARCH_WIRE_LIMIT),
+                                           args.get('milliseconds', 2000), args.get('path_targets', []),
+                                           args.get('path_work', 200), args.get('database_work'))
+    reader = _Reader(databases, dispatch, records, db, tables, today)
+    root_record = reader.record((alias, kind, ident, args.get('rev')))
+    root = node(alias, kind, root_record)
+    def key(ref):
+        return json.dumps(ref, ensure_ascii=True, separators=(',', ':'))
+
+    anchor = key(root)
+    snapshot = revision if revision is not None else digest(['in-memory SQLite', id(db), db.total_changes])
+    query = ['knowledge-impact', anchor, direction, depth, list(selected), today, options['path_targets']]
+    partial = (traversal._resume(store, args['after'], binding, snapshot, query) if args.get('after')
+               else dict(queue=[[anchor, 0, '']], visited=[anchor], spent=0, anchor=anchor))
+    computed = dict(partial.get("computed_targets", {}))
+    unavailable = 0
+
+    def resolve(value):
+        exact = tuple(json.loads(value))
+        row = reader.record(exact)
+        match = shaped(exact, row)
+        ref = dict(kb=exact[0], kind=exact[1], id=exact[2], revision=exact[3],
+                   source_revision=snapshot, digest=record_digest(db, exact[1], exact[2], exact[3]))
+        from knowledge_contract import with_pinned_expand
+        return with_pinned_expand(dict(reference_row(match, {alias: snapshot}), reference=ref))
+
+    def options_at(current, position):
+        offset = json.loads(position) if position else (0, None)
+        if direction == 'reverse':
+            return next(_incoming(db, tables, current, selected, predicates, offset), None)
+        current_key = key(current)
+        sources = _outgoing_queries(reader, current, selected, predicates, computed.setdefault(current_key, {}))
+        row = next(_impact_rows(db, current[0], sources, offset), None)
+        if row is None:
+            computed.pop(current_key, None)
+        return row
+
+    def neighbors(current_key, position):
+        nonlocal unavailable
+        current = tuple(json.loads(current_key))
+        item = options_at(current, position)
+        if item is None:
+            return None
+        new_position, (relation, endpoint, confirm) = item
+        next_position = key(new_position)
+        name = 'proof-premise-N' if relation.startswith('proof-premise-') else relation
+        if name not in selected or endpoint == current:
+            return next_position, None, None, True
+        source, target = (current, endpoint) if direction == 'forward' else (endpoint, current)
+        try:
+            reader.record(endpoint)
+            fields = reader.fields(source)
+            if confirm and relation == 'inferred_support' and not reader.proof.available:
+                unavailable += 1
+                return next_position, None, None, True
+            if confirm and not reader.confirmed(relation, source, target, fields):
+                return next_position, None, None, True
+        except ERRORS:
+            if monitor.reason:
+                raise
+            unavailable += 1
+            return next_position, None, None, True
+        link = dict(source=list(source), relation=relation, target=list(target))
+        link.update({name: fields[name] for name in ('origin', 'verification_status') if fields[name] is not None})
+        edge_id = digest([snapshot, link])
+        ref = dict(kb=alias, kind='impact-edge', id=edge_id, source_revision=snapshot, digest=edge_id)
+        return next_position, dict(link, reference=ref, disposition='verified', path_edge=link), key(endpoint), True
+
+    with traversal.TraversalWork(options['database_work'], options['milliseconds']).observe(db) as monitor:
+        result, remaining = traversal._bounded_trace(
+            partial, neighbors, resolve, filters=(), depth=depth, limit=edge_limit, work=work,
+            candidates=False, monitor=monitor, legacy_paths=True, **options)
+    require(binding == access() and revision == catalog_revision(db, catalog[alias])[0],
+            'catalogue revision or access changed, restart impact')
+    accumulated = partial.get('unavailable', 0) + unavailable
+    missing_producers = sorted(set(selected) & {'media-source-passage', 'media-source-statement'}) if (
+        'media_reference' not in tables) else []
+    result.update(frontier=True, direction=direction, snapshot=snapshot, as_of=today, relations=list(selected),
+                  root=resolve(anchor), dependents=result.pop('nodes'), total_complete=not remaining and accumulated == 0 and not missing_producers,
+                  total=result['coverage']['visited'] - 1, unavailable_candidates=accumulated,
+                  outcome='incomplete' if remaining or accumulated or missing_producers else 'complete')
+    if missing_producers:
+        result['unavailable_relationship_producers'] = missing_producers
+    result['page'] = dict(has_more=bool(remaining), coverage='paged' if remaining else
+                          'incomplete' if accumulated or missing_producers else 'complete')
+    if remaining:
+        remaining['unavailable'] = accumulated
+        remaining['computed_targets'] = {key: value for key, value in computed.items() if value}
+        try:
+            handle = traversal._cursor(store, binding, snapshot, query, remaining)
+            result['coverage']['cursor'] = traversal._cursor_details(store, handle)
+        except (OSError, ValueError):
+            result.update(limit_reason='cursor-storage', recovery='Restart the same scoped read when storage is available.')
+            result['page']['coverage'] = 'incomplete'
+        else:
+            result['next'] = dict(tool='impact', arguments=dict(args, operation_version='1', after=handle))
     return result
 
 

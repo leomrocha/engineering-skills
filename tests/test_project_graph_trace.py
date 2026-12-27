@@ -150,6 +150,39 @@ class PairTraceTests(unittest.TestCase):
                 answer = paired.trace(self.store, root=self.item)
                 self.assertIn(f"feature-{first}", {row["reference"]["id"] for row in answer["nodes"]})
 
+    def test_publication_interruption_and_lost_ack_recover_same_update_id(self):
+        previous = graph.selection(self.store)
+        tracked = self.project / "pkg" / "caller.py"
+        tracked.write_text("from . import subject\n# interrupted publication\n")
+        ident = digest("interrupted-selection")
+        save_manifest = graph.save
+
+        def fail_before_selection(path, raw):
+            if path.name == "selection.json":
+                raise OSError("fixture interrupted before selection")
+            return save_manifest(path, raw)
+
+        with patch.object(graph, "save", side_effect=fail_before_selection):
+            with self.assertRaisesRegex(OSError, "before selection"):
+                inventory.refresh(self.store, ident)
+        self.assertEqual(graph.selection(self.store), previous)
+        self.assertEqual(paired.trace(self.store, root=self.item)["selection_generation"], previous["generation"])
+
+        def lose_acknowledgment(path, raw):
+            save_manifest(path, raw)
+            if path.name == "selection.json":
+                raise OSError("fixture lost acknowledgment")
+
+        with patch.object(graph, "save", side_effect=lose_acknowledgment):
+            with self.assertRaisesRegex(OSError, "lost acknowledgment"):
+                inventory.refresh(self.store, ident)
+        committed = graph.selection(self.store)
+        receipt = inventory.refresh(self.store, ident)
+        self.assertEqual(receipt, committed["updates"][ident])
+        self.assertEqual(receipt["pair_status"], "SELECTED")
+        self.assertEqual(committed["generation"], previous["generation"] + 1)
+        self.assertEqual(graph.selection(self.store), committed)
+
     def test_exact_forward_crosses_all_owners_and_hides_another_session(self):
         answer = paired.trace(self.store, root=self.milestone_ref, direction="forward", depth=3)
         owners = {node["reference"]["owner"] for node in answer["nodes"]}
@@ -223,6 +256,75 @@ class PairTraceTests(unittest.TestCase):
             with self.subTest(root=root), self.assertRaises(ValueError):
                 paired.trace(self.store, root=root)
         self.assertEqual(inventory.read(self.store, mode="source", path="pkg/subject.py")["status"], "FOUND")
+
+    def test_denied_roadmap_neighbor_uses_the_same_logical_budget_as_an_empty_feature(self):
+        empty = self.assertion("empty", "feature", [])
+        links = []
+        with self.store.transaction() as state:
+            for index in range(64):
+                ident = f"hidden-decision-{index:02d}"
+                record = dict(actor=self.store.actor, project=self.store.key, session="another",
+                              sequence=index + 10, record=dict(kind="option_choice"), authority="owner-private journal")
+                state["decision_events"][ident] = record
+                links.append(self.link("decision", self.pin("journal", "decision", ident, index + 10, digest(record))))
+        hidden = self.assertion("denied-only", "feature", links)
+        self.publish([self.feature, self.milestone, empty, hidden])
+        results = []
+        for record in (empty, hidden):
+            root = self.pin("roadmap", "feature", record["id"], 1, digest(record))
+            response = paired.trace(self.store, root=root, direction="forward", work=1, candidates=True)
+            result = {key: response.get(key) for key in ("edges", "nodes", "has_more", "limit_reason", "next")}
+            result.update({key: response["coverage"][key] for key in
+                           ("edge_queries", "examined_candidates", "database_work")})
+            results.append(result)
+        self.assertEqual(results[0], results[1])
+        self.assertFalse(results[1]["has_more"])
+        self.assertEqual(results[1]["database_work"]["observation"], "private")
+        self.assertNotIn("observed_minimum", results[1]["database_work"])
+        self.assertNotIn("query_calls", results[1]["database_work"])
+        isolated = paired.trace(self.store, root=self.feature_ref, direction="forward", relations=["decision"])
+        self.assertEqual([edge["target"]["id"] for edge in isolated["edges"]], ["choice"])
+
+    def test_filtered_forty_rows_and_520_visible_links_resume_across_each_boundary(self):
+        total = 520
+        allowed = {}
+        denied = {}
+        with self.store.transaction() as state:
+            for index in range(total + 40):
+                visible = index >= 40
+                name = (f"z-{index - 40:03d}" if visible else f"a-hidden-{index:03d}")
+                record = dict(actor=self.store.actor, project=self.store.key,
+                              session=self.store.session if visible else 'another', sequence=index + 10,
+                              record=dict(kind="option_choice"), authority="owner-private journal")
+                state["decision_events"][name] = record
+                (allowed if visible else denied)[name] = self.pin("journal", "decision", name, index + 10, digest(record))
+        root = self.assertion("wide", "feature", [self.link("decision", value) for value in (*denied.values(), *allowed.values())])
+        self.publish([self.feature, self.milestone, root])
+        reference = self.pin("roadmap", "feature", "wide", 1, digest(root))
+        base = dict(root=reference, direction="forward", depth=1, relations=["decision"],
+                    work=1_000, reply_bytes=2_000_000)
+        first = paired.trace(self.store, **dict(base, limit=1))
+        self.assertEqual([row["target"]["id"] for row in first["edges"]], ["z-000"])
+        self.assertEqual(first["coverage"]["examined_candidates"], 1)
+        self.assertEqual(first["coverage"]["edge_queries"], 1)
+        self.assertNotIn("a-hidden", json.dumps(first))
+        for field, reason, bounds in (("nodes", "node-page", (199, 200, 201)),
+                                      ("limit", "edge-page", (499, 500, 501))):
+            for bound in bounds:
+                with self.subTest(budget=field, bound=bound):
+                    args = dict(base, limit=total + 1)
+                    args[field] = bound
+                    seen = []
+                    while args:
+                        page = paired.trace(self.store, **args)
+                        if not seen:
+                            self.assertEqual(page["limit_reason"], reason)
+                            self.assertEqual(len(page["edges"]), bound)
+                        seen.extend(row["target"]["id"] for row in page["edges"])
+                        args = page.get("next", {}).get("arguments")
+                    self.assertEqual(seen, list(allowed))
+        reverse = paired.trace(self.store, root=allowed["z-519"], direction="reverse", depth=1)
+        self.assertEqual([row["source"]["id"] for row in reverse["edges"]], ["wide"])
 
     def test_stale_plan_links_remain_candidates_only(self):
         self.plan.write_text("# Source changed\nThe asserted feature is under review.\n")

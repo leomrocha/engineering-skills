@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -9,6 +10,7 @@ import re
 import sqlite3
 import stat
 from tempfile import TemporaryDirectory
+import time
 
 from . import policy
 from .state import digest, encode, private, require, save, unique_object
@@ -82,12 +84,7 @@ def _json(path):
         return json.load(stream, object_pairs_hook=unique_object)
 
 
-def owner_scope(store):
-    state = store.snapshot()
-    effective = policy.resolve(store, state)
-    require(effective["harness"] and "local" in effective["locations"], "project graph access unavailable")
-    _direct_directory(store.base)
-    scope = _json(store.base / "project-graph-policy.json")
+def _validate_scope(scope):
     require(type(scope) is dict and scope.keys() <= {"version", "include", "exclude", "bootstrap", "identities",
                                                      "auto_refresh", "private_sources"}
             and scope.get("version") == 1, "unsupported project graph owner scope")
@@ -108,10 +105,64 @@ def owner_scope(store):
     require(type(identities) is dict and all(visible(scope, name) and type(ident) is str and HEX.fullmatch(ident)
                                             for name, ident in identities.items())
             and len(identities.values()) == len(set(identities.values())), "invalid owner-issued graph identities")
+    return scope
+
+
+def owner_scope(store):
+    effective = policy.resolve(store, store.snapshot())
+    require(effective["harness"] and "local" in effective["locations"], "project graph access unavailable")
+    _direct_directory(store.base)
+    scope = _validate_scope(_json(store.base / "project-graph-policy.json"))
     binding = digest([store.actor, store.key, store.session, scope, effective])
     declared = digest([store.key, *_source_scope(scope)])
     return scope, binding, declared
 
+
+
+
+def _raw_scope(path):
+    try:
+        with file(path) as existing:
+            return existing.read()
+    except FileNotFoundError:
+        return None
+
+
+def configure_all_tracked(store, *, expected, exclude=None):
+    """Apply an explicit owner setup decision with an exact prior policy and recovery bytes."""
+    require(expected is None or isinstance(expected, str) and HEX.fullmatch(expected), "invalid prior graph policy digest")
+    require(exclude is None or type(exclude) is list, "invalid graph exclusions")
+    private(store.base)
+    path = store.base / "project-graph-policy.json"
+    with _locked(store):
+        effective = policy.resolve(store, store.snapshot())
+        require(effective["harness"] and "local" in effective["locations"], "project graph access unavailable")
+        before = _raw_scope(path)
+        prior_digest = digest(before) if before is not None else None
+        require(expected == prior_digest, "graph owner policy changed; read current scope before applying")
+        require(before is None or exclude is None, "retain current explicit graph exclusions on scope expansion")
+        if before is None:
+            prior = dict(version=1, include=["."], exclude=exclude or [])
+        else:
+            prior = _validate_scope(json.loads(before, object_pairs_hook=unique_object))
+        candidate = _validate_scope(dict(prior, include=["."]))
+        if before is not None and candidate == prior:
+            return dict(status="UNCHANGED", policy_sha256=prior_digest, prior_policy_sha256=prior_digest)
+        if before is not None:
+            backups = private(root(store) / "owner-policy-history")
+            previous = backups / (prior_digest + ".json")
+            if previous.exists():
+                with file(previous) as retained:
+                    require(retained.read() == before, "graph policy recovery bytes differ")
+            else:
+                save(previous, before)
+        require(_raw_scope(path) == before, "graph owner policy changed before publication")
+        current = policy.resolve(store, store.snapshot())
+        require(current["harness"] and "local" in current["locations"], "project graph access changed before configuration")
+        raw = encode(candidate)
+        save(path, raw)
+        require(_json(path) == candidate, "graph owner policy readback differs")
+        return dict(status="CONFIGURED", policy_sha256=digest(raw), prior_policy_sha256=prior_digest)
 
 def _source_scope(scope):
     included = [scope["include"], scope["exclude"]]
@@ -151,8 +202,9 @@ def source_stamp(store, scope, name):
     return None
 
 
-def source_bytes(store, scope, name, maximum):
-    """Read a direct authorized source without following any path link."""
+
+@contextmanager
+def _opened_source(store, scope, name):
     with _source_parent(store, scope, name) as (directory, leaf):
         fd = os.open(leaf, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
         with os.fdopen(fd, "rb") as stream:
@@ -160,15 +212,42 @@ def source_bytes(store, scope, name, maximum):
             require(stat.S_ISREG(info.st_mode), "source must be a direct regular file")
             if relative(name).parts[0] in PRIVATE_SOURCE_ROOTS:
                 require(info.st_nlink == 1, "private source must have one name")
-            if info.st_size > maximum:
-                return None
-            raw = stream.read(maximum + 1)
+            yield stream, info
             final = os.fstat(stream.fileno())
-            if (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (
-                    final.st_size, final.st_mtime_ns, final.st_ctime_ns):
+            current = os.stat(leaf, dir_fd=directory, follow_symlinks=False)
+            if _stream_stamp(info) != _stream_stamp(final) or _stream_stamp(info) != _stream_stamp(current):
                 raise SourceChanged("source changed during read")
-            return raw if len(raw) <= maximum else None
 
+
+def _stream_stamp(info):
+    return [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink]
+
+
+def source_bytes(store, scope, name, maximum):
+    """Read an authorized regular file within the caller's in-memory budget."""
+    with _opened_source(store, scope, name) as (stream, info):
+        if info.st_size > maximum:
+            return None
+        raw = stream.read(maximum + 1)
+        return raw if len(raw) <= maximum else None
+
+
+def source_page(store, scope, name, *, offset=0, maximum=8192, stamp=None, until=None):
+    """Check a complete source digest using bounded memory and read one page of its bytes."""
+    with _opened_source(store, scope, name) as (stream, info):
+        current = _stream_stamp(info)
+        require(stamp is None or stamp == current, "exact source revision changed during continuation")
+        require(0 <= offset <= info.st_size and 0 <= maximum <= 1_048_576, "invalid source page position or size")
+        sha256 = None
+        if stamp is None:
+            full = hashlib.sha256()
+            for block in iter(lambda: stream.read(1_048_576), b""):
+                if until is not None and time.monotonic() >= until:
+                    raise TimeoutError("source byte verification reached the current deadline")
+                full.update(block)
+            sha256 = full.hexdigest()
+        stream.seek(offset)
+        return dict(data=stream.read(maximum), digest=sha256, size=info.st_size, stamp=current)
 
 def root(store, *, create=False):
     path = store.base / "project-graph"
@@ -201,30 +280,65 @@ def open_member(store, manifest, member):
     artifact = manifest["members"].get(member, {}).get("digest")
     require(bool(artifact), f"project graph {member} snapshot unavailable")
     path = path_for(store, member, artifact)
+    def recheck(stream, original):
+        require(_stream_stamp(os.fstat(stream.fileno())) == original == _stream_stamp(path.lstat()),
+                f"project graph {member} snapshot changed during read")
+
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA trusted_schema = OFF")
-            stamp = db.execute("SELECT project,member,scope,policy_revision,version FROM graph_snapshot").fetchone()
-            selected = manifest["members"][member]
-            require(stamp is not None and tuple(stamp) == (store.key, member, selected["scope"], selected["policy_revision"], 1),
-                    "project graph member binding mismatch")
-            yield db
+        with file(path) as stream:
+            original = _stream_stamp(os.fstat(stream.fileno()))
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == artifact,
+                    f"project graph {member} snapshot digest mismatch")
+            recheck(stream, original)
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA trusted_schema = OFF")
+                stamp = db.execute("SELECT project,member,scope,policy_revision,version FROM graph_snapshot").fetchone()
+                selected = manifest["members"][member]
+                require(stamp is not None and tuple(stamp) == (store.key, member, selected["scope"], selected["policy_revision"], 1),
+                        "project graph member binding mismatch")
+                recheck(stream, original)
+                yield db
+                recheck(stream, original)
     except sqlite3.Error as error:
         raise ValueError(f"project graph {member} snapshot cannot be read") from error
 
 
-def pair(store, manifest, scope):
-    """Check both members when a query actually needs the joined graph."""
+def _common_members(members, scope, revision):
+    return (set(members) == set(MEMBERS) and
+            all(member["scope"] == scope and member["policy_revision"] == revision for member in members.values()))
+
+
+def _pair_checked(store, selection, scope):
+    from .project_roadmap import qualify_pair
+
+    try:
+        with open_member(store, selection, "inventory") as items, open_member(store, selection, "roadmap") as plans:
+            return qualify_pair(store, scope, items, plans)
+    except (OSError, ValueError):
+        return False
+
+
+def compatible_pair(store, manifest, scope):
+    """Open the last validated common selection, independently of the current member pointers."""
     policy_scope, binding, declared = owner_scope(store)
     require(scope == declared, "project graph compatible pair unavailable")
     revision = _publication_policy(store, policy_scope)
-    with open_member(store, manifest, "inventory"), open_member(store, manifest, "roadmap"):
-        require(all(manifest["members"][member]["scope"] == scope
-                    and manifest["members"][member]["policy_revision"] == revision for member in MEMBERS),
-                "project graph compatible pair unavailable")
+    for member in MEMBERS:
+        require(member in manifest["members"], f"project graph {member} snapshot unavailable")
+    selected = manifest.get("compatible")
+    require(selected and _common_members(selected["members"], scope, revision),
+            "project graph compatible pair unavailable")
+    if selected.get("endpoint_validation") != 1:
+        require(_pair_checked(store, selected, policy_scope), "project graph compatible pair unavailable")
     require(owner_scope(store)[1] == binding, "graph access changed during pair selection")
-    return manifest["members"]
+    return selected
+
+
+def pair(store, manifest, scope):
+    selected = compatible_pair(store, manifest, scope)
+    with open_member(store, selected, "inventory"), open_member(store, selected, "roadmap"):
+        return selected["members"]
 
 
 @contextmanager
@@ -327,10 +441,16 @@ def publish(store, *, member, expected, update_id, prepare, admit=None, nonblock
             receipt = dict(status="PUBLISHED", member=member, generation=generation,
                            digest=artifact, scope=scope, policy_revision=policy_revision, details=details)
             current["members"][member] = dict(digest=artifact, scope=scope, policy_revision=policy_revision)
-            if set(current["members"]) == set(MEMBERS) and all(
-                    value["scope"] == scope and value["policy_revision"] == policy_revision
-                    for value in current["members"].values()):
-                current["compatible"] = dict(generation=generation, members=current["members"].copy())
+            proposal = dict(generation=generation, members=current["members"].copy())
+            if _common_members(proposal["members"], scope, policy_revision):
+                if _pair_checked(store, proposal, policy_scope):
+                    current["compatible"] = dict(proposal, endpoint_validation=1)
+                    receipt["pair_status"] = "SELECTED"
+                else:
+                    receipt["pair_status"] = "UNVERIFIED"
+            require(owner_scope(store)[1] == binding, "graph policy changed during pair validation")
+            if admit is not None:
+                admit()
             current["updates"][update_id] = receipt
             current["generation"] = generation
             save(root(store) / "selection.json", encode(current))

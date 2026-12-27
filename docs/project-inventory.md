@@ -2,6 +2,8 @@
 
 The project inventory reads the tracked files and individually named private source files that the owner scope permits. It retains a source pin and selected declarations from each supported file. It keeps original text at the owning file. The source reader checks the path, revision and digest before returning any bytes. A file with incomplete extraction remains available through that same reader when policy permits.
 
+Admission covers every eligible path in the owner selection. A parser can leave an oversized, unsupported or partially parsed record while the original remains directly readable. Use the `next` arguments from `project-inventory` in source mode to read consecutive bytes under the same exact source pin. A changed source or withdrawn access stops that continuation. A coverage reply names the visible population, its extraction gaps and its separately unobserved runtime evidence.
+
 ```mermaid
 flowchart LR
     A["Permitted project source"] --> B["Native extraction"]

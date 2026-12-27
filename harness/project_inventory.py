@@ -33,8 +33,6 @@ PAGE_MAX = 200
 REPLY_BYTES = 65_536
 INLINE_BYTES = 12_288
 CURSOR_TTL = 900
-CURSOR_BYTES = 2_097_152
-CURSOR_TOTAL_BYTES = 33_554_432
 _AUTO_TICKET = "ENGINEERING_SKILLS_INVENTORY_REFRESH"
 _WORKER = "harness/project_inventory_worker.py"
 _HANDLE = re.compile(r"[0-9a-f]{48}")
@@ -167,15 +165,18 @@ def _sources(store, scope, *, names=None, until=None, collect_bodies=True):
     for name in _budgeted(paths, until):
         try:
             raw = graph.source_bytes(store, scope, name, SOURCE_MAX)
-        except graph.SourceChanged:
+            if raw is None:
+                large = graph.source_page(store, scope, name, maximum=0, until=until)
+        except (graph.SourceChanged, TimeoutError):
             raise
         except (OSError, ValueError):
             files[name] = dict(status="unreadable", digest=None, gap="source unavailable or not a direct regular file")
             continue
         if raw is None:
-            files[name] = dict(status="oversized", digest=None, gap="source exceeds the inventory byte limit")
+            files[name] = dict(status="oversized", digest=large["digest"], source_bytes=large["size"],
+                               gap="source exceeds the in-memory parser byte limit; exact bytes remain available by page")
             continue
-        files[name] = dict(status="metadata_only", digest=digest(raw))
+        files[name] = dict(status="metadata_only", digest=digest(raw), source_bytes=len(raw))
         if collect_bodies and project_extract.source_family(name):
             bodies[name] = raw
     return files, bodies
@@ -234,6 +235,7 @@ class _Inventory:
             ref = self.record(name, "source_file", name,
                               dict(path=name, status=row["status"], source_sha256=row["digest"],
                                    title=name, extractor=row.get("extractor"), gap=row.get("gap"),
+                                   source_bytes=row.get("source_bytes"),
                                    parser_revision=row.get("parser_revision"),
                                    native_status=row.get("native_status"),
                                    structured_status=row.get("structured_status")))
@@ -912,37 +914,55 @@ def refresh_from_prompt_hook(store):
 
 
 def _cursor(store, binding, snapshot, query, payload):
-    token = secrets.token_hex(24)
+    token = digest([binding, snapshot, query, payload])[:48]
     row = encode(dict(binding=binding, snapshot=snapshot, query=query,
                       expires=int(time.time()) + CURSOR_TTL, payload=payload))
-    require(len(row) <= CURSOR_BYTES, "project graph continuation exceeds storage budget")
     with graph._locked(store):
         directory = private(graph.root(store) / "cursors")
-        used = 0
         cutoff = time.time() - CURSOR_TTL
         for path in directory.iterdir():
             if path.suffix != ".json" or not _HANDLE.fullmatch(path.stem):
                 continue
             info = path.lstat()
-            if not (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
-                    and info.st_nlink == 1 and not info.st_mode & 0o077):
-                continue
-            if info.st_mtime <= cutoff:
+            if (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                    and not info.st_mode & 0o077 and info.st_mtime <= cutoff):
                 path.unlink()
-            else:
-                used += info.st_size
-        require(used + len(row) <= CURSOR_TOTAL_BYTES, "project graph continuation store is full")
-        save(directory / (token + ".json"), row)
+        path = directory / (token + ".json")
+        if not path.exists():
+            save(path, row)
+        else:
+            graph._json(path)
     return token
+
+
+def _cursor_details(store, token):
+    path = graph.root(store) / "cursors" / (token + ".json")
+    saved = graph._json(path)
+    storage = os.statvfs(path.parent)
+    return dict(bytes=path.stat().st_size, lifetime_seconds=CURSOR_TTL, expires=saved["expires"],
+                storage_bytes_available=storage.f_bavail * storage.f_frsize)
 
 
 def _resume(store, token, binding, snapshot, query):
     require(type(token) is str and _HANDLE.fullmatch(token), "invalid project graph continuation")
     row = graph._json(graph.root(store) / "cursors" / (token + ".json"))
-    require(row["expires"] > time.time() and row["binding"] == binding
-            and row["snapshot"] == snapshot and row["query"] == query,
+    require(isinstance(row, dict) and row.get("expires", 0) > time.time() and row.get("binding") == binding
+            and row.get("snapshot") == snapshot and row.get("query") == query,
             "project graph continuation expired or scope changed; restart this read")
-    return row["payload"]
+    payload = row.get("payload")
+    require(digest([binding, snapshot, query, payload])[:48] == token, "project graph continuation changed; restart this read")
+    return payload
+
+
+def _check_source_pins(reader, pins):
+    for path, expected in pins.items():
+        require(reader.visible(path), "project graph continuation source unavailable; restart this read")
+        try:
+            current = reader.source_digest(path)
+        except (OSError, ValueError):
+            current = None
+        require(current == expected, "project graph continuation source changed; restart this read")
+        reader.current[path] = current
 
 
 def _filter(db, scope):
@@ -981,8 +1001,7 @@ def _edge_record(db, key):
 def reference_reader(db, store, scope):
     """Qualify one inventory member, including staged members, without using pair selection."""
     def source_digest(path):
-        raw = graph.source_bytes(store, scope, path, SOURCE_MAX)
-        return digest(raw) if raw is not None else None
+        return graph.source_page(store, scope, path, maximum=0)["digest"]
 
     return project_coherence.ReferenceReader(db, source_digest, lambda path: graph.visible(scope, path))
 
@@ -1015,6 +1034,14 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
                                      AND (? IS NULL OR path=?)""", (path, path)):
                 statuses[json.loads(row[0])["status"]] += 1
             reply["coverage"] = dict(statuses)
+            extraction_gaps = db.execute("""SELECT count(*) FROM graph_records WHERE kind='extraction_gap'
+                                            AND visible_path(path) AND (? IS NULL OR path=?)""", (path, path)).fetchone()[0]
+            current_scope = reply["scope_current"] and reply["policy_current"]
+            selection = "all_eligible_tracked" if "." in scope["include"] else "owner_selected"
+            reply["coverage_scope"] = dict(selection=selection if current_scope else "prior_snapshot",
+                                           visible_records=sum(statuses.values()), extraction_gaps=extraction_gaps,
+                                           checked_population="selected inventory snapshot",
+                                           byte_access="exact scoped source pages", runtime_use="unobserved")
             producer = db.execute("SELECT value FROM inventory_metadata WHERE key='producer'").fetchone()
             hidden_sources = db.execute(
                 "SELECT 1 FROM graph_records WHERE kind='source_file' AND NOT visible_path(path) LIMIT 1"
@@ -1037,13 +1064,18 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
             if expected_digest is not None:
                 require((expected_digest, expected_revision) == (row["source_sha256"], row["reference"]["revision"]),
                         "exact source revision unavailable")
-            data = graph.source_bytes(store, scope, rows[0]["path"], SOURCE_MAX)
-            require(data is not None and digest(data) == row["source_sha256"], "exact source revision unavailable")
-            offset = position or 0
-            raw = data[offset:offset + 8_192]
+            require(position is None or isinstance(position, dict) and position.keys() == {"offset", "stamp"},
+                    "source continuation uses an earlier contract; reopen the exact source")
+            offset = position["offset"] if position else 0
+            checked = graph.source_page(store, scope, rows[0]["path"], offset=offset,
+                                        stamp=position["stamp"] if position else None)
+            require(row.get("source_sha256") and (position is not None or checked["digest"] == row["source_sha256"]),
+                    "exact source revision unavailable")
+            raw, total = checked["data"], checked["size"]
             reply.update(record=row, data=base64.b64encode(raw).decode(), content_encoding="base64",
-                         freshness="source_digest_checked", offset=offset, total_bytes=len(data))
-            remaining = offset + len(raw) if offset + len(raw) < len(data) else None
+                         freshness="source_digest_checked", offset=offset, total_bytes=total)
+            following = offset + len(raw)
+            remaining = dict(offset=following, stamp=checked["stamp"]) if following < total else None
         elif mode in ("record", "edge"):
             require(bool(ident), "supply a record ID")
             rows = (_edge_record(db, ident) if mode == "edge"
@@ -1114,96 +1146,307 @@ def _neighbors(db, ident, direction, key, *, candidate):
 
 
 def _trace_limits(direction, depth, limit, work, relations):
-    require(direction in ("forward", "reverse") and type(depth) is int and 1 <= depth <= 50
-            and type(limit) is int and 1 <= limit <= PAGE_MAX
-            and type(work) is int and 1 <= work <= 5_000,
+    require(direction in ("forward", "reverse") and type(depth) is int and depth >= 1
+            and type(limit) is int and limit >= 1 and type(work) is int and work >= 1,
             "project graph traversal limits unavailable")
     require(type(relations) in (tuple, list) and all(type(value) is str for value in relations),
             "invalid graph relation filter")
     return sorted(set(relations))
 
 
-def _bounded_trace(partial, neighbors, resolve, *, filters, depth, limit, work, candidates):
-    """Traverse producer-supplied scoped neighbors without repeating a node expansion."""
-    queue = deque(partial["queue"])
+def _traversal_options(nodes, examined, reply_bytes, milliseconds, path_targets, path_work, database_work):
+    for name, value in (("nodes", nodes), ("examined", examined), ("reply bytes", reply_bytes),
+                        ("time", milliseconds), ("path work", path_work), ("database work", database_work)):
+        require(value is None or type(value) is int and value > 0, f"{name} requires a positive integer")
+    require(type(path_targets) in (tuple, list) and all(type(value) is str and value for value in path_targets),
+            "path targets must name record IDs")
+    return dict(nodes=nodes, examined=examined, reply_bytes=reply_bytes, milliseconds=milliseconds,
+                path_targets=sorted(set(path_targets)), path_work=path_work, database_work=database_work)
+
+
+class TraversalWork:
+    """Stop an indivisible SQLite step without advancing the private frontier."""
+
+    GRANULARITY = 100
+
+    def __init__(self, budget, milliseconds, *, measure_physical=True):
+        self.budget = budget
+        self.measure_physical = measure_physical
+        self.started = time.monotonic()
+        self.deadline = self.started + milliseconds / 1000
+        self.steps = 0
+        self.statements = 0
+        self.reason = None
+
+    def statement(self, _sql):
+        self.statements += 1
+
+    def progress(self):
+        self.steps += min(self.budget or self.GRANULARITY, self.GRANULARITY)
+        if self.budget is not None and self.steps >= self.budget:
+            self.reason = "database-work"
+        elif time.monotonic() >= self.deadline:
+            self.reason = "time"
+        return self.reason is not None
+
+    @contextmanager
+    def observe(self, *databases):
+        for db in databases:
+            db.set_progress_handler(self.progress, min(self.budget or self.GRANULARITY, self.GRANULARITY))
+            if self.measure_physical:
+                db.set_trace_callback(self.statement)
+        try:
+            yield self
+        finally:
+            for db in databases:
+                db.set_progress_handler(None, 0)
+                if self.measure_physical:
+                    db.set_trace_callback(None)
+
+
+def _path_page(search, supports, anchor, depth, budget, byte_budget, deadline):
+    """Enumerate complete simple paths without conflating cycles, alternate links or output pages."""
+    complete, steps, used_bytes = [], 0, 0
+    while search and steps < budget and time.monotonic() < deadline:
+        trail, edges, index, offset = search[-1]
+        if trail[-1] == anchor:
+            path = list(reversed(edges))
+            identity = digest([trail[0], path])
+            entry = dict(id=identity, target=trail[0], edge_offset=offset, edge_count=len(path), edges=[])
+            end = offset
+            while end < len(path) and steps < budget and time.monotonic() < deadline:
+                candidate = dict(entry, edges=[*entry["edges"], path[end]])
+                if used_bytes + len(encode(candidate)) > byte_budget:
+                    break
+                entry = candidate
+                end += 1
+                steps += 1
+            if end == offset and path:
+                break
+            if used_bytes + len(encode(entry)) > byte_budget:
+                break
+            complete.append(entry)
+            used_bytes += len(encode(entry))
+            if end < len(path):
+                search[-1][3] = end
+                break
+            search.pop()
+            if not path:
+                steps += 1
+            continue
+        choices = supports.get(trail[-1], []) if len(trail) <= depth else ()
+        if index == len(choices):
+            search.pop()
+            steps += 1
+            continue
+        parent, edge = choices[index]
+        search[-1][2] += 1
+        steps += 1
+        if parent not in trail:
+            search.append([[*trail, parent], [*edges, edge], 0, 0])
+    return complete, steps
+
+
+def _legacy_path(parents, parent, edge):
+    path = [edge]
+    while parent in parents:
+        parent, edge = parents[parent]
+        path.append(edge)
+    return list(reversed(path))
+
+
+def _bounded_trace(partial, neighbors, resolve, *, filters, depth, limit, work, candidates,
+                   nodes=None, examined=None, reply_bytes=REPLY_BYTES, milliseconds=2_000, path_targets=(),
+                   path_work=200, database_work=None, monitor=None, legacy_paths=False):
+    """Traverse verified supports and retain the exact position and accumulated spend at every budget boundary."""
+    queue = deque([list(row) for row in partial["queue"]])
     visited = set(partial["visited"])
-    edges, nodes, used = [], [], 0
+    scope_targets = dict(partial.get("scope_targets", {}))
+    supports = {key: list(value) for key, value in partial.get("supports", {}).items()}
+    parents = dict(partial.get("parents", {}))
+    edges, output_nodes, used, scans = [], [], 0, 0
+    source_rows_omitted = False
     used_bytes = 0
-    limited_bytes = False
-    started = time.monotonic()
-    while queue and used < work and len(edges) < limit and time.monotonic() - started < 2:
-        current, level, key = queue[0]
-        row = neighbors(current, key)
-        used += 1
-        if row is None:
-            queue.popleft()
-            continue
-        position, body, target = row
-        if body is None or filters and body["relation"] not in filters:
-            queue[0][2] = position
-            continue
-        view = _row_preview(body, "edge")
-        target_view = resolve(target) if target and target not in visited else None
-        addition = len(encode(view)) + (len(encode(target_view)) if target_view else 0)
-        if used_bytes + addition > REPLY_BYTES - 2_048:
-            limited_bytes = True
+    monitor = monitor or TraversalWork(database_work, milliseconds)
+    reason = None
+    cutoff = max(0, reply_bytes - 1_536)
+    while queue:
+        if len(edges) >= limit:
+            reason = "edge-page"
             break
+        if used >= work:
+            reason = "work"
+            break
+        if examined is not None and scans >= examined:
+            reason = "examined-rows"
+            break
+        if time.monotonic() >= monitor.deadline:
+            reason = "time"
+            break
+        current, level, key = queue[0]
+        used += 1
+        try:
+            found = neighbors(current, key)
+            if found is None:
+                queue.popleft()
+                continue
+            position, body, target = found[:3]
+            require(position != key, "graph producer did not advance; restart this read")
+            visible = found[3] if len(found) > 3 else True
+            if visible:
+                scans += 1
+            else:
+                used -= 1
+                source_rows_omitted = True
+            if body is None or filters and body["relation"] not in filters:
+                queue[0][2] = position
+                continue
+            target_view = resolve(target) if target and target not in visited else None
+        except sqlite3.OperationalError:
+            if not monitor.reason:
+                raise
+            reason = monitor.reason
+            break
+        if target_view and nodes is not None and len(output_nodes) >= nodes:
+            reason = "node-page"
+            break
+        path_edge = body.get("path_edge", body["reference"])
+        if target_view and legacy_paths:
+            target_view = dict(target_view, depth=level + 1, path=_legacy_path(parents, current, path_edge))
+        view = _row_preview({key: value for key, value in body.items() if key != "path_edge"}, "edge")
+        addition = len(encode(view)) + (len(encode(target_view)) if target_view else 0) + 2
+        if used_bytes + addition > cutoff:
+            view = {key: view[key] for key in ("reference", "relation", "source", "target", "disposition", "qualification", "expand")
+                    if key in view}
+            if target_view:
+                had_path = "path" in target_view
+                target_view = {key: target_view[key] for key in ("reference", "expand", "id", "kind", "kb") if key in target_view}
+                if had_path:
+                    target_view["path_projection"] = "request this ID in path_targets for paged paths"
+            addition = len(encode(view)) + (len(encode(target_view)) if target_view else 0) + 2
+            if used_bytes + addition > cutoff:
+                reason = "reply-bytes"
+                break
         used_bytes += addition
         queue[0][2] = position
         edges.append(view)
         if target_view:
             visited.add(target)
-            nodes.append(target_view)
+            if legacy_paths:
+                parents[target] = [current, path_edge]
+            output_nodes.append(target_view)
             if level + 1 < depth:
                 queue.append([target, level + 1, ""])
+        if target and path_targets and body.get("disposition", "verified") == "verified":
+            supports.setdefault(target, []).append([current, path_edge])
+            if target_view and target_view.get("reference", {}).get("id") in path_targets:
+                scope_targets[target] = target_view["reference"]["id"]
+    anchor = partial.get("anchor") or (partial["queue"][0][0] if partial["queue"] else None)
+    search = partial.get("path_search")
+    paths, checked_paths = [], 0
+    if path_targets and not queue:
+        if search is None:
+            search = [[[target], [], 0, 0] for target in reversed(sorted(scope_targets))]
+        paths, checked_paths = _path_page(search, supports, anchor, depth, path_work, max(0, cutoff - used_bytes),
+                                          monitor.deadline)
+        if search:
+            reason = ("time" if time.monotonic() >= monitor.deadline else
+                      "path-work" if checked_paths >= path_work else "reply-bytes")
     spent = partial["spent"] + used
+    past_rows = partial.get("examined", 0) + scans
+    past_path = partial.get("path_spent", 0) + checked_paths
     coverage = dict(visited=len(visited), graph_depth=depth, edge_queries=used,
-                    accumulated_edge_queries=spent, classification="candidate" if candidates else "verified")
-    limit_reason = ("reply-bytes" if limited_bytes else "page" if len(edges) == limit
-                    else "work" if used >= work else "time") if queue else None
-    continuation = dict(queue=list(queue), visited=sorted(visited), spent=spent) if queue else None
-    return dict(nodes=nodes, edges=edges, coverage=coverage, limit_reason=limit_reason,
-                has_more=bool(queue)), continuation
+                    accumulated_edge_queries=spent, examined_candidates=scans, accumulated_examined=past_rows,
+                    path_steps=checked_paths, accumulated_path_steps=past_path,
+                    elapsed_ms=round((time.monotonic() - monitor.started) * 1000, 3),
+                    classification="candidate" if candidates else "verified")
+    coverage["database_work"] = dict(limit=database_work, unit="SQLite VM instructions",
+                                     granularity=min(monitor.budget or monitor.GRANULARITY, monitor.GRANULARITY))
+    if monitor.measure_physical and not source_rows_omitted:
+        coverage["database_work"].update(observed_minimum=monitor.steps, query_calls=monitor.statements)
+    else:
+        coverage["database_work"]["observation"] = "private"
+    more = bool(queue or search)
+    continuation = (dict(queue=list(queue), visited=sorted(visited), spent=spent, examined=past_rows, anchor=anchor,
+                         supports=supports, scope_targets=scope_targets, parents=parents,
+                         path_search=search, path_spent=past_path)
+                    if more else None)
+    result = dict(nodes=output_nodes, edges=edges, coverage=coverage, limit_reason=reason, has_more=more)
+    if path_targets:
+        result["paths"] = paths
+        result["path_targets"] = dict(requested=path_targets, reached=sorted(set(scope_targets.values())),
+                                      complete=not more)
+    return result, continuation
+
+
+def _qualified_edge(reader, body, candidates):
+    quality = reader.edge(body)
+    if quality == "HIDDEN":
+        return None, False
+    if quality == "PASS" and body["disposition"] == "verified":
+        return dict(body, qualification="PASS"), True
+    if not candidates:
+        return None, True
+    return dict(body, disposition="candidate" if body["disposition"] == "verified" else body["disposition"],
+                qualification=quality), True
 
 
 def impact(store, *, ident, direction="reverse", depth=4, limit=40, work=200,
-           after=None, relations=(), candidates=False):
-    """Traverse indexed edges. Resume within a node and retain alternate supports."""
+           after=None, relations=(), candidates=False, nodes=None, examined=None, reply_bytes=REPLY_BYTES,
+           milliseconds=2_000, path_targets=(), path_work=200, database_work=None):
+    """Follow only currently qualified edges in the selected inventory's permitted scope."""
     scope, binding, declared = graph.owner_scope(store)
     filters = _trace_limits(direction, depth, limit, work, relations)
+    options = _traversal_options(nodes, examined, reply_bytes, milliseconds, path_targets, path_work, database_work)
     manifest = graph.selection(store)
     artifact = manifest["members"].get("inventory", {})
     snapshot = artifact.get("digest")
-    query = ["impact", ident, direction, depth, filters, candidates]
+    query = ["impact", ident, direction, depth, filters, candidates, options["path_targets"]]
     partial = (_resume(store, after, binding, snapshot, query) if after
-               else dict(queue=[[ident, 0, ""]], visited=[ident], spent=0))
+               else dict(queue=[[ident, 0, ""]], visited=[ident], spent=0, anchor=ident))
     with graph.open_member(store, manifest, "inventory") as db:
         _filter(db, scope)
-        require(bool(_records(db, ident=ident, limit=1)), "project graph start record unavailable")
-
-        def neighbors(current, position):
-            row = _neighbors(db, current, direction, position, candidate=candidates)
-            return (row["id"], json.loads(row["body"]), row["other"]) if row else None
+        reader = reference_reader(db, store, scope)
+        _check_source_pins(reader, partial.get("source_pins", {}))
 
         def resolve(target):
             rows = _records(db, ident=target, limit=1)
-            return _row_preview(json.loads(rows[0]["body"]), "record") if rows else None
+            if rows:
+                record = json.loads(rows[0]["body"])
+                if reader.reference(record["reference"]) == "PASS":
+                    return _row_preview(record, "record")
+            return None
 
-        traced, remaining = _bounded_trace(partial, neighbors, resolve, filters=filters,
-                                           depth=depth, limit=limit, work=work, candidates=candidates)
+        require(resolve(ident) is not None, "current project graph start record unavailable")
+
+        def neighbors(current, position):
+            row = _neighbors(db, current, direction, position, candidate=candidates)
+            if row is None:
+                return None
+            edge, visible = _qualified_edge(reader, json.loads(row["body"]), candidates)
+            target = row["other"] if edge and edge["qualification"] == "PASS" and edge["disposition"] == "verified" else None
+            return row["id"], edge, target, visible
+
+        with TraversalWork(database_work, milliseconds, measure_physical=False).observe(db) as monitor:
+            traced, remaining = _bounded_trace(partial, neighbors, resolve, filters=filters,
+                                               depth=depth, limit=limit, work=work, candidates=candidates,
+                                               monitor=monitor, **options)
+        if remaining:
+            remaining["source_pins"] = reader.current
     reply = dict(status="FOUND", operation_version="1", capability_id="project-impact",
                  encoding="json", snapshot=snapshot, scope_current=artifact["scope"] == declared,
-                 freshness="snapshot_only",
+                 freshness="current_qualified_source_references",
                  policy_current=artifact["policy_revision"] == graph._publication_policy(store, scope),
                  direction=direction, **traced)
     if remaining:
         try:
             token = _cursor(store, binding, snapshot, query, remaining)
+            reply["coverage"]["cursor"] = _cursor_details(store, token)
         except (OSError, ValueError):
-            reply.update(status="INCOMPLETE", limit_reason="cursor-unavailable")
+            reply.update(status="INCOMPLETE", limit_reason="cursor-storage", recovery="Restart the same scoped read when storage is available.")
         else:
-            fields = dict(id=ident, direction=direction, depth=depth, limit=limit, work=work,
-                          relations=filters, candidates=candidates, after=token)
+            fields = dict(id=ident, direction=direction, depth=depth, limit=limit, work=work, relations=filters,
+                          candidates=candidates, after=token, **{key: value for key, value in options.items() if value is not None})
             reply["next"] = dict(tool="eng_sk_project_impact", arguments=fields)
     require(graph.owner_scope(store)[1] == binding, "inventory access changed during delivery")
     return reply

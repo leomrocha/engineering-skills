@@ -3,12 +3,11 @@
 import json
 import re
 
-from . import project_graph as graph, project_inventory as inventory
+from . import project_graph as graph, project_inventory as inventory, project_roadmap as roadmap
 from .state import digest, encode, require
 
 _REF_FIELDS = {"project", "owner", "kind", "id", "revision", "digest"}
 _SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}")
-_PLAN_LIMIT = 4 * 1024 * 1024
 
 
 def _reference(project, owner, kind, ident, revision, sha256):
@@ -23,24 +22,8 @@ def _from_key(project, key):
     return _reference(project, *json.loads(key))
 
 
-def _journal_pins(store):
-    state = store.snapshot()
-    pins = {}
-    goals = ((ident, row) for ident, revisions in state.get("goal_revisions", {}).items()
-             for row in revisions.values())
-    candidates = (
-        ("goal", [*goals, *state.get("decision_goals", {}).items()]),
-        ("decision", state.get("decision_events", {}).items()),
-    )
-    for kind, choices in candidates:
-        for ident, row in choices:
-            scoped = (row.get("actor") == store.actor and row.get("session") == store.session
-                      and row.get("project", store.key if kind == "decision" else None) == store.key)
-            revision = row.get("revision", row.get("sequence"))
-            if scoped and revision is not None:
-                ref = _reference(store.key, "journal", kind, ident, revision, digest(row))
-                pins[_key(ref)] = dict(reference=ref, evidence_owner="journal", content="reference_only")
-    return pins
+def _journal_pins(store, scope):
+    return {_key(item["reference"]): item for item in roadmap.journal_references(store, scope, store.snapshot())}
 
 
 class _Pair:
@@ -50,16 +33,29 @@ class _Pair:
         self.inventory = inventory_db
         self.roadmap = roadmap_db
         self.journal = journal
+        self.inventory_proof = inventory.reference_reader(inventory_db, store, scope)
         self._nodes = {}
         self._plans = {}
         for db in (inventory_db, roadmap_db):
             inventory._filter(db, scope)
+        roadmap_db.create_function("visible_inventory_endpoint", 1, self._visible_inventory)
+        roadmap_db.create_function("visible_journal_endpoint", 4, self._visible_journal)
+
+    def _visible_inventory(self, ident):
+        path = self.inventory.execute("SELECT path FROM graph_records WHERE id=?", (ident,)).fetchone()
+        return path is not None and graph.visible(self.scope, path[0])
+
+    def _visible_journal(self, kind, ident, revision, pin):
+        return _key(_reference(self.store.key, "journal", kind, ident, revision, pin)) in self.journal
 
     def resolve(self, key):
-        if key not in self._nodes:
-            self._nodes[key] = self._find(key)
-        node = self._nodes[key]
-        return inventory._row_preview(node, "record") if node else None
+        node = self._nodes.get(key)
+        if node is None:
+            node = self._find(key)
+            if node is None:
+                return None
+            self._nodes[key] = node
+        return inventory._row_preview(node, "record")
 
     def _find(self, key):
         reference = _from_key(self.store.key, key)
@@ -78,7 +74,9 @@ class _Pair:
                         title=row["label"], declaration=row["declaration"], state=row["state"],
                         location=dict(path=row["source_path"], start_line=row["start_line"],
                                       end_line=row["end_line"]),
-                        source_sha256=row["source_digest"], verification="UNKNOWN",
+                        source_sha256=row["source_digest"], source_revision=row["source_commit"], verification="UNKNOWN",
+                        open_source=dict(tool="eng_sk_project_roadmap", arguments=dict(id=row["id"],
+                                         revision=row["revision"], source=True)),
                         expand=dict(tool="eng_sk_project_roadmap", arguments=dict(id=row["id"],
                                     revision=row["revision"], links=True, with_inventory=True)))
         else:
@@ -87,15 +85,9 @@ class _Pair:
 
     def _source_status(self, node):
         location = node["location"]
-        path = location["path"]
-        if path not in self._plans:
-            try:
-                raw = graph.source_bytes(self.store, self.scope, path, _PLAN_LIMIT)
-            except (OSError, ValueError):
-                raw = None
-            self._plans[path] = digest(raw) if raw is not None else None
-        sha256 = self._plans[path]
-        return "CURRENT" if sha256 == node["source_sha256"] else "UNAVAILABLE" if sha256 is None else "STALE"
+        source = dict(source_path=location["path"], source_commit=node["source_revision"],
+                      source_digest=node["source_sha256"], end_line=location["end_line"])
+        return roadmap.source_status(self.store, self.scope, source, self._plans, exact=True)
 
     def _relationship(self, row, current, direction, candidates):
         relation, owner, kind, ident, revision, sha256 = tuple(row)[2:8]
@@ -114,20 +106,36 @@ class _Pair:
             # Missing and denied endpoints both withhold the link.
             return None
         source_status = self._source_status(source)
-        if source_status != "CURRENT" and not candidates:
-            return None
         location = source["location"]
         source_ref = source["reference"]
         target_ref = target["reference"]
+        target_status = "PASS"
+        if owner == "inventory":
+            target_status = roadmap.inventory_reference(self.inventory_proof, target_ref)
+        elif owner == "roadmap" and self._source_status(target) not in {"CURRENT", "ARCHIVED"}:
+            target_status = "UNKNOWN"
+        elif owner == "journal" and kind == "runtime-result":
+            target_status = roadmap.runtime_result(self.store, self.scope, self.store.snapshot(), target_ref)
+            target = dict(target, runtime_result=target_status)
+        if target_status == "HIDDEN" or source_status == "HIDDEN":
+            return None
+        exact = source_status in {"CURRENT", "ARCHIVED"} and target_status == "PASS"
+        if not exact and not candidates:
+            return None
+        role, verification = roadmap.relationship_evidence(relation, target)
         plan_sha = source["source_sha256"]
         plan_ref = _reference(self.store.key, "roadmap", "source_file",
                               digest([self.store.key, "roadmap-source", location["path"]]), plan_sha, plan_sha)
         evidence = dict(source=plan_ref, location=location,
-                        basis="explicit_binding" if source_status == "CURRENT" else "inferred_resolution",
+                        basis="explicit_binding" if exact else "inferred_resolution",
                         producer="roadmap-owner", producer_revision="1", visibility="project",
-                        conditions=dict(source_status=source_status, role="owner_declaration"))
+                        conditions=dict(source_status=source_status, role=role, target_status=target_status,
+                                        verification=verification if exact else "UNKNOWN",
+                                        target_verification=verification if target_status == "PASS" else "UNKNOWN"))
+        if source["source_revision"] is not None:
+            evidence["conditions"]["source_git_revision"] = source["source_revision"]
         body = dict(source=source_ref, target=target_ref, relation=relation, evidence=[evidence],
-                    disposition="verified" if source_status == "CURRENT" else "candidate")
+                    disposition="verified" if exact else "candidate")
         edge_id = digest([source_ref, target_ref, relation])
         pin = digest(body)
         body["reference"] = _reference(self.store.key, "roadmap", "edge", edge_id, pin, pin)
@@ -143,9 +151,18 @@ class _Pair:
             return self.roadmap.execute(f"""SELECT {columns} FROM roadmap_relationships l
                          JOIN roadmap_revisions r ON r.id=l.owner_id AND r.revision=l.owner_revision
                          WHERE l.owner_id=? AND l.owner_revision=?
-                         AND (l.relation,l.target_owner,l.target_id,l.target_revision)>(?,?,?,?)
-                         ORDER BY l.relation,l.target_owner,l.target_id,l.target_revision LIMIT 40""",
-                                        (ref["id"], ref["revision"], *(cursor or ["", "", "", ""])))
+                         AND (l.relation,l.target_owner,l.target_kind,l.target_id,l.target_revision)>(?,?,?,?,?)
+                         AND CASE l.target_owner
+                             WHEN 'journal' THEN visible_journal_endpoint(
+                                 l.target_kind,l.target_id,l.target_revision,l.target_digest)
+                             WHEN 'inventory' THEN visible_inventory_endpoint(l.target_id)
+                             WHEN 'roadmap' THEN EXISTS (
+                                 SELECT 1 FROM roadmap_revisions t
+                                 WHERE t.id=l.target_id AND t.revision=l.target_revision
+                                 AND visible_path(t.source_path))
+                             ELSE 0 END
+                         ORDER BY l.relation,l.target_owner,l.target_kind,l.target_id,l.target_revision LIMIT 1""",
+                                        (ref["id"], ref["revision"], *(cursor or ["", "", "", "", ""])))
         return self.roadmap.execute(f"""SELECT {columns} FROM roadmap_relationships l
                       JOIN roadmap_revisions r ON r.id=l.owner_id AND r.revision=l.owner_revision
                       WHERE l.target_owner=? AND l.target_kind=? AND l.target_id=?
@@ -164,46 +181,71 @@ class _Pair:
         if ref["owner"] == "inventory" and phase == "inventory":
             row = inventory._neighbors(self.inventory, ref["id"], direction, cursor or "", candidate=candidates)
             if row:
-                body = json.loads(row["body"])
-                target = body["target" if direction == "forward" else "source"]
-                return encode(["inventory", row["id"]]).decode(), body, _key(target) if target else None
+                body, visible = inventory._qualified_edge(self.inventory_proof, json.loads(row["body"]), candidates)
+                target = body["target" if direction == "forward" else "source"] if (
+                    body and body["disposition"] == "verified") else None
+                return encode(["inventory", row["id"]]).decode(), body, _key(target) if target else None, visible
         for row in self._roadmap_neighbors(current, cursor if phase == "roadmap" else None, direction):
             result = self._relationship(row, current, direction, candidates)
-            if result or direction == "reverse":
-                body, next_key = result if result else (None, None)
-                fields = (("relation", "target_owner", "target_id", "target_revision") if direction == "forward"
-                          else ("owner_id", "owner_revision", "relation"))
-                cursor = [row[field] for field in fields]
-                return encode(["roadmap", cursor]).decode(), body, next_key
+            body, next_key = result if result else (None, None)
+            fields = (("relation", "target_owner", "target_kind", "target_id", "target_revision") if direction == "forward"
+                      else ("owner_id", "owner_revision", "relation"))
+            cursor = [row[field] for field in fields]
+            verified = body is not None and body["disposition"] == "verified"
+            return encode(["roadmap", cursor]).decode(), body, next_key if verified else None, body is not None
         return None
 
 
 def trace(store, *, root, direction="reverse", depth=4, limit=40, work=200,
-          after=None, relations=(), candidates=False):
+          after=None, relations=(), candidates=False, nodes=None, examined=None, reply_bytes=inventory.REPLY_BYTES,
+          milliseconds=2_000, path_targets=(), path_work=200, database_work=None):
     """Trace verified typed links across the inventory, roadmap and session journal."""
     require(type(root) is dict and root.keys() == _REF_FIELDS and root["project"] == store.key
             and all(type(value) is str and _SAFE.fullmatch(value) for value in root.values())
             and root["owner"] in ("inventory", "roadmap", "journal")
             and graph.HEX.fullmatch(root["digest"]), "invalid paired graph reference")
     filters = inventory._trace_limits(direction, depth, limit, work, relations)
+    options = inventory._traversal_options(nodes, examined, reply_bytes, milliseconds, path_targets, path_work, database_work)
     scope, binding, declared = graph.owner_scope(store)
-    manifest = graph.selection(store)
-    members = graph.pair(store, manifest, declared)
-    journal = _journal_pins(store)
+    manifest = graph.compatible_pair(store, graph.selection(store), declared)
+    members = manifest["members"]
+    journal = _journal_pins(store, scope)
     journal_revision = digest(journal)
     snapshot = digest([members, journal_revision])
     anchor = _key(root)
-    query = ["paired-impact", anchor, direction, depth, filters, candidates]
+    query = ["paired-impact", anchor, direction, depth, filters, candidates, options["path_targets"]]
     partial = (inventory._resume(store, after, binding, snapshot, query) if after
-               else dict(queue=[[anchor, 0, ""]], visited=[anchor], spent=0))
+               else dict(queue=[[anchor, 0, ""]], visited=[anchor], spent=0, anchor=anchor))
     with graph.open_member(store, manifest, "inventory") as items, graph.open_member(store, manifest, "roadmap") as roadmap:
         paired = _Pair(store, scope, items, roadmap, journal)
+        inventory._check_source_pins(paired.inventory_proof, partial.get("source_pins", {}))
+        for key in partial.get("roadmap_pins", ()):
+            row = paired.resolve(key)
+            require(row is not None and paired._source_status(paired._nodes[key]) in {"CURRENT", "ARCHIVED"},
+                    "paired graph continuation source changed; restart this read")
+
+        def resolve(key):
+            row = paired.resolve(key)
+            if row:
+                ref = row["reference"]
+                if ref["owner"] == "inventory" and paired.inventory_proof.reference(ref) != "PASS":
+                    return None
+                if ref["owner"] == "roadmap" and paired._source_status(paired._nodes[key]) not in {"CURRENT", "ARCHIVED"}:
+                    return None
+            return row
+
         require(paired.resolve(anchor) is not None, "paired graph start reference unavailable")
-        view, remaining = inventory._bounded_trace(
-            partial, lambda key, cursor: paired.neighbors(key, cursor, direction, candidates),
-            paired.resolve, filters=filters, depth=depth, limit=limit, work=work, candidates=candidates)
+        with inventory.TraversalWork(database_work, milliseconds, measure_physical=False).observe(items, roadmap) as monitor:
+            view, remaining = inventory._bounded_trace(
+                partial, lambda key, cursor: paired.neighbors(key, cursor, direction, candidates),
+                resolve, filters=filters, depth=depth, limit=limit, work=work, candidates=candidates,
+                monitor=monitor, **options)
         view["coverage"]["roadmap_source_checks"] = len(paired._plans)
-    require(graph.owner_scope(store)[1] == binding and digest(_journal_pins(store)) == journal_revision,
+        if remaining:
+            remaining["source_pins"] = paired.inventory_proof.current
+            remaining["roadmap_pins"] = sorted(key for key, row in paired._nodes.items() if row is not None
+                and row["reference"]["owner"] == "roadmap" and paired._source_status(row) in {"CURRENT", "ARCHIVED"})
+    require(graph.owner_scope(store)[1] == binding and digest(_journal_pins(store, scope)) == journal_revision,
             "paired graph access or journal revision changed during delivery")
     reply = dict(view, status="FOUND", capability_id="project-graph-trace", operation_version="1",
                  encoding="json", snapshot=snapshot, selection_generation=manifest["generation"],
@@ -213,10 +255,13 @@ def trace(store, *, root, direction="reverse", depth=4, limit=40, work=200,
     if remaining:
         try:
             token = inventory._cursor(store, binding, snapshot, query, remaining)
+            reply["coverage"]["cursor"] = inventory._cursor_details(store, token)
         except (OSError, ValueError):
-            reply.update(status="INCOMPLETE", limit_reason="cursor-unavailable")
+            reply.update(status="INCOMPLETE", limit_reason="cursor-storage",
+                         recovery="Restart the same scoped read when storage is available.")
         else:
             args = dict(root=root, direction=direction, depth=depth, limit=limit, work=work,
-                        relations=filters, candidates=candidates, after=token)
+                        relations=filters, candidates=candidates, after=token,
+                        **{key: value for key, value in options.items() if value is not None})
             reply["next"] = dict(tool="eng_sk_project_graph_trace", arguments=args)
     return reply

@@ -821,7 +821,7 @@
       "effect": "write",
       "authorization": "The local user who owns the project state. A record with the field action needs a typed confirmation at an interactive terminal.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the decision with event_id, and with disposition or action. handoff_issue takes a scoped preparation receipt. handoff_withdraw takes its current assignment_id and revision"}
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the decision with event_id, and with disposition or action. handoff_issue takes a scoped preparation receipt. handoff_withdraw takes its current assignment_id and revision. project_graph_scope selects all eligible tracked files, either with an empty prior policy or its exact current digest"}
       ],
       "refusals": [
         {"when": "the project policy names no stage operator", "reason": "project stage control unavailable"},
@@ -1232,7 +1232,7 @@
       "name": "project-impact",
       "summary": "trace current project inventory evidence forward or reverse",
       "effect": "read",
-      "versioning": {"capability_id": "project-impact", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["id", "direction", "depth", "work", "relations", "candidates", "limit", "after"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]}}}},
+      "versioning": {"capability_id": "project-impact", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["id", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]}}}},
       "authorization": "Use the current owner-private project graph scope",
       "requires_project_graph": true,
       "inputs": [
@@ -1243,7 +1243,14 @@
         {"name": "work", "type": "integer", "option": "--work", "required": false},
         {"name": "relations", "type": "list", "option": "--relations", "required": false, "repeat": true},
         {"name": "candidates", "type": "flag", "option": "--candidates", "required": false},
-        {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "number of records or edges in a page, 1 to 200"},
+        {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "maximum edges returned by this traversal page"},
+        {"name": "nodes", "type": "integer", "option": "--nodes", "required": false},
+        {"name": "examined", "type": "integer", "option": "--examined", "required": false},
+        {"name": "reply_bytes", "type": "integer", "option": "--reply-bytes", "required": false},
+        {"name": "milliseconds", "type": "integer", "option": "--milliseconds", "required": false},
+        {"name": "path_targets", "type": "list", "option": "--path-targets", "required": false, "repeat": true},
+        {"name": "path_work", "type": "integer", "option": "--path-work", "required": false},
+        {"name": "database_work", "type": "integer", "option": "--database-work", "required": false},
         {"name": "after", "type": "text", "option": "--after", "required": false, "help": "opaque continuation returned by the producer"}
       ],
       "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]},
@@ -1276,7 +1283,7 @@
       "name": "project-graph-trace",
       "summary": "trace exact authorized relationships across compatible inventory, roadmap and original journal records",
       "effect": "read",
-      "versioning": {"capability_id": "project-graph-trace", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["data", "root", "direction", "depth", "work", "relations", "candidates", "limit", "after"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more"]}}}},
+      "versioning": {"capability_id": "project-graph-trace", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["data", "root", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more"]}}}},
       "authorization": "Use a current private project graph scope and an exact typed root",
       "requires_project_graph": true,
       "inputs": [
@@ -1289,15 +1296,22 @@
         {"name": "relations", "type": "list", "option": "--relations", "required": false, "repeat": true},
         {"name": "candidates", "type": "flag", "option": "--candidates", "required": false},
         {"name": "limit", "type": "integer", "option": "--limit", "required": false},
+        {"name": "nodes", "type": "integer", "option": "--nodes", "required": false},
+        {"name": "examined", "type": "integer", "option": "--examined", "required": false},
+        {"name": "reply_bytes", "type": "integer", "option": "--reply-bytes", "required": false},
+        {"name": "milliseconds", "type": "integer", "option": "--milliseconds", "required": false},
+        {"name": "path_targets", "type": "list", "option": "--path-targets", "required": false, "repeat": true},
+        {"name": "path_work", "type": "integer", "option": "--path-work", "required": false},
+        {"name": "database_work", "type": "integer", "option": "--database-work", "required": false},
         {"name": "after", "type": "text", "option": "--after", "required": false}
       ],
       "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more"]},
       "refusals": [],
       "reads": ["owner-private compatible graph", "permitted journal references"],
       "interfaces": {
-        "terminal": {"command": "eng_sk project-graph-trace", "without": [{"name": "root", "reason": "Send the typed root on standard input."}], "inputs": ["data", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after"]},
-        "action_service": {"tool": "eng_sk_project_graph_trace", "without": [{"name": "data", "reason": "Pass the typed root as an MCP argument."}], "inputs": ["root", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after"]},
-        "library": {"without": [{"name": "data", "reason": "Pass the typed root as a library argument."}], "inputs": ["root", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after"]}
+        "terminal": {"command": "eng_sk project-graph-trace", "without": [{"name": "root", "reason": "Send the typed root on standard input."}], "inputs": ["data", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"]},
+        "action_service": {"tool": "eng_sk_project_graph_trace", "without": [{"name": "data", "reason": "Pass the typed root as an MCP argument."}], "inputs": ["root", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"]},
+        "library": {"without": [{"name": "data", "reason": "Pass the typed root as a library argument."}], "inputs": ["root", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"]}
       }
     },
     {

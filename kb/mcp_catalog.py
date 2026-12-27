@@ -172,11 +172,17 @@ CATALOG_TOOLS = {
                'depth limits the levels. Continue with page.next_offset and page.snapshot until has_more is false; '
                'total counts all dependents. Call it after a change of a record. Call '
                'search_kbs to find the record ID first.',
-               'kb kind id rev relations depth limit offset snapshot detail reply_bytes as_of', 'kb kind id'),
+               'kb kind id rev relations depth limit offset snapshot detail reply_bytes as_of direction frontier after nodes work '
+               'examined milliseconds database_work path_work path_targets', 'kb kind id'),
 }
 # The impact tool takes a list of link names and an integer depth.
 FIELD_TYPES.setdefault('relations', ('array', list))
 FIELD_TYPES.setdefault('depth', ('integer', int))
+FIELD_TYPES['frontier'] = ('boolean', bool)
+for field in ('nodes', 'work', 'examined', 'milliseconds', 'database_work', 'path_work'):
+    FIELD_TYPES[field] = ('integer', int)
+FIELD_TYPES['path_targets'] = ('array', list)
+ARRAY_SHAPES['path_targets'] = {'items': {'type': 'string'}}
 FIELD_TYPES.setdefault('answers', ('array', list))
 FIELD_TYPES.setdefault('show', ('array', list))
 ARRAY_SHAPES.update(rule_search.SHAPES)
@@ -1450,7 +1456,7 @@ def exact_record(tool, args, result):
     return (kinds[tool], args['id'], args.get('revision')) if tool in kinds else None
 
 
-def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None):
+def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None, *, cursor_store=None):
     def read_records(db, name, args, *, alias=None, **kwargs):
         allowed = catalog.get(alias, {}).get('_annotation_extensions', {})
         return records(db, name, args, alias=alias, annotation_extensions=allowed, **kwargs)
@@ -1592,7 +1598,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError(alias + ' does not support impact')
             from catalog_search import impact
             wrap = lambda value: {'kb': alias, 'result': value, **published_copy(info, databases)}
-            return wrap(impact(databases, catalog, dispatch, read_records, args, observe, wrap=wrap))
+            return wrap(impact(databases, catalog, dispatch, read_records, args, observe, wrap=wrap, cursor_store=cursor_store))
         exact_fact = name == 'fact_record' and 'facts' in info['tools']
         if name not in info['tools'] and not exact_fact and not (
             name in {'private_candidates','private_record_exact'} and 'private_records' in info['tools']
@@ -1886,7 +1892,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                         if alias not in scoped_catalog:
                             scoped_catalog[alias] = dict(kb=alias, _availability='absent',
                                                          error='unknown KB alias', tools=[])
-                operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
+                operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe, cursor_store=store)
                 given = waited(name, args, started, until, attempt)
                 result = operation(scoped_readers, name, dict(given, _files=word_files(paths, plan)) if name == 'search_kbs' else given)
                 if 'kb' in args and isinstance(result, dict):
@@ -1949,7 +1955,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
 
         def full_dispatch(catalog, connections, access, name, args, observe, attempt):
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
-            operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
+            operation = catalog_dispatch(catalog, resource_query, access, providers, observe, cursor_store=store)
             if name in LOCAL_VIEWS:
                 for alias in [args['kb']] if 'kb' in args else args.get('sources') or []:
                     if '_server' in catalog.get(alias, {}):

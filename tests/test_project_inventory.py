@@ -11,10 +11,11 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from harness import interface, project_graph as graph, project_inventory as inventory
+from harness import cli, interface, project_graph as graph, project_inventory as inventory, project_roadmap
 from harness.state import Store, digest, private, save, encode
 
 
@@ -79,6 +80,81 @@ class ProjectInventoryTests(unittest.TestCase):
             messages.append(dict(jsonrpc="2.0", id=3, method="tools/call",
                                  params=dict(name="eng_sk_project_inventory", arguments=arguments)))
         return [json.loads(row) for row in self.invoke("mcp", lines="\n".join(map(json.dumps, messages))).splitlines()]
+
+    def test_confirmed_scope_setup_discovers_more_than_a_fixed_source_count(self):
+        config = self.store.base / "project-graph-policy.json"
+        config.unlink()
+        for number in range(82):
+            self.write(f"docs/entry-{number:03d}.md", f"# Admitted {number}\n")
+        self.write("docs/withheld.md", "# Private from this reader\n")
+        self.write("tmp/ungranted.md", "# No private grant\n")
+        self.write("docs/untracked.md", "# Working scratch\n")
+        self.git("add", "--", *(f"docs/entry-{number:03d}.md" for number in range(82)),
+                 "docs/withheld.md", "tmp/ungranted.md")
+        decision = dict(action="project_graph_scope", event_id="whole-fixture", expected_scope_digest=None,
+                        exclude=["hidden", "docs/withheld.md"])
+        with patch("sys.stdin", io.StringIO(json.dumps(decision))), patch.object(cli, "confirm_owner") as confirm:
+            reply = cli.invoke(self.store, SimpleNamespace(action="decide"))
+        confirm.assert_called_once_with(decision)
+        self.assertEqual(reply["project_graph_scope"]["status"], "CONFIGURED")
+        self.assertEqual(graph._json(config)["include"], ["."])
+        self.assertEqual(graph._json(config)["exclude"], decision["exclude"])
+        self.refresh()
+        initial = inventory.read(self.store)
+        self.assertEqual(initial["coverage_scope"]["selection"], "all_eligible_tracked")
+        self.assertEqual(initial["coverage_scope"]["visible_records"], 85)
+        self.write("docs/new-tracked.md", "# New source\n")
+        self.git("add", "docs/new-tracked.md")
+        self.refresh("discover added tracked source")
+        updated = self.mcp(dict(mode="coverage", limit=1))[2]["result"]["structuredContent"]
+        cli_updated = json.loads(self.invoke("project-inventory", "--mode", "coverage", "--limit", "1"))
+        self.assertEqual(updated["coverage_scope"], cli_updated["coverage_scope"])
+        self.assertEqual(updated["coverage_scope"]["visible_records"], 86)
+        self.assertEqual(inventory.read(self.store, mode="source", path="docs/new-tracked.md")["status"], "FOUND")
+        for path in ("docs/withheld.md", "tmp/ungranted.md", "docs/untracked.md", ".env"):
+            with self.subTest(path=path), self.assertRaises((OSError, ValueError)):
+                inventory.read(self.store, mode="source", path=path)
+
+    def test_scope_expansion_preserves_prior_policy_bytes_and_explicit_exclusions(self):
+        self.scope(include=["pkg"], exclude=["hidden", "docs/README.md"])
+        config = self.store.base / "project-graph-policy.json"
+        before = config.read_bytes()
+        with self.assertRaisesRegex(ValueError, "policy changed"):
+            graph.configure_all_tracked(self.store, expected="a" * 64)
+        with self.assertRaisesRegex(ValueError, "current explicit graph exclusions"):
+            graph.configure_all_tracked(self.store, expected=digest(before), exclude=[])
+        self.assertEqual(config.read_bytes(), before)
+        receipt = graph.configure_all_tracked(self.store, expected=digest(before))
+        self.assertEqual(receipt["status"], "CONFIGURED")
+        self.assertEqual(graph._json(config)["exclude"], ["hidden", "docs/README.md"])
+        recovery = graph.root(self.store) / "owner-policy-history" / (digest(before) + ".json")
+        self.assertEqual(recovery.read_bytes(), before)
+        self.assertEqual(graph.configure_all_tracked(self.store, expected=receipt["policy_sha256"])["status"], "UNCHANGED")
+
+    def test_large_admitted_source_has_exact_paged_bytes_and_stale_continuation(self):
+        path = self.project / "docs/large.bin"
+        data = bytes(range(251)) * ((inventory.SOURCE_MAX // 251) + 1)
+        path.write_bytes(data)
+        self.git("add", "docs/large.bin")
+        self.refresh()
+        large, = inventory.read(self.store, mode="records", path="docs/large.bin", kind="source_file")["records"]
+        self.assertEqual((large["status"], large["source_sha256"], large["source_bytes"]), ("oversized", digest(data), len(data)))
+        first = self.mcp(large["source_lookup"]["arguments"])[2]["result"]["structuredContent"]
+        self.assertEqual(b64decode(first["data"]), data[:8192])
+        self.assertEqual(first["total_bytes"], len(data))
+        following = first["next"]["arguments"]
+        second = interface.call(self.store, "project-inventory", following)
+        self.assertEqual(b64decode(second["data"]), data[8192:16384])
+        scope, _, _ = graph.owner_scope(self.store)
+        tail = graph.source_page(self.store, scope, "docs/large.bin", offset=len(data)-15, maximum=15)
+        self.assertEqual((tail["data"], tail["digest"]), (data[-15:], digest(data)))
+        previous = path.stat()
+        with path.open("r+b") as stream:
+            stream.write(b"changed")
+        os.utime(path, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, "revision changed during continuation"):
+            interface.call(self.store, "project-inventory", second["next"]["arguments"])
+        self.assertEqual(inventory.read(self.store, mode="source", path="docs/README.md")["status"], "FOUND")
 
     def test_native_reads_are_available_without_roadmap_or_spannercg(self):
         published = self.refresh()
@@ -376,7 +452,7 @@ class ProjectInventoryTests(unittest.TestCase):
         before = graph.selection(self.store)
         def accept(path, previous):
             with closing(sqlite3.connect(path)) as db:
-                db.execute("CREATE TABLE roadmap_item(id TEXT PRIMARY KEY)")
+                db.executescript(project_roadmap.SCHEMA.read_text(encoding="utf-8"))
             return dict(rows=0)
 
         self.write("pkg/commands.py", "def parse():\n    return 'changed'\n")
@@ -535,6 +611,16 @@ class ProjectInventoryTests(unittest.TestCase):
         self.git("add", "pkg")
         self.refresh()
         start = self.source("pkg/start.py")["id"]
+        for bound in (199, 200, 201):
+            with self.subTest(nodes=bound):
+                view = inventory.impact(self.store, ident=start, direction="forward", relations=["imports"],
+                                        nodes=bound, limit=900, work=900, reply_bytes=2_000_000)
+                self.assertEqual((view["limit_reason"], len(view["nodes"])), ("node-page", bound))
+        for bound in (499, 500, 501):
+            with self.subTest(edges=bound):
+                view = inventory.impact(self.store, ident=start, direction="forward", relations=["imports"],
+                                        limit=bound, work=2_000, reply_bytes=2_000_000, milliseconds=8_000)
+                self.assertEqual((view["limit_reason"], len(view["edges"])), ("edge-page", bound))
         request = dict(ident=start, direction="forward", relations=["imports"], depth=4, limit=200, work=234)
         edges, found = {}, set()
         pages = 0
@@ -558,10 +644,62 @@ class ProjectInventoryTests(unittest.TestCase):
         self.assertEqual(len(edges), 1021)
         self.assertEqual(len(found), 511)
 
+    def test_path_pages_reach_both_diamond_supports_and_refuse_changed_pins(self):
+        imports = {"start": ("left", "right"), "left": ("end",), "right": ("end",), "end": ("start",)}
+        for name, targets in imports.items():
+            self.write(f"pkg/{name}.py", "".join(f"from . import {target}\n" for target in targets))
+        self.git("add", "pkg")
+        self.refresh()
+        id_by_name = {name: self.source(f"pkg/{name}.py")["id"] for name in imports}
+        args = dict(ident=id_by_name["start"], direction="forward", relations=["imports"], limit=1, work=4,
+                    path_targets=[id_by_name["end"]], path_work=2)
+        paths, observed = {}, {}
+        checkpoint = None
+        for _ in range(35):
+            page = inventory.impact(self.store, **args)
+            for edge in page["edges"]:
+                observed[edge["reference"]["id"]] = edge
+            for part in page["paths"]:
+                segments = paths.setdefault(part["id"], [])
+                self.assertEqual(part["edge_offset"], len(segments))
+                segments.extend(edge["id"] for edge in part["edges"])
+            if not page["has_more"]:
+                break
+            following = dict(page["next"]["arguments"])
+            following["ident"] = following.pop("id")
+            checkpoint = checkpoint or following
+            args = following
+        self.assertFalse(page["has_more"])
+        self.assertEqual(len(observed), 5)
+        self.assertEqual({tuple(observed[edge]["target"]["id"] for edge in edges) for edges in paths.values()},
+                         {(id_by_name["left"], id_by_name["end"]), (id_by_name["right"], id_by_name["end"])})
+        self.assertEqual(page["path_targets"]["reached"], [id_by_name["end"]])
+        self.assertIsNotNone(checkpoint)
+        self.write("pkg/start.py", "# changed input\n")
+        with self.assertRaisesRegex(ValueError, "source changed"):
+            inventory.impact(self.store, **checkpoint)
+        self.assertEqual(inventory.read(self.store, mode="source", path="pkg/end.py")["status"], "FOUND")
+
+    def test_database_and_wire_budgets_pause_and_restart_the_same_read(self):
+        self.refresh()
+        ident = self.source("pkg/cli.py")["id"]
+        args = dict(ident=ident, direction="forward", examined=1, work=500, limit=500,
+                    database_work=1, reply_bytes=4_000)
+        low = inventory.impact(self.store, **args)
+        self.assertEqual(low["limit_reason"], "database-work")
+        self.assertEqual(low["edges"], [])
+        following = dict(low["next"]["arguments"], database_work=100_000)
+        following["ident"] = following.pop("id")
+        resumed = inventory.impact(self.store, **following)
+        self.assertGreater(len(resumed["edges"]), 0)
+        self.assertGreater(resumed["coverage"]["cursor"]["bytes"], 0)
+        self.assertEqual(resumed["coverage"]["database_work"]["unit"], "SQLite VM instructions")
+        self.assertEqual(resumed["coverage"]["examined_candidates"], 1)
+
     def test_publication_recovers_after_member_install_and_scope_pair_mismatch(self):
         def prepare(path, previous):
             with closing(sqlite3.connect(path)) as db:
-                db.execute("CREATE TABLE roadmap_item(id TEXT PRIMARY KEY)")
+                db.executescript(project_roadmap.SCHEMA.read_text(encoding="utf-8"))
             return dict(rows=0)
 
         self.refresh()

@@ -788,6 +788,10 @@ def confirm_owner(record):
                 else:
                     preview = {key: record.get(key) for key in ("assignment_id", "revision")}
                 print(json.dumps(preview, ensure_ascii=False), file=terminal_out)
+            if record.get("action") == "project_graph_scope":
+                print(json.dumps(dict(include=["."], exclude=record.get("exclude", "preserve current exclusions"),
+                                      expected_scope_digest=record.get("expected_scope_digest"),
+                                      private_sources="preserve existing exact grants"), ensure_ascii=False), file=terminal_out)
             if record.get("action") == "goal":
                 goal = record.get("goal")
                 if isinstance(goal, dict) and "advisory_ref" in goal:
@@ -864,6 +868,15 @@ def invoke(store, args):
             from .delegation import record_discussion
 
             return record_discussion(store, given["data"])
+        if given["data"]["action"] == "project_graph_scope":
+            from .project_graph import configure_all_tracked
+
+            decision = given["data"]
+            fields = {"action", "event_id", "expected_scope_digest"}
+            require(fields <= decision.keys() <= fields | {"exclude"}, "invalid project graph scope decision")
+            text(decision["event_id"], strict=True)
+            result = configure_all_tracked(store, expected=decision["expected_scope_digest"], exclude=decision.get("exclude"))
+            return dict(project_graph_scope=result, event_id=decision["event_id"], selection="manual refresh required")
         if given["data"]["action"] in ("handoff_issue", "handoff_withdraw"):
             from .delegation import record_handoff
 
