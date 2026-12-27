@@ -536,6 +536,11 @@ class ProjectInventoryTests(unittest.TestCase):
                   "def valid_global():\r\n    'é'; catalogue.parse(); catalogue.parse()\r\n"
                   "def valid_local():\r\n    from . import commands as direct\r\n    return direct.parse()\r\n"
                   "def before_local_import():\r\n    direct.parse()\r\n    from . import commands as direct\r\n"
+                  "def hook(flag):\r\n    if flag:\r\n        from . import commands as direct\r\n"
+                  "        if direct.parse(): return True\r\n    else: direct.parse()\r\n    direct.parse()\r\n"
+                  "def opposite(flag):\r\n    if flag: from . import commands as direct\r\n"
+                  "    else: direct.parse()\r\n"
+                  "def merged(flag):\r\n    if flag: from . import commands as direct\r\n    direct.parse()\r\n"
                   "def valid_comprehension_outer():\r\n    [catalogue.parse() for catalogue in []]\r\n"
                   "    return catalogue.parse()\r\n"
                   "def unrelated(catalogue):\r\n    return catalogue.parse()\r\n"
@@ -549,7 +554,7 @@ class ProjectInventoryTests(unittest.TestCase):
         rows = inventory.read(self.store, mode="records", path="pkg/lexical.py", kind="code_symbol")["records"]
         located = {row["title"].split(".")[-1]: row["reference"]["id"] for row in rows}
         expected = {"valid_global": 2, "valid_local": 1, "valid_comprehension_outer": 1,
-                    "before_local_import": 0, "unrelated": 0, "caught": 0, "captured": 0, "attached": 0}
+                    "hook": 1, "opposite": 0, "merged": 0, "before_local_import": 0, "unrelated": 0, "caught": 0, "captured": 0, "attached": 0}
         for caller, count in expected.items():
             with self.subTest(caller=caller):
                 result = inventory.impact(self.store, ident=located[caller], direction="forward")

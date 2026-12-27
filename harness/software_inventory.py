@@ -46,7 +46,18 @@ class _LexicalScope:
         self.parent = parent
         self.kind = kind
         self.owner = owner
-        self.direct_imports = {node for node in body if isinstance(node, (ast.Import, ast.ImportFrom))}
+        # A branch-local import dominates later statements only within the same suite.
+        self.direct_imports = {}
+        suites = [(body, None)]
+        while suites:
+            statements, end = suites.pop()
+            for node in statements:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    self.direct_imports[node] = end
+                elif isinstance(node, ast.If):
+                    for branch in (node.body, node.orelse):
+                        if branch:
+                            suites.append((branch, _position(branch[-1])[2:]))
         self.imports = {}
         self.bindings = set()
         self.globals = set()
@@ -158,7 +169,8 @@ class _ModuleReceivers(ast.NodeVisitor):
                 continue
             module = f"{parent}.{part.name}" if parent else part.name
             prefix = module if parent or part.asname else local
-            self.scope.imports.setdefault(local, set()).add((prefix, module, _position(node)[:2]))
+            self.scope.imports.setdefault(local, set()).add(
+                (prefix, module, _position(node)[:2], self.scope.direct_imports[node]))
 
     visit_ImportFrom = visit_Import
 
@@ -227,12 +239,14 @@ def _module_calls(path, tree, modules):
         if not imports or "*" in root.bindings or local in owner.bindings or local in owner.mutations:
             resolved.append(dict(call, reason="receiver binding is shadowed or ambiguous"))
             continue
-        earlier = {(prefix, module) for prefix, module, position in imports if position < call["position"][:2]}
+        earlier = {(prefix, module) for prefix, module, position, end in imports
+                   if position < call["position"][:2]
+                   and (end is None or (owner is scope and call["position"][2:] <= end))}
         matches = [(target, module) for prefix, module in earlier if (
             target := f"{prefix}.{member}").rpartition(".")[0] == module]
         if not earlier:
             resolved.append(dict(call, reason="no preceding import binds this receiver"))
-        elif len({prefix for prefix, _, _ in imports}) > 1:
+        elif len({prefix for prefix, _, _, _ in imports}) > 1:
             resolved.append(dict(call, reason="receiver binding is shadowed or ambiguous"))
         elif len(matches) != 1 or matches[0][1] not in modules:
             resolved.append(dict(call, reason="receiver module is unavailable in the selected source scope"))
