@@ -34,10 +34,12 @@ def render_skill(family, catalogue=None):
     catalogue = commands.FAMILIES if catalogue is None else catalogue
     entry = catalogue[family]
     name = entry["slash"].removeprefix("/")
+    # The skill name follows Pi's syntax; command IDs and paths remain stable.
+    skill_name = name.replace("_", "-")
     description = ("Local control only. Downstream usage varies. " if family in ("dreamon", "knowledge")
                    else "Terminal: 0 model requests. ") + entry["menu_choices"]
     instructions = [
-        "---", f"name: {name}", f"description: {yaml_string(description)}", "---", "",
+        "---", f"name: {skill_name}", f"description: {yaml_string(description)}", "---", "",
         f"# {name}", "", (GUIDANCE if family != "dreamon" else
             GUIDANCE.replace("Answer with command guidance only.", "Give command guidance unless the current host received an authorized DreamOn assignment.")),
         "", LAUNCHER, "",

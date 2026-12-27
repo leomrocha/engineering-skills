@@ -4,6 +4,7 @@
 
 ### 0.6.025
 
+- Use hyphens in [Pi command skill names](docs/harness.md#project-discovery-and-recovery) and retain underscores in Engineering Skills control commands.
 - Preserve sibling goals during follow-up questions and verify the [source passages used by reviewers](docs/architecture/agent-guide.md#consume-routed-goals-and-paginated-evidence).
 - Resume [manual DreamOn work](docs/dreamon-effects.md) under the original assignment and check worker corrections before preparation.
 - Distinguish attempts, transport sessions and partial usage in [operation measurements](docs/wave-events.md).

@@ -199,6 +199,8 @@ The mention supplies command guidance for other actions. Use `eng_sk menu` in th
 
 ### Project discovery and recovery
 
+Pi lists the command guidance skills under names such as `eng-sk-help` (`/skill:eng-sk-help`). The Engineering Skills control command remains `/eng_sk_help`, and its terminal form remains `eng_sk /eng_sk_help`. Use `/reload` in Pi after updating the skill files. If Pi still warns about underscores, check the `SKILL.md` path in the warning for an older installed copy.
+
 For a project with an existing code-only binding, stage the reviewed Codex project layout from the Engineering Skills checkout.
 
 ```sh

@@ -1,5 +1,5 @@
 ---
-name: eng_sk_memory
+name: eng-sk-memory
 description: "Terminal: 0 model requests. Measure journal coverage and memory use."
 ---
 

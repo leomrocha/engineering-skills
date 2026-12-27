@@ -1,5 +1,5 @@
 ---
-name: eng_sk_providers
+name: eng-sk-providers
 description: "Terminal: 0 model requests. List, add, enable, or disable model providers."
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: eng_sk_dreamon
+name: eng-sk-dreamon
 description: "Local control only. Downstream usage varies. DreamOn: improve the engine, the project, the memory or the knowledge bases."
 ---
 

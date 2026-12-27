@@ -1,5 +1,5 @@
 ---
-name: eng_sk_refresh
+name: eng-sk-refresh
 description: "Terminal: 0 model requests. Refresh saved model route availability."
 ---
 

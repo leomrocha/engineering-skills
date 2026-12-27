@@ -1,5 +1,5 @@
 ---
-name: eng_sk_help
+name: eng-sk-help
 description: "Terminal: 0 model requests. Show command families and terminal examples."
 ---
 

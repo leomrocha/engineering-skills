@@ -1,5 +1,5 @@
 ---
-name: eng_sk_classifier
+name: eng-sk-classifier
 description: "Terminal: 0 model requests. Turn the local request classifier on or off, or show status."
 ---
 

@@ -144,11 +144,17 @@ class GeneratedCommandSkills(unittest.TestCase):
         self.assertTrue(set(manifest["command_skills"]).isdisjoint(
             item["id"] for item in manifest["components"]
         ))
+        skill_names = set()
         for family in commands.FAMILIES:
             name = commands.slash(family).removeprefix("/")
             file = artifacts[f"skills/{name}/SKILL.md"].decode()
             metadata = artifacts[f"skills/{name}/agents/openai.yaml"].decode()
-            self.assertIn(f"name: {name}\n", file)
+            skill_name = file.splitlines()[1].removeprefix("name: ")
+            self.assertEqual(skill_name, name.replace("_", "-"))
+            self.assertRegex(skill_name, r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+            self.assertLessEqual(len(skill_name), 64)
+            self.assertNotIn(skill_name, skill_names)
+            skill_names.add(skill_name)
             self.assertIn(f'display_name: "{name}"', metadata)
             self.assertIn("policy:\n  allow_implicit_invocation: false", metadata)
             self.assertIn("Downstream usage varies." if family in ("dreamon", "knowledge")

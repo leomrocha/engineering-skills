@@ -1,5 +1,5 @@
 ---
-name: eng_sk_knowledge
+name: eng-sk-knowledge
 description: "Local control only. Downstream usage varies. Diagnose gaps and control knowledge acquisition."
 ---
 

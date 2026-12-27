@@ -1,5 +1,5 @@
 ---
-name: eng_sk_status
+name: eng-sk-status
 description: "Terminal: 0 model requests. Show project control settings and observations."
 ---
 

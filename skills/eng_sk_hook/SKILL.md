@@ -1,5 +1,5 @@
 ---
-name: eng_sk_hook
+name: eng-sk-hook
 description: "Terminal: 0 model requests. Inspect hook settings or preview hook attachment."
 ---
 

@@ -1,5 +1,5 @@
 ---
-name: eng_sk_vectors
+name: eng-sk-vectors
 description: "Terminal: 0 model requests. Turn vector search on or off, select model or size, or show status."
 ---
 

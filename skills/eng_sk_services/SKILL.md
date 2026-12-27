@@ -1,5 +1,5 @@
 ---
-name: eng_sk_services
+name: eng-sk-services
 description: "Terminal: 0 model requests. List, add, enable, or disable model services."
 ---
 
