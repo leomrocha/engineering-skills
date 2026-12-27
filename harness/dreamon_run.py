@@ -1578,6 +1578,9 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         require(action == "off" or policy.resolve(store, store.snapshot())["harness"], "harness off")
         require(len(words) <= 1, "invalid setting")
         return configure(store, action, words[0] if words else None, area)
+    if action == "review" and words[:1] == ["--assignment"]:
+        require(len(words) == 2 and area is None, "use review --assignment ASSIGNMENT_ID")
+        return assistance.read_assignment(store, words[1])
     if action in ("status", "stats", "review", "report"):
         require(not words or action == "report" and len(words) == 1, "invalid report arguments")
         return inspect(store, action, area, words[0] if words else None)

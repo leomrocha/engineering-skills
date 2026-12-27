@@ -132,6 +132,10 @@ def stage_arguments(line):
     if not args:
         return ()
     verb, *options = args
+    if verb == "review" and options[:1] == ["--assignment"]:
+        require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{64}", options[1]),
+                "Use review --assignment ASSIGNMENT_ID")
+        return tuple(args)
     if verb == "run" and options[:1] == ["--finding"]:
         require(len(options) == 2 and re.fullmatch(r"[a-zA-Z0-9._:-]+", options[1]),
                 "Use run --finding FINDING_ID")

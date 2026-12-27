@@ -81,6 +81,29 @@ class StageTest(Project):
         answer = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
         return run, packet, dict(answer, outcome=outcome, text="Scoped return", **extra)
 
+    def test_worker_reopens_one_current_assignment_by_id(self):
+        run, packet, answer = self.host_packet("partial")
+        ident = packet["assignment"]
+        before = self.call("report", run["id"])
+        selected = self.cli("review", "--assignment", ident)
+        self.assertEqual(selected["context"], {"item": "gap", "check": "fit"})
+        self.assertEqual(selected["packet"]["receipt"], packet["receipt"])
+        self.assertEqual(selected["packet"]["authority"], "NONE")
+        self.assertNotIn("pending", selected)
+        self.assertEqual(self.call("report", run["id"]), before)
+        for bad in (str(self.path), "0" * 64):
+            self.eng("/eng_sk_dreamon", "review", "--assignment", bad, code=2)
+        with self.assertRaises(ValueError):
+            runner.command(Store(self.root, session="other"), ["review", "--assignment", ident])
+        reply = selected["return_fields"]
+        reply.update(outcome="partial", text="Scoped return")
+        self.assertEqual(reply, answer)
+        self.eng("record", record={"dreamon_advice": reply})
+        with self.assertRaises(ValueError):
+            self.call("review", "--assignment", ident)
+        continued, = self.call("run")["iterations"]
+        self.assertEqual(continued["id"], run["id"])
+
     def test_manual_host_return_reopens_same_iteration(self):
         from harness import operations
 
@@ -266,18 +289,22 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         from types import SimpleNamespace
 
         self.supply("gap")
+        reader = SimpleNamespace(lookup=mock.Mock())
+        fresh = self.call("run", host=reader)
+        self.assertEqual(fresh["host_progress"][0]["status"], "host_unavailable")
+        reader.lookup.assert_not_called()
         host = SimpleNamespace(launch=mock.Mock(side_effect=OSError("response lost")))
-        response = self.call("run", host=host)
-        run, = response["iterations"]
+        run, = fresh["iterations"]
         packet, = run["pending_assignments"]
+        response = self.call("run", host=host)
         self.assertEqual(response["host_progress"][0]["status"], "reconnect_required")
         retry = self.call("run", "--finding", packet["finding_id"], host=host)
         self.assertEqual(retry["host_progress"][0]["status"], "reconnect_required")
-        host.lookup = mock.Mock(return_value=dict(status="executed", worker="helper-a",
+        reader.lookup = mock.Mock(return_value=dict(status="executed", worker="helper-a",
                                                  answer=dict(outcome="missing_source", text="Source remains missing")))
-        retry = self.call("run", "--finding", packet["finding_id"], host=host)
+        retry = self.call("run", "--finding", packet["finding_id"], host=reader)
         self.assertEqual(retry["host_progress"][0]["status"], "returned")
-        host.lookup.assert_called_once_with(packet["assignment"])
+        reader.lookup.assert_called_once_with(packet["assignment"])
         host.launch.assert_called_once()
 
     def test_callable_host_runs_isolated_proposal_without_implementation(self):
@@ -454,6 +481,8 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         with self.assertRaisesRegex(ValueError, "permission changed"):
             operations.record_work(self.store, {"dreamon_advice": event})
         self.assertEqual(self.call("review")["pending_assignments"], [])
+        with self.assertRaisesRegex(ValueError, "permission changed"):
+            self.call("review", "--assignment", packet["assignment"])
 
     def test_journal_retrieval_keeps_distinct_gaps_and_original_scope(self):
         from harness import operations, reported_work

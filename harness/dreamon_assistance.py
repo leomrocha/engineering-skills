@@ -324,7 +324,51 @@ def reopen_return(store, answer):
 
 
 
-def record_host_event(store, event):
+def _current_assignment(store, db, run, packet):
+    """Use the same revision, stop and permission checks for a read and a dispatch."""
+    from . import dreamon_run
+
+    state = store.snapshot()
+    require(not state.get("dreamon_stops", {}).get(run["id"]), "DreamOn iteration stopped")
+    claim = None
+    if run.get("reservation"):
+        claim = dreamon_run.milestone.read(db, run["reservation"])
+        require(claim and claim["runner"] == run["id"] and claim["phase"] == "started",
+                "milestone no longer accepts dispatch")
+    row = dreamon_run.pinned_work(db, run, claim)
+    current = dreamon_run.evidence(store, [row["area"]], state, False, [])
+    require(_matches_finding(row, current.get((row["area"], row["id"]))),
+            "stale DreamOn host assignment")
+    for req in row.get("assistance", ()):
+        if req.get("assignment") == packet["assignment"]:
+            fresh = delivery(store, row, req, state=state)
+            require(fresh and fresh["receipt"] == packet["receipt"], "DreamOn assistance permission changed")
+            return row, fresh
+    raise ValueError("DreamOn assistance permission changed")
+
+
+def read_assignment(store, ident):
+    """Read only one pending question. A read neither reserves nor confirms a launch."""
+    from contextlib import closing
+    import re
+    from . import dreamon_run, reported_work
+
+    require(isinstance(ident, str) and re.fullmatch(r"[a-f0-9]{64}", ident), "invalid assignment ID")
+    receiver = digest([store.key, store.actor, store.session])
+    with closing(dreamon_run.database(store, False)) as db:
+        matches = [(run, packet) for run in dreamon_run._runs(db, newest=True)
+                   if run.get("receiver") == receiver and run.get("stop") == "assistance_pending"
+                   for packet in run.get("pending_assignments", ()) if packet["assignment"] == ident]
+        require(len(matches) == 1, "unknown or ambiguous host assignment")
+        run, packet = matches[0]
+        row, fresh = _current_assignment(store, db, run, packet)
+    context = {key: value for key in ("item", "check") if isinstance(value := row.get(key), str)
+               and not reported_work.outside(value) and project_evidence(value) == value}
+    return dict(status="OK", packet=fresh, context=context, iteration=run["id"],
+                return_fields={k: fresh[k] for k in ("assignment_version", "assignment", "revision", "receipt")})
+
+
+def record_host_event(store, event, *, reconnect_only=False):
     """Record the original host's observation without treating it as effect authority."""
     from contextlib import closing
     from . import dreamon_run
@@ -347,19 +391,9 @@ def record_host_event(store, event):
         observation = dict(worker=worker)
         repeated = phase in events
         if phase == "dispatching":
-            state = store.snapshot()
-            require(not state.get("dreamon_stops", {}).get(run["id"]), "DreamOn iteration stopped")
-            claim = None
-            if run.get("reservation"):
-                claim = dreamon_run.milestone.read(db, run["reservation"])
-                require(claim and claim["runner"] == run["id"] and claim["phase"] == "started",
-                        "milestone no longer accepts dispatch")
-            row = dreamon_run.pinned_work(db, run, claim)
-            current = dreamon_run.evidence(store, [row["area"]], state, False, [])
-            require(_matches_finding(row, current.get((row["area"], row["id"]))),
-                    "stale DreamOn host assignment")
-            require(any(req.get("assignment") == ident and delivery(store, row, req, state=state)
-                        for req in row.get("assistance", ())), "DreamOn assistance permission changed")
+            _current_assignment(store, db, run, packet)
+            if reconnect_only and not repeated:
+                return dict(status="host_unavailable", reconnect=False, authority="NONE")
         if repeated:
             require(events[phase] == observation, "conflicting DreamOn host observation")
         else:
@@ -383,9 +417,12 @@ def dispatch_host(store, packet, host):
     """Use a trusted host adapter outside the project lock. Never retry an uncertain launch."""
     ident = packet["assignment"]
     scope = dict(assignment=ident, receipt=packet["receipt"])
-    if not callable(getattr(host, "launch", None)):
+    reconnect_only = not callable(getattr(host, "launch", None))
+    if reconnect_only and not callable(getattr(host, "lookup", None)):
         return dict(scope, status="host_unavailable")
-    started = record_host_event(store, dict(scope, event="dispatching"))
+    started = record_host_event(store, dict(scope, event="dispatching"), reconnect_only=reconnect_only)
+    if started["status"] == "host_unavailable":
+        return dict(scope, status="host_unavailable")
     method = getattr(host, "lookup" if started["reconnect"] else "launch", None)
     if not callable(method):
         return dict(scope, status="reconnect_required" if started["reconnect"] else "host_unavailable")
