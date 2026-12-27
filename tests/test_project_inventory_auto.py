@@ -281,6 +281,30 @@ os.execv({git!r}, [{git!r}, *sys.argv[1:]])
         self.assertIn("pending", self.marker())
         self.assertEqual(graph.selection(self.store), previous)
 
+    def test_staged_bytes_recheck_catches_late_change_with_identical_prompt_stamp(self):
+        self.event()
+        previous = graph.selection(self.store)
+        self.source.write_text("value = 12\n")
+        synchronize = inventory._sync
+
+        def change_during_sync(*args, **kwargs):
+            result = synchronize(*args, **kwargs)
+            stamp = self.source.stat()
+            self.source.write_text("value = 34\n")
+            os.utime(self.source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            return result
+
+        with patch.object(inventory, "_sync", side_effect=change_during_sync):
+            self.assertEqual(inventory._run_automatic_refresh(self.store), "DEFERRED")
+        pending_id = self.marker()["pending"]["id"]
+        self.assertEqual(graph.selection(self.store), previous)
+        self.event()
+        after = graph.selection(self.store)
+        self.assertEqual(after["generation"], 2)
+        self.assertIn(pending_id, after["updates"])
+        latest = inventory.read(self.store, mode="source", path="item.py")
+        self.assertEqual(latest["record"]["source_sha256"], inventory.digest(self.source.read_bytes()))
+
     def test_tracked_source_changes_during_staging_do_not_select_stale_bytes(self):
         self.event()
         previous = graph.selection(self.store)

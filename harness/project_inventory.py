@@ -6,6 +6,7 @@ import fcntl
 from collections import Counter, deque
 from contextlib import closing, contextmanager
 import json
+from importlib.metadata import PackageNotFoundError, version
 from importlib.util import resolve_name
 import os
 from pathlib import Path
@@ -24,7 +25,11 @@ from .state import digest, encode, private, project_binding, require, save
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "project-inventory.sql"
 NATIVE_VERSION = "1"
+PRODUCER_DISTRIBUTIONS = ("markdown-it-py", "PyYAML", "tree-sitter", "tree-sitter-javascript",
+                          "tree-sitter-typescript", "tree-sitter-bash", "tree-sitter-sql")
 SOURCE_MAX = 1_048_576
+BINARY_SOURCE_SUFFIXES = frozenset({".bin", ".db", ".sqlite", ".sqlite3", ".pdf", ".png", ".jpeg", ".jpg",
+                                    ".webp", ".ico", ".zip", ".gz", ".whl", ".tar", ".so"})
 PAGE_MAX = 200
 REPLY_BYTES = 65_536
 INLINE_BYTES = 12_288
@@ -53,27 +58,126 @@ def _budgeted(items, until):
         yield item
 
 
-def _paths(store, scope, until=None):
-    result = subprocess.run(["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--cached"],
-                            cwd=store.project, check=True,
+def _tracked_sources(store, until):
+    result = subprocess.run(["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--stage"],
+                            cwd=store.project, check=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=min(15, _time_left(until)))
+    tracked = {}
+    for entry in _budgeted(filter(None, result.stdout.split(b"\0")), until):
+        metadata, raw_path = entry.split(b"\t", 1)
+        mode, identity, stage = metadata.decode("ascii").split()
+        tracked.setdefault(os.fsdecode(raw_path), []).append(dict(mode=mode, revision=identity, stage=int(stage)))
+    return tracked
+
+
+def _git_head(store, until):
+    result = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=store.project,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=min(15, _time_left(until)))
-    return sorted({name for name in os.fsdecode(result.stdout).split("\0") if graph.visible(scope, name)})
+    return result.stdout.decode("ascii").strip() if result.returncode == 0 else None
 
 
-def _sources(store, scope, *, names=None, until=None):
+def _git_tree(store, revision, until):
+    if revision is None:
+        return {}
+    result = subprocess.run(["git", "ls-tree", "-r", "-z", "-l", revision], cwd=store.project, check=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=min(15, _time_left(until)))
+    tree = {}
+    for entry in _budgeted(filter(None, result.stdout.split(b"\0")), until):
+        metadata, raw_path = entry.split(b"\t", 1)
+        mode, kind, identity, size = metadata.decode("ascii").split()
+        tree[os.fsdecode(raw_path)] = dict(mode=mode, kind=kind, revision=identity,
+                                           bytes=None if size == "-" else int(size))
+    return tree
+
+
+def _admitted_paths(tracked, scope):
+    paths = tracked.keys() | set(scope.get("private_sources", ()))
+    return sorted(name for name in paths if graph.visible(scope, name)
+                  and all(entry["stage"] == 0 for entry in tracked.get(name, ())))
+
+
+def _paths(store, scope, until=None):
+    return _admitted_paths(_tracked_sources(store, until), scope)
+
+
+def _source_census(revision, tree, tracked, scope, files):
+    rows = []
+    for name in sorted(tree.keys() | tracked.keys() | set(scope.get("private_sources", ()))):
+        try:
+            path = graph.relative(name)
+        except ValueError:
+            masked = True
+        else:
+            masked = graph._protected(path.parts)
+        if masked:
+            rows.append(dict(id=digest(os.fsencode(name)), disposition="protected"))
+            continue
+        in_private_root = path.parts[0] in graph.PRIVATE_SOURCE_ROOTS
+        named_private = name in scope.get("private_sources", ())
+        origin = "git-index" if name in tracked else "explicit-private" if named_private else "git-tree"
+        source_tree = tree.get(name)
+        tree_size = source_tree["bytes"] if source_tree else None
+        suffix = path.suffix.lower()
+        family = project_extract.FAMILY.get(suffix)
+        row = dict(path=name, origin=origin, tree=source_tree, index=tracked.get(name, []), owner="project",
+                   privacy="named-private-source" if in_private_root else "tracked-project-source",
+                   parser_family=family, source_role=project_extract.role_of(name),
+                   possible_binary_format=suffix in BINARY_SOURCE_SUFFIXES,
+                   tree_over_byte_limit=tree_size > SOURCE_MAX if tree_size is not None else None,
+                   reader="owner-private-census", expected_operation="metadata-review")
+        if not graph.visible(scope, name):
+            if any(graph._contains(prefix, name) for prefix in scope["exclude"]):
+                reason = "explicit-owner-exclusion"
+            elif in_private_root and not named_private:
+                reason = "requires-exact-private-grant"
+            else:
+                reason = "no-owner-include"
+            row.update(disposition="outside-owner-scope", authorization=reason, reason=reason,
+                       responsible_owner="project-data-owner", retry="current owner admits this exact evidence scope")
+        elif any(entry["stage"] != 0 for entry in row["index"]):
+            row.update(disposition="conflicted-index", authorization="owner-scope-allows",
+                       reason="unmerged-index-entries", responsible_owner="project-source-owner",
+                       retry="owner reconciles the index to one stage-zero entry")
+        elif origin == "git-tree":
+            row.update(disposition="removed-from-index", authorization="owner-scope-allows",
+                       reason="selected Git tree entry has no current index entry", responsible_owner="project-source-owner",
+                       retry="owner restores index inclusion or records deliberate removal")
+        else:
+            source = files[name]
+            status = source["status"]
+            reason = source.get("gap")
+            retry = "source, parser or owner scope changes"
+            responsible = "project-inventory-owner"
+            if status in {"unreadable", "oversized"}:
+                retry = "source becomes a readable bounded input under the same owner scope"
+            elif status in {"partial", "metadata_only"}:
+                responsible = "project-extraction-owner"
+                retry = "qualified extraction covers the missing format or content"
+            row.update(disposition="admitted", authorization="exact-private-grant" if in_private_root else "owner-scope-allows",
+                       reader="project-inventory", expected_operation="source-coverage-and-records" if family else "exact-source-and-metadata",
+                       digest=source["digest"], status=status, reason=reason, responsible_owner=responsible, retry=retry,
+                       parser=source.get("extractor"), parser_revision=source.get("parser_revision"))
+        rows.append(row)
+    return dict(version=1, tree_revision=revision,
+                population="Pinned Git tree, Git index and owner-named private sources", records=rows)
+
+
+def _sources(store, scope, *, names=None, until=None, collect_bodies=True):
     files, bodies = {}, {}
     paths = _paths(store, scope, until) if names is None else names
     for name in _budgeted(paths, until):
         try:
             raw = graph.source_bytes(store, scope, name, SOURCE_MAX)
+        except graph.SourceChanged:
+            raise
         except (OSError, ValueError):
-            files[name] = dict(status="unreadable", digest=None)
+            files[name] = dict(status="unreadable", digest=None, gap="source unavailable or not a direct regular file")
             continue
         if raw is None:
-            files[name] = dict(status="oversized", digest=None)
+            files[name] = dict(status="oversized", digest=None, gap="source exceeds the inventory byte limit")
             continue
         files[name] = dict(status="metadata_only", digest=digest(raw))
-        if Path(name).suffix.lower() in project_extract.FAMILY:
+        if collect_bodies and Path(name).suffix.lower() in project_extract.FAMILY:
             bodies[name] = raw
     return files, bodies
 
@@ -129,17 +233,20 @@ class _Inventory:
             ref = self.record(name, "source_file", name,
                               dict(path=name, status=row["status"], source_sha256=row["digest"],
                                    title=name, extractor=row.get("extractor"), gap=row.get("gap"),
-                                   parser_revision=row.get("parser_revision")))
+                                   parser_revision=row.get("parser_revision"),
+                                   native_status=row.get("native_status"),
+                                   structured_status=row.get("structured_status")))
             self.sources[name] = ref
 
 
-def _trees(files, bodies, until=None):
+def _trees(files, bodies, until=None, *, cached=None):
+    cached = cached or {}
     trees = {}
     for name, raw in _budgeted(bodies.items(), until):
         if not name.endswith(".py"):
             continue
         try:
-            trees[name] = ast.parse(raw)
+            trees[name] = None if name in cached else ast.parse(raw)
         except (SyntaxError, ValueError, UnicodeError):
             files[name].update(status="partial", extractor="native-python", gap="Python source could not be parsed")
         else:
@@ -199,6 +306,8 @@ def _parsed(files, bodies, measurements, previous, until=None):
     reused = 0
     for name, raw in _budgeted(bodies.items(), until):
         row = files[name]
+        if name.endswith(".py"):
+            row["native_status"] = row["status"]
         try:
             pin, cached = previous.get(name, (None, None))
             if pin == row["digest"]:
@@ -207,12 +316,17 @@ def _parsed(files, bodies, measurements, previous, until=None):
             else:
                 result = project_extract.extract(name, raw)
         except (RecursionError, RuntimeError, OverflowError):
-            files[name].update(status="partial", gap="structured extraction failed within this source")
+            files[name].update(status="partial", structured_status="failed",
+                               gap="structured extraction failed within this source")
             continue
         measurements[name] = result
+        row["structured_status"] = result["status"]
+        first_gap = result["gaps"][0]["reason"] if result["gaps"] else None
         if not name.endswith(".py") or row["status"] == "metadata_only":
             row.update(status={"complete": "parsed"}.get(result["status"], result["status"]),
-                       extractor=result["parser"], gap=result["gaps"][0]["reason"] if result["gaps"] else None)
+                       extractor=result["parser"], gap=first_gap)
+        elif result["status"] != "complete":
+            row.update(status="partial", gap=row.get("gap") or first_gap)
         row["parser_revision"] = result["parser_version"]
     return reused
 
@@ -245,11 +359,27 @@ def _structured(inventory, parsed, until=None):
                            detail={key: row.get(key) for key in ("role", "fragment", "target")},
                            disposition="verified" if target else "unresolved")
 
-def _native(inventory, trees, until=None):
+class _ResolutionInputs:
+    def __init__(self, available):
+        self.available = available
+        self.examined = {}
+
+    def __contains__(self, name):
+        found = name in self.available
+        if isinstance(name, str):
+            self.examined[name] = found
+        return found
+
+
+def _native(inventory, trees, until=None, *, cached=None, bodies=None):
+    cached = cached or {}
     by_module = {software._module(name): name for name in trees}
     symbols, refs = {}, {}
+    native = {}
+    reused = 0
     for name, tree in _budgeted(trees.items(), until):
-        local = software._symbols(software._module(name), tree, name)
+        local = cached[name]["symbols"] if name in cached else software._symbols(software._module(name), tree, name)
+        native[name] = dict(symbols=local)
         symbols.update(local)
         for key, row in local.items():
             # The source record identity survives an owner-confirmed rename.
@@ -260,10 +390,27 @@ def _native(inventory, trees, until=None):
             inventory.edge(name, inventory.sources[name], refs[key], "defines", "parsed_structure",
                            "native-python", NATIVE_VERSION, row["line"], disposition="verified")
     for name, tree in _budgeted(trees.items(), until):
-        reader = software._Reader(name, set(by_module), symbols)
-        reader.visit(tree)
-        selected_calls = _alias_calls(name, tree, by_module)
-        for row in reader.edges:
+        earlier = cached.get(name)
+        if earlier is not None and all(
+                (key in available) == existed
+                for field, available in (("modules", by_module), ("names", symbols))
+                for key, existed in earlier[field].items()):
+            current = earlier
+            reused += 1
+        else:
+            if tree is None:
+                tree = ast.parse(bodies[name])
+            modules = _ResolutionInputs(by_module)
+            names = _ResolutionInputs(symbols)
+            reader = software._Reader(name, modules, names)
+            reader.visit(tree)
+            aliases = _alias_calls(name, tree, modules)
+            current = dict(native[name], edges=reader.edges, unknown=reader.unknown,
+                           aliases=[(*key, value) for key, value in aliases.items()],
+                           modules=modules.examined, names=names.examined)
+        native[name] = current
+        selected_calls = {(line, target): grounded for line, target, grounded in current["aliases"]}
+        for row in current["edges"]:
             kind = row["relation"]
             owner = refs.get(row["source"], inventory.sources[name])
             module_name = by_module.get(row["target"])
@@ -280,10 +427,11 @@ def _native(inventory, trees, until=None):
                                "explicit_binding" if checked else "inferred_resolution",
                                "native-python", NATIVE_VERSION, row["line"],
                                disposition="verified" if checked else "candidate")
-        for row in reader.unknown:
+        for row in current["unknown"]:
             inventory.edge(name, refs.get(row["source"], inventory.sources[name]), None, "reference",
                            "unresolved", "native-python", NATIVE_VERSION, row["line"],
                            detail=dict(reason=row["relation"]))
+    return native, reused
 
 
 def _check_bootstrap(config, store):
@@ -303,6 +451,18 @@ def _check_bootstrap(config, store):
     return path
 
 
+def _file_identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _bootstrap_stamp(path):
+    sidecars = (path.with_name(path.name + suffix) for suffix in ("-wal", "-journal"))
+    require(not any(sidecar.exists() or sidecar.is_symlink() for sidecar in sidecars),
+            "SpannerCG snapshot has mutable sidecars")
+    with graph.file(path) as stream:
+        return _file_identity(os.fstat(stream.fileno()))
+
+
 @contextmanager
 def _bootstrap(store, scope):
     config = scope.get("bootstrap")
@@ -313,16 +473,11 @@ def _bootstrap(store, scope):
         path = _check_bootstrap(config, store)
         graph._direct_directory(path.parent)
         with graph.file(path) as stream:
-            observed = os.fstat(stream.fileno())
-            require(not any(path.with_name(path.name + side).exists() for side in ("-wal", "-journal")),
-                    "SpannerCG snapshot has mutable sidecars")
+            observed = _file_identity(os.fstat(stream.fileno()))
             require(graph._file_digest(path) == config["digest"], "SpannerCG snapshot digest mismatch")
             db = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
             try:
-                current = path.stat()
-                require((observed.st_dev, observed.st_ino, observed.st_size, observed.st_mtime_ns)
-                        == (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns),
-                        "SpannerCG snapshot changed during admission")
+                require(observed == _bootstrap_stamp(path), "SpannerCG snapshot changed during admission")
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA trusted_schema = OFF")
                 pins = dict(db.execute("SELECT key,value FROM project_metadata"))
@@ -348,6 +503,7 @@ def _bootstrap(store, scope):
         yield db, dict(status="admitted", source_revision=config["source_revision"],
                        producer_revision=config["producer_revision"], snapshot_digest=config["digest"],
                        size_limit=SOURCE_MAX)
+        require(observed == _bootstrap_stamp(path), "SpannerCG snapshot changed during extraction")
 
 
 def _import_spanner(inventory, db, info, until=None):
@@ -358,8 +514,10 @@ def _import_spanner(inventory, db, info, until=None):
         name = row["path"]
         if name not in inventory.files or any(graph._contains(prefix, name) for prefix in excluded):
             continue
-        if inventory.files[name]["digest"] != row["content_hash"]:
+        observed = inventory.files[name]["digest"]
+        if observed != row["content_hash"] or observed is None:
             states["changed_or_unreadable"] += 1
+            states["unreadable" if observed is None else "changed"] += 1
         elif row["errors"] not in (None, "[]"):
             states["producer_error"] += 1
         else:
@@ -448,22 +606,80 @@ def _sync(db, records, edges, scope, until=None):
     return writes + removed
 
 
+def _cached_native(db, files, pin):
+    cached = {}
+    for key, value in db.execute("SELECT key,value FROM inventory_metadata WHERE key GLOB 'native:*'"):
+        name = key.removeprefix("native:")
+        if name not in files:
+            continue
+        row = json.loads(value)
+        if row["pin"] == pin and row["digest"] == files[name]["digest"]:
+            cached[name] = row["body"]
+    return cached
+
+
+def _save_native(db, files, native, cached, pin):
+    old_names = (key.removeprefix("native:") for key, in db.execute(
+        "SELECT key FROM inventory_metadata WHERE key GLOB 'native:*'"))
+    obsolete = [(f"native:{name}",) for name in old_names if name not in native]
+    db.executemany("DELETE FROM inventory_metadata WHERE key=?", obsolete)
+    db.executemany("INSERT OR REPLACE INTO inventory_metadata VALUES (?,?)",
+                   ((f"native:{name}", encode(dict(pin=pin, digest=files[name]["digest"], body=result)))
+                    for name, result in native.items() if result is not cached.get(name)))
+
+
+def _observed_inputs(revision, tracked, files, producer):
+    # Git can store filenames that the project reader cannot decode or display.
+    index = {os.fsencode(name).hex(): records for name, records in tracked.items()}
+    return digest([revision, index, files, producer])
+
+
+def _producer_identity():
+    versions = {}
+    for distribution in PRODUCER_DISTRIBUTIONS:
+        try:
+            versions[distribution] = version(distribution)
+        except PackageNotFoundError:
+            versions[distribution] = None
+    lock = SCHEMA.parent.parent / "uv.lock"
+    return dict(runtime=dict(implementation=sys.implementation.name, version=sys.version),
+                distributions=versions, lock=digest(lock.read_bytes()) if lock.is_file() else None,
+                extraction=dict(version=project_extract.PRODUCER_VERSION,
+                                digest=digest(Path(project_extract.__file__).read_bytes())),
+                resolver=dict(version=NATIVE_VERSION, inventory=digest(Path(__file__).read_bytes()),
+                              software=digest(Path(software.__file__).read_bytes())),
+                schema=digest(SCHEMA.read_bytes()))
+
+
 def refresh(store, update_id, *, until=None, names=None, admit=None):
     """Reconcile the authorized tracked-source inventory and publish atomically."""
     scope, binding, _ = graph.owner_scope(store)
     before = graph.selection(store)
     started = time.monotonic()
+    expected = None
+    bootstrap_pin = None
 
     def prepare(path, previous):
+        nonlocal expected, bootstrap_pin
         require(graph.owner_scope(store)[1] == binding, "inventory scope changed before refresh")
-        files, bodies = _sources(store, scope, names=names, until=until)
+        revision = _git_head(store, until)
+        tree = _git_tree(store, revision, until)
+        tracked = _tracked_sources(store, until)
+        selected = _admitted_paths(tracked, scope)
+        require(names is None or names == selected, "source selection changed before refresh")
+        files, bodies = _sources(store, scope, names=selected, until=until)
+        producer = _producer_identity()
+        expected = _observed_inputs(revision, tracked, files, producer)
         with _bootstrap(store, scope) as (external, bootstrap):
             _time_left(until)
-            parser_pin = digest([digest(Path(project_extract.__file__).read_bytes()), project_extract.PRODUCER_VERSION])
+            if external is not None:
+                bootstrap_pin = _bootstrap_stamp(Path(scope["bootstrap"]["path"]))
+            policy_pin = graph._publication_policy(store, scope)
+            parser_pin = digest([producer, policy_pin])
             cached = {}
-            input_pin = [scope, graph._publication_policy(store, scope), NATIVE_VERSION,
-                         parser_pin, digest(SCHEMA.read_bytes())]
-            identity = digest([files, bootstrap, input_pin])
+            native_cache = {}
+            input_pin = [scope, expected, parser_pin]
+            identity = digest([bootstrap, input_pin])
             if previous:
                 with closing(sqlite3.connect(previous.as_uri() + "?mode=ro&immutable=1", uri=True)) as prior:
                     earlier = prior.execute("SELECT value FROM inventory_metadata WHERE key='input'").fetchone()
@@ -472,12 +688,13 @@ def refresh(store, update_id, *, until=None, names=None, admit=None):
                     cached = {name: (source_hash, body) for name, source_hash, body in prior.execute(
                         "SELECT path,digest,body FROM inventory_extractions WHERE producer_pin=?", (parser_pin,))
                               if name in bodies and files[name]["digest"] == source_hash}
-            trees = _trees(files, bodies, until)
+                    native_cache = _cached_native(prior, files, parser_pin)
+            trees = _trees(files, bodies, until, cached=native_cache)
             parsed = {}
             reused = _parsed(files, bodies, parsed, cached, until)
             inventory = _Inventory(store, scope, files)
             inventory.seed()
-            _native(inventory, trees, until)
+            native, reused_native = _native(inventory, trees, until, cached=native_cache, bodies=bodies)
             _structured(inventory, parsed, until)
             if external:
                 indexed = _Inventory(store, scope, files)
@@ -486,13 +703,14 @@ def refresh(store, update_id, *, until=None, names=None, admit=None):
                     bootstrap["coverage"] = _import_spanner(indexed, external, bootstrap, until)
                 except (sqlite3.Error, ValueError, TypeError, KeyError):
                     bootstrap = {"status": "unavailable", "reason": "SpannerCG records incompatible with inventory"}
-                    identity = digest([files, bootstrap, input_pin])
+                    identity = digest([bootstrap, input_pin])
                 else:
                     inventory.records.update(indexed.records)
                     inventory.edges.update(indexed.edges)
         details = dict(source_count=len(files), source_reads=sum(row["digest"] is not None for row in files.values()),
                        records=len(inventory.records), edges=len(inventory.edges),
-                       reused_structured_extractions=reused,
+                       reused_structured_extractions=reused, reused_native_symbols=len(native_cache),
+                       reused_native_resolutions=reused_native,
                        bootstrap=bootstrap, refresh_ms=int((time.monotonic() - started) * 1000))
         with closing(sqlite3.connect(path)) as db:
             _read_previous(previous, db)
@@ -505,13 +723,30 @@ def refresh(store, update_id, *, until=None, names=None, admit=None):
                             if name not in parsed]
                 db.executemany("DELETE FROM inventory_extractions WHERE path=?", obsolete)
                 db.executemany("INSERT OR REPLACE INTO inventory_extractions VALUES (?, ?, ?, ?)", updates)
+                _save_native(db, files, native, native_cache, parser_pin)
+                census = _source_census(revision, tree, tracked, scope, files)
                 db.executemany("INSERT OR REPLACE INTO inventory_metadata VALUES (?,?)",
-                               [("input", identity), ("producer", encode(bootstrap))])
+                               [("input", identity), ("producer", encode(bootstrap)),
+                                ("producer-identity", encode(producer)), ("source-census", encode(census))])
         require(graph.owner_scope(store)[1] == binding, "inventory scope changed during refresh")
         return details
 
+    def check_inputs():
+        if admit is not None:
+            admit()
+        require(graph.owner_scope(store)[1] == binding, "inventory scope changed during refresh")
+        revision = _git_head(store, until)
+        tracked = _tracked_sources(store, until)
+        selected = _admitted_paths(tracked, scope)
+        files, _ = _sources(store, scope, names=selected, until=until, collect_bodies=False)
+        require(_observed_inputs(revision, tracked, files, _producer_identity()) == expected,
+                "source or producer change interrupted inventory refresh")
+        if bootstrap_pin is not None:
+            require(_bootstrap_stamp(Path(scope["bootstrap"]["path"])) == bootstrap_pin,
+                    "SpannerCG snapshot changed before inventory publication")
+
     return graph.publish(store, member="inventory", expected=before, update_id=update_id,
-                         prepare=prepare, admit=admit, nonblocking=until is not None)
+                         prepare=prepare, admit=check_inputs, nonblocking=until is not None)
 
 
 def _automatic_policy(store):
@@ -762,7 +997,10 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
                 statuses[json.loads(row[0])["status"]] += 1
             reply["coverage"] = dict(statuses)
             producer = db.execute("SELECT value FROM inventory_metadata WHERE key='producer'").fetchone()
-            if producer and path is None and reply["scope_current"] and reply["policy_current"]:
+            hidden_sources = db.execute(
+                "SELECT 1 FROM graph_records WHERE kind='source_file' AND NOT visible_path(path) LIMIT 1"
+            ).fetchone()
+            if producer and path is None and reply["scope_current"] and reply["policy_current"] and not hidden_sources:
                 reply["bootstrap"] = json.loads(producer[0])
             reply["execution"] = "no runtime execution evidence"
             kind = "source_file"

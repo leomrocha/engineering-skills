@@ -3,14 +3,16 @@
 import ast
 from bisect import bisect_right
 from importlib.metadata import version
+from io import BytesIO
 import json
 from pathlib import PurePosixPath
 import posixpath
 import re
 import tomllib
+from tokenize import detect_encoding
 from urllib.parse import unquote, urlsplit
 
-PRODUCER_VERSION = "1"
+PRODUCER_VERSION = "2"
 FAMILY = {
     ".md": "markdown", ".py": "python", ".json": "json", ".yaml": "yaml", ".yml": "yaml",
     ".toml": "toml", ".js": "javascript", ".ts": "typescript", ".tsx": "typescript",
@@ -174,23 +176,41 @@ def record_metadata(source, value, location, pointer="", depth=0):
                 record_metadata(source, row, location, f"{pointer}/{index}", depth + 1)
 
 
-def python_declarations(source, text):
-    tree = ast.parse(text, filename=source.path)
+def python_declarations(source):
+    encoding, _ = detect_encoding(BytesIO(source.raw).readline)
+    text = source.raw.decode(encoding)
+    tree = ast.parse(source.raw, filename=source.path)
     role = role_of(source.path)
+    lines = re.split(r"\r\n|\n|\r", text)
+
+    def byte_position(line, column):
+        start = source.starts[line - 1]
+        if encoding == "utf-8":
+            return start + column
+        codec = "utf-8" if encoding == "utf-8-sig" else encoding
+        if encoding == "utf-8-sig" and line == 1:
+            start += 3
+        utf8 = lines[line - 1].encode("utf-8")
+        prefix = utf8[:column].decode("utf-8").encode(codec)
+        if not source.raw.startswith(prefix, start):
+            raise ValueError("Python source encoding has no exact byte span")
+        return start + len(prefix)
+
+    def location_for(node):
+        return source.loc(byte_position(node.lineno, node.col_offset),
+                          byte_position(node.end_lineno, node.end_col_offset))
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict) and source.path.startswith("installers/"):
             for key, value in zip(node.keys, node.values, strict=True):
                 if (isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value in HOOK_EVENTS
                         and isinstance(value, (ast.List, ast.Dict))):
-                    location = source.loc(source.starts[key.lineno - 1] + key.col_offset,
-                                          source.starts[key.end_lineno - 1] + key.end_col_offset)
+                    location = location_for(key)
                     source.record("hook-declaration", f"{key.value}@{key.lineno}", "declaration",
                                   location, event=key.value, runtime_evidence="unknown")
         if not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Import, ast.ImportFrom)):
             continue
-        start = source.starts[node.lineno - 1] + node.col_offset
-        end = source.starts[node.end_lineno - 1] + node.end_col_offset
-        location = source.loc(start, end)
+        location = location_for(node)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             source.record("python-import", f"{node.lineno}:{node.col_offset}", role, location,
                           bindings=[dict(name=part.name, alias=part.asname) for part in node.names],
@@ -355,16 +375,16 @@ def extract(path, data, *, qualified=LOCKED_PARSERS):
     source = Source(path, data, family)
     parser = "none"
     try:
-        text = data.decode("utf-8")
-        if family == "markdown":
+        text = data.decode("utf-8") if family != "python" else None
+        if family == "python":
+            parser = "python-ast"
+            python_declarations(source)
+        elif family == "markdown":
             try:
                 parser = markdown(source, text, family in qualified)
             except ImportError:
                 source.gap("MarkdownIt is unavailable in this runtime")
                 parser = markdown(source, text, False)
-        elif family == "python":
-            parser = "python-ast"
-            python_declarations(source, text)
         elif family in {"json", "toml", "yaml"} and (family != "yaml" or family in qualified):
             parser = {"json": "stdlib-json", "toml": "stdlib-tomllib", "yaml": "pyyaml"}[family]
             decoder = {"json": lambda text: json.loads(text, object_pairs_hook=unique_fields),

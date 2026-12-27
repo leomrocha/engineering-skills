@@ -1,6 +1,7 @@
 """Owner-aware paired navigation uses the same bounded traversal as inventory."""
 
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import subprocess
@@ -76,6 +77,78 @@ class PairTraceTests(unittest.TestCase):
         data = encode(dict(version=1, records=records))
         save(self.store.base / "project-roadmap-assertions.json", data)
         return project_roadmap.refresh(self.store, digest(data))
+
+    def test_independent_inventory_and_roadmap_writers_merge_in_both_orders(self):
+        operations = ("inventory", "roadmap")
+        context = multiprocessing.get_context("fork")
+        assertions = [self.feature, self.milestone]
+        for first in operations:
+            with self.subTest(first=first):
+                last = next(member for member in operations if member != first)
+                current = graph.selection(self.store)
+                ready = {member: context.Event() for member in operations}
+                release = context.Event()
+                answers = context.Queue()
+                self.addCleanup(answers.close)
+                (self.project / "pkg" / "caller.py").write_text(f"from . import subject\n# {first}\n")
+                assertions.append(self.assertion(f"feature-{first}", "feature", [
+                    self.link("implementation", self.item)]))
+                data = encode(dict(version=1, records=assertions))
+                save(self.store.base / "project-roadmap-assertions.json", data)
+                update_ids = dict(inventory=digest(f"race-{first}"), roadmap=digest(data))
+                validate = graph._validate_staged
+
+                def publish(member):
+                    def wait_after_staging(path, store, candidate, scope, revision):
+                        validate(path, store, candidate, scope, revision)
+                        ready[member].set()
+                        condition = ready[last] if member == first else release
+                        if not condition.wait(10):
+                            raise TimeoutError("the sibling publisher did not reach its test checkpoint")
+
+                    producer = inventory if member == "inventory" else project_roadmap
+                    try:
+                        with patch.object(graph, "_validate_staged", side_effect=wait_after_staging):
+                            result = producer.refresh(self.store, update_ids[member])
+                    except Exception as error:
+                        answers.put((member, type(error).__name__, str(error)))
+                    else:
+                        answers.put((member, result["status"], result["digest"]))
+
+                children = [context.Process(target=publish, args=(member,)) for member in operations]
+                for child in children:
+                    child.start()
+                try:
+                    first_reply = answers.get(timeout=12)
+                    self.assertEqual(first_reply[:2], (first, "PUBLISHED"), first_reply)
+                    release.set()
+                    last_reply = answers.get(timeout=12)
+                    self.assertEqual(last_reply[:2], (last, "PUBLISHED"), last_reply)
+                finally:
+                    release.set()
+                    for child in children:
+                        child.join(12)
+                        if child.is_alive():
+                            child.terminate()
+                            child.join(2)
+                self.assertEqual([child.exitcode for child in children], [0, 0])
+                selected = graph.selection(self.store)
+                self.assertEqual(selected["generation"], current["generation"] + 2)
+                self.assertEqual(
+                    {member: state["digest"] for member, state in selected["members"].items()},
+                    {first: first_reply[2], last: last_reply[2]})
+                self.assertEqual(set(graph.pair(self.store, selected, graph.owner_scope(self.store)[2])), set(operations))
+                new_receipts = [selected["updates"][key] for key in selected["updates"].keys() - current["updates"].keys()]
+                self.assertEqual(len(new_receipts), 2)
+                receipts = {receipt["member"]: receipt for receipt in new_receipts}
+                self.assertEqual(set(receipts), set(operations))
+                for member in operations:
+                    producer = inventory if member == "inventory" else project_roadmap
+                    self.assertEqual(producer.refresh(self.store, update_ids[member]), receipts[member])
+                self.assertEqual(graph.selection(self.store), selected)
+                self.assertEqual(inventory.read(self.store, mode="source", path="pkg/caller.py")["status"], "FOUND")
+                answer = paired.trace(self.store, root=self.item)
+                self.assertIn(f"feature-{first}", {row["reference"]["id"] for row in answer["nodes"]})
 
     def test_exact_forward_crosses_all_owners_and_hides_another_session(self):
         answer = paired.trace(self.store, root=self.milestone_ref, direction="forward", depth=3)

@@ -16,6 +16,11 @@ from .state import digest, encode, private, require, save, unique_object
 MEMBERS = {"inventory": "project-inventory.sqlite3", "roadmap": "project-roadmap.sqlite3"}
 HEX = re.compile(r"[0-9a-f]{64}")
 DENIED = {".git", ".engineering-skills", ".aws", ".ssh", ".codex", ".venv", "__pycache__", "node_modules"}
+PRIVATE_SOURCE_ROOTS = {"_local", "tmp"}
+
+
+class SourceChanged(OSError):
+    """Report a source race without treating it as a stable unreadable input."""
 
 
 def relative(name):
@@ -42,6 +47,7 @@ def visible(scope, name):
     except ValueError:
         return False
     return (not _protected(path.parts)
+            and (path.parts[0] not in PRIVATE_SOURCE_ROOTS or name in scope.get("private_sources", ()))
             and any(prefix == "." or _contains(prefix, name) for prefix in scope["include"])
             and not any(_contains(prefix, name) for prefix in scope["exclude"]))
 
@@ -82,7 +88,8 @@ def owner_scope(store):
     require(effective["harness"] and "local" in effective["locations"], "project graph access unavailable")
     _direct_directory(store.base)
     scope = _json(store.base / "project-graph-policy.json")
-    require(type(scope) is dict and scope.keys() <= {"version", "include", "exclude", "bootstrap", "identities", "auto_refresh"}
+    require(type(scope) is dict and scope.keys() <= {"version", "include", "exclude", "bootstrap", "identities",
+                                                     "auto_refresh", "private_sources"}
             and scope.get("version") == 1, "unsupported project graph owner scope")
     for field in ("include", "exclude"):
         values = scope.get(field)
@@ -90,18 +97,30 @@ def owner_scope(store):
         for value in values:
             if value != "." or field != "include":
                 relative(value)
+    private_sources = scope.get("private_sources", [])
+    require(type(private_sources) is list, "invalid graph private source scope")
+    for name in private_sources:
+        parts = relative(name).parts
+        require(len(parts) > 1 and parts[0] in PRIVATE_SOURCE_ROOTS and not _protected(parts),
+                "invalid graph private source scope")
+    require(len(private_sources) == len(set(private_sources)), "duplicate graph private source")
     identities = scope.get("identities", {})
     require(type(identities) is dict and all(visible(scope, name) and type(ident) is str and HEX.fullmatch(ident)
                                             for name, ident in identities.items())
             and len(identities.values()) == len(set(identities.values())), "invalid owner-issued graph identities")
     binding = digest([store.actor, store.key, store.session, scope, effective])
-    declared = digest([store.key, scope["include"], scope["exclude"]])
+    declared = digest([store.key, *_source_scope(scope)])
     return scope, binding, declared
+
+
+def _source_scope(scope):
+    included = [scope["include"], scope["exclude"]]
+    return [*included, sorted(scope["private_sources"])] if scope.get("private_sources") else included
 
 
 def _publication_policy(store, scope):
     effective = policy.resolve(store, store.snapshot())
-    return digest([scope["include"], scope["exclude"], effective["rule_files"]])
+    return digest([*_source_scope(scope), effective["rule_files"]])
 
 
 @contextmanager
@@ -139,12 +158,15 @@ def source_bytes(store, scope, name, maximum):
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
             require(stat.S_ISREG(info.st_mode), "source must be a direct regular file")
+            if relative(name).parts[0] in PRIVATE_SOURCE_ROOTS:
+                require(info.st_nlink == 1, "private source must have one name")
             if info.st_size > maximum:
                 return None
             raw = stream.read(maximum + 1)
             final = os.fstat(stream.fileno())
-            require((info.st_size, info.st_mtime_ns) == (final.st_size, final.st_mtime_ns),
-                    "source changed during read")
+            if (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (
+                    final.st_size, final.st_mtime_ns, final.st_ctime_ns):
+                raise SourceChanged("source changed during read")
             return raw if len(raw) <= maximum else None
 
 

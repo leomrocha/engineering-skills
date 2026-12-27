@@ -152,6 +152,223 @@ class ProjectInventoryTests(unittest.TestCase):
         self.assertFalse(any(tool["name"].startswith("eng_sk_project_") for tool in denied[1]["result"]["tools"]))
         self.assertIn("error", denied[2])
 
+    def test_named_private_source_is_readable_via_cli_and_action_mcp(self):
+        path = "tmp/plan.md"
+        self.write(path, "# Named plan\n")
+        self.write("tmp/sibling.md", "# Unnamed private input\n")
+        self.write("docs/untracked.md", "# Untracked outside private roots\n")
+        self.write("docs/other.md", "# Outside include\n")
+        self.git("add", "tmp/sibling.md", "docs/other.md")
+        self.scope(include=["pkg", "docs/README.md", path], private_sources=[path])
+        receipt = json.loads(self.invoke("project-inventory-refresh", digest("named private plan")))
+        self.assertEqual(receipt["details"]["source_count"], 4)
+        arguments = dict(mode="source", path=path)
+        delivery = self.mcp(arguments)[2]["result"]["structuredContent"]
+        direct = json.loads(self.invoke("project-inventory", "--mode", "source", "--path", path))
+        self.assertEqual(delivery, direct)
+        self.assertEqual(direct["record"]["source_sha256"], digest((self.project / path).read_bytes()))
+        self.assertEqual(direct["freshness"], "source_digest_checked")
+        coverage = inventory.read(self.store, mode="coverage")
+        self.assertNotIn("sibling.md", json.dumps(coverage))
+        self.assertNotIn("untracked.md", json.dumps(coverage))
+        self.assertNotIn("roadmap", graph.selection(self.store)["members"])
+
+        with graph.open_member(self.store, graph.selection(self.store), "inventory") as db:
+            row = db.execute("SELECT value FROM inventory_metadata WHERE key='source-census'").fetchone()
+            census = json.loads(row[0])
+        tracked = set(self.git("ls-files").splitlines())
+        self.assertEqual(census["version"], 1)
+        self.assertEqual({row["path"] for row in census["records"] if "path" in row}, tracked - {".env"} | {path})
+        entries = {row["path"]: row for row in census["records"] if "path" in row}
+        self.assertEqual(entries["hidden/secret.txt"]["disposition"], "outside-owner-scope")
+        self.assertEqual(entries["hidden/secret.txt"]["reason"], "explicit-owner-exclusion")
+        self.assertEqual(entries["docs/other.md"]["reason"], "no-owner-include")
+        self.assertEqual(entries["tmp/sibling.md"]["reason"], "requires-exact-private-grant")
+        self.assertEqual(entries["tmp/sibling.md"]["responsible_owner"], "project-data-owner")
+        self.assertEqual(entries[path]["origin"], "explicit-private")
+        self.assertEqual(entries[path]["authorization"], "exact-private-grant")
+        self.assertEqual(entries[path]["parser_family"], "markdown")
+        self.assertEqual(entries[path]["expected_operation"], "source-coverage-and-records")
+        protected, = (row for row in census["records"] if row["disposition"] == "protected")
+        self.assertEqual(protected, {"id": digest(b".env"), "disposition": "protected"})
+        self.assertNotIn("outside-owner-scope", json.dumps(coverage))
+        self.assertNotIn("docs/other.md", json.dumps(coverage))
+
+    def test_private_grant_withdrawal_blocks_saved_source_and_keeps_sibling(self):
+        path = "tmp/plan.md"
+        self.write(path, "# Named plan\n")
+        self.scope(private_sources=[path])
+        self.refresh()
+        old_id = self.source(path)["id"]
+        self.scope(private_sources=[])
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            inventory.read(self.store, mode="source", path=path)
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            inventory.read(self.store, mode="record", ident=old_id)
+        self.assertEqual(inventory.read(self.store, mode="source", path="docs/README.md")["status"], "FOUND")
+        self.assertNotIn(path, json.dumps(inventory.read(self.store, mode="coverage")))
+        self.assertEqual(self.refresh("removed grant")["status"], "PUBLISHED")
+        self.assertFalse(inventory.read(self.store, mode="records", ident=old_id)["records"])
+
+    def test_private_input_does_not_follow_links_or_override_exclusions(self):
+        path = "tmp/plan.md"
+        private = self.write(path, "# Named plan\n")
+        private.unlink()
+        private.hardlink_to(self.project / "hidden/secret.txt")
+        self.scope(private_sources=[path])
+        self.refresh()
+        self.assertEqual(inventory.read(self.store, mode="coverage", path=path)["coverage"], {"unreadable": 1})
+        with self.assertRaisesRegex(ValueError, "one name"):
+            inventory.read(self.store, mode="source", path=path)
+        self.assertEqual(inventory.read(self.store, mode="source", path="docs/README.md")["status"], "FOUND")
+        baseline = graph.selection(self.store)
+        self.scope(private_sources=[path], exclude=["hidden", path])
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            inventory.read(self.store, mode="source", path=path)
+        self.assertEqual(inventory.read(self.store, mode="source", path="docs/README.md")["status"], "FOUND")
+        for kwargs in (dict(private_sources=["tmp/.env"]), dict(private_sources=["docs/untracked.md"])):
+            with self.subTest(kwargs=kwargs):
+                self.scope(**kwargs)
+                with self.assertRaisesRegex(ValueError, "invalid graph private source scope"):
+                    self.refresh("bad scope")
+                self.assertEqual(graph.selection(self.store), baseline)
+        self.scope(private_sources=[])
+        self.assertEqual(inventory.read(self.store, mode="source", path="docs/README.md")["status"], "FOUND")
+
+    def test_manual_refresh_rejects_late_source_change_even_at_same_stamp(self):
+        original = self.refresh()
+        previous = graph.selection(self.store)
+        changed = self.write("pkg/commands.py", "def parse():\n    return 'second'\n")
+        synchronize = inventory._sync
+
+        def change_during_sync(*args, **kwargs):
+            result = synchronize(*args, **kwargs)
+            stamp = changed.stat()
+            changed.write_text("def parse():\n    return 'latest'\n")
+            os.utime(changed, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            return result
+
+        with patch.object(inventory, "_sync", side_effect=change_during_sync):
+            with self.assertRaisesRegex(ValueError, "source or producer change interrupted"):
+                self.refresh("revision")
+        self.assertEqual(graph.selection(self.store), previous)
+        self.assertEqual(inventory.read(self.store, mode="source", path="docs/README.md")["status"], "FOUND")
+        with graph.open_member(self.store, previous, "inventory") as db:
+            expected = db.execute("SELECT digest FROM graph_records WHERE path=? AND kind='source_file'",
+                                  ("pkg/commands.py",)).fetchone()[0]
+        self.assertNotEqual(digest(changed.read_bytes()), expected)
+        result = self.refresh("revision")
+        self.assertEqual(result["generation"], original["generation"] + 1)
+        self.assertEqual(result, self.refresh("revision"))
+        self.assertEqual(self.source("pkg/commands.py")["digest"], digest(changed.read_bytes()))
+
+    def test_source_dispositions_distinguish_metadata_size_and_partial_python(self):
+        self.write("docs/unknown.bin", "raw unparsed source")
+        large = self.write("docs/oversized.txt", "")
+        with large.open("wb") as stream:
+            stream.truncate(inventory.SOURCE_MAX + 1)
+        self.git("add", "docs/unknown.bin", "docs/oversized.txt")
+        extractor = inventory.project_extract.extract
+
+        def partial_source(name, raw):
+            if name == "pkg/commands.py":
+                raise RuntimeError("structured extraction interrupted")
+            return extractor(name, raw)
+
+        with patch.object(inventory.project_extract, "extract", side_effect=partial_source):
+            self.refresh()
+        def coverage(path):
+            rows = inventory.read(self.store, mode="coverage", path=path)["records"]
+            return rows[0]
+        self.assertEqual(coverage("docs/unknown.bin")["status"], "metadata_only")
+        self.assertEqual(coverage("docs/oversized.txt")["status"], "oversized")
+        partial = coverage("pkg/commands.py")
+        self.assertEqual(partial["status"], "partial")
+        self.assertEqual(partial["native_status"], "parsed")
+        self.assertEqual(partial["structured_status"], "failed")
+        self.assertEqual(inventory.read(self.store, mode="source", path="pkg/commands.py")["status"], "FOUND")
+        self.assertEqual(coverage("docs/README.md")["status"], "parsed")
+        with graph.open_member(self.store, graph.selection(self.store), "inventory") as db:
+            raw = db.execute("SELECT value FROM inventory_metadata WHERE key='source-census'").fetchone()[0]
+        entries = {row["path"]: row for row in json.loads(raw)["records"] if "path" in row}
+        binary = entries["docs/unknown.bin"]
+        self.assertTrue(binary["possible_binary_format"])
+        self.assertEqual(binary["reason"], "no content extractor in this inventory version")
+        self.assertEqual(binary["expected_operation"], "exact-source-and-metadata")
+        self.assertEqual(binary["responsible_owner"], "project-extraction-owner")
+        self.assertIn("byte limit", entries["docs/oversized.txt"]["reason"])
+        self.assertEqual(entries["docs/oversized.txt"]["responsible_owner"], "project-inventory-owner")
+
+    def test_dependency_only_change_invalidates_cached_extraction(self):
+        self.refresh()
+        prior = graph.selection(self.store)
+        original_version = inventory.version
+
+        def different_grammar(name):
+            return "changed-for-fixture" if name == "tree-sitter-typescript" else original_version(name)
+
+        with patch.object(inventory, "version", side_effect=different_grammar):
+            receipt = self.refresh("dependency-only")
+            self.assertEqual(receipt["details"]["reused_structured_extractions"], 0)
+            self.assertEqual(receipt["details"]["reused_native_resolutions"], 0)
+            self.assertEqual(self.refresh("dependency-check")["status"], "UNCHANGED")
+        self.assertEqual(receipt["generation"], prior["generation"] + 1)
+        with graph.open_member(self.store, graph.selection(self.store), "inventory") as db:
+            pin = db.execute("SELECT value FROM inventory_metadata WHERE key='producer-identity'").fetchone()[0]
+        self.assertEqual(json.loads(pin)["distributions"]["tree-sitter-typescript"], "changed-for-fixture")
+
+    def test_manual_refresh_rejects_producer_change_during_staging(self):
+        self.refresh()
+        previous = graph.selection(self.store)
+        self.write("docs/README.md", "# Revised\n")
+        current_identity = inventory._producer_identity
+        changed = False
+        synchronize = inventory._sync
+
+        def changed_identity():
+            identity = current_identity()
+            if changed:
+                identity["distributions"]["tree-sitter-typescript"] = "changed-for-fixture"
+            return identity
+
+        def change_during_sync(*args, **kwargs):
+            nonlocal changed
+            result = synchronize(*args, **kwargs)
+            changed = True
+            return result
+
+        with patch.object(inventory, "_sync", side_effect=change_during_sync), \
+                patch.object(inventory, "_producer_identity", side_effect=changed_identity):
+            with self.assertRaisesRegex(ValueError, "source or producer change interrupted"):
+                self.refresh("producer race")
+        self.assertEqual(graph.selection(self.store), previous)
+        self.assertEqual(inventory.read(self.store, mode="source", path="pkg/cli.py")["status"], "FOUND")
+        self.assertEqual(self.refresh("producer race")["status"], "PUBLISHED")
+
+    def test_cached_native_resolution_rechecks_changed_target_only(self):
+        self.write("pkg/unrelated.py", "def independent():\n    return None\n")
+        self.git("add", "pkg/unrelated.py")
+        self.refresh()
+        def resolved_calls():
+            caller = inventory.read(self.store, mode="records", path="pkg/cli.py", kind="code_symbol")["records"][0]
+            impact = inventory.impact(self.store, ident=caller["reference"]["id"], direction="forward", candidates=True)
+            return [edge for edge in impact["edges"] if edge["relation"] == "calls"]
+        first, = resolved_calls()
+        self.write("pkg/commands.py", "def parse():\n    return 'new return value'\n")
+        self.assertEqual(self.refresh("changed exact target")["details"]["reused_native_resolutions"], 2)
+        revised, = resolved_calls()
+        self.assertNotEqual(first["target"]["revision"], revised["target"]["revision"])
+        self.assertEqual(first["target"]["id"], revised["target"]["id"])
+        self.write("pkg/commands.py", "def replacement():\n    return 'new name'\n")
+        receipt = self.refresh("removed target")
+        self.assertEqual(receipt["details"]["reused_native_symbols"], 2)
+        self.assertEqual(receipt["details"]["reused_native_resolutions"], 1)
+        self.assertEqual(resolved_calls(), [])
+        self.assertEqual(inventory.read(self.store, mode="source", path="pkg/unrelated.py")["status"], "FOUND")
+        self.write("pkg/commands.py", "def parse():\n    return 'production'\n")
+        self.assertEqual(self.refresh("restored target")["details"]["reused_native_resolutions"], 1)
+        self.assertEqual(len(resolved_calls()), 1)
+
     def test_pair_publication_merges_siblings_and_recovers_a_retry(self):
         self.refresh()
         before = graph.selection(self.store)
@@ -304,6 +521,83 @@ class ProjectInventoryTests(unittest.TestCase):
             save(independent.base / "project-graph-policy.json", old_scope.read_bytes())
             inventory.refresh(independent, digest("reference-build"))
             self.assertEqual(incremental, rows(independent))
+
+    def commit_fixture(self):
+        self.git("-c", "user.name=Graph Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "Fixture source tree")
+        return self.git("rev-parse", "HEAD")
+
+    def test_census_retains_immutable_tree_identity_after_index_removal(self):
+        revision = self.commit_fixture()
+        self.git("rm", "--cached", "-q", "docs/README.md")
+        self.refresh()
+        chosen = graph.selection(self.store)
+        with graph.open_member(self.store, chosen, "inventory") as db:
+            record = db.execute("SELECT value FROM inventory_metadata WHERE key='source-census'").fetchone()[0]
+        census = json.loads(record)
+        self.assertEqual(census["tree_revision"], revision)
+        row = next(item for item in census["records"] if item.get("path") == "docs/README.md")
+        self.assertEqual(row["tree"]["revision"], self.git("rev-parse", f"{revision}:docs/README.md"))
+        self.assertEqual(row["index"], [])
+        self.assertEqual(row["tree"]["bytes"], len((self.project / "docs/README.md").read_bytes()))
+        self.assertEqual(row["disposition"], "removed-from-index")
+        self.assertEqual(row["responsible_owner"], "project-source-owner")
+        self.assertTrue((self.project / "docs/README.md").is_file())
+        self.assertFalse(inventory.read(self.store, mode="coverage", path="docs/README.md")["records"])
+        self.assertEqual(inventory.read(self.store, mode="source", path="pkg/cli.py")["status"], "FOUND")
+
+    def test_late_bootstrap_change_prevents_publication_and_retries_current_pin(self):
+        revision = self.commit_fixture()
+        self.refresh()
+        previous = graph.selection(self.store)
+        snapshot = private(self.root / "bootstrap") / "fixture.sqlite3"
+        with closing(sqlite3.connect(snapshot)) as db:
+            db.executescript("""
+                PRAGMA user_version=1;
+                CREATE TABLE project_metadata(key TEXT, value TEXT);
+                INSERT INTO project_metadata VALUES ('index_state','complete'),
+                    ('indexed_with_version','test'), ('indexed_with_extraction_version','test');
+                CREATE TABLE files(path,content_hash,language,size,errors);
+                CREATE TABLE nodes(id,kind,name,qualified_name,file_path,start_line,end_line);
+                CREATE TABLE edges(id,source,target,kind,metadata,line);
+                CREATE TABLE unresolved_refs(id,from_node_id,reference_name,reference_kind,line,status,file_path);
+            """)
+        snapshot.chmod(0o600)
+        pin = dict(path=str(snapshot), digest=digest(snapshot.read_bytes()), source_revision=revision,
+                   producer_revision=revision, schema_version=1, build_version="test",
+                   extraction_version="test", excluded_prefixes=[])
+        self.scope(bootstrap=pin)
+        synchronize = inventory._sync
+
+        def change_bootstrap(*args, **kwargs):
+            result = synchronize(*args, **kwargs)
+            with closing(sqlite3.connect(snapshot)) as db, db:
+                db.execute("INSERT INTO project_metadata VALUES ('freshness_fixture', 'changed')")
+            return result
+
+        with patch.object(inventory, "_sync", side_effect=change_bootstrap):
+            with self.assertRaisesRegex(ValueError, "SpannerCG snapshot changed before inventory publication"):
+                self.refresh("bootstrap refresh")
+        self.assertEqual(graph.selection(self.store), previous)
+        self.assertEqual(inventory.read(self.store, mode="source", path="pkg/cli.py")["status"], "FOUND")
+        self.scope(bootstrap=dict(pin, digest=digest(snapshot.read_bytes())))
+        result = self.refresh("bootstrap refresh")
+        self.assertEqual(result["details"]["bootstrap"]["status"], "admitted")
+        self.assertEqual(self.refresh("bootstrap refresh"), result)
+
+    def test_legacy_private_row_suppresses_previously_mixed_bootstrap_aggregate(self):
+        path = "tmp/legacy.md"
+        self.write(path, "# Legacy tracked private source\n")
+        self.git("add", path)
+        with patch.object(graph, "PRIVATE_SOURCE_ROOTS", set()):
+            self.refresh()
+            earlier = inventory.read(self.store, mode="coverage")
+            self.assertIn("bootstrap", earlier)
+            self.assertIn(path, json.dumps(earlier))
+        current = inventory.read(self.store, mode="coverage")
+        self.assertNotIn("bootstrap", current)
+        self.assertNotIn(path, json.dumps(current))
+        self.assertEqual(inventory.read(self.store, mode="source", path="pkg/cli.py")["status"], "FOUND")
 
     def test_ineligible_snapshot_binding_preserves_native_read(self):
         self.scope(bootstrap={"path": "/unavailable.db"})

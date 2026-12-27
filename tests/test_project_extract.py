@@ -80,6 +80,28 @@ class Extractors(unittest.TestCase):
         literal, = [row for row in shell["records"] if row["role"] == "literal"]
         self.assertEqual(literal["location"]["start_line"], 2)
 
+    def test_python_encoding_cookie_and_bom_keep_original_byte_spans(self):
+        cases = [
+            ("# coding: latin-1\r\ndef café():\r\n    return 'é'".encode("latin-1"),
+             "def café():\r\n    return 'é'".encode("latin-1")),
+            ("def café():\n    return 'é'".encode("utf-8-sig"), "def café():\n    return 'é'".encode()),
+            ("def café():\r    return 'é'".encode(), "def café():\r    return 'é'".encode()),
+        ]
+        for body, expected in cases:
+            with self.subTest(body=body):
+                result = extract("fixture.py", body)
+                self.assertEqual(result["status"], "complete")
+                row, = result["records"]
+                span = row["location"]
+                self.assertEqual(body[span["start_byte"]:span["end_byte"]], expected)
+
+    def test_invalid_python_encoding_retains_extraction_gap_without_false_span(self):
+        result = extract("bad.py", b"# coding: no-such-codec\ndef bogus():\n    pass\n")
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["parser"], "python-ast")
+        self.assertEqual(result["records"], [])
+        self.assertIn("SyntaxError", result["gaps"][0]["reason"])
+
     def test_duplicate_skill_script_resolves_by_owner_and_cross_owner(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

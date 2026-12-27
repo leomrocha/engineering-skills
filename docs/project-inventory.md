@@ -1,6 +1,6 @@
 # Project source extraction and coherence
 
-The project inventory reads only the tracked files allowed by the owner scope. It retains a source pin and selected declarations from each supported file. It keeps original text at the owning file. The source reader checks the path, revision and digest before returning any bytes. A file with incomplete extraction remains available through that same reader when policy permits.
+The project inventory reads the tracked files and individually named private source files that the owner scope permits. It retains a source pin and selected declarations from each supported file. It keeps original text at the owning file. The source reader checks the path, revision and digest before returning any bytes. A file with incomplete extraction remains available through that same reader when policy permits.
 
 ```mermaid
 flowchart LR
@@ -16,12 +16,14 @@ The parser and evidence class describe the check that ran.
 | Input | Structures read | Coverage limits |
 |---|---|---|
 | Markdown and skill pages | MarkdownIt headings, local links, front matter locations and fenced examples. The YAML reader supplies selected front matter fields. | Examples retain their language and location. The reader does not interpret code as an instruction or observation. |
-| Python | Python AST definitions and explicit import declarations. | Call resolution and runtime effects require separate evidence. |
+| Python | Python AST definitions and explicit import declarations. The reader honors the source encoding declaration and checks byte offsets against the original file. | The inventory records native and structured extraction status separately. Call resolution and runtime effects require separate evidence. |
 | JavaScript and TypeScript | Tree-sitter declarations and relative imports. | Package and dynamic call resolution require separate evidence. |
 | Bash and SQL | Tree-sitter Bash commands, literal heredoc spans and generic SQL statements. | The reader does not run shell or SQL. Dialect semantics and runtime behavior require separate evidence. |
 | JSON, YAML and TOML | Selected declarations, manifest paths and source pointers. Duplicate field names produce an extraction gap. | The reader does not interpret arbitrary configuration values. |
 
-A caller without a parser receives a scope-limited fallback or an explicit extraction gap. Markdown falls back to outer fences and ATX headings. The reader records source locations using one-based line numbers and zero-based, end-exclusive byte offsets. A structured declaration may cite the containing record and its JSON pointer. A Markdown inline link cites its containing source block. Use the owner’s source reader to inspect the exact text at that location.
+A caller without a parser receives a scope-limited fallback or an explicit extraction gap. A Python syntax result can remain available while structured extraction reports a gap. The source record then reports partial coverage. Markdown falls back to outer fences and ATX headings. The reader records source locations using one-based line numbers and zero-based, end-exclusive byte offsets. A structured declaration may cite the containing record and its JSON pointer. A Markdown inline link cites its containing source block. Use the owner’s source reader to inspect the exact text at that location.
+
+The inventory’s owner-private census records a Git tree revision and the separate index. It gives each visible census location its scope decision, source role, possible parser family, responsible project role and condition for another check. Explicit exclusions, absent includes, missing exact grants for private files, conflicted index entries, removed index entries and partial or unsupported extraction have separate reasons. A binary-format suffix records a possible format. Git tree byte size and bounded source readback supply separate evidence. A parser family identifies possible dispatch. It supplies no extraction result until an admitted read runs. Protected locations retain only masked identities. The ordinary coverage response supplies counts for sources visible under current owner policy.
 
 ## Verify documentation references
 
