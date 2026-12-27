@@ -114,6 +114,22 @@ class Grants(engine_fixture.EngineCase):
         self.assertFalse(dreamon_effect._scoped_authority(self.store, run["id"]).exists())
         self.unchanged()
 
+    def test_project_draft_preserves_absent_knowledge_base(self):
+        self.area = "project"
+        folder = self.root / dreamon.loop_folder(self.store, self.area)
+        folder.mkdir(parents=True, exist_ok=True)
+        finding = dict(item="torque-limit", check="limit", evidence=["harness/torque.py"])
+        (folder / "findings.jsonl").write_text(json.dumps(finding) + "\n")
+        run, draft = self.scoped_draft()
+        reply = dreamon_run.command(self.store, ["authorize", draft], confirm=lambda _: False)
+        self.assertEqual(reply["status"], "CANCELLED")
+        path = self.root / draft
+        candidate = json.loads(path.read_bytes())
+        candidate["finding_keys"][0]["kb"] = "another"
+        path.write_text(json.dumps(candidate))
+        with self.assertRaisesRegex(ValueError, "finding key differs"):
+            dreamon_run.command(self.store, ["authorize", draft], confirm=lambda _: self.fail("wrong scope"))
+
     def test_scoped_grant_checks_stale_policy_before_effect(self):
         run, draft = self.scoped_draft()
         confirmed = dreamon_run.command(self.store, ["authorize", draft], confirm=lambda _: True)

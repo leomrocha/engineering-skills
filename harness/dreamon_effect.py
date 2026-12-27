@@ -135,6 +135,10 @@ def _scoped_row(store, db, run):
     return dict(row, runner=run["id"])
 
 
+def _scoped_key(row):
+    return dict(kb=row.get("kb"), check=row["check"], item=row["item"])
+
+
 def prepare(store, iteration, patch_path, checks):
     """Save a reviewed patch candidate for the original manual finding. This grants no effect."""
     from . import dreamon_run
@@ -171,7 +175,7 @@ def prepare(store, iteration, patch_path, checks):
         custody.local_path(store.project, folder)
         number = max((int(path.stem.removeprefix("P-")) for path in folder.glob("P-*.json")
                       if path.stem.removeprefix("P-").isdecimal()), default=0) + 1
-        key = dict(kb=row.get("kb"), check=row["check"], item=row["item"])
+        key = _scoped_key(row)
         reason = "Scoped DreamOn correction"
         change = dict(finding=[key], tests=list(checks.values()), reason=reason, evidence=row.get("evidence", []))
         path = improve.write_proposal(folder, number, 1, change, files, text, None, store.project, None, [key],
@@ -330,8 +334,10 @@ def _proposal(store, area, row, grant, improve, custody, *, historical=False):
     patch_bytes = patch.read_bytes()
     require(digest(patch_bytes) == grant["patch_sha256"], "patch content differs from the grant")
     keys = proposal["finding_keys"]
+    expected = _scoped_key(row) if grant["version"] == 2 and not row.get("journal_links") else row
     require(isinstance(keys, list) and len(keys) == 1 and isinstance(keys[0], dict)
-            and all(key in keys[0] and key in row and keys[0][key] == row[key] for key in ("item", "check", "kb")),
+            and all(key in keys[0] and key in expected and keys[0][key] == expected[key]
+                    for key in ("item", "check", "kb")),
             "proposal finding key differs from the current finding")
     if grant["version"] == 1:
         require((keys[0].get("check") == improve.LOG_CHECK) == (area in ("engine", "project")),
