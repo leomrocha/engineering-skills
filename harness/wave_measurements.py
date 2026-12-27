@@ -34,7 +34,10 @@ def _ids(values):
 
 
 def _time(value):
-    result = datetime.fromisoformat(value) if type(value) is str else None
+    try:
+        result = datetime.fromisoformat(value) if type(value) is str else None
+    except ValueError:
+        result = None
     require(result is not None and result.tzinfo is not None, "measurement time needs an ISO timestamp with offset")
     return result
 
@@ -252,28 +255,52 @@ def _deduplicate(items):
     return unique, conflicts
 
 
+def _event_times(event, recorded, *, strict):
+    require(_id(event.get("id")) and type(event.get("kind")) is str and event["kind"] in KINDS
+            and _pin(event.get("source")) and event.get("proof") in ("observed", "reported", "estimated")
+            and not (event.keys() & {"source_verified", "review_authorized"}),
+            "comparison event has no typed evidence identity")
+    occurrence = _time(event.get("occurred_at"))
+    require(occurrence <= recorded, "comparison receipt predates the observation")
+    available = recorded
+    if strict:
+        require(_id(event.get("receipt_revision")), "comparison receipt needs an exact revision")
+        available = _time(event.get("proof_available_at"))
+        require(available >= occurrence, "comparison proof predates the observation")
+        if event.get("consumer_received_at") is not None:
+            require(_id(event.get("consumer_receipt"))
+                    and _time(event["consumer_received_at"]) >= max(available, recorded),
+                    "consumer receipt predates its proof or recording")
+        if event["kind"] == "producer":
+            _producer_accounting(event)
+    return occurrence, available
+
+
+def _outside_cutoff(event, recorded, cutoff):
+    if recorded > cutoff:
+        return True
+    try:
+        return _time(event.get("proof_available_at")) > cutoff
+    except ValueError:
+        return False
+
+
 def _events(events, cutoff, *, strict=False):
     require(type(events) is list, "comparison needs observed event records")
-    early, late = [], []
+    early, late, malformed_late = [], [], {}
     for event in events:
-        require(type(event) is dict and _id(event.get("id")) and event.get("kind") in KINDS
-                and _pin(event.get("source")) and event.get("proof") in ("observed", "reported", "estimated")
-                and not (event.keys() & {"source_verified", "review_authorized"}),
-                "comparison event has no typed evidence identity")
-        occurrence, recorded = _time(event.get("occurred_at")), _time(event.get("recorded_at"))
-        require(occurrence <= recorded, "comparison receipt predates the observation")
-        available = recorded
-        if strict:
-            require(_id(event.get("receipt_revision")), "comparison receipt needs an exact revision")
-            available = _time(event.get("proof_available_at"))
-            require(available >= occurrence, "comparison proof predates the observation")
-            if event.get("consumer_received_at") is not None:
-                require(_id(event.get("consumer_receipt"))
-                        and _time(event["consumer_received_at"]) >= max(available, recorded),
-                        "consumer receipt predates its proof or recording")
+        require(type(event) is dict, "comparison event has no typed evidence identity")
+        recorded = _time(event.get("recorded_at"))
+        try:
+            occurrence, available = _event_times(event, recorded, strict=strict)
+        except ValueError as exc:
+            if not strict or not _outside_cutoff(event, recorded, cutoff):
+                raise
+            malformed_late[digest(event)] = event, str(exc)
+            continue
         (late if max(recorded, available) > cutoff else early).append((event, occurrence, recorded))
     accepted, conflicts = _deduplicate(early)
-    return accepted, conflicts, list({digest(row[0]): row for row in late}.values())
+    return accepted, conflicts, list({digest(row[0]): row for row in late}.values()), malformed_late
 
 
 def _goals(case, items, *, strict=False):
@@ -416,23 +443,40 @@ def _amount(value):
             and value["status"] in ("measured", "estimated"))
 
 
-def _producers(events, cases, matched):
+def _producer_accounting(event):
+    links = event.get("consumers")
+    require(_id(event.get("attempt")) and type(links) is list and links and type(event.get("metrics")) is dict
+            and event["metrics"].keys() <= METRICS and all(map(_amount, event["metrics"].values())),
+            "invalid producer accounting receipt")
+    require(event.get("allocations") is None or
+            type(event["allocations"]) is dict and event["allocations"].keys() <= METRICS
+            and all(type(split) is dict and split.keys() <= set(ARMS) and all(map(_number, split.values()))
+                    for split in event["allocations"].values()), "invalid producer allocation")
+
+
+def _consumer_goal(link, cases):
+    return (type(link) is dict and _id(link.get("case")) and link["case"] in cases
+            and _id(link.get("goal")) and link["goal"] in cases[link["case"]]["goals"]
+            and cases[link["case"]]["goals"][link["goal"]] == link.get("goal_revision")
+            and _id(link.get("consumer")))
+
+
+def _consumer_cases(event, matched):
+    links = event.get("consumers")
+    if type(links) is not list:
+        return set()
+    return {link["case"] for link in links
+            if type(link) is dict and _id(link.get("case")) and link["case"] in matched}
+
+
+def _producers(events, cases, matched, uncertain_attempts):
     events_by_id, conflict = {}, set()
     for event, _, _ in events:
         if event["kind"] != "producer":
             continue
-        key = event.get("attempt")
-        links = event.get("consumers")
-        require(_id(key) and type(links) is list and links and type(event.get("metrics")) is dict
-                and event["metrics"].keys() <= METRICS and all(map(_amount, event["metrics"].values())),
-                "invalid producer accounting receipt")
-        require(all(type(row) is dict and _id(row.get("case")) and row["case"] in cases
-                    and _id(row.get("goal")) and cases[row["case"]]["goals"].get(row["goal"]) == row.get("goal_revision")
-                    and _id(row.get("consumer")) for row in links), "producer consumer has a different original goal revision")
-        require(event.get("allocations") is None or
-                type(event["allocations"]) is dict and event["allocations"].keys() <= METRICS
-                and all(type(split) is dict and split.keys() <= set(ARMS) and all(map(_number, split.values()))
-                        for split in event["allocations"].values()), "invalid producer allocation")
+        _producer_accounting(event)
+        key, links = event["attempt"], event["consumers"]
+        require(all(_consumer_goal(row, cases) for row in links), "producer consumer has a different original goal revision")
         projected = {name: event[name] for name in ("status", "agent", "caller", "model", "tool", "stage", "activity")
                      if _id(event.get(name))}
         metrics = {name: dict(value, status=value["status"] if _observed(event)
@@ -456,6 +500,7 @@ def _producers(events, cases, matched):
         if key not in conflict and any(case in matched for case, _, _, _ in links):
             result.append(dict(attempt=key, receipts=row["receipts"], source=row["sources"][0],
                                source_receipts=row["sources"], **row["reported"],
+                               **({"attribution_incomplete": True} if key in uncertain_attempts else {}),
                                consumers=[dict(case=case, goal=goal, goal_revision=revision, consumer=consumer)
                                           for case, goal, revision, consumer in links]))
     return result, sorted(conflict)
@@ -475,7 +520,7 @@ def _metric(rows, name, cases, matched, arm=None):
             missing += 1
             continue
         amount = field["value"]
-        if arm is not None and any(case not in matched for case in consumer_cases):
+        if arm is not None and (row.get("attribution_incomplete") or any(case not in matched for case in consumer_cases)):
             non_additive = True
             missing += 1
             continue
@@ -569,11 +614,13 @@ def _qualify(event, authority, read_proof):
 
 
 def _producer_scope(event, cases, treatments, windows, horizon, occurred):
-    links = event.get("consumers")
-    return bool(type(links) is list and links and all(
-        type(link) is dict and _id(link.get("case")) and (case := cases.get(link["case"])) is not None
-        and link.get("treatment_revision") == treatments[case["arm"]]
-        and windows[case["arm"]][0] <= occurred <= horizon[case["arm"]] for link in links))
+    accepted = []
+    for link in event["consumers"]:
+        if _consumer_goal(link, cases):
+            arm = cases[link["case"]]["arm"]
+            if link.get("treatment_revision") == treatments[arm] and windows[arm][0] <= occurred <= horizon[arm]:
+                accepted.append(link)
+    return accepted
 
 
 def _census(items, cases, producers, gaps, horizon, matched):
@@ -603,7 +650,7 @@ def evaluate(cohort, events, *, evidence_digest=None, read_proof=None, read_decl
     """Keep the cutoff assessment, producer attribution horizon and evidence receipt classes separate."""
     cases, matched, windows, declared, cutoff = _population(cohort)
     strict = cohort["version"] == 2
-    early, event_conflicts, late = _events(events, cutoff, strict=strict)
+    early, event_conflicts, late, malformed_late = _events(events, cutoff, strict=strict)
     treatments = {arm: row["revision"] for arm, row in cohort["arms"].items()}
     proof_gaps, declaration_gaps = [], set()
     tolerance_checked = False
@@ -637,26 +684,41 @@ def evaluate(cohort, events, *, evidence_digest=None, read_proof=None, read_decl
                 if reason in {"wrong-treatment", "unavailable-original-declaration"}:
                     continue
             by_case[case["id"]].append((event, when, captured))
+    uncertain_attempts = set()
+    malformed_attempts = set()
+    for event, _ in malformed_late.values():
+        if event.get("kind") == "producer":
+            if _id(event.get("attempt")):
+                malformed_attempts.add(event["attempt"])
+            attribution_gaps.update(_consumer_cases(event, matched))
     for row in [*early, *late] if strict else early:
         event, when, captured = row
         if event["kind"] == "producer" and when >= declared:
-            if not strict or (_observed(event) and _producer_scope(event, cases, treatments, windows, horizon, when)):
+            if not strict:
                 producer_rows.append(row)
-            elif type(event.get("consumers")) is list:
-                attribution_gaps.update(link["case"] for link in event["consumers"]
-                                        if type(link) is dict and _id(link.get("case")) and link["case"] in matched)
+                continue
+            accepted = _producer_scope(event, cases, treatments, windows, horizon, when) if _observed(event) else []
+            if len(accepted) != len(event["consumers"]):
+                attribution_gaps.update(_consumer_cases(event, matched))
+                if accepted:
+                    uncertain_attempts.add(event["attempt"])
+            if accepted:
+                producer_rows.append((dict(event, consumers=accepted), when, captured))
         elif strict and event["kind"] == "attempts_audit" and _id(event.get("case")) and event["case"] in cases:
             case = cases[event["case"]]
             if event.get("case_revision") == case["revision"] and event.get("treatment_revision") == treatments[case["arm"]]:
                 census_rows.append(row)
-    producers, producer_conflicts = _producers(producer_rows, cases, matched)
+    producers, producer_conflicts = _producers(producer_rows, cases, matched, uncertain_attempts)
+    for producer in producers:
+        if producer["attempt"] in malformed_attempts:
+            attribution_gaps.update(_consumer_cases(producer, matched))
     census = _census(census_rows, cases, producers, attribution_gaps | declaration_gaps, horizon, matched) if strict else None
     results = [_case_result(case, by_case[key], windows[case["arm"]], cutoff, key in matched, strict=strict)
                for key, case in cases.items()]
     conflicts = sorted({key for key, _ in event_conflicts} | set(producer_conflicts))
     scope_conflicts = defaultdict(set)
     for event in events:
-        direct = (event["id"], event.get("receipt_revision")) in event_conflicts
+        direct = (event.get("id"), event.get("receipt_revision")) in event_conflicts
         producer = event.get("attempt") in producer_conflicts
         if direct or producer:
             consumers = event.get("consumers")
@@ -707,6 +769,13 @@ def evaluate(cohort, events, *, evidence_digest=None, read_proof=None, read_decl
                 evidence_index={event["id"]: evidence(event) for event, _, _ in early if event["id"] in evidence_ids},
                 evidence_revisions=[dict(id=event["id"], **evidence(event)) for event, _, _ in early
                                     if event["id"] in evidence_ids],
+                **({"malformed_late_receipts": [
+                    dict(id=row["id"] if _id(row.get("id")) else None,
+                         kind=row["kind"] if type(row.get("kind")) is str and row["kind"] in KINDS else None,
+                         receipt_revision=row["receipt_revision"] if _id(row.get("receipt_revision")) else None,
+                         source=row["source"] if _pin(row.get("source")) else None, recorded_at=row["recorded_at"],
+                         evidence_digest=pin, classification="invalid", reason=reason)
+                    for pin, (row, reason) in malformed_late.items()]} if strict else {}),
                 late_evidence=[dict(id=row["id"], kind=row["kind"], case=row.get("case") if _id(row.get("case")) else None,
                                    source=row["source"], recorded_at=row["recorded_at"],
                                    **({"receipt_revision": row["receipt_revision"], "proof_available_at": row["proof_available_at"],

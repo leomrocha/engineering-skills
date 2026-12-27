@@ -346,6 +346,60 @@ class Measurements(unittest.TestCase):
         self.assertEqual(charged["arms"]["after"]["attempts_coverage"], "unknown")
         self.assertEqual(charged["arms"]["after"]["verified"], 1)
 
+    def test_malformed_late_receipts_leave_fixed_cutoff_evidence_unchanged(self):
+        rows = self.prove(self.verified_fixtures(events()))
+        baseline = wave_measurements.report(self.store, "ordinary", self.pin(rows))
+        goal = next(row for row in rows if row["id"] == "after-1-goal-plan")
+        malformed = dict(goal, recorded_at=at(21), proof_available_at=at(1), result="FAIL")
+        producer = next(row for row in rows if row.get("attempt") == "after-reuse")
+        late_charge = dict(producer, id="malformed-charge", recorded_at=at(20), proof_available_at=at(21),
+                           metrics={"managed_charge": {}}, consumers=[])
+        ledger = [*rows, malformed, malformed, late_charge]
+        observed = wave_measurements.report(self.store, "ordinary", self.pin(ledger))
+
+        self.assertEqual(observed["cutoff_evidence_digest"], baseline["cutoff_evidence_digest"])
+        self.assertNotEqual(observed["evidence_digest"], baseline["evidence_digest"])
+        self.assertEqual(observed["cases"], baseline["cases"])
+        self.assertEqual(observed["comparison"]["verified_tasks"], baseline["comparison"]["verified_tasks"])
+        self.assertEqual(observed["producer_attempts"], baseline["producer_attempts"])
+        self.assertEqual(observed["arms"]["before"], baseline["arms"]["before"])
+        self.assertIsNone(observed["arms"]["after"]["per_verified"]["managed_charge"])
+        invalid = observed["malformed_late_receipts"]
+        self.assertEqual([(row["id"], row["classification"], row["evidence_digest"]) for row in invalid],
+                         [(malformed["id"], "invalid", digest(malformed)), (late_charge["id"], "invalid", digest(late_charge))])
+        raw = json.loads((self.directory / "ordinary.observations.json").read_bytes())
+        self.assertEqual(raw["events"], ledger)
+        early = dict(malformed, recorded_at=at(20))
+        with self.assertRaisesRegex(ValueError, "proof predates"):
+            wave_measurements.report(self.store, "ordinary", self.pin([*rows, early]))
+        with self.assertRaisesRegex(ValueError, "ISO timestamp"):
+            wave_measurements.report(self.store, "ordinary", self.pin([*rows, dict(malformed, recorded_at=None)]))
+
+    def test_mixed_consumer_scope_preserves_known_producer_amount_without_unsafe_rate(self):
+        rows = self.verified_fixtures(events())
+        baseline = wave_measurements.report(self.store, "ordinary", self.pin(self.prove(rows)))
+        self.assertEqual(baseline["arms"]["after"]["per_verified"]["managed_charge"]["amount"], 5)
+        for link_patch in ({"treatment_revision": "obsolete"}, {"goal_revision": "older-goal"},
+                           {"case": "unmatched-identity"}):
+            with self.subTest(link=link_patch):
+                mixed = deepcopy(rows)
+                for attempt in (row for row in mixed if row.get("attempt") == "after-reuse"):
+                    attempt["consumers"][1].update(link_patch)
+                observed = wave_measurements.report(self.store, "ordinary", self.pin(self.prove(mixed)))
+
+                shared = next(row for row in observed["producer_attempts"] if row["attempt"] == "after-reuse")
+                self.assertEqual([link["goal"] for link in shared["consumers"]], ["tradeoffs"])
+                self.assertTrue(shared["attribution_incomplete"])
+                self.assertEqual(shared["metrics"]["managed_charge"]["value"], 2)
+                self.assertEqual(observed["producer_totals"]["managed_charge"], baseline["producer_totals"]["managed_charge"])
+                self.assertEqual(observed["arms"]["before"], baseline["arms"]["before"])
+                after = observed["arms"]["after"]
+                self.assertEqual(after["metrics"]["managed_charge"]["known"][0]["amount"], 3)
+                self.assertEqual(after["metrics"]["managed_charge"]["omitted"], 1)
+                self.assertEqual(after["attempts_coverage"], "unknown")
+                self.assertIsNone(after["per_verified"]["managed_charge"])
+                self.assertEqual(after["verified"], 1)
+
     def test_archived_v1_claims_remain_readable_without_verified_credit(self):
         path = self.directory / "ordinary.observations.json"
         pin = self.pin(events())
