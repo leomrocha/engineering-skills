@@ -294,7 +294,7 @@ def observed_effects(store, assignment, delivery_record, check_path, read_file, 
     return matches, conflicts, "OBSERVED_SCOPED" if matches else "UNKNOWN"
 
 
-def _discussion_spec(store, spec, read_file):
+def _discussion_spec(store, spec, read_file, stopped=None):
     need = {"id", "decision", "participants", "shared_evidence", "round_limit", "parallel"}
     require(type(spec) is dict and spec.keys() == need and _identity(spec["id"])
             and isinstance(spec["decision"], str) and 0 < len(spec["decision"]) <= 600
@@ -307,6 +307,8 @@ def _discussion_spec(store, spec, read_file):
         and all(_identity(value) for value in row.values()) for row in participants)
         and len({row["worker"] for row in participants}) == len(participants),
         "discussion requires distinct named participants")
+    if stopped and stopped(spec):
+        return None
     pins = spec["shared_evidence"]
     require(type(pins) is dict and len(pins) <= 12 and all(
         isinstance(path, str) and _sha(pin) and read_file(store, path) == pin for path, pin in pins.items()),
@@ -353,12 +355,14 @@ def record_discussion(store, record, read_file):
         return event
 
 
-def discussion_view(store, state, given, read_file):
+def discussion_view(store, state, given, read_file, *, stopped):
     """Require the current matching consent, then expose a bounded briefing."""
     require(type(given) is dict and given.keys() == {"spec", "round", "objections"},
             "invalid discussion request")
     spec = given["spec"]
-    pin = _discussion_spec(store, spec, read_file)
+    pin = _discussion_spec(store, spec, read_file, stopped)
+    if pin is None:
+        return dict(status="STOPPED", authority="NONE")
     round_number = given["round"]
     objections = given["objections"]
     require(type(round_number) is int and 1 <= round_number <= spec["round_limit"]

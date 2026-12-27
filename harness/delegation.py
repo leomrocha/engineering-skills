@@ -239,6 +239,30 @@ def _unread_parts(task):
     return list(dict.fromkeys(found))
 
 
+def _discussion_stopped(spec, request, task):
+    """Match current stops to the decision and participants before opening shared evidence."""
+    scope = " ".join(["discussion", spec["id"], spec["decision"],
+                      *(value for row in spec["participants"] for value in row.values())])
+    words = _words(scope)
+    kinds = named_kinds(scope.replace("-", " "))
+    for text in (request, task):
+        parts = request_parts(text)
+        orders = request_work(text, parts)["permissions"]["cancellation"]["requested"]
+        for goal in parts[0]:
+            if re.fullmatch(r"(?:please\s+)?(?:cancel|annule[rz]?)\s+(?:(?:the|la)\s+)?(?:discussion\s+)?"
+                            + re.escape(spec["id"]) + r"(?:\s+discussion)?", goal, re.I):
+                return True
+        for limit in parts[1]:
+            body = restriction_body(limit)
+            if re.match(r"(?:discuss(?:ions?)?|discuter|discutez?)\b", body, re.I):
+                orders.append(body)
+        for order in orders:
+            target = re.sub(r"^\W*(?:please\s+)?[\w'’]+", "", restriction_body(order))
+            if _words(target) <= words and named_kinds(target) <= kinds:
+                return True
+    return False
+
+
 def delegate(store, value):
     """Return the assignment for the receiver and the receipt for the caller. The digests of the files stay in the receipt."""
     if isinstance(value, dict) and "verify" in value:
@@ -253,7 +277,8 @@ def delegate(store, value):
 
         require(not inputs and not outputs and "handoff" not in value,
                 "discussion shares only its explicitly permitted evidence and starts no handoff")
-        result = discussion_view(store, state, value["discussion"], _file_digest)
+        result = discussion_view(store, state, value["discussion"], _file_digest,
+                                 stopped=lambda spec: _discussion_stopped(spec, request, task))
         return dict(status=result["status"], discussion=result, authority="NONE")
     handoff = None
     if "handoff" in value:

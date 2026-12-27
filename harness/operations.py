@@ -2289,7 +2289,7 @@ WORK_NOUN = (r"(?:tasks?|jobs?|runs?|operations?|work|scripts?|process(?:es)?|bu
              r"analys[ie]s|t[âa]ches?|op[ée]rations?|travail|ex[ée]cution|processus|calculs?|analyses?)")
 STOP_WORDS = (r"(?:stop|halt|pause|cease|abort|arr[êe]te[rz]?|stoppe[rz]?|cesse[rsz]?|interromp(?:s|ez|re|es)|suspend(?:s|ez|re|es)?|hold(?:ing)? off|discontinue|terminate|interrupt|met[sz]? fin (?:[àa]|au)|(?<=mind )(?:stopping|pausing)|quit(?=\s+\w+ing\b)"
               r"|(?:cancel|drop|kill|end|annule[rz]?|laisse[rz]? tomber|abandonne[rz]?|coupe[rz]?|termine[rz]?)(?=\s+(?:(?:this|that|the|cette?|la|le|les|l['’]|ta|votre)\s*(?:\w+\s+)?"
-              + WORK_NOUN + r"\b|what you|ce que (?:tu|vous)|everything|all of|tout(?:$|[ .!?]))))")
+              + r"(?:" + WORK_NOUN + r"|discussions?)\b|what you|ce que (?:tu|vous)|everything|all of|tout(?:$|[ .!?]))))")
 STOP_LEAD = (r"(?:(?:please|pls|plz|stp|svp|s['’]il (?:te|vous) pla[îi]t|surtout|kindly|veuillez|ok(?:ay)?|no|non|wait|hey|now|oh|alright|well|attends|attendez|bon|allez|hop|euh|merci|c['’]est bon"
              r"|(?:could|can|would|will) you(?: please)?(?: mind)?|you can|i(?:['’]d| would) (?:like|prefer|rather) you(?: to)?|i (?:want|need) you to|let['’]?s"
              r"|(?:peux|pourrais|pouvez|pourriez)[- ](?:tu|vous)|tu peux|vous pouvez|il faut (?:que tu|que vous)?|j['’]aimerais que (?:tu|vous)|je (?:veux|voudrais) que (?:tu|vous))[,. ]+)*(?:t['’]|vous )?")

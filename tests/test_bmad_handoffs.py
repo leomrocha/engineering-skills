@@ -519,6 +519,19 @@ class HandoffTests(unittest.TestCase):
         owner.assert_called_once_with(consent)
         self.assertEqual(result["record"]["spec"], spec)
         self.assertEqual(self.assignment(discussion=request)["status"], "READY")
+        for stop in ("Stop the maintenance-clearance discussion.", "Cancel the discussion.",
+                     "Do not discuss maintenance clearance.", "Stop the discussion with maintainer.",
+                     "Cancel the maintenance-clearance discussion.", "Cancel maintenance-clearance."):
+            with self.subTest(stop=stop):
+                with patch.object(delegation, "_file_digest", wraps=delegation._file_digest) as read:
+                    stopped = self.assignment(request=stop, discussion=request)
+                    self.assertEqual(stopped["status"], "STOPPED")
+                    self.assertNotIn("briefs", stopped["discussion"])
+                    read.assert_not_called()
+        self.assertEqual(self.assignment(request="Stop the compressor discussion.",
+                                         discussion=request)["status"], "READY")
+        self.assertEqual(self.assignment(request="Stop the maintenance-clearance discussion. Audit the conveyor.",
+                                         task="Audit the conveyor.")["status"], "READY")
         changed = dict(request, spec=dict(spec, parallel=True))
         self.assertEqual(self.assignment(discussion=changed)["status"], "CONSENT_REQUIRED")
         objection = {"from": "maintainer", "to": "reviewer", "evidence": "plan.md",
