@@ -96,6 +96,15 @@ class Grants(engine_fixture.EngineCase):
         ])
         return run, candidate["proposal"]
 
+    def test_scoped_draft_reports_unignored_output_without_writing(self):
+        before = set(self.proposal.parent.iterdir())
+        ignore = self.root / ".gitignore"
+        ignore.write_text(ignore.read_text().replace("tmp/\n", ""))
+        with self.assertRaisesRegex(ValueError, "Git does not ignore"):
+            self.scoped_draft()
+        self.assertEqual(set(self.proposal.parent.iterdir()), before)
+        self.assertFalse(self.authority.exists())
+
     def test_scoped_grant_cancellation_preserves_independent_legacy_authority(self):
         legacy = self.give()
         run, draft = self.scoped_draft()

@@ -162,7 +162,10 @@ def prepare(store, iteration, patch_path, checks):
         _verify_sources(store, improve, custody, files, checks)
         head = _git_head(store)
         directory = custody.local_path(store.project, dreamon.loop_folder(store, row["area"]))
-        directory = improve.out_dir(store.project, directory)
+        try:
+            directory = improve.out_dir(store.project, directory)
+        except improve.Refusal as exc:
+            raise ValueError(str(exc).replace(str(store.project) + "/", "")) from exc
         # Keep each reviewed draft under the existing proposal format without overwriting an earlier draft.
         folder = directory / "iteration-1" / "proposals"
         custody.local_path(store.project, folder)
