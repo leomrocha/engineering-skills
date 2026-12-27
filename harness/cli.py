@@ -995,6 +995,8 @@ def main(argv=None, *, dreamon_host=None):
     try:
         # The contract belongs to the package. It needs no project and no journal.
         store = None if args.action == "contract" else Store(session=args.session)
+        if args.action == "record" and dreamon_host is not None:
+            store.dreamon_host = dreamon_host
         if args.action == "menu":
             return menu(store)
         if args.action == "mcp":

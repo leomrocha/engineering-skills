@@ -2,6 +2,69 @@
 from . import policy
 from .engineering_review import project_evidence
 from .state import digest, require
+from contextlib import contextmanager
+
+
+@contextmanager
+def inherited_host(raw):
+    """Use only a connected, unnamed socket inherited from the invoking client."""
+    import os
+    import socket
+    import struct
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        try:
+            if not (raw.isdecimal() and len(raw) <= 9 and int(raw) >= 3 and hasattr(socket, "SO_PEERCRED")):
+                raise ValueError
+            channel = stack.enter_context(socket.socket(fileno=int(raw)))
+            channel.set_inheritable(False)
+            if (channel.family != socket.AF_UNIX or channel.type != socket.SOCK_STREAM
+                    or channel.getsockname() or channel.getpeername()):
+                raise ValueError
+            _, uid, _ = struct.unpack("iII", channel.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            if uid != os.getuid():
+                raise ValueError
+            channel.settimeout(10)
+            host = _Host(channel, stack.enter_context(channel.makefile("rb")))
+        except (ValueError, OSError):
+            host = None
+        yield host
+
+
+class _Host:
+    def __init__(self, channel, stream):
+        self.channel, self.stream = channel, stream
+
+    def _request(self, method, assignment, **fields):
+        import json
+        from .state import Store, unique_object
+
+        header = dict(version=1, assignment=assignment, method=method)
+        request = dict(header, project=Store().key, **fields)
+        self.channel.sendall((json.dumps(request) + "\n").encode())
+        line = self.stream.readline(1048577)
+        try:
+            if len(line) > 1048576 or not line.endswith(b"\n"):
+                raise ValueError
+            reply = json.loads(line.decode(), object_pairs_hook=unique_object)
+            if not isinstance(reply, dict) or "result" not in reply:
+                raise ValueError
+            result = reply.pop("result")
+            if reply != header or type(reply["version"]) is not int:
+                raise ValueError
+            return result
+        except (ValueError, RecursionError) as error:
+            raise OSError("invalid DreamOn host reply") from error
+
+    def launch(self, packet):
+        return self._request("launch", packet["assignment"], packet=packet)
+
+    def lookup(self, assignment):
+        return self._request("lookup", assignment)
+
+    def cancel(self, assignment, worker):
+        return self._request("cancel", assignment, worker=worker)
 
 METHODS = ("investigate", "propose", "fix")
 FLAGS = {"agents": "master", **{"assist-" + stage: stage for stage in METHODS}}

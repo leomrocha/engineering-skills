@@ -134,6 +134,9 @@ class StageTest(Project):
         run, packet, answer = self.host_packet("partial")
         identity = {key: packet[key] for key in ("assignment", "receipt")}
         for phase in ("dispatching", "dispatched", "executed"):
+            if phase == "dispatched":
+                with self.assertRaisesRegex(ValueError, "invalid DreamOn host observation"):
+                    operations.record_work(self.store, {"dreamon_advice": dict(identity, event=phase, worker=str(self.root / "task"))})
             event = dict(identity, event=phase, worker="observed host worker" if phase != "dispatching" else None)
             self.assertEqual(operations.record_work(self.store, {"dreamon_advice": event})["event"], phase)
         with closing(runner.database(self.store, False)) as database:
@@ -208,12 +211,70 @@ class StageTest(Project):
         self.assertEqual(continued["id"], run["id"])
         host.launch.assert_called_once()
 
-    def test_plain_run_reconnects_worker_and_reopens_source_without_selection(self):
-        import io
+    def host_command(self, host, *args, record=None):
+        import socket
         import subprocess
         import sys
-        from types import SimpleNamespace
-        from harness import cli
+        from pathlib import Path
+        from installers.multiclient.adapter.bind_runtime import bind
+
+        if not hasattr(self, "bound_helper"):
+            binding = bind(self.root, Path(__file__).resolve().parents[1])
+            self.bound_helper = self.root / binding["helper"]
+        helper = self.bound_helper
+        parent, child = socket.socketpair()
+        with parent, child:
+            parent.settimeout(30)
+            env = dict(self.env, ENGINEERING_SKILLS_DREAMON_FD=str(child.fileno()))
+            with subprocess.Popen([sys.executable, "-B", str(helper), "scripts/eng_sk.py", *args],
+                                  cwd=self.root, env=env, pass_fds=(child.fileno(),),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                child.close()
+                if record is not None:
+                    proc.stdin.write(json.dumps(record).encode())
+                proc.stdin.close()
+                proc.stdin = None
+                with parent.makefile("rb") as stream:
+                    for line in stream:
+                        request = json.loads(line)
+                        self.assertEqual(request["version"], 1)
+                        self.assertEqual(request["project"], self.store.key)
+                        try:
+                            result = host(request)
+                        except OSError:
+                            parent.shutdown(socket.SHUT_WR)
+                            break
+                        reply = dict(version=1, assignment=request["assignment"],
+                                     method=request["method"], result=result)
+                        parent.sendall((json.dumps(reply) + "\n").encode())
+                stdout, stderr = proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 0, stderr)
+                return json.loads(stdout)
+
+    def test_installed_stop_cancels_the_recorded_worker(self):
+        self.supply("gap")
+        requests = []
+        def host(request):
+            requests.append(request)
+            if request["method"] == "launch":
+                return dict(status="dispatched", worker="worker-1")
+            return True
+
+        self.host_command(host, "/eng_sk_dreamon", "status")
+        self.assertEqual(requests, [])
+        result = self.host_command(host, "/eng_sk_dreamon", "run")
+        self.assertEqual([r["method"] for r in requests], ["launch"])
+        run, = result["iterations"]
+        reply = self.host_command(host, "record", record=dict(dreamon_advice=dict(
+            event="stop_iteration", iteration=run["id"])))
+        self.assertEqual(reply["host_cancel_workers"], [])
+        self.assertEqual([r["method"] for r in requests], ["launch", "cancel"])
+        self.assertEqual(requests[1]["worker"], "worker-1")
+        self.assertEqual(requests[1]["assignment"], requests[0]["assignment"])
+
+    def test_plain_run_reconnects_worker_and_reopens_source_without_selection(self):
+        import subprocess
+        import sys
         from harness.state import digest
 
         source = self.root / "measurement.json"
@@ -239,11 +300,15 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
             finished[packet["assignment"]] = json.loads(result.stdout)
             raise OSError("lost delivery after worker exit")
 
-        host = SimpleNamespace(launch=mock.Mock(side_effect=launch), lookup=mock.Mock(side_effect=finished.get))
+        requests = []
+        def host(request):
+            requests.append((request["method"], request["assignment"]))
+            if request["method"] == "launch":
+                launch(request["packet"])
+            return finished[request["assignment"]]
+
         def invoke():
-            with mock.patch.object(cli, "Store", return_value=self.store), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-                self.assertEqual(cli.main(["/eng_sk_dreamon", "run"], dreamon_host=host), 0)
-                return json.loads(out.getvalue())
+            return self.host_command(host, "/eng_sk_dreamon", "run")
 
         first = invoke()
         self.assertEqual(first["host_progress"][0]["status"], "reconnect_required")
@@ -258,8 +323,7 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         investigation = pending["investigation"]
         self.assertEqual(investigation["advice"][assignment]["text"], "Clearance difference 2 mm")
         self.assertEqual(investigation["return_checks"][assignment]["source_digest"], digest(source.read_bytes()))
-        host.launch.assert_called_once()
-        host.lookup.assert_called_once_with(assignment)
+        self.assertEqual(requests, [("launch", assignment), ("lookup", assignment)])
 
     def test_unavailable_lookup_does_not_starve_a_completed_sibling(self):
         from types import SimpleNamespace
