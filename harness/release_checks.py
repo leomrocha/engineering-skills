@@ -199,26 +199,36 @@ def released_entry(changelog, version, approved_notes, *, breaking=False):
 
 
 def binding_version(root, path, version):
-    """Read the selected runtime descriptor and its pinned generated route section bytes."""
+    """Verify the bound code against the release candidate and the installed files."""
+    from installers.multiclient.adapter.bind_runtime import code_digests, read_manifest, sha_file
+
     path = path.absolute()
     _require(path == root / ".engineering-skills" / "binding.json" and path.resolve() == path,
              "bound runtime locator is unavailable")
     data = json.loads(path.read_text(encoding="utf-8"))
+    _require(isinstance(data, dict) and data.get("scope") == "project"
+             and type(data.get("code_binding_version")) is int and data["code_binding_version"] == 1,
+             "expected project code binding version 1")
     _require(data.get("package_version") == version and isinstance(data.get("runtime_path"), str),
              "bound runtime release version differs")
-    runtime = root / data["runtime_path"]
-    _require(runtime.is_relative_to(path.parent / "runtime") and runtime.resolve() == runtime,
+    locator = Path(data["runtime_path"])
+    runtime = root / locator
+    managed = path.parent / "runtime"
+    _require(not locator.is_absolute() and runtime != managed and runtime.is_relative_to(managed)
+             and runtime.resolve() == runtime,
              "bound runtime path is unavailable")
-    files = ("engineering-package.json", "contracts/route-sections.json")
-    contents = {}
-    for name in files:
+    candidate_version, files = read_manifest(root)
+    _require(candidate_version == version, "release candidate manifest version differs")
+    expected = code_digests(root, files)
+    pins = data.get("code_sha256")
+    _require(isinstance(pins, dict) and pins.keys() == expected.keys()
+             and "contracts/route-sections.json" in expected,
+             "bound runtime code coverage differs from release candidate")
+    manifest = "engineering-package.json"
+    _require(pins[manifest] == expected[manifest], "bound manifest digest differs from release candidate")
+    for name, digest in expected.items():
+        _require(pins[name] == digest, f"bound code digest differs from release candidate: {name}")
         source = runtime / name
-        _require(source.resolve() == source, "bound package file is indirect")
-        raw = source.read_bytes()
-        _require(data.get("code_sha256", {}).get(name) == _sha(raw),
-                 "bound package or route section digest differs")
-        contents[name] = json.loads(raw)
-    manifest, sections = (contents[name] for name in files)
-    _require(manifest.get("id") == "engineering-skills" and manifest.get("version") == version
-             and sections.get("package_version") == version, "bound package version differs")
+        _require(source.resolve() == source and source.is_file(), f"bound code file is unavailable: {name}")
+        _require(sha_file(source) == digest, f"bound code bytes differ from recorded binding: {name}")
     return "verified"

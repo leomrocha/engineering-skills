@@ -817,7 +817,7 @@ def main():
     release.add_argument('--version', required=True)
     release.add_argument('--notes', required=True, type=Path, help='Approved changelog entry text')
     release.add_argument('--breaking', action='store_true')
-    release.add_argument('--binding', type=Path)
+    release.add_argument('--binding', type=Path, help='Verify selected project code against this package candidate')
     add_library_commands(commands)
     args = parser.parse_args()
     try:

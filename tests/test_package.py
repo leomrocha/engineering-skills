@@ -116,6 +116,8 @@ class PackageDocumentTests(unittest.TestCase):
         self.assertNotEqual(numeric_version('0.6.023'), numeric_version('0.6.24'))
 
     def test_release_gate_checks_notes_lock_routes_links_and_optional_binding(self):
+        from installers.multiclient.adapter.bind_runtime import HELPER, bind
+
         package = runpy.run_path(str(ROOT / 'scripts/package.py'))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -144,9 +146,17 @@ class PackageDocumentTests(unittest.TestCase):
             section_path = 'contracts/route-sections.json'
             routes = root / section_path
             routes.parent.mkdir()
+            helper = root / HELPER
+            helper.parent.mkdir(parents=True)
+            helper.write_bytes(b'# Fixture runtime helper\n')
+            code_name = 'harness/fixture.py'
+            code = root / code_name
+            code.parent.mkdir()
+            code.write_bytes(b'# Candidate code\n')
             manifest = dict(id='engineering-skills', version=version, components=components,
                             profile_procedure='skills/engineering-discussion/SKILL.md',
-                            files=['README.md', 'CHANGELOG.md', section_path, *[row['path'] for row in components]])
+                            files=['README.md', 'CHANGELOG.md', 'engineering-package.json',
+                                   section_path, HELPER, code_name, *[row['path'] for row in components]])
             routes.write_bytes(package['route_index_bytes'](package['generate_route_sections'](manifest, root)))
             manifest['route_sections'] = dict(path=section_path, sha256=hashlib.sha256(routes.read_bytes()).hexdigest())
             generated = routes.read_bytes()
@@ -199,20 +209,41 @@ class PackageDocumentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'broken relative links'):
                 check(manifest, version, ordinary, root=root)
             (root / 'README.md').write_bytes(original_readme)
-            binding = root / '.engineering-skills' / 'binding.json'
-            runtime = binding.parent / 'runtime' / 'fixture'
-            (runtime / 'contracts').mkdir(parents=True)
-            (runtime / section_path).write_bytes(generated)
+            manifest_path = root / 'engineering-package.json'
             manifest_raw = json.dumps(manifest).encode()
-            (runtime / 'engineering-package.json').write_bytes(manifest_raw)
-            bind = dict(package_version=version, runtime_path=runtime.relative_to(root).as_posix(),
-                        code_sha256={section_path: manifest['route_sections']['sha256'],
-                                     'engineering-package.json': hashlib.sha256(manifest_raw).hexdigest()})
-            binding.write_text(json.dumps(bind))
+            manifest_path.write_bytes(manifest_raw)
+            binding = root / '.engineering-skills' / 'binding.json'
+            installed = bind(root, root)
+            runtime = root / installed['runtime_path']
+            original_binding = binding.read_bytes()
+            record = json.loads(original_binding)
             self.assertEqual(check(manifest, version, ordinary, binding=binding, root=root)['bound_runtime'], 'verified')
-            binding.write_text(json.dumps(dict(bind, package_version='0.6.22')))
+            binding.write_text(json.dumps(dict(record, package_version='0.6.22')))
             with self.assertRaisesRegex(ValueError, 'bound runtime release version differs'):
                 check(manifest, version, ordinary, binding=binding, root=root)
+            binding.write_text(json.dumps(dict(record, code_binding_version=True)))
+            with self.assertRaisesRegex(ValueError, 'expected project code binding version 1'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            incomplete = {name: pin for name, pin in record['code_sha256'].items() if name != code_name}
+            binding.write_text(json.dumps(dict(record, code_sha256=incomplete)))
+            with self.assertRaisesRegex(ValueError, 'bound runtime code coverage differs'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            binding.write_bytes(original_binding)
+
+            manifest_path.write_bytes(manifest_raw + b'\n')
+            with self.assertRaisesRegex(ValueError, 'bound manifest digest differs'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            manifest_path.write_bytes(manifest_raw)
+            candidate_code = code.read_bytes()
+            code.write_bytes(b'# Revised candidate code at the same release version\n')
+            with self.assertRaisesRegex(ValueError, 'bound code digest differs.*harness/fixture.py'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            code.write_bytes(candidate_code)
+            (runtime / code_name).write_bytes(b'# Changed bound code\n')
+            with self.assertRaisesRegex(ValueError, 'bound code bytes differ.*harness/fixture.py'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            (runtime / code_name).write_bytes(candidate_code)
+            self.assertEqual(check(manifest, version, ordinary, binding=binding, root=root)['bound_runtime'], 'verified')
 
     def test_installation_documents_name_no_fixed_release(self):
         for name in ('MANUAL-VALIDATION.md', 'installers/multiclient/README.md'):
