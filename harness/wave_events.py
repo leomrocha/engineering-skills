@@ -94,9 +94,40 @@ def _folder(root, relative, create=False):
     return place
 
 
-def _write(root, relative, record):
+def _stable_name(record):
+    return f"observation-{_digest(_subject(record))}.json"
+
+
+def _read_record(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("wave event requires an owner-private regular file")
+        data = stream.read()
+    value = json.loads(data, object_pairs_hook=unique_object)
+    if path.name.startswith("observation-"):
+        event = value["event"]
+        receipt_digest = _digest(_encode(event))
+        if path.name != _stable_name(event) or value["digest"] != receipt_digest:
+            raise ValueError("wave observation identity or receipt digest differs")
+    else:
+        event = value
+        receipt_digest = _digest(data)
+        if path.stem != receipt_digest:
+            raise ValueError("wave event digest does not match its filename")
+    _check(event)
+    return event, receipt_digest
+
+
+def _write(root, relative, record, *, once=False):
     folder = _folder(root, relative, create=True)
     data = _encode(record)
+    if once:
+        target = folder / _stable_name(record)
+        data = _encode(dict(event=record, digest=_digest(data)))
+    else:
+        target = folder / f"{_digest(data)}.json"
     part = None
     try:
         with NamedTemporaryFile(dir=folder, suffix=".part", delete=False) as stream:
@@ -104,11 +135,10 @@ def _write(root, relative, record):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        target = folder / f"{_digest(data)}.json"
         try:
             os.link(part, target)
         except FileExistsError:
-            pass
+            _read_record(target)
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
         try:
             os.fsync(fd)
@@ -124,7 +154,7 @@ def capture(project_root, kind, *, event_id, attempt_id=None, producer, consumer
             request_id=None, thread=None, goals=None, contract=None, scope=None,
             started_at=None, ended_at=None, outcome=None, error=None, metrics=None,
             source=None, corrects=None, model=None, effort=None, caller=None,
-            actual_use=None, independent_check=None, intervention=None, effect=None):
+            actual_use=None, independent_check=None, intervention=None, effect=None, once=False):
     """Persist metadata at an observed boundary. Capture failure never stops its producer."""
     try:
         root = Path(project_root).resolve(strict=True)
@@ -139,14 +169,23 @@ def capture(project_root, kind, *, event_id, attempt_id=None, producer, consumer
         _encode(record)
     except (OSError, OverflowError, TypeError, ValueError, RecursionError, AttributeError) as failure:
         return dict(status="UNAVAILABLE", event_id=event_id, capture_error=str(failure))
+    if once:
+        for location in (PRIMARY, FALLBACK):
+            try:
+                existing = _folder(root, location) / _stable_name(record)
+                earlier, _ = _read_record(existing)
+            except (OSError, OverflowError, ValueError, TypeError, KeyError, RecursionError, AttributeError):
+                continue
+            return dict(status="RECORDED", event_id=event_id, path=str(existing.relative_to(root)),
+                        capture_errors=earlier.get("capture_errors", []))
     problems = []
     for path in (PRIMARY, FALLBACK):
         try:
             if problems:
                 record["capture_errors"] = problems.copy()
-            location = _write(root, path, record)
+            location = _write(root, path, record, once=True) if once else _write(root, path, record)
             return dict(status="RECORDED", event_id=event_id, path=location, capture_errors=problems)
-        except (OSError, ValueError) as failure:
+        except (OSError, OverflowError, ValueError, TypeError, KeyError, RecursionError, AttributeError) as failure:
             problems.append(dict(path=str(path), reason=str(failure)))
     return dict(status="UNAVAILABLE", event_id=event_id, capture_errors=problems)
 
@@ -167,19 +206,10 @@ def replay(project_root):
             if path.suffix != ".json":
                 continue
             try:
-                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                with os.fdopen(fd, "rb") as stream:
-                    info = os.fstat(stream.fileno())
-                    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                        raise ValueError("wave event requires an owner-private regular file")
-                    data = stream.read()
-                if path.stem != _digest(data):
-                    raise ValueError("wave event digest does not match its filename")
-                event = json.loads(data, object_pairs_hook=unique_object)
-                _check(event)
+                event, receipt_digest = _read_record(path)
                 if event["project"] != str(root):
                     raise ValueError("wave event belongs to another project")
-                records.append(dict(path=str(path.relative_to(root)), digest=path.stem, event=event))
+                records.append(dict(path=str(path.relative_to(root)), digest=receipt_digest, event=event))
             except (OSError, OverflowError, TypeError, ValueError, KeyError, RecursionError, AttributeError) as error:
                 unreadable.append(dict(path=str(path.relative_to(root)), reason=str(error)))
     return records, unreadable

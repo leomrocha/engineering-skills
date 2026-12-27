@@ -667,6 +667,77 @@ def read_inputs(db, store, areas, compact, errors, permission=None):
     return rows, new
 
 
+def _wave_observations(store, run, known):
+    """Project saved DreamOn evidence without reflecting private prompt or response text."""
+    from . import wave_events
+    from .wave_measurements import stage_measurements
+
+    if not incidents.settings(store, validate_destination=False)["enabled"]:
+        return
+    scope = dict(measurement="dreamon", area=run["area"])
+    common = dict(request_id=run["id"], thread=store.session, consumer=run.get("receiver"))
+    advice = store.snapshot().get("dreamon_advice", {})
+
+    def emit(kind, identity, *, attempt, source, **fields):
+        if identity in known:
+            return
+        receipt = wave_events.capture(store.project, kind, event_id=identity, attempt_id=attempt,
+                                      scope=dict(scope, boundary=kind), source=dict(source, database=DATABASE),
+                                      once=True, **common, **fields)
+        if receipt["status"] == "RECORDED":
+            known.add(identity)
+        else:
+            print(f"DreamOn Wave capture unavailable for {kind}", file=sys.stderr)
+
+    for assignment in run.get("continued_assignments", ()):
+        ident = assignment["assignment"]
+        saved = advice.get(ident, {})
+        host = assignment.get("dispatch_state")
+        emit("dreamon-helper", "dreamon-helper-return-" + assignment["receipt"], attempt=ident,
+             producer="host-helper", outcome="executed and returned" if host == "executed" else "returned",
+             source=dict(receipt=assignment["receipt"], host_state=host),
+             model=saved.get("model"))
+    for stage in run["stages"]:
+        ident = stage["id"]
+        locator = dict(stage_id=ident, stage=stage["stage"])
+        boundaries = stage_measurements([stage])
+        values = (
+            ("elapsed_seconds", boundaries["stage_monotonic_sum_seconds"], "s", "stage monotonic timer"),
+            ("cpu_seconds", boundaries["stage_cpu_sum_seconds"], "s", "stage CPU counter"),
+            ("encoded_input_bytes", boundaries["encoded_input_bytes"], "bytes", "encoded stage input"),
+            ("encoded_output_bytes", boundaries["encoded_output_bytes"], "bytes", "encoded stage output"),
+            ("event_log_bytes_examined", boundaries["event_log_bytes_examined"], "bytes", "event cursor read"),
+            ("peak_memory_kib", boundaries["process_or_child_peak_kib"], "KiB", "process-or-child high-water memory"),
+            ("calls", stage.get("calls"), "calls", "stage-managed calls"),
+        )
+        metrics = {name: dict(value=value, unit=unit, source="DreamOn stage receipt", basis=basis)
+                   for name, value, unit, basis in values if value is not None}
+        emit("dreamon-stage", "dreamon-stage-" + ident, attempt=ident, producer=stage["stage"],
+             source=locator, started_at=stage.get("started_at"), ended_at=stage.get("finished_at"),
+             outcome=stage.get("status"), metrics=metrics)
+        for record in stage.get("records", ()):
+            if not isinstance(record, dict):
+                continue
+            if stage["stage"] == "implement" and isinstance(effect := record.get("receipt"), dict):
+                status = effect.get("status")
+                if isinstance(status, str):
+                    emit("dreamon-effect", "dreamon-effect-" + digest([ident, record.get("id"), status]),
+                         attempt=None, producer="dreamon-implementation", source=dict(locator, related_attempt=ident),
+                         outcome=status, effect={k: effect[k] for k in ("commit", "status") if k in effect})
+            for used in record.get("assistance_receipts", ()):
+                emit("dreamon-helper-use", "dreamon-helper-use-" + digest([ident, used["receipt"]]),
+                     attempt=None, producer="dreamon-investigation",
+                     source=dict(locator, receipt=used["receipt"], related_attempt=used["assignment"]), actual_use=used.get("receiver_event"),
+                     independent_check=used.get("independent_outcome"))
+
+
+def _capture_wave(store, run, known):
+    try:
+        _wave_observations(store, run, known)
+    except FAULTS + (AttributeError,) as error:
+        print(f"DreamOn Wave capture unavailable: {type(error).__name__}", file=sys.stderr)
+
+
 def checkpoint(db, run):
     with db:
         db.execute("INSERT OR REPLACE INTO runs VALUES(?,?)", (run["id"], encode(run)))
@@ -721,7 +792,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
 
     start, clock = usage(store), time.time()
     errors, stages, results = [], [], []
-    dispatches = {}
+    dispatches, wave_known = {}, set()
     active_run = None
 
     def record_dispatch(receipt):
@@ -806,6 +877,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                               remaining=resumed["remaining"])
                 db.execute("UPDATE runs SET body=? WHERE id=?", (encode(resumed), resumed["id"]))
                 milestone.outcome(store, db, claim, result)
+                _capture_wave(store, resumed, wave_known)
                 return result
     elif action == "capture":
         reply, measure = collect_once(store)
@@ -955,6 +1027,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     db.execute("UPDATE work SET trigger_seen=1 WHERE area=? AND id=? AND revision=?",
                                (row["area"], row["id"], row["revision"]))
             checkpoint(db, run)
+        if run["stages"] or run.get("continued_assignments"):
+            _capture_wave(store, run, wave_known)
         depth, resource_stop, effect_pending = 0, None, False
         if row:
             for pos in range(row["position"]+1, 5):
@@ -1145,6 +1219,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         if latest is not None and latest[0] == row["revision"]:
                             save_work(db, row, position, True)
                     db.execute("INSERT OR REPLACE INTO runs VALUES(?,?)", (run["id"], encode(run)))
+                _capture_wave(store, run, wave_known)
                 depth += 1
                 if continuation:
                     reason = "knowledge_pending"

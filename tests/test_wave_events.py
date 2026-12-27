@@ -105,8 +105,8 @@ class WaveEvents(unittest.TestCase):
         self.assertEqual(len(rows), 1)
 
     def test_conflicting_charge_retains_independent_metrics(self):
-        self.record("producer", metrics={"cost": amount(4, "USD")})
-        self.record("producer", 1, metrics={"cost": amount(5, "USD")})
+        self.record("producer", once=True, metrics={"cost": amount(4, "USD")})
+        self.record("producer", 1, once=True, metrics={"cost": amount(5, "USD")})
         self.record("receiver", metrics={"response_wire_bytes": amount(72)})
         view = self.view()
         self.assertEqual(view["conflicts"], ["producer"])
@@ -193,6 +193,23 @@ class WaveEvents(unittest.TestCase):
         self.assertIsNone(mismatch["response_wire_bytes"]["change"])
         arms["after"]["attempts_coverage"] = "unknown"
         self.assertIsNone(compare()["prompt_wire_bytes"]["change"])
+
+    def test_idempotent_wave_write_recovers_fallback_without_a_duplicate(self):
+        primary = self.root / wave_events.PRIMARY
+        primary.parent.mkdir()
+        primary.write_text("owner file")
+        before = self.record("once", once=True, metrics={"cost": amount(3, "USD")})
+        primary.unlink()
+        after = self.record("once", 1, once=True, metrics={"cost": amount(3, "USD")})
+        self.assertEqual(before["path"], after["path"])
+        view = self.view()
+        self.assertEqual(view["receipts"], 1)
+        self.assertEqual(view["scopes"][0]["metrics"]["cost"]["known"][0]["amount"], 3)
+        (self.root / after["path"]).write_text("{}")
+        recovered = self.record("once", 2, once=True, metrics={"cost": amount(3, "USD")})
+        rows, errors = wave_events.replay(self.root)
+        self.assertEqual([row["path"] for row in rows], [recovered["path"]])
+        self.assertEqual([row["path"] for row in errors], [after["path"]])
 
     def test_invalid_times_or_metrics_do_not_write_a_receipt(self):
         self.assertEqual(self.record("future", ended_at=TIMES[1])["status"], "UNAVAILABLE")

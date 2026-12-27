@@ -60,6 +60,14 @@ class StageTest(Project):
         kept = next(row for row in self.cli("review")["pending"] if row["id"] == pending["id"])
         self.assertEqual(kept["assistance_receipts"][0]["receiver_event"], "read_by_investigation")
         self.assertEqual(kept["assistance_receipts"][0]["independent_outcome"], "UNKNOWN")
+        from harness import wave_events
+        rows, errors = wave_events.replay(self.root)
+        self.assertFalse(errors)
+        helpers = [row["event"] for row in rows if row["event"]["kind"] == "dreamon-helper"]
+        used = [row["event"] for row in rows if row["event"]["kind"] == "dreamon-helper-use"]
+        self.assertEqual([row["attempt_id"] for row in helpers], [packet["assignment"]])
+        self.assertEqual([row["source"]["related_attempt"] for row in used], [packet["assignment"]])
+        self.assertTrue(all(row["attempt_id"] is None for row in used))
         self.path.write_text(json.dumps(dict(item="gap", check="later evidence")) + "\n")
         retry = self.eng("record", record={"dreamon_advice": answer})
         self.assertEqual(retry["receipt"], packet["receipt"])
@@ -686,6 +694,59 @@ class StageTest(Project):
                 self.call("run")
         self.assertEqual(self.call("review")["pending"], [])
         self.assertEqual(len(self.call("run")["iterations"]), 1)
+
+    def test_ordinary_stages_replay_once_and_report_adds_no_stage_attempt(self):
+        from harness import wave_events
+        self.supply("observed")
+        self.call("run")
+
+        def stage_events():
+            rows, errors = wave_events.replay(self.root)
+            self.assertFalse(errors)
+            return [row["event"] for row in rows if row["event"]["kind"] == "dreamon-stage"]
+
+        stages = stage_events()
+        self.assertTrue(stages)
+        self.assertTrue(all(row["metrics"]["elapsed_seconds"]["unit"] == "s" for row in stages))
+        with closing(runner.database(self.store, False)) as db:
+            run = runner.history(db)[-1]
+        runner._capture_wave(self.store, run, set())
+        self.call("report")
+        self.assertEqual(stages, stage_events())
+
+    def test_wave_stage_capture_falls_back_without_holding_engineering(self):
+        from harness import wave_events
+        primary = self.root / wave_events.PRIMARY
+        primary.write_text("unavailable primary")
+        self.supply("independent")
+        result = self.call("run")
+        self.assertTrue(result["iterations"])
+        rows, _ = wave_events.replay(self.root)
+        stages = [row for row in rows if row["event"]["kind"] == "dreamon-stage"]
+        self.assertTrue(stages)
+        self.assertTrue(all(row["path"].startswith(str(wave_events.FALLBACK)) for row in stages))
+        self.assertTrue(all(row["event"]["capture_errors"] for row in stages))
+        self.assertEqual(primary.read_text(), "unavailable primary")
+
+    def test_helper_and_effect_observations_have_separate_identities(self):
+        from harness import wave_events
+        assignment = dict(assignment="worker-attempt", receipt="helper-receipt", dispatch_state="executed")
+        record = dict(id="finding", receipt=dict(status="applied", commit="fixture-commit", cause="private prose"),
+                      assistance_receipts=[dict(assignment="worker-attempt", receipt="helper-receipt",
+                                                receiver_event="read_by_investigation", independent_outcome="UNKNOWN")])
+        run = dict(id="fixture-run", area="project", continued_assignments=[assignment],
+                   stages=[dict(id="effect-attempt", stage="implement", status="COMPLETE", records=[record])])
+        runner._capture_wave(self.store, run, set())
+        runner._capture_wave(self.store, run, set())
+        rows, errors = wave_events.replay(self.root)
+        self.assertFalse(errors)
+        observations = {row["event"]["kind"]: row["event"] for row in rows}
+        self.assertEqual(len(rows), len(observations))
+        self.assertEqual(observations["dreamon-helper"]["outcome"], "executed and returned")
+        self.assertEqual(observations["dreamon-helper-use"]["actual_use"], "read_by_investigation")
+        self.assertEqual(observations["dreamon-helper-use"]["independent_check"], "UNKNOWN")
+        self.assertEqual(observations["dreamon-effect"]["effect"], dict(status="applied", commit="fixture-commit"))
+        self.assertNotIn("private prose", json.dumps(rows))
 
     def test_analysis_digest_covers_primary_and_ordinary_records(self):
         self.supply("one")
