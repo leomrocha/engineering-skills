@@ -246,6 +246,44 @@ class FailureObservationTests(unittest.TestCase):
         row, = failure.todo(self.store)["todo"]
         self.assertEqual(row["acknowledgments"], [acknowledgment["event_id"]])
 
+    def test_grouped_reply_preserves_each_span_and_conflicts_on_changed_second(self):
+        def check(end):
+            rows = [dict(rule="passive-wording", start=a, end=b) for a, b in [(9, 20), (30, end)]]
+            with patch.object(capture, "reply_findings", return_value=rows), patch.object(reply_linguistics, "_parser", return_value=None):
+                return capture.check_reply(self.store, "The file was deleted. The log was removed.", source="group")
+
+        self.assertEqual(check(41)["logged"], 1)
+        original = self.events.read_bytes()
+        self.assertNotIn(b"deleted", original)
+        event, = self.rows()
+        spans = event["spans"]
+        self.assertEqual([(row["start"], row["end"]) for row in spans], [(9, 20), (30, 41)])
+        self.assertEqual(len({row["id"] for row in spans}), 2)
+        case, = failure.todo(self.store)["todo"]
+        self.assertEqual(case["spans"], spans)
+        self.assertEqual(case["source_event_id"], "group")
+        self.assertEqual(check(41)["logged"], 0)
+        self.assertEqual(self.events.read_bytes(), original)
+        self.assertEqual(len(check(40)["conflicts"]), 1)
+        self.assertTrue(self.events.read_bytes().startswith(original))
+        self.assertEqual(check(40)["logged"], 0)
+        conflict = self.rows()[-1]
+        self.assertEqual(conflict["spans"][0], spans[0])
+        self.assertEqual(conflict["spans"][1]["end"], 40)
+        self.assertEqual(len(self.rows()), 2)
+
+    def test_authorized_reply_excerpts_preserve_whitespace_and_all_positions(self):
+        config = self.store.project / incidents._CONFIG
+        config.write_text(json.dumps(json.loads(config.read_text()) | {"message_text": True}))
+        with patch.object(reply_linguistics, "_parser", return_value=None):
+            capture.check_reply(self.store, "The file was  deleted. The log was removed.", source="exact")
+        event, = self.rows()
+        self.assertEqual(json.loads(event["excerpt_json"]), ["was  deleted", "was removed"])
+        def summary(enabled):
+            return next(capture.entries([(event, 1)], "fixture", message_text=enabled))[0]["text"]
+        self.assertIn("was removed", summary(True))
+        self.assertNotIn("removed", summary(False))
+
     def test_reply_identity_survives_new_detector_groups_and_replay(self):
         passive = dict(rule="passive-wording", start=4, end=9)
         wait = dict(rule="waits-for-owner", start=0, end=3)
@@ -302,6 +340,10 @@ class FailureObservationTests(unittest.TestCase):
         for detector in ("spacy-en-dependency", "unavailable", "no_english_passive_auxiliary"):
             with patch.object(reply_linguistics, "passive_findings", return_value=([], detector)):
                 self.assertEqual(capture.run(self.store, "check", reply="The tool ran.")["total"], 0)
+        checks = capture.collector_status(self.store)["last"]["detector_checks"]
+        self.assertEqual(checks["deterministic"]["revision"], capture.RULE)
+        self.assertEqual(checks["linguistic"]["language"], "en")
+        self.assertFalse(checks["linguistic"]["ran"])
         self.assertEqual(capture.collector_status(self.store)["linguistic_detectors"],
                          {name: 1 for name in ("spacy-en-dependency", "unavailable", "no_english_passive_auxiliary")})
 

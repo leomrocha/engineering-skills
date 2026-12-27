@@ -74,12 +74,13 @@ def queue_reply_finding(store, ident, fields):
             status = "PENDING"
             if prior:
                 previous = json.loads(prior[0])
-                evidence = ("count", "start", "end")
+                evidence = ("count", "start", "end", "spans", "revision")
                 if all(previous.get(name) == fields.get(name) for name in evidence):
                     return ("REPEATED" if prior[1] else "PENDING"), ident
                 conflict = digest([ident, *(fields.get(name) for name in evidence)])[:32]
                 fields = dict(outcome="CONFLICT", channel="reply", operation="reply.check",
                               code="finding_changed", conflicts_with=ident, source_event_id=fields["source_event_id"],
+                              spans=fields["spans"], revision=fields["revision"],
                               reported_start=fields["start"], reported_end=fields["end"], reported_count=fields["count"])
                 ident = conflict
                 status = "CONFLICT"
@@ -216,11 +217,15 @@ def todo(store):
             row = dict(row, channel=row.get("channel") or ("effect" if row.get("caller") == "direct" else "activity"),
                        code=row.get("failure_code"))
         if outcome == "CONFLICT":
-            conflicts.append(dict(event_id=ident, conflicts_with=row.get("conflicts_with")))
+            conflicts.append(dict(event_id=ident, conflicts_with=row.get("conflicts_with"),
+                                  **{k: row[k] for k in ("spans", "revision", "source_event_id")
+                                     if "spans" in row and k in row}))
         elif kind in {"reply.finding", "interaction.signal"}:
             cases[ident] = dict(event_id=ident, status="SIGNAL", channel="reply" if kind == "reply.finding" else "hook",
                                 code=row.get("rule") if kind == "reply.finding" else row.get("signal"),
-                                session=row.get("session"), verified_remedies=[], acknowledgments=[])
+                                session=row.get("session"), verified_remedies=[], acknowledgments=[],
+                                **{k: row[k] for k in ("spans", "revision", "source_event_id", "order_ref",
+                                                      "start", "end", "count", "detector") if k in row})
         elif outcome in FAILURES:
             cases[ident] = dict(event_id=ident, status=outcome, channel=row.get("channel"),
                                 operation=row.get("operation"), code=row.get("code"), session=row.get("session"),

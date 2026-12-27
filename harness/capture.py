@@ -160,6 +160,8 @@ def _receipts(store, write=False):
                 collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT, linguistic_detector TEXT)""")
             if "linguistic_detector" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
                 db.execute("ALTER TABLE receipts ADD COLUMN linguistic_detector TEXT")
+            if "detector_checks" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+                db.execute("ALTER TABLE receipts ADD COLUMN detector_checks TEXT")
         db.row_factory = sqlite3.Row
         yield db
 
@@ -186,11 +188,15 @@ def collector_status(store):
                 result["linguistic_detectors"] = dict(db.execute(
                     "SELECT linguistic_detector, count(*) FROM receipts WHERE project=? "
                     "AND linguistic_detector IS NOT NULL GROUP BY linguistic_detector", (store.key,)))
+            checks = "detector_checks" if "detector_checks" in {r[1] for r in db.execute("PRAGMA table_info(receipts)")} else "NULL"
             last = db.execute(f"""SELECT id, trigger, submission, requested, finished, state, reply,
+                                        {checks} AS detector_checks,
                                         collected, waiting, truncated, error, {detector} AS linguistic_detector FROM receipts
                                  WHERE project=? ORDER BY rowid DESC LIMIT 1""", (store.key,)).fetchone()
             if last:
                 result["last"] = dict(last)
+                if last["detector_checks"]:
+                    result["last"]["detector_checks"] = json.loads(last["detector_checks"])
     except _FAULTS:
         return dict.fromkeys(result) | dict(unreadable=1)
     return result
@@ -217,11 +223,12 @@ def _finish(store, token, result=None, error=None):
         error = "partial_collection"
     try:
         with _receipts(store, True) as db:
-            db.execute("""UPDATE receipts SET finished=?, state=?, reply=?, collected=?, waiting=?, truncated=?, error=?, linguistic_detector=?
+            db.execute("""UPDATE receipts SET finished=?, state=?, reply=?, collected=?, waiting=?, truncated=?, error=?, linguistic_detector=?, detector_checks=?
                           WHERE id=? AND project=? AND state='missing_receipts'""",
                        (datetime.now(timezone.utc).isoformat(), "failed" if error else "completed",
                         result.get("reply_status", "no_transcript"), result.get("collected"), result.get("waiting"),
-                        result.get("truncated"), error, result.get("linguistic_detector"), token, store.key))
+                        result.get("truncated"), error, result.get("linguistic_detector"),
+                        json.dumps(result["detector_checks"]) if result.get("detector_checks") else None, token, store.key))
     except _FAULTS as exc:
         print(f"incident capture gap: collector receipt ({type(exc).__name__})", file=sys.stderr, flush=True)
 
@@ -372,7 +379,12 @@ def _materialized(rows, project, message_text=False):
                     f"{event.get('end')}. Rules: {event.get('revision')}. Event: {event['event_id']}.")
             if event.get("order_ref"):
                 text += f" Entry of the order: {event['order_ref']}."
-            if message_text and event.get("message"):
+            if event.get("spans"):
+                text += " Character ranges [start, end) " + ", ".join(
+                    f"{span['start']}–{span['end']} ({span['id']})" for span in event["spans"])
+            if message_text and event.get("excerpt_json"):
+                text += f" Reply excerpts {event['excerpt_json']}"
+            elif message_text and event.get("message"):
                 text += f" Words of the reply: {event['message']}"
             yield dict(base, kind="failure", component="agent reply", event_id=event["event_id"], cause=CAUSES[event["rule"]],
                        outcome="not confirmed" if event["rule"] == "settled-point" else "not fixed", text=text), end
@@ -489,9 +501,14 @@ def check_reply(store, text, *, source=None):
     except (OSError, ValueError, KeyError, TypeError) as error:
         settled, problem = [], str(error) if isinstance(error, ValueError) else type(error).__name__
     from .reply_linguistics import passive_findings
+    from .state import digest
 
     found = reply_findings(text, settled)
     linguistic, detector = passive_findings(text)
+    ran = detector == "spacy-en-dependency"
+    checks = dict(deterministic=dict(ran=True, revision=RULE, languages=["en", "fr"]),
+                  linguistic=dict(ran=ran, language="en", status=detector,
+                                  version=getattr(sys.modules.get("spacy"), "__version__", None) if ran else None))
     deterministic = list(found)
     for row in linguistic:
         if not any(other["rule"] == row["rule"] and row["start"] < other["end"] and other["start"] < row["end"]
@@ -512,13 +529,15 @@ def check_reply(store, text, *, source=None):
         if source:
             fields["source_event_id"] = source
         if setting and setting["message_text"]:
-            fields["message"] = " ".join(text[first["start"]:first["end"]].split())
+            fields["excerpt_json"] = json.dumps([text[row["start"]:row["end"]] for row in rows])
         ident = incidents._event_id(store, "reply.finding", fields)
         if source and setting and setting["enabled"]:
             from .failure_observation import queue_reply_finding
-            from .state import digest
 
             ident = digest([store.key, store.session, "reply.finding", source, rule, order])[:32]
+        fields["spans"] = [dict(start=row["start"], end=row["end"], detector=row.get("detector", "deterministic"),
+                                id=digest([ident, row["start"], row["end"]])[:32]) for row in rows]
+        if source and setting and setting["enabled"]:
             state, identity = queue_reply_finding(store, ident, fields)
             if state in {"PENDING", "CONFLICT"}:
                 queued[identity] = state
@@ -549,7 +568,8 @@ def check_reply(store, text, *, source=None):
                 elif queued.get(ident) == "CONFLICT":
                     conflicts.append(ident)
             pending.extend(ident for ident in recovery["pending"] if ident in queued)
-    result = dict(total=len(found), linguistic_detector=detector, findings=[dict(row, cause=CAUSES[row["rule"]], words=text[row["start"]:row["end"]]) for row in found],
+    result = dict(total=len(found), linguistic_detector=detector, detector_checks=checks,
+                  findings=[dict(row, cause=CAUSES[row["rule"]], words=text[row["start"]:row["end"]]) for row in found],
                   orders_read=len(settled), logged=logged)
     if pending:
         result["pending"] = pending
@@ -696,7 +716,8 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         except Exception as exc:
             _finish(store, token, error=type(exc).__name__)
             raise
-        _finish(store, token, dict(reply_status="checked", linguistic_detector=result["linguistic_detector"]))
+        _finish(store, token, dict(reply_status="checked", linguistic_detector=result["linguistic_detector"],
+                                   detector_checks=result["detector_checks"]))
         return result
     token = os.environ.pop(_REQUEST, None)
     launched = token
@@ -733,6 +754,7 @@ def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, la
             analysis = check_reply(store, found[1], source=found[0]) if found else None
             if analysis is not None:
                 diagnostics["linguistic_detector"] = analysis["linguistic_detector"]
+                diagnostics["detector_checks"] = analysis["detector_checks"]
             checked = analysis["logged"] if analysis is not None else 0
         except (OSError, ValueError) as error:
             diagnostics["reply_status"] = "unavailable"

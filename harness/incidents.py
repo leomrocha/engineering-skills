@@ -159,6 +159,13 @@ def _safe_fields(fields):
         if key == "goal_revisions":
             if not _valid_goal_revisions(value):
                 raise ValueError("invalid shared goal revisions")
+        elif key == "spans":
+            if type(value) is not list or not all(
+                    type(span) is dict and span.keys() == {"start", "end", "id", "detector"}
+                    and type(span["start"]) is int and type(span["end"]) is int
+                    and 0 <= span["start"] < span["end"]
+                    and _identifier(span["id"]) and _identifier(span["detector"]) for span in value):
+                raise ValueError("invalid reply finding spans")
         elif key in {"refs", "input_refs", "returned_revisions"}:
             if type(value) is not list or not all(map(_identifier, value)):
                 raise ValueError("invalid record references")

@@ -103,7 +103,7 @@ C4Container
     Rel(launcher, rounds, "Records per-observation questions and pins active attempts before effects")
     Rel(rounds, host, "Returns unresolved questions through private review under current permissions")
     Rel(host, state, "Records scoped advisory evidence separately from independent checks")
-    Rel(launcher, capture, "Appends events when owner capture is enabled")
+    Rel(launcher, capture, "Records detector receipts and grouped findings with each span when owner capture is enabled")
     Rel(launcher, needs, "Checks local coverage and applies current permissions for each effect")
     Rel(needs, kb, "Publishes an owner-reviewed method with a receipt in the same resource transaction")
     Rel(launcher, kb, "Checks the exact published method in the original procedure search")
