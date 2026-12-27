@@ -446,6 +446,8 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 
 ## Engineering Skills repository scope
 
+Read the [Engineering Skills project direction](engineering-skills-direction.md) before planning or changing Engineering Skills. Follow the owner’s current priorities. Historical proposals do not authorize work.
+
 
 1. Own generic engineering personas, discipline procedures, skill selection, evidence handoffs and independent review here. Read the [profile catalogue](profiles/README.md) before changing profile content. Reuse the [listed sibling skills](README.md) for CAD operations and catalogue access. Store project-specific designs, calculations and decisions in the owning project.
 
