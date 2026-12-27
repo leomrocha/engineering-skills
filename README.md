@@ -128,4 +128,4 @@ Use [manual validation](MANUAL-VALIDATION.md) for the recorded arithmetic review
 
 ## License
 
-Use the [MIT license](LICENSE). See the [source register](SOURCE-REGISTER.md) for attribution and original sources.
+Use the [MIT + No Capture License (MITNC-1.1)](LICENSE). See the [source register](SOURCE-REGISTER.md) for attribution and original sources.

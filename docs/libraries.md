@@ -59,7 +59,7 @@ Save this example as `engineering-libraries/joints.json`. `procedures/shim.json`
  "requires": [{"library": "unit-conversion", "versions": ["1"], "members": ["convert-unit"], "phase": "use",
                "optional": true, "reason": "converts a gap in inch"}],
  "interfaces": [{"id": "Invented gauge format", "revisions": [2]}],
- "rights": {"license": "MIT", "path": "LICENSE"},
+ "rights": {"license": "LicenseRef-MITNC-1.1", "path": "LICENSE"},
  "sources": [{"id": "NOTE-4", "revision": 1, "locator": "page 3"}]}
 ```
 

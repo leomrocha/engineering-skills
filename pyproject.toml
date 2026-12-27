@@ -2,6 +2,8 @@
 name = "engineering-skills"
 version = "0.6.023"
 requires-python = ">=3.12"
+license = "LicenseRef-MITNC-1.1"
+license-files = ["LICENSE"]
 dependencies = [
     "docling>=2.157.0",
     "markdown-it-py>=4.4.0",

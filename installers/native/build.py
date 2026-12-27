@@ -87,7 +87,7 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
         json_file(stage / marketplace_dir / 'marketplace.json', dict(
             name='engineering-local', owner={'name': PACKAGE}, plugins=[dict(name=PACKAGE, source=source)]))
         files = set(package['files'])
-        runtime = PLUGIN_RUNTIME | (SESSION_RUNTIME if session_hook else set())
+        runtime = PLUGIN_RUNTIME | {'LICENSE'} | (SESSION_RUNTIME if session_hook else set())
         missing_runtime = runtime.difference(files)
         if missing_runtime:
             raise ValueError(f'plugin runtime missing from the package files: {sorted(missing_runtime)}')

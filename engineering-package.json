@@ -26,6 +26,7 @@
     "libraries/unit-conversion/contract.json",
     "libraries/unit-conversion/convert.py",
     "LICENSE",
+    "CHANGELOG.md",
     "MANUAL-VALIDATION.md",
     "README.md",
     "SOURCE-REGISTER.md",
