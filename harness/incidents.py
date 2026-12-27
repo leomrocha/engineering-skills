@@ -782,5 +782,15 @@ def capture_host_result(store, event):
         if isinstance(transcript, str) and selected is None:
             observe(store, "reply", "UNAVAILABLE", source_event_id=source, host_session=host,
                     operation="transcript.read", code="host_transcript_rejected", dispatch=False)
-        capture.start_collect(store, selected, trigger="Stop")
+        message = event.get("last_assistant_message")
+        if isinstance(message, str) and message.strip():
+            from .state import digest
+
+            identity = digest(["Stop", host, source or secrets.token_hex(16)])
+            capture.start_collect(store, selected, trigger="Stop", direct=(identity, message))
+        else:
+            if selected is None and not isinstance(transcript, str):
+                observe(store, "reply", "UNAVAILABLE", source_event_id=source, host_session=host,
+                        operation="reply.check", code="host_reply_unavailable", dispatch=False)
+            capture.start_collect(store, selected, trigger="Stop")
     return True

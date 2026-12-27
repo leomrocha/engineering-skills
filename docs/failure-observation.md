@@ -27,6 +27,10 @@ The recorder stores scope and operational codes without copying error messages o
 
 If the evidence append fails and private state remains available, the recorder retains the occurrence under the original ID. Restore the authorized destination and run `eng_sk capture collect`. The recovery result identifies delivered and pending IDs. If both destinations fail, the notice identifies the affected event and requests replay of the original source ID after private state becomes available. The operation retains its own result. If the project log becomes unavailable after evidence append, restore the log and collect again. The event remains in the evidence stream.
 
+When the host supplies `last_assistant_message` on `Stop`, the hook sends the final text through a private pipe to the collector. The collector checks it without waiting for another prompt. If the current transcript contains the same reply, the collector reuses its message ID. Otherwise the collector checks the callback text using a session and event identity. Without an event ID, the collector cannot recognize a repeated direct callback reliably. Text capture settings still control private excerpts.
+
+For example, after a final reply, inspect `eng_sk capture status` for the `Stop` trigger and a completed reply check. Use `eng_sk capture todo` to locate findings. A callback with neither a reply nor a transcript records `host_reply_unavailable`. If an authorized transcript becomes available later, use `eng_sk capture collect --transcript PATH` to check it. A completed check does not establish that the recipient saw the answer.
+
 The reply check reports `unavailable`, `input_exceeds_parser_limit` or `parser_error` when the spaCy parser cannot supply evidence. The check reports `no_english_passive_auxiliary` when the remaining text has no candidate auxiliary. Deterministic checks continue. An absent host callback leaves an evidence gap. An adapter that independently detects a missed expected callback can report `CALLBACK_MISSING`.
 
 

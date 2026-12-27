@@ -151,6 +151,28 @@ class FailureObservationTests(unittest.TestCase):
         self.assertTrue(any(row["kind"] == "route" for row in self.rows()))
         self.assertEqual(capture.collect(self.store)["collected"], 0)
 
+    def test_stop_transcript_and_direct_reply_share_one_source_only_on_match(self):
+        path = self.store.project / "final.jsonl"
+        words = "I need your go-ahead on the schema."
+        path.write_text(json.dumps(dict(type="assistant", uuid="original", message=dict(content=words))))
+        for direct in (("stop-one", words), None):
+            result = capture._collect_reply(self.store, path, None, False, direct=direct)
+            self.assertEqual(result["reply_status"], "checked")
+        item, = failure.todo(self.store)["todo"]
+        self.assertEqual(item["source_event_id"], "original")
+        path.write_text(json.dumps(dict(type="assistant", uuid="old", message=dict(content="Earlier reply."))))
+        capture._collect_reply(self.store, path, None, False, direct=("stop-two", words))
+        self.assertEqual({row["source_event_id"] for row in failure.todo(self.store)["todo"]},
+                         {"original", "stop-two"})
+
+    def test_stop_missing_reply_records_one_gap(self):
+        event = dict(hook_event_name="Stop", event_id="stop-empty", session_id="owner")
+        for _ in range(2):
+            self.assertTrue(incidents.capture_host_result(self.store, event))
+        gap, = failure.todo(self.store)["todo"]
+        self.assertEqual((gap["channel"], gap["code"]), ("reply", "host_reply_unavailable"))
+        self.assertEqual(gap["host_session"], "owner")
+
     def test_stop_rejects_transcript_outside_project_and_host_roots(self):
         path = self.store.project.parent / "unrelated.jsonl"
         path.write_text("{}")

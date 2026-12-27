@@ -264,6 +264,26 @@ class CaptureTests(unittest.TestCase):
         report = self.launcher("capture", "status")["collector"]
         self.assertEqual((report["completed"], report["reply_checks"]), (1, {"checked": 1}))
 
+    def test_stop_direct_reply_without_a_following_prompt(self):
+        self.launcher("capture", "on")
+        event = dict(hook_event_name="Stop", event_id="stop-one", session_id="session-one",
+                     last_assistant_message="Private data. I need your go-ahead on the schema.")
+        for count in (1, 2):
+            self.script("scripts/eng_sk.py", "hook", text=json.dumps(event))
+            deadline = time.monotonic() + 30
+            while True:
+                report = self.launcher("capture", "status")["collector"]
+                if report["completed"] + report["failed"] >= count or time.monotonic() >= deadline:
+                    break
+                time.sleep(.1)
+            self.assertEqual(report["reply_checks"], {"checked": count}, report)
+            self.assertEqual(report["triggers"], {"Stop": count})
+            self.assertNotIn("Private data", json.dumps(report))
+        item, = self.launcher("capture", "todo")["todo"]
+        self.assertEqual(item["code"], "waits-for-owner")
+        self.assertEqual(len(self.entries()), 1)
+        self.assertNotIn("Private data", self.events_file.read_text())
+
     def test_codex_final_response_without_a_following_prompt(self):
         self.launcher("capture", "on")
         path = self.root / "tail.jsonl"

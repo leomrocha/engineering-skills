@@ -651,7 +651,10 @@ def last_reply(path, before=None, *, diagnostics=None):
     return None
 
 
-def start_collect(store, transcript=None, before=None, compact=False, *, submission=None, trigger=None):
+_DIRECT_REPLY = "ENGINEERING_SKILLS_DIRECT_REPLY"
+
+
+def start_collect(store, transcript=None, before=None, compact=False, *, submission=None, trigger=None, direct=None):
     """Start the collection as a detached process. The hook waits for no result."""
     if not incidents.enabled(store):
         return
@@ -672,9 +675,15 @@ def start_collect(store, transcript=None, before=None, compact=False, *, submiss
     if compact:
         command.append("--compact")
     try:
-        subprocess.Popen(command, cwd=store.project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         close_fds=True, start_new_session=True,
-                         env={**os.environ, _REQUEST: token or "", _WORKER_TICKET: worker_ticket})
+        worker = subprocess.Popen(command, cwd=store.project, stdin=subprocess.PIPE if direct else subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  close_fds=True, start_new_session=True,
+                                  env={**os.environ, _REQUEST: token or "", _WORKER_TICKET: worker_ticket,
+                                       _DIRECT_REPLY: "1" if direct else ""})
+        if direct:
+            # Close the private pipe before the detached collector starts checking the text.
+            with worker.stdin as stream:
+                stream.write(json.dumps(direct).encode("ascii"))
     except _FAULTS as error:
         from .failure_observation import observe
 
@@ -728,7 +737,14 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         if token is not None and not incidents.enabled(store):
             _finish(store, token, error="capture_off_or_unavailable")
             return dict(status="SKIPPED", reason="capture_off_or_unavailable")
-        result = _collect_reply(store, transcript, before, compact, worker_ticket=worker_ticket, launched=launched)
+        direct = None
+        if os.environ.pop(_DIRECT_REPLY, "") == "1" and launched is not None:
+            identity, message = json.load(sys.stdin)
+            if not incidents._identifier(identity) or not isinstance(message, str) or not message.strip():
+                raise ValueError("invalid final reply")
+            direct = identity, message
+        result = _collect_reply(store, transcript, before, compact, worker_ticket=worker_ticket,
+                                launched=launched, direct=direct)
     except Exception as exc:
         _finish(store, token, error=type(exc).__name__)
         raise
@@ -736,7 +752,7 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
     return result
 
 
-def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, launched=None):
+def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, launched=None, direct=None):
     if worker_ticket:
         from . import dreamon_run
 
@@ -748,9 +764,20 @@ def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, la
         ticket = None
     diagnostics = dict(reply_status="no_transcript")
     checked = None
-    if transcript is not None:
+    if transcript is not None or direct:
         try:
-            found = last_reply(transcript, before, diagnostics=diagnostics)
+            found = None
+            if transcript is not None:
+                try:
+                    found = last_reply(transcript, before, diagnostics=diagnostics)
+                except (OSError, ValueError):
+                    if not direct:
+                        raise
+            if direct:
+                # A matching transcript supplies the same ID on the next prompt.
+                if not found or found[1] != direct[1]:
+                    found = direct
+                diagnostics["reply_status"] = "checked"
             analysis = check_reply(store, found[1], source=found[0]) if found else None
             if analysis is not None:
                 diagnostics["linguistic_detector"] = analysis["linguistic_detector"]
@@ -785,9 +812,9 @@ def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, la
             result["dreamon"] = dreamon_run.background(store, measurement, ticket=ticket)
         except dreamon_run.FAULTS as exc:
             result["dreamon"] = dict(status="PARTIAL", reason=type(exc).__name__)
-        return result if transcript is None else dict(result, reply_findings=checked, **diagnostics)
+        return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)
     result = collect(store, dispatch=not compact)
     if compact and incidents.enabled(store):
         done = logbook().compact(incidents.settings(store)["log"])
         result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
-    return result if transcript is None else dict(result, reply_findings=checked, **diagnostics)
+    return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)
