@@ -897,6 +897,12 @@
     },
     {
       "name": "plan",
+      "navigation": {
+        "skill": "skills/engineering-discussion/SKILL.md",
+        "code": "harness/planning.py",
+        "test": "tests/test_planning.py",
+        "instruction": "docs/harness.md#compare-engineering-procedures"
+      },
       "summary": "compare decision routes from JSON on stdin",
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on.",
@@ -1198,7 +1204,7 @@
       "name": "project-inventory",
       "summary": "read project coverage, coherence, pinned records or exact source",
       "effect": "read",
-      "versioning": {"capability_id": "project-inventory", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["mode", "id", "path", "kind", "limit", "after"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]}}}},
+      "versioning": {"capability_id": "project-inventory", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["mode", "id", "path", "kind", "limit", "after", "command", "expected_revision", "expected_digest"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]}}}},
       "authorization": "Use the current owner-private project graph scope",
       "requires_project_graph": true,
       "inputs": [
@@ -1207,6 +1213,9 @@
         {"name": "id", "type": "text", "option": "--id", "required": false},
         {"name": "path", "type": "text", "option": "--path", "required": false},
         {"name": "kind", "type": "text", "option": "--kind", "required": false},
+        {"name": "command", "type": "text", "option": "--command", "required": false, "help": "exact command operation for coherence mode"},
+        {"name": "expected_revision", "type": "text", "option": "--expected-revision", "required": false, "help": "saved source record revision"},
+        {"name": "expected_digest", "type": "text", "option": "--expected-digest", "required": false, "help": "saved source bytes SHA-256"},
         {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "number of records or edges in a page, 1 to 200"},
         {"name": "after", "type": "text", "option": "--after", "required": false, "help": "opaque continuation returned by the producer"}
       ],

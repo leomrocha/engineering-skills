@@ -41,6 +41,206 @@ def _name(node):
     return None
 
 
+class _LexicalScope:
+    def __init__(self, owner, body, parent=None, kind="module"):
+        self.parent = parent
+        self.kind = kind
+        self.owner = owner
+        self.direct_imports = {node for node in body if isinstance(node, (ast.Import, ast.ImportFrom))}
+        self.imports = {}
+        self.bindings = set()
+        self.globals = set()
+        self.nonlocals = set()
+        self.mutations = set()
+
+    def binding_scope(self, name):
+        scope = self
+        while scope is not None:
+            if scope.parent is None:
+                return scope
+            if name in scope.globals:
+                while scope.parent is not None:
+                    scope = scope.parent
+                return scope
+            if name not in scope.nonlocals and (name in scope.bindings or name in scope.imports):
+                return scope
+            scope = scope.parent
+        return None
+
+    def declaring_import(self, name):
+        scope = self
+        while scope is not None:
+            if name in scope.imports:
+                return True
+            scope = scope.parent
+        return False
+
+
+def _position(node):
+    return node.lineno, node.col_offset, node.end_lineno, node.end_col_offset
+
+
+class _ModuleReceivers(ast.NodeVisitor):
+    """Collect Python bindings by execution scope for explicit module member calls."""
+
+    def __init__(self, path, tree):
+        module = _module(path)
+        self.package = module if path.endswith("/__init__.py") else module.rpartition(".")[0]
+        self.scope = _LexicalScope(module, tree.body)
+        self.scopes = [self.scope]
+        self.calls = []
+
+    def _body(self, kind, runtime_nodes, parameters=(), name=None):
+        outer = self.scope
+        parent = outer.parent if outer.kind == "class" else outer
+        owner = f"{outer.owner}.{name}" if name else outer.owner
+        scope = _LexicalScope(owner, runtime_nodes, parent, kind)
+        scope.bindings.update(parameters)
+        self.scope = scope
+        self.scopes.append(scope)
+        for node in runtime_nodes:
+            self.visit(node)
+        self.scope = outer
+
+    def _defaults(self, args):
+        for node in (*args.defaults, *(node for node in args.kw_defaults if node is not None)):
+            self.visit(node)
+        return [node.arg for node in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg) if node]
+
+    def visit_FunctionDef(self, node):
+        self.scope.bindings.add(node.name)
+        for decorator in node.decorator_list:
+            self.visit(decorator)
+        self._body("function", node.body, self._defaults(node.args), name=node.name)
+
+    visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_ClassDef(self, node):
+        self.scope.bindings.add(node.name)
+        for expression in (*node.decorator_list, *node.bases, *node.keywords):
+            self.visit(expression)
+        self._body("class", node.body, name=node.name)
+
+    def visit_Lambda(self, node):
+        self._body("function", [node.body], self._defaults(node.args))
+
+    def _comprehension(self, node, value):
+        first, *rest = node.generators
+        self.visit(first.iter)
+        self._body("comprehension", [first.target, *first.ifs, *rest, *value])
+
+    def visit_ListComp(self, node):
+        self._comprehension(node, [node.elt])
+
+    visit_SetComp = visit_GeneratorExp = visit_ListComp
+
+    def visit_DictComp(self, node):
+        self._comprehension(node, [node.key, node.value])
+
+    def visit_NamedExpr(self, node):
+        scope = self.scope
+        while scope.kind == "comprehension":
+            scope = scope.parent
+        scope.bindings.add(node.target.id)
+        self.visit(node.value)
+
+    def visit_Import(self, node):
+        parent = None
+        if isinstance(node, ast.ImportFrom):
+            try:
+                parent = resolve_name("." * node.level + (node.module or ""), self.package) if node.level else node.module
+            except (ValueError, ImportError):
+                return
+        for part in node.names:
+            local = part.asname or part.name.partition(".")[0]
+            if part.name == "*" or node not in self.scope.direct_imports:
+                self.scope.bindings.add(local)
+                continue
+            module = f"{parent}.{part.name}" if parent else part.name
+            prefix = module if parent or part.asname else local
+            self.scope.imports.setdefault(local, set()).add((prefix, module, _position(node)[:2]))
+
+    visit_ImportFrom = visit_Import
+
+    def visit_Name(self, node):
+        if isinstance(node.ctx, (ast.Store, ast.Del)):
+            self.scope.bindings.add(node.id)
+
+    def visit_Global(self, node):
+        self.scope.globals.update(node.names)
+
+    def visit_Nonlocal(self, node):
+        self.scope.nonlocals.update(node.names)
+
+    def _capture(self, node, name):
+        if name:
+            self.scope.bindings.add(name)
+        self.generic_visit(node)
+
+    def visit_ExceptHandler(self, node):
+        self._capture(node, node.name)
+
+    visit_MatchAs = visit_MatchStar = visit_ExceptHandler
+
+    def visit_MatchMapping(self, node):
+        self._capture(node, node.rest)
+
+    def visit_Attribute(self, node):
+        if isinstance(node.ctx, (ast.Store, ast.Del)) and (name := _name(node)):
+            self.scope.mutations.add(name.partition(".")[0])
+        self.generic_visit(node)
+
+    def visit_Call(self, node):
+        name = _name(node.func)
+        if name:
+            self.calls.append((self.scope, node, name))
+        if name in {"setattr", "delattr"} and node.args and (target := _name(node.args[0])):
+            self.scope.mutations.add(target.partition(".")[0])
+        self.generic_visit(node)
+
+
+def _module_calls(path, tree, modules):
+    """Return exact call locations grounded in one unmodified explicit module import."""
+    walker = _ModuleReceivers(path, tree)
+    walker.visit(tree)
+    root = walker.scopes[0]
+    for scope in walker.scopes[1:]:
+        changed = scope.bindings | scope.imports.keys()
+        root.bindings.update(scope.globals & changed)
+        for name in scope.nonlocals & changed:
+            owner = scope.parent.binding_scope(name)
+            if owner:
+                owner.bindings.add(name)
+        for name in tuple(scope.mutations):
+            owner = scope.binding_scope(name)
+            if owner:
+                owner.mutations.add(name)
+
+    resolved = []
+    for scope, node, name in walker.calls:
+        local, dot, member = name.partition(".")
+        if not dot or not scope.declaring_import(local):
+            continue
+        owner = scope.binding_scope(local)
+        call = dict(position=_position(node), source=scope.owner)
+        imports = owner.imports.get(local, ()) if owner else ()
+        if not imports or "*" in root.bindings or local in owner.bindings or local in owner.mutations:
+            resolved.append(dict(call, reason="receiver binding is shadowed or ambiguous"))
+            continue
+        earlier = {(prefix, module) for prefix, module, position in imports if position < call["position"][:2]}
+        matches = [(target, module) for prefix, module in earlier if (
+            target := f"{prefix}.{member}").rpartition(".")[0] == module]
+        if not earlier:
+            resolved.append(dict(call, reason="no preceding import binds this receiver"))
+        elif len({prefix for prefix, _, _ in imports}) > 1:
+            resolved.append(dict(call, reason="receiver binding is shadowed or ambiguous"))
+        elif len(matches) != 1 or matches[0][1] not in modules:
+            resolved.append(dict(call, reason="receiver module is unavailable in the selected source scope"))
+        else:
+            resolved.append(dict(call, target=matches[0][0]))
+    return resolved
+
+
 class _Reader(ast.NodeVisitor):
     def __init__(self, path, modules, symbols):
         self.path = path
@@ -55,7 +255,7 @@ class _Reader(ast.NodeVisitor):
 
     def _record(self, output, node, relation, **cells):
         output.append(dict(source=self.owners[-1], relation=relation, path=self.path,
-                           line=node.lineno, **cells))
+                           line=node.lineno, position=_position(node), **cells))
 
     def _bind(self, local, target):
         names = self.bindings[-1]

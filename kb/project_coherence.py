@@ -2,6 +2,7 @@
 
 from datetime import date
 from itertools import combinations
+import json
 
 from kb.units import UNITS, base
 
@@ -150,76 +151,160 @@ def navigation(files, coverage, *, expected=(), claims=()):
     return dict(coverage=coverage, links=links, findings=findings)
 
 
-def inventory_navigation(db, source_digest, *, path=None, after="", limit=40, byte_limit=30_720):
+
+DOCUMENT_RELATIONS = frozenset({"documents", "documents-script", "declares-file", "describes-skill",
+                                "command-skill", "command-code", "command-test", "command-instruction"})
+
+
+def source_arguments(reference, path):
+    return dict(mode="source", id=reference["id"], path=path,
+                expected_revision=reference["revision"], expected_digest=reference["digest"])
+
+
+class ReferenceReader:
+    """Qualify exact inventory records against their current, independently admitted source bytes."""
+
+    def __init__(self, db, source_digest, visible):
+        self.db = db
+        self.source_digest = source_digest
+        self.visible = visible
+        self.records, self.sources, self.current = {}, {}, {}
+
+    def source(self, path):
+        if path not in self.sources:
+            row = self.db.execute("SELECT body FROM graph_records WHERE path=? AND kind='source_file' LIMIT 1",
+                                  (path,)).fetchone() if self.visible(path) else None
+            self.sources[path] = json.loads(row[0]) if row else None
+        return self.sources[path]
+
+    def _record(self, ident):
+        if ident not in self.records:
+            identity = self.db.execute("SELECT path FROM graph_records WHERE id=?", (ident,)).fetchone()
+            if identity and not self.visible(identity[0]):
+                return identity[0], None
+            row = self.db.execute("SELECT body FROM graph_records WHERE id=?", (ident,)).fetchone() if identity else None
+            self.records[ident] = (identity[0], json.loads(row[0])) if row else None
+        return self.records[ident]
+
+    def reference(self, reference):
+        expected = pin(reference)
+        if not expected or not isinstance(reference.get("id"), str):
+            return "UNKNOWN"
+        stored = self._record(reference["id"])
+        if stored is None:
+            return "UNKNOWN"
+        path, record = stored
+        if not self.visible(path):
+            return "HIDDEN"
+        if expected != pin(record["reference"]):
+            return "FAIL"
+        source = self.source(path)
+        if source is None or not source.get("source_sha256"):
+            return "UNKNOWN"
+        if path not in self.current:
+            try:
+                self.current[path] = self.source_digest(path)
+            except (OSError, ValueError):
+                self.current[path] = None
+        if self.current[path] is None:
+            return "UNKNOWN"
+        return "PASS" if self.current[path] == source["source_sha256"] == record.get("source_sha256") else "FAIL"
+
+    def fragment(self, path, anchor, named=None):
+        if not path or not self.visible(path):
+            return None
+        rows = self.db.execute("""SELECT body FROM graph_records WHERE path=? AND kind='parsed_declaration'
+                                  AND json_extract(body, '$.declaration.kind')='document-section'
+                                  AND json_extract(body, '$.declaration.anchor')=? LIMIT 2""", (path, anchor)).fetchall()
+        if len(rows) != 1:
+            return None
+        section = json.loads(rows[0][0])
+        if named is not None and pin(named) != pin(section["reference"]):
+            return None
+        if self.reference(section["reference"]) != "PASS":
+            return None
+        return section
+
+    def edge(self, edge):
+        checks = [self.reference(edge.get(key)) for key in ("source", "target")]
+        checks.extend(self.reference(proof.get("source")) for proof in edge.get("evidence", ()))
+        relation = edge.get("relation")
+        if relation in DOCUMENT_RELATIONS:
+            metadata = _link_metadata(edge)
+            target_path = metadata.get("target")
+            if target_path and not self.visible(target_path):
+                return "HIDDEN"
+            if target_path and edge.get("target"):
+                stored = self._record(edge["target"]["id"])
+                if stored and target_path != stored[0]:
+                    checks.append("FAIL")
+            if anchor := metadata.get("fragment"):
+                if self.fragment(target_path, anchor, metadata.get("fragment_reference")) is None:
+                    checks.append("UNKNOWN")
+        if relation == "calls" and not any(proof.get("basis") == "explicit_binding"
+                                           and type(proof.get("location", {}).get("start_byte")) is int
+                                           and type(proof["location"].get("end_byte")) is int
+                                           and 0 <= proof["location"]["start_byte"] < proof["location"]["end_byte"]
+                                           for proof in edge.get("evidence", ())):
+            checks.append("UNKNOWN")
+        if "HIDDEN" in checks:
+            return "HIDDEN"
+        if "FAIL" in checks:
+            return "FAIL"
+        return "PASS" if checks and all(check == "PASS" for check in checks) else "UNKNOWN"
+
+
+def _link_metadata(edge):
+    evidence = edge.get("evidence", ())
+    return evidence[0].get("conditions", {}).get("producer_metadata", {}) if evidence else {}
+
+
+
+def inventory_navigation(db, reader, *, path=None, command=None, after="", limit=40, byte_limit=30_720):
     """Page the permitted documentation links of a pinned inventory read.
 
-    The caller installs visible_path and supplies an exact current source reader.
+    The caller installs visible_path and supplies a reader over the exact current sources.
     Rejected or inaccessible endpoints do not contribute to rows or counts.
     """
-    import json
     from time import monotonic
 
     deadline = monotonic() + 2.0
-    rows = db.execute("""SELECT e.id,e.body,s.path AS source,t.path AS target
-                         FROM graph_edges e JOIN graph_records s ON s.id=e.source
-                         LEFT JOIN graph_records t ON t.id=e.target
-                         WHERE e.id>? AND (? IS NULL OR e.path=?) AND visible_path(e.path)
-                         AND visible_path(s.path) AND (t.id IS NULL OR visible_path(t.path))
-                         AND e.relation IN ('documents','documents-script','declares-file','describes-skill')
-                         AND e.disposition IN ('verified','unresolved') ORDER BY e.id LIMIT ?""",
-                      (after, path, path, limit + 1)).fetchall()
-
-    current = {}
-    files = {}
-
-    def record(name):
-        if name not in files:
-            candidate = db.execute("""SELECT body FROM graph_records WHERE path=? AND visible_path(path)
-                                      AND kind='source_file' LIMIT 1""", (name,)).fetchone()
-            files[name] = json.loads(candidate[0]) if candidate else None
-        return files[name]
-
-    def fresh(name, row):
-        if name not in current:
-            try:
-                current[name] = source_digest(name)
-            except (OSError, ValueError):
-                current[name] = None
-        if current[name] is None or row is None:
-            return "UNKNOWN"
-        return "PASS" if current[name] == row["source_sha256"] else "FAIL"
+    relations = sorted(DOCUMENT_RELATIONS)
+    slots = ",".join("?" for _ in relations)
+    rows = db.execute(f"""SELECT e.id,e.body,s.path AS source,t.path AS target
+                          FROM graph_edges e JOIN graph_records s ON s.id=e.source
+                          LEFT JOIN graph_records t ON t.id=e.target
+                          WHERE e.id>? AND (? IS NULL OR e.path=?) AND visible_path(e.path)
+                          AND visible_path(s.path) AND (t.id IS NULL OR visible_path(t.path))
+                          AND COALESCE(visible_path(json_extract(e.body,
+                              '$.evidence[0].conditions.producer_metadata.target')), 1)
+                          AND e.relation IN ({slots}) AND e.disposition IN ('verified','unresolved')
+                          AND (? IS NULL OR json_extract(e.body,
+                              '$.evidence[0].conditions.producer_metadata.command')=?)
+                          ORDER BY e.id LIMIT ?""", (after, path, path, *relations, command, command, limit + 1)).fetchall()
 
     checks, links = [], []
 
     def assess(row):
         edge = json.loads(row["body"])
-        origin, target = record(row["source"]), record(row["target"]) if row["target"] else None
-        basis = edge["evidence"][0]
-        location = basis["location"]
-        metadata = basis.get("conditions", {}).get("producer_metadata", {})
-        refs = [row["reference"] for row in (origin, target) if row]
-        statuses = [fresh(row["source"], origin), fresh(row["target"], target) if target else "UNKNOWN"]
-        if "FAIL" in statuses:
+        origin, target = edge["source"], edge["target"]
+        location = edge["evidence"][0]["location"]
+        metadata = _link_metadata(edge)
+        refs = [ref for ref in (origin, target) if ref]
+        status = reader.edge(edge)
+        if status == "FAIL":
             return checks, finding("stale-reference", "FAIL", evidence=refs, location=location)
-        if "UNKNOWN" in statuses:
-            return checks, finding("document-link", "UNKNOWN", evidence=refs, location=location,
-                                   missing=["current authorized source or endpoint"])
-        fragment = metadata.get("fragment")
-        target_section = None
-        if fragment:
-            matches = db.execute("""SELECT body FROM graph_records
-                                    WHERE path=? AND visible_path(path) AND kind='parsed_declaration'
-                                    AND json_extract(body, '$.declaration.anchor')=? LIMIT 2""",
-                                 (row["target"], fragment)).fetchall()
-            if len(matches) != 1:
-                return checks, finding("document-link", "UNKNOWN", evidence=refs, location=location,
-                                       missing=["unique target section"])
-            target_section = json.loads(matches[0][0])["declaration"]["location"]
-        return links, dict(source=origin["reference"], target=target["reference"], relation=edge["relation"],
-                           location=location, role=metadata.get("role"), link_result="PASS",
-                           expansion=dict(reference=target["reference"], location=target_section,
-                                          next=dict(tool="eng_sk_project_inventory",
-                                                    arguments=dict(mode="source", path=row["target"]))))
+        if status != "PASS" or edge["disposition"] != "verified":
+            missing = "unique current target section" if metadata.get("fragment") else "current authorized source or endpoint"
+            return checks, finding("document-link", "UNKNOWN", evidence=refs, location=location, missing=[missing])
+        section = reader.fragment(row["target"], metadata["fragment"], metadata.get("fragment_reference")) if metadata.get("fragment") else None
+        source = reader.source(row["target"])
+        expansion = dict(reference=section["reference"] if section else target,
+                         location=section["declaration"]["location"] if section else None,
+                         next=dict(tool="eng_sk_project_inventory",
+                                   arguments=source_arguments(source["reference"], row["target"])))
+        return links, dict(source=origin, target=target, relation=edge["relation"], location=location,
+                           role=metadata.get("role"), command=metadata.get("command"), link_result="PASS", expansion=expansion)
 
     used = checked = 0
     stop = None
@@ -244,8 +329,12 @@ def inventory_navigation(db, source_digest, *, path=None, after="", limit=40, by
     coverage = dict(scope="visible parsed link records", checked=checked, has_more=next_id is not None)
     if stop:
         coverage["limiting_cause"] = stop
+    if command:
+        coverage.update(command=command, command_evidence="visible declared file relationships", observed_execution="unknown")
+        if not rows and not after:
+            checks.append(finding("command-navigation", "UNKNOWN", missing=["visible declared command relationships"]))
     if path:
-        origin = record(path)
+        origin = reader.source(path)
         coverage["source_extraction"] = ({"status": origin["status"], "gap": origin.get("gap")}
                                          if origin else {"status": "unavailable"})
     return dict(links=links, findings=checks, coverage=coverage), next_id

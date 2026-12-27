@@ -1,5 +1,7 @@
 """Checked source scope, project inventory readers and immutable publication."""
 
+from base64 import b64decode
+from collections import Counter
 from contextlib import closing
 import io
 import json
@@ -408,6 +410,121 @@ class ProjectInventoryTests(unittest.TestCase):
         shadowed = inventory.impact(self.store, ident=symbol("pkg/shadowed.py"), direction="forward", candidates=True)
         self.assertFalse(any(row["relation"] == "calls" for row in shadowed["edges"]))
         self.assertTrue(any(row["disposition"] == "unresolved" for row in shadowed["edges"]))
+
+    def test_lexical_receiver_and_encoded_call_sites_distinguish_scopes(self):
+        source = ("# coding: latin-1\r\nfrom . import commands as catalogue\r\n"
+                  "def valid_global():\r\n    'é'; catalogue.parse(); catalogue.parse()\r\n"
+                  "def valid_local():\r\n    from . import commands as direct\r\n    return direct.parse()\r\n"
+                  "def before_local_import():\r\n    direct.parse()\r\n    from . import commands as direct\r\n"
+                  "def valid_comprehension_outer():\r\n    [catalogue.parse() for catalogue in []]\r\n"
+                  "    return catalogue.parse()\r\n"
+                  "def unrelated(catalogue):\r\n    return catalogue.parse()\r\n"
+                  "def caught():\r\n    try: raise ValueError\r\n    except ValueError as catalogue: catalogue.parse()\r\n"
+                  "def captured(value):\r\n    match value:\r\n        case {'name': _, **catalogue}: catalogue.parse()\r\n"
+                  "def attached():\r\n    return (lambda catalogue: catalogue.parse())(object())\r\n").encode("latin-1")
+        path = self.project / "pkg/lexical.py"
+        path.write_bytes(source)
+        self.git("add", "pkg/lexical.py")
+        self.refresh()
+        rows = inventory.read(self.store, mode="records", path="pkg/lexical.py", kind="code_symbol")["records"]
+        located = {row["title"].split(".")[-1]: row["reference"]["id"] for row in rows}
+        expected = {"valid_global": 2, "valid_local": 1, "valid_comprehension_outer": 1,
+                    "before_local_import": 0, "unrelated": 0, "caught": 0, "captured": 0, "attached": 0}
+        for caller, count in expected.items():
+            with self.subTest(caller=caller):
+                result = inventory.impact(self.store, ident=located[caller], direction="forward")
+                calls = [edge for edge in result["edges"] if edge["relation"] == "calls"]
+                self.assertEqual(len(calls), count)
+                for row in calls:
+                    position = row["evidence"][0]["location"]
+                    call = source[position["start_byte"]:position["end_byte"]]
+                    self.assertIn(call, (b"catalogue.parse()", b"direct.parse()"))
+                if not count:
+                    candidates = inventory.impact(self.store, ident=located[caller], direction="forward", candidates=True)
+                    self.assertTrue(any(row["disposition"] == "unresolved" for row in candidates["edges"]))
+        observed = subprocess.run([sys.executable, "-B", "-c", "from pkg.lexical import before_local_import; before_local_import()"],
+                                  cwd=self.project, capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(observed.returncode, 0)
+        self.assertIn("UnboundLocalError", observed.stderr)
+        target, = inventory.read(self.store, mode="records", path="pkg/commands.py", kind="code_symbol")["records"]
+        reverse = inventory.impact(self.store, ident=target["reference"]["id"], direction="reverse", relations=["calls"])
+        from_fixture = [row for row in reverse["edges"] if row["source"]["id"] in located.values()]
+        self.assertEqual(Counter(row["source"]["id"] for row in from_fixture),
+                         {located[name]: count for name, count in expected.items() if count})
+
+    def test_exact_lookup_cannot_follow_a_revised_current_source(self):
+        self.refresh()
+        row, = inventory.read(self.store, mode="records", path="pkg/cli.py", kind="source_file")["records"]
+        original = (self.project / "pkg/cli.py").read_bytes()
+        lookup = row["source_lookup"]["arguments"]
+        tool = self.mcp(lookup)[2]["result"]["structuredContent"]
+        loaded = json.loads(self.invoke("project-inventory", "--mode", "source", "--id", lookup["id"],
+                                        "--expected-revision", lookup["expected_revision"],
+                                        "--expected-digest", lookup["expected_digest"]))
+        self.assertEqual(tool, loaded)
+        self.assertEqual(b64decode(tool["data"]), original)
+        revised = self.write("pkg/cli.py", original.decode() + "# changed content\n")
+        self.refresh("changed source")
+        refused = self.mcp(lookup)[2]
+        self.assertTrue("error" in refused or refused.get("result", {}).get("isError"), refused)
+        self.assertIn("exact source revision unavailable", json.dumps(refused))
+        current = json.loads(self.invoke("project-inventory", "--mode", "source", "--path", "pkg/cli.py"))
+        self.assertEqual(b64decode(current["data"]), revised.read_bytes())
+
+    def test_document_edge_needs_current_unique_fragment_and_visible_endpoints(self):
+        index = "docs/README.md"
+        self.write(index, "[Valid](valid.md#run)\n[Missing](valid.md#missing)\n"
+                   "[Ambiguous](ambiguous.md#run)\n[Other](sibling.md#keep)\n")
+        self.write("docs/valid.md", "## Run\n")
+        self.write("docs/ambiguous.md", "## Run\n## Run\n")
+        self.write("docs/sibling.md", "## Keep\n")
+        self.git("add", "docs")
+        self.refresh()
+        result = self.mcp(dict(mode="coherence", path=index))[2]["result"]["structuredContent"]
+        self.assertEqual([row["result"] for row in result["findings"]], ["UNKNOWN", "UNKNOWN"])
+        self.assertEqual({row["expansion"]["next"]["arguments"]["path"] for row in result["links"]},
+                         {"docs/valid.md", "docs/sibling.md"})
+        manifest = graph.selection(self.store)
+        with graph.open_member(self.store, manifest, "inventory") as db:
+            edges = [json.loads(body) for body, in db.execute("SELECT body FROM graph_edges WHERE relation='documents'")]
+        by_fragment = {row["evidence"][0]["conditions"]["producer_metadata"]["target"] + "#" +
+                       row["evidence"][0]["conditions"]["producer_metadata"]["fragment"]: row for row in edges}
+        for key in ("docs/valid.md#missing", "docs/ambiguous.md#run"):
+            self.assertEqual(by_fragment[key]["disposition"], "unresolved")
+        identifier = by_fragment["docs/valid.md#run"]["reference"]["id"]
+        self.write("docs/valid.md", "## Changed\n")
+        stale = json.loads(self.invoke("project-inventory", "--mode", "edge", "--id", identifier))["records"][0]
+        self.assertEqual((stale["disposition"], stale["freshness"]), ("unresolved", "FAIL"))
+        self.scope(exclude=["hidden", "docs/valid.md", "docs/ambiguous.md"])
+        result = self.mcp(dict(mode="coherence", path=index))[2]["result"]["structuredContent"]
+        self.assertEqual(len(result["links"]), 1)
+        self.assertEqual(result["findings"], [])
+        self.assertNotIn("valid.md", json.dumps(result))
+        self.assertNotIn("ambiguous.md", json.dumps(result))
+
+    def test_command_navigation_checks_the_actual_plan_declarations(self):
+        expected = {"command-skill": "skills/engineering-discussion/SKILL.md",
+                    "command-code": "harness/planning.py", "command-test": "tests/test_planning.py",
+                    "command-instruction": "docs/harness.md"}
+        for name in ("contracts/engineering-commands.json", *expected.values()):
+            target = self.project / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ROOT / name).read_bytes())
+        self.git("add", "contracts", "skills", "harness", "tests", "docs/harness.md")
+        self.refresh()
+        arguments = dict(mode="coherence", command="plan")
+        tool = self.mcp(arguments)[2]["result"]["structuredContent"]
+        direct = json.loads(self.invoke("project-inventory", "--mode", "coherence", "--command", "plan"))
+        self.assertEqual(tool, direct)
+        self.assertEqual({row["relation"]: row["expansion"]["next"]["arguments"]["path"]
+                          for row in tool["links"]}, expected)
+        self.assertTrue(all(row["source"]["kind"] == "parsed_declaration" for row in tool["links"]))
+        guide = next(row for row in tool["links"] if row["relation"] == "command-instruction")
+        self.assertEqual(guide["expansion"]["reference"]["kind"], "parsed_declaration")
+        self.write("docs/harness.md", "## Superseded heading\n")
+        changed = self.mcp(arguments)[2]["result"]["structuredContent"]
+        self.assertEqual({row["relation"] for row in changed["links"]}, expected.keys() - {"command-instruction"})
+        self.assertEqual([row["code"] for row in changed["findings"]], ["stale-reference"])
 
     def test_high_degree_diamond_cycle_and_cursor_budget_preserve_alternate_edges(self):
         names = [f"leaf{number:03d}" for number in range(510)]

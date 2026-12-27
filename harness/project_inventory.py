@@ -7,7 +7,6 @@ from collections import Counter, deque
 from contextlib import closing, contextmanager
 import json
 from importlib.metadata import PackageNotFoundError, version
-from importlib.util import resolve_name
 import os
 from pathlib import Path
 import re
@@ -18,13 +17,13 @@ import subprocess
 import sys
 import time
 
-from kb import project_extract
+from kb import project_coherence, project_extract
 
 from . import components, project_graph as graph, software_inventory as software
 from .state import digest, encode, private, project_binding, require, save
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "project-inventory.sql"
-NATIVE_VERSION = "1"
+NATIVE_VERSION = "2"
 PRODUCER_DISTRIBUTIONS = ("markdown-it-py", "PyYAML", "tree-sitter", "tree-sitter-javascript",
                           "tree-sitter-typescript", "tree-sitter-bash", "tree-sitter-sql")
 SOURCE_MAX = 1_048_576
@@ -118,7 +117,7 @@ def _source_census(revision, tree, tracked, scope, files):
         source_tree = tree.get(name)
         tree_size = source_tree["bytes"] if source_tree else None
         suffix = path.suffix.lower()
-        family = project_extract.FAMILY.get(suffix)
+        family = project_extract.source_family(name)
         row = dict(path=name, origin=origin, tree=source_tree, index=tracked.get(name, []), owner="project",
                    privacy="named-private-source" if in_private_root else "tracked-project-source",
                    parser_family=family, source_role=project_extract.role_of(name),
@@ -177,7 +176,7 @@ def _sources(store, scope, *, names=None, until=None, collect_bodies=True):
             files[name] = dict(status="oversized", digest=None, gap="source exceeds the inventory byte limit")
             continue
         files[name] = dict(status="metadata_only", digest=digest(raw))
-        if collect_bodies and Path(name).suffix.lower() in project_extract.FAMILY:
+        if collect_bodies and project_extract.source_family(name):
             bodies[name] = raw
     return files, bodies
 
@@ -194,6 +193,7 @@ class _Inventory:
         self.records = {}
         self.edges = {}
         self.sources = {}
+        self.omissions = []
 
     def record(self, name, kind, key, body):
         ident = (self.scope.get("identities", {}).get(name)
@@ -212,7 +212,8 @@ class _Inventory:
     def edge(self, name, source, target, relation, basis, producer, rev, line, *,
              detail=None, disposition=None, location=None):
         target_id = target["id"] if target else None
-        identity = digest([source["id"], target_id, relation, producer, line, detail])
+        position = (location.get("start_byte"), location.get("end_byte")) if location else None
+        identity = digest([source["id"], target_id, relation, producer, line, detail, position])
         if location is None:
             location = dict(path=name)
             if isinstance(line, int) and line > 0:
@@ -257,51 +258,6 @@ def _trees(files, bodies, until=None, *, cached=None):
     return trees
 
 
-def _alias_calls(name, tree, modules):
-    """Recognize unshadowed, unconditional module import bindings."""
-    imports = {}
-    package = software._module(name)
-    if not name.endswith("/__init__.py"):
-        package = package.rpartition(".")[0]
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom):
-            try:
-                parent = resolve_name("." * node.level + (node.module or ""), package) if node.level else node.module
-            except (ValueError, ImportError):
-                continue
-            for alias in node.names:
-                target = f"{parent}.{alias.name}"
-                if target in modules:
-                    imports[alias.asname or alias.name] = (target, alias)
-    shadowed = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.arg):
-            shadowed.add(node.arg)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
-            shadowed.add(node.id)
-        elif (isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del))
-              and isinstance(node.value, ast.Name)):
-            shadowed.add(node.value.id)
-        elif isinstance(node, (ast.Global, ast.Nonlocal)):
-            shadowed.update(node.names)
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            shadowed.add(node.name)
-        elif isinstance(node, ast.alias):
-            key = node.asname or node.name.partition(".")[0]
-            if key in imports and imports[key][1] is not node:
-                shadowed.add(key)
-    found = {}
-    for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and isinstance(node.func.value, ast.Name)):
-            continue
-        key = node.func.value.id
-        if key in imports:
-            module = imports[key][0]
-            found[(node.lineno, f"{module}.{node.func.attr}")] = key not in shadowed
-    return found
-
-
 def _parsed(files, bodies, measurements, previous, until=None):
     reused = 0
     for name, raw in _budgeted(bodies.items(), until):
@@ -332,6 +288,7 @@ def _parsed(files, bodies, measurements, previous, until=None):
 
 
 def _structured(inventory, parsed, until=None):
+    anchors, declarations = {}, {}
     for name, extraction in _budgeted(parsed.items(), until):
         source = inventory.sources[name]
         parser = extraction["parser"]
@@ -344,20 +301,42 @@ def _structured(inventory, parsed, until=None):
             inventory.edge(name, source, ref, "declares", "parsed_structure",
                            "structured-extraction", version, location.get("start_line"),
                            location=location, disposition="verified")
+            if row["kind"] == "document-section":
+                anchors.setdefault((name, row["anchor"]), []).append(ref)
+            if row["kind"] == "command-effect":
+                declarations[name, row["key"]] = ref
         for number, row in enumerate(extraction["gaps"]):
-            location = row["location"]
             inventory.record(name, "extraction_gap", [source["id"], parser, number],
                              dict(path=name, title=row["reason"], gap=row, producer=parser, producer_revision=version))
+
+    for name, extraction in _budgeted(parsed.items(), until):
         for row in extraction["links"]:
-            if not graph.visible(inventory.scope, row["target"]):
+            path, fragment, location = row["target"], row.get("fragment"), row["location"]
+            if not graph.visible(inventory.scope, path):
+                inventory.omissions.append(dict(source=inventory.sources[name], location=location,
+                                                target_identity=digest([inventory.store.key, path]), reason="outside owner scope"))
                 continue
-            target = inventory.sources.get(row["target"])
-            location = row["location"]
-            inventory.edge(name, source, target, row["relation"],
-                           "parsed_structure" if target else "unresolved", "structured-extraction",
-                           version, location.get("start_line"), location=location,
-                           detail={key: row.get(key) for key in ("role", "fragment", "target")},
-                           disposition="verified" if target else "unresolved")
+            source = declarations.get((name, row.get("declaration")), inventory.sources[name])
+            target = inventory.sources.get(path)
+            file_bound = target is not None and inventory.files[path]["digest"] is not None
+            matches = anchors.get((path, fragment), []) if fragment else []
+            fragment_bound = not fragment or len(matches) == 1
+            detail = {key: row.get(key) for key in ("role", "fragment", "target")}
+            detail.update(file_binding="bound" if file_bound else "unavailable",
+                          fragment_binding=("bound" if fragment_bound else "ambiguous" if matches else "unavailable")
+                          if fragment else "not_requested")
+            if file_bound:
+                detail["file_reference"] = target
+            if len(matches) == 1:
+                detail["fragment_reference"] = matches[0]
+            if "command" in row:
+                detail["command"] = row["command"]
+            checked = file_bound and fragment_bound
+            inventory.edge(name, source, target if checked else None, row["relation"],
+                           "parsed_structure" if checked else "unresolved", "structured-extraction",
+                           str(extraction["parser_version"]), location.get("start_line"), location=location,
+                           detail=detail, disposition="verified" if checked else "unresolved")
+
 
 class _ResolutionInputs:
     def __init__(self, available):
@@ -373,21 +352,27 @@ class _ResolutionInputs:
 
 def _native(inventory, trees, until=None, *, cached=None, bodies=None):
     cached = cached or {}
-    by_module = {software._module(name): name for name in trees}
+    module_names = [(software._module(name), name) for name in trees]
+    module_counts = Counter(module for module, _ in module_names)
+    by_module = {module: name for module, name in module_names if module_counts[module] == 1}
     symbols, refs = {}, {}
     native = {}
     reused = 0
     for name, tree in _budgeted(trees.items(), until):
         local = cached[name]["symbols"] if name in cached else software._symbols(software._module(name), tree, name)
         native[name] = dict(symbols=local)
-        symbols.update(local)
+        single_module = software._module(name) in by_module
+        if single_module:
+            symbols.update(local)
         for key, row in local.items():
             # The source record identity survives an owner-confirmed rename.
             source_id = inventory.sources[name]["id"]
             leaf = key.removeprefix(software._module(name) + ".")
-            refs[key] = inventory.record(name, "code_symbol", [source_id, leaf, "native-python"],
-                                         dict(title=key, path=name, line=row["line"], producer="native-python"))
-            inventory.edge(name, inventory.sources[name], refs[key], "defines", "parsed_structure",
+            ref = inventory.record(name, "code_symbol", [source_id, leaf, "native-python"],
+                                   dict(title=key, path=name, line=row["line"], producer="native-python"))
+            if single_module:
+                refs[key] = ref
+            inventory.edge(name, inventory.sources[name], ref, "defines", "parsed_structure",
                            "native-python", NATIVE_VERSION, row["line"], disposition="verified")
     for name, tree in _budgeted(trees.items(), until):
         earlier = cached.get(name)
@@ -404,32 +389,49 @@ def _native(inventory, trees, until=None, *, cached=None, bodies=None):
             names = _ResolutionInputs(symbols)
             reader = software._Reader(name, modules, names)
             reader.visit(tree)
-            aliases = _alias_calls(name, tree, modules)
-            current = dict(native[name], edges=reader.edges, unknown=reader.unknown,
-                           aliases=[(*key, value) for key, value in aliases.items()],
+            resolved = software._module_calls(name, tree, modules)
+            span = project_extract.python_locations(project_extract.Source(name, bodies[name], "python"))
+            for row in (*reader.edges, *reader.unknown, *resolved):
+                try:
+                    row["location"] = span(*row["position"])
+                except (UnicodeError, ValueError, IndexError, TypeError):
+                    row["location"] = None
+            current = dict(native[name], edges=reader.edges, unknown=reader.unknown, resolved=resolved,
                            modules=modules.examined, names=names.examined)
         native[name] = current
-        selected_calls = {(line, target): grounded for line, target, grounded in current["aliases"]}
+        checked_calls = {tuple(row["position"]): row for row in current["resolved"]}
         for row in current["edges"]:
             kind = row["relation"]
+            position = tuple(row["position"])
+            if kind != "import" and position in checked_calls:
+                continue
             owner = refs.get(row["source"], inventory.sources[name])
             module_name = by_module.get(row["target"])
             target = refs.get(row["target"]) or inventory.sources.get(module_name)
+            location = row["location"]
             if target:
-                static_import = kind == "import"
-                grounded = selected_calls.get((row["line"], row["target"]))
-                if not static_import and grounded is False:
-                    inventory.edge(name, owner, None, "reference", "unresolved", "native-python",
-                                   NATIVE_VERSION, row["line"], detail=dict(reason="module alias may be shadowed"))
-                    continue
-                checked = static_import or grounded is True
-                inventory.edge(name, owner, target, "imports" if static_import else "calls",
+                checked = kind == "import" and location is not None
+                inventory.edge(name, owner, target, "imports" if kind == "import" else "calls",
                                "explicit_binding" if checked else "inferred_resolution",
-                               "native-python", NATIVE_VERSION, row["line"],
+                               "native-python", NATIVE_VERSION, row["line"], location=location,
                                disposition="verified" if checked else "candidate")
+        for position, row in checked_calls.items():
+            location = row["location"]
+            owner = refs.get(row["source"], inventory.sources[name])
+            target = refs.get(row.get("target"))
+            if target and location:
+                inventory.edge(name, owner, target, "calls", "explicit_binding", "native-python", NATIVE_VERSION,
+                               position[0], location=location, disposition="verified")
+            else:
+                reason = row.get("reason") or ("receiver member is unavailable in the selected source scope" if not target
+                                                else "call site has no exact encoded byte span")
+                inventory.edge(name, owner, None, "reference", "unresolved", "native-python", NATIVE_VERSION,
+                               position[0], location=location, detail=dict(reason=reason))
         for row in current["unknown"]:
+            if tuple(row["position"]) in checked_calls:
+                continue
             inventory.edge(name, refs.get(row["source"], inventory.sources[name]), None, "reference",
-                           "unresolved", "native-python", NATIVE_VERSION, row["line"],
+                           "unresolved", "native-python", NATIVE_VERSION, row["line"], location=row["location"],
                            detail=dict(reason=row["relation"]))
     return native, reused
 
@@ -727,7 +729,8 @@ def refresh(store, update_id, *, until=None, names=None, admit=None):
                 census = _source_census(revision, tree, tracked, scope, files)
                 db.executemany("INSERT OR REPLACE INTO inventory_metadata VALUES (?,?)",
                                [("input", identity), ("producer", encode(bootstrap)),
-                                ("producer-identity", encode(producer)), ("source-census", encode(census))])
+                                ("producer-identity", encode(producer)), ("source-census", encode(census)),
+                                ("resolution-omissions", encode(inventory.omissions))])
         require(graph.owner_scope(store)[1] == binding, "inventory scope changed during refresh")
         return details
 
@@ -943,7 +946,8 @@ def _resume(store, token, binding, snapshot, query):
 
 
 def _filter(db, scope):
-    db.create_function("visible_path", 1, lambda path: graph.visible(scope, path), deterministic=True)
+    db.create_function("visible_path", 1, lambda path: graph.visible(scope, path) if path is not None else None,
+                       deterministic=True)
 
 
 def _records(db, *, kind=None, path=None, ident=None, after="", limit=PAGE_MAX + 1):
@@ -973,16 +977,31 @@ def _edge_record(db, key):
                          AND (t.id IS NULL OR visible_path(t.path))""", (key,)).fetchall()
 
 
-def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, after=None):
+
+def reference_reader(db, store, scope):
+    """Qualify one inventory member, including staged members, without using pair selection."""
+    def source_digest(path):
+        raw = graph.source_bytes(store, scope, path, SOURCE_MAX)
+        return digest(raw) if raw is not None else None
+
+    return project_coherence.ReferenceReader(db, source_digest, lambda path: graph.visible(scope, path))
+
+def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, after=None,
+         command=None, expected_digest=None, expected_revision=None):
     """Read one inventory snapshot without requiring a roadmap or external graph."""
     scope, binding, declared = graph.owner_scope(store)
     require(type(limit) is int and 1 <= limit <= PAGE_MAX, "inventory page size outside supported range")
+    require(command is None or mode == "coherence", "command selection requires coherence mode")
+    require((expected_digest is None and expected_revision is None) or (
+        mode == "source" and isinstance(expected_digest, str) and isinstance(expected_revision, str)
+        and re.fullmatch(r"[0-9a-f]{64}", expected_digest) and re.fullmatch(r"[0-9a-f]{64}", expected_revision)),
+        "exact source lookup requires both expected digest and revision")
     if path:
         require(graph.visible(scope, path), "project inventory record unavailable")
     manifest = graph.selection(store)
     artifact = manifest["members"].get("inventory", {})
     snapshot = artifact.get("digest")
-    query = ["inventory", mode, ident, path, kind, limit]
+    query = ["inventory", mode, ident, path, kind, limit, command, expected_revision, expected_digest]
     position = _resume(store, after, binding, snapshot, query) if after else None
     with graph.open_member(store, manifest, "inventory") as db:
         _filter(db, scope)
@@ -1004,23 +1023,20 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
                 reply["bootstrap"] = json.loads(producer[0])
             reply["execution"] = "no runtime execution evidence"
             kind = "source_file"
+        reader = reference_reader(db, store, scope)
         if mode == "coherence":
-            from kb.project_coherence import inventory_navigation
-
-            require(ident is None and kind is None, "coherence accepts a source path or the visible inventory")
-
-            def source_digest(source):
-                raw = graph.source_bytes(store, scope, source, SOURCE_MAX)
-                return digest(raw) if raw is not None else None
-
-            projection, remaining = inventory_navigation(
-                db, source_digest, path=path, after=position or "", limit=min(limit, 16))
+            require(ident is None and kind is None, "coherence accepts a source path or command")
+            projection, remaining = project_coherence.inventory_navigation(
+                db, reader, path=path, command=command, after=position or "", limit=min(limit, 16))
             reply.update(projection, freshness="source_digest_checked_for_visible_links")
         elif mode == "source":
             require(path or ident, "supply a source path or ID")
             rows = _records(db, kind="source_file", path=path, ident=ident, limit=2)
             require(len(rows) == 1, "project source unavailable")
             row = json.loads(rows[0]["body"])
+            if expected_digest is not None:
+                require((expected_digest, expected_revision) == (row["source_sha256"], row["reference"]["revision"]),
+                        "exact source revision unavailable")
             data = graph.source_bytes(store, scope, rows[0]["path"], SOURCE_MAX)
             require(data is not None and digest(data) == row["source_sha256"], "exact source revision unavailable")
             offset = position or 0
@@ -1034,16 +1050,26 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
                     else _records(db, kind=kind, path=path, ident=ident, limit=1))
             require(bool(rows), "project inventory record unavailable")
             row = json.loads(rows[0]["body"])
+            if mode == "edge":
+                status = reader.edge(row)
+                require(status != "HIDDEN", "project inventory record unavailable")
+                if status != "PASS" and row["disposition"] == "verified":
+                    row = dict(row, disposition="unresolved", freshness=status, stored_disposition="verified")
+                reply["freshness"] = "source_digest_checked" if status == "PASS" else "source_unverified"
             data = encode(row)
             remaining = None
+            content_pin = digest(data)
+            offset = 0
+            if position:
+                require(position["digest"] == content_pin, "inventory record changed during continuation")
+                offset = position["offset"]
             if len(data) <= INLINE_BYTES:
                 reply["records"] = [row]
             else:
-                offset = position or 0
                 raw = data[offset:offset + 8_192]
                 reply.update(records=[], data=base64.b64encode(raw).decode(), content_encoding="base64-json",
                              offset=offset, total_bytes=len(data))
-                remaining = offset + len(raw) if offset + len(raw) < len(data) else None
+                remaining = dict(offset=offset + len(raw), digest=content_pin) if offset + len(raw) < len(data) else None
         else:
             require(mode in ("coverage", "records"), "unknown inventory mode")
             rows = _records(db, kind=kind, path=path, ident=ident, after=position or "", limit=limit + 1)
@@ -1052,7 +1078,9 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
             for index, row in enumerate(rows):
                 view = json.loads(row["body"])
                 preview = _row_preview(view, "record")
-                preview["source_lookup"] = _open_response(dict(mode="source", path=row["path"]))
+                source = reader.source(row["path"])
+                if source and source.get("source_sha256"):
+                    preview["source_lookup"] = _open_response(project_coherence.source_arguments(source["reference"], row["path"]))
                 size = len(encode(preview))
                 if index >= limit or used + size > REPLY_BYTES - 2_048:
                     remaining = rows[index - 1]["id"]
@@ -1067,7 +1095,8 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
             except (OSError, ValueError):
                 reply.update(status="INCOMPLETE", limit_reason="cursor-unavailable")
             else:
-                fields = dict(mode=mode, id=ident, path=path, kind=query[4], limit=limit, after=token)
+                fields = dict(mode=mode, id=ident, path=path, kind=query[4], limit=limit, after=token,
+                              command=command, expected_revision=expected_revision, expected_digest=expected_digest)
                 reply["next"] = _open_response({key: value for key, value in fields.items() if value is not None})
     require(graph.owner_scope(store)[1] == binding, "inventory access changed during delivery")
     return reply

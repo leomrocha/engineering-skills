@@ -58,6 +58,18 @@ class Extractors(unittest.TestCase):
         self.assertEqual(sibling["records"][0]["fields"]["name"], "valid")
         self.assertEqual(extract("x.bin", b"")["status"], "unsupported")
 
+    def test_uv_lock_has_pinned_metadata_and_no_inferred_dependency_claims(self):
+        raw = b'version = 1\nrevision = 3\nrequires-python = ">=3.12"\n[[package]]\nname = "one"\n'
+        result = extract("uv.lock", raw)
+        self.assertEqual((result["language"], result["parser"], result["status"]), ("uv-lock", "stdlib-tomllib", "partial"))
+        record, = result["records"]
+        self.assertEqual(record["fields"], {"version": 1, "revision": 3, "requires-python": ">=3.12"})
+        self.assertEqual((record["location"]["start_byte"], record["location"]["end_byte"]), (0, len(raw)))
+        self.assertEqual(result["links"], [])
+        malformed = extract("uv.lock", b'version = [')
+        self.assertEqual(malformed["records"], [])
+        self.assertTrue(malformed["gaps"])
+
     def test_language_ast_and_shell_literal_coverage(self):
         source = "from harness import commands as catalogue\r\ndef pérennité():\r\n    return catalogue.parse('é')\r\n".encode()
         records = extract("harness/fixture.py", source)["records"]

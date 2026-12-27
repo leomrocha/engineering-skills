@@ -12,7 +12,7 @@ import tomllib
 from tokenize import detect_encoding
 from urllib.parse import unquote, urlsplit
 
-PRODUCER_VERSION = "2"
+PRODUCER_VERSION = "3"
 FAMILY = {
     ".md": "markdown", ".py": "python", ".json": "json", ".yaml": "yaml", ".yml": "yaml",
     ".toml": "toml", ".js": "javascript", ".ts": "typescript", ".tsx": "typescript",
@@ -21,12 +21,18 @@ FAMILY = {
 LOCKED_PARSERS = frozenset({"markdown", "yaml", "javascript", "typescript", "bash", "sql"})
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)")
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+([^\r\n]+)")
-PRIVATE_PARTS = {".git", ".env", "_local", ".engineering-skills", ".venv", "tmp"}
+PRIVATE_PARTS = {".git", ".env", ".engineering-skills", ".venv"}
 DECLARATION_KEYS = {"id", "name", "kind", "revision", "version", "owner", "requires-python"}
 METADATA_BUDGET = 8192
 PATH_KEYS = {"file", "path", "script", "skill", "profile", "implementation", "tests", "files"}
 HOOK_EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "SessionEnd"}
 SKILL_SCRIPT = re.compile(r"(?:\$\{?SKILL_DIR\}?|SKILL_DIR)/(scripts/[A-Za-z0-9_./-]+\.py)\b")
+
+
+
+def source_family(path):
+    pp = PurePosixPath(path)
+    return "uv-lock" if pp.name == "uv.lock" else FAMILY.get(pp.suffix.casefold())
 
 
 def relative_target(path, raw):
@@ -72,11 +78,12 @@ class Source:
     def record(self, kind, key, role, location, **metadata):
         self.records.append(dict(kind=kind, key=key, role=role, location=location, **metadata))
 
-    def link(self, raw, relation, role, location, *, from_root=False):
+    def link(self, raw, relation, role, location, *, from_root=False, **metadata):
         target = relative_target("root" if from_root else self.path, raw)
         if target:
             path, fragment = target
-            self.links.append(dict(relation=relation, target=path, fragment=fragment, role=role, location=location))
+            self.links.append(dict(relation=relation, target=path, fragment=fragment, role=role, location=location,
+                                   **metadata))
 
 
 def unique_fields(pairs):
@@ -138,6 +145,14 @@ def record_metadata(source, value, location, pointer="", depth=0):
             elif pointer.startswith(("/operations/", "/families/")) and isinstance(value.get("effect"), str):
                 kind = "command-effect"
                 safe["effect"] = value["effect"] if value["effect"] in {"read", "write"} else "unspecified"
+                if re.fullmatch(r"/operations/[0-9]+", pointer) and re.fullmatch(r"[a-z][a-z0-9.-]*", str(safe.get("name"))):
+                    declared = value.get("navigation")
+                    if declared is not None and not isinstance(declared, dict):
+                        source.gap("invalid command navigation declaration", dict(location, pointer=pointer))
+                    for purpose, target in (declared.items() if isinstance(declared, dict) else ()):
+                        if purpose in {"skill", "code", "test", "instruction"}:
+                            source.link(target, f"command-{purpose}", "declaration", dict(location, pointer=pointer),
+                                        from_root=True, command=safe["name"], declaration=pointer)
         if source.path == "engineering-package.json" and pointer.startswith("/components/") and safe.get("kind") in {"skill", "profile"}:
             kind = safe["kind"] + "-declaration"
         if safe:
@@ -176,11 +191,10 @@ def record_metadata(source, value, location, pointer="", depth=0):
                 record_metadata(source, row, location, f"{pointer}/{index}", depth + 1)
 
 
-def python_declarations(source):
+def python_locations(source):
+    """Convert AST UTF-8 columns to line and byte spans in the declared input encoding."""
     encoding, _ = detect_encoding(BytesIO(source.raw).readline)
     text = source.raw.decode(encoding)
-    tree = ast.parse(source.raw, filename=source.path)
-    role = role_of(source.path)
     lines = re.split(r"\r\n|\n|\r", text)
 
     def byte_position(line, column):
@@ -196,9 +210,19 @@ def python_declarations(source):
             raise ValueError("Python source encoding has no exact byte span")
         return start + len(prefix)
 
+    def locate(first_line, first_column, last_line, last_column):
+        return source.loc(byte_position(first_line, first_column), byte_position(last_line, last_column))
+
+    return locate
+
+
+def python_declarations(source):
+    tree = ast.parse(source.raw, filename=source.path)
+    role = role_of(source.path)
+    locate = python_locations(source)
+
     def location_for(node):
-        return source.loc(byte_position(node.lineno, node.col_offset),
-                          byte_position(node.end_lineno, node.end_col_offset))
+        return locate(node.lineno, node.col_offset, node.end_lineno, node.end_col_offset)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict) and source.path.startswith("installers/"):
@@ -371,7 +395,7 @@ def dialect_structure(source):
 
 def extract(path, data, *, qualified=LOCKED_PARSERS):
     """Extract normal source structure after the caller checks permission. Keep original bytes at their owner."""
-    family = FAMILY.get(PurePosixPath(path).suffix.casefold(), "unknown")
+    family = source_family(path) or "unknown"
     source = Source(path, data, family)
     parser = "none"
     try:
@@ -385,6 +409,14 @@ def extract(path, data, *, qualified=LOCKED_PARSERS):
             except ImportError:
                 source.gap("MarkdownIt is unavailable in this runtime")
                 parser = markdown(source, text, False)
+        elif family == "uv-lock":
+            parser = "stdlib-tomllib"
+            metadata = tomllib.loads(text)
+            fields = {key: metadata[key] for key in ("version", "revision", "requires-python")
+                      if type(metadata.get(key)) in (str, int) and len(str(metadata[key])) < 160}
+            if fields:
+                source.record("lock-metadata", "uv-lock-header", "metadata", source.loc(), fields=fields)
+            source.gap("lock dependencies and installed package state need separate evidence")
         elif family in {"json", "toml", "yaml"} and (family != "yaml" or family in qualified):
             parser = {"json": "stdlib-json", "toml": "stdlib-tomllib", "yaml": "pyyaml"}[family]
             decoder = {"json": lambda text: json.loads(text, object_pairs_hook=unique_fields),
