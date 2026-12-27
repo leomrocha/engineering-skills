@@ -716,6 +716,39 @@ class IndependentScope(unittest.TestCase):
                 for branch in ("current","pipeline"):
                     self.assertTrue(comparison.verify_document(result[branch]))
 
+    def test_shared_omission_geometry_and_delivery_identity_have_independent_witnesses(self):
+        from copy import deepcopy
+        profile = {"height_mm": 18, "datum": "bearing"}
+        duty = dict(id="support", target="foot A", finding_id="support", criterion="Check bearing",
+                    region="visible", scope_source="drawing 7", permitted_operations=["inspect"],
+                    evidence_digest=comparison.digest(profile), finding_evidence_digest=comparison.digest(profile))
+        baseline = dict(request_id="job", work_revision="R", source_revision="drawing 7", expected_checks=[duty])
+        expected = comparison._scope_inputs(dict(request_id="job", expected_checks=[]), baseline, "R")
+        check = dict(duty, verdict="PASS", revision="R", evidence=profile)
+        del check["evidence_digest"]
+        finding = dict(duty, identity="foot A", evidence=profile, verdict="PASS")
+        for change in ("none", "alias", "renamed", "missing", "geometry", "omitted"):
+            with self.subTest(change=change):
+                row, result = deepcopy(finding), deepcopy(check)
+                criteria = deepcopy(expected)
+                if change in ("alias", "renamed"):
+                    row["identity"] = "support A"
+                    row["identity_aliases"] = ["support A"]
+                    if change == "alias":
+                        criteria[0]["identity_aliases"] = ["support A"]
+                if change == "missing":
+                    del row["identity"]
+                if change == "geometry":
+                    row["evidence"]["height_mm"] = result["evidence"]["height_mm"] = 22
+                findings = dict(delivery=[row], check_results=[result]) if change != "omitted" else {}
+                gaps, _ = comparison._check_scope(criteria, findings, "R")
+                self.assertEqual(bool(gaps), change not in ("none", "alias"))
+                if change in ("renamed", "missing"):
+                    self.assertIn("identity", gaps[0]["missing"])
+                    _, isolated = comparison._reconcile_inventory(criteria, findings)
+                    self.assertEqual(len(isolated), 1)
+                    self.assertFalse(findings["delivery"])
+
     def test_reverse_scope_keeps_independent_work(self):
         for name in ("seal", "accounting import", "oscillator"):
             item = dict(id=name, region="visible", permitted_operations=["inspect"])
