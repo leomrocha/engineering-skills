@@ -104,9 +104,9 @@ function selected(pi: any, binding: string) {
 }
 
 /** Run the prompt hook of the launcher for one prompt. */
-function promptHook(prompt: string, cwd: string, runtime: Runtime | null) {
+function promptHook(prompt: string, cwd: string, runtime: Runtime | null, session: string | null) {
   return new Promise<any>((done, fail) => {
-    const child = start(["harness", "hook"], cwd, runtime);
+    const child = start(["harness", ...(session ? ["--session", session] : []), "hook"], cwd, runtime);
     let out = "", error = "";
     const timer = setTimeout(() => { child.kill(); fail(new Error("the prompt hook gave no reply in 120 seconds")); }, START_LIMIT);
     child.on("error", (cause) => { clearTimeout(timer); fail(cause); });
@@ -122,7 +122,7 @@ function promptHook(prompt: string, cwd: string, runtime: Runtime | null) {
         fail(new Error(error.trim().split("\n").pop() || `the prompt hook ended with code ${code}`));
       }
     });
-    child.stdin.end(JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt }));
+    child.stdin.end(JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt, ...(session ? { session_id: session } : {}) }));
   });
 }
 
@@ -133,9 +133,9 @@ class Service {
   ended: string | null = null;
   child: any;
 
-  constructor(cwd: string, runtime: Runtime | null) {
+  constructor(cwd: string, runtime: Runtime | null, session: string | null) {
     let error = "";
-    this.child = start(["actions"], cwd, runtime);
+    this.child = start(session ? ["harness", "--session", session, "mcp"] : ["actions"], cwd, runtime);
     this.child.stdin.on("error", () => {});
     this.child.stderr.setEncoding("utf8").on("data", (text: string) => (error = (error + text).slice(-10_000)));
     this.child.on("error", (cause: any) => this.stop(reasonOf(cause)));
@@ -217,6 +217,7 @@ function endpoint(address: any) {
 export default function (pi: any) {
   let service: Service | null = null, active = false, last: Promise<any> = Promise.resolve(), ready: Promise<any> = last;
   let context: any = null, runtime: Runtime | null = null, named = false, begun = false;
+  let session: string | null = null;
   // Context of each prompt that waited behind a run. `at` is the time of its own user message, and null before that message.
   let late: { prompt: string; since: number; at: number | null; message: any }[] = [];
   const names = new Set<string>();
@@ -238,7 +239,7 @@ export default function (pi: any) {
       if (signal?.aborted) throw new Error("the user stopped it");
       checkRuntime(runtime, cwd); // A running service can still load a file of its runtime.
       if (!service || service.ended) {
-        service = new Service(cwd, runtime);
+        service = new Service(cwd, runtime, session);
         await service.open();
       }
       sent = true;
@@ -271,7 +272,7 @@ export default function (pi: any) {
     active = true;
     try {
       checkRuntime(runtime, ctx.cwd);
-      service = new Service(ctx.cwd, runtime);
+      service = new Service(ctx.cwd, runtime, session);
       const tools = await service.open();
       // The first start can add files, for example the environment of uv. No prompt ran before this line.
       if (runtime) run.approved.add((runtime = runtimeOf(runtime.binding)).code);
@@ -289,6 +290,8 @@ export default function (pi: any) {
   pi.on("session_start", async (_event: any, ctx: any) => {
     if (begun) return; // The RPC mode of Pi gives this event two times for a new session.
     begun = true;
+    const id = ctx.sessionManager?.getSessionId?.();
+    session = typeof id === "string" && /^[a-z0-9._-]{1,128}$/i.test(id) ? id : null;
     // The words of the start command approve the code that is present at the start of the process.
     const binding = findBinding(ctx.cwd), first = !run.started;
     run.started = true;
@@ -321,7 +324,7 @@ export default function (pi: any) {
       }
       try {
         checkRuntime(runtime, ctx.cwd);
-        const reply = await promptHook(event.text, ctx.cwd, runtime);
+        const reply = await promptHook(event.text, ctx.cwd, runtime, session);
         if (reply.decision === "block") {
           note("control", prompt);
           tell(ctx, "control", reply.reason);

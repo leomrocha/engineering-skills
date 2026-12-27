@@ -3494,8 +3494,9 @@ def render_goal_routes(store, state, selected, context=None):
     work = work_forms(request_work(combined), lead["obligation_ids"], combined, listed=True)[-1]
     payload = dict(lead, goal_routes=goals, goal_route_guidance=guidance, goal_version=1,
                    goal_revision=revision, work=work, **HOOK_CORRECTION.get())
-    if selected["unrouted_goals"]:
-        payload["unrouted_goals"] = selected["unrouted_goals"]
+    for field in ("unrouted_goals", "stopped_goals", "unavailable_goal_stops"):
+        if selected.get(field):
+            payload[field] = selected[field]
     evidence, gaps = scoped_goal_evidence(store, state, goals, routes, context)
     if evidence:
         payload["goal_evidence"] = list(evidence)
@@ -3508,8 +3509,11 @@ def render_goal_routes(store, state, selected, context=None):
             return dict(decision="block", reason=encode(dict(status="BLOCKED", reason=lead["reason"], route=row)).decode())
         return hook_context("Routing decision: " + encode(row).decode())
 
-    from . import disclosure, vocabulary
+    from . import disclosure, goal_events, vocabulary
 
+    by_id = {goal["goal_id"]: goal for goal in goals}
+    for goal in goals:
+        goal["activity_projection"] = goal_events.explain_route(goal, by_id)
     try:
         compiled = vocabulary.snapshot()
     except (ValueError, KeyError, OSError):
@@ -3524,7 +3528,10 @@ def render_goal_routes(store, state, selected, context=None):
                 goal["activity_concept"] = dict(id=ident, revision=revision)
     optional = {"detail", "digest", "package_version", "skill_references", "activity", "goal_route_guidance"}
     initial = {key: value for key, value in payload.items() if key not in optional}
-    initial["goal_routes"] = [{key: value for key, value in goal.items() if key != "activity_concept"} for goal in goals]
+    initial["goal_routes"] = [
+        {key: value for key, value in goal.items() if key not in {"activity_concept", "activity_projection"}}
+        for goal in goals
+    ]
     return disclosure.render(store, state, payload, render, initial=initial, budget=MAX_HOOK_BYTES, size=hook_size)
 
 
@@ -4855,19 +4862,97 @@ def _goal_choice_selection(store, goal, refs, jobs, state):
     return selected, decisions, blocked
 
 
+def update_goal(store, state, goal, current, *, producer, event_id=None):
+    from . import goal_events
+
+    require(current is None or goal_events.owned(store, current), "goal belongs to a different owner or session")
+    status = "STOPPED" if current and current["status"] == "STOPPED" else "ACTIVE"
+    row = dict(goal, actor=store.actor, session=store.session,
+               origin_session=current.get("origin_session", current.get("session")) if current else store.session,
+               revision=1 if current is None else current["revision"] + 1,
+               digest=digest(goal), status=status, dimensions=goal_events.projection(goal.get("dimensions")))
+    if status == "STOPPED":
+        row.update(preference="stop", stopped_revision=current["stopped_revision"])
+    if event_id is not None:
+        row["owner_decision_event"] = event_id
+    goal_events.record(store, state, row, current, "created" if current is None else "revised",
+                       producer=producer, reason="the owner recorded the goal", event_id=event_id,
+                       receiver=store.session)
+    return row
+
+
 def record_goal(store, goal):
     """Store a validated current-goal assignment without modifying route authority."""
     goal = validate_goal(goal)
     require(goal["project"] == store.key, "goal belongs to a different project")
     key = text(goal["goal_id"], strict=True)
     with store.transaction() as state:
-        current = state["decision_goals"].get(key)
-        row = dict(goal, actor=store.actor, session=store.session,
-                   revision=1 if current is None else current["revision"] + 1,
-                   digest=digest(goal), status="ACTIVE")
-        state["decision_goals"][key] = row
+        row = update_goal(store, state, goal, state["decision_goals"].get(key), producer="goal-record")
     notices = endpoint_notices(goal)
     return dict(row, notices=notices) if notices else row
+
+
+def apply_hook_goal_stops(store, selected, event):
+    """Honor only an exact goal identifier on the current human prompt path."""
+    from . import goal_events
+
+    if any(event.get(name) is True for name in ("replay", "inspection", "simulation")):
+        return selected
+    targets = []
+    if selected["intent"] == "stop" and selected.get("subject"):
+        targets.extend(selected.get("subjects") or [selected["subject"]])
+    for restriction in selected["constraints"]:
+        match = stop_request(restriction)
+        if match:
+            targets.append(match["target"].strip())
+    references = {
+        match[1] for target in targets
+        if (match := re.fullmatch(r"(?:goal|objectif)\s+([a-z0-9._-]+)", target, flags=re.I))
+    }
+    if not references:
+        return selected
+    stopped, unavailable = [], []
+    with store.transaction() as state:
+        require(resolve(store, state)["harness"], "harness off")
+        require(components.effective(store, state, "hook", components.HOOK), "prompt router is disabled")
+        for key in sorted(references):
+            goal = state["decision_goals"].get(key)
+            if goal is None or not goal_events.owned(store, goal):
+                unavailable.append(key)
+                continue
+            row = goal_events.stop(store, state, key, producer="prompt-router")
+            stopped.append(dict(goal_id=key, revision=row["revision"]))
+    return dict(selected, stopped_goals=stopped, unavailable_goal_stops=unavailable)
+
+
+def observe_goal_result(store, state, current, record, event_id):
+    """Project a verified operation change onto one goal without starting follow-up work."""
+    from . import goal_events
+
+    observation = record["observation"]
+    expected = {"failure": "FAILED", "evidence": "VERIFIED", "verified_correction": "VERIFIED"}
+    require(observation in expected, "unknown goal observation")
+    ident = text(record["request_id"], strict=True)
+    job = state["jobs"].get(ident)
+    require(job and own_job(store, job) and job.get("status") == expected[observation]
+            and job.get("revision") is not None and record.get("receipt_digest") == digest(job)
+            and any(goal_request_pin_matches(ref, job) for ref in current["request_refs"]),
+            "goal observation requires an exact observed operation receipt")
+    require(current["status"] in {"ACTIVE", "SUSPENDED"}, "observation cannot reopen this goal")
+    dimensions = goal_events.projection(current.get("dimensions"))
+    strengths = dict(dimensions["activity"] or {})
+    if observation == "failure":
+        strengths["investigation"] = 3
+    elif observation == "verified_correction":
+        strengths["investigation"] = 0
+    dimensions["activity"] = strengths
+    status = ("SUSPENDED" if observation == "failure" else
+              "ACTIVE" if observation == "verified_correction" else current["status"])
+    row = dict(current, revision=current["revision"] + 1, status=status, dimensions=dimensions)
+    pin = dict(kind="operation", id=ident, revision=job["revision"], digest=digest(job))
+    goal_events.record(store, state, row, current, "suspended" if status == "SUSPENDED" else "evidence",
+                       producer="operation-receipt", reason=observation.replace("_", " "),
+                       event_id=event_id, evidence=[pin], receiver=store.session)
 
 
 def record_conflict_decision(store, record, *, origin="operator"):
@@ -4877,7 +4962,7 @@ def record_conflict_decision(store, record, *, origin="operator"):
     action = text(record["action"])
     actions = {"select", "limit", "require_decision", "correct", "withdraw",
                "acknowledge", "preference", "rule_approve", "rule_withdraw", "goal",
-               "select_option", "outcome"}
+               "select_option", "outcome", "goal_stop", "goal_resume", "goal_delivery_ack", "goal_observe"}
     require(action in actions, "unsupported conflict decision action")
     if action == "limit":
         require(record.get("continuation_limit") in {"draft", "through_stage", "to_goal"},
@@ -4941,10 +5026,38 @@ def record_conflict_decision(store, record, *, origin="operator"):
             else:
                 require(current is not None and current["revision"] == record["previous_goal_revision"],
                         "goal revision changed")
-            state["decision_goals"][goal["goal_id"]] = dict(
-                goal, actor=store.actor, session=store.session,
-                revision=1 if current is None else current["revision"] + 1,
-                digest=digest(goal), status="ACTIVE", owner_decision_event=key)
+            update_goal(store, state, goal, current, producer="owner-decision", event_id=key)
+        if action in {"goal_stop", "goal_resume", "goal_delivery_ack", "goal_observe"}:
+            from . import goal_events
+
+            require(resolve(store, state)["harness"], "harness off")
+            if action == "goal_delivery_ack":
+                goal_events.acknowledge(store, state, record["delivery_id"], record["transition_id"])
+            else:
+                goal_id = text(record["goal_id"], strict=True)
+                current = state["decision_goals"].get(goal_id)
+                require(current is not None, "current owned goal unavailable")
+                if action == "goal_stop":
+                    goal_events.stop(store, state, goal_id, producer="owner-decision", event_id=key)
+                elif action == "goal_resume":
+                    require("previous_session" in record
+                            and goal_events.owned(store, current, session=record["previous_session"])
+                            and current["revision"] == record.get("previous_goal_revision")
+                            and current["digest"] == record.get("goal_digest"),
+                            "goal resumption scope or revision changed")
+                    require(current["status"] in {"ACTIVE", "SUSPENDED", "STOPPED"}, "goal cannot resume")
+                    row = dict(current, session=store.session, revision=current["revision"] + 1, status="ACTIVE",
+                               preference="inherit" if current.get("preference") == "stop" else current.get("preference", "inherit"),
+                               owner_decision_event=key)
+                    # Preserve the original session. Any old job still requires its own normal authorization.
+                    row.setdefault("origin_session", current.get("session"))
+                    goal_events.record(store, state, row, current, "resumed", producer="owner-decision",
+                                       reason="the owner authorized continuation of this goal revision",
+                                       event_id=key, receiver=store.session)
+                else:
+                    require(goal_events.owned(store, current) and current["revision"] == record.get("previous_goal_revision"),
+                            "goal observation scope or revision changed")
+                    observe_goal_result(store, state, current, record, key)
         if action in {"rule_approve", "rule_withdraw"}:
             rule = record.get("rule")
             require(type(rule) is dict and rule.get("project") == store.key,
@@ -8717,15 +8830,19 @@ def goal_request_guard(store, state, job, *, goal_guard=None):
     request_id = job.get("request_id")
     stage_ref = job.get("stage_ref") or {}
     scope = job_recall_scope(job)
-    blockers, named = [], False
+    blockers, stopped = [], []
+    named, admitted = False, False
     for goal in sorted(state.get("decision_goals", {}).values(), key=lambda row: row.get("goal_id", "")):
-        if (goal.get("status") != "ACTIVE" or goal.get("session") != store.session
+        if (goal.get("status") not in {"ACTIVE", "STOPPED", "SUSPENDED"} or goal.get("session") != store.session
                 or goal.get("project") != store.key or goal.get("actor") != store.actor):
             continue
         refs = [row for row in goal.get("request_refs", ()) if row.get("request_id") == request_id]
         if not refs:
             continue
         named = True
+        if goal["status"] in {"STOPPED", "SUSPENDED"}:
+            stopped.append(dict(goal_id=goal["goal_id"], reason=f"the goal is {goal['status'].lower()}"))
+            continue
         if len(refs) != 1:
             blockers.append(dict(goal_id=goal["goal_id"], reason="goal has duplicate request references"))
             continue
@@ -8746,7 +8863,11 @@ def goal_request_guard(store, state, job, *, goal_guard=None):
         permission = decision_goal_eligibility(
             store, state, goal["goal_id"], request_id=request_id, object_id=scope.get("object"),
             stage_id=stage_ref.get("stage_id", ref.get("stage_id")), field=None)
-        blockers += level_blockers(state, stage_ref, permission)
+        holding = level_blockers(state, stage_ref, permission)
+        blockers.extend(holding)
+        admitted |= not holding
+    if stopped and (not admitted or goal_guard and any(item["goal_id"] == goal_guard[0] for item in stopped)):
+        blockers.extend(stopped)
     if not named:
         # A preference of the owner also applies to a request that no goal names.
         blockers += level_blockers(state, stage_ref, owner_level(store, state, job))
@@ -9093,6 +9214,18 @@ def claim_reply(store, job):
                    if state != "RUNNING" else {}))
 
 
+def retain_late_output(state, claimed, output, *, reason):
+    result_digest = digest(output)
+    if any(item.get("claim") == claimed["claim"] and item.get("result_digest") == result_digest
+           for item in state["quarantine"]):
+        return
+    state["quarantine"].append(dict(
+        request_id=claimed["request_id"], claim=claimed["claim"], result_digest=result_digest,
+        result=output, reason=reason, session=claimed["session"],
+        goal_revisions=claimed.get("claim_goal_revisions", {}),
+    ))
+
+
 def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_guard=None):
     observations = {}
     with store.transaction() as state:
@@ -9269,6 +9402,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
         job.update(
             status="CLAIMED", started=time.time(), claim=digest([ident, time.time_ns()]),
             runner_process=dict(pid=os.getpid(), started=time.time()),
+            claim_goal_revisions={row["goal_id"]: row["revision"] for row in eligible_receipt_goals(store, state, job)},
         )
         take_claim(job["claim"])
         stored = None
@@ -9297,9 +9431,12 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             info = os.stat(store.base / "state.json")
             if read == (found := (info.st_ino, info.st_mtime_ns)):
                 return False
-            active = store.snapshot()["jobs"][ident]
+            scopes = store.snapshot()
+            active = scopes["jobs"][ident]
+            require_goal_guard(scopes, goal_guard, ident)
+            require_goal_request_guard(store, scopes, active, goal_guard=goal_guard)
         except (OSError, ValueError, KeyError):
-            return False  # The next transaction of this run reports a journal that no process can read.
+            return True
         read = found
         return ended(active)
 
@@ -9379,6 +9516,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             try:
                 require_goal_request_guard(store, state, active, goal_guard=goal_guard)
             except ValueError as error:
+                retain_late_output(state, job, output, reason=str(error))
                 active.update(status="INTERRUPTED", gap=str(error),
                               recovery_reference=dict(id=ident, action="resume"))
                 return active
@@ -9439,8 +9577,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             if replaced or active["status"] == "INTERRUPTED":
                 cause = "another claim replaced this run" if replaced else active.get("gap") or "the run was interrupted"
                 if "output" in locals():
-                    state["quarantine"].append(dict(request_id=ident, claim=job["claim"], result_digest=digest(output),
-                                                    result=output, reason=cause))
+                    retain_late_output(state, job, output, reason=cause)
                 return dict(job, status="INTERRUPTED", current=False, gap=cause,
                             **(dict(output_digest=digest(output)) if "output" in locals() else {}))
             if active["status"] == "CLAIMED":
@@ -9456,14 +9593,7 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
                     if exc.status == "INTERRUPTED":
                         active["recovery_reference"] = dict(id=ident, action="resume")
                 elif "output" in locals():
-                    state["quarantine"].append(
-                        dict(
-                            request_id=ident,
-                            result_digest=digest(output),
-                            result=output,
-                            reason=str(exc),
-                        )
-                    )
+                    retain_late_output(state, job, output, reason=str(exc))
                     active.update(status="QUARANTINED", gap=str(exc))
                     if getattr(exc, "journal_write", False) and "publication" not in active:
                         active["quarantine_cause"] = "journal_write"
@@ -10242,9 +10372,16 @@ def _continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_r
                             "goal request changed before completion")
                     require_goal_request_guard(store, mutable, current_job,
                                                goal_guard=(current_goal["goal_id"], current_goal["revision"]))
-                current_goal["status"] = "COMPLETED"
-                current_goal["completed"] = time.time()
-                current_goal["verification"] = checked
+                from . import goal_events
+
+                completed = dict(current_goal, status="COMPLETED", completed=time.time(),
+                                 verification=checked, revision=current_goal["revision"] + 1)
+                pins = [dict(kind="operation", id=key, revision=job["revision"], digest=digest(job))
+                        for key, job in jobs.items() if job and job.get("revision") is not None
+                        and key not in current_excluded]
+                goal_events.record(store, mutable, completed, current_goal, "completed", producer="goal-runner",
+                                   reason="the current goal checks and targets passed",
+                                   evidence=pins, receiver=store.session)
         except (KeyError, OSError, TypeError, ValueError) as error:
             complete = False
             blockers.append(dict(request_id=request_id, reason=str(error)))
@@ -12577,6 +12714,10 @@ def recall_page(store, state, text, *, operation=None, task=None, after=None, so
         operation=operation, limit=size, more=recall_command(
             store, repeat, operation=operation, task=task, sources=names, limit="all"),
         described=function if function and function["order"] is not None else None)
+    from . import goal_events
+
+    if deliveries := goal_events.pending(store, state):
+        result["context"]["goal_deliveries"] = deliveries
     for row in page:
         row.pop("hit", None)
     if repeat == "-" and not tool:

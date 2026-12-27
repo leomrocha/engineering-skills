@@ -356,6 +356,12 @@ This command gives the stored record with each text. The decision of an owner ru
 
 A goal run records each decision of the system before its effect. A record holds the action (`continue`, `stop`, `ask`, `leave_out` or `select`), the choice with its alternatives, the reason, the input, the rules, the sources, the level of freedom with the one who set it in `level_set_by`, `flags`, `missing` and `warnings`. `warnings` repeats the open points of the earlier requests of the goal, up to its completion and in the report. No later step changes a record. `intact: false` marks a record that differs from its digest, also in the recall. `intact` is `null` for a record without a digest. The digest gives no protection against a person who writes both. An identical decision adds no record. A request outside a goal gets a record only when a stored receipt or a rule selects its result.
 
+### Read goal transitions and delivery state
+
+The goal journal records the previous revision, project, actor, origin session and affected requests. A verified local worker outcome can remain available on its original claim after a stop or revocation blocks its use. A shared producer can still serve another eligible goal with matching request evidence. An exact `Stop goal GOAL_ID` targets the currently owned goal in this session. A revision preserves its stop until a scoped owner decision authorizes resumption.
+
+Use `eng_sk recall` or the SessionStart context to read the current session’s pending goal delivery IDs. Record an explicit receipt with `eng_sk decide` using `action: "goal_delivery_ack"`, `event_id`, `delivery_id` and `transition_id`. The receiver verifies the project, actor and session before acknowledging. Repeating the same receipt changes nothing. Reading the context leaves the delivery pending until the receiver acknowledges it.
+
 ### Find earlier work by its object
 
 `eng_sk recall TEXT` finds earlier work without a request ID. The text is a request or the name of an object:

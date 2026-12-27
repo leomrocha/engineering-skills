@@ -702,6 +702,9 @@ def prompt_reply(store, event):
             state = store.snapshot()
             if not components.effective(store, state, "hook", components.HOOK):
                 return {}
+            selected = operations.apply_hook_goal_stops(store, selected, event)
+            if selected.get("stopped_goals"):
+                state = store.snapshot()
             return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))

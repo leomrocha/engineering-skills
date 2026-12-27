@@ -52,7 +52,7 @@ def recorded_work(directory, limit=SESSION_TEXT, *, caller=None, snapshot=None):
     writes nothing.
     """
     try:
-        from . import operations
+        from . import goal_events, operations
 
         if caller is None:
             binding = project_binding(directory)
@@ -62,6 +62,7 @@ def recorded_work(directory, limit=SESSION_TEXT, *, caller=None, snapshot=None):
         if not permission(store, state):
             return ""
         found = operations.session_records(store, state)
+        deliveries = goal_events.pending(store, state)
     except Exception as error:
         # A session starts with each kind of journal, also with an unreadable one.
         try:
@@ -70,7 +71,9 @@ def recorded_work(directory, limit=SESSION_TEXT, *, caller=None, snapshot=None):
             reason = "A required registered component is unavailable."
         return f"{RECORDED}unavailable: {reason}"
     lists = {name: found.pop(name) for name in ("unfinished", "failures", "counterexamples", "reported", "other_sessions_next")}
-    if not (found["total"] or found.get("unreadable_records") or lists["other_sessions_next"]):
+    if deliveries:
+        lists["goal_deliveries"] = deliveries
+    if not (found["total"] or found.get("unreadable_records") or lists["other_sessions_next"] or deliveries):
         return ""
     shown = {name: [] for name in lists}
 

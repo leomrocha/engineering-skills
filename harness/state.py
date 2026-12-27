@@ -176,6 +176,9 @@ STAGE_JOURNAL = (
     "decision_preferences",
     "decision_rules",
     "decision_goals",
+    "goal_revisions",
+    "goal_transitions",
+    "goal_deliveries",
     "decision_records",
     "reported_work",
 )

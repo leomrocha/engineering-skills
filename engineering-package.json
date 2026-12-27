@@ -98,6 +98,7 @@
     "harness/dispatch.py",
     "harness/disclosure.py",
     "harness/goal_protection.py",
+    "harness/goal_events.py",
     "harness/memory_report.py",
     "harness/memory_trace.py",
     "harness/acquisition.py",

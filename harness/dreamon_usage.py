@@ -114,11 +114,32 @@ def _dispatch(attempts, events):
         yield row
 
 
-def _goal_rows(goals, events, dispatch, diagnostics):
+def _completion_revisions(state, goals):
+    """Reuse only the prior revision linked by the recorded completion transition."""
+    revisions = {}
+    for event in state.get("goal_transitions", {}).values():
+        identifier = event.get("goal_id")
+        if event.get("kind") != "completed" or identifier not in goals:
+            continue
+        goal, _ = goals[identifier]
+        if goal.get("status") != "COMPLETED" or any(
+            event.get(key) != goal.get(key) for key in ("project", "actor", "session")
+        ) or event.get("goal_revision") != goal["revision"]:
+            continue
+        previous = event.get("previous_revision")
+        original = state.get("goal_revisions", {}).get(identifier, {}).get(str(previous), {})
+        if (previous == goal["revision"] - 1 and original.get("status") == "ACTIVE"
+                and original.get("digest") == goal.get("digest")
+                and all(original.get(key) == goal.get(key) for key in ("project", "actor", "session"))):
+            revisions[identifier] = previous
+    return revisions
+
+
+def _goal_rows(goals, events, dispatch, diagnostics, evidence_revisions):
     """Join verified checks and their time basis to one owned goal revision."""
     index = defaultdict(list)
     by_request = defaultdict(list)
-    owners = {(key, goal.get("revision")) for key, (goal, _) in goals.items()}
+    owners = {(key, evidence_revisions.get(key, goal.get("revision"))) for key, (goal, _) in goals.items()}
     for event in events:
         for key in _owners(event).items():
             index[key].append(event)
@@ -129,7 +150,8 @@ def _goal_rows(goals, events, dispatch, diagnostics):
         key = f"{identifier}@{revision}"
         if type(revision) is not int or revision < 1:
             continue
-        relevant = index[(identifier, revision)]
+        evidence_revision = evidence_revisions.get(identifier, revision)
+        relevant = index[(identifier, evidence_revision)]
         results = [row for row in relevant if row.get("kind") == "goal"]
         completed = [row for row in results if row.get("status") == "complete" and row.get("remaining_count") == 0]
         proof = goal.get("verification")
@@ -190,7 +212,7 @@ def _goal_rows(goals, events, dispatch, diagnostics):
                     if verified:
                         record["verified_at"] = finished
                 record["evidence"].append(submissions[0]["event_id"])
-        linked = [row for row in related if (identifier, revision) in row["_owners"]]
+        linked = [row for row in related if (identifier, evidence_revision) in row["_owners"]]
         record["dispatch_attempts"] = [row["id"] for row in linked]
         retries = {row.get("attempt_id") or row["event_id"] for row in operation_rows
                    if row.get("retry_of") is not None}
@@ -211,10 +233,10 @@ def _goal_rows(goals, events, dispatch, diagnostics):
         yield record
 
 
-def _project(goals, selected, attempts, diagnostics):
+def _project(state, goals, selected, attempts, diagnostics):
     dispatch = list(_dispatch(attempts, selected))
     related = [(attempt.get("request_id"), record) for attempt, record in zip(attempts.values(), dispatch)]
-    outcomes = list(_goal_rows(goals, selected, related, diagnostics))
+    outcomes = list(_goal_rows(goals, selected, related, diagnostics, _completion_revisions(state, goals)))
     for record in dispatch:
         record.pop("_owners")
         record.pop("_attempt")
@@ -239,7 +261,7 @@ def accounting(store, state, selected, attempts, diagnostics, request_id, goal_i
             goals[key] = goal, refs
     if request_id is not None and any(refs != {request_id} for _, refs in goals.values()):
         diagnostics = [*diagnostics, "request filter omits other goal requests"]
-    records = _project(goals, selected, attempts, diagnostics)
+    records = _project(state, goals, selected, attempts, diagnostics)
     outcomes = [r for r in records if r["kind"] == "goal_outcome"]
     dispatch = [r for r in records if r["kind"] == "measurement"]
     summary = _goal_outcomes(records, incomplete=bool(diagnostics))
@@ -292,7 +314,7 @@ def _read(store, row):
                 if isinstance(attempt, dict) and attempt.get("session") == store.session
                 and attempt.get("request_id") in requests}
     _, _, invalid_links, _ = workflow_usage._retry_links([r for r in selected if r.get("kind") == "operation"])
-    records = _project(goals, selected, attempts, [*diagnostics, *invalid_links])
+    records = _project(state, goals, selected, attempts, [*diagnostics, *invalid_links])
     return selected, records
 
 
