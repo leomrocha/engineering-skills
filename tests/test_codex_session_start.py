@@ -126,15 +126,33 @@ class SessionStartTests(unittest.TestCase):
                     request=dict(conditions=dict(object="pump"), input={"value": 1}, conversation="never disclose"))
             state["jobs"]["other"] = dict(state["jobs"][ident], request_id="other", session="another",
                                            request=dict(conditions=dict(object="unrelated secret")))
+        long_id = "long-task-" + "x" * 320
+        with store.transaction() as state:
+            state["jobs"][long_id] = dict(state["jobs"]["proposal-119"], request_id=long_id, completed=120)
         for event in ("startup", "resume", "compact"):
             result = call(self.bound, event)
             context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
-            self.assertLessEqual(len(context), session_start.SESSION_TEXT)
-            self.assertIn("proposal-119", context)
+            self.assertIn(f"eng_sk --session {SESSION} status {long_id}", context)
+            summary, _ = json.JSONDecoder().raw_decode(context.split(session_start.RECORDED, 1)[1])
+            self.assertEqual(summary["unfinished"][0]["task"], long_id)
             self.assertIn("unfinished_omitted", context)
             self.assertIn(session_start.NO_PERMISSION, context)
             self.assertNotIn("never disclose", context)
             self.assertNotIn("unrelated secret", context)
+        clean = {key: value for key, value in os.environ.items()
+                 if key not in {"ENGINEERING_SKILLS_RUNTIME", "ENGINEERING_SKILLS_BINDING"}}
+        def invoke(command, *extra):
+            done = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), *shlex.split(command)[1:], *extra],
+                cwd=store.project, env=clean, text=True, capture_output=True,
+            )
+            self.assertIn(done.returncode, (0, 1), done.stderr)
+            return json.loads(done.stdout)
+
+        task = invoke(summary["unfinished"][0]["open_task"])
+        self.assertEqual(task["status"], "INTERRUPTED")
+        self.assertIn(long_id, json.dumps(task))
+        self.assertEqual(invoke(summary["next"], "--limit", "all")["context"]["unfinished"]["total"], 121)
         cli.control(store, "/eng_sk_hook session off")
         self.assertFalse(call(self.bound, "resume").stdout)
 

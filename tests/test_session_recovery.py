@@ -468,7 +468,6 @@ class SessionStartTests(Recovery):
     def block(self, **env):
         text = self.start(**env)
         self.assertTrue(text.startswith(self.router))
-        self.assertLessEqual(len(text), session_start.SESSION_TEXT)
         lead, _, rest = text[len(self.router):].partition(session_start.RECORDED)
         self.assertEqual(lead, "\n")
         record, _, rule = rest.partition("\n")
@@ -490,8 +489,11 @@ class SessionStartTests(Recovery):
         found = self.block()
         self.assertEqual((found["total"], found["next"]), (2, "eng_sk recall"))
         self.assertEqual(found["unfinished"], [dict(task="open", object=SUBJECTS[0], status="INTERRUPTED", effect=dict(state="unknown"),
-                                                    target="shim.json")])
-        self.assertEqual({row["cause"] for row in found["failures"]}, {RARE, "the process ended"})
+                                                    target="shim.json", open_task="eng_sk status open")])
+        self.assertEqual(len(found["failures"]) + found.get("failures_omitted", 0), 2)
+        full = self.cli("recall", "--limit", "all")["context"]
+        self.assertEqual({row["cause"] for row in full["failures"]["items"]}, {RARE, "the process ended"})
+        self.assertEqual([row["task"] for row in full["unfinished"]["items"]], ["open"])
         self.assertEqual(found["counterexamples"], [dict(operation="audit", reason="a wet joint")])
         self.assertEqual(found["other_sessions_next"][0]["command"], "eng_sk --session one recall")
         self.assertNotIn("hidden cause", json.dumps(found))
@@ -507,9 +509,13 @@ class SessionStartTests(Recovery):
         for text in ("somebody", "hunter2", "parts"):
             self.assertNotIn(text, json.dumps(found))
         self.assertEqual(found["withheld_objects"], 3)
-        self.assertEqual([(row["task"], row["object"]) for row in found["unfinished"]], [(f"open-{number}", None) for number in range(3)])
-        objects = {row["cause"]: row["object"] for row in found["failures"]}
-        self.assertEqual(objects, {"cause 0": None, "cause 1": None, "cause 2": None, RARE: SUBJECTS[0], None: SUBJECTS[1]})
+        self.assertTrue(all(row["object"] is None for row in found["unfinished"]))
+        self.assertEqual(len(found["unfinished"]) + found.get("unfinished_omitted", 0), 3)
+        self.assertEqual(len(found["failures"]) + found.get("failures_omitted", 0), 5)
+        full = self.cli("recall", "--limit", "all")["context"]
+        self.assertEqual({row["task"] for row in full["unfinished"]["items"]}, {f"open-{n}" for n in range(3)})
+        self.assertEqual({row["cause"] for row in full["failures"]["items"]},
+                         {"cause 0", "cause 1", "cause 2", RARE, None})
         self.assertEqual([row["failure_codes"] for row in found["failures"] if row["cause"] is None], [["valueerror"]])
 
     def test_a_long_list_leaves_room_for_a_rare_cause(self):

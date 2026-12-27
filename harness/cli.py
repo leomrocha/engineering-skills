@@ -986,7 +986,7 @@ def main(argv=None):
 
         return kb_stats(argv[1:])
     args = command_parser().parse_args(argv)
-    span = token = wire = None
+    span = token = wire = store = None
     failed = observed = False
     try:
         # The contract belongs to the package. It needs no project and no journal.
@@ -1044,6 +1044,11 @@ def main(argv=None):
             request_id=getattr(args, "request_id", None),
             source="stdin" if args.action in {"prepare", "execute"} else None,
         )
+        from .flags import refusal
+
+        diagnostic.update(refusal(exc, input_source="stdin" if span is not None and
+                                  "request_wire_bytes" in span.metrics else None,
+                                  store=store, request_id=getattr(args, "request_id", None)))
         failed = True
         observed = getattr(exc, "_engsk_observed", False)
         wire = json.dumps(diagnostic) + "\n"

@@ -400,7 +400,6 @@ class SessionAndDefectTests(Reported):
                 "failures=[dict(cause=f'cause {number} ' + 'c' * 200)]))")
         subprocess.run([sys.executable, "-B", "-c", code], cwd=self.project, env=dict(os.environ, PYTHONPATH=str(ROOT)), check=True)
         text = session_start.recorded_work(self.project)
-        self.assertLessEqual(len(text), session_start.SESSION_TEXT)
         value = json.loads(text.split("\n")[0].removeprefix(session_start.RECORDED))
         self.assertEqual(len(value["reported"]) + value["reported_omitted"], 60)
         self.assertEqual(len(value["failures"]) + value["failures_omitted"], 60)

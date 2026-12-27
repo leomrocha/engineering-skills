@@ -17,7 +17,7 @@ def serve(store):
         span = Boundary(store, "mcp", "actions", line)
         observed = False
         ident = None
-        action = request_id = None
+        action = request_id = effect = None
         try:
             try:
                 event = json.loads(line)
@@ -85,7 +85,11 @@ def serve(store):
             response = dict(jsonrpc="2.0", id=ident, result=result)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             observed = getattr(exc, "_engsk_observed", False)
+            from .flags import refusal
+
             diagnostic = operations.safe_failure(exc, operation=action, request_id=request_id)
+            diagnostic.update(refusal(exc, store=store, request_id=request_id, operation=action,
+                                      read_only=effect == "read"))
             response = dict(jsonrpc="2.0", id=ident,
                             error=dict(code=-32602, message=diagnostic["reason"], data=diagnostic))
         wire = json.dumps(response) + "\n"

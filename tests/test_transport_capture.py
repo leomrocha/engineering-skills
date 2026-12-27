@@ -132,6 +132,113 @@ class Transport(unittest.TestCase):
                 with self.subTest(platform=platform), patch.object(boundary.sys, "platform", platform):
                     self.assertEqual(boundary.process_peak_memory(), expected)
 
+    def test_cli_refusal_adds_independent_flags_without_changing_normal_reply(self):
+        for text, expected_code in (('{"prompt":"fixture","hook_event_name":"Other"}', 0), ('{', 2)):
+            out, errors = io.StringIO(), io.StringIO()
+            with patch.object(cli, "Store", return_value=self.store), patch.object(cli, "prompt_hook", return_value={}), \
+                    patch("sys.stdin", io.StringIO(text)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
+                self.assertEqual(cli.main(["hook"]), expected_code)
+            if expected_code == 0:
+                self.assertNotIn("check_scope", json.loads(out.getvalue()))
+            else:
+                diagnostic = next(json.loads(line) for line in errors.getvalue().splitlines() if line.startswith("{"))
+                self.assertEqual(diagnostic["status"], "BLOCKED")
+                self.assertEqual(diagnostic["result"], "UNDETERMINED")
+                self.assertEqual(diagnostic["information"], "COMPLETE")
+                self.assertEqual(diagnostic["validity"], [])
+                self.assertIn("standard input", diagnostic["continuation"]["next_action"])
+
+    def test_action_rpc_keeps_error_envelope_and_separates_missing_information(self):
+        lines = "\n".join(json.dumps(value) for value in [
+            {"jsonrpc":"2.0", "id":1, "method":"ping"},
+            {"jsonrpc":"2.0", "id":2},
+        ])
+        wire = io.StringIO()
+        with patch("sys.stdin",io.StringIO(lines)), contextlib.redirect_stdout(wire):
+            action_mcp.serve(self.store)
+        normal, refused = [json.loads(line) for line in wire.getvalue().splitlines()]
+        self.assertEqual(normal, {"jsonrpc":"2.0", "id":1, "result":{}})
+        self.assertEqual(refused["error"]["code"], -32602)
+        data = refused["error"]["data"]
+        self.assertEqual(data["result"], "UNDETERMINED")
+        self.assertEqual(data["information"], "INCOMPLETE")
+        self.assertEqual(data["missing"][0]["field"], "method")
+        self.assertEqual(data["validity"], [])
+
+    def test_knowledge_rpc_preserves_legacy_error_and_flags_negotiated_refusal(self):
+        from concurrent.futures import Future
+        from types import SimpleNamespace
+
+        future = Future()
+        future.set_exception(TimeoutError("fixture deadline"))
+        negotiation = SimpleNamespace(
+            VERSION="1", CAPABILITIES={"facts"},
+            start=lambda name,args: ({k:v for k,v in args.items() if k != "operation_version"},
+                                     "operation_version" in args),
+            vocabulary_request=lambda *args: None,
+            finish=lambda name,data,version: data,
+            version_fields=lambda name,version: {"operation_version":version},
+        )
+        lines = [{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1"}},
+                 {"jsonrpc":"2.0","method":"notifications/initialized"}]
+        for ident, arguments in ((2, {"kb":"engineering"}), (3, {"kb":"engineering"}),
+                                 (4, {"kb":"engineering", "operation_version":"1"}),
+                                 (5, {"operation_version":"1"}),
+                                 (6, {"kb":"engineering", "operation_version":"1"})):
+            lines.append({"jsonrpc":"2.0", "id":ident, "method":"tools/call",
+                          "params":{"name":"facts", "arguments":arguments}})
+        wire = io.StringIO()
+        query = unittest.mock.Mock(side_effect=[{"rows":[]}, FileNotFoundError("local fixture absent"),
+                                                 FileNotFoundError("local fixture absent"), future])
+        resource_mcp.serve(None, query, instream=io.StringIO("\n".join(map(json.dumps, lines))),
+                           outstream=wire, schemas={"facts": ("Read facts", "kb", "kb")}, negotiation=negotiation)
+        _, valid, legacy, versioned, missing, asynchronous = [json.loads(line) for line in wire.getvalue().splitlines()]
+        self.assertEqual(valid["result"]["structuredContent"], {"result":{"rows":[]}})
+        self.assertFalse(valid["result"]["isError"])
+        self.assertEqual(legacy["result"], {"isError":True, "content":[{"type":"text","text":"local fixture absent"}]})
+        reply = versioned["result"]["structuredContent"]["result"]
+        self.assertEqual(reply["operation_version"], "1")
+        self.assertEqual(reply["outcome"], "refused")
+        self.assertEqual(reply["result"], "UNDETERMINED")
+        self.assertEqual(reply["information"], "INCOMPLETE")
+        self.assertEqual(reply["validity"], [])
+        self.assertEqual(reply["continuation"]["operation"], "facts")
+        incomplete = missing["result"]["structuredContent"]["result"]
+        self.assertEqual(incomplete["information"], "INCOMPLETE")
+        self.assertEqual(incomplete["missing"][0]["field"], "kb")
+        delayed = asynchronous["result"]["structuredContent"]["result"]
+        self.assertEqual(delayed["operation_version"], "1")
+        self.assertEqual(delayed["missing"][0]["field"], "operation completion receipt")
+
+    def test_knowledge_standalone_errors_do_not_require_harness(self):
+        import builtins
+
+        importer = builtins.__import__
+
+        def unavailable(name, *args, **kwargs):
+            if name == "harness.flags":
+                raise ModuleNotFoundError(name)
+            return importer(name, *args, **kwargs)
+
+        wire = io.StringIO()
+        with patch("builtins.__import__", side_effect=unavailable):
+            resource_mcp.serve(None, None, instream=io.StringIO("{"), outstream=wire)
+        reply = json.loads(wire.getvalue())
+        self.assertEqual(reply["error"]["code"], -32700)
+        self.assertNotIn("data", reply["error"])
+
+    def test_refusal_status_recovery_requires_current_owned_request(self):
+        from harness import flags
+        request = "fixture-job"
+        with self.store.transaction() as state:
+            state["jobs"][request] = {"project": self.store.key, "actor": self.store.actor, "session": self.store.session}
+        own = flags.refusal(TimeoutError(), store=self.store, request_id=request)
+        other = flags.refusal(TimeoutError(), store=Store(self.root, session="other"), request_id=request)
+        self.assertEqual(own["continuation"]["status"], "check_required")
+        self.assertIn("status fixture-job", own["continuation"]["command"])
+        self.assertEqual(other["continuation"]["status"], "unavailable")
+        self.assertNotIn(request, json.dumps(other))
+
     def test_interruption_and_completion_share_one_attempt(self):
         for channel in ("cli", "hook", "mcp"):
             span = Boundary(self.store, channel)

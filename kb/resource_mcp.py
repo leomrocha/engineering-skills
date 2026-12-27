@@ -170,7 +170,9 @@ def validate_arguments(name, args, schemas):
     if unknown or missing:
         found = (['unknown argument: ' + ', '.join(unknown)] if unknown else []) + (
             ['missing argument: ' + ', '.join(missing)] if missing else [])
-        raise ValueError('missing or unknown query input for ' + name + ': ' + '; '.join(found) + '; ' + accepted)
+        error = ValueError('missing or unknown query input for ' + name + ': ' + '; '.join(found) + '; ' + accepted)
+        error._engsk_missing_fields = tuple(missing)
+        raise error
     for key, value in args.items():
         expected = FIELD_TYPES.get(key, TEXT)[1]
         if type(value) not in (expected if isinstance(expected, tuple) else (expected,)):
@@ -365,6 +367,16 @@ class PackageFiles:
         return f'the file {path.name} {cause}',False
 
 
+
+def refusal_fields(error, **scope):
+    """Extend supported error envelopes when the optional harness is installed."""
+    try:
+        from harness.flags import refusal
+    except ImportError:
+        return {}
+    return refusal(error, **scope)
+
+
 def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None,negotiation=None,boundary=None):
     package=package or PackageFiles()
     inp=instream or sys.stdin
@@ -378,13 +390,24 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
         if span is not None:
             span.finish(wire, "error" in message or message.get("result", {}).get("isError"), observed=observed)
 
-    def send_future(future, ident, tool, span):
+    def refused_tool(exc, tool, requested):
+        reason = package.reason(exc, tool)
+        if (negotiation and tool in negotiation.CAPABILITIES and isinstance(requested, dict)
+                and 'operation_version' in requested):
+            version = negotiation.VERSION if requested['operation_version'] == negotiation.VERSION else None
+            data = dict(outcome='refused', reason=reason, **negotiation.version_fields(tool, version))
+            data.update(refusal_fields(exc, operation=tool, read_only=True))
+            return dict(tool_result(data), isError=True)
+        return tool_error(reason)
+
+    def send_future(future, ident, tool, span, projection, requested):
         observed = False
         try:
-            response = tool_result(future.result())
+            data = future.result()
+            response = tool_result(projection(data) if projection else data)
         except Exception as exc:
             observed = getattr(exc, "_engsk_observed", False)
-            response = tool_error(package.reason(exc, tool))
+            response = refused_tool(exc, tool, requested)
         send(dict(jsonrpc='2.0',id=ident,result=response), span, observed)
 
     initialized=False
@@ -438,22 +461,19 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                     bundled = negotiation.vocabulary_request(name, args, versioned) if negotiation else None
                     if bundled is None:
                         validate_arguments(name, args, schemas)
-                    projection = (lambda data: negotiation.finish(name, data, True)) if versioned else None
+                    projection = (lambda data, tool=name: negotiation.finish(tool, data, True)) if versioned else None
                     with measure_projection(projection):
                         data = query(db, name, args)
                     if isinstance(data, Future):
-                        data.add_done_callback(lambda finished, ident=ident, name=name, span=span: send_future(finished, ident, name, span))
+                        data.add_done_callback(
+                            lambda finished, ident=ident, name=name, span=span, project=projection, request=requested:
+                            send_future(finished, ident, name, span, project, request)
+                        )
                         continue
                     response = tool_result(projection(data) if projection else data)
                 except Exception as exc:
                     observed = getattr(exc, "_engsk_observed", False)
-                    reason = package.reason(exc,name)
-                    response=tool_error(reason)
-                    if (negotiation and name in negotiation.CAPABILITIES and isinstance(requested, dict)
-                            and 'operation_version' in requested):
-                        version = negotiation.VERSION if requested['operation_version'] == negotiation.VERSION else None
-                        data = dict(outcome='refused', reason=reason, **negotiation.version_fields(name, version))
-                        response = dict(tool_result(data), isError=True)
+                    response = refused_tool(exc, name, requested)
             else:
                 raise LookupError('method not found')
             msg=dict(jsonrpc='2.0',id=ident,result=response)
@@ -462,5 +482,6 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                 -32602 if isinstance(exc,(*REFUSALS,LookupError)) else -32603)
             text=('the request has too many nested lists or objects to be read' if request is None and isinstance(exc,RecursionError)
                   else str(exc) if isinstance(exc,LookupError) else package.reason(exc))
-            msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=text))
+            data = refusal_fields(exc)
+            msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=text, **({'data': data} if data else {})))
         send(msg, span, observed)

@@ -30,8 +30,8 @@ root = pathlib.Path(os.environ['CLAUDE_PLUGIN_ROOT'])
 text = pathlib.Path(root, %r).read_text(encoding='utf-8')
 try:
     sys.path.insert(0, str(root))
-    from harness.session_start import SESSION_TEXT, recorded_work
-    work = recorded_work(os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd(), SESSION_TEXT - len(text) - 1)
+    from harness.session_start import recorded_work
+    work = recorded_work(os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd())
 except Exception as error:
     work = 'Recorded work of this project: unavailable: ' + type(error).__name__
 if work:

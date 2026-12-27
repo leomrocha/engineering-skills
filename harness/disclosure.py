@@ -292,6 +292,13 @@ def _progressive_reply(store, state, payload, render_reply, scope):
     optional = {"goal_routes", "recall", "goal_evidence", "unrouted_goals", "source_spans",
                 "optional_evidence_order", "detail", "goal_route_guidance", "evidence"}
     summary = {name: value for name, value in payload.items() if name not in optional}
+    if groups.get("recall"):
+        from .operations import MANDATORY_KINDS
+
+        required = [row["value"] for row in groups["recall"] if isinstance(row["value"], dict)
+                    and isinstance(row["value"].get("reference"), dict)
+                    and row["value"]["reference"].get("kind") in MANDATORY_KINDS]
+        summary.update(recall=required, more_references=len(required) < len(groups["recall"]))
     summary.update(fields)
     if scope["effects"]:
         summary["status"] = fields["continuation_status"]

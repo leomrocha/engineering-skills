@@ -3781,6 +3781,7 @@ def recall_fit(payload, related, render, *, complete=False):
     rules, conflicts = (sum(row["reference"]["kind"] == kind for row in rows) for kind in MANDATORY_KINDS)
     limits = list(dict.fromkeys(row["text"] for row in related["exclusions"]))
     withheld = related["withheld_exclusions"]
+    commands = related.get("commands") or ("eng_sk recall",)
 
     def reply(shown, command, given=(), refuted=(), sessions=(), named=()):
         fields = dict(recall=rows[:shown], recall_total=total, more_references=given_rows[shown] < total)
@@ -3799,7 +3800,7 @@ def recall_fit(payload, related, render, *, complete=False):
             fields["recall_exclusions_omitted"] = omitted
         if shown < len(rows) or omitted or cases or unnamed:
             fields["recall_next"] = command
-            if command == related["commands"][-1]:
+            if related.get("commands") and command == commands[-1]:
                 fields["recall_input"] = RECALL_INPUT
         if shown < rules:
             fields["recall_rules_omitted"] = rules - shown
@@ -3816,7 +3817,7 @@ def recall_fit(payload, related, render, *, complete=False):
         return render({**payload, **fields})
 
     if complete:
-        return reply(len(rows), related["commands"][0], limits, reasons, related["other_sessions_next"], related["diagnostics"])
+        return reply(len(rows), commands[0], limits, reasons, related["other_sessions_next"], related["diagnostics"])
 
     from .disclosure import hook_limits
     budget, references = hook_limits()
@@ -3825,7 +3826,7 @@ def recall_fit(payload, related, render, *, complete=False):
     def fits(value):
         return hook_size(value) <= budget
 
-    command = next((item for item in related["commands"] if fits(reply(0, item))), None)
+    command = next((item for item in commands if fits(reply(0, item))), None)
     if command is None:
         return None, ()
     best, given, refuted, sessions, named, placed = reply(0, command), [], [], [], [], 0
@@ -4129,6 +4130,11 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
             complete = recall_fit(dict(selected, work=forms[0]), related, dict, complete=True)
             scope = prompt_continuation_scope(store, state, complete, [(selected, found)], context)
             if disclosure.progressive(complete):
+                if commands := related.get("commands"):
+                    command = commands[0]
+                    complete.setdefault("recall_next", command)
+                    if command == commands[-1]:
+                        complete.setdefault("recall_input", RECALL_INPUT)
                 return disclosure.render(store, state, complete, render, budget=budget, size=hook_size, scope=scope)
             skill_refs = selected.get("skill_references", ())
             recall_rows = len(complete["recall"])
