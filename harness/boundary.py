@@ -10,6 +10,14 @@ import time
 _active = ContextVar("transport_request", default=None)
 
 
+def command_invocation(store, operation):
+    """Only the outer CLI operation can claim its host invocation."""
+    span = _active.get()
+    if span and span.store is store and span.channel == "cli" and span.operation == operation:
+        return span.tool_use_id
+    return None
+
+
 def read_input(stream):
     text = stream.read()
     span = _active.get()
@@ -67,6 +75,7 @@ class Boundary:
 
     def __init__(self, store, channel, operation=None, incoming=None, *, single_process=False, connection=None):
         self.connection = connection
+        self.tool_use_id = None
         self.store, self.channel, self.operation = store, channel, operation
         self.started = datetime.now(timezone.utc).isoformat()
         self.clock = time.monotonic_ns()
@@ -177,7 +186,7 @@ class Boundary:
                 try:
                     from .failure_observation import observe
                     observe(self.store, self.channel, outcome, source_event_id=self.identifier,
-                            operation=self.operation, host_session=self.store.session)
+                            operation=self.operation, host_session=self.store.session, tool_use_id=self.tool_use_id)
                 except Exception as error:
                     print("failure observation gap:", type(error).__name__, file=sys.stderr)
             self.record(outcome, request_id)

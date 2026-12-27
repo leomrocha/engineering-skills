@@ -112,7 +112,7 @@ def recover(store):
 
 
 def observe(store, channel, outcome, *, source_event_id=None, operation=None, code=None,
-            host_session=None, goal_revisions=None, case=None, retry_of=None, dispatch=True):
+            host_session=None, goal_revisions=None, case=None, retry_of=None, dispatch=True, tool_use_id=None):
     """Observe one typed outcome through the existing owner-controlled recorder."""
     if (type(channel) is not str or channel not in CHANNELS or type(outcome) is not str
             or (outcome not in FAILURES and not (outcome in {"VERIFIED", "ACKNOWLEDGED"} and retry_of))):
@@ -131,10 +131,14 @@ def observe(store, channel, outcome, *, source_event_id=None, operation=None, co
                            host_session=host_session, case=case, retry_of=retry_of).items():
         if incidents._identifier(value):
             fields[key] = value
+    if channel in {"cli", "tool"} and incidents._identifier(tool_use_id) and "host_session" in fields:
+        fields["tool_use_id"] = tool_use_id
     if incidents._valid_goal_revisions(goal_revisions):
         fields["goal_revisions"] = goal_revisions
     source = fields.get("source_event_id") or incidents._event_id(store, "failure.observation", {})
     ident = digest([store.key, fields.get("host_session") or store.session, channel, fields.get("operation"), source])[:32]
+    if "tool_use_id" in fields:
+        ident = digest([ident, tool_use_id])[:32]
     observed_at = datetime.now(timezone.utc).isoformat()
     created = False
     try:
@@ -200,12 +204,25 @@ def same_scope(previous, row):
                                          "request_id", "stage_id", "goal_id", "goal_revision", "work_revision", "target"))
 
 
+def occurrence(row, first):
+    """Keep distinct receipts while selecting one log case per explicit host invocation."""
+    ident = row["event_id"]
+    tool = row.get("tool_use_id")
+    host = row.get("host_session")
+    if (row.get("kind") == "failure.observation" and row.get("outcome") == "FAILED"
+            and row.get("channel") in {"tool", "cli"} and not row.get("retry_of")
+            and incidents._identifier(tool) and incidents._identifier(host)):
+        return first.setdefault((row["project"], host, tool), ident)
+    return ident
+
+
 def todo(store):
     """Read the owner-private incident TODO view from the evidence stream."""
     rows = (event for event, _, _ in incidents.frames(incidents.read_capture(store))
             if event and event.get("project") == store.key and event.get("kind") in {"failure.observation", "reply.finding", "interaction.signal", "operation"})
     seen = set()
     cases, conflicts, followups = {}, [], []
+    first, aliases = {}, {}
     for row in rows:
         ident = row["event_id"]
         if ident in seen:
@@ -227,20 +244,30 @@ def todo(store):
                                 **{k: row[k] for k in ("spans", "revision", "source_event_id", "order_ref",
                                                       "start", "end", "count", "detector") if k in row})
         elif outcome in FAILURES:
+            primary = occurrence(row, first)
+            if row.get("tool_use_id"):
+                receipt = {key: row.get(key) for key in ("event_id", "source_event_id", "operation", "channel", "code")}
+                if primary != ident:
+                    cases[primary]["sources"].append(receipt)
+                    aliases[ident] = (primary, row)
+                    continue
             cases[ident] = dict(event_id=ident, status=outcome, channel=row.get("channel"),
                                 operation=row.get("operation"), code=row.get("code"), session=row.get("session"),
                                 host_session=row.get("host_session"), goal_revisions=row.get("goal_revisions"),
                                 recurrence_of=None, verified_remedies=[], acknowledgments=[],
                                 **{key: row.get(key) for key in ("request_id", "stage_id", "goal_id", "goal_revision",
                                                                 "work_revision", "target")})
+            if row.get("tool_use_id"):
+                cases[ident].update(tool_use_id=row["tool_use_id"], sources=[receipt])
         if row.get("retry_of") or outcome == "VERIFIED" and kind != "operation":
             followups.append((row, outcome))
 
     unmatched = []
     for row, outcome in followups:
         ident, prior_id = row["event_id"], row.get("retry_of")
-        previous = cases.get(prior_id)
-        consistent = prior_id != ident and same_scope(previous, row)
+        primary, reference = aliases.get(prior_id, (prior_id, cases.get(prior_id)))
+        previous = cases.get(primary)
+        consistent = primary != ident and same_scope(reference, row)
         if outcome == "VERIFIED":
             checked = row["kind"] != "operation" or not row.get("reported_status") and (
                 row.get("expected") is not None and row.get("actual") is not None)
@@ -251,6 +278,6 @@ def todo(store):
         elif outcome == "ACKNOWLEDGED" and consistent:
             previous["acknowledgments"].append(ident)
         elif outcome in FAILURES and consistent and previous["status"] in FAILURES:
-            cases[ident]["recurrence_of"] = prior_id
+            cases[ident]["recurrence_of"] = primary
     return dict(incidents=list(cases.values()), todo=[row for row in cases.values() if not row["verified_remedies"]],
                 conflicts=conflicts, unmatched_remedies=unmatched)

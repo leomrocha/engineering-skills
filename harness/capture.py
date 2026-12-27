@@ -288,10 +288,11 @@ def _materialized(rows, project, message_text=False):
 
     `rows` holds each event of the capture file with its end position. None in place of an entry marks an open submission.
     """
-    from .failure_observation import FAILURES, same_scope
+    from .failure_observation import FAILURES, occurrence, same_scope
 
     seen, signals, messages, routed, failures, observations = set(), {}, {}, set(), {}, {}
     kept = []
+    first, primary = {}, {}
     for event, end in rows:
         if event["event_id"] in seen:
             continue
@@ -310,6 +311,7 @@ def _materialized(rows, project, message_text=False):
             failures[event["event_id"]] = (event, end, previous[2] if consistent else event["event_id"])
         elif kind == "failure.observation" and event.get("outcome") in FAILURES:
             observations[event["event_id"]] = (event, end)
+            primary[event["event_id"]] = occurrence(event, first)
     started = set()
     for event, end in kept:
         kind = event.get("kind")
@@ -341,7 +343,7 @@ def _materialized(rows, project, message_text=False):
             description += f" Evidence event: {ident}."
             previous, prior_end = observations.get(event.get("retry_of"), (None, 0))
             consistent = same_scope(previous, event)
-            if outcome in FAILURES:
+            if outcome in FAILURES and primary[ident] == ident:
                 yield dict(base, kind="failure", component=name, event_id=ident, case=event.get("case") or ident,
                            outcome="not fixed", text=description), end
             elif outcome == "CONFLICT":
@@ -349,7 +351,7 @@ def _materialized(rows, project, message_text=False):
                            text=f"{description} Earlier evidence: {event.get('conflicts_with')}."), end
             elif outcome == "VERIFIED" and consistent:
                 yield dict(base, kind="correction", component=name, event_id=ident,
-                           case=previous.get("case") or previous["event_id"], outcome="fixed",
+                           case=previous.get("case") or primary[previous["event_id"]], outcome="fixed",
                            text=f"{description} Prior failure: {previous['event_id']}."), max(end, prior_end)
         elif (kind == "work.reported" and event.get("status") == "REPORTED"
               and type(event.get("failures")) is int and event["failures"] > 0):

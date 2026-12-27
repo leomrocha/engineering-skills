@@ -17,11 +17,14 @@ flowchart LR
     C --> E[Append-only evidence stream]
     C -->|Append fails| P[Owner-private pending store]
     P -->|Collect with original event identity| E
-    E --> L[Append-only project log]
-    E --> T[Derived incident and TODO views]
+    E --> J[Group failed receipts by explicit project, host session and tool invocation]
+    J --> L[Append-only project log]
+    J --> T[Derived incident and TODO views]
 ```
 
-The same source identity, thread, channel and operation identify one occurrence. Repeat delivery preserves the first record. A contradictory receipt creates a conflict and leaves the first record available. A new source identity can record recurrence. A verified retry links to the earlier occurrence only when both records share the project, session, channel, operation and goal revisions. A scoped acknowledgment appears in the derived view and leaves the occurrence open until a verified remedy arrives. The TODO view keeps unverified occurrences open. If recovery appends an occurrence after its remedy, the view links them by identity and matching scope after both records reach the stream. The project-log collector appends the checked correction after its original failure. If collection stops between those entries, the cursor resumes with the remaining corrections at the same evidence position.
+A host that knows the tool invocation ID can set `ENGINEERING_SKILLS_TOOL_USE_ID` for one command process and pass the same host session with `eng_sk --session SESSION ...`. Use a fresh invocation ID for every attempt. The CLI consumes the variable before starting child processes. A matching `PostToolUseFailure` carries that `tool_use_id` and `session_id`. The incident and project log readers group the failed observations into one case. The TODO entry lists the separate command and callback receipts under `sources`. A verified remedy must match the specific receipt it cites. Without a shared identity the readers keep the reports separate. A missing callback supplies no evidence.
+
+The same source identity, thread, channel and operation identify one occurrence within that invocation. Repeat delivery preserves the first record. A contradictory receipt creates a conflict and leaves the first record available. A new source identity can record recurrence. A verified retry links to the earlier occurrence only when both records share the project, session, channel, operation and goal revisions. A scoped acknowledgment appears in the derived view and leaves the occurrence open until a verified remedy arrives. The TODO view keeps unverified occurrences open. If recovery appends an occurrence after its remedy, the view links them by identity and matching scope after both records reach the stream. The project-log collector appends the checked correction after its original failure. If collection stops between those entries, the cursor resumes with the remaining corrections at the same evidence position.
 
 The recorder stores scope and operational codes without copying error messages or tool data. The owner can separately enable `message_text` for private reply and complaint text. Complaint records then preserve the exact matched excerpt as a reversible JSON string. Wording signals and complaint excerpts provide evidence of language. Effect and authority claims require typed evidence from the owning operation.
 

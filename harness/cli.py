@@ -5,6 +5,7 @@ from .boundary import Boundary, read_input
 from contextvars import ContextVar
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -964,6 +965,7 @@ def command_parser():
 
 def main(argv=None, *, dreamon_host=None):
     process_entry = argv is None
+    tool_use_id = os.environ.pop("ENGINEERING_SKILLS_TOOL_USE_ID", None) if process_entry else None
     raw_args = sys.argv[1:] if process_entry else list(argv)
     first = 2 if raw_args[:1] == ["--session"] else 0
     direct_dreamon = raw_args[first:first + 1] == [catalogue.DREAMON_SLASH]
@@ -1004,6 +1006,8 @@ def main(argv=None, *, dreamon_host=None):
         if store is not None and not inspection:
             span = Boundary(store, "hook" if args.action == "hook" else "cli",
                             "dreamon" if direct_dreamon else args.action, single_process=process_entry)
+            if args.session and span.channel == "cli":
+                span.tool_use_id = tool_use_id
             span.metric("argument_bytes", sum(len(arg.encode("utf-8", "surrogatepass")) for arg in raw_args), "bytes")
             span.pin_request(getattr(args, "request_id", None))
             token = span.bind()

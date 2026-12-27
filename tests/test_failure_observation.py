@@ -114,6 +114,44 @@ class FailureObservationTests(unittest.TestCase):
         self.assertEqual([(r["channel"], r["outcome"]) for r in rows], [("tool", "FAILED"), ("worker", "INTERRUPTED")])
         self.assertNotIn("private message", self.events.read_text())
 
+    def test_command_and_host_share_only_the_explicit_invocation(self):
+        import contextlib
+        import io
+        from harness import cli
+
+        def command(ident):
+            with patch.object(cli, "Store", return_value=self.store), patch(
+                    "sys.argv", ["eng_sk", "--session", "thread-1", "recall", "--limit", "0"]), patch.dict(
+                    "os.environ", ENGINEERING_SKILLS_TOOL_USE_ID=ident), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(), 2)
+
+        def callback(ident, event, thread="thread-1"):
+            incidents.capture_host_result(self.store, dict(hook_event_name="PostToolUseFailure",
+                tool_use_id=ident, event_id=event, session_id=thread, tool_name="Bash"))
+
+        command("invocation-1")
+        self.assertEqual(len(failure.todo(self.store)["todo"]), 1)
+        callback("invocation-1", "event-a")
+        callback("invocation-1", "event-a")
+        callback("invocation-1", "event-b")
+        item, = failure.todo(self.store)["todo"]
+        self.assertEqual({s["operation"] for s in item["sources"]}, {"recall", "Bash"})
+        self.assertEqual(len(item["sources"]), 3)
+        self.assertEqual(capture.collect(self.store)["kinds"]["failure"], 1)
+        callback("invocation-2", "event-c")
+        command("invocation-2")
+        callback("invocation-1", "event-d", "other-thread")
+        view = failure.todo(self.store)
+        self.assertEqual(sorted(len(row["sources"]) for row in view["todo"]), [1, 2, 3])
+        self.assertEqual(view["conflicts"], [])
+        self.assertEqual(capture.collect(self.store)["kinds"]["failure"], 2)
+        secondary = next(s for s in item["sources"] if s["source_event_id"] == "event-a")
+        remedy = failure.observe(self.store, "tool", "VERIFIED", operation="Bash", host_session="thread-1",
+                                 retry_of=secondary["event_id"], source_event_id="check-a")
+        self.assertEqual(failure.todo(self.store)["incidents"][0]["verified_remedies"], [remedy["event_id"]])
+        self.assertEqual(len(failure.todo(self.store)["todo"]), 2)
+        self.assertEqual(capture.collect(self.store)["kinds"], {"correction": 1})
+
     def test_host_result_uses_real_callback_fields_and_ignores_replay(self):
         event = dict(hook_event_name="PostToolUseFailure", event_id="tool-error", session_id="thread-1",
                      cwd=str(self.store.project), tool_name="read", error="private message")

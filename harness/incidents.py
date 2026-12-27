@@ -354,6 +354,10 @@ def observed(store, name, run, given=None):
     except ImportError:
         observe = None
 
+    from .boundary import command_invocation
+
+    invocation = command_invocation(store, name)
+    link = dict(tool_use_id=invocation, host_session=store.session) if _identifier(invocation) else {}
     source = secrets.token_hex(16)
     started = time.monotonic()
 
@@ -371,14 +375,16 @@ def observed(store, name, run, given=None):
     def inspect(reply, channel):
         declared = reply.get("status") if isinstance(reply, dict) else None
         if observe is not None and isinstance(declared, str):
-            observe(store, channel, declared.upper(), source_event_id=source, operation=name)
+            observe(store, channel, declared.upper(), source_event_id=source, operation=name,
+                    **(link if channel == "tool" else {}))
 
     def failed(error, channel, outcome="FAILED"):
         log("refused")
         if observe is None:
             return
         receipt = observe(store, channel, outcome, source_event_id=source,
-                          operation=name, code=type(error).__name__ if error is not None else "cancelled")
+                          operation=name, code=type(error).__name__ if error is not None else "cancelled",
+                          **(link if channel == "tool" else {}))
         if error is not None and hasattr(error, "__dict__") and receipt["status"] in {"RECORDED", "PENDING", "REPEATED"}:
             error._engsk_observed = True
 
@@ -772,7 +778,8 @@ def capture_host_result(store, event):
     if outcome == "FAILED":
         operation = event.get("tool_name")
         observe(store, channel, outcome, source_event_id=source, host_session=host,
-                operation=operation if _identifier(operation) else name, code="host_tool_failure")
+                operation=operation if _identifier(operation) else name, code="host_tool_failure",
+                tool_use_id=event.get("tool_use_id"))
     else:
         tool = event.get("tool_name") if channel == "tool" else None
         emit(store, "host.result", channel=channel, hook_event_name=name,
