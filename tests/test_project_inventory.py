@@ -555,6 +555,14 @@ class ProjectInventoryTests(unittest.TestCase):
         located = {row["title"].split(".")[-1]: row["reference"]["id"] for row in rows}
         expected = {"valid_global": 2, "valid_local": 1, "valid_comprehension_outer": 1,
                     "hook": 1, "opposite": 0, "merged": 0, "before_local_import": 0, "unrelated": 0, "caught": 0, "captured": 0, "attached": 0}
+        from harness import software_inventory
+        review = software_inventory.read(self.store, dict(
+            files=["pkg/commands.py", "pkg/lexical.py"], symbol="pkg.commands.parse"))
+        direct = Counter(e["source"].split(".")[-1] for e in review["edges"]
+                         if e["target"] == "pkg.commands.parse" and e["relation"] in ("return call", "call"))
+        self.assertEqual(direct, Counter(expected))
+        self.assertTrue(any(row.get("reason") == "no preceding import binds this receiver"
+                            for row in review["unknown"]))
         for caller, count in expected.items():
             with self.subTest(caller=caller):
                 result = inventory.impact(self.store, ident=located[caller], direction="forward")

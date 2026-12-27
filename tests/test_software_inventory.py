@@ -39,6 +39,15 @@ class SoftwareInventory(unittest.TestCase):
         self.assertTrue(any(name.endswith("test_real_caller_explicit_agent") for name in row["tests"]))
         self.assertIn("no revision-bound", row["execution"])
 
+    def test_mutation_through_a_second_import_invalidates_the_module_receiver(self):
+        self.put("target.py", "def read(): pass\n")
+        self.put("caller.py", "import target as first, target as second\n"
+                 "second.read = print\ndef invoke(): return first.read()\n")
+        view = self.trace(["target.py", "caller.py"], "target.read")
+        self.assertNotIn("caller.invoke", view["affected"])
+        self.assertTrue(any(row.get("reason") == "imported module may have been modified"
+                            for row in view["unknown"]))
+
     def test_cyclic_imports_and_indirect_test_use_shared_impact(self):
         self.put("a.py", "import b\ndef start():\n    return b.step()\n")
         self.put("b.py", "import a\ndef step():\n    return a.start()\n")

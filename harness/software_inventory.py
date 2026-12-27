@@ -228,6 +228,8 @@ def _module_calls(path, tree, modules):
             if owner:
                 owner.mutations.add(name)
 
+    mutated_modules = {module for scope in walker.scopes for alias in scope.mutations
+                       for _, module, _, _ in scope.imports.get(alias, ())}
     resolved = []
     for scope, node, name in walker.calls:
         local, dot, member = name.partition(".")
@@ -250,13 +252,16 @@ def _module_calls(path, tree, modules):
             resolved.append(dict(call, reason="receiver binding is shadowed or ambiguous"))
         elif len(matches) != 1 or matches[0][1] not in modules:
             resolved.append(dict(call, reason="receiver module is unavailable in the selected source scope"))
+        elif matches[0][1] in mutated_modules:
+            resolved.append(dict(call, reason="imported module may have been modified"))
         else:
             resolved.append(dict(call, target=matches[0][0]))
     return resolved
 
 
 class _Reader(ast.NodeVisitor):
-    def __init__(self, path, modules, symbols):
+    def __init__(self, path, modules, symbols, *, checked_calls=()):
+        self.checked_calls = {row["position"]: row for row in checked_calls}
         self.path = path
         self.module = _module(path)
         self.modules = modules
@@ -345,7 +350,14 @@ class _Reader(ast.NodeVisitor):
         name = _name(node.func)
         target = self._target(name)
         relation = "return call" if id(node) in self.returned else "call"
-        if target in self.symbols:
+        checked = self.checked_calls.get(_position(node))
+        if checked is not None:
+            if checked.get("target") in self.symbols:
+                self._record(self.edges, node, relation, target=checked["target"], evidence="inferred")
+            else:
+                self._record(self.unknown, node, relation,
+                             reason=checked.get("reason", "unresolved project symbol"))
+        elif target in self.symbols:
             self._record(self.edges, node, relation, target=target, evidence="inferred")
         elif not name or name in DYNAMIC or target in DYNAMIC:
             self._record(self.unknown, node, "dynamic call")
@@ -486,8 +498,9 @@ def read(store, request, *, until=None):
                     revision=revision, unknown=unknown)
     symbol, = options
     edges = []
+    modules = {_module(name) for name in trees}
     for path, tree in trees.items():
-        reader = _Reader(path, {_module(name) for name in trees}, symbols)
+        reader = _Reader(path, modules, symbols, checked_calls=_module_calls(path, tree, modules))
         reader.visit(tree)
         edges.extend(reader.edges)
         unknown.extend(reader.unknown)

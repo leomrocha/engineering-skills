@@ -24,7 +24,7 @@ from . import components, project_graph as graph, software_inventory as software
 from .state import digest, encode, private, project_binding, require, save
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "project-inventory.sql"
-NATIVE_VERSION = "3"
+NATIVE_VERSION = "4"
 PRODUCER_DISTRIBUTIONS = ("markdown-it-py", "PyYAML", "tree-sitter", "tree-sitter-javascript",
                           "tree-sitter-typescript", "tree-sitter-bash", "tree-sitter-sql")
 SOURCE_BLOCK_BYTES = 1_048_576
