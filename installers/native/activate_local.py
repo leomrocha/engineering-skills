@@ -91,7 +91,18 @@ def legacy_launcher():
             "python", "-B", str(ROOT / "installers/native/launch.py"), "harness"]
 
 
-def hook_ownership(project, command, *, allow_legacy=False):
+LIFECYCLE_EVENTS = {
+    "codex": ("PostToolUse", "Stop"),
+    "claude": ("PostToolUse", "PostToolUseFailure", "Stop"),
+}
+
+
+def hook_events(record):
+    """Return the event names owned by a verified prompt registration receipt."""
+    return (record["event"], *record.get("observation_events", ()))
+
+
+def hook_ownership(project, command, *, allow_legacy=False, lifecycle=False):
     handler = {"type": "command", "command": f"cd {shlex.quote(str(project))} && {command} hook"}
     argv = shlex.split(command)
     if argv == launcher():
@@ -100,9 +111,12 @@ def hook_ownership(project, command, *, allow_legacy=False):
         launch_path = Path(argv[9])
     else:
         require(False, "unrecognized native prompt launcher")
-    return dict(schema=1, owner="engineering-skills native installer", project=str(project),
-                user=os.getuid(), event="UserPromptSubmit", handler=handler,
-                launcher_sha256=digest(launch_path.read_bytes()))
+    receipt = dict(schema=2 if lifecycle else 1, owner="engineering-skills native installer", project=str(project),
+                   user=os.getuid(), event="UserPromptSubmit", handler=handler,
+                   launcher_sha256=digest(launch_path.read_bytes()))
+    if lifecycle:
+        receipt["observation_events"] = list(LIFECYCLE_EVENTS["codex"])
+    return receipt
 
 
 def verify_hook_ownership(project, record, *, allow_legacy=False):
@@ -110,7 +124,8 @@ def verify_hook_ownership(project, record, *, allow_legacy=False):
     prefix = argv[3:-1]
     require(argv[:3] == ["cd", str(project), "&&"] and argv[-1] == "hook",
             "invalid project hook command")
-    expected = hook_ownership(project, shlex.join(prefix), allow_legacy=allow_legacy)
+    expected = hook_ownership(project, shlex.join(prefix), allow_legacy=allow_legacy,
+                              lifecycle=record.get("schema") == 2)
     launch_path = ROOT / "installers/native/launch.py"
     require(launch_path.is_absolute() and launch_path.resolve() == launch_path and launch_path.is_file()
             and record == expected, "project hook ownership differs from its launcher")
@@ -232,7 +247,7 @@ def changes(home, project, source, stamp, session_project=None, *, project_only=
             project.is_dir() and project.resolve() == project, "choose a direct project"
         )
         target = project / ".codex/hooks.json"
-        ownership = hook_ownership(project, shlex.join(launcher()))
+        ownership = hook_ownership(project, shlex.join(launcher()), lifecycle=True)
         owner_path = project / HOOK_OWNER
         owner_data = (json.dumps(ownership, indent=2) + "\n").encode()
         prior_owner, prior_owner_mode = direct(owner_path)
@@ -241,20 +256,17 @@ def changes(home, project, source, stamp, session_project=None, *, project_only=
             require(prior_owner_mode == 0o600, "invalid native hook ownership mode")
             prior_record = json.loads(prior_owner, object_pairs_hook=unique_object)
             verify_hook_ownership(project, prior_record, allow_legacy=True)
-        config = {"hooks": {ownership["event"]: [{"hooks": [ownership["handler"]]}]}}
+        events = hook_events(ownership)
+        config = {"hooks": {event: [{"hooks": [ownership["handler"]]}] for event in events}}
         prior, _ = direct(target)
         data = (json.dumps(config, indent=2) + "\n").encode()
         prompt_update = None
-        if prior is not None and prior != data:
+        if prior is not None:
             from installers.native.component_controls import add_hook, handler_positions, hook_groups
 
             config = json.loads(prior, object_pairs_hook=unique_object)
-            if prior_owner is not None:
-                previous_handler = prior_record["handler"]
-                require(len(handler_positions(config, previous_handler)) == 1,
-                        "use the host controls menu to recover the managed prompt hook")
-                prompt_update = add_hook(prior, ownership["event"], ownership["handler"], previous_handler), direct(target)[1]
-            else:
+            previous_events = hook_events(prior_record) if prior_record else ()
+            if prior_record is None:
                 startup_raw, startup_mode = direct(project / SESSION_OWNER)
                 require(startup_raw is not None and startup_mode == 0o600
                         and not hook_groups(config, ownership["event"]),
@@ -263,7 +275,18 @@ def changes(home, project, source, stamp, session_project=None, *, project_only=
                 verify_session_ownership(project, startup)
                 require(len(handler_positions(config, startup["handler"], startup["event"])) == 1,
                         "existing hooks.json requires manual integration")
-                prompt_update = add_hook(prior, ownership["event"], ownership["handler"]), direct(target)[1]
+            candidate = prior
+            for event in events:
+                previous = prior_record["handler"] if event in previous_events else None
+                if previous:
+                    require(len(handler_positions(config, previous, event)) == 1,
+                            f"use the host controls menu to recover the managed {event} hook")
+                else:
+                    require(not handler_positions(config, ownership["handler"], event),
+                            f"review existing {event} ownership before activation")
+                candidate = add_hook(candidate, event, ownership["handler"], previous)
+            if candidate != prior:
+                prompt_update = candidate, direct(target)[1]
         elif prior is None:
             require(prior_owner is None, "use the host controls menu to recover the managed prompt hook")
             prompt_update = data, 0o600
@@ -360,21 +383,20 @@ def prompt_inputs(project):
     configs = [config for _, config in controls.codex_layers(project)]
     # Require explicit enablement and a discoverable version for each active plugin.
     list(controls.enabled_plugin_manifests(profile.parent, configs))
-    for market in controls.enabled_engineering_marketplaces(configs):
-        require(not controls.plugin_hook_possible(profile.parent, market),
-                "review plugin prompt ownership before project activation")
+    markets = controls.enabled_engineering_marketplaces(configs)
     configs.append(controls.optional_json(profile.with_name("hooks.json"))[2])
-    for config in configs:
-        for group in controls.hook_groups(config):
-            for entry in group["hooks"]:
-                command = entry.get("command", "")
-                require(not ("launch.py" in command and "harness" in command and "hook" in command),
-                        "another Codex prompt hook owns this operation")
-    # Reject a second native command even if another registration has the exact receipt.
     project_hooks = controls.optional_json(project / ".codex/hooks.json")[2]
-    native = [entry for group in controls.hook_groups(project_hooks) for entry in group["hooks"]
-              if all(word in entry.get("command", "") for word in ("launch.py", "harness", "hook"))]
-    require(len(native) <= 1, "duplicate native prompt owners")
+    for event in (controls.HOOK_EVENT, *LIFECYCLE_EVENTS["codex"]):
+        for market in markets:
+            require(not controls.plugin_hook_possible(profile.parent, market, event),
+                    f"review plugin {event} ownership before project activation")
+        for config in configs:
+            require(not any(all(word in entry.get("command", "") for word in ("launch.py", "harness", "hook"))
+                            for group in controls.hook_groups(config, event) for entry in group["hooks"]),
+                    f"another Codex {event} hook owns this operation")
+        native = [entry for group in controls.hook_groups(project_hooks, event) for entry in group["hooks"]
+                  if all(word in entry.get("command", "") for word in ("launch.py", "harness", "hook"))]
+        require(len(native) <= 1, f"duplicate native {event} owners")
     binding = project / ".engineering-skills/binding.json"
     require(project_binding(project) in (None, binding), "parent project owns the runtime")
     paths = [profile, profile.with_name("hooks.json"), project / ".codex/config.toml",
@@ -624,7 +646,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
     cmd = subs.add_parser("preview")
-    cmd.add_argument("--hook-project", type=Path)
+    cmd.add_argument("--hook-project", type=Path,
+                     help="register project-owned prompt, tool result and stop callbacks")
     cmd.add_argument("--project-only", action="store_true",
                      help="limit hook activation and receipts to one project and omit the shared launcher")
     cmd.add_argument("--session-hook-project", type=Path)

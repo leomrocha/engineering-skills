@@ -141,10 +141,11 @@ def build(destination, host, *, actions=False, prompt_hook=False, command_skills
             hooks = plugin / "hooks/hooks.json"
             hooks.parent.mkdir(exist_ok=True)
             spec = json.loads(hooks.read_text()) if hooks.exists() else {"hooks": {}}
-            from installers.native.activate_local import launcher as prompt_launcher
+            from installers.native.activate_local import LIFECYCLE_EVENTS, launcher as prompt_launcher
 
             command = shlex.join([*prompt_launcher(), "hook"])
-            spec["hooks"]["UserPromptSubmit"] = [dict(hooks=[dict(type="command", command=command)])]
+            for event in ("UserPromptSubmit", *LIFECYCLE_EVENTS[host]):
+                spec["hooks"][event] = [dict(hooks=[dict(type="command", command=command)])]
             json_file(hooks, spec)
         stage.rename(destination)
     return dict(host=host, marketplace='engineering-local', plugin=PACKAGE, version=package['version'],
@@ -156,7 +157,8 @@ def main():
     parser.add_argument('host', choices=('codex', 'claude'))
     parser.add_argument('destination', type=Path)
     parser.add_argument("--actions", action="store_true")
-    parser.add_argument("--prompt-hook", action="store_true")
+    parser.add_argument("--prompt-hook", action="store_true",
+                        help="include prompt routing and the selected host's tool and stop callbacks")
     parser.add_argument("--command-skills", action="store_true", help="bundle the separate Codex plugin command layout")
     startup = parser.add_mutually_exclusive_group()
     startup.add_argument("--session-hook", dest="session_hook", action="store_true",

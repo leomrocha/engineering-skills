@@ -65,6 +65,24 @@ class NativeMarketplace(unittest.TestCase):
                         self.assertEqual((plugin / relative).read_bytes(), data)
         self.assertEqual(len(commands.FAMILIES), len(manifest['command_skills']))
 
+    def test_prompt_opt_in_packages_only_the_selected_hosts_lifecycle_callbacks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            expected = {
+                "codex": {"UserPromptSubmit", "PostToolUse", "Stop"},
+                "claude": {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"},
+            }
+            for host, names in expected.items():
+                with self.subTest(host=host):
+                    dest = root / host
+                    subprocess.run([sys.executable, "-B", BUILD, host, dest, "--prompt-hook"], check=True,
+                                   capture_output=True)
+                    hooks = json.loads((dest / "plugins/engineering-skills/hooks/hooks.json").read_bytes())["hooks"]
+                    self.assertEqual(set(hooks), names)
+                    for name in names - {"SessionStart"}:
+                        handler, = hooks[name][0]["hooks"]
+                        self.assertTrue(handler["command"].endswith(" harness hook"))
+
     def assert_catalog(self, rows, expected):
         self.assertCountEqual([row['kb'] for row in rows], expected)
         self.assertFalse([row for row in rows if 'error' in row])

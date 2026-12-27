@@ -84,7 +84,7 @@ class SessionStartTests(unittest.TestCase):
         approval = activate_local.preview(stage, project=project, session_project=project,
                                           project_only=True)["approval"]
         activate_local.install(stage, approval)
-        self.assertEqual(set(json.loads(target.read_text())["hooks"]), {"SessionStart", "UserPromptSubmit"})
+        self.assertEqual(set(json.loads(target.read_text())["hooks"]), {"SessionStart", "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]})
         self.assertTrue(call(self.bound).stdout)
         activate_local.install(stage, approval, rollback=True)
         self.assertEqual(activate_local.current(target), before)
@@ -315,7 +315,7 @@ class SessionStartTests(unittest.TestCase):
         build.build(plugin, "codex", prompt_hook=True, session_hook=True)
         installed = plugin / "plugins/engineering-skills"
         hooks = json.loads((installed / "hooks/hooks.json").read_bytes())["hooks"]
-        assert list(hooks) == [EVENT, "UserPromptSubmit"]
+        assert list(hooks) == [EVENT, "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]]
         assert '"${PLUGIN_ROOT:?}/installers/native/codex_session_start.py"' in hooks[EVENT][0]["hooks"][0]["command"]
         assert (installed / ROUTER).read_bytes() == (ROOT / ROUTER).read_bytes()
         project, _, runtime, pin = bound
@@ -519,7 +519,7 @@ class SessionStartTests(unittest.TestCase):
                     prompt = activate_local.preview(prompt_stage, project=project)["approval"]
                     activate_local.install(prompt_stage, prompt)
                 after = json.loads(hook_path.read_bytes())
-                self.assertEqual(set(after["hooks"]), {"SessionStart", "UserPromptSubmit"})
+                self.assertEqual(set(after["hooks"]), {"SessionStart", "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]})
                 runtime = project / json.loads(binding.read_bytes())["runtime_path"]
                 self.assertTrue(call((project, project, runtime, self.bound[3])).stdout)
                 if prompt_first:

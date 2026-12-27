@@ -40,6 +40,7 @@ class Edit:
     action: str
     key: str
     guards: dict
+    deltas: list | None = None
 
 
 def info(data, mode):
@@ -94,9 +95,9 @@ def read_receipt(store, approval):
     return value
 
 
-def delta(edit):
+def delta(before, after):
     """Keep only the changed syntax and guard both complete file revisions."""
-    before, after = (edit.before or b"").decode("utf-8"), (edit.after or b"").decode("utf-8")
+    before, after = (before or b"").decode("utf-8"), (after or b"").decode("utf-8")
     prefix = 0
     while prefix < min(len(before), len(after)) and before[prefix] == after[prefix]:
         prefix += 1
@@ -113,18 +114,31 @@ def plan_record(store, edit):
         schema=1, user=store.actor, project=str(store.project), scope="project",
         path=str(edit.path), group=edit.group, action=edit.action, key=edit.key,
         before=info(edit.before, edit.mode), after=info(edit.after, edit.mode),
-        guards=edit.guards, delta=delta(edit),
+        guards=edit.guards,
+        **({"deltas": edit.deltas} if edit.deltas else {"delta": delta(edit.before, edit.after)}),
     )
 
 
+def reverse_deltas(edits):
+    return [dict(start=edit["start"], removed=edit["added"], added=edit["removed"]) for edit in reversed(edits)]
+
+
+def apply_deltas(raw, edits):
+    result = raw or b""
+    for edit in edits:
+        start = edit["start"]
+        removed = edit["removed"].encode("utf-8")
+        added = edit["added"].encode("utf-8")
+        require(result[start:start + len(removed)] == removed, "owned host setting changed")
+        result = result[:start] + added + result[start + len(removed):]
+    return result
+
+
 def recover_bytes(raw, record):
-    edit = record["delta"]
-    start = edit["start"]
-    added = edit["added"].encode("utf-8")
-    removed = edit["removed"].encode("utf-8")
-    require((raw or b"")[start:start + len(added)] == added, "owned host setting changed")
-    result = ((raw or b"")[:start] + removed + (raw or b"")[start + len(added):]
-              if record["before"] is not None else None)
+    edits = record["deltas"] if "deltas" in record else [record["delta"]]
+    result = apply_deltas(raw, reverse_deltas(edits))
+    if record["before"] is None:
+        result = None
     mode = record["before"][1] if record["before"] is not None else None
     require(info(result, mode) == record["before"], "host restoration digest mismatch")
     return result, mode
@@ -498,52 +512,68 @@ def hook_edit(store, command, common, project_config):
     owner_raw, owner_mode = local.direct(owner_path)
     profile = profile_config().parent
     layers = (common[2], project_config[2])
-    if command.action == "attach" or owner_raw is None:
+    owner = JSON.decode(owner_raw.decode("utf-8")) if owner_raw is not None else None
+    if owner is not None:
+        require(owner_mode == 0o600, "project hook has no installer ownership record")
+        if session:
+            local.verify_session_ownership(project, owner)
+            ensure_no_other_session_hooks(project, owner["handler"])
+        else:
+            local.verify_hook_ownership(project, owner)
+    events = local.hook_events(owner) if owner else (event,)
+    if command.action == "attach" or owner is None:
         for marketplace in enabled_engineering_marketplaces(layers):
-            if plugin_hook_possible(profile, marketplace, event):
+            if any(plugin_hook_possible(profile, marketplace, name) for name in events):
                 return unavailable(store, command, "Review the plugin-owned hook in Codex /hooks.", wider=True)
-    require(owner_raw is not None and owner_mode == 0o600, "project hook has no installer ownership record")
-    owner = JSON.decode(owner_raw.decode("utf-8"))
-    if session:
-        local.verify_session_ownership(project, owner)
-        ensure_no_other_session_hooks(project, owner["handler"])
-    else:
-        local.verify_hook_ownership(project, owner)
+    require(owner is not None, "project hook has no installer ownership record")
     handler = owner["handler"]
-    require(not any(has_matching_hook(config, handler["command"], event) for config in layers),
+    require(not any(has_matching_hook(config, handler["command"], name) for config in layers for name in events),
             "an inline Codex hook duplicates the project handler")
     guards = {str(owner_path): info(owner_raw, owner_mode)}
     if command.action == "attach":
         profile_hook = profile / "hooks.json"
         profile_raw, profile_mode = local.direct(profile_hook)
         if profile_raw is not None:
-            require(not has_matching_hook(JSON.decode(profile_raw.decode("utf-8")), handler["command"], event),
+            profile_config_data = JSON.decode(profile_raw.decode("utf-8"))
+            require(not any(has_matching_hook(profile_config_data, handler["command"], name) for name in events),
                     "a profile Codex hook duplicates the project handler")
         guards[str(profile_hook)] = info(profile_raw, profile_mode)
     target = project / ".codex/hooks.json"
     raw, mode, config = read_json(target)
-    matches = handler_positions(config, handler, event)
-    require(len(matches) <= 1, f"duplicate owned {event} hooks")
+    matches = {name: handler_positions(config, handler, name) for name in events}
+    require(all(len(positions) <= 1 for positions in matches.values()), "duplicate owned hook registrations")
+    attached = all(matches.values())
+    require(attached or not any(matches.values()), "owned hook registrations are incomplete")
     pointer = current_record(store) / pointer_name
     marker, _ = local.direct(pointer)
-    if command.action == "detach" and not matches:
+    if command.action == "detach" and not attached:
         require(marker is not None, "owned project hook is missing")
         record = read_receipt(store, JSON.decode(marker.decode())["approval"])
         require(record["key"] == key and record["action"] == "detach", "owned project hook is missing")
         recover_hook_bytes(store, raw, mode, record, "owned project hook is missing")
         return host_result(store, "hook", "detach", key, "NO_CHANGE", configured="detached")
-    if command.action == "attach" and matches:
+    if command.action == "attach" and attached:
         return host_result(store, "hook", "attach", key, "NO_CHANGE", configured="attached")
+    edits = []
     if command.action == "detach":
-        after = detach_hook(raw, config, matches[0], event)
+        after = raw
+        for name, positions in matches.items():
+            prior = after
+            after = detach_hook(prior, JSON.decode(prior.decode("utf-8")), positions[0], name)
+            edits.append(delta(prior, after))
     else:
         require(marker is not None, "no detach restoration record")
         record = read_receipt(store, JSON.decode(marker.decode())["approval"])
         require(record["path"] == str(target) and record["group"] == "hook" and record["action"] == "detach"
                 and record["key"] == key, "project hook changed after detach")
         after, mode = recover_hook_bytes(store, raw, mode, record, "project hook changed after detach")
-        require(len(handler_positions(JSON.decode(after.decode()), handler, event)) == 1, "hook restore is ambiguous")
-    return Edit(target, raw, after, mode, "hook", command.action, key, guards)
+        if "deltas" in record:
+            edits = reverse_deltas(record["deltas"])
+            require(apply_deltas(raw, edits) == after, "hook restoration changed unrelated bytes")
+        restored = JSON.decode(after.decode("utf-8"))
+        require(all(len(handler_positions(restored, handler, name)) == 1 for name in events),
+                "hook restore is ambiguous")
+    return Edit(target, raw, after, mode, "hook", command.action, key, guards, edits if len(edits) > 1 else None)
 
 
 def enabled_text(source, header, end, value, old_value):
@@ -721,10 +751,10 @@ def observed_hook(store):
         _, _, ownership = read_json(store.project / local.HOOK_OWNER)
         local.verify_hook_ownership(store.project, ownership)
         raw, mode, config = read_json(store.project / ".codex/hooks.json")
-        matches = handler_positions(config, ownership["handler"])
-        if len(matches) == 1:
+        matches = [handler_positions(config, ownership["handler"], event) for event in local.hook_events(ownership)]
+        if all(len(positions) == 1 for positions in matches):
             return "attached"
-        if not matches:
+        if not any(matches):
             _, _, marker = read_json(current_record(store) / "hook-detach.json")
             record = read_receipt(store, marker["approval"])
             require(record["key"] == "prompt-router" and record["action"] == "detach", "invalid prompt hook receipt")
