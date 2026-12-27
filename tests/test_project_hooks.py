@@ -33,7 +33,25 @@ class HookEvidenceTests(unittest.TestCase):
         private(self.store.base)
         self.scope = self.store.base / "project-graph-policy.json"
         save(self.scope, encode(dict(version=1, include=["harness"], exclude=[])))
+        if self._testMethodName != "test_invocation_without_inventory":
+            project_inventory.refresh(self.store, digest("hook-inventory"))
+
+    def test_invocation_without_inventory(self):
+        capture.turn_on(self.store)
+        payload = dict(hook_event_name="UserPromptSubmit", prompt="Discuss the role of this sensor.",
+                       session_id=self.store.session, event_id="before-inventory")
+        self.invoke("hook", data=json.dumps(payload))
+        def evidence():
+            return json.loads(self.invoke("project-hook-evidence", "UserPromptSubmit"))
+        result = evidence()
+        self.assertEqual(result["stages"]["source"], "UNKNOWN")
+        self.assertEqual(result["stages"]["invoked"], "OBSERVED")
+        self.assertEqual(result["stages"]["host_acknowledged"], "UNKNOWN")
+        self.assertEqual(len(result["invocation_records"]), 1)
         project_inventory.refresh(self.store, digest("hook-inventory"))
+        recovered = evidence()
+        self.assertEqual(recovered["stages"]["source"], "CURRENT")
+        self.assertEqual(recovered["invocation_records"], result["invocation_records"])
 
     def invoke(self, *args, data=None, session=None):
         call = [sys.executable, "-B", str(ROOT / "scripts" / "eng_sk.py"), "--session",

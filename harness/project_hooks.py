@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import sqlite3
 from pathlib import Path
 
 from installers.native import component_controls
@@ -107,12 +108,7 @@ def _runtime(store, path):
     return result
 
 
-def read(store, event):
-    """Report source, registration and invocation separately from host receipt."""
-    require(event in EVENTS, "unknown hook event")
-    path, component = EVENTS[event]
-    scope, binding, declared = graph.owner_scope(store)
-    require(graph.visible(scope, path), "hook evidence unavailable")
+def _source(store, scope, declared, path):
     manifest = graph.selection(store)
     member = manifest["members"].get("inventory", {})
     require(member.get("scope") == declared and member.get("policy_revision") == graph._publication_policy(store, scope),
@@ -126,6 +122,19 @@ def read(store, event):
     except (OSError, ValueError):
         source_pin = None
     status = "CURRENT" if source_pin == pinned["source_sha256"] else MISSING
+    return pinned["reference"], member["digest"], status
+
+
+def read(store, event):
+    """Report source, registration and invocation separately from host receipt."""
+    require(event in EVENTS, "unknown hook event")
+    path, component = EVENTS[event]
+    scope, binding, declared = graph.owner_scope(store)
+    require(graph.visible(scope, path), "hook evidence unavailable")
+    try:
+        reference, snapshot, status = _source(store, scope, declared, path)
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+        reference, snapshot, status = MISSING, MISSING, MISSING
     state = store.snapshot()
     allowed = components.effective(store, state, "hook", component)
     permission = allowed
@@ -147,7 +156,7 @@ def read(store, event):
     stages = {"source": status, **runtime_stages, "registered": registration,
               "invoked": "OBSERVED" if routes else MISSING, "host_acknowledged": MISSING}
     return dict(status="FOUND", operation_version="1", capability_id="project-hook-evidence", encoding="json",
-                event=event, source=pinned["reference"], snapshot=member["digest"], scope="current project session",
+                event=event, source=reference, snapshot=snapshot, scope="current project session",
                 configured_owner=configured_owner, permission=permission, expected_router_sha256=runtime,
                 loaded_source_digest=source_digest,
                 stages=stages, first_unverified=next((key for key, value in stages.items() if value == MISSING), None),
