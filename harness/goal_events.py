@@ -228,9 +228,47 @@ def publish_advice(store, state, task_id, revision, goals):
         withdrawn = prior.get("withdrawn", {}) if prior else {}
         current = {row["goal_id"]: row for row in rows if withdrawn.get(row["goal_id"]) != row["revision"]}
         tasks[task_id] = dict(revision=revision, parent_revision=parent, expires_at=time.time() + ADVICE_LIFETIME_SECONDS,
-                              withdrawn=withdrawn, goals=current)
+                              withdrawn=withdrawn, goals=current,
+                              activities={goal["goal_id"]: goal["activity"] for goal in goals
+                                          if goal["goal_id"] in current})
         save(path, encode(dict(version=1, policy=policy, tasks=tasks)))
     return parent, current.keys()
+
+
+def amend_plan(store, state, prompt, render):
+    """Revise exactly one planning reference. Save only pins after the reply fits."""
+    with advisory_lock(store) as path:
+        if path is None:
+            return None
+        snapshot = _advisory_snapshot(path)
+        if not snapshot or snapshot["policy"] != _advice_policy(store, state):
+            return None
+        now = time.time()
+        active = [task for task in snapshot["tasks"].values()
+                  if now < task["expires_at"] and task["goals"]]
+        if len(active) != 1:
+            return None
+        task, = active
+        plans = [row for key, row in task["goals"].items()
+                 if task.get("activities", {}).get(key) == "planning"]
+        if len(plans) != 1:
+            return None
+        plan, = plans
+        require(re.fullmatch(r"task-[0-9a-f]{20}", plan["task_id"])
+                and re.fullmatch(r"goal-[0-9a-f]{20}", plan["goal_id"]), "invalid advisory identity")
+        check_advisory(store, state, path, dict(advisory_ref=plan, object_ref=plan["object_ref"]))
+        raw = prompt.encode("utf-8")
+        span = dict(start_byte=0, end_byte=len(raw), digest=digest(raw))
+        if task.get("last_amendment") != span:
+            task["last_amendment"] = span
+            task["parent_revision"] = task["revision"]
+            plan["revision"] = digest([plan["revision"], span])
+            task["revision"] = digest([task["parent_revision"], plan])
+            reply = render(plan)
+            if reply:
+                save(path, encode(snapshot))
+            return reply
+        return render(plan)
 
 
 def check_advisory(store, state, path, goal):

@@ -54,6 +54,60 @@ class Fixture(unittest.TestCase):
 
 
 class GoalContinuityTests(Fixture):
+    def test_change_only_plan_preserves_siblings_and_rejects_stale_advice(self):
+        temporary = self.project / "volatile.json"
+        amendment = "Change only the implementation plan to include migration."
+        with patch.object(disclosure, "_runtime", return_value=temporary):
+            self.hook("Discuss the trade-offs of a modular monolith versus microservices, then propose an architecture for the service and a plan for implementation.")
+            path = temporary.with_suffix(".advice")
+            def task():
+                row, = json.loads(path.read_bytes())["tasks"].values()
+                return row
+
+            before = task()
+            original = path.read_bytes()
+            self.hook(amendment, replay=True)
+            self.assertEqual(original, path.read_bytes())
+            self.hook(amendment, host_capabilities={"context_bytes": 100})
+            self.assertEqual(original, path.read_bytes())
+            text = self.hook(amendment)["hookSpecificOutput"]["additionalContext"]
+            work = json.loads(text.split("Work instructions: ")[1].splitlines()[0])
+            self.assertEqual(work["kinds"], ["writing"])
+            self.assertEqual(work["authority"], "NONE")
+            self.assertNotIn("edit", work["permissions"])
+            after = task()
+            self.assertEqual(after["parent_revision"], before["revision"])
+            self.assertEqual(after["goals"].keys(), before["goals"].keys())
+            changed, = [key for key, row in before["goals"].items() if after["goals"][key] != row]
+            self.assertEqual(before["activities"][changed], "planning")
+            self.assertIn(changed, text)
+            self.assertEqual(len(after["goals"]), 3)
+            self.assertNotIn("migration", path.read_text())
+            stale = before["goals"][changed]
+            with self.assertRaisesRegex(ValueError, "stale"):
+                goal_events.check_advisory(self.store, self.store.snapshot(), path,
+                                          dict(advisory_ref=stale, object_ref=stale["object_ref"]))
+            self.hook(amendment)
+            self.assertEqual(task(), after)
+
+            self.hook("Review software architecture. Plan the structural load case for bâtiment A.")
+            multiple = path.read_bytes()
+            self.assertEqual(len(json.loads(multiple)["tasks"]), 2)
+            text = self.hook("Revise only the plan to include rollback.")["hookSpecificOutput"]["additionalContext"]
+            self.assertEqual(json.loads(text.split("Work instructions: ")[1].splitlines()[0])["plan_amendment"],
+                             "UNLINKED")
+            self.assertEqual(path.read_bytes(), multiple)
+
+    def test_plan_wording_distinguishes_writing_from_separate_execution(self):
+        for prompt in ("Revise only the plan to include rollback.",
+                       "Modifie uniquement le plan de mise en œuvre pour inclure la migration."):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(operations.request_work(prompt)["kinds"], ["writing"])
+        mixed = operations.request_work("Change only the plan. Fix the parser.")
+        self.assertEqual(mixed["kinds"], ["writing", "execution"])
+        self.assertEqual(mixed["permissions"]["edit"]["requested"], ["Fix the parser"])
+        self.assertEqual(operations.request_work("Change only the plan.py file.")["kinds"], ["execution"])
+
     def test_advisory_revision_and_original_utf8_spans_survive_reordering(self):
         temporary = self.project / "volatile.json"
         left = "Review software architecture"

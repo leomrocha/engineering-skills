@@ -3922,7 +3922,7 @@ def cause_order(rows, causes):
 def suggestion_route(store, prompt):
     """Give the hook a suggestion and the earlier work for a request that no pattern routes. It selects nothing."""
     from . import disclosure
-    from .requests import engineering_subject, reviews_object, suggest
+    from .requests import engineering_subject, plan_only, reviews_object, suggest
 
     budget, references = disclosure.hook_limits()
     state, related, found = None, None, request_work(prompt)
@@ -3949,6 +3949,12 @@ def suggestion_route(store, prompt):
                 guidance = goal_events.question_context(store, state)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass  # A missing or unreadable advisory record cannot suppress the question.
+    amendment = found["kinds"] == ["writing"] and plan_only(prompt)
+    if amendment:
+        guidance = "Revise only the plan. Preserve all other goals and restrictions. Do not execute the plan."
+        state = state if state is not None else store.snapshot()
+        if not resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
+            return {}
     suggestion = guidance or request_suggestion(store, prompt, state)
     # A rule alone does not make conversation a task. A rule on a named object has a match.
     matched = bool(related) and any("match" in row for row in related["references"])
@@ -3988,6 +3994,22 @@ def suggestion_route(store, prompt):
             return recall_fit(additions, related, render)
         response = hook_context(lead + (suggestion or "")) if lead or suggestion else {}
         return (response if hook_size(response) <= budget else None), ()
+
+    if amendment:
+        from . import goal_events
+
+        forms = work_forms(found, route_obligations(None, found), prompt)
+
+        def render_change(plan):
+            return fit_work([dict(form, plan_amendment=plan) for form in forms], answer)
+
+        if disclosure.live_prompt():
+            try:
+                if response := goal_events.amend_plan(store, state, prompt, render_change):
+                    return response
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass  # Keep the requested writing scope when no revision can be safely linked.
+        return fit_work([dict(form, plan_amendment="UNLINKED") for form in forms], answer) or answer()[0] or {}
 
     if asks and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")
                                        or reviews_object(found["kinds"], request_names(prompt)[0])):
