@@ -1219,7 +1219,7 @@
         {"name": "command", "type": "text", "option": "--command", "required": false, "help": "exact command operation for coherence mode"},
         {"name": "expected_revision", "type": "text", "option": "--expected-revision", "required": false, "help": "saved source record revision"},
         {"name": "expected_digest", "type": "text", "option": "--expected-digest", "required": false, "help": "saved source bytes SHA-256"},
-        {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "number of records or edges in a page, 1 to 200"},
+        {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "positive requested record count per page; byte or time limits can return fewer with a continuation"},
         {"name": "after", "type": "text", "option": "--after", "required": false, "help": "opaque continuation returned by the producer"}
       ],
       "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]},
@@ -1321,14 +1321,14 @@
       "name": "project-hook-evidence",
       "summary": "read authorized project hook source, registration and invocation observations",
       "effect": "read",
-      "versioning": {"capability_id": "project-hook-evidence", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["event"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "event", "stages", "invocation_scope"]}}}},
+      "versioning": {"capability_id": "project-hook-evidence", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["event"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "event", "stages", "invocation_scope", "invocation_records"]}}}},
       "authorization": "Use the current private inventory scope and existing host control permissions",
       "requires_project_graph": true,
       "inputs": [
         {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
-        {"name": "event", "type": "text", "argument": true, "required": true, "choices": ["SessionStart", "UserPromptSubmit"]}
+        {"name": "event", "type": "text", "argument": true, "required": true, "choices": ["SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"]}
       ],
-      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "event", "stages", "invocation_scope"]},
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "event", "stages", "invocation_scope", "invocation_records"]},
       "refusals": [],
       "reads": ["owner-private inventory", "sanitized local control status", "current session invocation receipts"],
       "interfaces": {
@@ -1368,7 +1368,8 @@
           "name": "limit",
           "type": "integer",
           "option": "--limit",
-          "required": false
+          "required": false,
+          "help": "positive requested record count per page; reply byte limits can return fewer with a continuation"
         },
         {
           "name": "after",

@@ -421,7 +421,7 @@ def _symbol_presence(store, scope, db, inventory_db, row):
 
 
 def _links(store, scope, roadmap, inventory_db, row, state):
-    output, cache = [], {}
+    cache = {}
     reader = inventory.reference_reader(inventory_db, store, scope) if inventory_db is not None else None
     source = source_status(store, scope, row, cache, exact=True)
     journal = None
@@ -471,18 +471,17 @@ def _links(store, scope, roadmap, inventory_db, row, state):
             else:
                 extra["comparison"] = project_coherence.finding("claim-comparison", "UNKNOWN", evidence=pair,
                                                                 missing=["exact comparable roadmap source revisions"])
-        output.append(dict(relation=relation, **{key: ref[key] for key in ref if key != "project"},
-                           status=status, evidence_role=role, verification=proof if valid else "UNKNOWN",
-                           target_verification=proof if check == "PASS" else "UNKNOWN",
-                           source_status=source, **extra))
-    return output
+        yield dict(relation=relation, **{key: ref[key] for key in ref if key != "project"},
+                   status=status, evidence_role=role, verification=proof if valid else "UNKNOWN",
+                   target_verification=proof if check == "PASS" else "UNKNOWN",
+                   source_status=source, **extra)
 
 
 def read(store, *, ident=None, revision=None, kind=None, limit=20, after=None, with_inventory=False, links=False, source=False):
     """Read typed claims and checked reference pins without copying plan prose."""
     require(ident is None or _reference(ident), "invalid roadmap identity")
     require(kind is None or kind in KINDS, "unknown roadmap record kind")
-    require(type(limit) is int and 1 <= limit <= 40 and
+    require(type(limit) is int and limit > 0 and
             (revision is None or ident and type(revision) is int and revision > 0), "invalid roadmap page")
     require(not (links and source) and
             (not (links or source) or ident is not None and revision is not None),
@@ -506,24 +505,25 @@ def read(store, *, ident=None, revision=None, kind=None, limit=20, after=None, w
                                  AND (? IS NULL OR kind=?)
                                  AND (? IS NOT NULL OR revision=(SELECT MAX(x.revision) FROM roadmap_revisions AS x
                                        WHERE x.id=r.id AND visible_path(x.source_path)))
-                                 ORDER BY id,revision LIMIT ?""",
-                               (*(["", 0] if links or source else key), ident, ident, revision, revision, kind, kind, ident, limit + 1)).fetchall()
+                                 ORDER BY id,revision""",
+                               (*(["", 0] if links or source else key), ident, ident, revision, revision, kind, kind, ident))
         output, used, presence = [], 0, None
         if source:
-            output, has_more, next_key = _source_page(store, scope, rows, key)
-        elif links and rows:
-            values = _links(store, scope, roadmap, inventory_db, rows[0], state)
-            if key == 0:
-                presence = _symbol_presence(store, scope, roadmap, inventory_db, rows[0])
-            for item in values[key:key + limit]:
-                used += len(encode(item))
-                if used > PAGE_BYTES:
-                    break
-                output.append(item)
-            has_more = key + len(output) < len(values)
-            next_key = key + len(output)
+            output, has_more, next_key = _source_page(store, scope, rows.fetchone(), key)
         elif links:
             has_more, next_key = False, None
+            if (row := rows.fetchone()) is not None:
+                if key == 0:
+                    presence = _symbol_presence(store, scope, roadmap, inventory_db, row)
+                for index, item in enumerate(_links(store, scope, roadmap, inventory_db, row, state)):
+                    if index < key:
+                        continue
+                    size = len(encode(item))
+                    if len(output) >= limit or output and used + size > PAGE_BYTES:
+                        has_more, next_key = True, index
+                        break
+                    output.append(item)
+                    used += size
         else:
             has_more, next_key = _page_records(
                 store, scope, roadmap, rows, limit, with_inventory, output)
@@ -551,10 +551,9 @@ def read(store, *, ident=None, revision=None, kind=None, limit=20, after=None, w
                 evidence_scope="roadmap and permitted pins" if with_inventory else "roadmap and permitted journal pins")
 
 
-def _source_page(store, scope, rows, offset):
-    if not rows:
+def _source_page(store, scope, row, offset):
+    if row is None:
         return {"status": "UNAVAILABLE"}, False, None
-    row = rows[0]
     name, commit = row["source_path"], row["source_commit"]
     try:
         raw = _original(store, scope, name, commit)
@@ -572,7 +571,11 @@ def _source_page(store, scope, rows, offset):
 
 def _page_records(store, scope, roadmap, rows, limit, with_inventory, output):
     used, sources = 0, {}
-    for row in rows[:limit]:
+    has_more = False
+    for row in rows:
+        if len(output) >= limit:
+            has_more = True
+            break
         item = dict(row)
         item["source"] = dict(path=item.pop("source_path"), digest=item.pop("source_digest"),
                               git_revision=item.pop("source_commit"), start_line=item.pop("start_line"),
@@ -591,9 +594,9 @@ def _page_records(store, scope, roadmap, rows, limit, with_inventory, output):
         item["direction"] = dict(current_revision=latest["revision"], current_state=latest["state"],
                                  status="CURRENT" if item["revision"] == latest["revision"] else "SUPERSEDED")
         used += len(encode(item))
-        if used > PAGE_BYTES:
+        if output and used > PAGE_BYTES:
+            has_more = True
             break
         output.append(item)
-    has_more = len(rows) > len(output)
     next_key = [output[-1]["id"], output[-1]["revision"]] if has_more else None
     return has_more, next_key

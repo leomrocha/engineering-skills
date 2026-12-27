@@ -745,13 +745,17 @@ def prepared(store, command):
     return edit
 
 
-def observed_hook(store):
-    """Report the project registration without exposing hook commands."""
+def observed_hook(store, event=None):
+    """Report all owned registrations, or the requested owned event alone."""
     try:
         _, _, ownership = read_json(store.project / local.HOOK_OWNER)
         local.verify_hook_ownership(store.project, ownership)
+        events = local.hook_events(ownership)
+        if event is not None and event not in events:
+            return "UNKNOWN"
         raw, mode, config = read_json(store.project / ".codex/hooks.json")
-        matches = [handler_positions(config, ownership["handler"], event) for event in local.hook_events(ownership)]
+        matches = [handler_positions(config, ownership["handler"], name)
+                   for name in ((event,) if event is not None else events)]
         if all(len(positions) == 1 for positions in matches):
             return "attached"
         if not any(matches):

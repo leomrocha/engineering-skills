@@ -144,6 +144,27 @@ class RoadmapTests(unittest.TestCase):
         with patch.object(inventory, "_cursor", side_effect=AssertionError("no cursor is needed")):
             self.assertEqual(roadmap.read(self.store, ident="absent")["records"], [])
 
+    def test_large_requested_roadmap_page_streams_with_byte_continuations(self):
+        ids = [f"assertion-{i:02}" for i in range(45)]
+        roadmap.refresh(self.store, self.authority(*(self.row(ident) for ident in ids)))
+        requested = 10 ** 30
+        page = roadmap.read(self.store, limit=requested)
+        terminal = json.loads(self.cli("project-roadmap", "--limit", str(requested)))
+        messages = [dict(jsonrpc="2.0", id=1, method="initialize"),
+                    dict(jsonrpc="2.0", method="notifications/initialized"),
+                    dict(jsonrpc="2.0", id=2, method="tools/call",
+                         params=dict(name="eng_sk_project_roadmap", arguments=dict(limit=requested)))]
+        received = json.loads(self.cli("mcp", data="\n".join(map(json.dumps, messages))).splitlines()[-1])
+        self.assertEqual(received["result"]["structuredContent"], terminal)
+        self.assertTrue(page["has_more"])
+        collected = [row["id"] for row in page["records"]]
+        while page["has_more"]:
+            page = roadmap.read(self.store, limit=requested, after=page["after"])
+            collected.extend(row["id"] for row in page["records"])
+        self.assertEqual(collected, ids)
+        with self.assertRaisesRegex(ValueError, "invalid roadmap page"):
+            roadmap.read(self.store, limit=0)
+
     def test_cursor_policy_recheck_and_exact_source_validation(self):
         rows = [self.row(ident=name) for name in ("alpha", "beta")]
         wrong = self.authority(*rows)

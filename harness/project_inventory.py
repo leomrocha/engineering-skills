@@ -30,7 +30,6 @@ PRODUCER_DISTRIBUTIONS = ("markdown-it-py", "PyYAML", "tree-sitter", "tree-sitte
 SOURCE_BLOCK_BYTES = 1_048_576
 BINARY_SOURCE_SUFFIXES = frozenset({".bin", ".db", ".sqlite", ".sqlite3", ".pdf", ".png", ".jpeg", ".jpg",
                                     ".webp", ".ico", ".zip", ".gz", ".whl", ".tar", ".so"})
-PAGE_MAX = 200
 REPLY_BYTES = 65_536
 INLINE_BYTES = 12_288
 CURSOR_TTL = 900
@@ -997,11 +996,13 @@ def _filter(db, scope):
                        deterministic=True)
 
 
-def _records(db, *, kind=None, path=None, ident=None, after="", limit=PAGE_MAX + 1):
-    return db.execute("""SELECT id,path,body FROM graph_records WHERE visible_path(path)
+def _records(db, *, kind=None, path=None, ident=None, after="", limit=None):
+    rows = db.execute("""SELECT id,path,body FROM graph_records WHERE visible_path(path)
                          AND id > ? AND (? IS NULL OR kind=?) AND (? IS NULL OR path=?)
                          AND (? IS NULL OR id=?) ORDER BY id LIMIT ?""",
-                      (after, kind, kind, path, path, ident, ident, limit)).fetchall()
+                      (after, kind, kind, path, path, ident, ident, -1 if limit is None else limit))
+
+    return rows if limit is None else rows.fetchall()
 
 
 def _open_response(view):
@@ -1036,7 +1037,7 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
          command=None, expected_digest=None, expected_revision=None):
     """Read one inventory snapshot without requiring a roadmap or external graph."""
     scope, binding, declared = graph.owner_scope(store)
-    require(type(limit) is int and 1 <= limit <= PAGE_MAX, "inventory page size outside supported range")
+    require(type(limit) is int and limit > 0, "inventory page size must be a positive integer")
     require(command is None or mode == "coherence", "command selection requires coherence mode")
     require((expected_digest is None and expected_revision is None) or (
         mode == "source" and isinstance(expected_digest, str) and isinstance(expected_revision, str)
@@ -1081,7 +1082,7 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
         if mode == "coherence":
             require(ident is None and kind is None, "coherence accepts a source path or command")
             projection, remaining = project_coherence.inventory_navigation(
-                db, reader, path=path, command=command, after=position or "", limit=min(limit, 16))
+                db, reader, path=path, command=command, after=position or "", limit=limit)
             reply.update(projection, freshness="source_digest_checked_for_visible_links")
         elif mode == "source":
             require(path or ident, "supply a source path or ID")
@@ -1131,20 +1132,24 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
                 remaining = dict(offset=offset + len(raw), digest=content_pin) if offset + len(raw) < len(data) else None
         else:
             require(mode in ("coverage", "records"), "unknown inventory mode")
-            rows = _records(db, kind=kind, path=path, ident=ident, after=position or "", limit=limit + 1)
+            rows = _records(db, kind=kind, path=path, ident=ident, after=position or "")
             shown, used = [], 0
-            remaining = None
+            remaining, last = None, None
             for index, row in enumerate(rows):
+                if index >= limit:
+                    remaining = last
+                    break
                 view = json.loads(row["body"])
                 preview = _row_preview(view, "record")
                 source = reader.source(row["path"])
                 if source and source.get("source_sha256"):
                     preview["source_lookup"] = _open_response(project_coherence.source_arguments(source["reference"], row["path"]))
                 size = len(encode(preview))
-                if index >= limit or used + size > REPLY_BYTES - 2_048:
-                    remaining = rows[index - 1]["id"]
+                if shown and used + size > REPLY_BYTES - 2_048:
+                    remaining = last
                     break
                 shown.append(preview)
+                last = row["id"]
                 used += size
             reply["records"] = shown
         reply["has_more"] = remaining is not None

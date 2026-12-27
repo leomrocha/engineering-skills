@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import capture, project_hooks, project_inventory
+from harness import capture, incidents, project_hooks, project_inventory, session_start
 from harness.state import Store, digest, encode, private, save
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +72,71 @@ class HookEvidenceTests(unittest.TestCase):
         self.assertEqual(direct["stages"]["source"], "CURRENT")
         self.assertEqual(direct["stages"]["invoked"], "UNKNOWN")
         self.assertEqual(direct["stages"]["host_acknowledged"], "UNKNOWN")
+
+    def test_actual_lifecycle_callbacks_have_distinct_invocations(self):
+        capture.turn_on(self.store)
+        for event, outcome in (("PostToolUse", "DELIVERED"), ("Stop", "DELIVERED"),
+                               ("PostToolUseFailure", "FAILED")):
+            payload = dict(hook_event_name=event, session_id=self.store.session, event_id="captured-" + event,
+                           tool_name="fixture-tool", tool_input={"sensitive":"fixture-secret"})
+            self.invoke("hook", data=json.dumps(payload))
+            result = json.loads(self.invoke("project-hook-evidence", event))
+            row, = result["invocation_records"]
+            self.assertEqual(row["outcome"], outcome)
+            self.assertEqual(result["stages"]["invoked"], "OBSERVED")
+            self.assertEqual(result["stages"]["registered"], "UNKNOWN")
+            self.assertEqual(result["stages"]["host_acknowledged"], "UNKNOWN")
+            self.assertNotIn("fixture-secret", json.dumps(result))
+        other = json.loads(self.invoke("project-hook-evidence", "PostToolUseFailure", session="other"))
+        self.assertEqual(other["invocation_records"], [])
+
+    def test_session_start_reader_uses_existing_startup_observation_without_inference(self):
+        capture.turn_on(self.store)
+        raw = json.dumps(dict(hook_event_name="SessionStart", event_id="captured-start"))
+        with patch.object(capture, "start_collect"):
+            session_start.observe_session_start(self.store, self.store.snapshot(), raw, self.store.session)
+        result = project_hooks.read(self.store, "SessionStart")
+        row, = result["invocation_records"]
+        self.assertEqual(row["outcome"], "routed")
+        self.assertEqual(result["stages"]["invoked"], "OBSERVED")
+        self.assertEqual(result["stages"]["host_acknowledged"], "UNKNOWN")
+
+    def test_reader_keeps_oldest_and_more_than_ten_invocations(self):
+        capture.turn_on(self.store)
+        identifiers = []
+        for number in range(13):
+            identifiers.append(incidents.emit(self.store, "host.result", operation="PostToolUse", channel="tool",
+                                              outcome="DELIVERED", source_event_id=f"fixture-{number}"))
+            if not number:
+                with incidents.settings(self.store)["path"].open("ab") as stream:
+                    stream.write(b"x" * (1024 * 1024 + 128) + b"\n")
+        result = project_hooks.read(self.store, "PostToolUse")
+        self.assertEqual([row["event_id"] for row in result["invocation_records"]], identifiers)
+
+    def test_registration_is_specific_to_the_verified_event(self):
+        controls = project_hooks.component_controls
+        owner = {"handler":{"type":"command","command":"fixture"}}
+        with patch.object(controls, "read_json", side_effect=[(b"",0o600,owner),(b"",0o600,{})]), patch.object(
+            controls.local, "verify_hook_ownership"
+        ), patch.object(controls.local, "hook_events", return_value=("PostToolUse",)), patch.object(
+            controls, "handler_positions", return_value=[(0,0)]
+        ) as match:
+            self.assertEqual(project_hooks._registration(self.store, "PostToolUse"), ("attached","project"))
+            self.assertEqual(match.call_args.args[-1], "PostToolUse")
+        with patch.object(controls, "read_json", return_value=(b"",0o600,owner)), patch.object(
+            controls.local, "verify_hook_ownership"
+        ), patch.object(controls.local, "hook_events", return_value=("UserPromptSubmit",)):
+            self.assertEqual(project_hooks._registration(self.store, "PostToolUseFailure"), ("UNKNOWN","UNKNOWN"))
+
+    def test_revoked_hook_permission_leaves_invocation_unobserved(self):
+        capture.turn_on(self.store)
+        incidents.emit(self.store, "host.result", operation="Stop", channel="hook", outcome="DELIVERED")
+        self.assertEqual(len(project_hooks.read(self.store, "Stop")["invocation_records"]), 1)
+        with patch.object(project_hooks.components, "effective", return_value=False):
+            result = project_hooks.read(self.store, "Stop")
+        self.assertFalse(result["permission"])
+        self.assertEqual(result["invocation_records"], [])
+        self.assertEqual(result["stages"]["invoked"], "UNKNOWN")
 
     def test_denied_source_and_changed_bytes_do_not_create_a_hook_observation(self):
         (self.project / "harness/session_start.py").write_text("EVENT = 'new revision'\n")

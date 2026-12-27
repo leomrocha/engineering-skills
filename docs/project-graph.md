@@ -38,6 +38,10 @@ Run `eng_sk project-graph-trace` with a typed root reference as JSON on standard
 
 The paired reader follows exact typed roadmap relations to inventory or session journal records and keeps distinct paths that reach the same node. It checks the source bytes, exact destination and current access before admitting a relationship. A changed or unavailable plan source can supply a candidate when requested. A missing, ambiguous or stale endpoint supplies no verified relationship. The reader withholds denied endpoints. The paired reader returns reference metadata from the authorized journal session. Follow the source expansion to the original plan lines and the status expansion to the owning operation record.
 
+## Set the requested graph page size
+
+Inventory record lists, inventory coherence and roadmap lists accept any positive `--limit`. The reader streams results and stops at the applicable reply byte budget or coherence time budget. A page can contain fewer rows than requested. Follow its `next` arguments to read the remaining scoped records.
+
 ## Continue a graph traversal
 
 Set `--depth` to the graph distance the request covers. Use `--limit` for edges and `--nodes` for newly reached records on a page. Use `--work` for neighbor probes and `--examined` for visible candidate rows. Use `--milliseconds`, `--database-work` and `--reply-bytes` for elapsed time, SQLite virtual-machine work and payload size. These page controls allow the same traversal to continue. `coverage` reports the measured units, the work performed, the accumulated work and the cursor storage measurements available to the reader.
@@ -90,3 +94,9 @@ The [roadmap schema](../contracts/project-roadmap.sql) defines supported states 
 Use assertion schema `version: 2` to include optional `coherence` evidence. A `claim` can declare the subject, predicate, scope, version, conditions, value, unit, `cardinality: "single"`, `valid_from` and `valid_until`. Use a `comparison` relationship to pin the other roadmap revision. The exact links view checks both original source pins. It compares single-valued quantities within matching scope and overlapping validity intervals. Missing or stale evidence gives `UNKNOWN`. Different conditions give `NOT_APPLICABLE`.
 
 A `coherence.presence` record with `kind: "native_python_symbol"` names a Python `symbol` and an exact inventory `source` reference. Read the assertion's links with `--with-inventory` or the matching action MCP arguments. The reader reports the direct module and class-body declaration coverage for that file at the named source revision. `PASS` reports a matching declaration. `FAIL` reports absence within that complete static extraction. A missing parser, stale source or incompatible pair yields no absence proof. This check covers Python declarations at one revision. Host use and missing runtime observations keep their own evidence status.
+
+## Verify startup, prompt, tool and stop hook evidence
+
+Read `eng_sk project-hook-evidence EVENT` for `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure` or `Stop`. The reader uses the pinned inventory source and reports event-specific registration separately from captured invocation. The host can deliver a callback even when the reader cannot verify its registration. An installed host may not support every event. The reader does not infer a delivery from registration or an acknowledgment from a captured invocation.
+
+The reader checks all eligible records in the current project session's available capture log. It identifies damaged or conflicting observations as incomplete. Disabled capture, an unavailable session or a missing log leaves dependent evidence unavailable. A runtime revision stays unknown when a receipt supplies no pin for that invocation.

@@ -1,73 +1,83 @@
 """Scoped hook lifecycle observations from the existing runtime owners."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
 
 from installers.native import component_controls
 from . import components, incidents, project_graph as graph
-from .state import digest, project_binding, project_root, require
+from .state import project_binding, project_root, require
 
 EVENTS = {
     "SessionStart": ("harness/session_start.py", components.SESSION_HOOK),
-    "UserPromptSubmit": ("harness/cli.py", components.HOOK),
+    **{event: ("harness/cli.py", components.HOOK)
+       for event in ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")},
 }
-MAX_LOG_BYTES = 1024 * 1024
 MISSING = "UNKNOWN"
 
 
-def _prompt_routes(store):
+def _invocations(store, name):
+    """Select all eligible current-session receipts from the existing capture log."""
     if store.session is None:
         return [], "session unavailable"
     try:
-        setting = incidents.settings(store)
-        if not setting["enabled"]:
+        if not incidents.settings(store, validate_destination=False)["enabled"]:
             return [], "capture disabled"
-        root = incidents._project(store)
-        file = incidents._secure_open(root, str(setting["path"].relative_to(root)), os.O_RDONLY)
-        with os.fdopen(file, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            incidents._private_info(info)
-            offset = max(0, info.st_size - MAX_LOG_BYTES)
-            stream.seek(offset)
-            prefix = stream.read(MAX_LOG_BYTES)
+        rows, diagnostics = incidents.events(store)
     except (OSError, ValueError, TypeError, KeyError):
         return [], "capture unavailable"
-    if offset:
-        prefix = prefix.partition(b"\n")[2]
-    submissions, routes, failed, diagnostic = {}, {}, set(), False
-    for event, error, _ in incidents.frames(prefix):
-        if error:
-            diagnostic = True
-        if not event or (event.get("project"), event.get("session")) != (store.key, store.session):
+    submissions, matches, conflicts = {}, {}, set()
+    eligible = [row for row in rows if (row.get("project"), row.get("session")) == (store.key, store.session)]
+    for row in eligible:
+        if row.get("kind") != "submission":
             continue
-        key = event["event_id"]
-        host = (event.get("source_event_id"), event.get("host_session"))
-        if event.get("kind") == "submission":
-            if key in submissions and submissions[key] != host:
-                failed.add(key)
-            submissions[key] = host
+        key = row["event_id"]
+        host = (row.get("source_event_id"), row.get("host_session"))
+        if key in submissions and submissions[key] != host:
+            conflicts.add(key)
+        submissions[key] = host
+    for row in eligible:
+        kind, operation = row.get("kind"), row.get("operation")
+        outcome = row.get("outcome")
+        if name == "UserPromptSubmit":
+            if kind != "route":
+                continue
+            submission = row.get("submission_event_id")
+            host = (row.get("source_event_id"), row.get("host_session"))
+            if (not isinstance(submission, str) or submission in conflicts or submissions.get(submission) != host
+                    or outcome not in ("blocked", "routed", "unrouted")
+                    or type(row.get("response_bytes")) is not int or row["response_bytes"] < 0):
+                if not diagnostics:
+                    diagnostics.append("unjoinable route")
+                continue
+            fields = dict(submission_event_id=submission, response_bytes=row["response_bytes"])
+        elif name == "SessionStart" and (kind, operation, outcome) == ("session.start", name, "routed"):
+            fields = {}
+        elif name == "PostToolUseFailure" and (
+                kind, row.get("channel"), row.get("code"), outcome
+        ) == ("failure.observation", "tool", "host_tool_failure", "FAILED"):
+            fields = {}
+        elif name in ("PostToolUse", "Stop") and (kind, operation, outcome) == ("host.result", name, "DELIVERED"):
+            fields = {}
+        else:
             continue
-        if event.get("kind") != "route":
-            continue
-        submission = event.get("submission_event_id")
-        if (not isinstance(submission, str) or submission not in submissions or submission in failed
-                or submissions[submission] != host
-                or event.get("outcome") not in ("blocked", "routed", "unrouted")
-                or type(event.get("response_bytes")) is not int or event["response_bytes"] < 0):
-            diagnostic = True
-            continue
-        details = dict(event_id=key, submission_event_id=submission, outcome=event["outcome"],
-                       response_bytes=event["response_bytes"],
-                       source_event_identity="pinned" if host[0] else "unavailable",
-                       runtime_revision=MISSING)
-        if key in routes and routes[key] != details:
-            failed.add(key)
-        routes[key] = details
-    safe = [record for key, record in routes.items()
-            if key not in failed and record["submission_event_id"] not in failed]
-    scope = "bounded or incomplete log" if offset or failed or diagnostic else "available capture log"
-    return safe[-10:], scope
+        key = row["event_id"]
+        result = dict(event_id=key, outcome=outcome, runtime_revision=MISSING,
+                      source_event_identity="pinned" if row.get("source_event_id") else "unavailable", **fields)
+        if key in matches and matches[key] != result:
+            conflicts.add(key)
+        matches[key] = result
+    records = [row for key, row in matches.items()
+               if key not in conflicts and row.get("submission_event_id") not in conflicts]
+    coverage = "incomplete capture log" if conflicts or diagnostics else "available capture log"
+    return records, coverage
+
+
+def _registration(store, event):
+    """Read the exact event position through the existing project registration owner."""
+    result = component_controls.observed_hook(store, event=event)
+    return result, "project" if result in {"attached", "detached"} else MISSING
 
 
 def _runtime(store, path):
@@ -81,10 +91,10 @@ def _runtime(store, path):
         runtime = (store.project / data["runtime_path"]).resolve(strict=True)
         require(runtime.is_relative_to(store.project), "hook runtime outside project")
         source = runtime / path
-        require(source.resolve() == source and source.stat().st_size <= MAX_LOG_BYTES,
-                "hook runtime source unavailable")
+        require(source.resolve() == source and source.is_file(), "hook runtime source unavailable")
         pin = data["code_sha256"][path]
-        require(digest(source.read_bytes()) == pin, "hook runtime source pin changed")
+        with source.open("rb") as stream:
+            require(hashlib.file_digest(stream, "sha256").hexdigest() == pin, "hook runtime source pin changed")
         package = json.loads((runtime / "engineering-package.json").read_bytes())
         if path in package["files"]:
             result["packaged"] = "PIN_MATCH"
@@ -112,25 +122,23 @@ def read(store, event):
     require(source is not None, "hook evidence unavailable")
     pinned = json.loads(source[0])
     try:
-        content = graph.source_bytes(store, scope, path, MAX_LOG_BYTES)
+        source_pin = graph.source_page(store, scope, path, maximum=0)["digest"]
     except (OSError, ValueError):
-        content = None
-    status = "CURRENT" if content is not None and digest(content) == pinned["source_sha256"] else MISSING
+        source_pin = None
+    status = "CURRENT" if source_pin == pinned["source_sha256"] else MISSING
     state = store.snapshot()
     allowed = components.effective(store, state, "hook", component)
     permission = allowed
     registration, configured_owner, runtime = MISSING, MISSING, MISSING
-    routes, observation_scope = [], "hook invocation receipt unavailable"
-    if permission and event == "SessionStart":
+    routes, observation_scope = _invocations(store, event) if allowed else ([], "hook evidence permission denied")
+    if allowed and event == "SessionStart":
         observed = component_controls.observed_session_hook(store, state)
         permission = observed["effective_permission"]
         registration, configured_owner = observed["registration"], observed["configured_owner"]
         if registration == "attached" and permission is True:
             runtime = observed["expected_router_sha256"]
-    elif permission:
-        registration = component_controls.observed_hook(store)
-        configured_owner = "project" if registration in {"attached", "detached"} else MISSING
-        routes, observation_scope = _prompt_routes(store)
+    elif allowed:
+        registration, configured_owner = _registration(store, event)
     runtime_stages = _runtime(store, path)
     require(graph.owner_scope(store)[1] == binding, "hook evidence access changed during the read")
     require(components.effective(store, store.snapshot(), "hook", component) == allowed,

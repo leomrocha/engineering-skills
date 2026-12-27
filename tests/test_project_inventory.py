@@ -179,6 +179,27 @@ class ProjectInventoryTests(unittest.TestCase):
         source = inventory.read(self.store, mode="source", path=name)
         self.assertIn("invented field value", b64decode(source["data"]).decode())
 
+    def test_large_requested_page_continues_inventory_and_coherence(self):
+        missing = [f"[Dependency {i}](./missing-{i}.md)" for i in range(25)]
+        self.write("docs/README.md", "# Project\n\n" + "\n".join(missing) + "\n")
+        self.git("add", "docs/README.md")
+        self.refresh()
+        requested = 10 ** 30
+        listed = inventory.read(self.store, mode="records", kind="source_file", limit=requested)
+        self.assertIn("docs/README.md", [row["path"] for row in listed["records"]])
+        page = inventory.read(self.store, mode="coherence", path="docs/README.md", limit=requested)
+        terminal = json.loads(self.invoke("project-inventory", "--mode", "coherence", "--path", "docs/README.md",
+                                         "--limit", str(requested)))
+        received = self.mcp(dict(mode="coherence", path="docs/README.md", limit=requested))[-1]["result"]["structuredContent"]
+        self.assertEqual(received, terminal)
+        self.assertGreater(page["coverage"]["checked"], 16)
+        found = page["coverage"]["checked"]
+        while page["has_more"]:
+            page = inventory.read(self.store, mode="coherence", path="docs/README.md", limit=requested,
+                                  after=page["next"]["arguments"]["after"])
+            found += page["coverage"]["checked"]
+        self.assertEqual(found, 25)
+
     def test_native_reads_are_available_without_roadmap_or_spannercg(self):
         published = self.refresh()
         self.assertEqual(published["status"], "PUBLISHED")

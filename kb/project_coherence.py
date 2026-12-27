@@ -281,7 +281,7 @@ def inventory_navigation(db, reader, *, path=None, command=None, after="", limit
                           AND e.relation IN ({slots}) AND e.disposition IN ('verified','unresolved')
                           AND (? IS NULL OR json_extract(e.body,
                               '$.evidence[0].conditions.producer_metadata.command')=?)
-                          ORDER BY e.id LIMIT ?""", (after, path, path, *relations, command, command, limit + 1)).fetchall()
+                          ORDER BY e.id""", (after, path, path, *relations, command, command))
 
     checks, links = [], []
 
@@ -307,10 +307,13 @@ def inventory_navigation(db, reader, *, path=None, command=None, after="", limit
                            role=metadata.get("role"), command=metadata.get("command"), link_result="PASS", expansion=expansion)
 
     used = checked = 0
-    stop = None
-    for row in rows[:limit]:
+    stop, last, next_id = None, None, None
+    for row in rows:
+        if checked >= limit:
+            next_id = last
+            break
         if checked and monotonic() >= deadline:
-            stop = "time budget"
+            stop, next_id = "time budget", last
             break
         collection, item = assess(row)
         size = len(json.dumps(item, ensure_ascii=False).encode())
@@ -320,18 +323,18 @@ def inventory_navigation(db, reader, *, path=None, command=None, after="", limit
                            next=dict(tool="eng_sk_project_inventory", arguments=dict(mode="edge", id=row["id"])))
             size = len(json.dumps(item, ensure_ascii=False).encode())
         if checked and used + size > byte_limit:
-            stop = "reply size budget"
+            stop, next_id = "reply size budget", last
             break
         collection.append(item)
         used += size
         checked += 1
-    next_id = rows[checked - 1]["id"] if checked and len(rows) > checked else None
+        last = row["id"]
     coverage = dict(scope="visible parsed link records", checked=checked, has_more=next_id is not None)
     if stop:
         coverage["limiting_cause"] = stop
     if command:
         coverage.update(command=command, command_evidence="visible declared file relationships", observed_execution="unknown")
-        if not rows and not after:
+        if not checked and not after:
             checks.append(finding("command-navigation", "UNKNOWN", missing=["visible declared command relationships"]))
     if path:
         origin = reader.source(path)
