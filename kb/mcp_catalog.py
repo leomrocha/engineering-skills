@@ -2102,7 +2102,16 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
         import knowledge_contract
 
         negotiation = knowledge_contract if schemas is CATALOG_TOOLS else None
-        serve(None, dispatch, schemas=schemas, enabled=enabled, package=package, negotiation=negotiation)
+        try:
+            from harness.boundary import Boundary
+        except ImportError:
+            boundary = None
+            print("Knowledge MCP cannot record transport measurements. Check the runtime package.", file=sys.stderr)
+        else:
+            def boundary(line):
+                return Boundary(store, "mcp", "knowledge", line)
+        serve(None, dispatch, schemas=schemas, enabled=enabled, package=package, negotiation=negotiation,
+              boundary=boundary)
 
 
 # A search builds some 100,000 tuples and dicts that live until its reply. With the default thresholds the collector of Python

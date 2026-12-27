@@ -56,8 +56,8 @@ class StageTest(Project):
         self.assertEqual((returned["authority"], returned["receipt"]), ("NONE", packet["receipt"]))
         self.assertTrue(returned["applicable_now"])
         self.assertEqual(self.cli("review")["pending_assignments"], [])
-        self.cli("propose")
-        kept, = self.cli("review")["pending"]
+        self.cli("run")
+        kept = next(row for row in self.cli("review")["pending"] if row["id"] == pending["id"])
         self.assertEqual(kept["assistance_receipts"][0]["receiver_event"], "read_by_investigation")
         self.assertEqual(kept["assistance_receipts"][0]["independent_outcome"], "UNKNOWN")
         self.path.write_text(json.dumps(dict(item="gap", check="later evidence")) + "\n")
@@ -65,6 +65,132 @@ class StageTest(Project):
         self.assertEqual(retry["receipt"], packet["receipt"])
         self.assertTrue(retry["original_return"])
         self.assertFalse(retry["applicable_now"])
+
+    def host_packet(self, outcome, **extra):
+        self.supply("gap", evidence=["fixture evidence"])
+        run, = self.call("run")["iterations"]
+        packet, = run["pending_assignments"]
+        answer = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
+        return run, packet, dict(answer, outcome=outcome, text="Scoped return", **extra)
+
+    def test_manual_host_return_reopens_same_iteration(self):
+        from harness import operations
+
+        run, _, answer = self.host_packet("missing_source")
+        for _ in range(2):
+            self.assertEqual(operations.record_work(self.store, {"dreamon_advice": answer})["receipt"],
+                             answer["receipt"])
+        continued, = self.call("run")["iterations"]
+        self.assertEqual(continued["id"], run["id"])
+        pending, = self.call("review")["pending"]
+        self.assertEqual(pending["assistance"][0]["outcome"], "advice_used")
+
+    def test_manual_host_discovered_source_reopens_bytes(self):
+        from harness import operations
+        from harness.state import digest
+
+        (self.root / "source.txt").write_text("Local journal source")
+        _, _, answer = self.host_packet("discovered_source", source="source.txt")
+        operations.record_work(self.store, {"dreamon_advice": answer})
+        self.call("run")
+        pending, = self.call("review")["pending"]
+        check = pending["investigation"]["return_checks"][answer["assignment"]]
+        self.assertEqual(check["source_digest"], digest(b"Local journal source"))
+
+    def test_manual_host_tracks_distinct_dispatch_phases(self):
+        from harness import operations
+
+        run, packet, _ = self.host_packet("partial")
+        identity = {key: packet[key] for key in ("assignment", "receipt")}
+        for phase in ("dispatching", "dispatched", "executed"):
+            event = dict(identity, event=phase, worker="observed host worker" if phase != "dispatching" else None)
+            self.assertEqual(operations.record_work(self.store, {"dreamon_advice": event})["event"], phase)
+        with closing(runner.database(self.store, False)) as database:
+            stored, = runner._runs(database, ident=run["id"])
+        self.assertEqual(set(stored["pending_assignments"][0]["host_events"]),
+                         {"dispatching", "dispatched", "executed"})
+
+    def test_manual_host_finding_selection_keeps_queue_and_pending_packet(self):
+        self.supply("first", "selected", "last")
+        self.call("consolidate")
+        rows = self.call("review")["pending"]
+        ident = next(row["id"] for row in rows if row["item"] == "selected")
+        run, = self.call("run", "--finding", ident)["iterations"]
+        packet, = run["pending_assignments"]
+        self.assertEqual(packet["finding_id"], ident)
+        again = self.call("run", "--finding", ident)
+        self.assertEqual(again["iteration"], run["id"])
+        self.assertEqual(again["pending_assignments"], [packet])
+        pending = self.call("review")["pending"]
+        self.assertEqual({row["item"]: row["position"] for row in pending},
+                         {"first": 1, "selected": 3, "last": 1})
+
+    def test_manual_host_lost_acknowledgment_reopens_exact_receipt(self):
+        from harness import operations
+
+        run, _, _ = self.host_packet("partial")
+        receipt = self.call("report", run["id"])["deliveries"][run["delivery_id"]]
+        self.assertFalse(receipt["acknowledged"])
+        answer = dict(event="received_result", iteration=run["id"], delivery_id=run["delivery_id"],
+                      delivery_digest=run["delivery_digest"])
+        with self.assertRaisesRegex(ValueError, "digest differs"):
+            operations.record_work(self.store, {"dreamon_advice": dict(answer, delivery_digest="wrong")})
+        for duplicate in (False, True):
+            reply = operations.record_work(self.store, {"dreamon_advice": answer})
+            self.assertEqual(reply["original_acknowledgment"], duplicate)
+        self.assertTrue(self.call("report", run["id"])["deliveries"][run["delivery_id"]]["acknowledged"])
+
+    def test_manual_host_missing_return_preserves_independent_candidate(self):
+        from harness import operations
+
+        run, packet, _ = self.host_packet("partial")
+        event = dict(assignment=packet["assignment"], receipt=packet["receipt"], event="unavailable")
+        operations.record_work(self.store, {"dreamon_advice": event})
+        self.supply("independent")
+        independent, = self.call("run")["iterations"]
+        self.assertNotEqual(run["id"], independent["id"])
+        self.assertEqual(self.call("review")["pending"][0]["item"], "gap")
+
+    def test_manual_host_rejects_stale_return_and_preserves_changed_item(self):
+        from harness import operations
+
+        _, _, answer = self.host_packet("partial")
+        self.path.write_text(json.dumps(dict(item="gap", check="fit", evidence=["changed"])) + "\n")
+        with self.assertRaisesRegex(ValueError, "stale finding"):
+            operations.record_work(self.store, {"dreamon_advice": answer})
+        current, = self.call("run")["iterations"]
+        self.assertNotEqual(current["pending_assignments"][0]["revision"], answer["revision"])
+
+    def test_manual_host_policy_denies_launch_after_disable(self):
+        from harness import operations
+
+        _, packet, _ = self.host_packet("partial")
+        self.call("off", "assist-investigate", "project")
+        event = dict(assignment=packet["assignment"], receipt=packet["receipt"], event="dispatching")
+        with self.assertRaisesRegex(ValueError, "permission changed"):
+            operations.record_work(self.store, {"dreamon_advice": event})
+        self.assertEqual(self.call("review")["pending_assignments"], [])
+
+    def test_missing_journal_revision_without_disposition_builds_question(self):
+        with mock.patch.object(runner, "groups", return_value=[
+            dict(id="1:10", kind="failure", refs=["1:10"], evidence=["1:10"],
+                 unresolved_journal_refs=["1:10"])
+        ]):
+            run, = self.call("run")["iterations"]
+            row, = self.call("review")["pending"]
+            self.assertFalse(row["observation_dispositions"])
+            self.assertIn("owned journal revision for log reference 1:10",
+                          run["pending_assignments"][0]["question"])
+            self.assertIn("local_retrieval", row["investigation"])
+
+    def test_invalid_paid_limits_leave_local_stages_available(self):
+        private_file = self.store.base / "dreamon-limits.json"
+        private_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        private_file.write_text('{"cost":"missing"}')
+        private_file.chmod(0o600)
+        run, _, _ = self.host_packet("partial")
+        self.assertIn("propose", run["stages"])
+        self.assertEqual(self.call("status")["resources"]["model_calls"], 0)
 
     def test_select_one_protected_finding_without_trusting_imported_controls(self):
         for risk in ("safety", "privacy", "authority"):

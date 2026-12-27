@@ -16,6 +16,14 @@ Complete the scoped finding’s investigation with its own `finding_revision`. I
 
 Create or identify the authorized correction checkpoint before verifying the proposed patch. Run the [engine proposal procedure](../kb/IMPROVEMENT-LOOP.md#issues-of-the-project-log) through `propose` for this single finding. The patch can change only the named component. The checkpoint must preserve the input tree. All four test sources must already exist and stay outside the patch. Inspect the proposal and obtain a grant for that exact checkpoint. Only `/eng_sk_dreamon implement` or its guarded equivalent can apply or reconcile this journal correction. The lower-level apply commands refuse it. After a successful replay the private receipt identifies the project, observation links, scope, checkpoint, test methods, isolation mechanism, outcomes, reservation where applicable and result commit. DreamOn closes only the corresponding finding.
 
+## Prepare and authorize a scoped correction
+
+Keep the original receiver session. After the ordinary manual run records the selected finding and applicable helper return, use `eng_sk /eng_sk_dreamon prepare ITERATION PATCH failure=TEST`. Use a project-relative patch path and a unittest method that reproduces the failure through the ordinary entry point. Add `unaffected=TEST`, `counterexample=TEST` or `caller=TEST` when the proposed change needs that evidence. The draft identifies the finding revision, current Git checkpoint, affected files and test roles. Keep the affected paths clean at the checkpoint. An existing protected test must stay outside the patch. A new failure test can accompany the correction when the sandbox can run that test against the old code.
+
+Open the trusted local `eng_sk menu` and enter `/eng_sk_dreamon authorize PROPOSAL` using the draft's project-relative proposal path. The menu shows the exact scope, hashes and current policy before the owner confirms the grant. An existing identical grant resumes without another confirmation. This command stores a private grant for the original iteration. It never gives automatic permission. A change to the scope, input, patch, checkpoint or applicable policy requires current authorization.
+
+Run `eng_sk /eng_sk_dreamon run` in the same receiver session. DreamOn checks the authorized scope, runs the checks in the existing sandbox against the old and patched code, rechecks authority and commits the exact affected files. A sandbox or authority failure keeps the draft available. A matching receipt lets DreamOn recover a commit after interruption without repeating the effect.
+
 ## Record the owner's grant
 
 The owner places `dreamon-authority.json` in the private Engineering Skills state directory for the project. This directory also contains `dreamon.sqlite3`. Use a regular file owned by the current user with mode `0600`. Store a single JSON object with these fields.
@@ -57,14 +65,20 @@ Set `requires_agent_review` on the remedy to request a counterexample from the c
 
 ## Review an investigation assignment
 
-Run `eng_sk /eng_sk_dreamon review` to read `pending_assignments` for the current authorized receiver. Each entry gives the finding and gap revisions, the applicable decision, the question, evidence locators and their locator digests, and the original delivery receipt. Return an advisory worker response through `eng_sk record` in the `dreamon_advice` envelope. Version 1 requires the original assignment and receipt. The receiver checks the current authorized scope again. It reports whether an earlier response still applies and preserves its original receipt.
+The ordinary run saves `pending_assignments` before it releases the project lock. Each entry identifies the original iteration, assignment, stage, finding revision, gap revision, scoped question, permitted evidence references and receipt. The original receiver uses its authorized host capability, with the assigned ID as the stable reconnect key. Review remains a read-only way to inspect pending questions.
 
-A later investigation records when it reads the matching advisory response. A separate evidence check establishes the effect of using the advice. A display, acknowledgment or worker return carries no authority to implement a change. A completed milestone can reopen its saved report by the original receipt. Its historical receipt preserves the earlier dispatch bytes.
+Use `eng_sk record` with the `dreamon_advice` JSON envelope for each host observation. Copy `assignment` and `receipt` from the saved packet. Record `event: "dispatching"` before a new launch. Record `event: "dispatched"` with the observed `worker` handle when the host accepts the assignment. Record `event: "executed"` with that same handle when the host confirms completion. If dispatch becomes uncertain, reconnect at the host using the same stable key before retrying. Record `event: "unavailable"` if the host cannot supply the response. Another independent finding can still advance.
+
+For the worker return, copy `assignment_version`, `assignment`, `revision` and `receipt` into the envelope. Add `outcome` with one of `answer`, `partial`, `discovered_source` or `missing_source`. Put the result in `text`. Use `references` for the supplied locator digests that support claims, and `source` for a discovered project-relative locator. A partial return or missing-source reason can carry no references. The receiver checks the current authorization, finding revision and exact receipt. A duplicate return reads the original receipt.
+
+Run the ordinary command again in the original session. DreamOn resumes the same iteration, reopens applicable sources and records which stage reads the contribution. Source availability establishes only that the reader reopened its bytes. Evidence of the claim and effect still needs the applicable check. The original receiver acknowledges the returned result by recording `event: "received_result"` with matching `iteration`, `delivery_id` and `delivery_digest` in the same envelope. Read the iteration's `report` for the durable delivery ID if the acknowledgment goes missing. Repeating the acknowledgment does not repeat the correction.
 
 ```mermaid
 flowchart LR
-    A["Current DreamOn review"] --> B["Scoped assignment receipt"]
-    B --> C["Operator records the worker response"]
-    C --> D["Investigation checks the current receipt"]
-    D --> E["Independent evidence check"]
+    A["Ordinary manual DreamOn run"] --> B["Save current assignment and release lock"]
+    B --> C["Original receiver uses its authorized host"]
+    C --> D["Host records execution and typed return"]
+    D --> E["Runner resumes the original iteration"]
+    E --> F["Reopen evidence and check scoped correction"]
+    F --> G["Original receiver acknowledges durable result"]
 ```

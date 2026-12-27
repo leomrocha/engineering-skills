@@ -4,6 +4,7 @@ import json
 import sys
 from . import components, interface, operations
 from .state import require
+from .boundary import Boundary
 
 
 _PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
@@ -13,6 +14,8 @@ def serve(store):
     initialized = ready = False
     initial_binding = ("unavailable", None)
     for line in sys.stdin:
+        span = Boundary(store, "mcp", "actions", line)
+        observed = False
         ident = None
         action = request_id = None
         try:
@@ -27,6 +30,7 @@ def serve(store):
             if "id" not in event:
                 if method == "notifications/initialized" and initialized:
                     ready = True
+                span.finish(None)
                 continue
             ident = event["id"]
             if method == "initialize":
@@ -80,7 +84,12 @@ def serve(store):
                 raise ValueError("unknown method")
             response = dict(jsonrpc="2.0", id=ident, result=result)
         except (ValueError, KeyError, TypeError, OSError) as exc:
+            observed = getattr(exc, "_engsk_observed", False)
             diagnostic = operations.safe_failure(exc, operation=action, request_id=request_id)
             response = dict(jsonrpc="2.0", id=ident,
                             error=dict(code=-32602, message=diagnostic["reason"], data=diagnostic))
-        print(json.dumps(response), flush=True)
+        wire = json.dumps(response) + "\n"
+        print(wire, end="", flush=True)
+        span.operation = action or "actions"
+        span.finish(wire, "error" in response or response.get("result", {}).get("isError"),
+                    request_id=request_id, observed=observed)

@@ -314,7 +314,7 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual((report["requested"], report["missing_receipts"], report["failed"]), (3, 1, 2))
             self.assertEqual(report["last"]["submission"], [r for r in self.rows() if r["kind"] == "submission"][-1]["event_id"])
             self.assertNotIn("private", json.dumps(report))
-            self.assertEqual(capture.run(store, "collect")["collected"], 3)
+            self.assertEqual(capture.run(store, "collect")["kinds"], {"interaction": 3, "failure": 2})
             self.assertEqual(capture.collector_status(store)["missing_receipts"], 1)
 
     def test_worker_failure_and_ownership_changes_leave_independent_collection_available(self):

@@ -98,7 +98,10 @@ def operation_incident(store, job, status, *, attempt_id=None, output_digest=Non
     retry_of = refs.get("failure_event_id")
     if retry_of:
         fields["retry_of"] = retry_of
-    event_id = incidents.emit(store, "operation", **fields)
+    from .failure_observation import append_operation
+
+    fields["channel"] = "effect" if job.get("effect_check") else "activity"
+    event_id = append_operation(store, fields)
     if event_id:
         links = dict(refs)
         if status in {"FAILED", "BLOCKED", "INTERRUPTED", "QUARANTINED", "NO_EFFECT", "UNKNOWN"}:
@@ -3258,8 +3261,10 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
                     owner=owner, readers=readers, skills=required, subject=review_subject)
 
 
+from .disclosure import hook_limits as delivery_limits
+
+# Legacy replay argument threshold. The host declares its own delivery capacity.
 MAX_HOOK_BYTES = 4096
-MAX_HOOK_REFERENCES = 8
 
 
 BASE_OBLIGATIONS = ("apply-project-instructions", "preserve-trusted-authorization")
@@ -3423,7 +3428,7 @@ def with_correction(store, prompt, answer):
             reply = dict(hookSpecificOutput=dict(hookEventName="UserPromptSubmit", additionalContext=" ".join(
                 part for part in (context, "Correction of the user: " + encode(note).decode()) if part)))
             context = reply["hookSpecificOutput"]["additionalContext"]
-        if "decision" not in reply and hook_size(reply) <= MAX_HOOK_BYTES:
+        if "decision" not in reply and hook_size(reply) <= delivery_limits()[0]:
             omitted = sum(map(int, OMITTED_RULES.findall(context)))
             if not omitted:
                 return reply
@@ -3447,7 +3452,7 @@ def add_context(store, reply, text):
         return reply
     context = (reply or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
     longer = hook_context((text + " " + context).strip())
-    return longer if hook_size(longer) <= MAX_HOOK_BYTES else reply
+    return longer if hook_size(longer) <= delivery_limits()[0] else reply
 
 
 def hook_size(response):
@@ -4075,7 +4080,7 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
             response = dict(decision="block", reason=encode({
                 "status": "BLOCKED", "reason": reason, "route": dict(selected, work=work, obligation_ids=obligations),
             }).decode())
-            return (response if hook_size(response) <= MAX_HOOK_BYTES else None), ()
+            return (response if hook_size(response) <= budget else None), ()
 
         return fit_work(forms, build) or hook_fallback(dict(selected, work=forms[-1]), "compact-byte-limit", permitted=False)
 
@@ -4146,10 +4151,10 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
         elif related["other_sessions"]:
             selected = dict(selected, other_sessions=related["other_sessions"])
             # The command takes no place from the texts of `work`.
-            work = next((form for form in forms if hook_size(render(dict(selected, work=form))) <= MAX_HOOK_BYTES), forms[-1])
+            work = next((form for form in forms if hook_size(render(dict(selected, work=form))) <= budget), forms[-1])
             for count in range(len(related["other_sessions_next"]), 0, -1):
                 further = dict(selected, other_sessions_next=related["other_sessions_next"][:count])
-                if hook_size(render(dict(further, work=work))) <= MAX_HOOK_BYTES:
+                if hook_size(render(dict(further, work=work))) <= delivery_limits()[0]:
                     selected = further
                     break
 
@@ -6518,7 +6523,9 @@ def record_direct_result(store, request, observed, *, elapsed_s=None, retry_of=N
         fields["elapsed_s"] = elapsed_s
     fields["event_id"] = digest([store.key, store.session, fields["request_id"], fields["operation"],
                                  fields["attempt_id"], fields["target"], fields["work_revision"]])
-    return dict(check, event_id=incidents.emit(store, "operation", **fields))
+    from .failure_observation import append_operation
+
+    return dict(check, event_id=append_operation(store, dict(fields, channel="effect")))
 
 
 def validate_target(target):

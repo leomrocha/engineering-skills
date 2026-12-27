@@ -261,7 +261,8 @@ class DirectCorrection(fixture.EngineCase):
         self.command("analyse")
         self.command("propose")
         issue, = [row for row in self.command("review")["pending"] if row.get("journal_links")]
-        self.assertIn("independent occurrence of the same scoped issue", issue["proposal"]["missing"])
+        self.assertNotIn("independent occurrence of the same scoped issue", issue["proposal"]["missing"])
+        self.assertIn("first evidenced incorrect decision", issue["proposal"]["missing"])
         self.assertEqual(issue["proposal"]["status"], "OPEN")
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
 

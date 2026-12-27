@@ -317,13 +317,18 @@ flowchart LR
     Analyse --> Continue{"Manual run or automatic full permission?"}
     Continue -->|No| Report
     Continue -->|Yes| Propose["Investigate and compare remedies"]
-    Propose --> Ready{"Does evidence support review?"}
+    Propose --> Judgment{"Does the decision need judgment?"}
+    Judgment -->|Yes| Packet["Save assignment and release lock"]
+    Packet --> Host["Original host records dispatch and typed return"]
+    Host --> Propose
+    Judgment -->|No| Ready{"Does evidence support review?"}
     Ready -->|No| Report["Report and return"]
     Ready -->|Yes| Gate{"Current grant and sandbox proof?"}
     Gate -->|Yes| Apply["Apply once and reconcile receipt"]
     Gate -->|No| Report
     Apply --> Report
     Report --> Files[("Local Markdown and JSON")]
+    Files --> Ack["Original receiver acknowledges the saved delivery"]
 ```
 
 The legacy command `/eng_sk_dreamon area run AREA` starts these loops. The private task state holds the setting of each area, and an absent setting means off. One lock for each project permits one run at a time. The automatic mode is a separate setting: the hooks then collect events and compact the project log, and they start no iteration. [DreamOn](../harness.md#improve-an-area-with-dreamon)

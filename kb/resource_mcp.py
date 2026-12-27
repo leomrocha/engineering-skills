@@ -365,26 +365,33 @@ class PackageFiles:
         return f'the file {path.name} {cause}',False
 
 
-def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None,negotiation=None):
+def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None,negotiation=None,boundary=None):
     package=package or PackageFiles()
     inp=instream or sys.stdin
     out=outstream or sys.stdout
     write_lock=Lock()
 
-    def send(message):
+    def send(message, span, observed):
         with write_lock:
-            print(wire_text(message),file=out,flush=True)
+            wire = wire_text(message) + "\n"
+            print(wire, end="", file=out, flush=True)
+        if span is not None:
+            span.finish(wire, "error" in message or message.get("result", {}).get("isError"), observed=observed)
 
-    def send_future(future, ident, tool):
+    def send_future(future, ident, tool, span):
+        observed = False
         try:
             response = tool_result(future.result())
         except Exception as exc:
+            observed = getattr(exc, "_engsk_observed", False)
             response = tool_error(package.reason(exc, tool))
-        send(dict(jsonrpc='2.0',id=ident,result=response))
+        send(dict(jsonrpc='2.0',id=ident,result=response), span, observed)
 
     initialized=False
     ready=False
     for line in getattr(inp,'buffer',inp):      # the bytes, so that a line without a UTF-8 form gets an error reply
+        span = boundary(line) if boundary else None
+        observed = False
         request=None
         ident=None
         try:
@@ -396,6 +403,8 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
             if 'id' not in request:
                 if method=='notifications/initialized' and initialized:
                     ready=True
+                if span is not None:
+                    span.finish(None)
                 continue
             ident=request['id']
             if type(ident) not in (str,int):
@@ -418,6 +427,8 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
             elif method=='tools/call':
                 name=params.get('name')
                 if name not in schemas:raise ValueError('unknown tool')
+                if span is not None:
+                    span.operation = name
                 requested = params.get('arguments', {})
                 versioned = False
                 try:
@@ -431,10 +442,11 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                     with measure_projection(projection):
                         data = query(db, name, args)
                     if isinstance(data, Future):
-                        data.add_done_callback(lambda finished, ident=ident, name=name: send_future(finished, ident, name))
+                        data.add_done_callback(lambda finished, ident=ident, name=name, span=span: send_future(finished, ident, name, span))
                         continue
                     response = tool_result(projection(data) if projection else data)
                 except Exception as exc:
+                    observed = getattr(exc, "_engsk_observed", False)
                     reason = package.reason(exc,name)
                     response=tool_error(reason)
                     if (negotiation and name in negotiation.CAPABILITIES and isinstance(requested, dict)
@@ -451,4 +463,4 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
             text=('the request has too many nested lists or objects to be read' if request is None and isinstance(exc,RecursionError)
                   else str(exc) if isinstance(exc,LookupError) else package.reason(exc))
             msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=text))
-        send(msg)
+        send(msg, span, observed)

@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import stat
+import sys
 import time
 
 from . import components, decision_memory, policy
@@ -21,8 +22,9 @@ TTL_SECONDS = 900
 PAGE_BYTES = 16_384
 _VOLATILE_ROOT = Path("/dev/shm")
 _TOKEN = re.compile(r"[0-9a-f]{48}")
-DEFAULT_HOOK_BYTES = 4096
-DEFAULT_HOOK_REFERENCES = 8
+# Without a host envelope, only the addressable size of a Python sequence applies.
+DEFAULT_HOOK_BYTES = sys.maxsize
+DEFAULT_HOOK_REFERENCES = sys.maxsize
 _HOOK = ContextVar("scoped_prompt_delivery", default=(True, DEFAULT_HOOK_BYTES, DEFAULT_HOOK_REFERENCES))
 _PENDING = ContextVar("scoped_prompt_candidates", default=None)
 _INITIAL_REFERENCES = ("goal_evidence", "skill_references", "recall", "goal_routes")

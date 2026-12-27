@@ -1,0 +1,170 @@
+"""Check the ordinary capture and typed observation paths in a temporary project."""
+
+from concurrent.futures import Future
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from harness import capture, failure_observation as failure, incidents, reply_linguistics
+from harness.state import Store
+
+
+class FailureObservationTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        home = Path(directory.name).resolve()
+        project = home / "project"
+        project.mkdir()
+        self.enterContext(patch.dict("os.environ", {"XDG_STATE_HOME": str(home / "state")}))
+        self.store = Store(project, "thread-1")
+        capture.turn_on(self.store)
+        self.events = project / capture.EVENTS
+        self.collector = self.enterContext(patch.object(capture, "start_collect"))
+
+    def rows(self):
+        return [row for row, _, _ in incidents.frames(self.events.read_bytes()) if row]
+
+    def observe(self, outcome, source="event-1", **fields):
+        return failure.observe(self.store, "effect", outcome, source_event_id=source, operation="file.write", **fields)
+
+    def test_owner_complaint_is_a_signal(self):
+        config = self.store.project / incidents._CONFIG
+        config.write_text(json.dumps(json.loads(config.read_text()) | {"message_text": True}))
+        prompt = "You ignored my  order."
+        incidents.capture_hook(self.store, dict(hook_event_name="UserPromptSubmit", event_id="prompt-1",
+                                               prompt=prompt, cwd=str(self.store.project)),
+                               lambda *_: {}, lambda _: 2)
+        interactions = [row for row in self.rows() if row["kind"] == "interaction.signal"]
+        self.assertTrue(interactions)
+        for interaction in interactions:
+            self.assertEqual(json.loads(interaction["excerpt_json"]), prompt[interaction["start"]:interaction["end"]])
+        self.assertEqual(capture.collect(self.store)["kinds"], {"interaction": 1})
+        self.assertEqual(failure.todo(self.store)["todo"][0]["status"], "SIGNAL")
+
+    def test_reply_detector_preserves_deterministic_evidence_and_quotes(self):
+        checked = capture.check_reply(self.store, 'The file was deleted. "The pump was removed."')
+        self.assertEqual([row["words"] for row in checked["findings"]], ["was deleted"])
+        self.assertEqual(checked["linguistic_detector"], "spacy-en-dependency")
+        detected = capture.check_reply(self.store, "Was the file deleted?")
+        self.assertEqual(detected["findings"][0]["detector"], "spacy-en-dependency")
+        self.assertEqual(capture.collect(self.store)["kinds"], {"failure": 2})
+
+    def test_effect_violation_retry_and_recurrence_have_separate_events(self):
+        before = self.events.read_bytes()
+        bad = self.observe("VIOLATION", goal_revisions={"goal-1": 2})
+        self.assertEqual(bad["status"], "RECORDED")
+        remedy = self.observe("VERIFIED", "event-2", retry_of=bad["event_id"], goal_revisions={"goal-1": 2})
+        recurrence = self.observe("VIOLATION", "event-3", retry_of=bad["event_id"], goal_revisions={"goal-1": 2})
+        self.assertTrue(self.events.read_bytes().startswith(before))
+        entries = failure.todo(self.store)
+        self.assertEqual(entries["incidents"][0]["verified_remedies"], [remedy["event_id"]])
+        self.assertEqual(entries["todo"][0]["event_id"], recurrence["event_id"])
+        self.assertEqual(entries["todo"][0]["recurrence_of"], bad["event_id"])
+        self.assertEqual(capture.collect(self.store)["kinds"], {"failure": 2, "correction": 1})
+
+    def test_missing_spacy_leaves_deterministic_checks_active(self):
+        with patch.object(reply_linguistics, "_parser", return_value=None):
+            checked = capture.check_reply(self.store, "The file was deleted.")
+        self.assertEqual((checked["linguistic_detector"], checked["logged"]), ("unavailable", 1))
+        self.assertEqual(capture.collect(self.store)["collected"], 1)
+
+    def test_restricted_event_file_recovers_original_occurrence_once(self):
+        old = self.events.read_bytes()
+        self.events.chmod(0o644)
+        result = self.observe("FAILED")
+        self.assertEqual(result["status"], "PENDING")
+        self.assertEqual(self.events.read_bytes(), old)
+        self.assertEqual(failure.recover(self.store)["pending"], [result["event_id"]])
+        self.events.chmod(0o600)
+        self.assertEqual(capture.collect(self.store)["failure_recovery"]["delivered"], [result["event_id"]])
+        self.assertEqual(capture.collect(self.store)["collected"], 0)
+        self.assertEqual([row["event_id"] for row in self.rows()], [result["event_id"]])
+
+    def test_missing_callback_is_a_gap_without_effect_claim(self):
+        self.assertEqual(self.rows(), [])
+        gap = failure.observe(self.store, "hook", "CALLBACK_MISSING", source_event_id="consumer-1",
+                              operation="Stop", code="receiver_timeout")
+        self.assertEqual(failure.todo(self.store)["todo"][0]["status"], "CALLBACK_MISSING")
+        self.assertEqual(self.rows()[0]["event_id"], gap["event_id"])
+        self.assertNotIn("retry_of", self.rows()[0])
+
+    def test_repeated_and_contradictory_receipts_preserve_original(self):
+        original = self.observe("FAILED")
+        old = self.events.read_bytes()
+        self.assertEqual(self.observe("FAILED")["status"], "REPEATED")
+        self.assertEqual(self.events.read_bytes(), old)
+        conflict = self.observe("BLOCKED")
+        self.assertEqual(conflict["status"], "CONFLICT")
+        self.assertTrue(self.events.read_bytes().startswith(old))
+        self.assertEqual(failure.todo(self.store)["conflicts"],
+                         [{"event_id": conflict["event_id"], "conflicts_with": original["event_id"]}])
+
+    def test_tool_error_and_worker_callback_keep_caller_behavior(self):
+        cause = ValueError("private message")
+        with self.assertRaises(ValueError) as raised:
+            incidents.observed(self.store, "recall", lambda: self.raise_error(cause))
+        self.assertIs(raised.exception, cause)
+        worker = Future()
+        self.assertIs(incidents.observed(self.store, "recall", lambda: worker), worker)
+        worker.cancel()
+        rows = [r for r in self.rows() if r["kind"] == "failure.observation"]
+        self.assertEqual([(r["channel"], r["outcome"]) for r in rows], [("tool", "FAILED"), ("worker", "INTERRUPTED")])
+        self.assertNotIn("private message", self.events.read_text())
+
+    def test_host_result_uses_real_callback_fields_and_ignores_replay(self):
+        event = dict(hook_event_name="PostToolUseFailure", event_id="tool-error", session_id="thread-1",
+                     cwd=str(self.store.project), tool_name="read", error="private message")
+        self.assertTrue(incidents.capture_host_result(self.store, event))
+        self.assertTrue(incidents.capture_host_result(self.store, dict(event, event_id="replay", replay=True)))
+        row, = self.rows()
+        self.assertEqual((row["channel"], row["operation"], row["source_event_id"]), ("tool", "read", "tool-error"))
+        self.assertNotIn("private message", self.events.read_text())
+
+    def test_managed_activity_and_direct_effect_preserve_original_incident_type(self):
+        from harness import operations
+
+        job = dict(request_id="job-1", operation="measure", input_digest="input-1")
+        activity = operations.operation_incident(self.store, job, "FAILED", failure_code="missing_reference")
+        request = dict(request_id="effect-1", operation="measure", attempt_id="trial-1",
+                       expected_effect=dict(target="bracket", artifact_revision="R1", checks={"clear": True}))
+        evidence = dict(target="bracket", artifact_revision="R1", evidence="readback-1", values={"clear": False})
+        failed = operations.record_direct_result(self.store, request, evidence)
+        verified = operations.record_direct_result(self.store, dict(request, attempt_id="trial-2"),
+                                                   dict(evidence, values={"clear": True}), retry_of=failed["event_id"])
+        self.assertEqual((failed["status"], verified["status"]), ("NO_EFFECT", "VERIFIED"))
+        self.assertEqual([(row["kind"], row["channel"]) for row in self.rows()],
+                         [("operation", "activity"), ("operation", "effect"), ("operation", "effect")])
+        self.assertEqual([row["event_id"] for row in failure.todo(self.store)["todo"]], [activity])
+        self.assertEqual(capture.collect(self.store)["kinds"], {"failure": 2, "correction": 1})
+
+    def test_restricted_destination_preserves_original_complaint_and_route(self):
+        self.events.chmod(0o644)
+        event = dict(hook_event_name="UserPromptSubmit", event_id="saved-prompt", prompt="You ignored my order.",
+                     cwd=str(self.store.project))
+        self.assertEqual(incidents.capture_hook(self.store, event, lambda *_: {}, lambda _: 2), {})
+        self.events.chmod(0o600)
+        result = capture.collect(self.store)
+        self.assertEqual(result["kinds"], {"failure": 1, "interaction": 1})
+        self.assertTrue(any(row["kind"] == "route" for row in self.rows()))
+        self.assertEqual(capture.collect(self.store)["collected"], 0)
+
+    def test_stop_rejects_transcript_outside_project_and_host_roots(self):
+        path = self.store.project.parent / "unrelated.jsonl"
+        path.write_text("{}")
+        self.assertTrue(incidents.capture_host_result(self.store, dict(hook_event_name="Stop", event_id="stop-1",
+                                                                     transcript_path=str(path))))
+        self.collector.assert_called_once_with(self.store, None, trigger="Stop")
+        self.assertEqual(failure.todo(self.store)["todo"][0]["code"], "host_transcript_rejected")
+
+    def test_acknowledgment_leaves_incident_open(self):
+        occurrence = self.observe("FAILED")
+        acknowledgment = self.observe("ACKNOWLEDGED", "ack-1", retry_of=occurrence["event_id"])
+        row, = failure.todo(self.store)["todo"]
+        self.assertEqual(row["acknowledgments"], [acknowledgment["event_id"]])
+
+    @staticmethod
+    def raise_error(error):
+        raise error

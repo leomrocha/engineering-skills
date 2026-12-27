@@ -424,11 +424,13 @@
       "chat_model_use": "UNKNOWN",
       "authority": "The operator launches writes in the local terminal. Only a current interactive terminal confirmation permits a DreamOn loop. The prompt hook returns a preview for writes.",
       "routes": [
+        {"action": "prepare", "suffix": "prepare", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry", "effect": "write", "summary": "Prepare one correction for a manual iteration and name its checks.", "mode": "stage"},
+        {"action": "authorize", "suffix": "authorize", "argument": "dreamon_options", "example": "proposal.json", "effect": "write", "summary": "Review the exact correction and grant its scope through the local terminal.", "mode": "stage"},
         {"action": "run", "effect": "write", "summary": "Run or resume one iteration and return its report.", "mode": "stage"},
         {"action": "run", "suffix": "run", "effect": "write", "summary": "Run or resume one iteration and return its report.", "mode": "stage"},
         {"action": "run", "suffix": "run --iterations", "argument": "dreamon_options", "example": "2", "effect": "write", "summary": "Run at most the specified number of iterations after interactive user confirmation.", "mode": "stage"},
         {"action": "run", "suffix": "run --until-idle", "effect": "write", "summary": "Run distinct eligible iterations until idle or another stop condition after interactive user confirmation.", "mode": "stage"},
-        {"action": "run", "suffix": "run", "argument": "dreamon_options", "example": "--area engine", "effect": "write", "summary": "Run or resume one iteration for the specified area.", "mode": "stage"},
+        {"action": "run", "suffix": "run", "argument": "dreamon_options", "example": "--area engine", "extra_examples": ["--finding 0123456789abcdef0123456789abcdef"], "effect": "write", "summary": "Run or resume one iteration for an area or one exact finding.", "mode": "stage"},
         {"action": "on", "suffix": "on", "effect": "write", "summary": "Enable continuous operation without starting an iteration.", "mode": "stage"},
         {"action": "on", "suffix": "on", "argument": "dreamon_options", "example": "analyse engine", "effect": "write", "summary": "Enable continuous operation for an area or enable a stage for the project or area.", "mode": "stage", "extra_examples": ["--area memory", "agents", "assist-investigate", "assist-propose", "assist-fix", "ask-assist-fix"]},
         {"action": "off", "suffix": "off", "effect": "write", "summary": "Stop automatic triggers and preserve recoverable progress.", "mode": "stage"},
@@ -637,7 +639,7 @@
       "effect": "write",
       "authorization": "The local user who owns the project state. Project capture writes local event and log files. The detached collector also writes private receipts in project state.",
       "inputs": [
-        {"name": "mode", "type": "text", "required": true, "argument": true, "choices": ["on", "off", "status", "collect", "check"], "help": "on creates the absent files; off keeps each file; collect adds the new events to the project log; check reads a reply of the assistant from standard input"},
+        {"name": "mode", "type": "text", "required": true, "argument": true, "choices": ["on", "off", "status", "collect", "check", "todo"], "help": "on creates the absent files; off keeps each file; collect adds the new events to the project log; check reads an assistant reply from standard input. todo shows the current failure list"},
         {"name": "log", "type": "text", "required": false, "option": "--log", "help": "with on: folder of the project log below _local. The default is _local/project-log"},
         {"name": "transcript", "type": "text", "required": false, "option": "--transcript", "help": "with collect: client transcript whose last reply the command checks"},
         {"name": "before", "type": "text", "required": false, "option": "--before", "help": "with --transcript: time that leaves out each later reply"},
@@ -651,7 +653,7 @@
       ],
       "reads": ["capture setting", "capture file", "project log", "client transcript", "private collector receipts"],
       "interfaces": {
-        "terminal": {"command": "eng_sk capture on|off|status|collect|check"},
+        "terminal": {"command": "eng_sk capture on|off|status|collect|check|todo"},
         "action_service": {"absent": "The owner sets the capture at the trusted terminal."},
         "library": {}
       }

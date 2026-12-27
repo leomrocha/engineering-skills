@@ -40,6 +40,19 @@ Match each journal observation to the authorized target. Only [the effect handle
 
 ## Component map
 
+The [transport adapter](../../harness/boundary.py) reads the project capture setting. Compare the [request and response measurements](../wave-events.md) with the actual wire records. Count an observation once per scope. Use [failure observations](../failure-observation.md) for a separate list of incidents. A transport receipt records delivery at the producing endpoint. The receiver reports its own use.
+
+```mermaid
+flowchart LR
+    A[CLI and MCP replies] --> B[Transport measurements]
+    B --> C[Private event receipts]
+    C --> D[SQLite statistics rebuild]
+    A --> E[Failure observer]
+    F[Hook and activity outcomes] --> E
+    E --> G[Append-only evidence]
+    G --> H[Failure list]
+```
+
 ![Engineering Skills components from client hooks and scripts to the runtime, project memory, knowledge collections and reports.](component-map.svg)
 
 The router selects procedures. Command scripts enter the runtime through the project launcher. Task recall finds earlier work in private project records. The knowledge reader finds the source behind a rule.

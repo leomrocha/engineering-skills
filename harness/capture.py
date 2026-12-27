@@ -282,6 +282,7 @@ def entries(rows, project, message_text=False):
             messages[event["event_id"]] = event.get("message")
         elif kind == "operation" and event.get("status") in incidents.FAILURES:
             failures[event["event_id"]] = failures.get(event.get("retry_of"), event["event_id"])
+    observations = {}
     started = set()
     for event, end in kept:
         kind = event.get("kind")
@@ -301,6 +302,31 @@ def entries(rows, project, message_text=False):
                 text += f" Words of the message: {messages[ident]}"
             yield dict(base, kind="interaction", component="user message", event_id=ident, signal=signal, repair="open",
                        refs=dict(request=ident), outcome="not confirmed", text=text), end
+        elif kind == "failure.observation":
+            from .failure_observation import FAILURES, same_scope
+
+            outcome = event.get("outcome")
+            ident = event["event_id"]
+            channel = str(event.get("channel") or "unknown channel")
+            name = str(event.get("operation") or channel)
+            code = event.get("code")
+            description = f"The {channel} observer for {name} reports {outcome}."
+            if code:
+                description += f" Outcome code: {code}."
+            description += f" Evidence event: {ident}."
+            previous = observations.get(event.get("retry_of"))
+            consistent = same_scope(previous, event)
+            if outcome in FAILURES:
+                observations[ident] = event
+                yield dict(base, kind="failure", component=name, event_id=ident, case=event.get("case") or ident,
+                           outcome="not fixed", text=description), end
+            elif outcome == "CONFLICT":
+                yield dict(base, kind="conflict", component=name, event_id=ident, outcome="not confirmed",
+                           text=f"{description} Earlier evidence: {event.get('conflicts_with')}."), end
+            elif outcome == "VERIFIED" and consistent:
+                yield dict(base, kind="correction", component=name, event_id=ident,
+                           case=previous.get("case") or previous["event_id"], outcome="fixed",
+                           text=f"{description} Prior failure: {previous['event_id']}."), end
         elif (kind == "work.reported" and event.get("status") == "REPORTED"
               and type(event.get("failures")) is int and event["failures"] > 0):
             yield dict(base, kind="finding", component="reported work", event_id=event["event_id"],
@@ -311,10 +337,11 @@ def entries(rows, project, message_text=False):
             entry = dict(base, kind="failure", component=str(name), event_id=event["event_id"], case=failures[event["event_id"]],
                          outcome="not fixed", text=f"The operation {name} gives the status {event['status']}. "
                          + (f"Reason code: {code}. " if code else "The event holds no reason code. ") + f"Event: {event['event_id']}.")
-            if code:
+            if code and not event.get("channel"):
                 entry["cause"] = f"{name}: {code}"
             yield entry, end
-        elif kind == "operation" and event.get("status") == "VERIFIED" and event.get("retry_of") in failures:
+        elif (kind == "operation" and event.get("status") == "VERIFIED" and event.get("retry_of") in failures
+              and (not event.get("channel") or (event.get("expected") is not None and event.get("actual") is not None))):
             name, case = event.get("operation") or "without a name", failures[event["retry_of"]]
             yield dict(base, kind="correction", component=str(name), event_id=event["event_id"], case=case, outcome="fixed",
                        text=f"The operation {name} gives the status VERIFIED after a retry of the event {case}."), end
@@ -334,6 +361,9 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     setting = incidents.settings(store)
     if not setting["log"]:
         raise ValueError("the capture setting names no project log. eng_sk capture on --log FOLDER sets it")
+    from .failure_observation import recover
+
+    recovery = recover(store)
     raw = incidents.read_capture(store)
     # The capture appends complete lines. A line without its end waits for the next call.
     raw = raw[:raw.rfind(b"\n") + 1]
@@ -391,6 +421,8 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
                   waiting=sum(end > reached for _, end in rows))
     if conflicts:
         result["conflicts"] = conflicts
+    if recovery["delivered"] or recovery["pending"]:
+        result["failure_recovery"] = recovery
     if accounting is not None:
         from .state import digest, encode
 
@@ -421,28 +453,64 @@ def check_reply(store, text, *, source=None):
     """Check one reply of the assistant and log each finding when the capture is on."""
     problem, setting = None, None
     try:
-        setting = incidents.settings(store)
+        setting = incidents.settings(store, validate_destination=False)
         settled = orders(setting)
     except (OSError, ValueError, KeyError, TypeError) as error:
         settled, problem = [], str(error) if isinstance(error, ValueError) else type(error).__name__
+    from .reply_linguistics import passive_findings
+
     found = reply_findings(text, settled)
+    linguistic, detector = passive_findings(text)
+    deterministic = list(found)
+    for row in linguistic:
+        if not any(other["rule"] == row["rule"] and row["start"] < other["end"] and other["start"] < row["end"]
+                   for other in deterministic):
+            found.append(row)
+    found.sort(key=lambda row: (row["start"], row["end"], row["rule"]))
     groups = {}
     for row in found:
         groups.setdefault((row["rule"], row.get("order")), []).append(row)
     logged = 0
+    pending = []
     for (rule, order), rows in groups.items():
         first = rows[0]
         fields = dict(rule=rule, revision=RULE, count=len(rows), start=first["start"], end=first["end"])
+        fields["detector"] = first.get("detector", "deterministic")
         if order:
             fields["order_ref"] = order
         if source:
             fields.update(source_event_id=source, ordinal=sorted(map(str, groups)).index(str((rule, order))))
         if setting and setting["message_text"]:
             fields["message"] = " ".join(text[first["start"]:first["end"]].split())
-        logged += incidents.emit(store, "reply.finding", **fields) is not None
-    result = dict(total=len(found), findings=[dict(row, cause=CAUSES[row["rule"]], words=text[row["start"]:row["end"]]) for row in found],
+        ident = incidents._event_id(store, "reply.finding", fields)
+        if incidents.emit(store, "reply.finding", event_id=ident, **fields):
+            logged += 1
+        elif setting and setting["enabled"]:
+            from .failure_observation import retain
+
+            if retain(store, "reply.finding", ident, fields):
+                pending.append(ident)
+    result = dict(total=len(found), linguistic_detector=detector, findings=[dict(row, cause=CAUSES[row["rule"]], words=text[row["start"]:row["end"]]) for row in found],
                   orders_read=len(settled), logged=logged)
+    if pending:
+        result["pending"] = pending
     return dict(result, text=f"No owner order stands in the comparison: {problem}.") if problem else result
+
+
+def host_transcript(store, path):
+    """Accept an owner-owned JSONL transcript from the project or a host transcript directory."""
+    if not isinstance(path, str):
+        return None
+    try:
+        candidate = Path(path)
+        root = Path.home()
+        allowed = (store.project, root / ".codex" / "sessions", root / ".claude" / "projects")
+        if candidate.suffix == ".jsonl" and candidate.is_absolute() and candidate.resolve(strict=True) == candidate:
+            if any(candidate.is_relative_to(directory) for directory in allowed) and candidate.stat().st_uid == os.getuid():
+                return path
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def last_reply(path, before=None, *, diagnostics=None):
@@ -500,11 +568,11 @@ def last_reply(path, before=None, *, diagnostics=None):
     return None
 
 
-def start_collect(store, transcript=None, before=None, compact=False, *, submission=None):
+def start_collect(store, transcript=None, before=None, compact=False, *, submission=None, trigger=None):
     """Start the collection as a detached process. The hook waits for no result."""
     if not incidents.enabled(store):
         return
-    token = _request(store, "UserPromptSubmit" if before else "SessionStart", submission)
+    token = _request(store, trigger or ("UserPromptSubmit" if before else "SessionStart"), submission)
     worker_ticket = ""
     if compact:
         from .dreamon_run import worker_ticket as ticket
@@ -525,7 +593,11 @@ def start_collect(store, transcript=None, before=None, compact=False, *, submiss
                          close_fds=True, start_new_session=True,
                          env={**os.environ, _REQUEST: token or "", _WORKER_TICKET: worker_ticket})
     except _FAULTS as error:
+        from .failure_observation import observe
+
         _finish(store, token, error=type(error).__name__)
+        observe(store, "worker", "FAILED", source_event_id=token, operation="capture.collect",
+                code=type(error).__name__, dispatch=False)
         print(f"incident capture gap: collection start failed ({type(error).__name__})", file=sys.stderr, flush=True)
 
 
@@ -548,6 +620,10 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         return result
     if mode == "status":
         return status(store)
+    if mode == "todo":
+        from .failure_observation import todo
+
+        return todo(store)
     if mode == "check":
         if not (reply or "").strip():
             raise ValueError("supply the text of the reply on standard input")
@@ -560,6 +636,7 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         _finish(store, token, dict(reply_status="checked"))
         return result
     token = os.environ.pop(_REQUEST, None)
+    launched = token
     worker_ticket = os.environ.pop(_WORKER_TICKET, None)
     if token is None and transcript is not None and incidents.enabled(store):
         token = _request(store, "capture collect")
@@ -567,7 +644,7 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         if token is not None and not incidents.enabled(store):
             _finish(store, token, error="capture_off_or_unavailable")
             return dict(status="SKIPPED", reason="capture_off_or_unavailable")
-        result = _collect_reply(store, transcript, before, compact, worker_ticket=worker_ticket)
+        result = _collect_reply(store, transcript, before, compact, worker_ticket=worker_ticket, launched=launched)
     except Exception as exc:
         _finish(store, token, error=type(exc).__name__)
         raise
@@ -575,7 +652,7 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
     return result
 
 
-def _collect_reply(store, transcript, before, compact, *, worker_ticket=None):
+def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, launched=None):
     if worker_ticket:
         from . import dreamon_run
 
@@ -590,9 +667,17 @@ def _collect_reply(store, transcript, before, compact, *, worker_ticket=None):
     if transcript is not None:
         try:
             found = last_reply(transcript, before, diagnostics=diagnostics)
-            checked = check_reply(store, found[1], source=found[0])["logged"] if found else 0
+            analysis = check_reply(store, found[1], source=found[0]) if found else None
+            if analysis is not None:
+                diagnostics["linguistic_detector"] = analysis["linguistic_detector"]
+            checked = analysis["logged"] if analysis is not None else 0
         except (OSError, ValueError) as error:
             diagnostics["reply_status"] = "unavailable"
+            from .failure_observation import observe
+
+            if launched:
+                observe(store, "reply", "UNAVAILABLE", source_event_id=launched,
+                        operation="transcript.read", code=type(error).__name__, dispatch=False)
             checked = f"The transcript gives no reply: {type(error).__name__}."
     if compact and (ticket is not None or worker_ticket is None and
                     store.snapshot().get("dreamon_stages", {}).get("enabled")):

@@ -132,6 +132,18 @@ def stage_arguments(line):
     if not args:
         return ()
     verb, *options = args
+    if verb == "run" and options[:1] == ["--finding"]:
+        require(len(options) == 2 and re.fullmatch(r"[a-zA-Z0-9._:-]+", options[1]),
+                "Use run --finding FINDING_ID")
+        return tuple(args)
+    if verb == "prepare":
+        require(len(options) >= 3 and re.fullmatch(r"[a-f0-9]{32}", options[0])
+                and all(re.fullmatch(r"[a-z_]+=[A-Za-z0-9_.]+", check) for check in options[2:]),
+                "Use prepare ITERATION PATCH ROLE=TEST [ROLE=TEST ...]")
+        return tuple(args)
+    if verb == "authorize":
+        require(len(options) == 1 and options[0].strip(), "Use authorize PROPOSAL")
+        return tuple(args)
     if options and options[-1] in AREAS:
         area = options.pop()
         if options and options[-1] == "--area":

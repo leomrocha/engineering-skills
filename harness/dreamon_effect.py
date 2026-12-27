@@ -1,5 +1,6 @@
 """Revalidate a private DreamOn correction grant before using the existing apply paths."""
 from argparse import Namespace
+from contextlib import closing
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -24,6 +25,7 @@ KEYS = {
     "version", "area", "item", "revision", "head", "policy", "expires_at", "automatic",
     "proposal", "proposal_sha256", "patch_sha256", "checks",
 }
+SCOPED_KEYS = KEYS - {"expires_at"} | {"runner", "finding_id", "files"}
 HEX = re.compile(r"[a-f0-9]{64}")
 
 
@@ -73,22 +75,30 @@ def policy_digest(store):
 
 
 def _grant(store, area, row, automatic):
+    scoped_path = _scoped_authority(store, row.get("runner"))
     try:
-        grant = _private_json(store.base / AUTHORITY)
+        grant = _private_json(scoped_path)
     except FileNotFoundError:
-        raise ValueError(f"{AUTHORITY} is absent") from None
-    require(type(grant) is dict and grant.keys() == KEYS and type(grant["version"]) is int and grant["version"] == 1,
-            "invalid DreamOn implementation grant")
+        require(not row.get("scoped_effect"), "the scoped grant is absent or revoked")
+        try:
+            grant = _private_json(store.base / AUTHORITY)
+        except FileNotFoundError:
+            raise ValueError(f"{AUTHORITY} is absent") from None
+    require(_grant_shape(grant), "invalid DreamOn implementation grant")
+    if grant["version"] == 2:
+        require(grant["runner"] == row.get("runner") and grant["finding_id"] == row.get("id"),
+                "scoped grant belongs to another iteration or finding")
     require(grant["area"] == area and grant["item"] == row.get("item") is not None
             and grant["revision"] == row.get("revision") is not None,
             "grant does not match the current area, finding item and revision")
     require(type(grant["automatic"]) is bool and (not automatic or grant["automatic"]),
             "grant does not authorize automatic implementation")
-    require(isinstance(grant["expires_at"], str), "grant expiry needs an absolute UTC time")
-    expiry = datetime.fromisoformat(grant["expires_at"])
-    require(expiry.utcoffset() is not None and expiry.utcoffset().total_seconds() == 0,
-            "grant expiry needs an absolute UTC time")
-    require(expiry > datetime.now(timezone.utc), "DreamOn implementation grant expired")
+    if grant["version"] == 1:
+        require(isinstance(grant["expires_at"], str), "grant expiry needs an absolute UTC time")
+        expiry = datetime.fromisoformat(grant["expires_at"])
+        require(expiry.utcoffset() is not None and expiry.utcoffset().total_seconds() == 0,
+                "grant expiry needs an absolute UTC time")
+        require(expiry > datetime.now(timezone.utc), "DreamOn implementation grant expired")
     state = store.snapshot()
     resolved = policy.resolve(store, state)
     require(resolved["harness"] and "local" in resolved["locations"], "current policy denies local implementation")
@@ -101,7 +111,138 @@ def _grant(store, area, row, automatic):
     return grant
 
 
-def _current_finding(store, area, row):
+
+def _scoped_authority(store, runner):
+    if isinstance(runner, str) and re.fullmatch(r"[a-f0-9]{32}", runner):
+        return store.base / "dreamon-grants" / (runner + ".json")
+    return store.base / "dreamon-grants" / "absent"
+
+
+def _grant_shape(grant):
+    return (type(grant) is dict and type(grant.get("version")) is int
+            and ((grant["version"] == 1 and grant.keys() == KEYS)
+                 or (grant["version"] == 2 and grant.keys() == SCOPED_KEYS)))
+
+
+def _scoped_row(store, db, run):
+    from . import dreamon_run
+
+    require(run.get("receiver") == digest([store.key, store.actor, store.session])
+            and run.get("reservation") is None and run.get("trigger") == "manual",
+            "the proposal belongs to another manual receiver")
+    row = dreamon_run.pinned_work(db, run, inactive=True)
+    require(row["position"] == 3 and row["area"] in AREAS, "the finding has no supported correction position")
+    return dict(row, runner=run["id"])
+
+
+def prepare(store, iteration, patch_path, checks):
+    """Save a reviewed patch candidate for the original manual finding. This grants no effect."""
+    from . import dreamon_run
+    _check_roles(checks, scoped=True)
+    _, improve, custody = _modules()
+    with dreamon.only_run(store, "project"), closing(dreamon_run.database(store, True)) as db:
+        run = next(dreamon_run._runs(db, ident=iteration), None)
+        require(run is not None, "unknown DreamOn iteration")
+        row = _scoped_row(store, db, run)
+        _current_finding(store, row["area"], row, scoped=True)
+        require(run["stop"] not in ("assistance_pending", "effect_ready", "interrupted", "user_stop"),
+                "finish the authorized iteration or recover its effect first")
+        fresh = store.snapshot()
+        require(policy.resolve(store, fresh)["harness"] and "local" in policy.resolve(store, fresh)["locations"],
+                "current policy denies local proposal preparation")
+        patch = custody.local_path(store.project, patch_path)
+        require(patch.is_file(), "scoped correction patch missing")
+        text = patch.read_text(encoding="utf-8")
+        files = improve.parse_patch(text)["files"]
+        require(files and not (improve.path_errors(files) or custody.patch_file_errors(store.project, patch, files)),
+                "patch names an unsupported destination")
+        if row.get("journal_links"):
+            require(files == [row["component"]], "patch differs from the original journal component")
+        require(improve.dirty_error(store.project, files) is None, "the correction needs clean affected files")
+        _verify_sources(store, improve, custody, files, checks)
+        head = _git_head(store)
+        directory = custody.local_path(store.project, dreamon.loop_folder(store, row["area"]))
+        directory = improve.out_dir(store.project, directory)
+        # Keep each reviewed draft under the existing proposal format without overwriting an earlier draft.
+        folder = directory / "iteration-1" / "proposals"
+        custody.local_path(store.project, folder)
+        number = max((int(path.stem.removeprefix("P-")) for path in folder.glob("P-*.json")
+                      if path.stem.removeprefix("P-").isdecimal()), default=0) + 1
+        key = dict(kb=row.get("kb"), check=row["check"], item=row["item"])
+        reason = "Scoped DreamOn correction"
+        change = dict(finding=[key], tests=list(checks.values()), reason=reason, evidence=row.get("evidence", []))
+        path = improve.write_proposal(folder, number, 1, change, files, text, None, store.project, None, [key],
+                                      dreamon_runner=run["id"], dreamon_checks=checks, checkpoint=head,
+                                      journal_links=row.get("journal_links"))
+        # The reusable proposal writer emits an absolute patch locator. Store the sibling name in new proposals.
+        proposal = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+        proposal["patch"] = path.with_suffix(".patch").name
+        improve.write_json(path, proposal)
+        return dict(status="DRAFT", iteration=iteration, proposal=str(path.relative_to(store.project)),
+                    files=files, authority="NONE")
+
+
+def authorize(store, proposal_path, confirm):
+    """Ask the trusted terminal owner to authorize exactly one current proposed patch."""
+    from . import dreamon_run
+    _, improve, custody = _modules()
+
+    def preview(db):
+        path = custody.local_path(store.project, proposal_path)
+        proposal = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+        runner = proposal.get("dreamon_runner")
+        run = next(dreamon_run._runs(db, ident=runner), None) if isinstance(runner, str) else None
+        require(run is not None, "proposal has no current manual DreamOn iteration")
+        row = _scoped_row(store, db, run)
+        _current_finding(store, row["area"], row, scoped=True)
+        head = _git_head(store)
+        require(proposal.get("checkpoint") == head, "the proposal checkpoint is stale")
+        patch = custody.sibling_patch(store.project, path, proposal["patch"])
+        files = improve.parse_patch(patch.read_text(encoding="utf-8"))["files"]
+        grant = dict(version=2, area=row["area"], item=row["item"], revision=row["revision"], head=head,
+                     policy=policy_digest(store), automatic=False, runner=runner, finding_id=row["id"],
+                     files=files, proposal=str(path.relative_to(store.project)), proposal_sha256=digest(path.read_bytes()),
+                     patch_sha256=digest(patch.read_bytes()), checks=proposal["dreamon_checks"])
+        _proposal(store, row["area"], row, grant, improve, custody)
+        return grant, run
+
+    with closing(dreamon_run.database(store, False)) as db:
+        grant, _ = preview(db)
+    grant_path = _scoped_authority(store, grant["runner"])
+    require(grant_path.name != "absent", "invalid scoped grant runner")
+    try:
+        existing = _private_json(grant_path)
+    except FileNotFoundError:
+        existing = None
+    original_grant = existing == grant
+    if not original_grant:
+        require(callable(confirm), "scoped grant requires the trusted owner confirmation")
+        if not confirm(grant):
+            return dict(status="CANCELLED")
+    with dreamon.only_run(store, grant["area"]), closing(dreamon_run.database(store, True)) as db:
+        current, run = preview(db)
+        require(grant == current, "the reviewed proposal changed during confirmation")
+        resolved = policy.resolve(store, store.snapshot())
+        require(resolved["harness"] and "local" in resolved["locations"], "current policy denies local implementation")
+        try:
+            current_grant = _private_json(grant_path)
+        except FileNotFoundError:
+            current_grant = None
+        require(current_grant == existing or current_grant == grant, "the current scoped grant changed during confirmation")
+        if current_grant != grant:
+            private(grant_path.parent)
+            save(grant_path, encode(grant))
+        if run["stop"] == "interrupted":
+            return dict(status="RECORDED", iteration=grant["runner"], original_grant=original_grant,
+                        resume_required=True)
+        run.update(stop="effect_ready", scoped_effect=True)
+        with db:
+            db.execute("UPDATE run_work SET active=1 WHERE runner=?", (run["id"],))
+            dreamon_run.checkpoint(db, run)
+    return dict(status="RECORDED", iteration=grant["runner"], original_grant=original_grant)
+
+
+def _current_finding(store, area, row, *, scoped=False):
     from .dreamon_run import evidence
 
     current = evidence(store, [area], store.snapshot(), False, []).get((area, row.get("id")))
@@ -110,6 +251,14 @@ def _current_finding(store, area, row):
     for key in ("journal_links", "item", "check", "kb", "component", "finding_revision", "input_revision", "scope",
                 "cause_key", "transfer"):
         require(current.get(key) == row.get(key), "the finding identity differs from the current input")
+    if scoped:
+        remedy = (current.get("investigation") or {}).get("remedy") or {}
+        require(current.get("eligible") is not False and current.get("evidence")
+                and current.get("transfer") is None and not current.get("valid_exception")
+                and remedy.get("action", "REPAIR") == "REPAIR"
+                and not (current.get("follow_up") or {}).get("reuse_invalidated"),
+                "scoped proposal lacks a current eligible finding")
+        return
     if "proposal" in row or any(key in current for key in ("journal_links", "investigation", "transfer", "follow_up")):
         from kb.dreamon_analysis import propose
         if "assistance" in row:
@@ -126,16 +275,35 @@ def _current_finding(store, area, row):
                 "correction requires the current scoped investigation and review")
 
 
-def _check_roles(checks):
+def _check_roles(checks, *, scoped=False):
     # unittest can resolve both tests.test_module and test_module to the same source.
-    require(isinstance(checks, dict) and checks.keys() == set(CHECKS)
+    require(isinstance(checks, dict) and ("failure" in checks and checks.keys() <= set(CHECKS)
+            if scoped else checks.keys() == set(CHECKS))
             and all(isinstance(case, str) and re.fullmatch(
                 r"(?:[\w-]+\.)*test_[\w-]+\.[A-Z]\w*\.test_\w+", case, re.ASCII)
-                    for case in checks.values()), "grant requires four named unittest methods")
+                    for case in checks.values()), "invalid required unittest methods")
     names = set(checks.values())
-    require(len(names) == len(CHECKS) and not any(
+    require(len(names) == len(checks) and not any(
         prefix + case in names for case in names for prefix in ("tests.", "installers.multiclient.tests.")
-    ), "grant requires distinct unittest methods for the four checks")
+    ), "the check roles require distinct unittest methods")
+
+
+def _verify_sources(store, improve, custody, files, checks):
+    for role, name in checks.items():
+        module = name.rsplit(".", 2)[0]
+        sources = [base.joinpath(*module.split(".")).with_suffix(".py")
+                   for base in custody.test_search_roots(store.project)]
+        sources = [source for source in sources if source.is_file()]
+        if role == "failure":
+            patched = {str(base.joinpath(*module.split(".")).with_suffix(".py").relative_to(store.project))
+                       for base in custody.test_search_roots(store.project)}.intersection(files)
+            if len(patched) == 1:
+                continue  # Replay runs the patch's test files against the unchanged component first.
+        require(len(sources) == 1, f"protected {role} test needs one existing source")
+        source = str(sources[0].relative_to(store.project))
+        require(source not in files and improve.dirty_error(store.project, [source]) is None,
+                f"proposal changes the protected {role} test source")
+        custody.validate_test_id(store.project, name)
 
 
 def _proposal(store, area, row, grant, improve, custody, *, historical=False):
@@ -162,8 +330,9 @@ def _proposal(store, area, row, grant, improve, custody, *, historical=False):
     require(isinstance(keys, list) and len(keys) == 1 and isinstance(keys[0], dict)
             and all(key in keys[0] and key in row and keys[0][key] == row[key] for key in ("item", "check", "kb")),
             "proposal finding key differs from the current finding")
-    require((keys[0].get("check") == improve.LOG_CHECK) == (area in ("engine", "project")),
-            "proposal finding key does not use this area's apply procedure")
+    if grant["version"] == 1:
+        require((keys[0].get("check") == improve.LOG_CHECK) == (area in ("engine", "project")),
+                "proposal finding key does not use this area's apply procedure")
     # Keep scope evidence within the current project's normal area files.
     additional = proposal.get("findings_files") or []
     require(isinstance(additional, list) and all(
@@ -176,10 +345,21 @@ def _proposal(store, area, row, grant, improve, custody, *, historical=False):
     require(not errors, "; ".join(errors))
     checks = grant["checks"]
     tests = proposal["tests"]
-    _check_roles(checks)
+    scoped = grant["version"] == 2
+    _check_roles(checks, scoped=scoped)
     require(isinstance(tests, list) and all(isinstance(test, str) for test in tests)
             and all(check in tests for check in checks.values()),
             "grant requires distinct failure, unaffected, counterexample and caller unittest methods in the proposal")
+    if scoped:
+        require(files == grant["files"] and proposal.get("dreamon_runner") == grant["runner"]
+                and proposal.get("checkpoint") == grant["head"]
+                and grant["finding_id"] == row.get("id"), "scoped grant differs from the proposal or finding")
+        if row.get("journal_links"):
+            require(proposal.get("journal_links") == row["journal_links"] and files == [row["component"]],
+                    "proposal differs from the original observation scope")
+        if not historical:
+            _verify_sources(store, improve, custody, files, checks)
+        return path, folder, proposal, patch, files
     if row.get("journal_links"):
         require(proposal.get("journal_links") == row["journal_links"] and files == [row["component"]],
                 "proposal must address the exact journal observations and their single component")
@@ -215,7 +395,7 @@ def _verify_checks(result, checks):
             "the named failure test did not fail before the correction")
     require(all(replay.get("after", {}).get(case) == "passed" for case in checks.values()),
             "a required implementation test did not pass after the correction")
-    require(all(replay.get("before", {}).get(checks[role]) == "passed" for role in ("unaffected", "counterexample")),
+    require(all(replay.get("before", {}).get(checks[role]) == "passed" for role in ("unaffected", "counterexample") if role in checks),
             "the protected tests did not pass before the correction")
 
 
@@ -292,12 +472,14 @@ def validate_receipt(store, row, receipt):
     require(isinstance(receipt, dict) and receipt.get("status") in ("applying", "applied"),
             "invalid DreamOn effect receipt")
     grant = receipt.get("grant")
-    require(isinstance(grant, dict) and grant.keys() == KEYS
-            and type(grant["version"]) is int and grant["version"] == 1
+    require(_grant_shape(grant)
             and grant["head"] == receipt.get("head")
             and all(grant[key] == row[key] for key in ("area", "item", "revision")),
             "effect receipt differs from the original grant or finding")
-    _check_roles(grant["checks"])
+    _check_roles(grant["checks"], scoped=grant["version"] == 2)
+    if grant["version"] == 2:
+        require(grant["runner"] == row.get("runner") and grant["finding_id"] == row.get("id"),
+                "scoped receipt belongs to another iteration or finding")
     # The earliest clean retry marker carried no project or sandbox proof. It can
     # only restart verification from the unchanged checkpoint, never prove a commit.
     if (receipt.keys() == {"status", "head", "grant", "verification"}
@@ -426,9 +608,11 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         check_resources()
         grant = _grant(store, area, row, automatic)
         if earlier is not None:
-            require(all(grant[key] == earlier["grant"][key] for key in KEYS - {"expires_at", "automatic", "policy"}),
+            require(grant.keys() == earlier["grant"].keys() and all(
+                    grant[key] == earlier["grant"][key] for key in grant.keys() - {"expires_at", "automatic", "policy"}),
                     "current grant changes the interrupted correction")
-        _current_finding(store, area, row)
+        scoped = grant["version"] == 2
+        _current_finding(store, area, row, scoped=scoped)
         baseline = _git_head(store)
         require(grant["head"] == baseline, "current Git HEAD differs from the grant")
         path, folder, proposal, patch, files = _proposal(store, area, row, grant, improve, custody)
@@ -436,7 +620,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
         def verify_before_effect(proof):
             require(_grant(store, area, row, automatic) == grant, "implementation grant changed during verification")
             require(_git_head(store) == baseline, "Git HEAD changed during verification")
-            _current_finding(store, area, row)
+            _current_finding(store, area, row, scoped=scoped)
             _proposal(store, area, row, grant, improve, custody)
             _verify_checks(proof, grant["checks"])
             check_resources()
@@ -452,7 +636,18 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                                           finding_revision=row.get("finding_revision"), cause_key=row.get("cause_key"))))
 
         with improve.child_context(sandbox=True, trial_deadline=deadline):
-            if area in ("engine", "project"):
+            if scoped:
+                require(improve.dirty_error(store.project, files) is None, "affected files changed after authorization")
+                proof = improve.replay(store.project, patch, files, list(grant["checks"].values()),
+                                       path.with_suffix(".scoped-trial"))
+                require(not proof["cause"], proof["cause"])
+                subject = improve.public_change_message(files=files)
+                verification = dict(replay={key: proof[key] for key in ("before", "after")},
+                                    test_result=proof["test_result"])
+                commit = improve.apply_to_repo(store.project, patch, files, subject,
+                                               before_effect=lambda: verify_before_effect(verification))
+                result = dict(status="applied", commit=commit)
+            elif area in ("engine", "project"):
                 _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
                                                  before_effect=verify_before_effect)
             else:

@@ -1,0 +1,30 @@
+# Observe failures in Engineering Skills
+
+Use `eng_sk capture on` to enable the project recorder. The owner-private capture configuration selects the evidence stream and the project log. `eng_sk capture off` stops new observations. `eng_sk capture todo` reads the incident and open TODO views from the evidence stream. The command keeps the evidence and project log unchanged. [Capture controls](harness.md#capture-workflow-evidence) · [Controlled language](controlled-language.md)
+
+| Producer | Evidence |
+| --- | --- |
+| Session start and prompt submission | The active hook records actual route delivery. The prompt hook records recognized complaint signals and route failures. |
+| Host tool and stop callbacks | Codex registers `PostToolUse` and `Stop`. The Claude plugin adds `PostToolUseFailure`. The host must deliver the callback for the receiver to observe it. [Native hook registration](../installers/native/README.md) |
+| CLI, MCP, internal tool and worker adapters | A typed outcome records the operation, source identity, outcome code, available thread and goal revisions. |
+| Effect adapters | A producer that checks the effect can record its observed status and a same-scope verified retry. |
+| Reply check | Deterministic rules find wording signals. The optional local English spaCy parser adds passive constructions. The check masks quoted examples and reports detector coverage. |
+
+```mermaid
+flowchart LR
+    H[Host, tool, worker and effect outcomes] --> C[Owner-authorized capture]
+    R[Reply check and optional local spaCy] --> C
+    C --> E[Append-only evidence stream]
+    C -->|Append fails| P[Owner-private pending store]
+    P -->|Collect with original event identity| E
+    E --> L[Append-only project log]
+    E --> T[Derived incident and TODO views]
+```
+
+The same source identity, thread, channel and operation identify one occurrence. Repeat delivery preserves the first record. A contradictory receipt creates a conflict and leaves the first record available. A new source identity can record recurrence. A verified retry links to the earlier occurrence only when both records share the project, session, channel, operation and goal revisions. A scoped acknowledgment appears in the derived view and leaves the occurrence open until a verified remedy arrives. The TODO view keeps unverified occurrences open.
+
+The recorder stores scope and operational codes without copying error messages or tool data. The owner can separately enable `message_text` for private reply and complaint text. Complaint records then preserve the exact matched excerpt as a reversible JSON string. Wording signals and complaint excerpts provide evidence of language. Effect and authority claims require typed evidence from the owning operation.
+
+If the evidence append fails and private state remains available, the recorder retains the occurrence under the original ID. Restore the authorized destination and run `eng_sk capture collect`. The recovery result identifies delivered and pending IDs. If both destinations fail, the notice identifies the affected event and requests replay of the original source ID after private state becomes available. The operation retains its own result. If the project log becomes unavailable after evidence append, restore the log and collect again. The event remains in the evidence stream.
+
+The reply check reports `unavailable`, `input_exceeds_parser_limit` or `parser_error` when the spaCy parser cannot supply evidence. The check reports `no_english_passive_auxiliary` when the remaining text has no candidate auxiliary. Deterministic checks continue. An absent host callback leaves an evidence gap. An adapter that independently detects a missed expected callback can report `CALLBACK_MISSING`.

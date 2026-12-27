@@ -23,7 +23,6 @@ CAUSE_STEPS = (
     "selection", "calculation", "tool", "execution", "interpretation", "delivery",
 )
 PROPOSAL_FIELDS = (
-    "baseline", "expected_gain", "implementation_cost", "verification_cost",
     "protected_behavior", "counterexample", "independent_check", "recovery",
 )
 RISK_TYPES = ("correctness", "safety", "authority", "privacy", "recovery")
@@ -563,11 +562,12 @@ def propose(findings: list[dict]) -> list[dict]:
         investigation = _mapping(row.get("investigation"))
         cause, checks = _supported_cause(investigation)
         scope = row.get("scope")
-        scope_check = _compare_scope(scope, scope)
         transfer = _transfer_review(row.get("transfer"), scope)
         matches = _scoped_proposals(investigation.get("prior_proposals"), scope, cause)
         remedy = _mapping(investigation.get("remedy"))
-        missing = [f"scope.{field}" for field in scope_check["missing"]]
+        missing = []
+        if not isinstance(scope, dict) or not any(_provided(value) for value in scope.values()):
+            missing.append("effect scope")
         missing.extend(field for field in PROPOSAL_FIELDS if not _provided(remedy.get(field))
                        or isinstance(remedy.get(field), bool)
                        or (isinstance(remedy.get(field), str) and not remedy[field].strip()))
@@ -577,8 +577,8 @@ def propose(findings: list[dict]) -> list[dict]:
             missing.append("finding evidence")
         if not row.get("id"):
             missing.append("finding identifier")
-        if not isinstance(investigation.get("alternatives"), list) or not any(investigation["alternatives"]):
-            missing.append("alternative remedies")
+        if "alternatives" in investigation and not isinstance(investigation["alternatives"], list):
+            missing.append("valid alternative remedies")
         if transfer and transfer["status"] != "REVIEW":
             missing.append("applicable transfer evidence")
         supplied = investigation.get("contradictions")
@@ -587,12 +587,6 @@ def propose(findings: list[dict]) -> list[dict]:
         dispositions = _observation_dispositions(row)
         row["observation_dispositions"] = dispositions
         if row.get("journal_links"):
-            if not remedy.get("risk"):
-                missing.append("risk")
-            minimum = _nonnegative(row.get("minimum_occurrences"))
-            occurrences = _nonnegative(row.get("occurrences"))
-            if minimum is None or occurrences is None or occurrences < minimum:
-                missing.append("independent occurrence of the same scoped issue")
             observations = row.get("observations")
             if (not isinstance(scope, dict) or not isinstance(observations, list) or not observations
                     or any(_mapping(entry).get("scope") != scope for entry in observations)):

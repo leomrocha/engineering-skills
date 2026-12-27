@@ -203,9 +203,19 @@ def context(root, raw, owner, version, router_sha, helper_sha):
         recovery = recorded_work(directory, SESSION_TEXT - len(body) - 1, caller=store, snapshot=state)
         if recovery and len(body) + 1 + len(recovery) <= SESSION_TEXT:
             body += "\n" + recovery
-    if "dreamon" in state or "dreamon_stages" in state:
-        from . import capture, dreamon
-
-        if dreamon.automatic(state):
-            capture.start_collect(store, compact=True)
+    observe_session_start(store, state, raw, session)
     return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": body}}
+
+
+def observe_session_start(store, state, raw, session):
+    """Keep router delivery available when a minimal plugin lacks capture modules."""
+    try:
+        from . import capture, dreamon, incidents
+    except ImportError:
+        return
+    event = json.loads(raw)
+    source = event.get("event_id")
+    incidents.emit(store, "session.start", source_event_id=source if incidents._identifier(source) else None,
+                   host_session=session, operation=EVENT, outcome="routed")
+    automatic = ("dreamon" in state or "dreamon_stages" in state) and dreamon.automatic(state)
+    capture.start_collect(store, compact=automatic)

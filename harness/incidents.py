@@ -168,7 +168,7 @@ def _safe_fields(fields):
     return result
 
 
-def emit(store, kind, **fields):
+def emit(store, kind, *, durable=False, **fields):
     """Append one complete event with one O_APPEND write; return its ID or None."""
     import sys
 
@@ -181,6 +181,8 @@ def emit(store, kind, **fields):
         try:
             _private_info(os.fstat(fd))
             result = _append_fd(fd, store, kind, fields)
+            if result and durable:
+                os.fsync(fd)
             if result is None:
                 print("incident capture gap: append failed", file=sys.stderr, flush=True)
             return result
@@ -329,8 +331,20 @@ def _use(value):
 def observed(store, name, run, given=None):
     """Run one operation and log its use. An error of the capture changes no reply."""
     family = "procedure" if name.startswith("procedure.") else USE_FAMILIES.get(name)
-    if family is None or not enabled(store):
+    if family is None:
         return run()
+    try:
+        active = settings(store, validate_destination=False)["enabled"]
+    except (OSError, ValueError, TypeError, KeyError):
+        active = False
+    if not active:
+        return run()
+    try:
+        from .failure_observation import observe
+    except ImportError:
+        observe = None
+
+    source = secrets.token_hex(16)
     started = time.monotonic()
 
     def log(outcome, total=None, reply=None):
@@ -344,15 +358,33 @@ def observed(store, name, run, given=None):
         except Exception:
             pass
 
+    def inspect(reply, channel):
+        declared = reply.get("status") if isinstance(reply, dict) else None
+        if observe is not None and isinstance(declared, str):
+            observe(store, channel, declared.upper(), source_event_id=source, operation=name)
+
+    def failed(error, channel, outcome="FAILED"):
+        log("refused")
+        if observe is None:
+            return
+        receipt = observe(store, channel, outcome, source_event_id=source,
+                          operation=name, code=type(error).__name__ if error is not None else "cancelled")
+        if error is not None and hasattr(error, "__dict__") and receipt["status"] in {"RECORDED", "PENDING", "REPEATED"}:
+            error._engsk_observed = True
+
     def finished(future):
-        if future.cancelled() or future.exception() is not None:
-            return log("refused")
-        log(*_use(future.result()), future.result())
+        if future.cancelled():
+            return failed(None, "worker", "INTERRUPTED")
+        if (error := future.exception()) is not None:
+            return failed(error, "worker")
+        reply = future.result()
+        inspect(reply, "worker")
+        log(*_use(reply), reply)
 
     try:
         value = run()
-    except Exception:
-        log("refused")
+    except Exception as error:
+        failed(error, "tool")
         raise
     if hasattr(value, "add_done_callback"):
         value.add_done_callback(finished)
@@ -361,6 +393,7 @@ def observed(store, name, run, given=None):
             outcome = _use(value)
         except Exception:
             return value
+        inspect(value, "tool")
         log(*outcome, value)
     return value
 
@@ -574,6 +607,7 @@ def capture_hook(store, event, route, response_size):
             or any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))):
         return None
     import sys
+    from .failure_observation import observe, retain
 
     try:
         root = _project(store)
@@ -600,14 +634,6 @@ def capture_hook(store, event, route, response_size):
             return None
     except (OSError, ValueError, TypeError, KeyError):
         return None
-    try:
-        log_fd = _secure_open(root, str(destination.relative_to(root)), os.O_WRONLY | os.O_APPEND)
-        _private_info(os.fstat(log_fd))
-    except (OSError, ValueError, TypeError):
-        if "log_fd" in locals() and log_fd is not None:
-            os.close(log_fd)
-        print("incident capture gap: invalid destination or append open failed", file=sys.stderr, flush=True)
-        return None
     current = event.get("task_context", {}).get("current_task") if isinstance(event.get("task_context"), dict) else None
     request_id = None
     goal_fields = {}
@@ -630,7 +656,27 @@ def capture_hook(store, event, route, response_size):
                   **dict({"goal_id": None}, **goal_fields))
     signals = signal_matches(event["prompt"])
     words = " ".join("".join(char if char.isprintable() else " " for char in event["prompt"]).split())
-    submission_id = _append_fd(log_fd, store, "submission", dict(received_at=received, host_time=host_time, **common,
+    try:
+        log_fd = _secure_open(root, str(destination.relative_to(root)), os.O_WRONLY | os.O_APPEND)
+        _private_info(os.fstat(log_fd))
+    except (OSError, ValueError, TypeError) as error:
+        if log_fd is not None:
+            os.close(log_fd)
+            log_fd = None
+        observe(store, "hook", "UNAVAILABLE", source_event_id=source_event_id,
+                operation="UserPromptSubmit", code=type(error).__name__, host_session=host_session, dispatch=False)
+
+    def append(kind, fields):
+        ident = _event_id(store, kind, fields)
+        if log_fd is not None and _append_fd(log_fd, store, kind, dict(fields, event_id=ident)):
+            return ident
+        if retain(store, kind, ident, fields):
+            print(f"incident capture gap: {ident} pending. Run eng_sk capture collect after restoring the destination.",
+                  file=sys.stderr, flush=True)
+            return ident
+        return None
+
+    submission_id = append("submission", dict(received_at=received, host_time=host_time, **common,
                                **({"message": words} if signals and setting["message_text"] else {})))
     if submission_id is None:
         print("incident capture gap: submission append failed", file=sys.stderr, flush=True)
@@ -638,7 +684,9 @@ def capture_hook(store, event, route, response_size):
         fields = dict(signal=signal["signal"], severity=signal["severity"], ordinal=signal["ordinal"],
                       rule=signal["rule"], start=signal["start"], end=signal["end"],
                       submission_event_id=submission_id, **common)
-        if _append_fd(log_fd, store, "interaction.signal", fields) is None:
+        if setting["message_text"]:
+            fields["excerpt_json"] = json.dumps(event["prompt"][signal["start"]:signal["end"]])
+        if append("interaction.signal", fields) is None:
             print("incident capture gap: interaction signal append failed", file=sys.stderr, flush=True)
     started = time.monotonic()
     try:
@@ -646,22 +694,80 @@ def capture_hook(store, event, route, response_size):
         elapsed = round((time.monotonic() - started) * 1000)
         outcome = "blocked" if response.get("decision") == "block" else (
         "routed" if response.get("hookSpecificOutput") else "unrouted")
-        route_id = _append_fd(log_fd, store, "route", dict(
+        route_id = append("route", dict(
             submission_event_id=submission_id, response_bytes=response_size(response),
             outcome=outcome, duration_ms=elapsed, **common))
         if route_id is None:
             print("incident capture gap: route append failed", file=sys.stderr, flush=True)
         return response
+    except Exception as error:
+        receipt = observe(store, "hook", "FAILED", source_event_id=source_event_id,
+                          operation="UserPromptSubmit", code=type(error).__name__,
+                          host_session=host_session, goal_revisions=goal_fields.get("goal_revisions"),
+                          dispatch=False)
+        if receipt["status"] in {"RECORDED", "PENDING", "REPEATED"} and hasattr(error, "__dict__"):
+            error._engsk_observed = True
+        raise
     finally:
-        os.close(log_fd)
+        if log_fd is not None:
+            os.close(log_fd)
         transcript = event.get("transcript_path")
         automatic = False
         if "dreamon" in state or "dreamon_stages" in state:
             from . import dreamon
 
             automatic = dreamon.automatic(state)
-        if setting["log"] and (signals or isinstance(transcript, str) or automatic):
+        if setting["log"] and (signals or isinstance(transcript, str) or automatic or "response" not in locals()):
             from . import capture
 
-            capture.start_collect(store, transcript if isinstance(transcript, str) else None, received,
-                                  compact=automatic, submission=submission_id)
+            selected = capture.host_transcript(store, transcript)
+            if isinstance(transcript, str) and selected is None:
+                observe(store, "reply", "UNAVAILABLE", source_event_id=source_event_id,
+                        host_session=host_session, operation="transcript.read", code="host_transcript_rejected",
+                        dispatch=False)
+            capture.start_collect(store, selected, received, compact=automatic, submission=submission_id)
+
+
+def capture_host_result(store, event):
+    """Observe supported callbacks that a host actually delivers to the hook."""
+    if type(event) is not dict:
+        return False
+    name = event.get("hook_event_name")
+    if name not in ("PostToolUse", "PostToolUseFailure", "Stop"):
+        return False
+    if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
+        return True
+    from . import capture, components, policy
+    from .failure_observation import observe
+
+    try:
+        root = _project(store)
+        directory = Path(event.get("cwd", root)).resolve(strict=True)
+        if not directory.is_relative_to(root):
+            return True
+        state = store.snapshot()
+        if not policy.resolve(store, state)["harness"] or not components.effective(store, state, "hook", components.HOOK):
+            return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return True
+    source = event.get("event_id") or event.get("tool_use_id")
+    host = event.get("session_id")
+    source = source if _identifier(source) else None
+    host = host if _identifier(host) else None
+    channel = "tool" if name.startswith("PostTool") else "hook"
+    outcome = "FAILED" if name == "PostToolUseFailure" else "DELIVERED"
+    if outcome == "FAILED":
+        operation = event.get("tool_name")
+        observe(store, channel, outcome, source_event_id=source, host_session=host,
+                operation=operation if _identifier(operation) else name, code="host_tool_failure")
+    else:
+        emit(store, "host.result", channel=channel, operation=name, outcome=outcome,
+             host_session=host, source_event_id=source)
+    if name == "Stop":
+        transcript = event.get("transcript_path")
+        selected = capture.host_transcript(store, transcript)
+        if isinstance(transcript, str) and selected is None:
+            observe(store, "reply", "UNAVAILABLE", source_event_id=source, host_session=host,
+                    operation="transcript.read", code="host_transcript_rejected", dispatch=False)
+        capture.start_collect(store, selected, trigger="Stop")
+    return True

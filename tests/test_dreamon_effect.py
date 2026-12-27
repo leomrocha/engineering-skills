@@ -86,6 +86,50 @@ class Grants(engine_fixture.EngineCase):
             self.unchanged()
             self.skipTest(result["cause"])
 
+    def scoped_draft(self):
+        dreamon_run.command(self.store, ["off", "agents", self.area])
+        result = dreamon_run.command(self.store, ["run", self.area])
+        run, = result["iterations"]
+        candidate = dreamon_run.command(self.store, [
+            "prepare", run["id"], str(self.proposal.with_suffix(".patch").relative_to(self.root)),
+            "failure=" + CHECKS["failure"], "unaffected=" + CHECKS["unaffected"]
+        ])
+        return run, candidate["proposal"]
+
+    def test_scoped_grant_cancellation_preserves_independent_legacy_authority(self):
+        legacy = self.give()
+        run, draft = self.scoped_draft()
+        reply = dreamon_run.command(self.store, ["authorize", draft], confirm=lambda _: False)
+        self.assertEqual(reply["status"], "CANCELLED")
+        self.assertEqual(json.loads(self.authority.read_bytes()), legacy)
+        self.assertFalse(dreamon_effect._scoped_authority(self.store, run["id"]).exists())
+        self.unchanged()
+
+    def test_scoped_grant_checks_stale_policy_before_effect(self):
+        run, draft = self.scoped_draft()
+        confirmed = dreamon_run.command(self.store, ["authorize", draft], confirm=lambda _: True)
+        self.assertEqual(confirmed["iteration"], run["id"])
+        dreamon_run.command(self.store, ["on", "assist-fix", self.area])
+        result = dreamon_run.command(self.store, ["run", self.area])
+        self.assertIn("policy differs", json.dumps(result))
+        self.unchanged()
+
+    def test_scoped_grant_reuses_same_runner_and_applies_one_proven_change(self):
+        run, draft = self.scoped_draft()
+        reply = dreamon_run.command(self.store, ["authorize", draft], confirm=lambda _: True)
+        self.assertEqual(reply["iteration"], run["id"])
+        with patch.object(self, "fail", wraps=self.fail) as fail:
+            duplicate = dreamon_run.command(self.store, ["authorize", draft], confirm=lambda _: fail("asked twice"))
+        self.assertTrue(duplicate["original_grant"])
+        result = dreamon_run.command(self.store, ["run", self.area])
+        reports = json.dumps(result)
+        if "test sandbox is not available" in reports:
+            self.unchanged()
+            self.skipTest("test sandbox is not available")
+        self.assertEqual(result["iterations"][0]["id"], run["id"])
+        self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)
+        self.assertEqual(self.git("show", "HEAD:harness/torque.py"), engine_fixture.FIXED.rstrip())
+
     def test_receipt_probe_preserves_missing_and_unreadable_inputs(self):
         folder = self.store.base / "dreamon-effects"
         for row in (self.row, {}, dict(self.row, area="memory")):

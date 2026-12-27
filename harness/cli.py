@@ -1,6 +1,7 @@
 """Operator entry point for the engineering harness."""
 
 import argparse
+from .boundary import Boundary, read_input
 from contextvars import ContextVar
 from copy import deepcopy
 import json
@@ -138,7 +139,13 @@ def dreamon_command(store, command, *, manual=False, deliver=None):
     """Dispatch project DreamOn controls without changing the legacy area controls."""
     from . import dreamon_run
 
-    return dreamon_run.command(store, list(command.dreamon_args), manual=manual, deliver=deliver)
+    options = {}
+    if command.action == "authorize" and sys.stdin.isatty() and sys.stderr.isatty():
+        def review(grant):
+            print(json.dumps(grant, indent=2, ensure_ascii=False), file=sys.stderr)
+            return confirm_dreamon(command, file=sys.stderr)
+        options["confirm"] = review
+    return dreamon_run.command(store, list(command.dreamon_args), manual=manual, deliver=deliver, **options)
 
 
 def dreamon_loop(command):
@@ -434,7 +441,7 @@ def menu(store):
                 line = line.removeprefix("eng_sk ")
             command = catalogue.parse(line)
             if command.dreamon_args is not None:
-                if command.effect == "write" and not confirm_dreamon(command, file=sys.stdout):
+                if command.effect == "write" and command.action != "authorize" and not confirm_dreamon(command, file=sys.stdout):
                     print(json.dumps(dict(status="CANCELLED")))
                     continue
                 manual = dreamon_loop(command)
@@ -494,7 +501,7 @@ def menu(store):
 
 
 def read():
-    value = json.load(sys.stdin)
+    value = json.loads(read_input(sys.stdin))
     require(type(value) is dict, "supply one JSON object")
     return value
 
@@ -504,7 +511,7 @@ def read_exact():
     from .session_start import invalid_constant
 
     try:
-        value = json.loads(sys.stdin.read(), object_pairs_hook=unique_object, parse_constant=invalid_constant)
+        value = json.loads(read_input(sys.stdin), object_pairs_hook=unique_object, parse_constant=invalid_constant)
     except RecursionError:
         raise ValueError("the object holds a depth that the command cannot read") from None
     require(type(value) is dict, "supply one JSON object")
@@ -665,7 +672,7 @@ def prompt_hook(store, event):
         if plain.get("decision") != "block":
             return plain
         reply = hook_reply(dict(json.loads(plain["reason"]), vpn=sentence))
-        if operations.hook_size(reply) > operations.MAX_HOOK_BYTES:
+        if operations.hook_size(reply) > operations.delivery_limits()[0]:
             return plain
     if record:
         try:
@@ -813,6 +820,8 @@ def invoke(store, args):
         event = read()
         from . import disclosure, incidents
 
+        if incidents.capture_host_result(store, event):
+            return {}
         valid_prompt = (isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit"
                         and isinstance(event.get("prompt"), str))
         live = valid_prompt and not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))
@@ -855,9 +864,9 @@ def invoke(store, args):
         if continuation and not given.get("source"):
             given.pop("source", None)
         if given.get("text") == "-" and not continuation:
-            given["text"] = sys.stdin.read()
+            given["text"] = read_input(sys.stdin)
     elif action == "capture":
-        given["reply"] = sys.stdin.read() if given["mode"] == "check" else None
+        given["reply"] = read_input(sys.stdin) if given["mode"] == "check" else None
     elif action == "record":
         given["data"] = read_exact()
     elif any(item["name"] == "data" for item in interface.offered(interface.find(action), "terminal")):
@@ -977,6 +986,8 @@ def main(argv=None):
 
         return kb_stats(argv[1:])
     args = command_parser().parse_args(argv)
+    span = token = wire = None
+    failed = observed = False
     try:
         # The contract belongs to the package. It needs no project and no journal.
         store = None if args.action == "contract" else Store(session=args.session)
@@ -986,6 +997,13 @@ def main(argv=None):
             action_mcp.serve(store)
             return 0
         command = catalogue.parse(args.command) if direct_dreamon else None
+        inspection = (command and command.effect == "read" or args.action == "capture"
+                      and args.mode in ("status", "todo") or args.action == "control" and not command)
+        if store is not None and not inspection:
+            span = Boundary(store, "hook" if args.action == "hook" else "cli",
+                            "dreamon" if direct_dreamon else args.action)
+            span.metric("argument_bytes", sum(len(arg.encode("utf-8", "surrogatepass")) for arg in raw_args), "bytes")
+            token = span.bind()
         if command and command.dreamon_args is not None:
             manual = False
             if (dreamon_loop(command) and process_entry and sys.stdin.isatty() and sys.stderr.isatty()):
@@ -1008,8 +1026,10 @@ def main(argv=None):
         if isinstance(value, dict):
             for child in value.get("conflict_notices", []):
                 print(child.get("notice", "Conflict " + str(child.get("id", "unknown"))), file=sys.stderr, flush=True)
-        print(json.dumps(value, ensure_ascii=False, allow_nan=False))
-        return exit_code(args.action, value)
+        wire = json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n"
+        print(wire, end="")
+        failed = exit_code(args.action, value)
+        return failed
     except (
         ValueError,
         KeyError,
@@ -1024,8 +1044,15 @@ def main(argv=None):
             request_id=getattr(args, "request_id", None),
             source="stdin" if args.action in {"prepare", "execute"} else None,
         )
-        print(json.dumps(diagnostic), file=sys.stderr)
+        failed = True
+        observed = getattr(exc, "_engsk_observed", False)
+        wire = json.dumps(diagnostic) + "\n"
+        print(wire, file=sys.stderr, end="")
         return 2
+    finally:
+        if span is not None:
+            span.finish(wire, failed or sys.exc_info()[0] is not None, token=token,
+                        observed=observed, request_id=getattr(args, "request_id", None))
 
 
 if __name__ == "__main__":
