@@ -1437,7 +1437,7 @@
           },
           "obligations": {
             "type": "obligation evidence list",
-            "description": "One row for each item of `work.obligations`: `id`, `state` (`used` or `could_not_apply`), `evidence` (a list of `path` and `sha256` of project files that show the use) and `reason`. An unchanged file of `instructions` or `inputs` shows no use."
+            "description": "One row for each item of `work.obligations`: `id`, `state` (`used` or `could_not_apply`), `evidence` (project file pins or exact received chat byte spans in a plan-bound chat handoff) and `reason`. An unchanged file of `instructions` or `inputs` shows no use."
           },
           "written": {
             "type": "path list",
@@ -1453,7 +1453,7 @@
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on. It starts no agent.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task, with inputs and outputs; with check, receipt and result"},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task with inputs, outputs, or an exact handoff or discussion; with check, receipt and result plus a bound delivery and optional review"},
         {"name": "check", "type": "flag", "required": false, "option": "--check", "help": "compare the return of the agent with its receipt from JSON on stdin"}
       ],
       "refusals": [

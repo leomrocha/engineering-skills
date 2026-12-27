@@ -769,6 +769,9 @@ def confirm_owner(record):
             elif str(record.get("action", "")).startswith("experiment_"):
                 print(json.dumps({key: record[key] for key in ("protocol", "observation", "reason", "previous_digest")
                                   if key in record}, ensure_ascii=False), file=terminal_out)
+            if record.get("action") in ("discussion_consent", "discussion_withdraw"):
+                print(json.dumps({key: record[key] for key in ("discussion_id", "spec", "reason")
+                                  if key in record}, ensure_ascii=False), file=terminal_out)
             print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
             require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
     except OSError as error:
@@ -820,6 +823,10 @@ def invoke(store, args):
         given["data"] = read()
     if action == "decide" and "action" in given["data"]:
         confirm_owner(given["data"])
+        if given["data"]["action"] in ("discussion_consent", "discussion_withdraw"):
+            from .delegation import record_discussion
+
+            return record_discussion(store, given["data"])
         return operations.record_conflict_decision(store, given["data"], origin="operator")
     return interface.call(store, action, given, side="terminal")
 

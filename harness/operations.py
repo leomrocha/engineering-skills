@@ -2197,6 +2197,15 @@ def discipline(prompt, context=None):
         if any(re.search(r"\b" + re.escape(value) + r"\b", subject, re.I)
                for value in (role["id"], role["name"])):
             return role["id"]
+    continuing = bool(RESUME_REQUEST.match(prompt.strip()))
+    if continuing and isinstance(context, dict):
+        prior_role = context.get("discipline")
+        if isinstance(prior_role, str) and prior_role in {role["id"] for role in roles}:
+            return prior_role
+        if isinstance(context.get("subject"), str):
+            prior_role = discipline(context["subject"])
+            if prior_role:
+                return prior_role
     if purpose := PHYSICAL_PURPOSE.search(prompt):
         purpose_role = discipline(prompt[purpose.end():])
         if purpose_role and purpose_role not in {"software-engineer", "independent-technical-reviewer"}:
@@ -2238,9 +2247,9 @@ def discipline(prompt, context=None):
     ):
         if re.search(r"\b(?:" + keywords + r")\b", prompt, re.I):
             return role
-    if re.search(r"\b(?:" + SOFTWARE + r")\b", subject, re.I):
+    if re.search(r"\b(?:" + SOFTWARE + r")\b", prompt if continuing else subject, re.I):
         return "software-engineer"
-    if isinstance(context, dict) and CONTINUATION.search(prompt):
+    if not continuing and isinstance(context, dict) and CONTINUATION.search(prompt):
         prior_role = context.get("discipline")
         if prior_role in {role["id"] for role in roles}:
             return prior_role

@@ -99,6 +99,7 @@
     "harness/experiments.py",
     "harness/investigations.py",
     "harness/delegation.py",
+    "harness/handoffs.py",
     "harness/drafting.py",
     "harness/flags.py",
     "harness/components.py",

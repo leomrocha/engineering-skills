@@ -219,10 +219,24 @@ def _unread_parts(task):
 
 def delegate(store, value):
     """Return the assignment for the receiver and the receipt for the caller. The digests of the files stay in the receipt."""
-    _fields(value, ("request", "task"), ("inputs", "outputs"), "delegate")
+    _fields(value, ("request", "task"), ("inputs", "outputs", "handoff", "discussion"), "delegate")
     request, task = (_request_text(value[name], name) for name in ("request", "task"))
     inputs, outputs = (_paths(value.get(name, []), name) for name in ("inputs", "outputs"))
     state = store.snapshot()
+    if "discussion" in value:
+        from .handoffs import discussion_view
+
+        require(not inputs and not outputs and "handoff" not in value,
+                "discussion shares only its explicitly permitted evidence and starts no handoff")
+        result = discussion_view(store, state, value["discussion"], _file_digest)
+        return dict(status=result["status"], discussion=result, authority="NONE")
+    handoff = None
+    if "handoff" in value:
+        from .handoffs import prepare
+
+        handoff = prepare(store, state, value["handoff"], _file_digest)
+        require(handoff["format"] != "chat" or not outputs, "chat handoff cannot declare artifact outputs")
+        inputs = list(dict.fromkeys([*inputs, handoff["plan"]["path"]]))
     page = recall_page(store, state, request)
     context = page["context"]
     asked, part = request_work(request), request_work(task)
@@ -297,7 +311,7 @@ def delegate(store, value):
         if clean not in places:
             places.append(clean)
 
-    if not outputs:
+    if not outputs and (handoff is None or handoff["format"] != "chat"):
         gaps.append({"field": "outputs", "from": "task",
                      "reason": "the assignment names no output; the check needs a file that shows the use of each obligation"})
 
@@ -319,11 +333,20 @@ def delegate(store, value):
         instructions=dict(context["instructions"], items=rows),
         **{name: context[name] for name in ("decisions", "failures", "counterexamples", "unfinished", "earlier_work", "reported_work")},
         inputs=given, outputs=places, returns={name: row["description"] for name, row in protocol["fields"].items()})
+    if handoff:
+        assignment["handoff"] = handoff
     assignment["digest"] = digest(assignment)
     receipt = dict(version=VERSION, project=store.key, assignment=assignment, files=known, existing_outputs=existing,
                    rules=_rules(page["required"]))
     return dict(status="CONFLICT" if conflicts else "READY", assignment=assignment, receipt=receipt, conflicts=conflicts, gaps=gaps,
                 authority="NONE")
+
+
+def record_discussion(store, given):
+    """Record a discussion decision after the existing terminal owner confirmation."""
+    from .handoffs import record_discussion as record
+
+    return record(store, given, _file_digest)
 
 
 def _receipt(store, value):
@@ -364,8 +387,12 @@ def _result(value, assignment):
         evidence = row.get("evidence") or []
         require(type(evidence) is list, "result.obligations.evidence: expected a list")
         for item in evidence:
-            _fields(item, ("path", "sha256"), (), "result.obligations.evidence")
-            require(type(item["path"]) is str and type(item["sha256"]) is str, "result.obligations.evidence: expected text")
+            if type(item) is dict and "chat" in item and assignment.get("handoff", {}).get("format") == "chat":
+                _fields(item, ("chat",), (), "result.obligations.evidence")
+            else:
+                _fields(item, ("path", "sha256"), (), "result.obligations.evidence")
+                require(type(item["path"]) is str and type(item["sha256"]) is str,
+                        "result.obligations.evidence: expected text")
         found[row["id"]] = dict(row, evidence=evidence)
     for name in ("written", "retained"):
         kept = value.get(name)
@@ -375,12 +402,20 @@ def _result(value, assignment):
 
 def check_delegation(store, value):
     """Compare the return of a receiver with the receipt and the present files. PASS says nothing about the work itself."""
-    _fields(value, ("receipt", "result"), (), "delegate --check")
+    _fields(value, ("receipt", "result"), ("delivery", "review"), "delegate --check")
     state = store.snapshot()
     effective = resolve(store, state)
     require(effective["harness"], "harness off")
     receipt, result = value["receipt"], value["result"]
     assignment = _receipt(store, receipt)
+    handoff = assignment.get("handoff")
+    raw, attestation = None, None
+    if handoff:
+        from .handoffs import chat_span, check_review, delivery, observed_effects
+
+        raw, attestation = delivery(store, state, assignment, receipt["files"], value.get("delivery"), _file_digest)
+    else:
+        require(not ({"delivery", "review"} & value.keys()), "delivery or review requires a plan-bound assignment")
     read, stated, written, retained = _result(result, assignment)
     permissions, outputs = assignment["work"]["permissions"], assignment["outputs"]
     # `failed` holds the facts that contradict the assignment, and `open_facts` the absent facts that the result needs.
@@ -512,6 +547,12 @@ def check_delegation(store, value):
             answer = "could_not_apply", row.get("reason") or "the receiver gives no reason"
         elif not row["evidence"]:
             answer = "not_verified", "the result names no evidence"
+        elif any("chat" in proof for proof in row["evidence"]):
+            answer = ("verified", "the coordinator's received bytes contain each exact cited span") if all(
+                "chat" in proof and chat_span(raw, proof["chat"]) for proof in row["evidence"]) else (
+                "not_verified", "a chat evidence span differs or lacks exact received bytes")
+            if answer[0] != "verified":
+                failed.append(f"{ident}: {answer[1]}")
         else:
             pins = [(proof["path"], proof["sha256"], _file_digest(store, proof["path"])) for proof in row["evidence"]]
             differs, unread = [name for name, pin, now in pins if now and now != pin], [name for name, _, now in pins if now is None]
@@ -526,7 +567,25 @@ def check_delegation(store, value):
             absent("obligations", f"the obligation; {answer[1]}", id=ident)
         obligations.append(dict(id=ident, state=answer[0], reason=answer[1]))
     unknown = [ident for ident in stated if ident not in {item["id"] for item in assignment["work"]["obligations"]}]
+    observed, effect_state, review = [], "UNKNOWN", "REQUIRED"
+    if attestation:
+        if "review" in value:
+            review = check_review(store, assignment, attestation, value["review"])
+        observed, conflicts, effect_state = observed_effects(
+            store, assignment, value["delivery"],
+            lambda path: edit_refusal(path) if path in earlier else (
+                _refused_file(permissions["edit"]["refused"], path, store.project, new=True)
+                if in_outputs(path) else "the assignment does not name this observed write"), _file_digest)
+        failed.extend(conflicts)
+        current = resolve(store, store.snapshot())
+        require(current["revision"] == handoff["policy"]
+                and _file_digest(store, handoff["plan"]["path"]) == handoff["plan"]["sha256"],
+                "handoff scope or plan changed during return verification")
     word = "FAIL" if failed else "UNKNOWN" if open_facts else "PASS"
     return dict(flags(word, missing=missing), obligations=obligations, instructions=instructions, effects=effects,
                 **({"contradictions": failed} if failed else {}), **({"unknown_obligations": unknown} if unknown else {}),
-                scope=SCOPE, authority="NONE")
+                **({"delivery": attestation, "effect_observation": effect_state, "observed_writes": observed,
+                    "engineering_review": review} if attestation else {}),
+                scope=("The receipt checks delivery and attributed effects in the named scope. "
+                       "The engineering review and owner decision are separate." if attestation else SCOPE),
+                authority="NONE")

@@ -780,6 +780,18 @@ Run the demonstration from a source checkout. It uses invented records in a disp
 uv run --offline --no-sync python -B benchmarks/conditional_instructions.py
 ```
 
+### Check a plan-bound handoff
+
+The coordinator can supply a `handoff` object to `eng_sk delegate`. Use the same named coordinator session for preparation and verification. Name the assignment ID and positive revision, worker, role, activity, scope, format, time and call budget, and original plan path, revision and SHA-256. Name any worker who performed earlier work in `independent_of` when the assigned review requires a different worker. The existing permission check applies to the actual request and task wording. The return still supplies the path-to-digest read map and evidence for each obligation.
+
+For a chat return, keep the assignment receipt with the coordinator. Use the actual received UTF-8 bytes from the host, encoded as base64 under `delivery.body`. Supply the coordinator-observed worker, assignment revision, scope, transport receipt and SHA-256 of those received bytes. Cite exact spans using byte indices `start` and `end` and the SHA-256 of the span. The checker recomputes the digest in memory and checks every cited span. The chat case needs no output file. The checker preserves its transport binding and does not save the chat body. An artifact return uses project file pins and keeps the existing output checks. The coordinator can attach observed calls, tokens and elapsed milliseconds. Missing measurements stay unknown. A changed plan, permission, scope or assignment revision blocks the dependent return.
+
+A coordinator can supply exact observed writes from the same verified worker and assignment. An independently observed undeclared write fails the effect check. A change attributed only to unrelated concurrent work supplies no worker evidence. The checker reports unknown effects when independent observation is unavailable. The engineering reviewer still checks whether the evidence establishes the requested result. An optional independent review names the assignment and delivery digests and applies the named discipline checks. Its verdict stays separate from the return-format result.
+
+### Request a bounded discussion
+
+Use the discussion projection only for an unresolved decision with different responsibilities. Name the decision, participants and roles, explicitly shared evidence, and maximum rounds. The existing terminal `eng_sk decide` confirmation accepts `discussion_consent` for the exact specification and `discussion_withdraw` for its identity. The next `eng_sk delegate` discussion request rechecks that consent, policy, source pins and parallel-work setting. A follow-up round requires relevant objections tied to the permitted source and sends each participant their addressed objections. The result preserves dissent and the unresolved decision. The launcher prepares this briefing without sending it to the participants.
+
 ## Authorize a stage and check a repeated result
 
 Use `eng_sk plan CASE.json` to read the current stage routes and their digests. The operator records `choose` with the exact returned `plan_digest`, `route_id`, `route_revision`, `route_digest`, `artifact_revision` and `scope`. The choice event also names the project, case path, stage ID and a new `event_id`. The launcher rereads the case and plan and rejects a stale route or a changed case.
