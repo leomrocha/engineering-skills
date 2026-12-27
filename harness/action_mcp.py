@@ -6,8 +6,13 @@ from . import components, interface, operations
 from .state import require
 
 
+_PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
+
+
 def serve(store):
     initialized = ready = False
+    binding_pin = None
+    allows_bound_effects = False
     for line in sys.stdin:
         ident = None
         action = request_id = None
@@ -26,12 +31,20 @@ def serve(store):
                 continue
             ident = event["id"]
             if method == "initialize":
-                initialized = True
+                params = event.get("params", {})
+                require(isinstance(params, dict), "initialize parameters must be an object")
+                requested = params.get("protocolVersion")
+                require(requested is None or isinstance(requested, str), "initialize protocol version must be text")
+                binding_state, initial_pin = interface.contract_binding(store)
                 result = dict(
-                    protocolVersion="2025-06-18",
-                    capabilities={"tools": {}},
+                    protocolVersion=requested if requested in _PROTOCOLS else _PROTOCOLS[-1],
+                    capabilities={"tools": {}, "experimental": {"engineering_skills": interface.runtime_contract(binding_state=binding_state)}},
                     serverInfo={"name": "engineering-actions", "version": "1"},
                 )
+                if not initialized:
+                    binding_pin = initial_pin
+                    allows_bound_effects = binding_state in ("unbound", "contract_pinned")
+                initialized = True
             elif method == "ping":
                 result = {}
             elif not ready:
@@ -43,6 +56,15 @@ def serve(store):
                 require(components.effective(store, store.snapshot(), "mcp", components.ACTIONS),
                         "engineering-actions MCP is disabled")
                 action = interface.tool_operation(event["params"]["name"])
+                contract = interface.find(action)
+                effect = interface.form(contract, "action_service").get("effect", contract.get("effect"))
+                if effect != "read":
+                    require(allows_bound_effects, "initial project action binding unavailable; open the selected runtime before an effect")
+                    require(interface.current_contract(),
+                            "loaded action contract differs; restart the scoped reader before a write or dispatch")
+                    if binding_pin is not None:
+                        require(interface.contract_binding(store)[1] == binding_pin,
+                                "project action binding changed; restart the scoped reader before a write or dispatch")
                 args = event["params"].get("arguments")
                 if type(args) is dict and type(args.get("request_id")) is str:
                     request_id = args["request_id"]

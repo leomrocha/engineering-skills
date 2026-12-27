@@ -117,6 +117,11 @@ class MultiClientSetup(unittest.TestCase):
         plan, reply = self.capture_setup(project, 'question')
         self.assertEqual((plan['capture']['state'], reply['capture']['state']), ('not asked', 'not asked'))
         self.assertIn('?', plan['capture']['question'])
+        scope = plan['project_graph']
+        self.assertEqual((scope['action'], scope['selection'], scope['owner_confirmation'], scope['refresh']),
+                         ('project_graph_scope', ['.'], 'separate', 'manual'))
+        self.assertTrue(scope['preserves_existing_policy'])
+        self.assertFalse(any('project-graph-policy' in name for name in plan['planned_paths']))
         self.assertFalse((project / '.engineering-skills/capture.json').exists())
         self.assertFalse((project / '_local').exists())
 

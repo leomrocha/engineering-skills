@@ -1615,7 +1615,7 @@
       "inputs": [
         {"name": "name", "type": "text", "required": false, "argument": true, "help": "name of one operation; without it, the reply gives each operation"}
       ],
-      "reply": {"fields": ["status", "version", "total", "operations", "other_catalogues"]},
+      "reply": {"fields": ["status", "version", "total", "operations", "other_catalogues", "runtime"]},
       "refusals": [
         {"when": "no operation has this name", "reason": "unknown operation NAME. Nearest names: NAMES"}
       ],

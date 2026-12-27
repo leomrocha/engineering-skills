@@ -153,9 +153,10 @@ class Host:
         revision = self.launcher("stage", data=spec)[1]["revision"]
         self.launcher("activate", spec["operation"], revision, "--reviewer", "reviewer")
 
-    def prepare(self, spec, ident, value):
+    def prepare(self, spec, ident, value, *, session=None):
         given = spec["definition"]["inputs"][0]
-        return self.launcher("prepare", spec["operation"], data=dict(
+        scope = ("--session", session) if session else ()
+        return self.launcher(*scope, "prepare", spec["operation"], data=dict(
             request_id=ident, conditions={}, input={given["name"]: dict(value=value, unit=given["unit"])}))
 
     def end_claim(self, ident):
@@ -233,6 +234,11 @@ class Rpc:
             if time.monotonic() > end or self.process.poll() is not None:
                 raise AssertionError(f"no event {kind}: {[row['type'] for row in self.events]}")
             time.sleep(0.02)
+
+    def session_id(self):
+        self.send(type="get_state")
+        self.wait("response", command="get_state")
+        return next(row["data"]["sessionId"] for row in self.events if row.get("command") == "get_state")
 
     def close(self):
         """End the input. Pi then ends the session."""

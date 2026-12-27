@@ -2,7 +2,7 @@
 // Start: pi -e PACKAGE/installers/multiclient/adapter/pi/engineering-skills.ts
 // contracts/engineering-commands.json states each tool. The action service gives the list, and this file names no input.
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
@@ -221,7 +221,44 @@ export default function (pi: any) {
   // Context of each prompt that waited behind a run. `at` is the time of its own user message, and null before that message.
   let late: { prompt: string; since: number; at: number | null; message: any }[] = [];
   const names = new Set<string>();
-  const note = (event: string, data: any = {}) => pi.appendEntry(NAME, { event, ...data });
+  const identity = randomUUID();
+  const pendingNotes: any[] = [];
+  let sequence = 0, missingReceipt = false;
+
+  function note(event: string, data: any = {}) {
+    pendingNotes.push({ event, ...data, receipt: `${identity}:${++sequence}` });
+    while (pendingNotes.length) {
+      try {
+        pi.appendEntry(NAME, pendingNotes[0]);
+      } catch {
+        if (!missingReceipt) console.error("Engineering Skills host receipt append unavailable.");
+        missingReceipt = true;
+        return;
+      }
+      pendingNotes.shift();
+    }
+    missingReceipt = false;
+  }
+
+  function sessionOf(ctx: any) {
+    const id = ctx?.sessionManager?.getSessionId?.();
+    return typeof id === "string" && /^[a-z0-9._-]{1,128}$/i.test(id) ? id : null;
+  }
+
+  function contextCurrent(ctx: any) {
+    if (!active || typeof ctx?.cwd !== "string") return false;
+    if (sessionOf(ctx) !== session) {
+      note("context_unavailable", { reason: "session changed before host delivery" });
+      return false;
+    }
+    try {
+      checkRuntime(runtime, ctx.cwd);
+      return true;
+    } catch {
+      note("context_unavailable", { reason: "runtime changed before host delivery" });
+      return false;
+    }
+  }
 
   /** Show a text to the user. Pi has no output for a message in the print modes, so the standard error gets it too. */
   function tell(ctx: any, event: string, content: string) {
@@ -230,17 +267,22 @@ export default function (pi: any) {
     if (!ctx.hasUI) console.error(content);
   }
 
-  async function call(name: string, given: any, signal: any, cwd: string) {
+  async function call(name: string, given: any, signal: any, ctx: any) {
+    const cwd = ctx.cwd;
     let sent = false;
     const unknown = (reason: string) => `No reply of ${name}: ${reason}. ` + (sent
       ? "The effect of this call is unknown, and nothing repeats it. Read the record with eng_sk_status, or at the terminal with eng_sk status REQUEST_ID."
       : "The action service did not get this call.");
     const turn = last.then(async () => {
       if (signal?.aborted) throw new Error("the user stopped it");
+      if (!active) throw new Error("the approved project action service is unavailable");
+      if (sessionOf(ctx) !== session) throw Object.assign(new Error("the receiving host session changed"), { refused: true });
       checkRuntime(runtime, cwd); // A running service can still load a file of its runtime.
       if (!service || service.ended) {
         service = new Service(cwd, runtime, session);
         await service.open();
+        checkRuntime(runtime, cwd);
+        if (sessionOf(ctx) !== session) throw Object.assign(new Error("the receiving host session changed"), { refused: true });
       }
       sent = true;
       return service.ask("tools/call", { name, arguments: given });
@@ -274,24 +316,31 @@ export default function (pi: any) {
       checkRuntime(runtime, ctx.cwd);
       service = new Service(ctx.cwd, runtime, session);
       const tools = await service.open();
-      // The first start can add files, for example the environment of uv. No prompt ran before this line.
-      if (runtime) run.approved.add((runtime = runtimeOf(runtime.binding)).code);
+      // Approve only the exact code that this process opened.
+      checkRuntime(runtime, ctx.cwd);
+      if (runtime) run.approved.add(runtime.code);
+      note("tools_listed", { count: tools.length });
       for (const { name, description, inputSchema } of tools) {
         names.add(name);
         pi.registerTool({ name, label: name, description, parameters: inputSchema,
-          execute: (_id: string, given: any, signal: any, _update: any, now: any) => call(name, given, signal, now.cwd) });
+          execute: (_id: string, given: any, signal: any, _update: any, now: any) => call(name, given, signal, now) });
       }
+      note("tools_registered", { count: names.size });
       if (!tools.length) tell(ctx, "absent", "The action service offers no tool: engineering-actions is disabled in this project.");
     } catch (error) {
+      active = false;
+      service?.close();
+      service = null;
       tell(ctx, "absent", `The tools of Engineering Skills are absent: ${reasonOf(error)}`);
     }
   }
 
-  pi.on("session_start", async (_event: any, ctx: any) => {
+  pi.on("session_start", async (event: any, ctx: any) => {
     if (begun) return; // The RPC mode of Pi gives this event two times for a new session.
     begun = true;
-    const id = ctx.sessionManager?.getSessionId?.();
-    session = typeof id === "string" && /^[a-z0-9._-]{1,128}$/i.test(id) ? id : null;
+    session = sessionOf(ctx);
+    const reason = ["startup", "reload", "new", "resume", "fork"].includes(event.reason) ? event.reason : null;
+    note("session_started", { reason, journal_scope: session ? "session" : "project", journal_session: session });
     // The words of the start command approve the code that is present at the start of the process.
     const binding = findBinding(ctx.cwd), first = !run.started;
     run.started = true;
@@ -332,6 +381,7 @@ export default function (pi: any) {
         }
         content = reply.hookSpecificOutput?.additionalContext;
       } catch (error) {
+        note("context_unavailable", { reason: "the prompt hook did not supply context" });
         tell(ctx, "context_unavailable", `context unavailable: ${reasonOf(error)}`);
       }
     }
@@ -343,15 +393,17 @@ export default function (pi: any) {
     else if (content) late.push({ prompt: prompt.digest, since: Date.now(), at: null, message: contextMessage(content) });
   });
 
-  pi.on("before_agent_start", () => {
+  pi.on("before_agent_start", (_event: any, ctx: any) => {
     const message = context;
     context = null;
-    return message ? { message } : undefined;
+    return message && contextCurrent(ctx) ? { message } : undefined;
   });
 
   // The model gets no reply of a control, and it gets the context of a waiting prompt directly after that prompt.
-  pi.on("context", (event: any) => {
+  pi.on("context", (event: any, ctx: any) => {
     const messages: any[] = [];
+    const current = late.length > 0 && contextCurrent(ctx);
+    if (late.length && !current) late = [];
     for (const message of event.messages) {
       if (message.customType === NAME && message.details?.event === "control") continue;
       messages.push(message);
@@ -379,7 +431,13 @@ export default function (pi: any) {
     stopReason: event.messages.filter((message: any) => message.role === "assistant").pop()?.stopReason ?? null }));
   pi.on("session_shutdown", (_event: any, ctx: any) => {
     const idle = ctx.isIdle(), waiting = ctx.hasPendingMessages();
-    note(idle && !waiting ? "session_settled" : "session_ended", { idle, waiting });
-    service?.close();
+    try {
+      note(idle && !waiting ? "session_settled" : "session_ended", { idle, waiting });
+    } finally {
+      active = false;
+      context = null;
+      late = [];
+      service?.close();
+    }
   });
 }

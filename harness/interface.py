@@ -7,11 +7,13 @@ service (harness/action_mcp.py) are adapters of these rows, and a Python program
 from difflib import get_close_matches
 from functools import lru_cache
 import json
+from pathlib import Path
 import subprocess
 
 from . import commands, incidents, operations, policy
-from .state import require, unique_object
+from .state import digest, project_binding, require, unique_object
 
+ROOT = Path(__file__).resolve().parents[1]
 SIDES = ("terminal", "action_service", "library")
 FIELDS = ("summary", "effect", "authorization", "inputs", "reply", "refusals", "reads")
 TYPES = {
@@ -41,10 +43,11 @@ OTHER_CATALOGUES = {
 REFUSALS = (ValueError, KeyError, TypeError, OSError, ImportError, subprocess.SubprocessError)
 
 
-def load(path=commands.PATH):
+def load(path=commands.PATH, *, source=None):
     """Return the rows by name. A row can leave out each field except its name."""
     rows = {}
-    for number, row in enumerate(json.loads(path.read_bytes(), object_pairs_hook=unique_object).get("operations", ()), 1):
+    raw = path.read_bytes() if source is None else source
+    for number, row in enumerate(json.loads(raw, object_pairs_hook=unique_object).get("operations", ()), 1):
         name = row.get("name")
         require(type(name) is str and name, f"operation row {number}: expected a name")
         require(name not in rows, f"operation {name}: the name occurs two times")
@@ -59,9 +62,22 @@ def load(path=commands.PATH):
 
 
 @lru_cache(maxsize=None)
+def _catalogue_source():
+    return commands.PATH.read_bytes()
+
+
+@lru_cache(maxsize=None)
 def known():
-    """Return the rows of this package."""
-    return load()
+    """Return the rows that this process loaded."""
+    return load(source=_catalogue_source())
+
+
+def current_contract():
+    """Check that the loaded contract source is still current before an effect."""
+    try:
+        return commands.PATH.read_bytes() == _catalogue_source()
+    except OSError:
+        return False
 
 
 def shown(value):
@@ -131,7 +147,7 @@ def _version_inputs(row, given):
     if versioning is None:
         return []
     versions = versioning["versions"]
-    version = given.get("operation_version")
+    version = given.get("operation_version", versioning.get("default"))
     if version is not None:
         if not isinstance(version, str) or version not in versions:
             return []  # The ordinary type and choice validators supply this error.
@@ -198,7 +214,11 @@ def inputs(name, given, side="library"):
     problems += [f"give only one of {', '.join(keys)}" for keys in exclusive.values() if len(keys) > 1]
     problems += _version_inputs(row, given)
     require(not problems, "; ".join(problems))
-    return {key: item["default"] for key, item in accepted.items() if "default" in item} | given
+    defaults = {key: item["default"] for key, item in accepted.items() if "default" in item}
+    versioning = row.get("versioning", {})
+    if "operation_version" in accepted and versioning.get("default") is not None:
+        defaults["operation_version"] = versioning["default"]
+    return defaults | given
 
 
 def tool_schema(name):
@@ -213,9 +233,12 @@ def tool_schema(name):
     schema = dict(type="object", properties=properties, required=required(row, "action_service"),
                   additionalProperties=False)
     if versioning := row.get("versioning"):
+        default = versioning.get("default")
+        if default is not None:
+            properties["operation_version"]["default"] = default
         version_only = [item["name"] for item in offered(row, "action_service") if not item.get("legacy", True)]
         clauses = []
-        if version_only:
+        if version_only and default is None:
             clauses.append({"if": {"not": {"required": ["operation_version"]}},
                             "then": {"not": {"anyOf": [{"required": [key]} for key in version_only]}}})
         exclusive_groups = {}
@@ -230,9 +253,10 @@ def tool_schema(name):
             then = {"required": spec["required"]}
             if excluded := [key for key in properties if key not in allowed]:
                 then["not"] = {"anyOf": [{"required": [key]} for key in excluded]}
-            clauses.append({"if": {"required": ["operation_version"],
-                                   "properties": {"operation_version": {"const": version}}},
-                            "then": then})
+            selector = {"properties": {"operation_version": {"const": version}}}
+            if version != default:
+                selector["required"] = ["operation_version"]
+            clauses.append({"if": selector, "then": then})
         schema["allOf"] = clauses
     return schema
 
@@ -311,7 +335,40 @@ def statement(row, capabilities):
     return result
 
 
-def contract(name=None):
+
+def contract_binding(store):
+    """Return the selected command contract's binding state and an internal binding pin."""
+    try:
+        binding = project_binding(store.project) if store is not None else None
+        if binding is None:
+            return "unbound", None
+        raw = binding.read_bytes()
+        declared = json.loads(raw, object_pairs_hook=unique_object)
+        relative = Path(declared["runtime_path"])
+        require(relative.is_relative_to(Path(".engineering-skills", "runtime")) and ".." not in relative.parts,
+                "unsupported project runtime location")
+        runtime = binding.parent.parent / relative
+        manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
+        if runtime.resolve(strict=True) == ROOT and (
+                declared["code_sha256"]["contracts/engineering-commands.json"] == digest(_catalogue_source())
+                and declared["package_version"] == manifest["version"]):
+            return "contract_pinned", digest(raw)
+        return "different_runtime", None
+    except (OSError, KeyError, TypeError, ValueError):
+        return "unavailable", None
+
+
+def runtime_contract(store=None, *, binding_state=None):
+    """Identify the serving package and loaded contract without exposing local paths."""
+    if binding_state is None:
+        binding_state, _ = contract_binding(store)
+    contract = _catalogue_source()
+    manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
+    return dict(package_version=manifest["version"], contract_version=1, contract_digest=digest(contract),
+                project_binding=binding_state, contract_current=current_contract(), encoding="json")
+
+
+def contract(name=None, *, store=None):
     """Return the contract of one operation or of each operation. It reads no journal and changes nothing."""
     from .capabilities import load as registered
 
@@ -323,7 +380,7 @@ def contract(name=None):
             capabilities.setdefault(operation, []).append(
                 {"id": ident, **{key: entry[key] for key in ("revision", "operation", "entry_point", "evidence", "inputs", "outputs")}})
     # A caller can change its reply without an effect on the next one.
-    return json.loads(json.dumps(dict(status="FOUND", version=1, total=len(rows),
+    return json.loads(json.dumps(dict(status="FOUND", version=1, total=len(rows), runtime=runtime_contract(store),
                                       operations=[statement(row, capabilities) for row in rows], other_catalogues=OTHER_CATALOGUES)))
 
 
@@ -649,7 +706,7 @@ RUN = {
     "resume": _resume,
     "recover": lambda store, given, side: operations.job_action(store, "recover", given["request_id"], force=given.get("force", False)),
     "summary": _summary,
-    "contract": lambda store, given, side: contract(given.get("name")),
+    "contract": lambda store, given, side: contract(given.get("name"), store=store),
     "procedure.inspect": _procedure("inspect", "request_id"),
     "procedure.stage": _procedure("stage", "request_id", "data"),
     "procedure.catalogue": _procedure("catalogue"),

@@ -494,6 +494,109 @@ class ContractTests(Host):
         self.assertEqual(list(self.project.iterdir()), [])
         self.assertNotIn("journal", self.terminal("contract", "contract")[1]["operations"][0]["reads"])
 
+    def test_ordinary_receipt_names_the_loaded_contract_for_legacy_and_current_hosts(self):
+        expected = self.terminal("contract", "recall")[1]["runtime"]
+        self.assertEqual(expected["project_binding"], "unbound")
+        self.assertTrue(expected["contract_current"])
+        for version in ("2024-11-05", "2025-03-26", "2025-06-18"):
+            request = dict(jsonrpc="2.0", id=0, method="initialize", params=dict(protocolVersion=version))
+            out = io.StringIO()
+            with patch("sys.stdin", io.StringIO(json.dumps(request) + "\n")), patch("sys.stdout", out):
+                action_mcp.serve(self.store)
+            result = json.loads(out.getvalue())["result"]
+            self.assertEqual(result["protocolVersion"], version)
+            self.assertEqual(result["capabilities"]["experimental"]["engineering_skills"], expected)
+            self.assertNotIn(str(self.project), json.dumps(result))
+        self.assertFalse(self.journal.exists())
+
+    def test_default_and_explicit_inventory_versions_share_the_same_contract(self):
+        version = interface.tool_schema("project-inventory")["properties"]["operation_version"]
+        self.assertEqual((version["default"], version["enum"]), ("1", ["1"]))
+        given = dict(mode="coherence", command="plan")
+        implicit = interface.inputs("project-inventory", given, "terminal")
+        explicit = interface.inputs("project-inventory", dict(given, operation_version="1"), "action_service")
+        self.assertEqual(implicit, explicit)
+        self.assertEqual(implicit["operation_version"], "1")
+        self.assertIn("unknown operation version", self.refused("project-inventory", operation_version="2"))
+
+    def test_contract_drift_holds_effects_and_keeps_independent_reads(self):
+        loaded = interface._catalogue_source()
+        current = self.project / "commands.json"
+        current.write_bytes(loaded + b"\n")
+        with patch.object(commands, "PATH", current):
+            observed = interface.runtime_contract(self.store)
+            self.assertFalse(observed["contract_current"])
+            self.assertEqual(observed["project_binding"], "unbound")
+            with patch.object(interface, "call", wraps=interface.call) as call:
+                dispatched, answer = self.service(("eng_sk_execute", dict(request_id="already-prepared")),
+                                                  ("eng_sk_inspect", {}))
+                self.assertIn("loaded action contract differs", dispatched["error"]["message"])
+                self.assertEqual(call.call_args_list[0].args[1], "inspect")
+                self.assertEqual(call.call_count, 1)
+                self.assertIn("result", answer)
+
+    def test_malformed_initialize_does_not_authorize_an_effect(self):
+        requests = [dict(id=1, method="initialize", params=[]), dict(method="notifications/initialized"),
+                    dict(id=2, method="tools/call", params=dict(name="eng_sk_execute", arguments=dict(request_id="held")))]
+        lines = [json.dumps(dict(jsonrpc="2.0", **item)) + "\n" for item in requests]
+        out = io.StringIO()
+        with patch("sys.stdin", iter(lines)), patch("sys.stdout", out), patch.object(interface, "call") as call:
+            action_mcp.serve(self.store)
+            call.assert_not_called()
+        initial, effect = [json.loads(row)["error"]["message"] for row in out.getvalue().splitlines()]
+        self.assertIn("parameters must be an object", initial)
+        self.assertEqual(effect, "initialize first")
+        self.assertFalse(self.journal.exists())
+
+    def test_unavailable_initial_binding_holds_effects_and_keeps_independent_reads(self):
+        binding = self.project / ".engineering-skills" / "binding.json"
+        binding.parent.mkdir()
+        for raw in ('{}', '{broken}'):
+            with self.subTest(raw):
+                binding.write_text(raw)
+                with patch.object(interface, "call", wraps=interface.call) as call:
+                    effect, independent = self.service(("eng_sk_execute", dict(request_id="held")), ("eng_sk_inspect", {}))
+                    self.assertEqual([item.args[1] for item in call.call_args_list], ["inspect"])
+                self.assertIn("initial project action binding unavailable", effect["error"]["message"])
+                self.assertIn("result", independent)
+                self.assertFalse(self.journal.exists())
+
+    def test_existing_service_cannot_write_after_the_bound_runtime_changes(self):
+        binding = self.project / ".engineering-skills" / "binding.json"
+        original, later = (binding.parent / "runtime" / name for name in ("current", "replacement"))
+        for folder in (original, later):
+            folder.mkdir(parents=True)
+            (folder / "engineering-package.json").write_bytes((ROOT / "engineering-package.json").read_bytes())
+        sha = interface.runtime_contract()["contract_digest"]
+        version = interface.runtime_contract()["package_version"]
+        def select(folder):
+            binding.write_text(json.dumps(dict(runtime_path=folder.relative_to(self.project).as_posix(),
+                                               package_version=version,
+                                               code_sha256={"contracts/engineering-commands.json": sha})))
+
+        def requests():
+            yield json.dumps(dict(jsonrpc="2.0", id=1, method="initialize")) + "\n"
+            yield json.dumps(dict(jsonrpc="2.0", method="notifications/initialized")) + "\n"
+            select(later)
+            yield json.dumps(dict(jsonrpc="2.0", id=2, method="initialize")) + "\n"
+            for ident, name, args in ((3, "eng_sk_execute", dict(request_id="held")), (4, "eng_sk_inspect", {})):
+                yield json.dumps(dict(jsonrpc="2.0", id=ident, method="tools/call",
+                                      params=dict(name=name, arguments=args))) + "\n"
+
+        select(original)
+        out = io.StringIO()
+        with (patch.object(interface, "ROOT", original), patch("sys.stdin", requests()), patch("sys.stdout", out),
+              patch.object(interface, "call", wraps=interface.call) as call):
+            action_mcp.serve(self.store)
+            self.assertEqual([item.args[1] for item in call.call_args_list], ["inspect"])
+        initial, replaced, effect, independent = map(json.loads, out.getvalue().splitlines())
+        identity = lambda row: row["result"]["capabilities"]["experimental"]["engineering_skills"]
+        self.assertEqual(identity(initial)["project_binding"], "contract_pinned")
+        self.assertEqual(identity(replaced)["project_binding"], "different_runtime")
+        self.assertIn("project action binding changed", effect["error"]["message"])
+        self.assertIn("result", independent)
+        self.assertFalse(self.journal.exists())
+
     def test_each_row_states_each_interface(self):
         for row in interface.contract()["operations"]:
             with self.subTest(row["name"]):

@@ -478,6 +478,11 @@ def plan_stage(args) -> None:
         'planned_paths': [runtime_rel.as_posix(), '.engineering-skills/binding.json', '.engineering-skills/run.py', '.engineering-skills/registry.json', instruction_rel.as_posix(), 'skills-lock.json'] + [p.as_posix() for p in target_paths],
         'scope': 'project', 'telemetry': 'disabled', 'activation_note': 'Reopen or refresh the selected client; file installation alone does not prove skill activation.'
     }
+    plan['project_graph'] = {
+        'offered': 'all eligible tracked files', 'decision': 'eng_sk decide',
+        'action': 'project_graph_scope', 'selection': ['.'], 'owner_confirmation': 'separate',
+        'preserves_existing_policy': True, 'refresh': 'manual',
+    }
     plan['capture'] = capture_plan(project, getattr(args, 'capture', None))
     if plan['capture']['state'] == 'on':
         plan['planned_paths'] += CAPTURE_PATHS
