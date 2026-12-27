@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -222,7 +223,7 @@ class SourceBatchTest(unittest.TestCase):
         first_snapshot = self.snapshot()
         load_sources.import_batch(batch, self.db, 'revision-42')
         self.assertEqual(self.snapshot(), first_snapshot)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             saved = db.execute('SELECT passage_id,locator,summary FROM src_source_passage '
                                'WHERE section_id=? ORDER BY locator', ('sec:' + source_id,)).fetchall()
             facts_saved = db.execute('SELECT object,passage_id FROM kb_fact WHERE subject LIKE ? '
@@ -293,7 +294,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(retained[0]['annotations'], fact['annotations'])
         self.assertEqual(retained[1]['annotations'], private_fact['annotations'])
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             stored = db.execute('SELECT object,annotations FROM kb_fact WHERE subject=?',
                                 ('ex:AnnotationFixture',)).fetchone()
             private_stored = db.execute('SELECT annotations FROM kb_fact WHERE subject=?',
@@ -395,7 +396,7 @@ class SourceBatchTest(unittest.TestCase):
         batch = self.prepare('alpha')
         self.ready(batch)
         self.import_batch(batch)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("UPDATE source_document SET title='Changed' WHERE document_id='doc:alpha'")
         with self.assertRaisesRegex(ValueError, 'conflicts with stored metadata'):
             self.import_batch(batch)
@@ -411,7 +412,7 @@ class SourceBatchTest(unittest.TestCase):
         load_sources.prepare_batch(register, 'alpha', second, 'revision-42')
         self.ready(second)
         done = load_sources.import_batch(second, self.db, 'revision-42')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             [(title,)] = db.execute("SELECT title FROM source_document WHERE document_id='doc:alpha'")
         self.assertNotIn(title, ('unknown', 'alpha'))
         self.assertEqual((done['status'], done['not_stated'], done['kept']),
@@ -454,14 +455,14 @@ class SourceBatchTest(unittest.TestCase):
         load_sources.prepare_batch(register, 'alpha', second, 'revision-42')
         load_sources.mark_batch_ready(second)
         spans = load_sources._batch_span_rows(second / 'out', 'alpha')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             # The first passage of the new file has the text of the stored passage. The second one is new.
             db.execute('UPDATE src_source_passage SET span_sha256=?,locator=?,ordinal=?',
                        [spans['psg:alpha:0001'][k] for k in ('span_sha256', 'locator', 'ordinal')])
         with self.assertRaisesRegex(ValueError, f'file SHA-256 {old}. .*file SHA-256 {acquire.sha256_file(path)}'):
             self.import_batch(second)
         self.assertEqual(self.snapshot()['editions'], before['editions'])
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute('SELECT count(*) FROM src_source_passage').fetchone(), (1,))
 
     def test_a_batch_after_a_load_of_its_source_list_keeps_the_stored_evidence(self):
@@ -501,7 +502,7 @@ class SourceBatchTest(unittest.TestCase):
         batch = self.prepare('alpha')
         self.ready(batch)
         self.assertEqual(self.import_batch(batch)['not_stated'], dict(title=['alpha']))
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute('SELECT title FROM source_document').fetchall(), [('unknown',)])
             # A database of an earlier version holds the source ID as the title.
             db.execute("UPDATE source_document SET title='alpha'")
@@ -538,7 +539,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
         self.assertEqual(self.counts()['source_document'], 0)
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             row = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
                              ('fixture-image',)).fetchone()
             segment = db.execute('SELECT segment_type,text FROM media_segment').fetchone()
@@ -585,7 +586,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual((done['status'], done['next_action']), ('complete_with_refusals', 'mark-batch-ready'))
         self.assertIn("object_kind must be 'entity' or 'literal'", done['records_error'])
         self.assertEqual(self.counts()['source_document'], 1)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE origin='asserted'").fetchone(), (0,))
 
     def test_media_canonical_passage_dependencies_allow_extension_and_block_missing_ids(self):
@@ -610,13 +611,13 @@ class SourceBatchTest(unittest.TestCase):
         declared_import = self.run_batch_cli('import-batch', '--batch', declared, '--db', self.db,
                                              '--kb-revision', 'revision-42')
         self.assertEqual(declared_import.returncode, 0, declared_import.stdout + declared_import.stderr)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             declared_link = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
                                        ('fixture-image-declared',)).fetchone()
         self.assertEqual(declared_link[0], declared_id)
 
         canonical_only = 'psg:alpha:canonical-extension-page'
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute('INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator,summary) '
                        'VALUES(?,?,?,?,?)', (canonical_only, 'sec:alpha', 900001,
                                             'fixture canonical extension page', 'Previously imported page.'))
@@ -635,7 +636,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(json.loads(imported.stdout)['status'], 'complete')
         self.assertEqual(load_sources.inspect_batch(extension)['catalog_preflight'], {
             'status': 'verified', 'passage_ids': [canonical_only], 'source_statement_ids': []})
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             linked = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
                                 ('fixture-image',)).fetchone()
         self.assertEqual(linked[0], canonical_only)
@@ -658,7 +659,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(self.counts(), before)
         self.assertEqual(load_sources.inspect_batch(missing)['catalog_preflight']['status'],
                          'required_before_import')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertIsNone(db.execute('SELECT 1 FROM media_reference WHERE record_id=?',
                                          ('fixture-image-missing',)).fetchone())
 
@@ -677,7 +678,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(before_retry['source_document'], 1)
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
         self.assertEqual(self.counts(), before_retry)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute('SELECT count(*) FROM media_reference').fetchone()[0], 1)
             self.assertEqual(db.execute('SELECT count(*) FROM media_segment').fetchone()[0], 1)
         self.assertEqual(media_reference.add_reference, original)
@@ -803,7 +804,7 @@ class SourceBatchTest(unittest.TestCase):
         (batch / 'media.jsonl').write_text(json.dumps(media) + '\n', encoding='utf-8')
         self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             saved = db.execute('SELECT section_id,locator,summary,span_sha256 FROM src_source_passage '
                                'WHERE passage_id=?', (manual_id,)).fetchone()
             fact = db.execute('SELECT passage_id FROM kb_fact WHERE subject=?', ('ex:ManualFigure',)).fetchone()
@@ -913,7 +914,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(left['ordinal'], exact['ordinal'])
         for batch in (first, second, repeated):
             self.assertEqual(self.import_batch(batch)['status'], 'complete')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             rows = db.execute('SELECT passage_id,ordinal,locator FROM src_source_passage').fetchall()
             self.assertEqual(set(rows), {(item['passage_id'], item['ordinal'], item['locator']) for item in (left, right)})
             self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())
@@ -1056,7 +1057,7 @@ class SourceBatchTest(unittest.TestCase):
         first_snapshot = self.snapshot()
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
         self.assertEqual(self.snapshot(), first_snapshot)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertTrue(db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?',
                                        (prior['passage_id'],)).fetchone())
             self.assertTrue(db.execute('SELECT 1 FROM kb_fact WHERE subject=? AND passage_id=?',
@@ -1193,7 +1194,7 @@ class SourceBatchTest(unittest.TestCase):
         (batch / 'records.json').write_text(json.dumps(records))
 
     def entities(self):
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             return dict(db.execute("SELECT entity_id,kind FROM kb_entity WHERE entity_id LIKE 'ex:%'"))
 
     def gap_batch(self):
@@ -1325,7 +1326,7 @@ class SourceBatchTest(unittest.TestCase):
                 [refused] = done['refused_records']
                 self.assertEqual((refused['list'], refused['index'], refused['waiting']), ('media', 1, True))
                 self.assertIn('media.jsonl[1] two: passage_id psg:alpha:0002 is not stored', done['records_error'])
-                with sqlite3.connect(self.db) as db:
+                with closing(sqlite3.connect(self.db)) as db, db:
                     self.assertEqual(db.execute('SELECT title FROM media_reference').fetchall(), [('one',)])
 
     def refused_batch(self):
@@ -1361,7 +1362,7 @@ class SourceBatchTest(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(self.import_batch(batch)['status'], 'complete')
             self.assertEqual(self.snapshot(), loaded)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute('SELECT count(*) FROM src_edition_evidence').fetchone(), (1,))
 
     def test_a_receipt_of_an_earlier_version_with_a_refusal_stays_readable(self):
@@ -1490,7 +1491,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(self.counts()['source_document'], 1)
 
     def counts(self):
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             return {table: db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
                     for table in ('source_document', 'document_edition', 'document_section', 'src_source_passage')}
 
