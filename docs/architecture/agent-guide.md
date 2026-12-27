@@ -30,11 +30,16 @@ The Wave 11 closure uses the ordinary terminal command `eng_sk --session RECEIVE
 stateDiagram-v2
     [*] --> Reserved
     Reserved --> Running: authorized dispatch
+    Running --> AwaitingHelper: persist assignment and release lock
+    AwaitingHelper --> AwaitingHelper: reconnect by assignment ID
+    AwaitingHelper --> Running: recover same reservation after scoped return
     Running --> Saved: one recorded outcome
     Saved --> Dispatched: owner-private receiver inbox
     Dispatched --> Acknowledged: confirm exact received bytes
     Acknowledged --> Complete: verify report and receipt
 ```
+
+For a [manual helper handoff](../dreamon-effects.md), pass only the trusted client adapter. Check the original assignment, worker evidence and revision on return. A lost response requires lookup before another launch. Keep automatic rounds off.
 
 Match each journal observation to the authorized target. Only [the effect handler](../../harness/dreamon_effect.py) may apply or recover a DreamOn correction. Obtain the exact grant after the checkpoint. Check the original failure, unaffected behavior, counterexample and real caller. A missing grant leaves the proposal available for review.
 

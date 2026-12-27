@@ -140,6 +140,33 @@ class StageTest(Project):
         self.assertEqual({row["item"]: row["position"] for row in pending},
                          {"first": 1, "selected": 3, "last": 1})
 
+    def test_cli_passes_helper_only_to_requested_manual_stage(self):
+        import io
+        from types import SimpleNamespace
+        from harness import cli
+
+        self.supply("gap", evidence=["fixture evidence"])
+        def launch(packet):
+            self.assertIsNone(dreamon.running(self.store))
+            self.assertTrue(packet["question"])
+            return dict(status="executed", worker="reviewer-1",
+                        answer=dict(outcome="partial", text="The finding lacks the observed result."))
+
+        host = SimpleNamespace(launch=mock.Mock(side_effect=launch))
+        def invoke(action):
+            with mock.patch.object(cli, "Store", return_value=self.store), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(cli.main(["/eng_sk_dreamon", action], dreamon_host=host), 0)
+                return json.loads(out.getvalue())
+
+        invoke("status")
+        host.launch.assert_not_called()
+        result = invoke("run")
+        progress, = result["host_progress"]
+        self.assertEqual(progress["status"], "returned")
+        self.assertEqual(progress["iteration"], result["iterations"][0]["id"])
+        invoke("status")
+        host.launch.assert_called_once()
+
     def test_callable_host_launches_outside_lock_and_returns_for_same_iteration(self):
         from types import SimpleNamespace
 

@@ -62,7 +62,7 @@ def interrupted_input(db, claim, *, outcome=False):
     saved = db.execute("SELECT body FROM runs WHERE id=?", (claim["runner"],)).fetchone()
     require(saved, "missing runner receipt")
     run = json.loads(saved[0])
-    require(run.get("reservation") == claim["id"] and (outcome or run["stop"] == "interrupted"),
+    require(run.get("reservation") == claim["id"] and (outcome or run["stop"] in ("interrupted", "assistance_pending")),
             "reconcile runner identity")
     from .dreamon_run import pinned_work
 
@@ -286,6 +286,8 @@ def dispatch(store, db, request, areas, invoke, deliver):
         if claim["runner"]:
             interrupted_input(db, claim)
         result = invoke(claim)
+        if result.get("stop") == "assistance_pending":
+            return dict(claim, pending_assignments=result["pending_assignments"], stop=result["stop"])
         if result.get("resume_required"):
             return dict(claim, recovery=result)
         if claim["phase"] == "started":

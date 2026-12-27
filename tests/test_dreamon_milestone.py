@@ -39,6 +39,42 @@ class Rounds(Project):
     def supply(self, name="gap"):
         self.write("_local/improvement-loop/project/findings.jsonl", json.dumps(dict(item=name, check="fit"))+"\n")
 
+    def test_milestone_host_runs_after_unlock_and_recovers_same_runner(self):
+        from types import SimpleNamespace
+        self.supply()
+
+        def launch(packet):
+            self.assertIsNone(dreamon.running(self.s))
+            self.assertEqual(self.row()["runner"], packet["iteration"])
+            return dict(status="executed", worker="reviewer-1",
+                        answer=dict(outcome="partial", text="The finding lacks the observed result."))
+
+        host = SimpleNamespace(launch=mock.Mock(side_effect=launch))
+        first = self.launch(host=host)
+        self.assertEqual(first["phase"], "started")
+        self.assertEqual(first["host_progress"][0]["status"], "returned")
+        resumed = self.launch(replace(self.request, resume=True), host=host)
+        self.assertEqual(resumed["runner"], first["runner"])
+        self.assertEqual(resumed["phase"], "delivered")
+        host.launch.assert_called_once()
+
+    def test_milestone_uncertain_launch_reconnects_without_duplicate_dispatch(self):
+        from types import SimpleNamespace
+        self.supply()
+        host = SimpleNamespace(launch=mock.Mock(side_effect=OSError("lost response")),
+                               lookup=mock.Mock(return_value=dict(status="executed", worker="helper-2",
+                                   answer=dict(outcome="partial", text="The finding needs a reproducer."))))
+        first = self.launch(host=host)
+        self.assertEqual(first["host_progress"][0]["status"], "reconnect_required")
+        assignment = first["pending_assignments"][0]["assignment"]
+        recovery = replace(self.request, resume=True)
+        again = self.launch(recovery, host=host)
+        self.assertEqual(again["host_progress"][0]["status"], "returned")
+        final = self.launch(recovery, host=host)
+        self.assertEqual((final["runner"], final["phase"]), (first["runner"], "delivered"))
+        host.launch.assert_called_once()
+        host.lookup.assert_called_once_with(assignment)
+
     def test_idle_without_iteration_and_next_wave(self):
         receipt = self.launch()
         self.assertEqual(receipt["result"]["stop"], "idle")

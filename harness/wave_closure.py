@@ -138,7 +138,7 @@ def acknowledge(store, receipt_id, payload_sha256, bound):
         return row
 
 
-def command(store, words):
+def command(store, words, *, host=None):
     """Parse only the canonical ordinary CLI closure option. It never accepts a loop."""
     from . import dreamon_milestone as milestone
     from . import dreamon_run
@@ -157,7 +157,8 @@ def command(store, words):
     request = milestone.Milestone(SEQUENCE, WAVE, bound["revision"], resume=options.phase == "recover",
                                   reserve_only=options.phase == "reserve", closure=bound)
     if options.phase in ("reserve", "dispatch", "recover"):
-        return dreamon_run.command(store, ["run"], manual=True, milestone_request=request, deliver=Receiver(store, bound))
+        return dreamon_run.command(store, ["run"], manual=True, milestone_request=request, deliver=Receiver(store, bound),
+                                   host=None if options.phase == "reserve" else host)
     if options.phase == "acknowledge":
         return acknowledge(store, options.delivery, options.sha256, bound)
     require((store.base / dreamon_run.DATABASE).is_file(), "closure reservation unavailable")

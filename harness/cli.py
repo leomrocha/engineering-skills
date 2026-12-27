@@ -135,11 +135,13 @@ def apply_command(store, state, command, record):
     raise ValueError("missing command handler")
 
 
-def dreamon_command(store, command, *, manual=False, deliver=None):
+def dreamon_command(store, command, *, manual=False, deliver=None, host=None):
     """Dispatch project DreamOn controls without changing the legacy area controls."""
     from . import dreamon_run
 
     options = {}
+    if host is not None and command.action in ("run", "propose", "implement", "fix") and not dreamon_loop(command):
+        options["host"] = host
     if command.action in ("authorize", "memory-decision") and sys.stdin.isatty() and sys.stderr.isatty():
         def review(grant):
             print(json.dumps(grant, indent=2, ensure_ascii=False), file=sys.stderr)
@@ -960,7 +962,7 @@ def command_parser():
     return parser
 
 
-def main(argv=None):
+def main(argv=None, *, dreamon_host=None):
     process_entry = argv is None
     raw_args = sys.argv[1:] if process_entry else list(argv)
     first = 2 if raw_args[:1] == ["--session"] else 0
@@ -970,7 +972,7 @@ def main(argv=None):
 
         try:
             receiver = raw_args[1] if first else None
-            receipt = command(Store(session=receiver), raw_args[first + 3:])
+            receipt = command(Store(session=receiver), raw_args[first + 3:], host=dreamon_host)
         except (OSError, ValueError, TypeError, KeyError) as error:
             print(json.dumps(dict(status="BLOCKED", reason=str(error))))
             return 1
@@ -1012,7 +1014,7 @@ def main(argv=None):
                     print(json.dumps(dict(status="CANCELLED")))
                     return 1
                 manual = True
-            value = dreamon_command(store, command, manual=manual,
+            value = dreamon_command(store, command, manual=manual, host=dreamon_host,
                                     deliver=deliver_dreamon_iteration if manual else None)
         else:
             value = invoke(store, args)

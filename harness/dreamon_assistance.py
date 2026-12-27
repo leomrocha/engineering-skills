@@ -349,7 +349,12 @@ def record_host_event(store, event):
         if phase == "dispatching":
             state = store.snapshot()
             require(not state.get("dreamon_stops", {}).get(run["id"]), "DreamOn iteration stopped")
-            row = dreamon_run.pinned_work(db, run)
+            claim = None
+            if run.get("reservation"):
+                claim = dreamon_run.milestone.read(db, run["reservation"])
+                require(claim and claim["runner"] == run["id"] and claim["phase"] == "started",
+                        "milestone no longer accepts dispatch")
+            row = dreamon_run.pinned_work(db, run, claim)
             current = dreamon_run.evidence(store, [row["area"]], state, False, [])
             require(_matches_finding(row, current.get((row["area"], row["id"]))),
                     "stale DreamOn host assignment")

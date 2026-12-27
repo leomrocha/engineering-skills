@@ -845,7 +845,7 @@ def prior_receipt(db, action, areas, claim, auto, budget, store=None, selected=N
 
 
 def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None, ticket=None,
-            selected=None):
+            selected=None, assisted_milestone=False):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
 
@@ -907,6 +907,17 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if original is not None:
         live, new = ({}, []) if claim else read_inputs(db, store, areas, compact, errors)
         if resumed["stop"] == "assistance_pending":
+            if claim:
+                state = store.snapshot()
+                require(resumed["receiver"] == digest([store.key, store.actor, store.session])
+                        and not state.get("dreamon_stops", {}).get(resumed["id"]), "milestone assistance stopped or out of scope")
+                live = evidence(store, areas, state, False, errors)
+                require(assistance._matches_finding(original, live.get((original["area"], original["id"]))),
+                        "stale milestone assistance input")
+                waiting = [packet for packet in resumed["pending_assignments"]
+                           if packet["assignment"] not in state.get("dreamon_advice", {})]
+                if waiting:
+                    return dict(stop="assistance_pending", pending_assignments=waiting)
             fresh = live.get((original["area"], original["id"]))
             if not assistance._matches_finding(original, fresh):
                 original = None
@@ -916,6 +927,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     checkpoint(db, resumed)
                 resumed = None
             else:
+                resumed["stop"] = "interrupted"
                 used = list(resumed.pop("pending_assignments", []))
                 resumed.setdefault("continued_assignments", []).extend(used)
                 if original["position"] == 3 and not _repair(original):
@@ -951,7 +963,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     receiver = digest([store.key, store.actor, store.session])
     if not auto and not claim:
         for prior in _runs(db, newest=True):
-            if prior["stop"] != "assistance_pending" or prior["area"] not in areas:
+            if prior.get("reservation") or prior["stop"] != "assistance_pending" or prior["area"] not in areas:
                 continue
             current = live.get((prior["area"], prior["item"]))
             if store.snapshot().get("dreamon_stops", {}).get(prior["id"]):
@@ -1304,7 +1316,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             reason = "budget_" + over
         if resource_stop:
             reason = "budget_" + resource_stop if resource_stop in LIMITS else resource_stop
-        if row and not auto and not claim and action in ("run", "propose", "implement"):
+        if row and not auto and (not claim or assisted_milestone) and action in ("run", "propose", "implement"):
             stages_for_action = {"run": assistance.METHODS, "propose": ("investigate", "propose"),
                                  "implement": ("fix",)}
             pending_requests = [request for request in row.get("assistance", ())
@@ -1329,6 +1341,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             checkpoint(db, run)
             return dict(status="PARTIAL", stop="reconcile_effect", iterations=[], missing=errors,
                         remaining=run["remaining"], resume_required=True)
+        if claim and reason == "assistance_pending":
+            checkpoint(db, run)
+            return dict(stop=reason, pending_assignments=run["pending_assignments"])
         if claim:
             waiting = errors or reason.startswith("budget_") or reason == "knowledge_pending"
             result = dict(status="PARTIAL" if waiting else "COMPLETE",
@@ -1516,8 +1531,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         require(type(milestone_request) is milestone.Milestone and manual is True and not automatic
                 and words == ["run"], "controlled round needs one explicit manual project run")
     action = words.pop(0) if words else "run"
-    require(host is None or action in ("run", "propose", "implement", "fix") and not automatic
-            and milestone_request is None, "a host adapter requires an ordinary manual stage")
+    require(host is None or action in ("run", "propose", "implement", "fix") and not automatic,
+            "a host adapter requires a manual stage")
     if action == "memory-decision":
         require(not automatic and len(words) == 2, "use memory-decision ITERATION accept|reject")
         return memory_decision(store, words[0], words[1], confirm)
@@ -1596,10 +1611,12 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
             with closing(database(store, True)) as db:
                 if milestone_request is not None:
                     def invoke(claim):
-                        return execute(store, db, held, action, areas, False, config, None, 1, stop, None, claim)
-                    return milestone.dispatch(store, db, milestone_request, areas, invoke, deliver)
-                result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
-                                 ticket=ticket, selected=selected)
+                        return execute(store, db, held, action, areas, False, config, None, 1, stop, None, claim,
+                                       assisted_milestone=host is not None)
+                    result = milestone.dispatch(store, db, milestone_request, areas, invoke, deliver)
+                else:
+                    result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
+                                     ticket=ticket, selected=selected)
         if host is not None:
             packets = result.get("pending_assignments", []) or [
                 packet for iteration in result.get("iterations", ()) for packet in iteration.get("pending_assignments", ())
