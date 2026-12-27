@@ -22,7 +22,7 @@ import pi_view  # noqa: E402
 import procedure_catalogue as fixture  # noqa: E402
 from pi_host import say  # noqa: E402
 from harness import interface  # noqa: E402
-from harness.state import Store  # noqa: E402
+from harness.state import Store, encode, private, save  # noqa: E402
 
 # Procedure, script, value, result, prompt.
 WORK = ((fixture.SHIM, fixture.HALF, 6, {"shim": 3.0}, "Review the shim-thickness calculation. Do not edit files."),
@@ -485,8 +485,35 @@ class TrustTests(PiTests):
             shutil.copy(ROOT / name, runtime / name)
         shutil.copytree(ROOT / "harness", runtime / "harness", ignore=shutil.ignore_patterns("__pycache__", "benchmark"))
         self.host.source = runtime
-        done = self.host.pi("hello")
-        self.assertEqual((self.eng_sk(self.model.seen[-1]), mark.exists()), (list(interface.tools()), True), done["error"])
+        ordinary = {
+            "eng_sk_inspect", "eng_sk_execute", "eng_sk_status", "eng_sk_recall",
+            "eng_sk_cancel", "eng_sk_resume", "eng_sk_summary", "eng_sk_procedure_find",
+        }
+        governed = {
+            "eng_sk_project_inventory", "eng_sk_project_impact", "eng_sk_project_graph_trace",
+            "eng_sk_project_hook_evidence", "eng_sk_project_roadmap",
+        }
+        operator_only = {"eng_sk_project_inventory_refresh", "eng_sk_project_roadmap_refresh"}
+        for graph_grant in (False, True):
+            with self.subTest(graph_grant=graph_grant):
+                mark.unlink(missing_ok=True)
+                if graph_grant:
+                    with patch.dict(os.environ, self.host.env):
+                        state = Store(self.host.project)
+                        private(state.base)
+                        save(state.base / "project-graph-policy.json", encode(dict(version=1, include=["."], exclude=[])))
+                session = self.host.rpc(confirm=False)
+                try:
+                    session.send(type="prompt", message="hello")
+                    session.wait("agent_end")
+                finally:
+                    session.close()
+                tools = set(self.eng_sk(self.model.seen[-1]))
+                self.assertEqual(session.asked, [])
+                self.assertTrue(mark.exists())
+                self.assertTrue(operator_only.isdisjoint(tools), tools)
+                expected = ordinary | (governed if graph_grant else set())
+                self.assertEqual(tools, expected)
 
     def test_the_question_of_a_session_with_a_user(self):
         mark = self.host.bind()
