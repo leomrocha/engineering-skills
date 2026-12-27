@@ -230,7 +230,7 @@ Keep each wave's notes under `Unreleased` in the [changelog](../../CHANGELOG.md)
 
 For a [read-only chat review](../harness.md#check-a-chat-answer-without-a-plan-file), prepare a named chat handoff before dispatch. Preserve the exact received bytes for passage checks in memory. Compare the cited passage with the assigned duty. Never infer source use from an unchanged file digest alone.
 
-Answer a side question directly. Keep each existing deliverable and restriction. Add no new task, edit, design or delegation from the question alone. Resume only an unfinished step that still has authority. Treat IDs from prior advice as context. Check the original request when the hook cannot identify one task.
+Answer a side question directly. Keep each existing deliverable and restriction. Check the requested action before interpreting a question mark. A version number or filename can contain periods inside the question. Treat a request for advice as a request for an answer. Add no new task, edit, design or delegation from the question alone. Resume only an unfinished step that still has authority. Treat IDs from prior advice as context. Check the original request when the hook cannot identify one task.
 
 For an explicit plan-only amendment, use `work.plan_amendment` to identify the revised goal. Keep every sibling revision and restriction. Resolve an `UNLINKED` target against the original request before changing a plan. The amendment authorizes no implementation.
 

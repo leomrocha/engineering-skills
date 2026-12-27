@@ -3922,7 +3922,7 @@ def cause_order(rows, causes):
 def suggestion_route(store, prompt):
     """Give the hook a suggestion and the earlier work for a request that no pattern routes. It selects nothing."""
     from . import disclosure
-    from .requests import engineering_subject, plan_only, reviews_object, suggest
+    from .requests import direct_question, engineering_subject, plan_only, reviews_object, suggest
 
     budget, references = disclosure.hook_limits()
     state, related, found = None, None, request_work(prompt)
@@ -3938,9 +3938,7 @@ def suggestion_route(store, prompt):
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             related = None
     guidance = ""
-    if not asks and disclosure.live_prompt() and re.fullmatch(
-            r"\s*(?:is|are|was|were|do|does|did|has|have|what|which|where|when|who|why|how|"
-            r"est-ce|est|où|quel(?:le)?s?|quand|comment|pourquoi)\b[^?!.;]*\?\s*", prompt, re.I):
+    if disclosure.live_prompt() and direct_question(prompt, found):
         from . import goal_events
 
         try:
@@ -4011,7 +4009,7 @@ def suggestion_route(store, prompt):
                 pass  # Keep the requested writing scope when no revision can be safely linked.
         return fit_work([dict(form, plan_amendment="UNLINKED") for form in forms], answer) or answer()[0] or {}
 
-    if asks and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")
+    if asks and not guidance and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")
                                        or reviews_object(found["kinds"], request_names(prompt)[0])):
         forms = work_forms(found, route_obligations(None, found), prompt)
         response = fit_work(forms, answer) or limits and fit_work(forms, lambda work: answer(work, shorter))

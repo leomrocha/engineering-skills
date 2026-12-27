@@ -81,11 +81,14 @@ class DisciplineRouting(Fixture):
             route = self.hook("Discuss the trade-offs of a modular monolith versus microservices, then propose an architecture for the service and a plan for implementation.")
             advice, = self.project.rglob("*.advice")
             before = advice.read_bytes()
-            for question in (status, "Does the service need a database?"):
+            for question in (status, "Does the service need a database?", "Can we keep using version 0.6.024?",
+                             "Does foo.py work?", "Could the old design work?", "Should we change the database?",
+                             "Have you checked for duplicate work?", "Why create zero new tests?",
+                             "Is the plan ready for execution??"):
                 with patch("harness.local_models.classify") as classifier:
                     text = ask(question)
                 classifier.assert_not_called()
-                self.assertIn("Answer the question directly", text)
+                self.assertIn("Answer the question directly", text, question)
                 self.assertIn("no new assignment", text)
                 self.assertIn(route["task_id"], text)
                 for goal in route["goal_routes"]:
@@ -93,6 +96,8 @@ class DisciplineRouting(Fixture):
                 self.assertNotIn("execution-authorized", text)
                 self.assertNotIn("Routing decision:", text)
                 self.assertEqual(advice.read_bytes(), before)
+            for instruction in ("Can you fix the problem?", "Is it ready? Then implement it."):
+                self.assertNotIn("Answer the question directly", ask(instruction))
             self.assertNotIn(route["task_id"], ask(status, replay=True))
             self.assertNotIn("Answer the question directly", ask("Change the implementation plan."))
             with patch("harness.goal_events.time.time", return_value=10**12):
@@ -115,7 +120,9 @@ class DisciplineRouting(Fixture):
     def test_unresolved_sibling_stays_visible(self):
         route = self.hook("Review software architecture. Plan the rollout of the service.")
         self.assertEqual(len(route["goal_routes"]), 1)
-        self.assertEqual(route["unrouted_goals"], ["Plan the rollout of the service"])
+        unresolved, = route["unrouted_goals"]
+        self.assertEqual((unresolved["id"], unresolved["reason"], unresolved["title"]),
+                         ("unrouted_goals:1", "no applicable route", "Plan the rollout of the service"))
 
     def test_goal_recall_keeps_one_reference_and_each_scope_match(self):
         def match(ident, eligibility):
@@ -304,7 +311,9 @@ class DisciplineRouting(Fixture):
         self.assertEqual([row["owner_profile"] for row in route["goal_routes"]],
                          ["software-engineer", "mechanical-engineer"])
         self.assertEqual(route["constraints"], ["Stop editing the draft"])
-        self.assertEqual(route["unrouted_goals"], ["Summarize the supplied notes"])
+        unresolved, = route["unrouted_goals"]
+        self.assertEqual((unresolved["id"], unresolved["reason"], unresolved["title"]),
+                         ("unrouted_goals:1", "no applicable route", "Summarize the supplied notes"))
 
     def test_changed_discipline_does_not_inherit_the_continuation_revision(self):
         task = dict(task_id="import", revision="R1", owner="software-engineer", scope="review the supplied source code")

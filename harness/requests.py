@@ -573,6 +573,16 @@ def plan_only(text):
                 and not any(_asks(text, join.end(), False, True, False) for join in _JOIN.finditer(text)))
 
 
+def direct_question(prompt, found):
+    """Recognize a single question without overriding an explicit action or deliverable."""
+    if found["kinds"] or any(row["requested"] for key, row in found["permissions"].items() if key != "advice"):
+        return False
+    value = prompt.strip()
+    if not (_QUESTION.match(value) or re.match(r"(?:have|est)\b", value, re.I)):
+        return False
+    return bool(re.fullmatch(r"(?:[^?!.;\n]|\.(?=\w))+\?+", value))
+
+
 def work(clauses, limits, stops):
     """Read the kinds and the permissions of a request.
 
