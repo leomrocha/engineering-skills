@@ -173,41 +173,48 @@ def todo(store):
     rows = (event for event, _, _ in incidents.frames(incidents.read_capture(store))
             if event and event.get("project") == store.key and event.get("kind") in {"failure.observation", "reply.finding", "interaction.signal", "operation"})
     seen = set()
-    cases, conflicts, unmatched = {}, [], []
+    cases, conflicts, followups = {}, [], []
     for row in rows:
         ident = row["event_id"]
         if ident in seen:
             continue
         seen.add(ident)
-        outcome = row.get("status") if row["kind"] == "operation" else row.get("outcome")
-        if row["kind"] == "operation":
+        kind = row["kind"]
+        outcome = row.get("status") if kind == "operation" else row.get("outcome")
+        if kind == "operation":
             row = dict(row, channel=row.get("channel") or ("effect" if row.get("caller") == "direct" else "activity"),
                        code=row.get("failure_code"))
         if outcome == "CONFLICT":
             conflicts.append(dict(event_id=ident, conflicts_with=row.get("conflicts_with")))
-            continue
-        previous = cases.get(row.get("retry_of"))
-        consistent = same_scope(previous, row)
-        if row.get("kind") in {"reply.finding", "interaction.signal"}:
-            cases[ident] = dict(event_id=ident, status="SIGNAL", channel="reply" if row["kind"] == "reply.finding" else "hook",
-                                code=row.get("rule") if row["kind"] == "reply.finding" else row.get("signal"),
+        elif kind in {"reply.finding", "interaction.signal"}:
+            cases[ident] = dict(event_id=ident, status="SIGNAL", channel="reply" if kind == "reply.finding" else "hook",
+                                code=row.get("rule") if kind == "reply.finding" else row.get("signal"),
                                 session=row.get("session"), verified_remedies=[], acknowledgments=[])
-            continue
+        elif outcome in FAILURES:
+            cases[ident] = dict(event_id=ident, status=outcome, channel=row.get("channel"),
+                                operation=row.get("operation"), code=row.get("code"), session=row.get("session"),
+                                host_session=row.get("host_session"), goal_revisions=row.get("goal_revisions"),
+                                recurrence_of=None, verified_remedies=[], acknowledgments=[],
+                                **{key: row.get(key) for key in ("request_id", "stage_id", "goal_id", "goal_revision",
+                                                                "work_revision", "target")})
+        if row.get("retry_of") or outcome == "VERIFIED" and kind != "operation":
+            followups.append((row, outcome))
+
+    unmatched = []
+    for row, outcome in followups:
+        ident, prior_id = row["event_id"], row.get("retry_of")
+        previous = cases.get(prior_id)
+        consistent = prior_id != ident and same_scope(previous, row)
         if outcome == "VERIFIED":
             checked = row["kind"] != "operation" or not row.get("reported_status") and (
                 row.get("expected") is not None and row.get("actual") is not None)
-            if consistent and checked:
+            if consistent and checked and previous["status"] in FAILURES:
                 previous["verified_remedies"].append(ident)
             else:
                 unmatched.append(ident)
         elif outcome == "ACKNOWLEDGED" and consistent:
             previous["acknowledgments"].append(ident)
-        elif outcome in FAILURES:
-            cases[ident] = dict(event_id=ident, status=outcome, channel=row.get("channel"),
-                                operation=row.get("operation"), code=row.get("code"), session=row.get("session"),
-                                host_session=row.get("host_session"), goal_revisions=row.get("goal_revisions"),
-                                recurrence_of=previous["event_id"] if consistent else None, verified_remedies=[], acknowledgments=[],
-                                **{key: row.get(key) for key in ("request_id", "stage_id", "goal_id", "goal_revision",
-                                                                "work_revision", "target")})
+        elif outcome in FAILURES and consistent and previous["status"] in FAILURES:
+            cases[ident]["recurrence_of"] = prior_id
     return dict(incidents=list(cases.values()), todo=[row for row in cases.values() if not row["verified_remedies"]],
                 conflicts=conflicts, unmatched_remedies=unmatched)

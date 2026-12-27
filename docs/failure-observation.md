@@ -21,7 +21,7 @@ flowchart LR
     E --> T[Derived incident and TODO views]
 ```
 
-The same source identity, thread, channel and operation identify one occurrence. Repeat delivery preserves the first record. A contradictory receipt creates a conflict and leaves the first record available. A new source identity can record recurrence. A verified retry links to the earlier occurrence only when both records share the project, session, channel, operation and goal revisions. A scoped acknowledgment appears in the derived view and leaves the occurrence open until a verified remedy arrives. The TODO view keeps unverified occurrences open.
+The same source identity, thread, channel and operation identify one occurrence. Repeat delivery preserves the first record. A contradictory receipt creates a conflict and leaves the first record available. A new source identity can record recurrence. A verified retry links to the earlier occurrence only when both records share the project, session, channel, operation and goal revisions. A scoped acknowledgment appears in the derived view and leaves the occurrence open until a verified remedy arrives. The TODO view keeps unverified occurrences open. If recovery appends an occurrence after its remedy, the view links them by identity and matching scope after both records reach the stream.
 
 The recorder stores scope and operational codes without copying error messages or tool data. The owner can separately enable `message_text` for private reply and complaint text. Complaint records then preserve the exact matched excerpt as a reversible JSON string. Wording signals and complaint excerpts provide evidence of language. Effect and authority claims require typed evidence from the owning operation.
 

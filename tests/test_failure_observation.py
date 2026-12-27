@@ -159,6 +159,40 @@ class FailureObservationTests(unittest.TestCase):
         self.collector.assert_called_once_with(self.store, None, trigger="Stop")
         self.assertEqual(failure.todo(self.store)["todo"][0]["code"], "host_transcript_rejected")
 
+    def test_recovered_occurrence_links_earlier_remedy_without_rewriting_stream(self):
+        self.events.chmod(0o644)
+        failure_id = self.observe("FAILED", goal_revisions={"goal-1": 2})["event_id"]
+        self.events.chmod(0o600)
+        remedy = self.observe("VERIFIED", "verified-1", retry_of=failure_id, goal_revisions={"goal-1": 2})
+        unrelated = self.observe("VERIFIED", "verified-2", retry_of="unrelated", goal_revisions={"goal-1": 2})
+        different_goal = self.observe("VERIFIED", "verified-3", retry_of=failure_id, goal_revisions={"goal-1": 3})
+        before = self.events.read_bytes()
+        self.assertIn(remedy["event_id"], failure.todo(self.store)["unmatched_remedies"])
+        self.assertEqual(failure.recover(self.store)["delivered"], [failure_id])
+        result = failure.todo(self.store)
+        self.assertEqual(result["incidents"][0]["verified_remedies"], [remedy["event_id"]])
+        self.assertEqual(result["unmatched_remedies"], [unrelated["event_id"], different_goal["event_id"]])
+        self.assertEqual(result["todo"], [])
+        self.assertTrue(self.events.read_bytes().startswith(before))
+
+    def test_late_direct_effect_links_only_the_same_request_scope(self):
+        from harness import operations
+
+        request = dict(request_id="effect-1", operation="measure", attempt_id="trial-1",
+                       expected_effect=dict(target="bracket", artifact_revision="R1", checks={"clear": True}))
+        evidence = dict(target="bracket", artifact_revision="R1", evidence="readback-1", values={"clear": True})
+        self.events.chmod(0o644)
+        earlier = operations.record_direct_result(self.store, request, dict(evidence, values={"clear": False}))
+        self.events.chmod(0o600)
+        valid = operations.record_direct_result(self.store, dict(request, attempt_id="trial-2"), evidence,
+                                                retry_of=earlier["event_id"])
+        other = operations.record_direct_result(self.store, dict(request, request_id="effect-2"), evidence,
+                                                retry_of=earlier["event_id"])
+        self.assertEqual(failure.recover(self.store)["delivered"], [earlier["event_id"]])
+        result = failure.todo(self.store)
+        self.assertEqual(result["incidents"][0]["verified_remedies"], [valid["event_id"]])
+        self.assertEqual(result["unmatched_remedies"], [other["event_id"]])
+
     def test_acknowledgment_leaves_incident_open(self):
         occurrence = self.observe("FAILED")
         acknowledgment = self.observe("ACKNOWLEDGED", "ack-1", retry_of=occurrence["event_id"])
