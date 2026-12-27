@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 0.6.025
+
+- Preserve sibling goals during follow-up questions and verify the [source passages used by reviewers](docs/architecture/agent-guide.md#consume-routed-goals-and-paginated-evidence).
+- Resume [manual DreamOn work](docs/dreamon-effects.md) under the original assignment and check worker corrections before preparation.
+- Distinguish attempts, transport sessions and partial usage in [operation measurements](docs/wave-events.md).
+- Resolve branch-local imports and host callbacks in the [project graph](docs/project-graph.md).
+- Index technical text, check dates across rule proofs and identify affected passages in [source removal previews](docs/kb-discovery-index.md#preview-exact-discovery-edition-removal).
+
 ### 0.6.024
 
 - Verify replacements before retiring old [project runtimes](installers/multiclient/README.md) and check the [local Codex plugin cache](installers/native/README.md) after installation. Keep one previous project runtime in the upgrade stage for rollback.
