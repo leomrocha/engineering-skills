@@ -44,6 +44,42 @@ class ReportComparison(unittest.TestCase):
     def compare(self, **options):
         return comparison.compare_reports(assessed_case(), self.current, self.ordinary, revision="R2", **options)
 
+    def test_direct_writers_are_two_request_scoped_attempts(self):
+        from harness import capture, incidents, workflow_usage
+        from harness.state import Store
+
+        root = self.current.parent.resolve()
+        with patch.dict("os.environ", {"XDG_STATE_HOME": str(root / "state")}), patch(
+                "harness.state.project_root", return_value=root):
+            store = Store()
+            capture.turn_on(store)
+            receipt = self.compare()
+            usage = workflow_usage.report(store, store.snapshot(), request_id="roof-R2")
+            self.assertEqual(usage["operations"]["attempts"], 2)
+            self.assertEqual(usage["operations"]["transitions"], 4)
+            self.assertEqual(usage["operations"]["statuses"], {"STARTED": 2, "RETURNED": 2})
+            rows, errors = incidents.events(store)
+            self.assertFalse(errors)
+            for name in ("current", "pipeline"):
+                branch = receipt[name]
+                pair = [r for r in rows if r.get("attempt_id") == branch["attempt_id"]]
+                self.assertEqual([r["event_id"] for r in pair], branch["event_ids"])
+                self.assertEqual(pair[-1]["operation"], "report." + name)
+                self.assertEqual(pair[-1]["output_digest"], branch["sha256"])
+                self.assertNotIn("clearance", json.dumps(pair))
+            self.assertEqual(workflow_usage.report(store, store.snapshot(), request_id="other")["operations"]["attempts"], 0)
+            named = Store(root, session="review")
+            with patch.object(capture, "start_collect"):
+                refused = self.compare(store=named)
+            self.assertIn("error", refused["current"])
+            self.assertNotEqual(refused["current"]["attempt_id"], receipt["current"]["attempt_id"])
+            retry = workflow_usage.report(named, named.snapshot(), request_id="roof-R2")
+            self.assertEqual(retry["operations"]["attempts"], 2)
+            self.assertGreaterEqual(retry["operations"]["statuses"]["FAILED"], 1)
+            self.assertEqual(workflow_usage.report(store, store.snapshot())["operations"]["attempts"], 2)
+            capture.turn_off(store)
+            self.assertNotIn("attempt_id", self.compare()["current"])
+
     def test_compare_from_saved_records_and_detect_edits(self):
         ready = Event()
         render = reporting.report

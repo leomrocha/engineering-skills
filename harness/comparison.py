@@ -436,6 +436,25 @@ def _convert(record):
     return record
 
 
+def _writer_capture(store, current, record, revision):
+    """Select the local owner before starting either direct writer."""
+    from . import incidents, policy
+    from .state import Store
+    try:
+        owner = store if store is not None else Store()
+        if (not current.resolve().is_relative_to(owner.project) or not incidents.enabled(owner)
+                or not policy.resolve(owner, owner.snapshot())["harness"]):
+            return None
+        request = record.get("request_id")
+        if not incidents._identifier(request):
+            return None
+        return owner, dict(request_id=request, caller="library", channel="worker",
+                           work_revision=revision if incidents._identifier(revision) else digest(revision),
+                           input_digest=digest(record))
+    except Exception:
+        return None
+
+
 def compare_reports(request, current_path, write_current, *, revision, store=None,
                     settings=None, on_ready=None, publication_checks=(), review_document=None, **draft_options):
     """Run the caller and the pipeline independently. Keep the saved work record private."""
@@ -500,19 +519,47 @@ def compare_reports(request, current_path, write_current, *, revision, store=Non
                     gaps=result["gaps"], writing=result.get("writing", {}),
                     counts={key: len(delivery.get(key, [])) for key in ("proposals", "gaps", "conflicts")})
 
-    def timed(action):
+    capture = _writer_capture(store, current, record, revision)
+
+    def timed(name, action):
+        trace = {}
+        def observe(status, **extra):
+            if capture is None:
+                return
+            try:
+                from .failure_observation import append_operation
+                owner, common = capture
+                fields = dict(common, operation="report." + name, attempt_id=trace["attempt_id"],
+                              status=status, **extra)
+                ident = append_operation(owner, fields)
+                if ident:
+                    trace["event_ids"].append(ident)
+                else:
+                    trace["capture_gap"] = True
+            except Exception:
+                trace["capture_gap"] = True
+
+        if capture is not None:
+            from secrets import token_hex
+            trace.update(attempt_id=token_hex(16), event_ids=[])
+            observe("STARTED")
         begin = perf_counter()
         try:
             result = action()
         except Exception as error:
             result = dict(error=(type(error).__name__ if isinstance(record, dict) and record.get("withhold_fields")
                                  else f"{type(error).__name__}: {error}"))
+        finish = perf_counter()
+        if "error" in result:
+            observe("FAILED", elapsed_s=finish-begin, failure_code="writer_failed")
+        else:
+            observe("RETURNED", elapsed_s=finish-begin, output_digest=result["sha256"])
         return dict(result, revision=revision, scope=deepcopy(scope), coverage_gaps=deepcopy(coverage),
-                    start_s=begin-started, finish_s=perf_counter()-started)
+                    start_s=begin-started, finish_s=finish-started, **trace)
 
     receipts = {}
     with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = {pool.submit(timed, action): name for name, action in
+        jobs = {pool.submit(timed, name, action): name for name, action in
                 (("current", ordinary), ("pipeline", pipeline))}
         for future in as_completed(jobs):
             name = jobs[future]
