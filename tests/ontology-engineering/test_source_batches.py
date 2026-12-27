@@ -41,7 +41,7 @@ class SourceBatchTest(unittest.TestCase):
         for source_id, title in (('alpha', 'Alpha source'), ('beta', 'Beta source')):
             path = self.sources / f'{source_id}.txt'
             claim = 'yes' if source_id == 'alpha' else 'no'
-            path.write_text(f'Fixture claim: state is {claim}.\n', encoding='utf-8')
+            path.write_text(f'Fixture claim: state is {claim}.\n{claim}\n', encoding='utf-8')
             self.source_bytes[source_id] = path.read_bytes()
             entries.append(dict(id=source_id, path=f'sources/{source_id}.txt', title=title,
                                 publisher='Test publisher', edition='edition-1', language='en'))
@@ -122,6 +122,30 @@ class SourceBatchTest(unittest.TestCase):
             triple=['ex:FixtureState', 'ex:reportedValue', value], object_kind='literal', language='en',
             passage_id=f'psg:{source_id}:0001')]}), encoding='utf-8')
 
+    def test_wording_checks_each_language_and_preserves_decimal_and_label_case(self):
+        pid = 'psg:alpha:0001'
+        projected = [dict(passage_id=pid, summary='3.5 mm\nMW\nFull definition.', locator='line')]
+        meaning = dict(authority='domain_passage', passage_id=pid)
+        values = [{'@value': 'Full definition.', '@language': 'en'}, {'@value': 'Unsupported', '@language': 'fr'}]
+        for field, row in (
+                ('meanings', dict(meaning, definition='Unsupported')),
+                ('meanings', dict(meaning, definitions=values)),
+                ('meanings', dict(meaning, definition='Full definition.', definitions=values)),
+                ('forms', dict(passage_id=pid, form_type='canonical', written_form='mW')),
+                ('forms', dict(passage_id=pid, form_type='variant', written_form='invented label')),
+                *(('facts', dict(passage_id=pid, object_kind='literal', language='en',
+                                triple=['ex:A', 'ex:B', value])) for value in ('3.', '5 mm'))):
+            with self.subTest(row=row):
+                review = {}
+                if field == 'forms':
+                    review['wording_reviews'] = {load_sources._digest(field, row):
+                                                 dict(quote='Full definition.', reason='Unrelated quotation')}
+                with self.assertRaisesRegex(ValueError, 'source wording'):
+                    load_sources._check_source_wording(None, 'alpha', {field: [row]}, review, {}, projected)
+        for value in ('3.', '5 mm'):
+            self.assertFalse(load_sources._whole_claim('3.5 mm', value))
+            self.assertFalse(load_sources._claim_match('3.5 mm', value, whole=False))
+
     def test_cited_wording_before_source_import(self):
         batch = self.prepare('alpha')
         pid = 'psg:alpha:0001'
@@ -135,13 +159,13 @@ class SourceBatchTest(unittest.TestCase):
                 path.write_text(json.dumps({field: [record]}))
                 with self.assertRaisesRegex(ValueError, 'source wording.*alpha:0001'):
                     load_sources.mark_batch_ready(batch)
-        fact['triple'][2] = 'yes'
-        decision = dict(quote='Fixture claim: state is yes.', reason='The predicate requests the state value.')
+        fact['triple'][2] = 'state'
+        decision = dict(quote='Fixture claim: state is yes.', reason='The predicate requests the attribute name.')
         review_path = batch / 'review.json'
         review = json.loads(review_path.read_text())
         review['wording_reviews'] = {load_sources._digest('facts', fact): decision}
         review_path.write_text(json.dumps(review))
-        changed = dict(fact, triple=['ex:Item', 'ex:other', 'yes'])
+        changed = dict(fact, triple=['ex:Item', 'ex:other', 'state'])
         path.write_text(json.dumps(dict(facts=[changed])))
         with self.assertRaisesRegex(ValueError, 'source wording'):
             load_sources.mark_batch_ready(batch)
@@ -254,10 +278,10 @@ class SourceBatchTest(unittest.TestCase):
 
     def test_annotation_schema_warnings_preserve_incomplete_and_private_fact_data(self):
         batch = self.prepare('alpha')
-        fact = dict(triple=['ex:AnnotationFixture', 'ex:reportedValue', 'source literal'],
+        fact = dict(triple=['ex:AnnotationFixture', 'ex:reportedValue', 'Fixture claim: state is yes.'],
                     object_kind='literal', language='en', passage_id='psg:alpha:0001',
                     annotations={'unit': 4, 'producer_private': {'retained': True}})
-        private_fact = dict(triple=['ex:PrivateAnnotationFixture', 'ex:reportedValue', 'independent literal'],
+        private_fact = dict(triple=['ex:PrivateAnnotationFixture', 'ex:reportedValue', 'yes'],
                             object_kind='literal', language='en', passage_id='psg:alpha:0001',
                             annotations={'producer_private': {'retained': True}})
         (batch / 'records.json').write_text(json.dumps({'facts': [fact, private_fact]}), encoding='utf-8')
@@ -274,7 +298,7 @@ class SourceBatchTest(unittest.TestCase):
                                 ('ex:AnnotationFixture',)).fetchone()
             private_stored = db.execute('SELECT annotations FROM kb_fact WHERE subject=?',
                                         ('ex:PrivateAnnotationFixture',)).fetchone()
-        self.assertEqual(stored[0], 'source literal')
+        self.assertEqual(stored[0], 'Fixture claim: state is yes.')
         self.assertEqual(json.loads(stored[1]), fact['annotations'])
         self.assertEqual(json.loads(private_stored[0]), private_fact['annotations'])
 
@@ -525,7 +549,7 @@ class SourceBatchTest(unittest.TestCase):
         for value in ('entity', 'literal', None):
             batch = self.root / 'batches' / f'relation-{value or "default"}'
             load_sources.prepare_batch(self.register, 'alpha', batch, 'revision-42')
-            fact = dict(triple=['ex:RelationFixture', 'ex:value', 'source value'],
+            fact = dict(triple=['ex:RelationFixture', 'ex:value', 'yes'],
                         language='en', passage_id='psg:alpha:0001')
             if value is not None:
                 fact['object_kind'] = value
@@ -762,9 +786,16 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(json.loads((batch / 'batch.json').read_text())['status'], 'prepared')
         records = {'passages': [passage], 'facts': [dict(
             triple=['ex:ManualFigure', 'ex:describes', 'Figure 7 lower-right mortise detail'],
-            object_kind='literal', language='en',
+            object_kind='literal', language='en', datatype='rdf:langString',
             passage_id=manual_id)]}
+        key = load_sources._digest('facts', records['facts'][0])
+        review_path = batch / 'review.json'
+        review = json.loads(review_path.read_text())
         (batch / 'records.json').write_text(json.dumps(records), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'source wording needs review'):
+            load_sources.mark_batch_ready(batch)
+        review['wording_reviews'] = {key: dict(quote=summary, reason='The reviewer checked the figure on page 36.')}
+        review_path.write_text(json.dumps(review))
         media = self.add_fixture_media(batch, manual_id, page_number=36)
         media['segments'][0].update(
             source_locator='Printed p. 22, Figure 7, lower-right mortise detail',
@@ -1017,7 +1048,7 @@ class SourceBatchTest(unittest.TestCase):
                             item['span_sha256'] == prior['span_sha256'] for item in all_spans))
         revised = [item for item in all_spans if item.get('page') == 2 and item['passage_id'] != prior['passage_id']]
         self.assertTrue(revised)
-        old_fact = dict(triple=['ex:Boundary', 'ex:reportedValue', 'retained citation'], object_kind='literal',
+        old_fact = dict(triple=['ex:Boundary', 'ex:reportedValue', 'Page two body.'], object_kind='literal',
                         language='en', passage_id=prior['passage_id'])
         (batch / 'records.json').write_text(json.dumps({'facts': [old_fact]}), encoding='utf-8')
         load_sources.mark_batch_ready(batch)
@@ -1172,7 +1203,7 @@ class SourceBatchTest(unittest.TestCase):
         records = json.loads((batch / 'records.json').read_text())
         records['entities'] = [dict(entity_id='ex:Good', kind='class'), dict(entity_id='ex:Bare')]
         records['domains'] = [dict(domain_id='fixture', label='Fixture')]
-        records['meanings'] = [dict(meaning_id='mng:bare', entity_id='ex:Bare', domain_id='fixture', definition='d', authority='domain_passage',
+        records['meanings'] = [dict(meaning_id='mng:bare', entity_id='ex:Bare', domain_id='fixture', definition='Fixture claim: state is yes.', authority='domain_passage',
                                     passage_id='psg:alpha:0001')]
         self.write_records(batch, records)
         return batch, records
@@ -1351,9 +1382,14 @@ class SourceBatchTest(unittest.TestCase):
         records['entities'][1]['kind'] = 'class'
         records['facts'][0]['triple'][2] = 'no'
         self.write_records(batch, records)
+        with self.assertRaisesRegex(ValueError, 'source wording'):
+            load_sources.mark_batch_ready(batch)
+        corrected = 'Fixture claim: state is yes.'
+        records['facts'][0]['triple'][2] = corrected
+        self.write_records(batch, records)
         load_sources.mark_batch_ready(batch)
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
-        self.assertEqual([row[2] for row in self.snapshot()['facts']], ['no'])
+        self.assertEqual([row[2] for row in self.snapshot()['facts']], [corrected])
 
     def test_a_correction_changes_the_records_only(self):
         batch, corrected = self.refused_batch()

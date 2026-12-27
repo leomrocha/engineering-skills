@@ -1262,30 +1262,34 @@ def _ensure_projection_passages(records, projected):
             passages.append(row)
 
 
-def _check_source_wording(out, source, records, review, spans, projected=()):
+def _check_source_wording(out, source, records, review, spans, projected=(), manual=None):
     """Check cited extracted text before sealing or importing a reviewed batch."""
     normalized = None
-    originals = {item['passage_id']: item['summary'].removeprefix('JSON value: ')
-                 if item['locator'].startswith('JSON Pointer ') else item['summary'] for item in projected}
+    originals = {}
+    for item in projected:
+        text = item['summary']
+        if item['locator'].startswith('JSON Pointer '):
+            encoded = text.removeprefix('JSON value: ')
+            value = json.loads(encoded)
+            text = value if isinstance(value, str) else encoded
+        originals[item['passage_id']] = text
     for field in ('forms', 'meanings', 'facts'):
         for index, row in enumerate(records.get(field, ())):
             if not isinstance(row, dict):
                 continue
             pid = row.get('passage_id')
-            if field == 'forms' and row.get('form_type') in ('canonical', 'variant'):
-                value = row.get('written_form')
-            elif field == 'meanings' and row.get('authority') == 'domain_passage' and row.get('definitions'):
-                value = row.get('definition')
-            elif (field == 'facts' and row.get('object_kind') == 'literal'
-                  and row.get('datatype') == 'rdf:langString' and isinstance(row.get('triple'), list)
-                  and len(row['triple']) == 3):
-                value = row['triple'][2]
-            else:
+            values = _wording_values(field, row)
+            if not values:
                 continue
-            if not isinstance(value, str) or not value.strip():
-                continue
+            drawing = False
             if isinstance(pid, str) and pid in originals:
                 text = originals[pid]
+            elif isinstance(pid, str) and pid in (manual or {}):
+                _, _, _, locator, text, pinned = manual[pid]
+                if (not text or not re.fullmatch(r'PDF physical page [1-9][0-9]*', locator)
+                        or hashlib.sha256(text.encode()).hexdigest() != pinned):
+                    raise ValueError(f'source wording needs a pinned manual page summary for {pid}')
+                drawing = True
             elif isinstance(pid, str) and pid in spans:
                 if normalized is None:
                     entry = next(item for item in source_texts(out) if item['source'] == source)
@@ -1298,32 +1302,67 @@ def _check_source_wording(out, source, records, review, spans, projected=()):
                     raise ValueError(f'source wording span digest differs for {pid}')
             else:
                 raise ValueError(f'source wording requires an extracted or projected passage for {field}[{index}]: {pid}')
-            if field == 'forms':
-                if passages._form_in_text(text, value):
+            if not drawing:
+                if field == 'forms' and _exact_label(text, values[0]):
                     continue
-            elif field == 'meanings':
-                if value in text:
+                if field == 'meanings' and all(value in text for value in values):
                     continue
-            elif _whole_claim(text, value):
-                continue
+                if field == 'facts' and _whole_claim(text, values[0]):
+                    continue
             key = _digest(field, row)
-            reviews = review.get('wording_reviews', {})
-            decision = reviews.get(key) if isinstance(reviews, dict) else None
+            decision = review.get('wording_reviews', {}).get(key)
             if isinstance(decision, dict):
                 quote, reason = decision.get('quote'), decision.get('reason')
                 if (isinstance(quote, str) and quote.strip() and _whole_claim(text, quote)
                         and isinstance(reason, str) and reason.strip()
-                        and (field != 'facts' or value in quote)):
+                        and (field != 'forms' or _exact_label(quote, values[0]))
+                        and (field != 'facts' or drawing or _claim_match(quote, values[0], whole=False))):
                     continue
             raise ValueError(f'source wording needs review for {field}[{index}] at {pid} ({key}). '
                              'Check the label or complete claim against the cited text.')
 
 
+def _wording_values(field, row):
+    if field == 'forms' and row.get('form_type') in ('canonical', 'variant'):
+        values = [row.get('written_form')]
+    elif field == 'meanings' and row.get('authority') == 'domain_passage':
+        try:
+            _, definitions, _ = ontology.meaning_definitions(row)
+        except (ValueError, KeyError, TypeError):
+            return []  # The ontology loader reports malformed records individually.
+        values = [item['@value'] for item in json.loads(definitions)]
+    elif (field == 'facts' and row.get('object_kind') == 'literal'
+          and (row.get('datatype') == 'rdf:langString' or row.get('language') and not row.get('datatype'))
+          and isinstance(row.get('triple'), list) and len(row['triple']) == 3):
+        values = [row['triple'][2]]
+    else:
+        return []
+    return [value for value in values if isinstance(value, str) and value.strip()]
+
+
+def _exact_label(text, value):
+    if passages.JAPANESE_RUN.search(value):
+        return value in text
+    return re.search(r'(?<!\w)' + re.escape(value) + r'(?!\w)', text) is not None
+
+
 def _whole_claim(text, value):
-    """Accept an exact sentence or complete line. Structured values need review."""
+    """Match complete sentences and lines without splitting decimal numbers."""
+    return _claim_match(text, value, whole=True)
+
+
+def _claim_match(text, value, *, whole):
     for match in re.finditer(re.escape(value), text):
-        before = text[:match.start()].rstrip(' \t')
-        after = text[match.end():].lstrip(' \t')
+        start, end = match.span()
+        if (start and value[0].isdigit() and (text[start - 1].isdigit()
+                or start >= 2 and text[start - 1] in '.,' and text[start - 2].isdigit())
+                or end < len(text) and text[end].isdigit() and (value[-1].isdigit() or value.endswith(('.', ',')))
+                or end + 1 < len(text) and value[-1].isdigit() and text[end] in '.,' and text[end + 1].isdigit()):
+            continue
+        if not whole:
+            return True
+        before = text[:start].rstrip(' \t')
+        after = text[end:].lstrip(' \t')
         if (not before or before[-1] in '\n。！？.!?') and (
                 not after or after[0] == '\n' or value[-1] in '。！？.!?'):
             return True
@@ -1470,8 +1509,10 @@ def _mark_batch_ready(root, media_root):
             raise ValueError('PDF batch still contains unprocessed temporary window files')
     span_rows = _batch_span_rows(out, manifest['source_id'])
     manual_passages = _validate_manual_passages(usable, manifest['source_id'], span_rows, coverage)
-    _check_source_wording(out, manifest['source_id'], usable, review, span_rows, projected)
     available_passages = set(span_rows) | set(manual_passages)
+    local = _without(records, _record_defects(records, manifest['source_id'], available_passages))
+    _check_source_wording(out, manifest['source_id'], local, review, span_rows, projected,
+                          manual_passages if coverage else None)
     media_rows = _read_media_rows(root / manifest['media'])
     catalog_checks = _validate_batch_media(media_rows, manifest['source_id'],
                                            allowed_passages=available_passages, media_root=media_root)
@@ -1775,7 +1816,6 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
         review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
         span_rows = _batch_span_rows(out, entries[0]['id'])
         usable = _without(records, _record_defects(records, entries[0]['id']))
-        _check_source_wording(out, entries[0]['id'], usable, review, span_rows, projected)
         provenance = _review_records(manifest, review, entries[0])
         ontology_records = {key: value for key, value in records.items() if key != 'source_projection'}
         ontology_records.update(provenance)
@@ -1814,6 +1854,8 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                 manual_passages = _validate_manual_passages(usable, entries[0]['id'], span_rows, coverage, db)
                 planned_passages = set(span_rows) | set(manual_passages)
                 defects = _batch_record_defects(records, db, entries[0]['id'], planned_passages)
+                _check_source_wording(out, entries[0]['id'], _without(records, defects), review,
+                                      span_rows, projected, manual_passages if coverage else None)
                 _validate_batch_media(media_rows, entries[0]['id'], planned_passages, media_root, db)
                 preflight_batch_source(db, out, entries)
                 if manifest['phase'] == 'prepared':
