@@ -122,11 +122,14 @@ class DiscoveryIndexTests(TestCase):
                                          "AND name='discovery_record'").fetchone())
 
     def test_import_batch_without_an_as_of_date_stores_the_records(self):
-        batch, checks = self._batch(), self._ontology_view_target()
+        phrase = 'bearing\u2028軸受\u2029limits\u0085verified'
+        batch, checks = self._batch(content=phrase), self._ontology_view_target()
+        self.assertIn(phrase.encode(), (batch / 'discovery-records.jsonl').read_bytes())
         checks.unlink()
         discovery.import_batch(self.db_path, batch)
         with sqlite3.connect(self.db_path) as db:
-            self.assertGreater(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_record WHERE content=?',
+                                        (phrase,)).fetchone()[0], 1)
 
     def test_import_failed_http_metadata_retains_attempt_evidence_and_replay_has_no_duplicates(self):
         with sqlite3.connect(self.db_path) as db:
@@ -474,7 +477,7 @@ class DiscoveryIndexTests(TestCase):
                                            ['short_text_review'])
 
     def test_import_many_uses_one_schema_install_and_resumes_with_digest_checks(self):
-        first = self._batch('rev A', 'first source page')
+        first = self._batch('rev A', 'first\u2028source page')
         second = self._batch('rev B', 'second source page')
         selection_path = self.root / 'discovery-selection.json'
         entries = []

@@ -1457,7 +1457,7 @@ def _validated_batch(root):
     row_bytes = rows_path.read_bytes()
     if hashlib.sha256(row_bytes).hexdigest() != manifest.get('records_sha256'):
         raise ValueError('discovery record JSONL digest differs from batch manifest')
-    rows = [json.loads(line) for line in row_bytes.decode('utf-8').splitlines() if line.strip()]
+    rows = [json.loads(line) for line in row_bytes.decode('utf-8').split('\n') if line.strip()]
     if len(rows) != manifest.get('record_count'):
         raise ValueError('discovery record count differs from batch manifest')
     if any(row.get('source_id') != manifest['source_id'] or row.get('edition_id') != manifest['edition_id'] or
