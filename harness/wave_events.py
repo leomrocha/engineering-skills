@@ -253,17 +253,31 @@ def _effective(groups):
     return effective, conflicts, sorted(set(unresolved))
 
 
+def _attempt_key(event):
+    scope = event.get("scope")
+    transport = isinstance(scope, dict) and scope.get("measurement") == "transport"
+    return (event.get("attempt_id"), _encode([event.get(k) for k in
+            ("project", "kind", "producer", "thread", "scope")]) if transport else b"")
+
+
+def _transport_operation(event, operation):
+    source = event.get("source")
+    return (event.get("caller") == operation
+            or isinstance(source, dict) and source.get("tool") == operation)
+
+
 def _attempts(events, conflicted_events):
     attempts, uncertain = defaultdict(list), defaultdict(set)
     for event in events:
         if event.get("attempt_id"):
-            attempts[event["attempt_id"]].append(event)
+            attempts[_attempt_key(event)].append(event)
     for event in conflicted_events:
         if event.get("attempt_id"):
-            uncertain[event["attempt_id"]].update(event["metrics"])
-            attempts[event["attempt_id"]]
+            uncertain[_attempt_key(event)].update(event["metrics"])
+            attempts[_attempt_key(event)]
     result = []
-    for attempt_id, rows in sorted(attempts.items()):
+    for key_id, rows in sorted(attempts.items()):
+        attempt_id, transport = key_id
         candidates = defaultdict(dict)
         for row in rows:
             for name, metric in row["metrics"].items():
@@ -271,18 +285,24 @@ def _attempts(events, conflicted_events):
                     key = (metric["value"], metric["unit"], metric.get("basis"), metric.get("status", "observed"))
                     candidates[name][key] = metric
         # A conflicting receipt cannot erase values from independent events of the same attempt.
-        conflicts = uncertain.get(attempt_id, set()) | {name for name, values in candidates.items() if len(values) > 1}
+        conflicts = uncertain.get(key_id, set()) | {name for name, values in candidates.items() if len(values) > 1}
         metrics = {name: next(iter(values.values())) for name, values in sorted(candidates.items()) if name not in conflicts}
         goals = {(key, value) for row in rows for key, value in (row.get("goals") or {}).items()}
         events = [row["event_id"] for row in rows]
         terminal = [row for row in rows if row.get("outcome") != "STARTED"]
         excluded = set()
-        if (len(terminal) == 1 and terminal[0]["kind"] == "mcp" and attempt_id not in uncertain
+        if (len(terminal) == 1 and terminal[0]["kind"] == "mcp" and key_id not in uncertain
                 and isinstance(terminal[0].get("source"), dict)
                 and terminal[0]["source"].get("response_expected") is False
                 and "response_wire_bytes" not in candidates):
             excluded.add("response_wire_bytes")
-        result.append(dict(attempt_id=attempt_id, event_ids=events, metrics=metrics, metric_conflicts=sorted(conflicts),
+        detail = {}
+        if transport:
+            last = terminal[0] if len(terminal) == 1 and key_id not in uncertain else {}
+            detail["transport"] = dict(thread=rows[0].get("thread") if rows else None,
+                                       starts=len(rows) - len(terminal), terminals=len(terminal),
+                                       terminal=last.get("outcome"), caller=last.get("caller"))
+        result.append(dict(**detail, attempt_id=attempt_id, event_ids=events, metrics=metrics, metric_conflicts=sorted(conflicts),
                            not_applicable=sorted(excluded),
                            unavailable=sorted(set(METRICS) - metrics.keys() - conflicts - excluded),
                            original_goals=[dict(id=key, revision=value) for key, value in sorted(goals)],
@@ -411,7 +431,7 @@ def native_usage(root, path, session, turns, cutoff):
     return result
 
 
-def summarize(records, *, cutoff=None, since=None, scopes=None, operation=None):
+def summarize(records, *, cutoff=None, since=None, scopes=None, operation=None, thread=None):
     """Reconstruct known attempt totals. The ledger does not prove a complete Wave census."""
     cutoff_time = _time(cutoff) if cutoff is not None else None
     start = _time(since) if since is not None else None
@@ -420,35 +440,51 @@ def summarize(records, *, cutoff=None, since=None, scopes=None, operation=None):
     selected = []
     labels = tuple(scopes or ())
 
-    def matches(event):
+    def matches(event, *, late_receipt=False):
         scope = event.get("scope")
         return ((not labels or scope in labels)
-                and (operation is None or isinstance(scope, dict) and scope.get("operation") == operation)
+                and (thread is None or event.get("thread") == thread)
+                and (operation is None or isinstance(scope, dict) and (
+                    scope.get("operation") == operation or _attempt_key(event) in linked
+                    or ((late_receipt or event["event_id"] in ambiguous) and _transport_operation(event, operation))))
                 and (start is None or _time(event["recorded_at"]) >= start))
 
     groups, late, fallbacks = defaultdict(dict), [], []
-    for entry in sorted(records, key=lambda row: (_time(row["event"]["recorded_at"]), row["path"])):
+    ordered = sorted(records, key=lambda row: (_time(row["event"]["recorded_at"]), row["path"]))
+    for entry in ordered:
         event = entry["event"]
         after = cutoff_time is not None and _time(event["recorded_at"]) > cutoff_time
         if not after:
             # Resolve identity across the whole ledger before narrowing the view.
             groups[event["event_id"]].setdefault(_subject(event), event)
-        if not matches(event):
+    events, conflicts, unresolved = _effective(groups)
+    linked = set()
+    ambiguous = set(conflicts) | set(unresolved)
+    if operation is not None:
+        for event in events:
+            if event.get("attempt_id") and _transport_operation(event, operation):
+                key = _attempt_key(event)
+                if key[1]:
+                    linked.add(key)
+    for entry in ordered:
+        event = entry["event"]
+        after = cutoff_time is not None and _time(event["recorded_at"]) > cutoff_time
+        # A late terminal can identify itself, but never changes attribution at the cutoff.
+        if not matches(event, late_receipt=after):
             continue
         selected.append(entry)
         if event.get("capture_errors"):
             fallbacks.append(dict(event_id=event["event_id"], path=entry["path"], errors=event["capture_errors"]))
         if after:
             late.append(dict(event_id=event["event_id"], path=entry["path"], recorded_at=event["recorded_at"]))
-    events, conflicts, unresolved = _effective(groups)
     events = [event for event in events if matches(event)]
     conflicts = [key for key in conflicts if any(map(matches, groups[key].values()))]
     unresolved = [key for key in unresolved if any(map(matches, groups[key].values()))]
     conflicted = [event for key in conflicts for event in groups[key].values() if matches(event)]
     # Branches do not pick a correction as the current fact. The prior event remains visible.
     selection = {}
-    if labels or operation is not None or start is not None:
-        selection = dict(selection=dict(scopes=list(labels), operation=operation, since=since),
+    if labels or operation is not None or start is not None or thread is not None:
+        selection = dict(selection=dict(scopes=list(labels), operation=operation, since=since, thread=thread),
                          events=[r for r in selected if not cutoff_time or _time(r["event"]["recorded_at"]) <= cutoff_time])
     scopes = []
     scope_keys = {_encode(event.get("scope")) for event in events + conflicted}

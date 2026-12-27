@@ -385,12 +385,12 @@ def stored_wave_events(db):
             db.execute("SELECT source_path, source_sha256, event FROM wave_event ORDER BY source_path")]
 
 
-def wave_report(root, path, *, cutoff=None, since=None, scopes=None, operation=None):
+def wave_report(root, path, *, cutoff=None, since=None, scopes=None, operation=None, thread=None):
     with closing(opened(root, path)) as db:
         records = stored_wave_events(db)
         has_projection = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wave_replay'").fetchone()
         replay = db.execute("SELECT diagnostics FROM wave_replay WHERE singleton = 1").fetchone() if has_projection else None
-    report = wave_events.summarize(records, cutoff=cutoff, since=since, scopes=scopes, operation=operation)
+    report = wave_events.summarize(records, cutoff=cutoff, since=since, scopes=scopes, operation=operation, thread=thread)
     report.setdefault("events", records)
     return dict(report, file=relative(root, path), replay=json.loads(replay[0]) if replay else None)
 
@@ -663,7 +663,8 @@ def main(argv=None):
             sub.add_argument('--cutoff', metavar='ISO')
             sub.add_argument('--since', metavar='ISO')
             sub.add_argument('--scope', action='append', help='exact recorded scope label, repeat to include more')
-            sub.add_argument('--operation', help='exact operation in a structured scope')
+            sub.add_argument('--operation', help='exact scope operation, transport caller or tool')
+            sub.add_argument('--thread', help='exact recorded project thread')
         if name == 'page':
             sub.add_argument('--to', type=Path, default=PAGE_FOLDER, metavar='DIR')
     a = parser.parse_args(argv)
@@ -696,7 +697,7 @@ def main(argv=None):
             if reply['unreadable']:
                 code, reply = 1, dict(reply, cause=f'{len(reply["unreadable"])} files gave no rows; unreadable names them')
         elif a.command == 'wave':
-            reply = wave_report(root, file, cutoff=a.cutoff, since=a.since, scopes=a.scope, operation=a.operation)
+            reply = wave_report(root, file, cutoff=a.cutoff, since=a.since, scopes=a.scope, operation=a.operation, thread=a.thread)
         elif a.command == 'show':
             reply = show(root, file, a.area, a.target, a.measure, a.limit)
         else:

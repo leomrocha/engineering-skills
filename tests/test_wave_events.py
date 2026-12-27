@@ -204,6 +204,28 @@ class WaveEvents(unittest.TestCase):
         self.assertEqual(view["scopes"][0]["metrics"]["encoded_input_bytes"]["known"][0]["amount"], 74)
         self.assertEqual(view["replay"]["retained_without_input"], [bad["path"]])
 
+    def test_transport_operation_keeps_its_start_and_respects_thread_and_cutoff(self):
+        scope = dict(measurement="transport", channel="mcp", operation="actions")
+        for thread, caller in (("fix", "project-hook-evidence"), ("other", "inspect")):
+            for index, outcome in enumerate(("STARTED", "RETURNED")):
+                with patch.object(wave_events, "_now", return_value=TIMES[index]):
+                    wave_events.capture(self.root, "mcp", event_id=thread + outcome, producer="actions",
+                                        thread=thread, attempt_id="same", scope=scope, outcome=outcome,
+                                        caller=caller if index else "actions")
+        self.cli("build")
+        args = ["wave", "--operation", "project-hook-evidence"]
+        earlier = self.cli(*args, "--cutoff", TIMES[0])
+        self.assertEqual(earlier["effective_events"], 0)
+        self.assertEqual([item["event_id"] for item in earlier["late"]], ["fixRETURNED"])
+        view = self.cli(*args)
+        self.assertEqual(view["receipts"], 2)
+        attempt, = view["scopes"][0]["attempts"]
+        self.assertCountEqual(attempt["event_ids"], ["fixSTARTED", "fixRETURNED"])
+        self.assertEqual(attempt["transport"]["terminal"], "RETURNED")
+        self.assertEqual(attempt["transport"]["starts"], 1)
+        self.assertEqual(self.cli(*args, "--thread", "other")["receipts"], 0)
+        self.assertEqual(len(self.cli("wave")["scopes"][0]["attempts"]), 2)
+
     def test_wave_filters_preserve_cross_scope_conflicts_and_revisions(self):
         self.record("base", metrics={"input_tokens": amount(3, "tokens")})
         self.record("revision", 1, corrects="base", metrics={"input_tokens": amount(5, "tokens")})
