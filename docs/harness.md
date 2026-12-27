@@ -1162,7 +1162,7 @@ The [Pi extension](../installers/multiclient/README.md#run-a-task-through-pi) gi
 
 ## Project classifier activation
 
-A verified project runtime has its own optional classifier socket. It shares the existing read-only trained-model cache at the matching classifier revision. Refreshing this classifier does not stop the shared worker of another package. Scoped evidence reads inspect the worker's code match before requesting a classification. A missing or mismatched worker leaves deterministic retrieval available. A separately authorized activation can warm the exact cached classifier, with both model parts verified and no training or download.
+A verified project runtime has its own optional classifier socket. It shares the existing read-only trained-model cache at the matching classifier revision. The project binding checks the classifier code and bundled request example bytes before selecting its worker. Refreshing this classifier does not stop the shared worker of another package. Scoped evidence reads inspect the worker's code match before requesting a classification. A missing or mismatched worker leaves deterministic retrieval available. A separately authorized activation can warm the exact cached classifier, with both model parts verified and no training or download.
 
 ## Host limits
 

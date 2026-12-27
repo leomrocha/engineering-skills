@@ -14,6 +14,7 @@ import tempfile
 HELPER = 'installers/multiclient/adapter/run.py'
 CODE_FOLDERS = {'contracts', 'harness', 'installers', 'profiles', 'scripts', 'skills', 'tools'}
 CODE_SUFFIXES = {'.json', '.md', '.py', '.sql'}
+CODE_INPUTS = {'kb/request-examples.jsonl'}
 CATALOG = 'kb/mcp-catalog.json'
 SQLITE_HEADER = b'SQLite format 3\0'
 
@@ -52,7 +53,7 @@ def tree_hash(root):
 def code_digests(runtime, files):
     """Return the SHA-256 of each code file, by path. run.py compares them before each command."""
     return {rel.as_posix(): sha_file(runtime / rel) for rel in sorted(map(Path, files))
-            if rel.parts[0] in CODE_FOLDERS or len(rel.parts) == 1
+            if rel.parts[0] in CODE_FOLDERS or len(rel.parts) == 1 or rel.as_posix() in CODE_INPUTS
             or (rel.parts[0] == 'kb' and len(rel.parts) == 2 and rel.suffix in CODE_SUFFIXES)}
 
 

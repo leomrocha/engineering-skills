@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from harness import local_models
+from installers.multiclient.adapter.bind_runtime import code_digests
 
 
 class ProjectClassifier(unittest.TestCase):
@@ -36,9 +37,10 @@ class ProjectClassifier(unittest.TestCase):
             (root / "kb").mkdir(parents=True)
             (root / "harness").mkdir()
             files = ("harness/local_models.py", "kb/model_worker.py", *local_models.CLASSIFIER_FILES)
-            known = {name: sha256(name.encode()).hexdigest() for name in files}
             for name in files:
                 (root / name).write_bytes(name.encode())
+            known = code_digests(root, files)
+            self.assertEqual(set(known), set(files))
             binding = project / ".engineering-skills/binding.json"
             binding.write_text(json.dumps(dict(scope="project", code_binding_version=1,
                                runtime_path=str(root.relative_to(project)), code_sha256=known)))
