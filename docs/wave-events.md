@@ -1,0 +1,49 @@
+# Record and replay Wave observations
+
+Engineering Skills producers can record observed operation metadata in the project’s private Wave event store. Producers keep request text, response text, secrets and source contents out of the store. A receipt can contain caller, receiver, original request, project, thread, goal revision, attempt, loaded contract, declared scope, observed endpoints, outcomes and metric provenance. The recorder accepts incomplete observations. A producer can supply separate receipts for actual use, an independent check, user intervention and effect.
+
+```mermaid
+flowchart LR
+    P[Project producer] --> E[Private immutable event receipts]
+    E --> R[Statistics rebuild]
+    H[Historical iteration reports] --> R
+    D[DreamOn cumulative projection] --> R
+    R --> S[Derived SQLite statistics]
+    S --> W[Wave receipt and attempt report]
+    S --> I[Iteration report]
+    C[Declared comparison and independent evidence] --> M[Matched comparison reader]
+```
+
+Project producers write private receipts. The statistics rebuild combines those receipts with the existing iteration reports and DreamOn projection. The matched comparison reader consumes its declared cohort and independent proof sources.
+
+## Record an observed operation
+
+Call `harness.wave_events.capture` from the producing boundary. Supply an event ID and producer and reuse the same event ID on an exact retry. Each observed attempt has one attempt ID. Give actual retries their own attempt IDs. If several goals use one producer operation, supply that attempt once and use a map from original goal ID to exact revision for the observed goals. Give each metric an observed value, unit, source and accounting basis when available. Use a scope that identifies the measurement population. Leave unknown values unset.
+
+The recorder uses the `wave-events` directory under the private project data directory first and the project temporary directory second. Keep both locations outside version control. The recorder writes owner-private receipt files, verifies both locations during replay and ignores unpublished `.part` files. A successful fallback retains the first storage error. When both writes fail, the producer receives an `UNAVAILABLE` receipt and continues its engineering operation. The caller can retain that receipt in its existing authorized error channel. An authorized retry with the same event ID preserves the same observation identity.
+
+Give a correction its own event ID and a `corrects` reference to the preceding event ID. Preserve the prior attempt, producer, request, thread, scope and original goal revisions. Supply the complete corrected observation, including any fields that remain valid. Replay retains both receipts. A branch of competing corrections leaves the preceding event effective and lists the unresolved corrections. Conflicting receipts with the same event ID invalidate the affected metric until evidence resolves the conflict.
+
+## Rebuild and read the derived statistics
+
+```sh
+uv run --offline --no-sync python -B kb/loop_statistics.py build
+uv run --offline --no-sync python -B kb/loop_statistics.py wave
+uv run --offline --no-sync python -B kb/loop_statistics.py wave --cutoff '2026-01-01T10:00:00+00:00'
+```
+
+`build` adds Wave receipts to the private `improvement-statistics.sqlite3` database. It retains existing iteration tables and the DreamOn summary. The build report lists unreadable paths and names any Wave receipts it retained from the prior SQLite file when replay could not reopen the corresponding input. Correct the named storage or input condition and run `build` again. The rebuild replaces the output only after it writes a complete replacement database. Keep the durable receipt directories even when recreating the SQLite file.
+
+`wave` lists the original receipt paths and digests, effective observations, conflicts, unresolved corrections, late receipts and known metrics per recorded attempt and scope. The cutoff applies to receipt time. The report lists later receipts as late and keeps earlier known values. A missing attempt ID leaves the event visible without adding it to a total. A missing original goal mapping leaves that attribution unavailable. The report groups values by unit, accounting basis and observation status. It takes the maximum of recorded peak-memory values for the same group. It leaves whole-Wave totals empty without population evidence.
+
+## Compare matched observations
+
+Read the matched before and after comparison for the declared cohort and its digest.
+
+```sh
+eng_sk workflow-usage --cohort COHORT_ID --cohort-digest SHA256
+```
+
+A comparison can include separate `prompt_wire_bytes` and `response_wire_bytes` tolerances. The reader reports their separate byte differences when both arms have compatible measured bytes and complete producer census evidence. Treat encoded stage bytes, UTF-8 request envelope bytes, UTF-8 prompt bytes, UTF-8 response bytes, provider tokens and currency as distinct quantities. The report retains known partial expenditure when evidence does not support a cost-per-verified-solution value. It reports repeatability receipts and decision traceability separately.
+
+The existing [goal comparison](../kb/IMPROVEMENT-LOOP.md#compare-independently-verified-goals) uses predeclared policy and independent evidence to assess cost per verified correct solution, elapsed time to verified success and verified success. The event store supplies observations and preserves partial results. A recorded observation alone supplies no independent proof of a verified outcome or complete exposure, attempt and cost populations.

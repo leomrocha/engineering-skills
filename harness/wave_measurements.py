@@ -19,6 +19,8 @@ METRICS = {"managed_charge", "full_cost", "input_tokens", "cached_tokens", "outp
            "disk_read_bytes", "disk_write_bytes",
            "startup_seconds", "installation_seconds", "monitoring_seconds", "intervention_seconds"}
 COSTS = ("managed_charge", "full_cost")
+WIRE = ("prompt_wire_bytes", "response_wire_bytes")
+METRICS.update(WIRE)
 REVIEW_KINDS = {"goal", "effect_audit", "attempts_audit", "repeatability"}
 ARMS = ("before", "after")
 KINDS = {"instruction", "goal", "decision", "effect", "effect_audit", "attempts_audit",
@@ -145,7 +147,8 @@ def _population(cohort):
         windows[key] = (start, stop)
     require(windows["before"][1] < windows["after"][0], "comparison windows must not overlap")
     tolerances = cohort.get("tolerances")
-    require(type(tolerances) is dict and set(tolerances) == {"verified_tasks", "elapsed_seconds", "full_cost"}
+    require(type(tolerances) is dict and {"verified_tasks", "elapsed_seconds", "full_cost"} <= tolerances.keys()
+            and tolerances.keys() <= {"verified_tasks", "elapsed_seconds", "full_cost", *WIRE}
             and all(_number(value) for value in tolerances.values()) and _pin(cohort.get("tolerance_source")),
             "comparison needs predeclared tolerances and their source")
     cases, pairs = {}, defaultdict(dict)
@@ -401,7 +404,9 @@ def _case_result(case, items, window, cutoff, eligible, *, strict=False):
                              for event, _, _ in following if event["kind"] == "diagnostic"
                              and _id(event.get("category")) and _id(event.get("phase"))],
                 repeatability=[event["id"] for event, _, _ in following if event["kind"] == "repeatability"
-                               and _independent(event) and event.get("status") in ("MATCH", "DIFFERS")])
+                               and _independent(event) and event.get("status") in ("MATCH", "DIFFERS")],
+                repeatability_differences=[event["id"] for event, _, _ in following if event["kind"] == "repeatability"
+                                           and _independent(event) and event.get("status") == "DIFFERS"])
 
 
 def _covers_effect_window(audit, started, proofs):
@@ -574,6 +579,8 @@ def _arm(cases, results, producers, matched, arm, conflicts, ledger_available, *
                                     covered=sum(goal["status"] == "PASS" for row in eligible for goal in row["goals"].values())),
                 decisions=dict(required=sum(len(row["decision_trace"]) for row in eligible),
                                traced=sum(bool(links) for row in eligible for links in row["decision_trace"].values())),
+                repeatability=dict(required=len(good), observed=sum(bool(row["repeatability"]) for row in good),
+                                   differences=sum(bool(row["repeatability_differences"]) for row in good)),
                 elapsed_seconds=(median(row["elapsed_seconds"] for row in good) if good else None),
                 unresolved_elapsed_seconds=[row["censored_elapsed_seconds"] for row in eligible
                                             if row["censored_elapsed_seconds"] is not None],
@@ -595,11 +602,26 @@ def _comparison(arms, tolerances, complete, cutoff_evidence, cost_evidence):
     }
     if complete and a["verified"] == b["verified"] == a["eligible"] and a["elapsed_seconds"] is not None:
         rows["elapsed_seconds"] = (a["elapsed_seconds"], b["elapsed_seconds"], b["elapsed_seconds"] - a["elapsed_seconds"])
-    return {name: dict(before=left, after=right, change=change, tolerance=tolerances[name],
-                       evidence=cost_evidence if name == "full_cost" else cutoff_evidence,
-                       assessment=("unknown" if change is None else "within_tolerance"
-                                   if abs(change) <= tolerances[name] else "difference_observed"))
-            for name, (left, right, change) in rows.items()}
+    for name in WIRE:
+        left, right = (arm["metrics"][name] for arm in (a, b))
+        first = left["known"][0] if len(left["known"]) == 1 else None
+        second = right["known"][0] if len(right["known"]) == 1 else None
+        measured = (first and second and first["unit"] == second["unit"] == "bytes"
+                    and first["basis"] == second["basis"] and first["status"] == second["status"] == "measured")
+        covered = (a["attempts_coverage"] == b["attempts_coverage"] == "complete"
+                   and left["coverage"] == right["coverage"] == "observed")
+        rows[name] = (left["known"], right["known"],
+                      second["amount"] - first["amount"] if complete and measured and covered else None)
+    comparison = {}
+    for name, (left, right, change) in rows.items():
+        tolerance = tolerances.get(name)
+        denominator = ("verified correct solutions" if name in {"full_cost", "elapsed_seconds"}
+                       else "eligible tasks" if name == "verified_tasks" else "audited producer attempts")
+        comparison[name] = dict(before=left, after=right, change=change, tolerance=tolerance, denominator=denominator,
+                                evidence=cost_evidence if name in {"full_cost", *WIRE} else cutoff_evidence,
+                                assessment=("unknown" if change is None or tolerance is None else "within_tolerance"
+                                            if abs(change) <= tolerance else "difference_observed"))
+    return comparison
 
 
 def _qualify(event, authority, read_proof):

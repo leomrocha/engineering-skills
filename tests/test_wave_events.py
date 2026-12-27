@@ -1,0 +1,205 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from harness import wave_events, wave_measurements
+from kb import loop_statistics
+
+ROOT = Path(__file__).resolve().parents[1]
+TIMES = ("2026-01-01T10:00:00+00:00", "2026-01-01T11:00:00+00:00", "2026-01-01T12:00:00+00:00")
+
+
+def amount(value, unit="bytes"):
+    return dict(value=value, unit=unit, source="fixture counter")
+
+
+class WaveEvents(unittest.TestCase):
+    def setUp(self):
+        disposable = tempfile.TemporaryDirectory()
+        self.addCleanup(disposable.cleanup)
+        self.root = Path(disposable.name).resolve()
+        self.db = self.root / "derived.sqlite3"
+
+    def record(self, name, index=0, **fields):
+        defaults = dict(attempt_id="A", producer="producer", scope="tracked")
+        with patch.object(wave_events, "_now", return_value=TIMES[index]):
+            return wave_events.capture(self.root, "provider", event_id=name, **dict(defaults, **fields))
+
+    def view(self, cutoff=None):
+        rows, errors = wave_events.replay(self.root)
+        self.assertEqual(errors, [])
+        return wave_events.summarize(rows, cutoff=cutoff)
+
+    def cli(self, name, *options, status=0):
+        result = subprocess.run([sys.executable, "-B", str(ROOT / "kb/loop_statistics.py"),
+                                 "--root", str(self.root), name, "--file", str(self.db), *options],
+                                cwd=ROOT, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, status, result.stderr + result.stdout)
+        return json.loads(result.stdout)
+
+    def test_retry_and_equal_times_count_each_attempt_once(self):
+        self.record("receipt", goals={"draft": "1", "check": "2"}, metrics={"prompt_wire_bytes": amount(8)})
+        self.record("receipt", 1, goals={"draft": "1", "check": "2"}, metrics={"prompt_wire_bytes": amount(8)})
+        self.record("failed", attempt_id="B", outcome="FAILED", metrics={"prompt_wire_bytes": amount(3)})
+        self.record("verified", attempt_id="C", outcome="PASS", independent_check="checker",
+                    metrics={"prompt_wire_bytes": amount(2)})
+        view = self.view()
+        self.assertEqual(view["receipts"], 4)
+        self.assertEqual(view["effective_events"], 3)
+        scope, = view["scopes"]
+        self.assertEqual([row["attempt_id"] for row in scope["attempts"]], ["A", "B", "C"])
+        self.assertEqual(scope["metrics"]["prompt_wire_bytes"]["known"][0]["amount"], 13)
+        self.assertEqual(scope["attempts"][0]["original_goals"], [dict(id="check", revision="2"),
+                                                                  dict(id="draft", revision="1")])
+        self.assertEqual(scope["attempts"][1]["goal_mapping"], "unavailable")
+        self.assertIsNone(view["whole_wave_totals"])
+
+    def test_late_correction_preserves_original_cutoff(self):
+        earlier = self.record("original", goals={"draft": "1"}, metrics={"cost": amount(3, "USD")})
+        self.record("change", 2, corrects="original", goals={"draft": "1"}, metrics={"cost": amount(4, "USD")})
+        cutoff = self.view(TIMES[1])
+        self.assertEqual(cutoff["late"][0]["event_id"], "change")
+        self.assertEqual(cutoff["scopes"][0]["metrics"]["cost"]["known"][0]["amount"], 3)
+        self.assertEqual(self.view()["scopes"][0]["metrics"]["cost"]["known"][0]["amount"], 4)
+        self.assertTrue((self.root / earlier["path"]).is_file())
+
+    def test_retains_distinct_scopes_and_unavailable_provider_counters(self):
+        self.record("scope-one", metrics={"encoded_input_bytes": amount(10)})
+        self.record("scope-two", scope="different", metrics={"encoded_input_bytes": amount(50)})
+        self.record("missing-callback", attempt_id="B", outcome="UNKNOWN", metrics={"input_tokens": dict(value=None)})
+        self.record("missing-attempt-identity", attempt_id=None, consumer="receiver")
+        scopes = {entry["scope"]: entry for entry in self.view()["scopes"]}
+        tracked = scopes["tracked"]
+        self.assertEqual(tracked["unassigned_events"], ["missing-attempt-identity"])
+        self.assertEqual(tracked["metrics"]["input_tokens"]["status"], "UNAVAILABLE")
+        self.assertEqual(tracked["metrics"]["encoded_input_bytes"]["status"], "PARTIAL")
+        self.assertEqual(tracked["metrics"]["encoded_input_bytes"]["known"][0]["amount"], 10)
+        self.assertEqual(scopes["different"]["metrics"]["encoded_input_bytes"]["known"][0]["amount"], 50)
+
+    def test_primary_failure_retains_the_receipt_and_reports_the_error(self):
+        primary = self.root / wave_events.PRIMARY
+        primary.parent.mkdir()
+        primary.write_text("owner file")
+        receipt = self.record("fallback", metrics={"input_tokens": amount(3, "tokens")})
+        self.assertEqual(receipt["status"], "RECORDED")
+        self.assertTrue(receipt["path"].startswith(str(wave_events.FALLBACK)))
+        self.assertEqual(primary.read_text(), "owner file")
+        rows, errors = wave_events.replay(self.root)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(rows[0]["event"]["capture_errors"][0]["path"], str(wave_events.PRIMARY))
+        self.assertEqual(wave_events.summarize(rows)["scopes"][0]["metrics"]["input_tokens"]["known"][0]["amount"], 3)
+
+    def test_unavailable_capture_does_not_stop_its_caller_and_recovers(self):
+        for parent in (wave_events.PRIMARY.parent, wave_events.FALLBACK.parent):
+            (self.root / parent).write_text("restricted path")
+        receipt = self.record("failed-capture")
+        self.assertEqual(receipt["status"], "UNAVAILABLE")
+        self.assertEqual(len(receipt["capture_errors"]), 2)
+        (self.root / wave_events.PRIMARY.parent).unlink()
+        self.assertEqual(self.record("failed-capture", 1)["status"], "RECORDED")
+        rows, _ = wave_events.replay(self.root)
+        self.assertEqual(len(rows), 1)
+
+    def test_conflicting_charge_retains_independent_metrics(self):
+        self.record("producer", metrics={"cost": amount(4, "USD")})
+        self.record("producer", 1, metrics={"cost": amount(5, "USD")})
+        self.record("receiver", metrics={"response_wire_bytes": amount(72)})
+        view = self.view()
+        self.assertEqual(view["conflicts"], ["producer"])
+        scope = view["scopes"][0]
+        self.assertEqual(scope["attempts"][0]["metric_conflicts"], ["cost"])
+        self.assertEqual(scope["metrics"]["cost"]["status"], "UNAVAILABLE")
+        self.assertEqual(scope["metrics"]["response_wire_bytes"]["known"][0]["amount"], 72)
+
+    def test_invalid_or_branching_corrections_preserve_original_goal_revision(self):
+        original = dict(goals={"G": "1"}, metrics={"cost": amount(1, "USD")})
+        self.record("source", **original)
+        self.record("wrong-revision", 1, corrects="source", goals={"G": "2"})
+        self.record("branch-one", 1, corrects="source", **original)
+        self.record("branch-two", 2, corrects="source", **original)
+        view = self.view()
+        self.assertEqual(view["unresolved_corrections"], ["branch-one", "branch-two", "wrong-revision"])
+        self.assertEqual(view["scopes"][0]["attempts"][0]["event_ids"], ["source"])
+
+    def test_interrupted_rebuild_recovers_with_cli_and_retains_prior_tables(self):
+        self.record("original", metrics={"response_wire_bytes": amount(72)})
+        iteration = self.root / "loops/demo/iteration-1"
+        iteration.mkdir(parents=True)
+        tables = {name: [] for name in loop_statistics.COLUMNS}
+        tables["iteration"] = [dict(iteration_id="prior", loop="prior", number=1, area=None, target=None,
+                                    commit_id=None, started=None, ended=None, report="p", report_sha256="hash")]
+        loop_statistics.store(self.db, "prior", tables)
+        part = self.db.with_name(self.db.name + ".part")
+        part.write_text("interrupted rebuild")
+        result = self.cli("build")
+        first = self.cli("wave")
+        self.assertEqual(result["kept_without_report"], ["prior"])
+        self.assertEqual(result["wave"]["receipts"], 1)
+        self.assertEqual(first["scopes"][0]["metrics"]["response_wire_bytes"]["known"][0]["amount"], 72)
+        self.assertFalse(part.is_file())
+        self.assertEqual(self.cli("build")["wave"]["receipts"], 1)
+        self.assertEqual(self.cli("wave"), first)
+
+    def test_unreadable_input_retains_previous_wave_and_fresh_input(self):
+        bad = self.record("original", metrics={"encoded_input_bytes": amount(72)})
+        self.cli("build")
+        (self.root / bad["path"]).write_text(json.dumps({"invalid": True}))
+        self.record("independent", attempt_id="B", metrics={"encoded_input_bytes": amount(2)})
+        result = self.cli("build", status=1)
+        self.assertEqual(result["wave"]["retained_without_input"], [bad["path"]])
+        self.assertEqual(result["unreadable"][0]["path"], bad["path"])
+        view = self.cli("wave")
+        self.assertEqual(view["scopes"][0]["metrics"]["encoded_input_bytes"]["known"][0]["amount"], 74)
+        self.assertEqual(view["replay"]["retained_without_input"], [bad["path"]])
+
+    def test_lost_database_replays_partial_events_and_corrections(self):
+        self.record("original")
+        self.record("update", 1, corrects="original", metrics={"disk_write_bytes": amount(40)})
+        self.cli("build")
+        self.db.unlink()
+        self.cli("build")
+        view = self.cli("wave", "--cutoff", TIMES[0])
+        self.assertEqual(view["late"][0]["event_id"], "update")
+        self.assertEqual(view["scopes"][0]["metrics"]["disk_write_bytes"]["status"], "UNAVAILABLE")
+        self.assertEqual(self.cli("wave")["scopes"][0]["metrics"]["disk_write_bytes"]["known"][0]["amount"], 40)
+
+    def test_wire_comparisons_keep_prompt_and_response_separate(self):
+        def measured(bytes_, *, basis="wire"):
+            return dict(known=[dict(amount=bytes_, unit="bytes", basis=basis, status="measured")], coverage="observed")
+
+        def arm(prompt, response):
+            return dict(verified=1, eligible=1, elapsed_seconds=10, attempts_coverage="complete",
+                        per_verified={"full_cost": None}, metrics=dict(prompt_wire_bytes=measured(prompt),
+                                                                       response_wire_bytes=measured(response)))
+
+        arms = dict(before=arm(50, 80), after=arm(30, 95))
+        policy = dict(verified_tasks=0, elapsed_seconds=0, full_cost=0, prompt_wire_bytes=1, response_wire_bytes=2)
+
+        def compare():
+            return wave_measurements._comparison(arms, policy, True, "cutoff-proof", "census-proof")
+
+        complete = compare()
+        self.assertEqual(complete["prompt_wire_bytes"]["change"], -20)
+        self.assertEqual(complete["response_wire_bytes"]["change"], 15)
+        self.assertEqual(complete["prompt_wire_bytes"]["denominator"], "audited producer attempts")
+        self.assertIsNone(complete["full_cost"]["change"])
+        arms["after"]["metrics"]["response_wire_bytes"] = measured(95, basis="encoded")
+        mismatch = compare()
+        self.assertEqual(mismatch["prompt_wire_bytes"]["change"], -20)
+        self.assertIsNone(mismatch["response_wire_bytes"]["change"])
+        arms["after"]["attempts_coverage"] = "unknown"
+        self.assertIsNone(compare()["prompt_wire_bytes"]["change"])
+
+    def test_invalid_times_or_metrics_do_not_write_a_receipt(self):
+        self.assertEqual(self.record("future", ended_at=TIMES[1])["status"], "UNAVAILABLE")
+        self.assertEqual(self.record("bad-charge", metrics={"cost": amount(float("nan"), "USD")})["status"], "UNAVAILABLE")
+        self.assertEqual(self.record("bad-metrics", metrics=[])["status"], "UNAVAILABLE")
+        self.assertEqual(self.view()["receipts"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
