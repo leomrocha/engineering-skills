@@ -811,10 +811,11 @@ TOOLS = {'find_rules': (
     '"special": entries then holds the rules that apply, and questions holds what the owner of the task must answer. '
     'Rules of several sources that state the same share one entry. Continue with page.next_offset and page.snapshot. '
     'vectors says why the order used words only. Call passage_source with the passage_id to cite a rule. Nothing is '
-    'stored, and the owner decides.', 'task answers show order as_of limit offset snapshot', 'task')}
+    'stored, and the owner decides.', 'task answers show order as_of limit offset snapshot deterministic', 'task')}
 # The default count of entries of a tool page. A caller can ask for any count.
 TOOL_PAGE = 200
 ARGUMENTS = {
+    'deterministic': 'Use lexical rule ranking and return exact rule versions. Example: true.',
     'task': 'The request, the design or the problem as its writer wrote it, in any language. '
             'Example: "We build a web portal for a hospital pharmacy. The source code holds the database password."',
     'answers': 'One answer for each judged condition; it decides every rule with this condition. Example: [{"condition": '
@@ -905,10 +906,11 @@ def tool_query(db, args, revision):
     copy = hasattr(db, 'word_index')        # a working copy of a server collection, which holds no vectors of the rules
     if before is None or not (file or copy):
         raise ValueError('database revision unavailable, repeat the call')
-    model = None if copy else choice(file)
+    deterministic = args.get('deterministic', False)
+    model = None if copy or deterministic else choice(file)
     if copy:
         from harness import local_models
-        rules, vectors = read_rules(db, day), COPY_VECTORS if local_models.settings()['vectors'] else VECTORS_OFF
+        rules, vectors = read_rules(db, day), COPY_VECTORS if not deterministic and local_models.settings()['vectors'] else VECTORS_OFF
         groups = same_rules(rules, None, None)
     else:
         rules, vectors, groups = _prepared(db, file, before, day, model)
@@ -934,6 +936,8 @@ def tool_query(db, args, revision):
     if revision() != before:
         raise ValueError('database changed during the call, restart at offset 0 without snapshot')
     keep = ('rule_id', 'condition', 'action', 'passage_id', 'source', 'locator', 'evidence', 'question', 'valid_from', 'valid_until')
+    if deterministic:
+        keep += ('version', 'condition_id', 'document_id')
     following = result.pop('next_from')
     entries = [dict(position=row['position'], state=row['state'], rules=[
         {key: rule[key] for key in keep if rule.get(key)} for rule in row['rules']]) for row in result['entries']]

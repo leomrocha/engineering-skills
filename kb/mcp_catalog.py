@@ -1701,7 +1701,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
 
 
 @contextmanager
-def coordinator(config, resource_query, data_root=None, *, project=None, session_id=None, enforce_mcp=False):
+def coordinator(config, resource_query, data_root=None, *, project=None, session_id=None, enforce_mcp=False, warm_models=True):
     """Keep the catalog and its SQLite readers on one owning thread."""
     launch_paths(config, data_root)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -1800,7 +1800,8 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             plan = Storage(project)
             files = catalog_metadata(*launch_paths(config, data_root), project=project, compact=True, storage=plan)[1]
             return [path for alias, path in files.items() if not plan or plan.routes[alias].local]
-        local_models.warm(local_files)
+        if warm_models and os.environ.get("ENGINEERING_SKILLS_EVIDENCE_READ") != "1":
+            local_models.warm(local_files)
 
         def word_files(paths, plan):
             """The configured local files whose word index can say that a word has a correct spelling. The search opens none of them."""

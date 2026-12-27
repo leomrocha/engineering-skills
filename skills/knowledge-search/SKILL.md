@@ -176,13 +176,13 @@ For browser exploration, start the loopback interface with `uv run --offline --n
 
 ## Find the rules for a task
 
-Before an engineering decision, call `find_rules` for each knowledge base that `list_kbs` shows with this tool. Give the whole request of the user in `task`, in the words and the language of the user.
+Before an engineering decision, identify the duty and use `list_kbs` to identify the permitted sources that can answer it. Give the original question in `find_rules.task`. Supply the date when validity matters.
 
-1. Read each condition of `entries` and judge it against the task. Continue with `page.next_offset` and `page.snapshot`. The position is no evidence.
-2. Call `find_rules` again with `answers`, `show: ["applies", "open"]` and `order: "special"`. An answer `true` or `false` needs the fact of the task as `evidence`. The answer `unknown` needs a `question`.
-3. Cite each rule that you use with `passage_source` and its `passage_id`. Ask the owner the entries of `questions`. The owner decides.
+1. Use [scoped rule review](../../docs/scoped-knowledge-retrieval.md#review-and-apply-rules) when the task has declared scope and mandatory rule revisions. Follow each page with `page.next_offset` and `page.snapshot`. Keep rules with missing scope or conditions visible. A time limit leaves remaining rules unexamined.
+2. Judge each distinct original condition once per matching scope. Record the observed fact and source for each true or false judgment. When a missing fact affects the decision, record the question and the affected duty. A ranked result supplies a candidate and its locator.
+3. Cite applicable rules through `passage_source` using the exact `passage_id`. For an encoded conclusion, use `consult_case` or `answer_goal` and keep the premises, rule versions, proof and exceptions. The owner decides.
 
-When `vectors` is not `on`, the order used words only, and a rule in another language gets a late position. Report this limit.
+Use `deterministic: true` for an indexed rule review without model assistance. Report language and coverage limits. Retain each applicable rule revision, including one on a later page.
 
 ## Follow an encoded procedure
 

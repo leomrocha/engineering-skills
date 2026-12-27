@@ -48,6 +48,8 @@ Compact pagination preserves the query, filters, selected aliases and snapshot. 
 
 The public MCP `impact` tool also accepts `detail: "references"`. The compact response preserves the root identity and exact root revision, dependent identities, paths and incompleteness marks. It defaults to 100 dependents and accepts any `limit`, and 0 asks for every one; the result envelope uses the limit of a compact search and accepts `reply_bytes`. A compact resource root requires `rev`. Continue only with a returned snapshot and `page.next_offset`. The traversal reads all dependents, and the pages reach each one. Omitting `detail` preserves the full impact response, which has no byte cap.
 
+Read the [scoped knowledge retrieval guide](scoped-knowledge-retrieval.md) for rule review, exact evidence reuse and checked project graph references.
+
 ## Select a catalogue operation version
 
 Read the operation from the running MCP `tools/list` reply. The versioned tools advertise `capability_id`, `read_versions`, `write_versions` and `dispatch_versions`. A legacy reader exposes no `operation_version` field. Omit the field for a legacy request. Use `operation_version: "1"` for a typed local search, exact record lookup, reverse impact query or vocabulary definition lookup. Version 1 replies give the selected capability, version and JSON encoding in both MCP result representations.

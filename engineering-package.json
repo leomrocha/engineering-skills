@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "917d5f8dba7d5d9d2b86b849979be85e3ff5f3af4128e4cc741baf903db0c731"
+    "sha256": "e063d8cd31cc5a7cb661841e0d9e3930dd22577a3c80071b9f16a53c4a19e2aa"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -120,6 +120,7 @@
     "harness/software_checks.py",
     "harness/dreamon_assistance.py",
     "harness/knowledge_retrieval.py",
+    "harness/knowledge_transport.py",
     "harness/software_inventory.py",
     "harness/operations.py",
     "harness/passages.py",
@@ -2994,6 +2995,7 @@
     "docs/index.md",
     "docs/kb-exploration-research.md",
     "docs/kb-search-interface.md",
+    "docs/scoped-knowledge-retrieval.md",
     "docs/storage-parity.md",
     "docs/kb-search-research.md",
     "docs/local-activation.md",

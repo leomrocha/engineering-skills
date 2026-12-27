@@ -424,6 +424,21 @@ def classify(text, timeout=0.25):
         return None
 
 
+def classify_loaded(text, timeout=0.25):
+    """Use a ready classifier, without starting a worker or directing it to train."""
+    if not settings()['classifier']:
+        return None
+    try:
+        version = code_version()
+        answer = exchange(socket_path('classifier'), dict(operation='classify_loaded', text=text, version=version,
+                                                            root=str(ROOT)), timeout)
+    except (OSError, ValueError):
+        return None
+    if answer.get('state') != 'ready':
+        return None
+    return dict(answer, worker_revision=version)
+
+
 def install(option, run=subprocess.run):
     """Install the libraries of an option with the pinned versions of uv.lock. ValueError gives the reason of a failure."""
     from importlib import invalidate_caches

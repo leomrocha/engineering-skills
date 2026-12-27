@@ -77,7 +77,7 @@ CASE_ROWS = {'answer_goal': ('why', 'why_not', 'facts', 'sources'), 'consult_cas
 CASE_LIMIT = 1000  # the default count of rows in a page; a caller can ask for any count
 
 
-FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
+FIELD_TYPES = {'deterministic': ('boolean', bool), 'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
                'reply_bytes': ('integer', int), 'excerpt_size': ('integer', int), 'time_limit': ('number', (int, float)),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),

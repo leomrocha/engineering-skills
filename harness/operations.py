@@ -1723,9 +1723,21 @@ def evidence(contract, data, *, project=None, store=None, procedure_revision=Non
             ordered.update((key, value) for key, value in specifications.items() if key not in ordered)
             contract_order = list(specifications)
             contract = dict(contract, evidence_requirements=ordered)
+    from .knowledge_transport import ScopedReader, project_mcp
+
+    lookup_deadline = time.monotonic() + 30
+
+    def remaining():
+        return max(0, lookup_deadline - time.monotonic())
+
     try:
-        with coordinator(None, query, project=project) as (call, _):
-            catalogue_evidence(call, contract, data, result, optional)
+        with project_mcp(owner, remaining) as (primary, fallback), coordinator(
+                None, query, project=project, session_id=owner.session, warm_models=False) as (direct, _):
+            reader = ScopedReader(owner, lambda name, args: direct(None, name, args), primary, fallback)
+            try:
+                catalogue_evidence(lambda _, name, args: reader(name, args), contract, data, result, optional)
+            finally:
+                result["knowledge_reads"] = reader.receipts
     except CATALOGUE_ERRORS as exc:
         # Preserve evidence already collected before a later catalogue read failed.
         # An empty alias list means the first read failed and no partial receipt exists.

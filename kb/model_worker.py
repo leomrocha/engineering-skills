@@ -126,6 +126,10 @@ class Worker:
             for row in message.get('searches', []):
                 threading.Thread(target=self.warm_search, args=(row,), daemon=True).start()
             return dict(state='ready')
+        if operation == 'classify_loaded':
+            with self.parts.lock:
+                model = self.parts.values.get('classifier')
+            return dict(state='ready', **model(str(message['text']))) if model is not None else dict(state='missing')
         if operation == 'classify':
             model = self.classifier()
             if model is None:

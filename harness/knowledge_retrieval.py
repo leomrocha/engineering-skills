@@ -13,10 +13,11 @@ import time
 from . import components, local_models, operations, policy
 from .engineering_review import project_evidence
 from .state import digest
+from .knowledge_transport import ScopedReader, project_mcp, source_revisions
 
 CATALOGUE_ERRORS = (*operations.CATALOGUE_ERRORS, AttributeError, ImportError)
 PINNED_READS = {"get", "fact_record", "passage_source", "statement_source", "discovery_record", "media_record"}
-EXTRA_READS = PINNED_READS | {"answer_goal", "consult_case", "find_rules", "impact"}
+EXTRA_READS = PINNED_READS | {"answer_goal", "consult_case", "find_rules", "impact", "meanings", "select", "evaluate"}
 
 
 def _scope(store):
@@ -62,7 +63,193 @@ def _lookup(call, args, before, catalogue, databases, remaining):
     return dict(operation=operation, status="read", source_revision=source, reply=cleaned)
 
 
-def _catalog(store, query, remaining, until, permit):
+def review_rules(call, spec, remaining):
+    """Page textual rules and join only explicit scope and duty declarations."""
+    if type(spec) is not dict or not isinstance(spec.get("scope"), dict):
+        raise ValueError("rule review requires a typed scope")
+    declarations = spec.get("declared", [])
+    if type(declarations) is not list:
+        raise ValueError("rule declarations must be a list")
+    judgments = spec.get("judgments", [])
+    if type(judgments) is not list:
+        raise ValueError("rule judgments must be a list")
+    observed = {}
+    for row in judgments:
+        if (type(row) is not dict or not isinstance(row.get("condition"), str)
+                or type(row.get("value")) is not bool or not isinstance(row.get("evidence"), str)
+                or not row["evidence"].strip() or row.get("scope") != spec["scope"]):
+            raise ValueError("a rule judgment requires original condition, observed value, evidence and matching scope")
+        if row["condition"] in observed and observed[row["condition"]] != row:
+            raise ValueError("conflicting judgments of one exact condition")
+        observed[row["condition"]] = row
+    rules = {}
+    for row in declarations:
+        if (type(row) is not dict or not isinstance(row.get("id"), str)
+                or type(row.get("revision")) is not int or row["revision"] <= 0
+                or type(row.get("scope")) is not dict or type(row.get("mandatory")) is not bool):
+            raise ValueError("rule declarations require ID, revision, scope and mandatory status")
+        key = row["id"], row["revision"]
+        if key in rules:
+            raise ValueError("duplicate declared rule revision")
+        rules[key] = row
+    args = {key: spec[key] for key in ("kb", "task", "as_of") if key in spec}
+    args["deterministic"] = True
+    args["limit"] = spec.get("page_size", 20)
+    if type(args["limit"]) is not int or not 1 <= args["limit"] <= 100:
+        raise ValueError("rule review page size must be from 1 to 100")
+    cursor = spec.get("continuation")
+    if cursor:
+        if (type(cursor) is not dict or cursor.keys() != {"offset", "snapshot"}
+                or type(cursor["offset"]) is not int or cursor["offset"] <= 0 or not isinstance(cursor["snapshot"], str)):
+            raise ValueError("invalid rule review continuation")
+        args.update(cursor)
+    offset = args.get("offset", 0)
+    snapshot = args.get("snapshot")
+    found, groups, pages = {}, {}, []
+    partial = None
+    complete = False
+    while remaining():
+        try:
+            result = call("find_rules", args).get("result", {})
+        except CATALOGUE_ERRORS as exc:
+            partial = f"rule read unavailable ({type(exc).__name__})"
+            break
+        page = result.get("page", {})
+        current = page.get("snapshot")
+        if not current or snapshot and current != snapshot or page.get("offset") != offset:
+            partial = "rule snapshot or page position changed"
+            break
+        snapshot = current
+        pages.append(dict(offset=offset, total=page.get("total"), snapshot=snapshot))
+        repeated = False
+        for group in result.get("entries", ()):
+            for rule in group["rules"]:
+                key = rule["rule_id"], rule.get("version")
+                if key in found:
+                    repeated = True
+                    continue
+                declaration = rules.get(key)
+                status = "unclassified"
+                reason = None
+                if declaration:
+                    scope = declaration["scope"]
+                    if any(key in spec["scope"] and spec["scope"][key] != value for key, value in scope.items()):
+                        status, reason = "out_of_scope", "declared scope differs"
+                    elif scope.keys() - spec["scope"].keys():
+                        status, reason = "scope_unknown", "declared scope conditions are missing"
+                    else:
+                        status = "candidate"
+                judgment = None
+                if status == "candidate":
+                    # Preserve the original wording, including case-sensitive units.
+                    groups.setdefault(rule["condition"], []).append(dict(id=key[0], revision=key[1]))
+                    judgment = observed.get(rule["condition"])
+                    if judgment:
+                        status = "applies" if judgment["value"] else "condition_excluded"
+                found[key] = dict(rule, applicability=status, **({"reason": reason} if reason else {}),
+                                  **({"judgment": judgment} if judgment else {}))
+        if repeated:
+            partial = "duplicate rule identity in a continued result"
+            break
+        if page.get("has_more") is False:
+            complete = True
+            break
+        following = page.get("next_offset")
+        if type(following) is not int or following <= offset:
+            partial = "rule continuation did not advance"
+            break
+        offset = following
+        args.update(offset=offset, snapshot=snapshot)
+    if not complete and partial is None:
+        partial = "rule review time budget exhausted"
+    mandatory = [dict(id=key[0], revision=key[1],
+                      status=found.get(key, {}).get("applicability", "unexamined" if not complete or cursor else "not_current"))
+                 for key, row in rules.items() if row["mandatory"]]
+    return dict(status="complete" if complete and not cursor else "incomplete", pages=pages,
+                rules=list(found.values()), mandatory=mandatory,
+                conditions=[dict(condition=condition, rules=identities, judgment=observed.get(condition))
+                            for condition, identities in groups.items()],
+                unclassified=sum(row["applicability"] == "unclassified" for row in found.values()),
+                continuation=(dict(offset=offset, snapshot=snapshot) if not complete and offset and snapshot
+                              and partial in {"rule review time budget exhausted"} else None),
+                **({"reason": partial} if partial else {}))
+
+
+def graph_evidence(store, request):
+    """Read the graph through its existing scoped entry point and retain source pointers."""
+    from . import interface
+
+    tools = {"eng_sk_project_inventory": "project-inventory",
+             "eng_sk_project_roadmap": "project-roadmap",
+             "eng_sk_project_graph_trace": "project-graph-trace"}
+    if (type(request) is not dict or request.get("tool") not in tools
+            or type(request.get("arguments")) is not dict):
+        return dict(status="invalid graph lookup")
+    try:
+        # Exact source bytes and linked records have an independent owner-side expansion.
+        if request["arguments"].get("mode") == "source" or request["arguments"].get("source") is True:
+            return dict(status="graph source bytes require a separate exact read")
+        result = interface.call(store, tools[request["tool"]], dict(request["arguments"]), side="action_service")
+        return project_evidence(result)
+    except CATALOGUE_ERRORS as error:
+        return dict(status="graph read unavailable", reason=type(error).__name__)
+
+
+def claim_identity(provision):
+    """Keep distinct assertions and conditions while grouping mirrors of one source."""
+    if not isinstance(provision, dict):
+        return None
+    names = ("edition", "locator", "subject", "assertion", "conditions", "scope", "proof", "origin")
+    if not all(name in provision and provision[name] is not None for name in names):
+        return None
+    assertion = {name: provision[name] for name in names if name != "origin"}
+    return dict(id=digest(assertion), origin=provision["origin"], **assertion)
+
+
+def reported_claims(provisions):
+    """Deduplicate copies and retain the original sources and proof pointers."""
+    if type(provisions) is not list:
+        return dict(status="incomplete", missing=["typed claim list"])
+    identities, origins, missing = {}, set(), []
+    for position, row in enumerate(provisions):
+        claim = claim_identity(row)
+        if claim is None or not isinstance(claim["origin"], str) or not claim["origin"]:
+            missing.append(position)
+            continue
+        origins.add(claim["origin"])
+        key = claim["id"], claim["origin"]
+        identities.setdefault(key, claim)
+    return dict(status="reported", claims=list(identities.values()), origins=sorted(origins),
+                missing=missing, proof_status="requires current independent evidence")
+
+
+def reported_interpretation(proposal, exact):
+    """Tie an agent's candidate interpretation to a current quoted passage."""
+    if (type(proposal) is not dict or not isinstance(proposal.get("model"), str)
+            or not isinstance(proposal.get("model_revision"), str) or not isinstance(proposal.get("quote"), str)
+            or not isinstance(proposal.get("assertion"), str) or not isinstance(proposal.get("record_sha256"), str)):
+        return dict(status="unsupported interpretation")
+    for item in exact:
+        receipt = item.get("reply", {})
+        original = receipt.get("result")
+        if receipt.get("record_sha256") != proposal["record_sha256"] or type(original) is not dict:
+            continue
+        spans = [original.get(name) for name in ("statement_text", "summary", "text", "condition")]
+        if proposal["quote"] and any(isinstance(span, str) and span.count(proposal["quote"]) == 1 for span in spans):
+            return dict(status="candidate interpretation", proposal=proposal, source_revision=receipt.get("source_revision"),
+                        evidence="quoted source span matched", applicability="requires independent check")
+    return dict(status="interpretation unsupported by a current exact source")
+
+
+def reuse_context(store, row, query, authority):
+    names = ("question", "scope", "object", "discipline", "specialty", "viewpoint",
+             "premises", "exceptions", "edition", "as_of", "independence", "proof_scope")
+    scope = row["scope"]
+    terms = {name: query.get(name, scope.get(name)) for name in names}
+    return dict(project=store.key, finding_revision=row.get("revision"), authority=authority, **terms)
+
+
+def _catalog(store, query, remaining, until, permit, primary=None, fallback_reason=None):
     from catalog_search import catalog_revision
     from collection_store import Storage
     from mcp_catalog import CATALOG_TOOLS, catalog_dispatch, catalog_metadata, launch_paths, open_until
@@ -81,7 +268,15 @@ def _catalog(store, query, remaining, until, permit):
     state = [dict(kb=alias, status="local route unavailable" if alias in remote else "source absent")
              for alias in sources if alias not in local]
     if not local:
-        return dict(status="no local sources", sources=state)
+        result = dict(status="no local sources", sources=state)
+        meaning = query.get("meaning")
+        if type(meaning) is dict and meaning.get("definition_source") == "contract":
+            from kb.vocabulary_projection import lookup
+
+            def unavailable(_):
+                raise ValueError("catalogue unavailable")
+            result["meanings"] = lookup(meaning, unavailable)
+        return result
     with ExitStack() as stack:
         access = {}
         catalogue, databases = open_until(until, stack, official, project=store.project, selected=local,
@@ -94,12 +289,17 @@ def _catalog(store, query, remaining, until, permit):
         before = {alias: catalog_revision(db, catalogue[alias])[0] for alias, db in databases.items()}
         dispatch = catalog_dispatch(catalogue, resource_query, access)
 
-        def call(name, args):
+        def direct(name, args):
             if _scope(store) != permit:
                 raise ValueError("local knowledge access changed")
             validate_arguments(name, args, CATALOG_TOOLS)
             # Match the ordinary JSON transport, including numeric keys in proof trees.
             return json.loads(json.dumps(dispatch(databases, name, args), ensure_ascii=False, allow_nan=False))
+
+        def exact_current(alias, pin):
+            return alias in databases and catalog_revision(databases[alias], catalogue[alias])[0] == pin
+
+        call = ScopedReader(store, direct, primary, fallback_reason, exact_current=exact_current)
 
         def read(operation):
             try:
@@ -107,6 +307,16 @@ def _catalog(store, query, remaining, until, permit):
             except CATALOGUE_ERRORS as exc:
                 return dict(status="local read failed", error=type(exc).__name__)
 
+        meanings = None
+        if "meaning" in query:
+            wanted = query["meaning"]
+            if type(wanted) is not dict or not isinstance(wanted.get("term"), str):
+                meanings = dict(status="invalid meaning request")
+            elif wanted.get("definition_source") == "contract":
+                from kb.vocabulary_projection import lookup
+                meanings = lookup(wanted, lambda args: direct("meanings", args))
+            else:
+                meanings = read(dict(tool="meanings", arguments=wanted))
         provided = query.get("exact", [])
         exact = [read(entry) for entry in provided] if type(provided) is list else [dict(status="invalid exact list")]
         discovery = None
@@ -115,22 +325,73 @@ def _catalog(store, query, remaining, until, permit):
         if discover and not seconds_left:
             discovery = dict(status="time budget exhausted")
         if discover and databases and seconds_left:
-            args = dict(term=query["term"], sources=sorted(databases), detail="references", access="local",
-                        time_limit=seconds_left, page_size=8)
+            args = dict(term=query["term"], sources=[alias for alias in sources if alias in databases],
+                        detail="references", access="local", time_limit=seconds_left, page_size=8)
+            if query.get("operation_version") == "1":
+                args["operation_version"] = "1"
             cursor = query.get("continuation")
+            expected_reader = "project-mcp" if primary is not None else "direct-local"
+            if args.get("operation_version") == "1" and isinstance(cursor, dict):
+                if cursor.get("reader") != expected_reader or cursor.get("source_revisions") != before:
+                    return dict(status="catalogue continuation changed", sources=state, source_revisions=before,
+                                exact=exact, discovery=dict(status="incomplete", reason="restart the original query under current access"))
             if type(cursor) is dict:
                 args.update({key: cursor[key] for key in ("snapshot", "offset") if key in cursor})
             try:
                 reply = call("search_kbs", args)
+                observed = source_revisions(reply)
                 selected = {key: reply[key] for key in ("matches", "sources", "page", "outcome", "gaps", "recovery")
                             if key in reply}
-                discovery = (dict(status="candidates require applicability review", **selected)
-                             if project_evidence(selected) == selected else dict(status="source content restricted"))
+                if any(before.get(alias) != revision for alias, revision in observed.items()):
+                    discovery = dict(status="incomplete", reason="reader source revision differs from local scope")
+                elif project_evidence(selected) != selected:
+                    discovery = dict(status="source content restricted")
+                else:
+                    discovery = dict(status="candidates require applicability review", **selected)
+                    next_page = reply.get("page", {}).get("cursor")
+                    if next_page and discovery.get("matches"):
+                        discovery["continuation"] = dict(next_page, reader=call.receipts[-1]["backend"],
+                                                         source_revisions=before)
             except CATALOGUE_ERRORS as exc:
                 discovery = dict(status="catalogue search failed", error=type(exc).__name__)
 
         rule = read(query["rule"]) if "rule" in query else None
+        procedure = read(dict(tool="select", arguments=query["procedure"])) if "procedure" in query else None
+        duty_review = None
+        if "rule_review" in query:
+            review_request = query["rule_review"]
+            if type(review_request) is dict and review_request.get("kb") in databases:
+                duty_review = review_rules(call, review_request, remaining)
+            else:
+                duty_review = dict(status="incomplete", reason="rule review source unavailable")
         impact = read(query["impact"]) if "impact" in query else None
+        evaluation = None
+        if "evaluation" in query:
+            ask = query["evaluation"]
+            selected = (procedure or {}).get("reply", {}).get("result", [])
+            original = query.get("procedure", {})
+            same_scope = (type(ask) is dict and type(original) is dict and ask.get("kb") == original.get("kb")
+                          and all(ask.get(key) == original.get(key) for key in ("scope", "facts", "as_of", "snapshot")))
+            matched = next((row for row in selected if same_scope and row.get("id") == ask.get("id")
+                            and row.get("rev") == ask.get("rev") and row.get("outcome") != "UNDETERMINED"), None)
+            evaluation = (dict(status="existing selection evaluation", reply=matched) if matched else
+                          read(dict(tool="evaluate", arguments=ask)))
+        semantic = None
+        if query.get("semantic") is True:
+            if not local_models.settings()["vectors"]:
+                semantic = dict(status="disabled")
+            elif remaining() and isinstance(query.get("term"), str):
+                try:
+                    candidate = call("search_kbs", dict(sources=[alias for alias in sources if alias in databases],
+                                                        term=query["term"], mode="semantic", detail="references",
+                                                        access="local", time_limit=remaining(), page_size=8))
+                    proposed = dict(status="candidate only", matches=candidate.get("matches", []),
+                                    source_states=candidate.get("sources", []), page=candidate.get("page"))
+                    semantic = proposed if project_evidence(proposed) == proposed else dict(status="restricted")
+                except CATALOGUE_ERRORS as error:
+                    semantic = dict(status="unavailable", reason=type(error).__name__)
+            else:
+                semantic = dict(status="unavailable", reason="term or time budget unavailable")
         if launch_paths(None, None) != (configured, official) or Storage(store.project).text != storage.text:
             return dict(status="catalogue configuration changed")
         if any(catalog_revision(db, catalogue[alias])[0] != before[alias] for alias, db in databases.items()):
@@ -138,7 +399,10 @@ def _catalog(store, query, remaining, until, permit):
             # executes outside this catalogue operation.
             return dict(status="catalogue revision changed")
         return dict(status="read", sources=state, source_revisions=before,
-                    exact=exact, discovery=discovery, rule=rule, impact=impact)
+                    exact=exact, discovery=discovery, rule=rule, impact=impact,
+                    **({key: value for key, value in dict(meanings=meanings, procedure=procedure,
+                        duty_review=duty_review, evaluation=evaluation, semantic=semantic).items() if value is not None}),
+                    reads=call.receipts)
 
 
 def investigate(store, row, *, seconds=2):
@@ -152,6 +416,9 @@ def investigate(store, row, *, seconds=2):
         return dict(status="no scoped knowledge request")
     if project_evidence(query) != query or project_evidence(software) != software:
         return dict(status="request content restricted")
+    if query.get("needed") is False and type(software) is not dict:
+        reason = query.get("reason")
+        return dict(status="not requested", reason=reason if isinstance(reason, str) else "existing evidence sufficient")
     if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
         return dict(status="time budget exhausted")
     permit = _scope(store)
@@ -166,7 +433,8 @@ def investigate(store, row, *, seconds=2):
     sources = query.get("sources")
     if type(sources) is list and sources and all(isinstance(alias, str) and alias for alias in sources):
         try:
-            result["catalogue"] = _catalog(store, query, remaining, until, permit)
+            with project_mcp(store, remaining) as (primary, fallback):
+                result["catalogue"] = _catalog(store, query, remaining, until, permit, primary, fallback)
         except CATALOGUE_ERRORS as exc:
             result["catalogue"] = dict(status="catalogue unavailable", error=type(exc).__name__)
     if isinstance(query.get("recall"), str) and remaining() and _scope(store) == permit:
@@ -182,17 +450,25 @@ def investigate(store, row, *, seconds=2):
     if isinstance(query.get("term"), str) and remaining() and _scope(store) == permit:
         try:
             enabled = local_models.settings()["classifier"]
-            match = local_models.classify(query["term"], timeout=min(remaining(), 0.25)) if enabled else None
+            match = local_models.classify_loaded(query["term"], timeout=min(remaining(), 0.25)) if enabled else None
             result["classifier"] = dict(status="used" if match else "unavailable" if enabled else "disabled")
             if match:
                 result["classifier"]["suggestions"] = project_evidence(match)
         except CATALOGUE_ERRORS as exc:
             result["classifier"] = dict(status="unavailable", error=type(exc).__name__)
+    if "graph" in query and remaining() and _scope(store) == permit:
+        result["graph"] = graph_evidence(store, query["graph"])
+    if "claims" in query:
+        result["reported_claims"] = reported_claims(query["claims"])
+    if "interpretation" in query:
+        result["interpretation"] = reported_interpretation(query["interpretation"], result.get("catalogue", {}).get("exact", []))
     if type(software) is dict and remaining() and _scope(store) == permit:
         from .software_inventory import read
 
         result["software_inventory"] = read(store, software, until=until)
     if _scope(store) != permit:
         return dict(status="local knowledge access changed")
-    result["request"] = digest([store.key, store.session, query, software, permit])
+    context = reuse_context(store, row, query, permit)
+    result["request"] = digest([store.key, store.session, context, query, software])
+    result["evidence_scope"] = context
     return result

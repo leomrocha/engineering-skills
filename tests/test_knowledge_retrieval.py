@@ -81,6 +81,117 @@ class Investigation(unittest.TestCase):
         self.assertEqual(read["catalogue"]["discovery"]["matches"][0]["kb"], "rated")
         self.assertIn("status", read["recall"])
 
+    def test_versioned_exact_lookup_reuses_a_current_pin_once(self):
+        self.catalog(dict(rated=self.database("rated", body="Connector resistance 5 mohm.")))
+        first = self.investigate(sources=["rated"], term="connector", operation_version="1")["catalogue"]
+        pointer = first["discovery"]["matches"][0]["expand"]
+        self.assertEqual(pointer["arguments"]["operation_version"], "1")
+        reply = self.investigate(sources=["rated"], exact=[pointer, pointer])["catalogue"]
+        self.assertEqual(reply["exact"][0]["reply"], reply["exact"][1]["reply"])
+        self.assertEqual([row["backend"] for row in reply["reads"]], ["direct-local", "reused-exact"])
+
+    def test_typed_rule_review_can_find_mandatory_rule_after_first_page(self):
+        with closing(rules.base(reasoned=False)) as source, closing(sqlite3.connect(self.project / "case.sqlite3")) as target:
+            source.backup(target)
+        path = self.project / "case.sqlite3"
+        self.catalog(dict(case=path))
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executemany("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) "
+                           "VALUES(?,1,'case',?,?,?)",
+                           [("early", "An outage is observed.", "Review the outage.", rules.P),
+                            ("late", "A cabinet has a bent door.", "Inspect the hinge.", rules.P)])
+            pins = db.execute("SELECT rule_id,version FROM kb_inference_rule WHERE kind='case' ORDER BY rule_id").fetchall()
+        found = self.investigate(sources=["case"], rule_review=dict(
+            kb="case", task="Review the observed outage", scope={"discipline": "software"}, page_size=1,
+            declared=[dict(id=ident, revision=revision, scope={"discipline": "software"}, mandatory=True)
+                      for ident, revision in pins]))["catalogue"]["duty_review"]
+        self.assertGreater(len(found["pages"]), 1)
+        self.assertEqual(found["status"], "complete")
+        self.assertTrue(all(row["status"] == "candidate" for row in found["mandatory"]))
+        self.assertTrue(all(row.get("version") for row in found["rules"]))
+
+    def test_partial_rule_page_retains_earned_candidates(self):
+        from harness.knowledge_retrieval import review_rules
+
+        pages = iter((1, 0))
+        def page(name, args):
+            self.assertEqual(name, "find_rules")
+            return dict(result=dict(page=dict(offset=0, total=2, snapshot="pin", has_more=True, next_offset=1),
+                                    entries=[dict(rules=[dict(rule_id="known", version=1, condition="exact")])]))
+
+        found = review_rules(page, dict(kb="case", task="observed", scope={"purpose": "test"},
+                                       declared=[dict(id="later", revision=1, scope={}, mandatory=True)]),
+                             lambda: next(pages, 0))
+        self.assertEqual(found["status"], "incomplete")
+        self.assertEqual(found["rules"][0]["rule_id"], "known")
+        self.assertEqual(found["mandatory"][0]["status"], "unexamined")
+        self.assertEqual(found["continuation"], dict(offset=1, snapshot="pin"))
+
+    def test_transport_fallback_checks_revision_and_refuses_foreign_cursor(self):
+        from harness.knowledge_transport import ScopedReader, TransportUnavailable
+
+        faults = []
+        def primary(operation, args):
+            if operation == "list_kbs":
+                return dict(aliases=[dict(kb="engineering", revision="same")]), 100
+            raise TransportUnavailable("reader interrupted")
+
+        def direct(operation, args):
+            faults.append(operation)
+            return (dict(aliases=[dict(kb="engineering", revision="different")]) if operation == "list_kbs"
+                    else dict(matches=[]))
+
+        with self.assertRaisesRegex(TransportUnavailable, "revision"):
+            adapter = ScopedReader(self.store, direct, primary)
+            adapter("list_kbs", {"aliases": ["engineering"]})
+            adapter("search_kbs", {"sources": ["engineering"]})
+        self.assertEqual(faults, ["list_kbs"])
+        with self.assertRaisesRegex(TransportUnavailable, "continuation reader"):
+            adapter("search_kbs", {"sources": ["engineering"], "offset": 1, "snapshot": "pin"})
+        self.assertEqual(faults, ["list_kbs"])
+
+    def test_no_model_start_or_knowledge_call_for_unneeded_read(self):
+        from harness import local_models
+
+        with patch.object(local_models, "settings", return_value={"classifier": True}), patch.object(
+            local_models, "exchange", side_effect=FileNotFoundError), patch.object(local_models, "start") as start:
+            self.assertIsNone(local_models.classify_loaded("Check requirements"))
+            start.assert_not_called()
+        with patch.object(knowledge_retrieval, "_catalog") as reader:
+            value = self.investigate(sources=["rated"], needed=False, reason="Existing checked evidence applies")
+        self.assertEqual(value["status"], "not requested")
+        reader.assert_not_called()
+        private = self.investigate(sources=["rated"], needed=False, reason="?token=fixture-restricted")
+        self.assertEqual(private, {"status": "request content restricted"})
+
+    def test_primary_search_cannot_join_a_different_source_revision(self):
+        from contextlib import contextmanager
+
+        self.catalog(dict(rated=self.database("rated", body="Connector resistance 5 mohm.")))
+
+        @contextmanager
+        def wrong_reader(store, remaining):
+            def primary(operation, args):
+                self.assertEqual(operation, "search_kbs")
+                return dict(sources=[dict(kb="rated", revision="different")], matches=[]), 400
+            yield primary, None
+
+        with patch.object(knowledge_retrieval, "project_mcp", wrong_reader):
+            catalogue = self.investigate(sources=["rated"], term="connector")["catalogue"]
+        self.assertEqual(catalogue["discovery"],
+                         {"status": "incomplete", "reason": "reader source revision differs from local scope"})
+
+    def test_claim_scope_keeps_two_clauses_and_one_original_source(self):
+        common = dict(edition="A", subject="flange", scope="engineering", assertion="required",
+                      proof="source-v1", origin="document-original")
+        first = dict(common, locator="§1", conditions={"temperature": "20 degC"})
+        second = dict(common, locator="§2", conditions={"temperature": "40 degC"})
+        # The mirror carries the exact original locator and proof pin.
+        receipt = knowledge_retrieval.reported_claims([first, second, dict(first, mirror="copy")])
+        self.assertEqual(len(receipt["claims"]), 2)
+        self.assertEqual(receipt["origins"], ["document-original"])
+        self.assertEqual(receipt["proof_status"], "requires current independent evidence")
+
     def test_restricted_request_and_wrong_binding(self):
         self.catalog(dict(rated=self.database("rated")))
         refused = self.investigate(sources=["rated"], recall="fixture", exact=[dict(private=True, claim="hidden")])
