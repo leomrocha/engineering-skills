@@ -133,12 +133,12 @@ class ProjectInventoryTests(unittest.TestCase):
 
     def test_large_admitted_source_has_exact_paged_bytes_and_stale_continuation(self):
         path = self.project / "docs/large.bin"
-        data = bytes(range(251)) * ((inventory.SOURCE_MAX // 251) + 1)
+        data = bytes(range(251)) * ((1_048_576 // 251) + 1)
         path.write_bytes(data)
         self.git("add", "docs/large.bin")
         self.refresh()
         large, = inventory.read(self.store, mode="records", path="docs/large.bin", kind="source_file")["records"]
-        self.assertEqual((large["status"], large["source_sha256"], large["source_bytes"]), ("oversized", digest(data), len(data)))
+        self.assertEqual((large["status"], large["source_sha256"], large["source_bytes"]), ("metadata_only", digest(data), len(data)))
         first = self.mcp(large["source_lookup"]["arguments"])[2]["result"]["structuredContent"]
         self.assertEqual(b64decode(first["data"]), data[:8192])
         self.assertEqual(first["total_bytes"], len(data))
@@ -155,6 +155,29 @@ class ProjectInventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "revision changed during continuation"):
             interface.call(self.store, "project-inventory", second["next"]["arguments"])
         self.assertEqual(inventory.read(self.store, mode="source", path="docs/README.md")["status"], "FOUND")
+
+    def test_large_jsonl_and_delimited_sources_return_counts_without_copying_values(self):
+        name = "docs/example.jsonl"
+        line = '{"sample":"invented field value", "payload":"' + ("x" * 1024) + '"}\n'
+        self.write(name, (line * 1100) + "{broken}\n\n" + line)
+        self.write("docs/table.tsv", 'name\tvalue\n"two\nlines"\t3\n')
+        self.write("docs/large-document.md", "# Before\n\n" + ("line\n" * 215_000) + "\n# After\n")
+        self.git("add", name, "docs/table.tsv", "docs/large-document.md")
+        self.refresh()
+        entries = self.mcp(dict(mode="records", path=name))[2]["result"]["structuredContent"]["records"]
+        self.assertNotIn("invented field value", json.dumps(entries))
+        summary = next(row["declaration"] for row in entries if "declaration" in row)
+        self.assertEqual(summary["counts"], dict(valid_values=1101, invalid_values=1, blank_lines=1, physical_lines=1103))
+        self.assertGreater(summary["location"]["end_byte"], 1_048_576)
+        self.assertEqual(next(row["gap"]["location"]["start_line"] for row in entries
+                              if isinstance(row.get("gap"), dict)), 1101)
+        counts = inventory.read(self.store, mode="records", path="docs/table.tsv", kind="parsed_declaration")["records"][0]
+        self.assertEqual(counts["declaration"]["counts"], dict(valid_rows=2, min_columns=2, max_columns=2,
+                                           unclassified_physical_lines=0, physical_lines=3))
+        md = inventory.read(self.store, mode="records", path="docs/large-document.md", kind="parsed_declaration")["records"]
+        self.assertTrue(any(row["declaration"].get("anchor") == "after" for row in md))
+        source = inventory.read(self.store, mode="source", path=name)
+        self.assertIn("invented field value", b64decode(source["data"]).decode())
 
     def test_native_reads_are_available_without_roadmap_or_spannercg(self):
         published = self.refresh()
@@ -344,7 +367,7 @@ class ProjectInventoryTests(unittest.TestCase):
         self.write("docs/unknown.bin", "raw unparsed source")
         large = self.write("docs/oversized.txt", "")
         with large.open("wb") as stream:
-            stream.truncate(inventory.SOURCE_MAX + 1)
+            stream.truncate(1_048_577)
         self.git("add", "docs/unknown.bin", "docs/oversized.txt")
         extractor = inventory.project_extract.extract
 
@@ -359,7 +382,7 @@ class ProjectInventoryTests(unittest.TestCase):
             rows = inventory.read(self.store, mode="coverage", path=path)["records"]
             return rows[0]
         self.assertEqual(coverage("docs/unknown.bin")["status"], "metadata_only")
-        self.assertEqual(coverage("docs/oversized.txt")["status"], "oversized")
+        self.assertEqual(coverage("docs/oversized.txt")["status"], "metadata_only")
         partial = coverage("pkg/commands.py")
         self.assertEqual(partial["status"], "partial")
         self.assertEqual(partial["native_status"], "parsed")
@@ -374,8 +397,8 @@ class ProjectInventoryTests(unittest.TestCase):
         self.assertEqual(binary["reason"], "no content extractor in this inventory version")
         self.assertEqual(binary["expected_operation"], "exact-source-and-metadata")
         self.assertEqual(binary["responsible_owner"], "project-extraction-owner")
-        self.assertIn("byte limit", entries["docs/oversized.txt"]["reason"])
-        self.assertEqual(entries["docs/oversized.txt"]["responsible_owner"], "project-inventory-owner")
+        self.assertEqual(entries["docs/oversized.txt"]["reason"], "no content extractor in this inventory version")
+        self.assertEqual(entries["docs/oversized.txt"]["responsible_owner"], "project-extraction-owner")
 
     def test_dependency_only_change_invalidates_cached_extraction(self):
         self.refresh()

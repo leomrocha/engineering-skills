@@ -223,6 +223,12 @@ def _stream_stamp(info):
     return [info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink]
 
 
+def inspect_source(store, scope, name, reader):
+    """Read one direct permitted file and verify its identity before returning."""
+    with _opened_source(store, scope, name) as (stream, info):
+        return reader(stream, info.st_size)
+
+
 def source_bytes(store, scope, name, maximum):
     """Read an authorized regular file within the caller's in-memory budget."""
     with _opened_source(store, scope, name) as (stream, info):

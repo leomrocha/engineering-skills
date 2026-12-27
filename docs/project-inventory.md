@@ -2,7 +2,7 @@
 
 The project inventory reads the tracked files and individually named private source files that the owner scope permits. It retains a source pin and selected declarations from each supported file. It keeps original text at the owning file. The source reader checks the path, revision and digest before returning any bytes. A file with incomplete extraction remains available through that same reader when policy permits.
 
-Admission covers every eligible path in the owner selection. A parser can leave an oversized, unsupported or partially parsed record while the original remains directly readable. Use the `next` arguments from `project-inventory` in source mode to read consecutive bytes under the same exact source pin. A changed source or withdrawn access stops that continuation. A coverage reply names the visible population, its extraction gaps and its separately unobserved runtime evidence.
+Admission covers every eligible path in the owner selection. An unsupported format or a parser failure has an explicit reason while the original remains directly readable. The source size alone excludes no file. Use the `next` arguments from `project-inventory` in source mode to read consecutive bytes under the same exact source pin. A changed source or withdrawn access stops that continuation. A coverage reply names the visible population, its extraction gaps and its separately unobserved runtime evidence.
 
 ```mermaid
 flowchart LR
@@ -23,6 +23,7 @@ The parser and evidence class describe the check that ran.
 | Python | Python AST definitions, imports and lexically resolved calls through explicit module receivers. The reader converts AST offsets to the original source encoding. | A local binding, changed receiver, ambiguous module, unknown member or unavailable source can leave a call unresolved. The reader records native and structured status separately. Static calls establish no runtime execution. |
 | JavaScript and TypeScript | Tree-sitter declarations and relative imports. | Package and dynamic call resolution require separate evidence. |
 | Bash and SQL | Tree-sitter Bash commands, literal heredoc spans and generic SQL statements. | The reader does not run shell or SQL. Dialect semantics and runtime behavior require separate evidence. |
+| JSON Lines, CSV and TSV | Streamed UTF-8 records, exact source spans, row counts and structural checks. | The graph keeps counts and a source link. It retains no field values. Invalid input reports an explicit gap. |
 | JSON, YAML and TOML | Selected declarations, manifest paths and source pointers. The `uv.lock` reader records the bounded TOML header. Duplicate field names produce an extraction gap. | The reader does not interpret arbitrary configuration values or infer installed dependencies. |
 
 A caller without a parser receives a scope-limited fallback or an explicit extraction gap. A Python syntax result can remain available while structured extraction reports a gap. The source record then reports partial coverage. Markdown falls back to outer fences and ATX headings. The reader records source locations using one-based line numbers and zero-based, end-exclusive byte offsets. A structured declaration may cite the containing record and its JSON pointer. A Markdown inline link cites its containing source block. Use the owner’s source reader to inspect the exact text at that location.

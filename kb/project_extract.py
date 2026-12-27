@@ -2,21 +2,27 @@
 
 import ast
 from bisect import bisect_right
+import csv
+import hashlib
 from importlib.metadata import version
 from io import BytesIO
 import json
 from pathlib import PurePosixPath
 import posixpath
 import re
+from threading import Lock
 import tomllib
 from tokenize import detect_encoding
 from urllib.parse import unquote, urlsplit
 
-PRODUCER_VERSION = "3"
+PRODUCER_VERSION = "4"
+STREAM_FAMILIES = {"jsonl", "csv", "tsv"}
+_CSV_LIMIT = Lock()
 FAMILY = {
     ".md": "markdown", ".py": "python", ".json": "json", ".yaml": "yaml", ".yml": "yaml",
     ".toml": "toml", ".js": "javascript", ".ts": "typescript", ".tsx": "typescript",
     ".sh": "bash", ".bash": "bash", ".sql": "sql",
+    ".jsonl": "jsonl", ".ndjson": "jsonl", ".csv": "csv", ".tsv": "tsv",
 }
 LOCKED_PARSERS = frozenset({"markdown", "yaml", "javascript", "typescript", "bash", "sql"})
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})([^\r\n]*)")
@@ -33,6 +39,96 @@ SKILL_SCRIPT = re.compile(r"(?:\$\{?SKILL_DIR\}?|SKILL_DIR)/(scripts/[A-Za-z0-9_
 def source_family(path):
     pp = PurePosixPath(path)
     return "uv-lock" if pp.name == "uv.lock" else FAMILY.get(pp.suffix.casefold())
+
+
+class _SequenceRead:
+    def __init__(self, path, stream, check):
+        self.path, self.stream, self.check = path, stream, check
+        self.digest = hashlib.sha256()
+        self.line, self.start, self.stop = 0, 0, 0
+
+    def __iter__(self):
+        for raw in self.stream:
+            self.check()
+            self.digest.update(raw)
+            self.line += 1
+            self.start, self.stop = self.stop, self.stop + len(raw)
+            yield raw
+
+    def text(self, raw):
+        return raw.decode("utf-8-sig" if self.line == 1 else "utf-8")
+
+    def location(self, start_line=1, start_byte=0):
+        return dict(path=self.path, start_line=start_line, end_line=max(start_line, self.line),
+                    start_byte=start_byte, end_byte=self.stop)
+
+
+def _non_json_constant(_):
+    raise ValueError("non-JSON numeric constant")
+
+
+def _jsonl(scan):
+    counts = dict(valid_values=0, blank_lines=0, invalid_values=0)
+    first_invalid = None
+    for raw in scan:
+        if not raw.strip():
+            counts["blank_lines"] += 1
+            continue
+        try:
+            json.loads(scan.text(raw), object_pairs_hook=unique_fields, parse_constant=_non_json_constant)
+        except (ValueError, RecursionError, MemoryError):
+            if first_invalid is None:
+                first_invalid = scan.location(scan.line, scan.start)
+            counts["invalid_values"] += 1
+        else:
+            counts["valid_values"] += 1
+    gaps = [dict(reason="JSON Lines values invalid or could not be decoded", location=first_invalid,
+                 count=counts["invalid_values"])] if first_invalid else []
+    return counts, gaps
+
+
+def _delimited(scan, delimiter, size):
+    counts = dict(valid_rows=0, min_columns=None, max_columns=None, unclassified_physical_lines=0)
+    gaps = []
+    from_line, from_byte = 1, 0
+    # The standard reader has a process default field limit. Set it to the observed source size so an
+    # eligible row is not dropped by that default, then restore it for other readers.
+    with _CSV_LIMIT:
+        previous_limit = csv.field_size_limit(max(csv.field_size_limit(), size))
+        try:
+            source = (scan.text(raw) for raw in scan)
+            for row in csv.reader(source, delimiter=delimiter, strict=True):
+                fields = len(row)
+                counts["valid_rows"] += 1
+                smallest, largest = counts["min_columns"], counts["max_columns"]
+                counts["min_columns"] = fields if smallest is None else min(smallest, fields)
+                counts["max_columns"] = fields if largest is None else max(largest, fields)
+                from_line, from_byte = scan.line + 1, scan.stop
+        except (UnicodeError, csv.Error, MemoryError):
+            for _ in scan:
+                pass
+            counts["unclassified_physical_lines"] = scan.line - from_line + 1
+            gaps.append(dict(reason="Delimited row could not be checked; subsequent row boundaries are uncertain",
+                             location=scan.location(from_line, from_byte),
+                             count=counts["unclassified_physical_lines"]))
+        finally:
+            csv.field_size_limit(previous_limit)
+    return counts, gaps
+
+
+def extract_stream(path, stream, *, size, check=lambda: None):
+    """Check every input row without retaining field values or constructing a dataset copy."""
+    family = source_family(path)
+    if family not in STREAM_FAMILIES:
+        raise ValueError("no streaming inventory reader for the source family")
+    scan = _SequenceRead(path, stream, check)
+    counts, gaps = _jsonl(scan) if family == "jsonl" else _delimited(scan, "\t" if family == "tsv" else ",", size)
+    counts["physical_lines"] = scan.line
+    record = dict(kind="delimited-source-summary", key=f"{family}-structure", role=role_of(path),
+                  location=scan.location(), counts=counts)
+    result = dict(parser=f"stdlib-{family}", parser_version=PRODUCER_VERSION, language=family,
+                  status="partial" if gaps else "complete", records=[record], links=[], gaps=gaps)
+    return scan.digest.hexdigest(), result
 
 
 def relative_target(path, raw):
@@ -396,6 +492,8 @@ def dialect_structure(source):
 def extract(path, data, *, qualified=LOCKED_PARSERS):
     """Extract normal source structure after the caller checks permission. Keep original bytes at their owner."""
     family = source_family(path) or "unknown"
+    if family in STREAM_FAMILIES:
+        return extract_stream(path, BytesIO(data), size=len(data))[1]
     source = Source(path, data, family)
     parser = "none"
     try:

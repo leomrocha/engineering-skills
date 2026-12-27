@@ -7,6 +7,7 @@ from collections import Counter, deque
 from contextlib import closing, contextmanager
 import json
 from importlib.metadata import PackageNotFoundError, version
+from io import BytesIO
 import os
 from pathlib import Path
 import re
@@ -26,7 +27,7 @@ SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "project-inventory.
 NATIVE_VERSION = "2"
 PRODUCER_DISTRIBUTIONS = ("markdown-it-py", "PyYAML", "tree-sitter", "tree-sitter-javascript",
                           "tree-sitter-typescript", "tree-sitter-bash", "tree-sitter-sql")
-SOURCE_MAX = 1_048_576
+SOURCE_BLOCK_BYTES = 1_048_576
 BINARY_SOURCE_SUFFIXES = frozenset({".bin", ".db", ".sqlite", ".sqlite3", ".pdf", ".png", ".jpeg", ".jpg",
                                     ".webp", ".ico", ".zip", ".gz", ".whl", ".tar", ".so"})
 PAGE_MAX = 200
@@ -113,14 +114,12 @@ def _source_census(revision, tree, tracked, scope, files):
         named_private = name in scope.get("private_sources", ())
         origin = "git-index" if name in tracked else "explicit-private" if named_private else "git-tree"
         source_tree = tree.get(name)
-        tree_size = source_tree["bytes"] if source_tree else None
         suffix = path.suffix.lower()
         family = project_extract.source_family(name)
         row = dict(path=name, origin=origin, tree=source_tree, index=tracked.get(name, []), owner="project",
                    privacy="named-private-source" if in_private_root else "tracked-project-source",
                    parser_family=family, source_role=project_extract.role_of(name),
                    possible_binary_format=suffix in BINARY_SOURCE_SUFFIXES,
-                   tree_over_byte_limit=tree_size > SOURCE_MAX if tree_size is not None else None,
                    reader="owner-private-census", expected_operation="metadata-review")
         if not graph.visible(scope, name):
             if any(graph._contains(prefix, name) for prefix in scope["exclude"]):
@@ -145,8 +144,8 @@ def _source_census(revision, tree, tracked, scope, files):
             reason = source.get("gap")
             retry = "source, parser or owner scope changes"
             responsible = "project-inventory-owner"
-            if status in {"unreadable", "oversized"}:
-                retry = "source becomes a readable bounded input under the same owner scope"
+            if status == "unreadable":
+                retry = "source becomes a readable direct file under the same owner scope"
             elif status in {"partial", "metadata_only"}:
                 responsible = "project-extraction-owner"
                 retry = "qualified extraction covers the missing format or content"
@@ -159,26 +158,48 @@ def _source_census(revision, tree, tracked, scope, files):
                 population="Pinned Git tree, Git index and owner-named private sources", records=rows)
 
 
+def _parser_input(stream, until):
+    body = BytesIO()
+    for block in _budgeted(iter(lambda: stream.read(SOURCE_BLOCK_BYTES), b""), until):
+        body.write(block)
+    return body.getvalue()
+
+
 def _sources(store, scope, *, names=None, until=None, collect_bodies=True):
     files, bodies = {}, {}
     paths = _paths(store, scope, until) if names is None else names
     for name in _budgeted(paths, until):
+        family = project_extract.source_family(name)
         try:
-            raw = graph.source_bytes(store, scope, name, SOURCE_MAX)
-            if raw is None:
-                large = graph.source_page(store, scope, name, maximum=0, until=until)
+            if not collect_bodies or family is None or family in project_extract.STREAM_FAMILIES:
+                value = graph.source_page(store, scope, name, maximum=0, until=until)
+                sha, size = value["digest"], value["size"]
+                if collect_bodies and family in project_extract.STREAM_FAMILIES:
+                    bodies[name] = None
+            else:
+                def parse_input(stream, size):
+                    try:
+                        raw = _parser_input(stream, until)
+                    except MemoryError:
+                        return None
+                    return digest(raw), size, raw
+
+                observed = graph.inspect_source(store, scope, name, parse_input)
+                if observed is None:
+                    value = graph.source_page(store, scope, name, maximum=0, until=until)
+                    sha, size = value["digest"], value["size"]
+                    reason = "available memory could not hold the syntax parser input; exact bytes remain available by page"
+                    bodies[name] = dict(parser="none", parser_version=project_extract.PRODUCER_VERSION,
+                                        status="partial", records=[], links=[], gaps=[dict(reason=reason)])
+                else:
+                    sha, size, bodies[name] = observed
         except (graph.SourceChanged, TimeoutError):
             raise
         except (OSError, ValueError):
+            bodies.pop(name, None)
             files[name] = dict(status="unreadable", digest=None, gap="source unavailable or not a direct regular file")
             continue
-        if raw is None:
-            files[name] = dict(status="oversized", digest=large["digest"], source_bytes=large["size"],
-                               gap="source exceeds the in-memory parser byte limit; exact bytes remain available by page")
-            continue
-        files[name] = dict(status="metadata_only", digest=digest(raw), source_bytes=len(raw))
-        if collect_bodies and project_extract.source_family(name):
-            bodies[name] = raw
+        files[name] = dict(status="metadata_only", digest=sha, source_bytes=size)
     return files, bodies
 
 
@@ -246,11 +267,11 @@ def _trees(files, bodies, until=None, *, cached=None):
     cached = cached or {}
     trees = {}
     for name, raw in _budgeted(bodies.items(), until):
-        if not name.endswith(".py"):
+        if not name.endswith(".py") or not isinstance(raw, bytes):
             continue
         try:
             trees[name] = None if name in cached else ast.parse(raw)
-        except (SyntaxError, ValueError, UnicodeError):
+        except (SyntaxError, ValueError, UnicodeError, MemoryError):
             files[name].update(status="partial", extractor="native-python", gap="Python source could not be parsed")
         else:
             files[name].update(status="parsed", extractor="native-python")
@@ -260,7 +281,7 @@ def _trees(files, bodies, until=None, *, cached=None):
     return trees
 
 
-def _parsed(files, bodies, measurements, previous, until=None):
+def _parsed(store, scope, files, bodies, measurements, previous, until=None):
     reused = 0
     for name, raw in _budgeted(bodies.items(), until):
         row = files[name]
@@ -271,9 +292,16 @@ def _parsed(files, bodies, measurements, previous, until=None):
             if pin == row["digest"]:
                 result = json.loads(cached)
                 reused += 1
+            elif raw is None:
+                def inspect(stream, size):
+                    return project_extract.extract_stream(name, stream, size=size,
+                                                          check=lambda: _time_left(until) if until is not None else None)
+
+                source_digest, result = graph.inspect_source(store, scope, name, inspect)
+                require(source_digest == row["digest"], "source changed during streaming extraction")
             else:
-                result = project_extract.extract(name, raw)
-        except (RecursionError, RuntimeError, OverflowError):
+                result = raw if isinstance(raw, dict) else project_extract.extract(name, raw)
+        except (RecursionError, RuntimeError, OverflowError, MemoryError):
             files[name].update(status="partial", structured_status="failed",
                                gap="structured extraction failed within this source")
             continue
@@ -505,8 +533,7 @@ def _bootstrap(store, scope):
         return
     with closing(db):
         yield db, dict(status="admitted", source_revision=config["source_revision"],
-                       producer_revision=config["producer_revision"], snapshot_digest=config["digest"],
-                       size_limit=SOURCE_MAX)
+                       producer_revision=config["producer_revision"], snapshot_digest=config["digest"])
         require(observed == _bootstrap_stamp(path), "SpannerCG snapshot changed during extraction")
 
 
@@ -695,7 +722,7 @@ def refresh(store, update_id, *, until=None, names=None, admit=None):
                     native_cache = _cached_native(prior, files, parser_pin)
             trees = _trees(files, bodies, until, cached=native_cache)
             parsed = {}
-            reused = _parsed(files, bodies, parsed, cached, until)
+            reused = _parsed(store, scope, files, bodies, parsed, cached, until)
             inventory = _Inventory(store, scope, files)
             inventory.seed()
             native, reused_native = _native(inventory, trees, until, cached=native_cache, bodies=bodies)
