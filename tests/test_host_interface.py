@@ -607,7 +607,8 @@ class ContractTests(Host):
             "summary": dict(request_id="read"), "contract": {}, "procedure.inspect": dict(request_id="read"), "procedure.catalogue": {},
             "procedure.show": dict(id=name), "procedure.searches": {},
         }
-        reading = {key for key, row in interface.known().items() if row["effect"] == "read"}
+        reading = {key for key, row in interface.known().items()
+                   if row["effect"] == "read" and not row.get("requires_project_graph")}
         self.assertEqual(reading - given.keys(), {"plan", "evaluate", "pi.view"})
         for key, value in given.items():
             with self.subTest(key):

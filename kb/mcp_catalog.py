@@ -28,6 +28,7 @@ from resource_store import BASE_TABLES, public_only, read_json, verify_common
 import rule_search
 from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
+from one_database import project_graph_path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 CANONICAL_FILE = PACKAGE / 'kb/mcp-catalog.json'
@@ -902,6 +903,7 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False, sto
     complete = [data_root / rel for rel in canonical.values()] if data_root else []
     paths = {name: installed_file(data_root / rel) if data_root else None for name, rel in canonical.items()}
     unused = {mini_file(path) for path in complete if installed_file(path) == path}
+    extra = {name: rel for name, rel in extra.items() if not project_graph_path(config.parent / rel)}
     paths.update({name: config.parent / rel for name, rel in extra.items()})
     discoveries = {}
     settings_record = {}
@@ -919,6 +921,12 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False, sto
     if storage:
         storage.plan([*canonical, *extra], paths, discoveries,
                      {name: data_root / rel for name, rel in canonical.items()} if data_root else {})
+        for alias, route in list(storage.routes.items()):
+            places = (paths.get(alias), route.file, route.offline_copy)
+            if any(path is not None and project_graph_path(path) for path in places):
+                storage.routes.pop(alias)
+                paths.pop(alias, None)
+                discoveries.pop(alias, None)
     return canonical, paths, extensions, discoveries, settings_record
 
 
@@ -1120,6 +1128,8 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
     for alias, path in paths.items():
         if selected is not None and alias not in selected:
             continue
+        if path is not None and project_graph_path(path):
+            continue
         info = catalog[alias] = {'kb': alias}
         if alias in extensions:
             info['_annotation_extensions'] = extensions[alias]
@@ -1139,6 +1149,9 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                 if copy.fault is not None:
                     raise copy.fault
                 path = copy.path
+            if path is not None and project_graph_path(path):
+                catalog.pop(alias, None)
+                continue
             if alias in discoveries:
                 _,group,error = discoveries[alias]
                 info.update(group=group,locations=[locator(project,path)])

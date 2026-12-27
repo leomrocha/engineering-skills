@@ -1164,6 +1164,241 @@
       }
     },
     {
+      "name": "project-inventory",
+      "summary": "read project coverage, coherence, pinned records or exact source",
+      "effect": "read",
+      "versioning": {"capability_id": "project-inventory", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["mode", "id", "path", "kind", "limit", "after"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]}}}},
+      "authorization": "Use the current owner-private project graph scope",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {"name": "mode", "type": "text", "option": "--mode", "required": false, "choices": ["coverage", "records", "record", "edge", "source", "coherence"]},
+        {"name": "id", "type": "text", "option": "--id", "required": false},
+        {"name": "path", "type": "text", "option": "--path", "required": false},
+        {"name": "kind", "type": "text", "option": "--kind", "required": false},
+        {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "number of records or edges in a page, 1 to 200"},
+        {"name": "after", "type": "text", "option": "--after", "required": false, "help": "opaque continuation returned by the producer"}
+      ],
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]},
+      "refusals": [],
+      "reads": ["owner-private project inventory", "permitted project sources"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-inventory"},
+        "action_service": {"tool": "eng_sk_project_inventory"},
+        "library": {}
+      }
+    },
+    {
+      "name": "project-impact",
+      "summary": "trace current project inventory evidence forward or reverse",
+      "effect": "read",
+      "versioning": {"capability_id": "project-impact", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["id", "direction", "depth", "work", "relations", "candidates", "limit", "after"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]}}}},
+      "authorization": "Use the current owner-private project graph scope",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {"name": "id", "type": "text", "argument": true, "required": true},
+        {"name": "direction", "type": "text", "option": "--direction", "required": false, "choices": ["forward", "reverse"]},
+        {"name": "depth", "type": "integer", "option": "--depth", "required": false},
+        {"name": "work", "type": "integer", "option": "--work", "required": false},
+        {"name": "relations", "type": "list", "option": "--relations", "required": false, "repeat": true},
+        {"name": "candidates", "type": "flag", "option": "--candidates", "required": false},
+        {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "number of records or edges in a page, 1 to 200"},
+        {"name": "after", "type": "text", "option": "--after", "required": false, "help": "opaque continuation returned by the producer"}
+      ],
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]},
+      "refusals": [],
+      "reads": ["owner-private project inventory"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-impact ID"},
+        "action_service": {"tool": "eng_sk_project_impact"},
+        "library": {}
+      }
+    },
+    {
+      "name": "project-inventory-refresh",
+      "summary": "publish a checked inventory refresh from authorized project sources",
+      "effect": "write",
+      "authorization": "Local owner with an existing private project graph scope and an authorized update ID",
+      "inputs": [
+        {"name": "update_id", "type": "text", "argument": true, "required": true}
+      ],
+      "reply": {"fields": ["status", "member", "generation", "digest"]},
+      "refusals": [],
+      "reads": ["owner-private scope", "project sources", "approved optional code snapshot"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-inventory-refresh UPDATE_ID"},
+        "action_service": {"absent": "The local operator publishes project inventory snapshots through the terminal."},
+        "library": {"absent": "Call the project graph owner publication coordinator directly."}
+      }
+    },
+    {
+      "name": "project-graph-trace",
+      "summary": "trace exact authorized relationships across compatible inventory, roadmap and original journal records",
+      "effect": "read",
+      "versioning": {"capability_id": "project-graph-trace", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["data", "root", "direction", "depth", "work", "relations", "candidates", "limit", "after"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more"]}}}},
+      "authorization": "Use a current private project graph scope and an exact typed root",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "root reference with project, owner, kind, id, revision and digest"},
+        {"name": "root", "type": "object", "required": true, "note": "root reference with project, owner, kind, id, revision and digest"},
+        {"name": "direction", "type": "text", "option": "--direction", "required": false, "choices": ["forward", "reverse"]},
+        {"name": "depth", "type": "integer", "option": "--depth", "required": false},
+        {"name": "work", "type": "integer", "option": "--work", "required": false},
+        {"name": "relations", "type": "list", "option": "--relations", "required": false, "repeat": true},
+        {"name": "candidates", "type": "flag", "option": "--candidates", "required": false},
+        {"name": "limit", "type": "integer", "option": "--limit", "required": false},
+        {"name": "after", "type": "text", "option": "--after", "required": false}
+      ],
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more"]},
+      "refusals": [],
+      "reads": ["owner-private compatible graph", "permitted journal references"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-graph-trace", "without": [{"name": "root", "reason": "Send the typed root on standard input."}], "inputs": ["data", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after"]},
+        "action_service": {"tool": "eng_sk_project_graph_trace", "without": [{"name": "data", "reason": "Pass the typed root as an MCP argument."}], "inputs": ["root", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after"]},
+        "library": {"without": [{"name": "data", "reason": "Pass the typed root as a library argument."}], "inputs": ["root", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after"]}
+      }
+    },
+    {
+      "name": "project-hook-evidence",
+      "summary": "read authorized project hook source, registration and invocation observations",
+      "effect": "read",
+      "versioning": {"capability_id": "project-hook-evidence", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["event"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "event", "stages", "invocation_scope"]}}}},
+      "authorization": "Use the current private inventory scope and existing host control permissions",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {"name": "event", "type": "text", "argument": true, "required": true, "choices": ["SessionStart", "UserPromptSubmit"]}
+      ],
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "event", "stages", "invocation_scope"]},
+      "refusals": [],
+      "reads": ["owner-private inventory", "sanitized local control status", "current session invocation receipts"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-hook-evidence EVENT"},
+        "action_service": {"tool": "eng_sk_project_hook_evidence"},
+        "library": {}
+      }
+    },
+    {
+      "name": "project-roadmap",
+      "summary": "read private roadmap revisions, source locators, and typed links",
+      "effect": "read",
+      "versioning": {"capability_id": "project-roadmap", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["id", "revision", "kind", "limit", "after", "links", "source", "with_inventory"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more", "after"]}}}},
+      "authorization": "Use the current owner-private project graph scope",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {
+          "name": "id",
+          "type": "text",
+          "option": "--id",
+          "required": false
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "option": "--revision",
+          "required": false
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "option": "--kind",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "option": "--limit",
+          "required": false
+        },
+        {
+          "name": "after",
+          "type": "text",
+          "option": "--after",
+          "required": false
+        },
+        {
+          "name": "links",
+          "type": "flag",
+          "option": "--links",
+          "required": false
+        },
+        {"name": "source", "type": "flag", "option": "--source", "required": false},
+        {
+          "name": "with_inventory",
+          "type": "flag",
+          "option": "--with-inventory",
+          "required": false
+        }
+      ],
+      "reply": {
+        "fields": [
+          "status",
+          "operation_version",
+          "capability_id",
+          "encoding",
+          "snapshot",
+          "has_more",
+          "after"
+        ]
+      },
+      "refusals": [],
+      "reads": [
+        "owner-private roadmap",
+        "permitted exact source locators",
+        "optional compatible inventory pins"
+      ],
+      "interfaces": {
+        "terminal": {
+          "command": "eng_sk project-roadmap"
+        },
+        "action_service": {
+          "tool": "eng_sk_project_roadmap"
+        },
+        "library": {}
+      }
+    },
+    {
+      "name": "project-roadmap-refresh",
+      "summary": "publish a pinned owner roadmap assertion revision",
+      "effect": "write",
+      "authorization": "Local owner authorized the exact private roadmap assertion file digest",
+      "inputs": [
+        {
+          "name": "assertion_digest",
+          "type": "text",
+          "argument": true,
+          "required": true
+        }
+      ],
+      "reply": {
+        "fields": [
+          "status",
+          "member",
+          "generation",
+          "digest"
+        ]
+      },
+      "refusals": [],
+      "reads": [
+        "owner-private roadmap assertion source",
+        "permitted plan locators"
+      ],
+      "interfaces": {
+        "terminal": {
+          "command": "eng_sk project-roadmap-refresh ASSERTION_DIGEST"
+        },
+        "action_service": {
+          "absent": "The local owner publishes roadmap revisions through the terminal."
+        },
+        "library": {
+          "absent": "Use the owner-private project roadmap publication coordinator."
+        }
+      }
+    },
+    {
       "name": "record",
       "summary": "record work that an agent did outside the launcher from JSON on stdin; the record is REPORTED and gives no authority",
       "effect": "write",

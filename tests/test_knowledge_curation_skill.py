@@ -173,7 +173,7 @@ class KnowledgeCurationSkillTests(unittest.TestCase):
         sys.path.insert(0, str(ROOT / 'kb'))
         import skillcheck
         for path in (SKILL, SEARCH_SKILL):
-            self.assertEqual(skillcheck.check_text(path.read_text(encoding='utf-8')), [], path)
+            self.assertEqual(skillcheck.check_text(path.read_text(encoding='utf-8'), skill_file=path), [], path)
 
     def test_skill_files_name_no_old_database(self):
         # Change item of the readers of the old engineering database: no skill file names the file

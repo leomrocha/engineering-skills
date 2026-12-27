@@ -119,8 +119,11 @@ def version_help(row, side):
     ]
     selectors = ", ".join(f"{access} {', '.join(metadata[f'{access}_versions']) or 'none'}"
                           for access in ("read", "write", "dispatch"))
+    default = row["versioning"].get("default")
+    omission = (f"Omitting {label('operation_version')} selects version {default}." if default else
+                f"Omit {label('operation_version')} for legacy behavior.")
     return " ".join([f"Capability {metadata['capability_id']}. Supported versions: {selectors}.",
-                     *required, f"Omit {label('operation_version')} for legacy behavior."])
+                     *required, omission])
 
 
 def _version_inputs(row, given):
@@ -234,14 +237,24 @@ def tool_schema(name):
     return schema
 
 
-def tool_list():
+def tool_list(*, store=None):
     """Return the tools of the action service. The form of a tool can state its own summary, effect and authorization."""
     result = []
     for tool, name in tools().items():
-        stated = dict(find(name), **form(find(name), "action_service"))
+        contract = find(name)
+        stated = dict(contract, **form(contract, "action_service"))
+        if stated.get("requires_project_graph"):
+            from . import project_graph
+
+            if store is None:
+                continue
+            try:
+                project_graph.owner_scope(store)
+            except (OSError, ValueError):
+                continue
         texts = [lead + stated[key][:1].upper() + stated[key][1:].rstrip(".") + "."
                  for key, lead in (("summary", ""), ("authorization", "Authorization: ")) if stated.get(key)]
-        if description := version_help(stated, "action_service"):
+        if description := version_help(contract, "action_service"):
             texts.append(description)
         entry = dict(name=tool, description=" ".join(texts), inputSchema=tool_schema(name),
                      annotations=dict(readOnlyHint=stated.get("effect") == "read", openWorldHint=False))
@@ -518,6 +531,54 @@ def _recall(store, given, side):
                                   tool=form(find("recall"), side).get("tool"))
 
 
+def _project_inventory(store, given, side):
+    from . import project_inventory
+
+    given.pop("operation_version", None)
+    return project_inventory.read(store, ident=given.pop("id", None), **given)
+
+
+def _project_impact(store, given, side):
+    from . import project_inventory
+
+    given.pop("operation_version", None)
+    return project_inventory.impact(store, ident=given.pop("id"), **given)
+
+
+def _project_inventory_refresh(store, given, side):
+    from . import project_inventory
+
+    return project_inventory.refresh(store, given["update_id"])
+
+
+def _project_graph_trace(store, given, side):
+    from . import project_graph_trace
+
+    given.pop("operation_version", None)
+    root = given.pop("data" if side == "terminal" else "root")
+    return project_graph_trace.trace(store, root=root, **given)
+
+
+def _project_hook_evidence(store, given, side):
+    from . import project_hooks
+
+    given.pop("operation_version", None)
+    return project_hooks.read(store, given["event"])
+
+
+def _project_roadmap(store, given, side):
+    from . import project_roadmap
+
+    given.pop("operation_version", None)
+    return project_roadmap.read(store, ident=given.pop("id", None), **given)
+
+
+def _project_roadmap_refresh(store, given, side):
+    from . import project_roadmap
+
+    return project_roadmap.refresh(store, given["assertion_digest"])
+
+
 def _delegate(store, given, side):
     from .delegation import check_delegation, delegate
 
@@ -565,6 +626,13 @@ RUN = {
     "execute": _execute,
     "status": _status,
     "recall": _recall,
+    "project-inventory": _project_inventory,
+    "project-impact": _project_impact,
+    "project-inventory-refresh": _project_inventory_refresh,
+    "project-graph-trace": _project_graph_trace,
+    "project-hook-evidence": _project_hook_evidence,
+    "project-roadmap": _project_roadmap,
+    "project-roadmap-refresh": _project_roadmap_refresh,
     "record": lambda store, given, side: operations.record_work(store, given["data"]),
     "delegate": _delegate,
     "cancel": lambda store, given, side: operations.job_action(store, "cancel", given["request_id"]),

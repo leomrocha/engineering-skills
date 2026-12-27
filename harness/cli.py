@@ -1,6 +1,7 @@
 """Operator entry point for the engineering harness."""
 
 import argparse
+from contextvars import ContextVar
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -12,6 +13,9 @@ import sys
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
 from .state import Store, require, text, unique_object
+
+
+_PROMPT_REFRESH_STOP = ContextVar("prompt_refresh_stop", default=None)
 
 
 def reference_count(value):
@@ -695,6 +699,9 @@ def prompt_reply(store, event):
         try:
             context = event.get("task_context")
             selected = operations.classify_prompt(prompt, context)
+            if selected and _PROMPT_REFRESH_STOP.get() is False and (
+                    selected["intent"] == "stop" or any(map(operations.stop_request, selected["constraints"]))):
+                _PROMPT_REFRESH_STOP.set(True)
             similar = catalogue.similar_control(prompt)
             if selected is None or similar:
                 reply = operations.prompt_route(store, prompt, context, _selection=selected)
@@ -761,11 +768,24 @@ def invoke(store, args):
         event = read()
         from . import disclosure, incidents
 
-        if (isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit"
-                and isinstance(event.get("prompt"), str)):
+        valid_prompt = (isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit"
+                        and isinstance(event.get("prompt"), str))
+        if valid_prompt:
             disclosure.invalidate(store)
-        captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size)
-        return captured if captured is not None else prompt_hook(store, event)
+        automatic = (valid_prompt and not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))
+                     and (store.base / "project-graph-policy.json").is_file())
+        token = _PROMPT_REFRESH_STOP.set(False if automatic else None)
+        try:
+            captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size)
+            reply = captured if captured is not None else prompt_hook(store, event)
+            if (_PROMPT_REFRESH_STOP.get() is False and isinstance(reply, dict)
+                    and reply.get("decision") != "block"):
+                from . import project_inventory
+
+                project_inventory.refresh_from_prompt_hook(store)
+            return reply
+        finally:
+            _PROMPT_REFRESH_STOP.reset(token)
     given = {name: value for name, value in vars(args).items() if name not in ("action", "session")}
     if action == "control":
         given["data"] = read() if given.get("record") else None

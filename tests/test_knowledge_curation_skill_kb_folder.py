@@ -150,7 +150,7 @@ class CreatingKnowledgeBaseSectionTests(unittest.TestCase):
             self.assertIn(name, folders)
 
     def test_skillcheck_gives_no_finding_for_the_curation_skill(self):
-        self.assertEqual(skillcheck.check_text(self.text), [])
+        self.assertEqual(skillcheck.check_text(self.text, skill_file=SKILL), [])
 
 
 
@@ -258,7 +258,7 @@ class SourceClassAndSourceAdditionTests(unittest.TestCase):
         self.assertIn('load', entry['steps'])
         self.assertNotIn('init', entry['steps'])
         self.assertEqual(state['finished'], ['init'])
-        self.assertEqual(skillcheck.check_text(self.text), [])
+        self.assertEqual(skillcheck.check_text(self.text, skill_file=SKILL), [])
 
     def test_ontology_text_names_the_class_and_the_file_of_a_database_source(self):
         build_text = '\n'.join(section(ONTOLOGY_TEXT.read_text(encoding='utf-8'), '## Build from a source list'))

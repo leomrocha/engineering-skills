@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 import skillcheck  # noqa: E402
 
+OWNER = ROOT / 'skills' / 'knowledge-search' / 'SKILL.md'
+
 
 class CommandCheckTests(unittest.TestCase):
     def test_finds_each_kind_of_wrong_command(self):
@@ -30,13 +32,13 @@ class CommandCheckTests(unittest.TestCase):
                  ('module', 'installers/multiclient/adapter/no_such_file.py')),
                 ('Run `SKILL_DIR/scripts/no_such_file.py`.', ('module', 'SKILL_DIR/scripts/no_such_file.py'))):
             with self.subTest(text=text):
-                self.assertEqual(skillcheck.check_text(text), [expected])
+                self.assertEqual(skillcheck.check_text(text, skill_file=OWNER), [expected])
         for text in ('Run `uv run python -B "$PROJECT_ROOT/.engineering-skills/run.py" kb/benchmark.py run --repeat 2`.',
                      'Run `"$SKILL_DIR/scripts/bind_runtime.py" --project P --runtime R`.', 'Read `kb/NAME.py --option`.',
                      'Run `kb/build.py [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps]`.',
                      'Run `kb/benchmark.py run --db X | grep --count x`.'):
             with self.subTest(text=text):
-                self.assertEqual(skillcheck.check_text(text), [])
+                self.assertEqual(skillcheck.check_text(text, skill_file=OWNER), [])
 
     def test_names_the_commands_that_it_did_not_check(self):
         with tempfile.TemporaryDirectory() as tmp:

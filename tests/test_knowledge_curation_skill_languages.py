@@ -138,7 +138,7 @@ class LanguageSubsectionTests(unittest.TestCase):
     def test_skillcheck_gives_no_finding_for_the_two_skills(self):
         for path in (SKILL, SEARCH_SKILL):
             with self.subTest(path=path.name):
-                self.assertEqual(skillcheck.check_text(path.read_text(encoding='utf-8')), [])
+                self.assertEqual(skillcheck.check_text(path.read_text(encoding='utf-8'), skill_file=path), [])
 
     def test_text_avoids_the_banned_word_and_untracked_folders(self):
         for path in (SKILL, SEARCH_SKILL, AGENTS / 'facts.md', AGENTS / 'meanings.md', ROOT / 'kb' / 'ONTOLOGY.md'):

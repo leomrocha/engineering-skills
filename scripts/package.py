@@ -361,8 +361,21 @@ def indexed_components(m):
 
 def route_section_rows(entry, raw):
     text = raw.decode('utf-8')
-    headings = list(re.finditer(r'^## ([^\r\n]+)', text, re.M))
-    boundaries = list(re.finditer(r'^#{1,2} ', text, re.M))
+    headings, boundaries = [], []
+    offset, fence = 0, None
+    for line in text.splitlines(keepends=True):
+        marker = re.match(r'^ {0,3}(`{3,}|~{3,})([^\r\n]*)', line)
+        if fence is not None:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = None
+        elif marker and (marker[1][0] == '~' or '`' not in marker[2]):
+            fence = marker[1]
+        elif re.match(r'^#{1,2} ', line):
+            boundaries.append(offset)
+            heading = re.match(r'^## ([^\r\n]+)', line)
+            if heading:
+                headings.append((offset, heading[1]))
+        offset += len(line)
 
     def section_row(start, end):
         start_byte = len(text[:start].encode('utf-8'))
@@ -373,22 +386,22 @@ def route_section_rows(entry, raw):
     if not raw:
         raise RouteSectionError(f"{entry['id']}: empty route source")
     if 'heading' in entry:
-        matches = [head for head in headings if head[1].rstrip() == entry['heading']]
+        matches = [start for start, label in headings if label.rstrip() == entry['heading']]
         if len(matches) != 1:
             raise RouteSectionError(f"{entry['id']}: expected a unique profile heading")
-        start = matches[0].start()
-        end = next((h.start() for h in boundaries if h.start() > start), len(text))
+        start = matches[0]
+        end = next((end for end in boundaries if end > start), len(text))
         rows = {'full': section_row(start, end)}
         first = text.find('\n', start, end)
         rows['first-line'] = section_row(start, end if first < 0 else first)
         return rows
     rows = {'full': section_row(0, len(text))}
-    for head in headings:
-        key = re.sub(r'[^\w]+', '-', head[1].casefold()).strip('-')
+    for start, label in headings:
+        key = re.sub(r'[^\w]+', '-', label.casefold()).strip('-')
         if not key or key in rows:
-            raise RouteSectionError(f"{entry['id']}: ambiguous section {head[1]}")
-        end = next((h.start() for h in boundaries if h.start() > head.start()), len(text))
-        rows[key] = section_row(head.start(), end)
+            raise RouteSectionError(f"{entry['id']}: ambiguous section {label}")
+        end = next((end for end in boundaries if end > start), len(text))
+        rows[key] = section_row(start, end)
     return rows
 
 

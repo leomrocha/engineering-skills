@@ -7,7 +7,6 @@ from .state import require
 
 
 def serve(store):
-    tools = interface.tool_list()
     initialized = ready = False
     for line in sys.stdin:
         ident = None
@@ -39,7 +38,7 @@ def serve(store):
                 raise ValueError("initialize first")
             elif method == "tools/list":
                 active = components.effective(store, store.snapshot(), "mcp", components.ACTIONS)
-                result = dict(tools=tools if active else [])
+                result = dict(tools=interface.tool_list(store=store) if active else [])
             elif method == "tools/call":
                 require(components.effective(store, store.snapshot(), "mcp", components.ACTIONS),
                         "engineering-actions MCP is disabled")

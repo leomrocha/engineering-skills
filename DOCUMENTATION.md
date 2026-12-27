@@ -26,6 +26,7 @@ Select the discipline, run the procedure and inspect the evidence behind the res
 - [Select a discipline or reviewer](profiles/README.md)
 - [Choose a skill](README.md#skills)
 - [Run and recover operations](docs/harness.md)
+- [Inspect the project inventory and roadmap](docs/project-graph.md)
 - [Reuse an engineering procedure](docs/procedure.md)
 - [Share a subject library](docs/libraries.md)
 - [Read a report or compare two reports](docs/reporting.md)
