@@ -755,14 +755,22 @@ def recover_wave(store, ident):
     require(run is not None and run.get("receiver") == digest([store.key, store.actor, store.session]),
             "DreamOn iteration is unavailable in this owner and session scope")
     existing, _ = wave_events.replay(store.project)
-    prior = [row["event"] for row in existing if row["event"].get("request_id") == ident]
+    prior = [event for row in existing if (event := row["event"]).get("request_id") == ident
+             and event.get("thread") in (None, store.session)
+             and event.get("consumer") in (None, run["receiver"])]
     original = run.get("wave_capture_enabled")
     stage_ids = {stage["id"]: stage for stage in run["stages"]}
-    observed = any(event.get("kind") in {"dreamon-stage", "pilot-observation", "retained-observation"}
-                   and (stage := stage_ids.get(event.get("attempt_id"))) is not None
-                   and stage.get("started_at") is not None and stage.get("finished_at") is not None
-                   and event.get("started_at") == stage["started_at"]
-                   and event.get("ended_at") == stage["finished_at"] for event in prior)
+    def matches_stage(event):
+        stage = stage_ids.get(event.get("attempt_id"))
+        if stage is None or stage.get("started_at") is None or stage.get("finished_at") is None:
+            return False
+        # The retained and pilot writers prefixed the stage name in earlier receipts.
+        return (event.get("kind") in ("dreamon-stage", "pilot-observation", "retained-observation")
+                and event.get("producer") in (stage["stage"], "dreamon-" + stage["stage"])
+                and event.get("started_at") == stage["started_at"]
+                and event.get("ended_at") == stage["finished_at"])
+
+    observed = any(matches_stage(event) for event in prior)
     require(original is True or (original is None and observed),
             "No enabled Wave capture evidence belongs to this saved iteration")
     # Earlier receipts may use another event ID. Match immutable attempt/commit facts.
@@ -771,17 +779,17 @@ def recover_wave(store, ident):
         if event.get("kind") not in {"pilot-observation", "retained-observation"} or not isinstance(event.get("scope"), str):
             continue
         attempt = event.get("attempt_id")
+        if matches_stage(event):
+            known.add("dreamon-stage-" + attempt)
         for stage in run["stages"]:
-            if (attempt == stage["id"] and event.get("started_at") == stage.get("started_at")
-                    and event.get("ended_at") == stage.get("finished_at")):
-                known.add("dreamon-stage-" + stage["id"])
             commit = (event.get("effect") or {}).get("commit")
-            if commit and event.get("outcome") == "applied":
+            if commit and event.get("producer") == "dreamon-implementation" and event.get("outcome") == "applied":
                 for record in stage.get("records", ()):
                     effect = record.get("receipt") or {}
                     if effect.get("commit") == commit and effect.get("status") == "applied":
                         known.add("dreamon-effect-" + digest([stage["id"], record.get("id"), "applied"]))
-        if isinstance((event.get("source") or {}).get("receipts"), dict) and event.get("actual_use"):
+        if (event.get("producer") == "host-helper" and event.get("actual_use")
+                and isinstance((event.get("source") or {}).get("receipts"), dict)):
             known.update("dreamon-helper-return-" + assignment["receipt"]
                          for assignment in run.get("continued_assignments", ()) if assignment["assignment"] == attempt)
     receipts = _wave_observations(store, run, known)

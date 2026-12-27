@@ -1070,6 +1070,28 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         with closing(runner.database(self.store, False)) as db:
             self.assertEqual(next(runner._runs(db, ident=ident)), prior)
 
+    def test_conflicting_historical_identity_cannot_enable_or_suppress_stage_recovery(self):
+        from harness import wave_events
+        ident = "b" * 32
+        owner = runner.digest([self.store.key, self.store.actor, self.store.session])
+        stage = dict(id="old-stage", stage="analyse", status="COMPLETE", started_at=100, finished_at=200)
+        run = dict(id=ident, area="project", receiver=owner, stages=[stage])
+        with closing(runner.database(self.store, True)) as db:
+            runner.checkpoint(db, run)
+        base = dict(request_id=ident, attempt_id=stage["id"], producer="dreamon-analyse",
+                    started_at=100, ended_at=200, scope="historic fixture")
+        for field, value in (("thread", "other"), ("consumer", "wrong-owner"),
+                             ("producer", "dreamon-implement"), ("started_at", 99), ("ended_at", 201)):
+            receipt = wave_events.capture(self.root, "pilot-observation", event_id="wrong-" + field,
+                                          **dict(base, **{field: value}))
+            self.assertEqual(receipt["status"], "RECORDED")
+        with self.assertRaisesRegex(ValueError, "No enabled"):
+            runner.recover_wave(self.store, ident)
+        with closing(runner.database(self.store, True)) as db:
+            runner.checkpoint(db, dict(run, wave_capture_enabled=True))
+        restored, = runner.recover_wave(self.store, ident)["receipts"]
+        self.assertEqual(restored["event_id"], "dreamon-stage-old-stage")
+
     def test_recovery_reuses_a_historical_stage_receipt_and_respects_original_capture(self):
         from harness import wave_events
         ident = "a" * 32
