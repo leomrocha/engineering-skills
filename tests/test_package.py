@@ -295,6 +295,47 @@ class PackageTests(unittest.TestCase):
                 self.assertNotIn(str(ROOT.parent).encode(), archive.read(name))
             archive.extractall(self.install)
 
+    def test_license_bytes_from_checkout_archive_and_relocated_builder(self):
+        accepted = (ROOT / 'LICENSE').read_bytes()
+        self.assertIn('LICENSE', self.manifest['files'])
+        with ZipFile(self.archive) as source:
+            self.assertEqual(source.read('LICENSE'), accepted)
+        self.assertEqual((self.install / 'LICENSE').read_bytes(), accepted)
+        relocated = self.work / 'relocated.zip'
+        rebuilt = invoke(self.install, self.work, 'build', relocated)
+        self.assertEqual(rebuilt['broken_links'], {'count': 0, 'items': []})
+        with ZipFile(relocated) as candidate:
+            self.assertEqual(candidate.read('LICENSE'), accepted)
+
+    def test_candidate_receipt_refuses_archive_with_replaced_license_bytes(self):
+        revised = self.archive.with_suffix('.revised.zip')
+        with ZipFile(self.archive) as source, ZipFile(revised, 'w') as destination:
+            for name in source.namelist():
+                payload = source.read(name)
+                destination.writestr(name, payload + b'\nDifferent fixture license terms.\n' if name == 'LICENSE' else payload)
+        with ZipFile(self.archive) as source, ZipFile(revised) as destination:
+            self.assertEqual([name for name in source.namelist() if source.read(name) != destination.read(name)], ['LICENSE'])
+        revised.replace(self.archive)
+        checked = subprocess.run(['sha256sum', '-c', self.archive.name + '.sha256'],
+                                 cwd=self.work, capture_output=True, text=True)
+        self.assertNotEqual(checked.returncode, 0)
+        self.assertIn(self.archive.name + ': FAILED', checked.stdout)
+
+    def test_missing_manifest_license_copy_refuses_archive_and_receipt(self):
+        modified = dict(self.manifest, files=[name for name in self.manifest['files'] if name != 'LICENSE'])
+        save(self.install / 'engineering-package.json', modified)
+        output = self.work / 'omitted-license.zip'
+        invoke(self.install, self.work, 'build', output, error='LICENSE: absent from files of engineering-package.json')
+        self.assertFalse(output.exists())
+        self.assertFalse((self.work / 'omitted-license.zip.sha256').exists())
+
+    def test_missing_listed_license_source_refuses_archive_and_receipt(self):
+        (self.install / 'LICENSE').unlink()
+        output = self.work / 'missing-license.zip'
+        invoke(self.install, self.work, 'build', output, error='controlled-language-grammars.json: LICENSE: absent.')
+        self.assertFalse(output.exists())
+        self.assertFalse((self.work / 'missing-license.zip.sha256').exists())
+
     def test_build_writes_a_receipt_and_leaves_no_local_settings_and_no_broken_link(self):
         receipt = self.work / 'release.zip.sha256'
         self.assertEqual((self.build['receipt'], self.build['broken_links']), (str(receipt), {'count': 0, 'items': []}))
