@@ -238,6 +238,30 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         host.launch.assert_called_once()
         host.lookup.assert_called_once_with(assignment)
 
+    def test_unavailable_lookup_does_not_starve_a_completed_sibling(self):
+        from types import SimpleNamespace
+        self.supply("first", "second")
+        host = SimpleNamespace(launch=mock.Mock(side_effect=OSError("response lost")))
+        runs = [self.call("run", host=host)["iterations"][0] for _ in range(2)]
+        first, second = [run["pending_assignments"][0]["assignment"] for run in runs]
+        def lookup(ident):
+            if ident == first:
+                return None
+            self.assertEqual(ident, second)
+            return dict(status="executed", worker="helper-b",
+                        answer=dict(outcome="partial", text="Second source lacks a check result."))
+
+        host.lookup = mock.Mock(side_effect=lookup)
+        waiting = self.call("run", host=host)
+        self.assertEqual(waiting["host_progress"][0]["status"], "reconnect_required")
+        ready = self.call("run", host=host)
+        self.assertEqual(host.lookup.call_args_list, [mock.call(first), mock.call(second)])
+        self.assertEqual(ready["host_progress"][0]["status"], "returned")
+        resumed, = self.call("run", host=host)["iterations"]
+        self.assertEqual(resumed["id"], runs[1]["id"])
+        self.assertEqual(self.call("run", host=host)["iteration"], runs[0]["id"])
+        self.assertEqual(host.launch.call_count, 2)
+
     def test_callable_host_reconnects_uncertain_launch_without_relaunch(self):
         from types import SimpleNamespace
 

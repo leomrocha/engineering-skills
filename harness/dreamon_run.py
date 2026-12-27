@@ -1028,7 +1028,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if reconnect and (selected or host_available and not candidates):
         # Keep independent work eligible. Reconnect only a live, still authorized request.
         state = store.snapshot()
-        for prior in reversed(reconnect):
+        # Prefer the least selected eligible iteration. Break ties in original queue order.
+        for prior in sorted(reversed(reconnect), key=lambda run: run.get("reconnect_selections", 0)):
             pinned = pinned_work(db, prior)
             if not assistance._matches_finding(pinned, live.get((prior["area"], prior["item"]))):
                 continue
@@ -1036,7 +1037,12 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                        if (packet := assistance.delivery(store, pinned, request, state=state))}
             packets = [packet for packet in prior["pending_assignments"] if packet["receipt"] in allowed]
             if packets:
-                db.commit()
+                if host_available and not selected:
+                    # Persist selection before releasing the lock, even if lookup later loses its reply.
+                    prior["reconnect_selections"] = prior.get("reconnect_selections", 0) + 1
+                    checkpoint(db, prior)
+                else:
+                    db.commit()
                 return dict(status="PARTIAL", stop="assistance_pending", iterations=[], iteration=prior["id"],
                             pending_assignments=packets, remaining=len(pending(db, areas)), missing=errors)
     if action == "implement" and not candidates and not resumed:
