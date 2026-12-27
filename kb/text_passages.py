@@ -156,6 +156,8 @@ def _only_metadata(text, kind):
         text = re.sub(r'^(`{3,})\{[^\n]*\n.*?^\1[ \t]*$', '', text, flags=re.S | re.M)
         text = re.sub(r'<!--.*?-->', '', text, flags=re.S)
     elif kind == 'rst':
+        if re.search(r'^\.\. (?:note|warning|important|tip|caution|admonition|code-block|math)::', text, re.M | re.I):
+            return False
         text = re.sub(r'^\.\. [^\n]*(\n([ \t]+[^\n]*|[ \t]*))*', '', text, flags=re.M)
     elif kind == 'asciidoc':
         text = re.sub(r'^(\[.*\]|:[\w-]+:.*|//.*)$', '', text, flags=re.M)

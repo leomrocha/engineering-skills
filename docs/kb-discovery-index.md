@@ -10,6 +10,8 @@ Observation date: 2026-12-17. Implementation model: `gpt-6-luna`.
 
 ## Preparing a bounded source selection
 
+For UTF-8 reStructuredText (`.rst`), preparation uses the existing heading reader. The locator includes the section ordinal, part number and heading path. The evidence gives the complete passage digest and the source digest. Directives remain source text. Preparation does not execute them. For an older metadata-only batch, prepare a fresh selection of the affected files and import it to add the missing passages. Resume skips previously prepared entries.
+
 Prepare at most 100 sources from an existing source list by default. `--limit` accepts 1–1000, `--offset` selects the starting row, and `--resume` continues an existing selection whose input rows have not changed.
 
 ```sh

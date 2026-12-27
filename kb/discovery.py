@@ -968,6 +968,29 @@ def _extract_records(entry, source_list, batch, source_kind):
     one_list = batch / 'input-source.jsonl'
     one_entry = dict(entry)
     source_path = acquire.entry_path(source_list, entry).resolve(strict=True)
+    if source_path.suffix.lower() == '.rst':
+        import text_passages
+        data = source_path.read_bytes()
+        evidence = {'method': 'text_passages.markup_parts', 'source_sha256': hashlib.sha256(data).hexdigest()}
+        try:
+            text = data.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            return [], {**evidence, 'status': 'partial', 'reason': 'RST source is not UTF-8'}
+        if '\x00' in text:
+            return [], {**evidence, 'status': 'partial', 'reason': 'binary data in RST source'}
+        sections = text_passages.numbered(entry['id'], text_passages.markup_parts(text, 'rst'))
+        if not sections:
+            return [], {**evidence, 'status': 'partial', 'reason': 'no RST text passage'}
+        rows = []
+        for section in sections:
+            parts = list(page_parts(section['text']))
+            for n, part in enumerate(parts, 1):
+                rows.append(dict(locator=f"RST {section['ordinal']}, part {n}: {section['locator']}",
+                                 content=part, text_status='extracted_text', ocr_status='not_applicable',
+                                 language=entry.get('language', ''),
+                                 evidence=dict(evidence, heading=section['locator'], part=n, parts=len(parts),
+                                               passage_id=section['passage_id'], span_sha256=section['sha256'])))
+        return rows, evidence
     # Read source-code members as data only. Preserve the archive identity supplied by the register.
     if source_path.suffix.lower() in ({'.yaml', '.yml', '.example', '.toml', '.ini', '.lock', '.cfg'} | CODE_MEMBER_SUFFIXES) or (
             not source_path.suffix and any(key in entry for key in ('archive_member', 'archive_path', 'member_path',

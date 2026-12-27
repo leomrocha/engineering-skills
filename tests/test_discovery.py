@@ -379,6 +379,18 @@ class DiscoveryIndexTests(TestCase):
                 self.assertFalse([row for row in rows if row['locator'] != 'source metadata'])
                 self.assertIn('table_import.py', json.dumps(manifest))
 
+    def test_rst_discovery_preserves_note_and_repeated_heading_locations(self):
+        note = '.. note::\n\n   Late middleware caveat.'
+        _, rows = self._prepared('note.rst', note)
+        self.assertIn(note, [row['content'] for row in rows])
+        text = 'API\n===\n\nfirst\n\nAPI\n===\n\nsecond middleware caveat'
+        manifest, rows = self._prepared('guide.rst', text)
+        pages = [row for row in rows if row['locator'] != 'source metadata']
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(len({row['locator'] for row in pages}), 2)
+        self.assertEqual({row['source_sha256'] for row in pages}, {hashlib.sha256(text.encode()).hexdigest()})
+        self.assertEqual({row['evidence']['heading'] for row in pages}, {'API', 'API #2'})
+
     def test_reading_text_is_no_table_and_a_long_text_gives_pages_without_loss(self):
         lines = [f'The joint {n} holds' + ' a post and a beam' * (n % 7 + 1) + '.' for n in range(2000)]
         text = '\n'.join(lines) + '\n' + 'x' * (discovery.PAGE_TEXT * 2 + 5) + '\n'
