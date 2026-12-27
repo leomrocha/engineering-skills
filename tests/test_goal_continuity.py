@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from harness import cli, goal_events, operations, registry, session_start
+from harness import activities, cli, disclosure, goal_events, operations, registry, session_start
 from harness.state import Store, digest
 import test_harness
 import test_stage_decisions
@@ -54,6 +54,103 @@ class Fixture(unittest.TestCase):
 
 
 class GoalContinuityTests(Fixture):
+    def test_advisory_revision_and_original_utf8_spans_survive_reordering(self):
+        temporary = self.project / "volatile.json"
+        left = "Review software architecture"
+        right = "Plan the structural load case for bâtiment A"
+
+        def read(prompt):
+            with patch.object(disclosure, "render", wraps=disclosure.render) as render:
+                self.hook(prompt)
+                return render.call_args.args[2]
+
+        with patch.object(disclosure, "_runtime", return_value=temporary), \
+                patch.object(disclosure, "live_prompt", return_value=True, create=True):
+            first = read(f"{left}. {right}.")
+            second_prompt = f"{right}. {left}."
+            second = read(second_prompt)
+            self.assertEqual(first["task_id"], second["task_id"])
+            original = {row["request"]: row for row in first["goal_routes"]}
+            for row in second["goal_routes"]:
+                prior = original[row["request"]]
+                self.assertEqual((row["goal_id"], row["revision"], row["object_ref"]),
+                                 (prior["goal_id"], prior["revision"], prior["object_ref"]))
+                self.assertEqual(row["parent_revision"], first["goal_revision"])
+                span, = row["source_spans"]
+                quoted = second_prompt.encode()[span["start_byte"]:span["end_byte"]]
+                self.assertEqual(quoted.decode(), row["request"])
+                self.assertEqual(span["digest"], digest(quoted))
+            stale = goal_events.advisory_reference(original[left])
+            revised = read(f"{left}. {right}. Do not edit the file.")
+            assigned = revised["goal_routes"][0]
+            current = goal_events.advisory_reference(assigned)
+            self.assertEqual(assigned["goal_id"], stale["goal_id"])
+            self.assertNotEqual(current["revision"], stale["revision"])
+            spec = dict(self.specification("owner-implementation"), object_ref=current["object_ref"])
+            with self.assertRaisesRegex(ValueError, "stale"):
+                self.decision("goal", "stale-advice", goal=dict(spec, advisory_ref=stale),
+                              owner_instruction_ref=spec["owner_instruction_ref"])
+            with self.assertRaisesRegex(ValueError, "confirmed owner"):
+                operations.record_goal(self.store, dict(spec, advisory_ref=current))
+            self.decision("goal", "adopt-advice", goal=dict(spec, advisory_ref=current),
+                          owner_instruction_ref=spec["owner_instruction_ref"])
+            saved = self.store.snapshot()["decision_goals"][spec["goal_id"]]
+            self.assertEqual(saved["advisory_ref"], current)
+            self.assertNotIn(left, temporary.with_suffix(".advice").read_text())
+            self.assertNotIn(right, temporary.with_suffix(".advice").read_text())
+            self.decision("goal_advice_withdraw", "withdraw-advice", advisory_ref=current)
+            repeated = read(f"{left}. {right}. Do not edit the file.")
+            self.assertEqual([row["advisory_status"] for row in repeated["goal_routes"]], ["UNAVAILABLE", "CURRENT"])
+            self.assertEqual(self.store.snapshot()["decision_goals"][spec["goal_id"]], saved)
+
+    def test_live_advisory_metadata_is_scope_local_and_synthetic_input_cannot_replace_it(self):
+        prompt = "Review software architecture. Check bearing clearance."
+        alternate = "Discuss electrical design. Check the structural load case."
+
+        def volatile_path(store, *, create=False):
+            return self.project / f"volatile-{store.session}.json"
+
+        with patch.object(disclosure, "_runtime", side_effect=volatile_path):
+            with patch.object(disclosure, "render", wraps=disclosure.render) as render:
+                self.hook(prompt)
+                original = render.call_args.args[2]["goal_routes"][0]
+            current = goal_events.advisory_reference(original)
+            self.assertEqual(original["advisory_status"], "CURRENT")
+            metadata = volatile_path(self.store).with_suffix(".advice")
+            before = metadata.read_bytes()
+            self.hook(f"{prompt} Do not edit the file.", simulation=True)
+            self.assertEqual(metadata.read_bytes(), before)
+            self.hook(alternate)
+            with self.store.transaction() as state:
+                state["generation"] += 1
+            updated = json.loads(metadata.read_bytes())
+            self.assertIn(current["task_id"], updated["tasks"])
+            self.assertTrue(any(key != current["task_id"] for key in updated["tasks"]))
+            self.assertNotIn(prompt, metadata.read_text())
+            other = Store(self.project, session="other")
+            spec = dict(self.specification("adopt"), advisory_ref=current, object_ref=current["object_ref"])
+            with self.assertRaisesRegex(ValueError, "current advisory scope is unavailable"):
+                operations.record_conflict_decision(other, dict(action="goal", event_id="cross-session", goal=spec,
+                                                              owner_instruction_ref=spec["owner_instruction_ref"]))
+            self.decision("goal", "same-session", goal=spec, owner_instruction_ref=spec["owner_instruction_ref"])
+            self.assertEqual(self.store.snapshot()["decision_goals"]["adopt"]["advisory_ref"], current)
+            cli.control(self.store, "/eng_sk_harness off")
+            with self.assertRaisesRegex(ValueError, "advisory scope unavailable"):
+                self.decision("goal", "after-owner-off", goal=dict(spec, goal_id="different-goal"),
+                              owner_instruction_ref=spec["owner_instruction_ref"])
+
+    def test_optional_evidence_uses_activity_strength_after_eligibility(self):
+        goals = {"comparison": dict(activity="comparison", activity_projection={"strengths": {"comparison": 3}}),
+                 "plan": dict(activity="planning", activity_projection={"strengths": {"planning": 3, "architecture_design": 1}})}
+        entries = [dict(reference={"id": "comparison"}, goals={"comparison": {"eligibility": "ELIGIBLE"}}),
+                   dict(reference={"id": "plan"}, goals={"plan": {"eligibility": "ELIGIBLE"}}),
+                   dict(reference={"id": "unconfirmed"}, goals={"plan": {"eligibility": "CANDIDATE"}})]
+        ordered, trace = activities.order_evidence(entries, goals)
+        self.assertEqual([row["id"] for row in trace["unscored"]], ["comparison", "plan", "unconfirmed"])
+        self.assertEqual([row["reference"]["id"] for row in ordered], ["plan", "comparison", "unconfirmed"])
+        self.assertEqual([row["strength"] for row in trace["scored"]], [4, 3, None])
+        self.assertEqual(ordered[0]["goals"], entries[1]["goals"])
+
     def test_exact_prompt_stop_applies_without_another_turn_and_keeps_sibling(self):
         first = self.specification("first")
         operations.record_goal(self.store, first)
@@ -298,6 +395,23 @@ class ClaimedGoalTests(Fixture):
         self.assertEqual(recovered["claim_goal_revisions"], {"late-consumer": 1})
         self.assertEqual(json.loads(target.read_text()), {"result": 4})
         self.assertEqual(self.store.snapshot()["quarantine"], [prior])
+
+    def test_different_consumer_cannot_publish_the_stopped_owners_held_draft(self):
+        target = self.project / "measurement.json"
+        prepared = self.prepared(output_path=target.name)
+        operations.record_goal(self.store, dict(self.specification("original", prepared), preference="draft"))
+        with patch.object(registry, "invoke", return_value={"result": 4}) as worker:
+            held = operations.run(self.store, "measured")
+        self.assertEqual((held["technical_status"], held["status"]), ("VERIFIED", "INTERRUPTED"))
+        worker.assert_called_once()
+        self.hook("Stop goal original.")
+        operations.record_goal(self.store, self.specification("new-owner-goal", prepared))
+        with patch.object(registry, "invoke") as worker:
+            result = operations.run(self.store, "measured", resume=True)
+        worker.assert_not_called()
+        self.assertNotEqual(result["status"], "VERIFIED")
+        self.assertFalse(target.exists())
+        self.assertEqual(self.store.snapshot()["jobs"]["measured"]["claim_goal_revisions"], {"original": 1})
 
     def test_completed_output_remains_at_its_original_revision_after_stop(self):
         target = self.project / "measurement.json"

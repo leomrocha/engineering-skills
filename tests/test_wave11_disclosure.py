@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import action_mcp, cli, disclosure, interface
+from harness import action_mcp, cli, decision_memory, disclosure, interface, operations, registry
 from harness.state import Store, encode
 
 
@@ -40,7 +40,7 @@ class DisclosureTest(unittest.TestCase):
     def produce_large(self):
         return self.produce(dict(
             constraints=["No code change"],
-            goal_routes=[dict(request="Compare"), dict(request="Recommend"), dict(request="Plan")],
+            goal_routes=[dict(request="Compare", goal_id="compare"), dict(request="Recommend"), dict(request="Plan")],
             evidence=["observation" * 800, "source" * 1_800, "late conflict"],
         ))
 
@@ -125,7 +125,12 @@ class DisclosureTest(unittest.TestCase):
     def test_revocation_or_task_revision_change_refuses_and_preserves_legacy_recall(self):
         initial = self.produce_large()["expand"]["arguments"]
         with self.store.transaction() as state:
-            state["decision_goals"]["changed"] = dict(revision="next")
+            state["decision_goals"]["unrelated"] = dict(revision="next")
+            state["sessions"]["unrelated"] = {"location": "external"}
+            state["generation"] += 1
+        self.assertEqual(self.receive(initial)["status"], "FOUND")
+        with self.store.transaction() as state:
+            state["decision_goals"]["compare"] = dict(revision="next")
         self.assertEqual(self.receive(initial)["status"], "UNAVAILABLE")
         self.state = self.store.snapshot()
         fresh = self.produce_large()["expand"]["arguments"]
@@ -135,6 +140,162 @@ class DisclosureTest(unittest.TestCase):
         with self.store.transaction() as state:
             state["sessions"][self.store.session]["harness"] = True
         self.assertNotIn("operation_version", self.receive({"text": "ordinary legacy search"}))
+
+    def test_synthetic_hook_cannot_retire_or_replace_a_live_continuation(self):
+        arguments = self.produce_large()["expand"]["arguments"]
+        before = disclosure._runtime(self.store).read_bytes()
+        for flag in ("replay", "inspection", "simulation"):
+            event = dict(hook_event_name="UserPromptSubmit", prompt="Inspect", **{flag: True})
+            with patch.object(cli, "read", return_value=event), patch.object(
+                    cli, "prompt_hook", side_effect=lambda *_: self.produce_large()):
+                cli.invoke(self.store, type("Args", (), {"action": "hook"})())
+            self.assertEqual(disclosure._runtime(self.store).read_bytes(), before)
+            self.assertEqual(self.receive(arguments)["status"], "FOUND")
+        self.assertFalse(self.store.base.exists())
+
+    def test_only_the_emitted_projection_publishes_its_continuation(self):
+        with disclosure.prompt_delivery(live=True, defer=True):
+            selected = self.produce_large()
+            unused = self.produce(dict(goal_routes=[dict(request="alternative " * 4000)]))
+            self.assertFalse(disclosure._runtime(self.store).exists())
+            disclosure.publish_rendered(self.store, selected)
+        self.assertEqual(self.receive(selected["expand"]["arguments"])["status"], "FOUND")
+        self.assertEqual(self.receive(unused["expand"]["arguments"])["status"], "UNAVAILABLE")
+
+    def test_selected_batch_and_titles_have_no_unselected_values(self):
+        arguments = self.produce_large()["expand"]["arguments"]
+        ids = ["evidence:3", "goals:3"]
+        page = self.receive(dict(arguments, records=ids, detail="titles"))
+        self.assertEqual(page["delivered_ids"], ids)
+        self.assertEqual(page["omitted_excerpts"], 2)
+        self.assertEqual(page["total"], 2)
+        self.assertFalse(any("value" in row or "data" in row for row in page["records"]))
+        self.assertNotIn("late conflict", json.dumps(page))
+        full = self.receive(dict(arguments, records=ids, detail="full"))
+        self.assertEqual([row["value"] for row in full["records"]], ["late conflict", {"request": "Plan"}])
+        self.assertEqual(self.receive(dict(arguments, records=["missing:1"]))["status"], "UNAVAILABLE")
+
+    def test_host_can_supply_a_smaller_envelope_and_full_scope_stays_readable(self):
+        payload = dict(task_id="fixture-task", constraints=["Do not edit " + "révision 停止🙂" * 3300],
+                       goal_routes=[dict(task_id="fixture-task", goal_id=f"goal-{i}", revision="1", request=f"Read {i}")
+                                    for i in range(10)])
+        with disclosure.prompt_delivery(live=True, capabilities={"context_bytes": 960, "references": 2}):
+            initial = self.produce(payload)
+        self.assertLessEqual(len(encode(initial)), 960)
+        self.assertLessEqual(len(initial.get("goal_routes", ())), 2)
+        args = initial["expand"]["arguments"]
+        goals = self.receive(dict(args, group="goals"))
+        self.assertEqual(goals["total"], 10)
+        self.assertEqual([row["value"]["goal_id"] for row in goals["records"]], [f"goal-{i}" for i in range(10)])
+        fragments = bytearray()
+        args = dict(args, group="constraints")
+        while args:
+            page = self.receive(args)
+            fragments.extend(base64.b64decode(page["records"][0]["data"]))
+            args = page.get("next", {}).get("arguments")
+        self.assertEqual(json.loads(fragments), payload["constraints"][0])
+
+    def test_larger_host_envelope_can_hold_a_complete_ten_goal_reply(self):
+        payload = dict(goal_routes=[dict(request="Review " + "révision" * 85, goal_id=f"goal-{i}") for i in range(10)])
+        with disclosure.prompt_delivery(live=True, capabilities={"context_bytes": 12_000, "references": 12}):
+            budget, _ = disclosure.hook_limits()
+            result = disclosure.render(self.store, self.state, payload, dict, budget=budget, size=lambda value: len(encode(value)))
+        self.assertGreater(len(encode(result)), 4096)
+        self.assertEqual(result, payload)
+        self.assertFalse(disclosure._runtime(self.store).exists())
+
+    def test_dependent_effect_waits_for_exact_view_and_late_refusal_still_blocks(self):
+        try:
+            from .test_goal_continuity import ClaimedGoalTests
+        except ImportError:
+            from test_goal_continuity import ClaimedGoalTests
+
+        fixture = ClaimedGoalTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        owner = fixture.store
+        target = fixture.project / "dependent.json"
+        job = fixture.prepared(output_path=target.name)
+        request = job["request_id"]
+        payload = dict(goal_routes=[dict(request="Implement " + "méthode" * 6800)], constraints=["review first"])
+        dependent = dict(request_id=request, refused=False)
+        scope = decision_memory.continuation_scope(payload, tasks=[dependent])
+        with patch.object(disclosure, "_runtime", side_effect=OSError):
+            unavailable = disclosure.render(owner, owner.snapshot(), payload, dict, budget=4096,
+                                            size=lambda value: len(encode(value)), scope=scope)
+            self.assertEqual(unavailable["status"], "unavailable")
+            with patch.object(registry, "invoke") as worker:
+                self.assertEqual(operations.run(owner, request)["status"], "BLOCKED")
+            worker.assert_not_called()
+            self.assertFalse(target.exists())
+            self.assertNotIn("méthode", (owner.base / "state.json").read_text())
+        view = disclosure.render(owner, owner.snapshot(), payload, dict, budget=4096, size=lambda value: len(encode(value)), scope=scope)
+        token = view["expand"]["arguments"]
+        with patch.object(registry, "invoke", return_value={"result": 4}) as worker:
+            self.assertEqual(operations.run(owner, request)["status"], "BLOCKED")
+            self.assertFalse(target.exists())
+            worker.assert_not_called()
+            self.receive(dict(token, group="goals", detail="titles"), owner)
+            self.assertEqual(operations.run(owner, request)["status"], "BLOCKED")
+            while token:
+                page = self.receive(token, owner)
+                self.assertEqual(page["status"], "FOUND")
+                token = page.get("next", {}).get("arguments")
+            self.assertEqual(operations.run(owner, request)["status"], "VERIFIED")
+            self.assertEqual(json.loads(target.read_text()), {"result": 4})
+            worker.assert_called_once()
+        # A new current interpretation that explicitly refuses this edit holds it regardless of whether it is read.
+        scope = decision_memory.continuation_scope(payload, tasks=[dict(dependent, refused=True)])
+        disclosure.render(owner, owner.snapshot(), payload, dict, budget=4096, size=lambda value: len(encode(value)), scope=scope)
+        self.assertIn("refuses", disclosure.effect_gap(owner, owner.snapshot(), request))
+        disclosure._runtime(owner).unlink()
+        self.assertIn("refuses", disclosure.effect_gap(owner, owner.snapshot(), request))
+        self.assertIsNone(disclosure.effect_gap(owner, owner.snapshot(), "permitted-independent-read"))
+
+    def test_changed_binding_suppresses_stale_token_and_holds_only_owned_request(self):
+        try:
+            from .test_goal_continuity import ClaimedGoalTests
+        except ImportError:
+            from test_goal_continuity import ClaimedGoalTests
+
+        fixture = ClaimedGoalTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        owner = fixture.store
+        target = fixture.project / "stale-render.json"
+        request = fixture.prepared(output_path=target.name)["request_id"]
+        payload = dict(goal_routes=[dict(request="Implement " + "méthode" * 6800)])
+        scope = decision_memory.continuation_scope(payload, tasks=[dict(request_id=request)])
+
+        def render():
+            return disclosure.render(owner, owner.snapshot(), payload, dict, budget=4096,
+                                     size=lambda value: len(encode(value)), scope=scope)
+
+        with disclosure.prompt_delivery(live=True, defer=True):
+            view = render()
+            token = view["expand"]["arguments"]
+            with owner.transaction() as state:
+                state["sessions"].setdefault(owner.session, {})["harness"] = False
+            stale = disclosure.publish_rendered(owner, view)
+        self.assertEqual(stale["status"], "unavailable")
+        self.assertNotIn(token["continuation"], json.dumps(stale))
+        self.assertFalse(disclosure._runtime(owner).exists())
+        self.assertIn("stale", disclosure.effect_gap(owner, owner.snapshot(), request))
+        self.assertIsNone(disclosure.effect_gap(owner, owner.snapshot(), "independent-read"))
+        with owner.transaction() as state:
+            state["sessions"][owner.session]["harness"] = True
+        with patch.object(registry, "invoke") as worker:
+            self.assertEqual(operations.run(owner, request)["status"], "BLOCKED")
+            worker.assert_not_called()
+        self.assertFalse(target.exists())
+
+        with disclosure.prompt_delivery(live=True, defer=True):
+            view = render()
+            with owner.transaction() as state:
+                state["sessions"][owner.session]["harness"] = False
+            before = owner.snapshot()["prompt_effect_holds"]
+            disclosure.publish_rendered(owner, view)
+        self.assertEqual(owner.snapshot()["prompt_effect_holds"], before)
 
     def test_invalid_cursor_cannot_select_another_group(self):
         initial = self.produce_large()

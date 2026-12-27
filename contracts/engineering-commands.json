@@ -1157,10 +1157,10 @@
             "access": "read",
             "encoding": "json",
             "required": ["continuation"],
-            "optional": ["group", "record", "after"],
+            "optional": ["group", "record", "records", "detail", "after"],
             "reply": {
-              "fields": ["status", "capability_id", "operation_version", "encoding", "task_revision", "records", "total", "has_more", "selection"],
-              "optional": ["next"],
+              "fields": ["status", "capability_id", "operation_version", "encoding", "task_revision", "records", "total", "has_more", "selection", "delivered_ids"],
+              "optional": ["next", "omitted_excerpts"],
               "unavailable": ["status", "capability_id", "operation_version", "encoding", "reason"]
             }
           }
@@ -1177,7 +1177,9 @@
         {"name": "operation_version", "type": "text", "required": false, "option": "--operation-version", "help": "select the contract version explicitly"},
         {"name": "continuation", "type": "text", "legacy": false, "required": false, "option": "--continuation", "help": "opaque handle returned by the prompt hook"},
         {"name": "group", "type": "text", "legacy": false, "required": false, "option": "--group", "exclusive": "continuation-view", "help": "expand a named group of the pinned result"},
-        {"name": "record", "type": "text", "legacy": false, "required": false, "option": "--record", "exclusive": "continuation-view", "help": "open one exact record from the pinned result"}
+        {"name": "record", "type": "text", "legacy": false, "required": false, "option": "--record", "exclusive": "continuation-view", "help": "open one exact record from the pinned result"},
+        {"name": "records", "type": "list", "legacy": false, "required": false, "option": "--records", "exclusive": "continuation-view", "repeat": true, "help": "open a selected batch by exact record IDs"},
+        {"name": "detail", "type": "text", "legacy": false, "required": false, "option": "--detail", "choices": ["titles", "full"], "help": "choose titles only or full pinned records"}
       ],
       "reply": {"fields": ["status", "total", "offset", "references", "sources", "required", "context", "next"]},
       "refusals": [

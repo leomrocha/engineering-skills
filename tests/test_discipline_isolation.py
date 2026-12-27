@@ -108,8 +108,65 @@ class DisciplineRouting(Fixture):
         payload = render.call_args.args[2]
         evidence = {entry["reference"]["id"]: entry["goals"] for entry in payload["goal_evidence"]}
         self.assertEqual({name: row["eligibility"] for name, row in evidence["alt"].items()},
-                         {"G1": "ELIGIBLE", "G2": "CANDIDATE"})
-        self.assertEqual(list(evidence["plan"]), ["G3"])
+                         {payload["goal_routes"][0]["goal_id"]: "ELIGIBLE",
+                          payload["goal_routes"][1]["goal_id"]: "CANDIDATE"})
+        self.assertEqual(list(evidence["plan"]), [payload["goal_routes"][2]["goal_id"]])
+
+    def test_explicit_implementation_subject_routes_to_its_own_discipline(self):
+        cases = (
+            ("Review software architecture and plan for implementation of the structural load case.", "software-engineer", "structural-engineer", True),
+            ("Review software architecture and plan for implementation of the building design.", "software-engineer", "architect", True),
+            ("Review software architecture and plan for implementation of the electrical design.", "software-engineer", "electrical-engineer", True),
+            ("Review software architecture. Plan for implementation of the structural load case.", "software-engineer", "structural-engineer", False),
+            ("Compare the software design. Plan for implementation of the building layout.", "software-engineer", "architect", False),
+            ("Review software architecture. Plan for implementation of the voltage drop calculation.", "software-engineer", "electrical-engineer", False),
+            ("Check bearing clearance and plan for implementation of software architecture.", "mechanical-engineer", "software-engineer", True),
+            ("Review the building architecture. Plan for implementation of software architecture.", "architect", "software-engineer", True),
+            ("Discuss electrical design and plan for implementation of software architecture.", "electrical-engineer", "software-engineer", False),
+            ("Review the building design. Plan for implementation of software architecture.", "architect", "software-engineer", False),
+            ("Discuss the building plan. Plan for implementation of the software.", "architect", "software-engineer", False),
+            ("Review software architecture. Do not edit the file. Plan for implementation of the building layout.", "software-engineer", "architect", True),
+        )
+        for prompt, first, second, check_hook in cases:
+            with self.subTest(prompt=prompt):
+                result = operations.classify_prompt(prompt)
+                self.assertEqual([row["owner_profile"] for _, row in result["goal_routes"]], [first, second])
+                self.assertEqual(result["goal_routes"][1][1]["activity"], "planning")
+                if check_hook:
+                    outcome = self.hook(prompt)
+                    self.assertEqual([row["owner_profile"] for row in outcome["goal_routes"]], [first, second])
+                    if "Do not edit" in prompt:
+                        self.assertEqual(outcome["work"]["permissions"]["edit"]["state"], "refused")
+
+    def test_status_and_explicit_prerequisite_remain_separate_from_engineering_goals(self):
+        prompt = "Review software architecture. Show test status. Plan the structural load case only after commissioning approval."
+        with patch.object(disclosure, "render", wraps=disclosure.render) as render:
+            self.hook(prompt)
+        rows = render.call_args.args[2]["goal_routes"]
+        self.assertEqual([row["owner_profile"] for row in rows], ["software-engineer", None, "structural-engineer"])
+        self.assertEqual(rows[1]["operation"], "read test status")
+        self.assertEqual(rows[2]["prerequisites"], ["commissioning approval"])
+        self.assertEqual(rows[2]["depends_on"], [])
+
+    def test_monolith_alternatives_and_outline_keep_their_literal_outcomes(self):
+        prompt = "Compare a monolith with microservices, propose a software architecture, and then outline its implementation plan."
+        route = operations.classify_prompt(prompt)
+        self.assertEqual([(row["owner_profile"], row["activity"]) for _, row in route["goal_routes"]], [
+            ("software-engineer", "comparison"), ("software-engineer", "architecture_design"), ("software-engineer", "planning")])
+
+    def test_draft_implementation_plan_and_software_formula_are_distinct_goals(self):
+        for prompt in (
+            "Compare a modular monolith and microservices, propose an architecture for the service, and draft an implementation plan.",
+            "Discuss the trade-offs of a modular monolith versus microservices. Recommend a service architecture. Draft the implementation plan.",
+        ):
+            with self.subTest(prompt=prompt):
+                sequence = operations.classify_prompt(prompt)["goal_routes"]
+                self.assertEqual([row["activity"] for _, row in sequence], ["comparison", "architecture_design", "planning"])
+                self.assertEqual([row["owner_profile"] for _, row in sequence], ["software-engineer"] * 3)
+        floor = self.hook("Check the structural floor load case. Trace the software formula.")
+        self.assertEqual([row["owner_profile"] for row in floor["goal_routes"]], ["structural-engineer", "software-engineer"])
+        self.assertEqual(floor["goal_routes"][0]["evidence_obligation"], "load evidence")
+        self.assertEqual(floor["goal_routes"][1]["evidence_obligation"], "review scope")
 
     def test_build_obligations_once_per_goal_per_render(self):
         original = operations.route_obligations

@@ -71,17 +71,22 @@ class GoalInterleavings(unittest.TestCase):
                         other[fault] = "b" * 64
                     case.goal("B", [other], exceptions=exceptions)
                     case.goal("independent", [free])
+                    stale = fault in {"input_digest", "request_digest"}
                     with patch.object(registry, "invoke", wraps=registry.invoke) as worker:
                         result = self.call(case, entry, ref, request)
-                        worker.assert_not_called()
-                        self.assertEqual(result["goal_ids"], ["A", "B"])
-                        self.assertEqual(result["status"], "BLOCKED")
-                        self.assertEqual([b["goal_id"] for b in result["blockers"]], ["B"])
+                        if stale:
+                            worker.assert_called_once()
+                            self.assertEqual((result["status"], result["goal_ids"]), ("VERIFIED", ["A"]))
+                            self.assertEqual([row["goal_id"] for row in result["shared_goal_summaries"]], ["A"])
+                        else:
+                            worker.assert_not_called()
+                            self.assertEqual((result["status"], result["goal_ids"]), ("BLOCKED", ["A", "B"]))
+                            self.assertEqual([b["goal_id"] for b in result["blockers"]], ["B"])
                         independent_result = self.call(case, entry, free, independent)
-                        worker.assert_called_once()
+                        self.assertEqual(worker.call_count, 2 if stale else 1)
                     self.assertEqual(independent_result["goal_summary"]["status"], "complete")
                     state = case.store.snapshot()
-                    self.assertEqual(state["jobs"]["shared"]["status"], "PENDING")
+                    self.assertEqual(state["jobs"]["shared"]["status"], "VERIFIED" if stale else "PENDING")
                     self.assertEqual(state["jobs"]["independent"]["status"], "VERIFIED")
                     self.assertEqual({k: g["status"] for k, g in state["decision_goals"].items()},
                                      {"A": "ACTIVE", "B": "ACTIVE", "independent": "COMPLETED"})

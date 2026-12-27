@@ -531,7 +531,8 @@ def _recall(store, given, side):
         contract = find("recall")["versioning"]
         reply = disclosure.recall(store, store.snapshot(), operation_version=version,
                                   continuation=given["continuation"], group=given.get("group"),
-                                  record=given.get("record"), after=given.get("after"))
+                                  record=given.get("record"), records=given.get("records"),
+                                  detail=given.get("detail"), after=given.get("after"))
         return dict(reply, capability_id=contract["capability_id"],
                     encoding=contract["versions"][version]["encoding"])
     return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),

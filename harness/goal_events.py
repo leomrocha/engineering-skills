@@ -1,10 +1,15 @@
 """Goal revision events, scoped stops and delivery receipts in the project journal."""
 
+from contextlib import contextmanager
 from copy import deepcopy
+import fcntl
+import json
+import os
 import re
+import stat
 import time
 
-from .state import digest, require, text
+from .state import digest, encode, require, save, text
 
 KINDS = {"created", "revised", "stopped", "resumed", "suspended", "evidence", "completed"}
 EVIDENCE = {"kind", "id", "revision", "digest"}
@@ -129,3 +134,101 @@ def explain_route(goal, routed):
     return dict(strengths=strengths, unspecified="unknown", responsibility=goal["owner_profile"],
                 evidence_obligation=goal["evidence_obligation"], reason=goal["reason"],
                 authority="NONE")
+
+
+ADVICE_LIFETIME_SECONDS = 900
+
+
+@contextmanager
+def advisory_lock(store, *, create=False):
+    """Use the same owner-private volatile root as prompt continuation."""
+    from .disclosure import _runtime
+
+    try:
+        path = _runtime(store, create=create).with_suffix(".advice")
+        fd = os.open(path.with_suffix(".advice.lock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    except (OSError, ValueError):
+        if create:
+            raise
+        yield None
+        return
+    with os.fdopen(fd, "rb") as lock:
+        info = os.fstat(lock.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+                and info.st_nlink == 1, "advisory lock unavailable")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield path
+
+
+def _advisory_snapshot(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+                and info.st_nlink == 1, "advisory scope unavailable")
+        value = json.load(stream)
+    require(type(value) is dict and value.get("version") == 1 and type(value.get("tasks")) is dict,
+            "advisory projection is unavailable")
+    return value
+
+
+def advisory_reference(goal):
+    """Keep the exact current revision and object without copying a prompt."""
+    return {key: deepcopy(goal[key]) for key in ("task_id", "goal_id", "revision", "object_ref")}
+
+
+def _advice_policy(store, state):
+    from .policy import resolve
+
+    policy = resolve(store, state)
+    require(policy["harness"] and "local" in policy["locations"], "local advisory scope unavailable")
+    return digest({key: policy.get(key) for key in ("project", "actor", "session", "harness", "locations", "rule_files", "stage_control")})
+
+
+def publish_advice(store, state, task_id, revision, goals):
+    """Save only goal identity and scope pins in volatile storage."""
+    with advisory_lock(store, create=True) as path:
+        snapshot = _advisory_snapshot(path)
+        policy = _advice_policy(store, state)
+        tasks = {key: value for key, value in snapshot["tasks"].items() if time.time() < value["expires_at"]} if (
+            snapshot and snapshot["policy"] == policy) else {}
+        prior = tasks.get(task_id)
+        parent = (prior["parent_revision"] if prior["revision"] == revision else prior["revision"]) if prior else None
+        rows = [advisory_reference(goal) for goal in goals if goal["source_spans"]
+                and goal["object_ref"] is not None and goal["mode"] in {"discussion", "planning", "local-retrieval"}]
+        withdrawn = prior.get("withdrawn", {}) if prior else {}
+        current = {row["goal_id"]: row for row in rows if withdrawn.get(row["goal_id"]) != row["revision"]}
+        tasks[task_id] = dict(revision=revision, parent_revision=parent, expires_at=time.time() + ADVICE_LIFETIME_SECONDS,
+                              withdrawn=withdrawn, goals=current)
+        save(path, encode(dict(version=1, policy=policy, tasks=tasks)))
+    return parent, current.keys()
+
+
+def check_advisory(store, state, path, goal):
+    """Accept only the current advice in the owner-confirmed execution scope."""
+    reference = goal["advisory_ref"]
+    require(type(reference) is dict and reference.keys() == {"task_id", "goal_id", "revision", "object_ref"}
+            and type(reference["task_id"]) is str and type(reference["goal_id"]) is str
+            and reference["object_ref"] is not None and goal.get("object_ref") == reference["object_ref"],
+            "goal requires the exact approved advisory object")
+    snapshot = _advisory_snapshot(path) if path is not None else None
+    policy = _advice_policy(store, state)
+    require(snapshot is not None and snapshot["policy"] == policy, "current advisory scope is unavailable")
+    current = snapshot["tasks"].get(reference["task_id"])
+    require(current is not None and time.time() < current["expires_at"], "current advisory scope is unavailable")
+    require(current["goals"].get(reference["goal_id"]) == reference,
+            "advisory revision is stale or outside the current scope")
+    return snapshot, current
+
+
+def withdraw_advice(store, state, path, reference):
+    """Withdraw one current advisory revision without affecting sibling scopes."""
+    require(type(reference) is dict, "advisory withdrawal requires an exact reference")
+    snapshot, current = check_advisory(store, state, path,
+                                       dict(advisory_ref=reference, object_ref=reference.get("object_ref")))
+    current["withdrawn"][reference["goal_id"]] = reference["revision"]
+    del current["goals"][reference["goal_id"]]
+    save(path, encode(snapshot))

@@ -91,6 +91,7 @@
     "docs/request-classification.md",
     "harness/__init__.py",
     "harness/action_mcp.py",
+    "harness/activities.py",
     "harness/capabilities.py",
     "harness/cli.py",
     "harness/commands.py",

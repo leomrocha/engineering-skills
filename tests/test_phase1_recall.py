@@ -153,6 +153,24 @@ class ShortRequestTests(RecallProject):
 
 
 class RecallTests(RecallProject):
+    def test_scoped_goals_share_exact_artifact_reads_without_merging_goal_revisions(self):
+        state = self.store.snapshot()
+        state["active"]["audit"] = "method-A"
+        state["jobs"]["valve"] = self.job("valve", scope=dict(SCOPE, object="Inlet valve"))
+        state["jobs"]["anchor"] = self.job("anchor", scope=dict(SCOPE, object="Wall anchor A-12"))
+        requests = (("Read inlet valve", "g1"), ("Review the inlet valve again", "g2"), ("Check wall anchor A-12", "g3"))
+        routes = [(text, dict(mode="discussion", operation="audit", subject=text), {}) for text, _ in requests]
+        goals = [dict(goal_id=ident, revision=digest(ident)) for _, ident in requests]
+        with patch.object(operations, "project_file", wraps=operations.project_file) as read:
+            evidence, gaps = operations.scoped_goal_evidence(self.store, state, goals, routes, None)
+            observed = {row["reference"]["id"]: row for row in evidence
+                        if row["reference"]["kind"] == "case-memory"}
+        self.assertEqual(gaps, {})
+        self.assertEqual({name: set(row["goals"]) for name, row in observed.items()}, {"valve": {"g1", "g2"}, "anchor": {"g3"}})
+        self.assertEqual(observed["valve"]["goals"]["g2"]["revision"], digest("g2"))
+        self.assertEqual(observed["valve"]["memory"], "episodic")
+        self.assertEqual(sorted(call.args[1] for call in read.call_args_list), ["anchor.json", "valve.json"])
+
     def test_task_control_reports_recorded_recovery_without_retry(self):
         blocked = self.job("blocked", status="BLOCKED")
         blocked["gap"] = "required source receipt unavailable"

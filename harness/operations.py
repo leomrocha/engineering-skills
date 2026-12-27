@@ -1,7 +1,7 @@
 """Route known operations through the package, its live catalogue and a reviewed procedure."""
 
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import itertools
 import json
@@ -2168,8 +2168,8 @@ CONTINUATION = re.compile(
 SOFTWARE = "software|source code"
 SOFTWARE_SUBJECT = re.compile(
     r"\b(?:source code|code (?:review|change|implementation)|api (?:change|design|review)|"
-    r"python implementation|software (?:architecture|design|product|requirements?|interface|implementation|"
-    r"maintenance|verification)|microservices?|modular monolith)\b", re.I
+    r"python implementation|code source|architecture logicielle|conception logicielle|software (?:architecture|design|product|requirements?|interface|implementation|"
+    r"maintenance|verification|formula)|microservices?|modular monolith)\b", re.I
 )
 TOOL_CLAUSE = re.compile(r"\b(?:using|with|via|through|by|against|(?:implemented|calculated|computed) in|from)\b", re.I)
 PHYSICAL_PURPOSE = re.compile(r"\bto\s+(?:assess|check|compare|determine|evaluate|verify)\b", re.I)
@@ -2365,18 +2365,22 @@ def stop_parts(clause, source=None):
     return [part for part in (*parts, source[start:].strip()) if part]
 RESUME_REQUEST = re.compile(r"^(?:please\s+)?(?:continue|resume|carry on)\b", re.I)
 GOAL_ACTION = re.compile(r"(?:please\s+)?(?:audit|assess|calculate|check|compare|design|determine|discuss|"
-                         r"evaluate|execute|explain|fix|inspect|plan|propose|review|verify)\b", re.I)
+                         r"draft|evaluate|execute|explain|fix|inspect|outline|plan|propose|recommend|review|show|trace|verify|discute[rz]?|examine[rz]?|planifie[rz]?|propose[rz]?|vérifie[rz]?)\b", re.I)
 GOAL_SUBJECT = (
     r"(?:an?\s+|the\s+)?(?:software\s+(?:architecture|design|requirements?|implementation)|source code|"
     r"(?:mechanical|electrical|structural|architectural)\s+design|(?:structural\s+)?load case|"
     r"bearing clearance|shim thickness|voltage (?:drop|loss))\b"
 )
 PLAN_OUTCOME = re.compile(r"(?:an?\s+)?(?:implementation\s+plan|plan\s+for\s+(?:its\s+)?implementation)\b", re.I)
-SERVICE_ARCHITECTURE = re.compile(r"\barchitecture\s+for\s+(?:the|this)\s+service\b", re.I)
+OUTLINE_IMPLEMENTATION = re.compile(r"^(?:outline|draft)\s+(?:(?P<possessive>its)|the|an?)\s+implementation\s+plan\b", re.I)
+PLAN_REQUEST = re.compile(r"^(?:please\s+)?(?:plan|planifie[rz]?)\b", re.I)
+EXPLICIT_PREREQUISITE = re.compile(r"\b(?:only after|provided that|à condition que)\s+(?P<condition>.+)$", re.I)
+SERVICE_ARCHITECTURE = re.compile(r"\b(?:service\s+architecture|architecture\s+for\s+(?:the|this)\s+service)\b", re.I)
 DESIGN_REFERENCE = re.compile(r"\b(?:its\s+implementation|implementation\s+of\s+(?:that|this|the\s+proposed)\s+(?:design|architecture))\b", re.I)
 COMPARISON = re.compile(r"^(?:please\s+)?compare\b|\b(?:trade-offs?|tradeoffs?)\b", re.I)
 GOAL_JOIN = re.compile(
-    rf"(?:,\s*|\s+)(?:and(?: then)?|then)\s+(?={GOAL_ACTION.pattern}|{GOAL_SUBJECT}|{PLAN_OUTCOME.pattern})", re.I,
+    rf"(?:,\s*(?:(?:and(?: then)?|then|et(?: puis)?|puis)\s+)?|\s+(?:and(?: then)?|then|et(?: puis)?|puis)\s+)"
+    rf"(?={GOAL_ACTION.pattern}|{GOAL_SUBJECT}|{PLAN_OUTCOME.pattern})", re.I,
 )
 ROLE_ORDER = re.compile(
     r"^(?:please\s+)?(?:use|assign|select)\s+(?P<roles>.+?)"
@@ -2390,7 +2394,7 @@ FRENCH_REVIEW = re.compile(
     r"|[ld]['’]|[^\n]*\s(?:et|avec|aux?)\s))|compare[rz]|inspecte[rsz]?|examine[rz]|ouvr(?:e|es|ez|ir)|li(?:s|sez|re)|importe[rsz]?|exporte[rsz]?|converti(?:s|ssez|r)"
     r"|enregistre[rsz]?)\b", re.I
 )
-AUDIT_REQUEST = re.compile(r"^(?:please\s+)?(?:audit|check|compare|inspect|open|read|review|verify|import|export|convert|save)\b|"
+AUDIT_REQUEST = re.compile(r"^(?:please\s+)?(?:audit|check|compare|inspect|open|read|review|trace|verify|import|export|convert|save)\b|"
                            + FRENCH_REVIEW.pattern, re.I)
 SUPPLIED_ONLY = re.compile(r"\b(?:using\s+only|from\s+only|supplied|provided|uniquement|fournie?s?)\b", re.I)
 LOCAL_PROCEDURE = re.compile(r"\b(?:checklist|procedure|standards?|code requirements?|proc[ée]dures?|normes?|liste\s+de\s+contr[ôo]le)\b", re.I)
@@ -2429,37 +2433,46 @@ def _mask_instruction(match, *, delimiters=False):
     return "\ufff0" + ("\ufff0" if delimiters else " ") * (len(match[0]) - 1)
 
 
-def active_clauses(prompt):
+def active_clauses(prompt, *, offsets=None):
     """Mask quoted and fenced data before recognizing conversational instructions."""
     masked = INACTIVE_TEXT.sub(_mask_instruction, prompt)
     clauses, constraints, original = [], [], []
+    def add(active, raw, position):
+        clauses.append(active)
+        original.append(raw)
+        if offsets is not None:
+            offsets.append(position)
+
     start = 0
     # A boundary must not consume spaces used to mask the tail of a quoted value.
     delimited = INACTIVE_TEXT.sub(lambda part: _mask_instruction(part, delimiters=True), prompt)
     for boundary in (*CLAUSE_BREAK.finditer(delimited), None):
         end = boundary.start() if boundary else len(masked)
         active = masked[start:end].strip()
-        raw = prompt[start:end].strip()
+        chunk = prompt[start:end]
+        raw = chunk.strip()
+        position = start + len(chunk) - len(chunk.lstrip())
         if reminder := REMINDER.match(active):
             active, raw = active[reminder.end():], raw[reminder.end():]
+            position += reminder.end()
         # "stop, REASON" and "REQUEST, stop": the stop order is a clause of its own.
         head, comma, tail = active.partition(",")
         body, last, edge = active.rpartition(",")
         if comma and STOP_ALONE.fullmatch(head.strip()) and tail.strip():
-            clauses.append(head.strip())
-            original.append(raw.partition(",")[0].strip())
-            active, raw = tail.strip(), raw.partition(",")[2].strip()
+            raw_head, comma, raw_tail = raw.partition(",")
+            add(head.strip(), raw_head.strip(), position)
+            position += len(raw_head) + len(comma) + len(raw_tail) - len(raw_tail.lstrip())
+            active, raw = tail.strip(), raw_tail.strip()
         elif last and STOP_ALONE.fullmatch(edge.strip()) and body.strip():
-            clauses.append(edge.strip())
-            original.append(raw.rpartition(",")[2].strip())
-            active, raw = body.strip(), raw.rpartition(",")[0].strip()
+            raw_body, comma, raw_edge = raw.rpartition(",")
+            add(edge.strip(), raw_edge.strip(), position + len(raw_body) + len(comma) + len(raw_edge) - len(raw_edge.lstrip()))
+            active, raw = body.strip(), raw_body.strip()
         if re.fullmatch(r"(?:please\s+)?(?:leave|keep)\s+.+\s+unchanged", active, re.I):
             constraints.append(raw)
         elif NEGATED.match(active) and not (STOP_ALONE.fullmatch(active) and not RETRIEVAL_CONSTRAINT.match(active)):
             constraints.append(raw)
         elif active.strip("\ufff0 "):
-            clauses.append(active)
-            original.append(raw)
+            add(active, raw, position)
         if boundary:
             start = boundary.end()
     return clauses, constraints, original
@@ -2863,21 +2876,26 @@ def continuation_decision(context, profiles, constraints, excluded_owners):
     )
 
 
-def split_goal_requests(original):
+def split_goal_requests(original, offsets=None):
     """Keep clause wording separate from the action inherited for a compound object."""
-    for raw in original:
+    for raw, position in zip(original, offsets if offsets is not None else (0 for _ in original)):
         boundaries = [match.span() for match in GOAL_JOIN.finditer(masked_text(raw))]
         starts = [0, *(end for _, end in boundaries)]
         ends = [*(begin for begin, _ in boundaries), len(raw)]
         action = GOAL_ACTION.match(raw)
         for begin, end in zip(starts, ends):
-            request = raw[begin:end].strip()
-            clause = re.sub(r"^(?:and\s+then|then)\s+", "", request, flags=re.I)
-            if PLAN_OUTCOME.match(clause):
-                clause = "Plan the implementation"
+            chunk = raw[begin:end]
+            request = chunk.strip()
+            start = position + begin + len(chunk) - len(chunk.lstrip())
+            clause = re.sub(r"^(?:and\s+then|then|et\s+puis|puis)\s+", "", request, flags=re.I)
+            if match := PLAN_OUTCOME.match(clause):
+                clause = "Plan the implementation" + clause[match.end():]
+            elif match := OUTLINE_IMPLEMENTATION.match(clause):
+                plan_subject = "its implementation" if match["possessive"] else "the implementation"
+                clause = f"Plan {plan_subject}" + clause[match.end():]
             elif begin and action and not GOAL_ACTION.match(clause):
                 clause = f"{action[0]} {clause}"
-            yield request, clause
+            yield request, clause, start, start + len(request)
 
 
 def route_independent_goals(original, context, constraints):
@@ -2886,18 +2904,19 @@ def route_independent_goals(original, context, constraints):
         return None
     goals, unrouted = [], []
     previous = None
-    for request, clause in requests:
+    for request, clause, _, _ in requests:
         row = classify_prompt(clause, context, separate=False, _previous_goal=previous)
-        if row and row["owner_profile"] and row["mode"] != "wait":
+        if row and row["mode"] != "wait" and (row["owner_profile"] or row["mode"] == "read-only"):
             activity = row.get("activity") or ("comparison" if COMPARISON.search(clause) else row["intent"])
+            if prerequisite := EXPLICIT_PREREQUISITE.search(clause):
+                row = dict(row, prerequisites=[prerequisite["condition"]])
             previous = dict(row, activity=activity)
             goals.append((request, previous))
         else:
             previous = None
             unrouted.append(request)
-    unresolved_plan = any(PLAN_OUTCOME.match(item) or re.match(r"^(?:then\s+)?plan\b", item, re.I)
-                          for item in unrouted)
-    if len(goals) > 1 or goals and unresolved_plan:
+    explicitly_unresolved = any(GOAL_ACTION.match(item) or PLAN_OUTCOME.match(item) for item in unrouted)
+    if len(goals) > 1 or goals and explicitly_unresolved:
         return dict(goals[0][1], constraints=constraints, goal_routes=goals, unrouted_goals=unrouted)
     return None
 
@@ -2922,8 +2941,11 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
         return None
 
     stop_clauses = []
-    retained_clauses = []
-    for part in [part for clause in clauses for part in stop_parts(clause)]:
+    retained_clauses, retained_sources = [], []
+    sources = (part for raw in original
+               for part in stop_parts(INACTIVE_TEXT.sub(lambda item: _mask_instruction(item, delimiters=True), raw), raw))
+    for raw in sources:
+        part = INACTIVE_TEXT.sub(_mask_instruction, raw).strip()
         alone = STOP_ALONE.fullmatch(part)
         match = None if alone else stop_request(part)
         if match and UNNAMED.fullmatch(match["target"].strip(" .!?")):
@@ -2933,6 +2955,7 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
             continuation = STOP_THEN.search(target)
             if continuation:
                 retained_clauses.append(target[continuation.end():].strip())
+                retained_sources.append(raw[match.start("target") + continuation.end():].strip())
                 target = target[:continuation.start()].strip()
             if EVERYTHING.fullmatch(target):
                 return decision("stop", "stop all work", "stop", "none", "explicit-global-stop",
@@ -2952,12 +2975,13 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
                 stop_clauses.append(part)
         else:
             retained_clauses.append(part)
+            retained_sources.append(raw)
 
     # A stop order with a reason or a comment stays a stop order. Only another request that has a route keeps the rest.
     # A continuation stays beside the stop order as a constraint.
     continued = [part for part in retained_clauses if RESUME_REQUEST.match(part)]
     others = [part for part in retained_clauses if part not in continued]
-    rest = classify_prompt(". ".join(retained_clauses), context) if stop_clauses and retained_clauses else None
+    rest = classify_prompt(". ".join(retained_sources), context) if stop_clauses and retained_sources else None
     if stop_clauses and (rest is None or not others and rest["mode"] == "blocked"):
         constraints.extend(continued)
         targets, unresolved = [], False
@@ -2999,7 +3023,7 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
     if separate and not (LOAD_ORDER.fullmatch(start) or stop_clauses):
         if compound := route_independent_goals(original, context, constraints):
             return compound
-    if re.search(r"\b(?:report|show|give|check|what is|what's)\s+(?:me\s+)?(?:the\s+)?status\b", active, re.I):
+    if re.search(r"\b(?:report|show|give|check|what is|what's)\s+(?:me\s+)?(?:the\s+)?(?:test\s+)?status\b", active, re.I):
         return decision("status", "read test status" if re.search(r"\btests?\b", active, re.I) else "read status",
                         "read-only", "status receipts", "status-request",
                         "Read existing status receipts. Do not rerun work.")
@@ -3068,9 +3092,13 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
     if SERVICE_ARCHITECTURE.search(subject) and inferred == "architect" and not re.search(
             r"\b(?:building|architectural|wall)\b", subject, re.I):
         inferred = "software-engineer" if previous_owner == "software-engineer" else None
-    plan = re.match(r"^(?:please\s+)?plan\b", start, re.I)
+    plan = PLAN_REQUEST.match(start)
     design_reference = bool(DESIGN_REFERENCE.search(subject))
-    referenced_plan = design_reference or re.match(r"^plan\s+the\s+implementation\b", subject, re.I)
+    referenced_plan = design_reference or re.fullmatch(r"(?:please\s+)?plan\s+the\s+implementation", subject, re.I)
+    software_comparison = COMPARISON.search(subject) and re.search(r"\bmonolith\b", subject, re.I) and re.search(
+        r"\bmicroservices?\b", subject, re.I)
+    if software_comparison:
+        inferred = "software-engineer"
     if plan and inferred is None and referenced_plan:
         inferred = previous_owner
     if inferred == "software-engineer" and (SOFTWARE_SUBJECT.search(TOOL_CLAUSE.split(subject, maxsplit=1)[0])
@@ -3127,7 +3155,7 @@ def classify_prompt(prompt, context=None, *, separate=True, _previous_goal=None)
         return decision("plan", "prepare engineering plan", "planning", evidence,
                         "plan-request", "Prepare a proposal without execution.", owner=owner, subject=subject,
                         activity="planning", uses_previous_design=design_reference and previous.get("activity") == "architecture_design")
-    if owner and re.match(r"^(?:please\s+)?propose\b", start, re.I) and re.search(
+    if owner and re.match(r"^(?:please\s+)?(?:propose|recommend)\b", start, re.I) and re.search(
             r"\b(?:architecture|design)\b", subject, re.I):
         return decision("discussion", "propose engineering design", "discussion", "requirements and interface constraints",
                         "design-proposal-request", "Propose a design without executing it.",
@@ -3451,7 +3479,7 @@ def refresh_route_digest(route):
 def scoped_goal_evidence(store, state, goals, routes, context):
     """Reuse the readable journal and bind each displayed evidence match to its goal."""
     journal = readable_journal(store, state)
-    references, gaps, checked = {}, {}, {}
+    references, gaps, checked, observations = {}, {}, {}, {}
     for goal, (request, route, _) in zip(goals, routes):
         if route["mode"] not in {"discussion", "local-retrieval", "planning", "authority-check"}:
             continue
@@ -3460,22 +3488,70 @@ def scoped_goal_evidence(store, state, goals, routes, context):
         key = (request, route["operation"], task)
         try:
             if key not in checked:
-                checked[key] = related_recall(store, journal, request, operation=route["operation"], task=task)
+                checked[key] = related_recall(store, journal, request, operation=route["operation"], task=task,
+                                              observations=observations)
             result = checked[key]
         except (ValueError, KeyError, TypeError, OSError) as exc:
             gaps[goal_id] = [safe_failure(exc)["reason"]]
             continue
         for match in result["references"]:
             ref = match["reference"]
-            entry = references.setdefault(digest(ref), dict(reference=ref, goals={}))
-            entry["goals"][goal_id] = {field: match.get(field) for field in ("eligibility", "reason")}
+            entry = references.setdefault(digest(ref), dict(reference=ref, memory=match.get("memory"), goals={}))
+            entry["goals"][goal_id] = dict(revision=goal.get("revision"), **{
+                field: match.get(field) for field in ("eligibility", "reason", "scope")})
+            if match.get("task"):
+                entry.setdefault("tasks", [])
+                if match["task"] not in entry["tasks"]:
+                    entry["tasks"].append(match["task"])
         diagnostics = result["diagnostics"]
         if diagnostics:
             gaps[goal_id] = diagnostics
     return references.values(), gaps
 
 
-def render_goal_routes(store, state, selected, context=None):
+def prompt_continuation_scope(store, state, payload, route_rows, context):
+    """Use only the original route, its evidence pins, and a checked current task receipt."""
+    from .decision_memory import continuation_scope
+
+    tasks, requirements = [], []
+    for route, work in route_rows:
+        ident = current_recall_task(store, state, route, context)
+        job = state["jobs"][ident] if ident else {}
+        conditions = job.get("request", {}).get("conditions", {})
+        conditions = dict(conditions) if type(conditions) is dict else {}
+        if subject := route.get("subject"):
+            conditions.setdefault("object", subject)
+        requirements.append(dict(operation=job.get("operation") or route["operation"],
+                                 domain=conditions.get("domain"), purpose=conditions.get("purpose"), conditions=conditions))
+        if ident:
+            permissions = work["permissions"]
+            edits_target = (job.get("runner") == "cad" or "output_path" in job.get("request", {}))
+            refused = edits_target and bool(permissions["edit"]["refused"])
+            tasks.append(dict(request_id=ident, refused=refused))
+    scope = continuation_scope(payload, tasks=tasks, requirements=requirements)
+    for collection, ident in scope["records"]:
+        if collection != "jobs":
+            continue
+        job = state["jobs"].get(ident)
+        if job and own_job(store, job) and job.get("status") == "VERIFIED" and job.get("output_digest"):
+            if artifact := job.get("request", {}).get("output_path"):
+                scope["artifacts"][artifact] = job["output_digest"]
+    return scope
+
+
+def _request_source_spans(prompt):
+    occurrences = {}
+    if prompt is not None:
+        offsets = []
+        _, _, original = active_clauses(prompt, offsets=offsets)
+        for request, _, start, end in split_goal_requests(original, offsets):
+            if request and prompt[start:end] == request:
+                occurrences.setdefault(request, []).append(dict(
+                    start_byte=len(prompt[:start].encode()), end_byte=len(prompt[:end].encode()), digest=digest(request.encode())))
+    return occurrences
+
+
+def render_goal_routes(store, state, selected, context=None, *, prompt=None):
     """Keep independent goals usable when a sibling needs a different or unavailable procedure."""
     constraints = selected["constraints"]
     actions = tuple(constraint_actions(constraints))
@@ -3502,23 +3578,50 @@ def render_goal_routes(store, state, selected, context=None):
             route = dict(route, mode="blocked", reason=safe_failure(error)["reason"])
         routes.append((request, dict(route, obligation_ids=obligations), found))
 
+    from . import activities, disclosure, goal_events, vocabulary
+
     request, lead, work = next((item for item in routes if item[1]["mode"] != "blocked"), routes[0])
     fields = ("owner_profile", "mode", "operation", "evidence_obligation", "skills", "obligation_ids", "reason")
     requests = [request for request, _, _ in routes]
     revision = digest(dict(goals=requests, constraints=constraints))
+    task_scope = sorted(digest([row.get("subject"), row["owner_profile"]]) for _, row, _ in routes)
+    task_id = "task-" + digest([store.key, store.actor, store.session, task_scope])[:20]
+    occurrences, spans = Counter(), _request_source_spans(prompt)
     goals = []
-    for index, (request, row, _) in enumerate(routes, 1):
+    for request, row, _ in routes:
+        subject = row.get("subject")
+        object_ref = dict(kind="stated-subject", id=digest([row["owner_profile"], search_key(subject)])[0:24]) if subject else None
+        signature = digest([store.key, store.actor, store.session, search_key(request), row["operation"], object_ref])
+        occurrences[signature] += 1
+        goal_id = "goal-" + digest([signature, occurrences[signature]])[0:20]
         previous = [goals[-1]["goal_id"]] if goals else []
+        dependencies = previous if row.get("uses_previous_design") else []
+        prerequisites = row.get("prerequisites", [])
+        source_span = spans.get(request, [])
         goals.append(dict(
-            request=request, goal_id=f"G{index}", activity=row["activity"], after=previous,
-            depends_on=previous if row.get("uses_previous_design") else [],
+            request=request, task_id=task_id, goal_id=goal_id, activity=row["activity"], after=previous,
+            revision=digest([goal_id, digest(request.encode()), constraints, dependencies, prerequisites]),
+            source_spans=[source_span.pop(0)] if source_span else [], object_ref=object_ref,
+            outcome=row["operation"], prerequisites=prerequisites, depends_on=dependencies,
+            relations=dict(after=previous, depends_on=dependencies, prerequisites=prerequisites),
+            restrictions=constraints, required_duties=row["obligation_ids"], state_ref=None, evidence_refs=[],
             **{key: row[key] for key in fields},
         ))
+    parent, current_ids, authority = None, set(), "UNAVAILABLE"
+    if getattr(disclosure, "live_prompt", lambda: False)():
+        try:
+            parent, current_ids = goal_events.publish_advice(store, state, task_id, revision, goals)
+            authority = "ADVISORY"
+        except (OSError, ValueError, TypeError, KeyError):
+            pass  # The advisory answer remains usable. A dependent owner transition needs a current scope.
+    for goal in goals:
+        goal["parent_revision"] = parent
+        goal["advisory_status"] = "CURRENT" if goal["goal_id"] in current_ids else "UNAVAILABLE"
     guidance = "Address each goal with its shared constraints and evidence obligations."
     combined = ". ".join((*requests, *constraints))
     work = work_forms(request_work(combined), lead["obligation_ids"], combined, listed=True)[-1]
-    payload = dict(lead, goal_routes=goals, goal_route_guidance=guidance, goal_version=1,
-                   goal_revision=revision, work=work, **HOOK_CORRECTION.get())
+    payload = dict(lead, goal_routes=goals, goal_route_guidance=guidance, goal_version=2,
+                   task_id=task_id, advisory_status=authority, goal_revision=revision, work=work, **HOOK_CORRECTION.get())
     for field in ("unrouted_goals", "stopped_goals", "unavailable_goal_stops"):
         if selected.get(field):
             payload[field] = selected[field]
@@ -3534,11 +3637,17 @@ def render_goal_routes(store, state, selected, context=None):
             return dict(decision="block", reason=encode(dict(status="BLOCKED", reason=lead["reason"], route=row)).decode())
         return hook_context("Routing decision: " + encode(row).decode())
 
-    from . import disclosure, goal_events, vocabulary
-
     by_id = {goal["goal_id"]: goal for goal in goals}
-    for goal in goals:
+    for goal, (_, route, _) in zip(goals, routes):
         goal["activity_projection"] = goal_events.explain_route(goal, by_id)
+        goal["dimensions"] = goal_events.projection({"activity": goal["activity_projection"]["strengths"],
+                                                     "discipline": goal["owner_profile"], "authority": "NONE"})
+        goal["optional_viewpoints"] = activities.viewpoints(goal, route.get("readers", ()))
+    if "goal_evidence" in payload:
+        payload["goal_evidence"], payload["optional_evidence_order"] = activities.order_evidence(payload["goal_evidence"], by_id)
+        for entry in payload["goal_evidence"]:
+            for goal_id in entry["goals"]:
+                by_id[goal_id]["evidence_refs"].append(entry["reference"])
     try:
         compiled = vocabulary.snapshot()
     except (ValueError, KeyError, OSError):
@@ -3551,13 +3660,29 @@ def render_goal_routes(store, state, selected, context=None):
                 activity, f"activity.{activity}")
             if revision := compiled["latest"].get(ident):
                 goal["activity_concept"] = dict(id=ident, revision=revision)
-    optional = {"detail", "digest", "package_version", "skill_references", "activity", "goal_route_guidance"}
+    optional = {"detail", "digest", "package_version", "skill_references", "activity", "goal_route_guidance", "optional_evidence_order"}
     initial = {key: value for key, value in payload.items() if key not in optional}
     initial["goal_routes"] = [
-        {key: value for key, value in goal.items() if key not in {"activity_concept", "activity_projection"}}
+        {key: value for key, value in goal.items() if key not in {
+            "activity_concept", "activity_projection", "source_spans", "object_ref", "outcome", "relations", "dimensions",
+            "required_duties", "restrictions", "state_ref", "evidence_refs", "optional_viewpoints", "parent_revision",
+        }}
         for goal in goals
     ]
-    return disclosure.render(store, state, payload, render, initial=initial, budget=MAX_HOOK_BYTES, size=hook_size)
+    # Each goal already names its duties and skills. Reuse those rows when
+    # the duplicate lead fields would crowd out the applicable projection.
+    projected = dict(initial, operation_version=disclosure.VERSION, task_revision=revision,
+                     expand=disclosure._expand("0" * 48))
+    budget, _ = disclosure.hook_limits()
+    if hook_size(render(projected)) > budget:
+        initial.pop("obligation_ids", None)
+        initial.pop("skills", None)
+        initial.pop("next_action", None)
+        initial.pop("subject", None)
+        for row in initial["goal_routes"]:
+            row.pop("task_id", None)
+    scope = prompt_continuation_scope(store, state, payload, ((route, work) for _, route, work in routes), context)
+    return disclosure.render(store, state, payload, render, initial=initial, budget=budget, size=hook_size, scope=scope)
 
 
 _UNCLASSIFIED = object()
@@ -3580,7 +3705,7 @@ def fit_recall(payload, related, render):
     return recall_fit(payload, related, render)[0]
 
 
-def recall_fit(payload, related, render):
+def recall_fit(payload, related, render, *, complete=False):
     """Add earlier work to a hook reply: the total, the command for every further reference, then the rows that fit.
 
     The exclusions of the earlier tasks come after the owner rules and the conflicts. Then come one reference of each named
@@ -3652,14 +3777,21 @@ def recall_fit(payload, related, render):
             fields["recall_diagnostics_omitted"] = unnamed
         return render({**payload, **fields})
 
+    if complete:
+        return reply(len(rows), related["commands"][0], limits, reasons, related["other_sessions_next"], related["diagnostics"])
+
+    from .disclosure import hook_limits
+    budget, references = hook_limits()
+    references = max(0, references - len(payload.get("skill_references", ())))
+
     def fits(value):
-        return hook_size(value) <= MAX_HOOK_BYTES
+        return hook_size(value) <= budget
 
     command = next((item for item in related["commands"] if fits(reply(0, item))), None)
     if command is None:
         return None, ()
     best, given, refuted, sessions, named, placed = reply(0, command), [], [], [], [], 0
-    for shown in range(len(rows) + 1):
+    for shown in range(min(len(rows), references) + 1):
         candidate = reply(shown, command, given, refuted, sessions, named)
         if not fits(candidate):
             break
@@ -3750,8 +3882,10 @@ def cause_order(rows, causes):
 
 def suggestion_route(store, prompt):
     """Give the hook a suggestion and the earlier work for a request that no pattern routes. It selects nothing."""
+    from . import disclosure
     from .requests import engineering_subject, reviews_object, suggest
 
+    budget, references = disclosure.hook_limits()
     state, related, found = None, None, request_work(prompt)
     # A restriction alone asks for no work. Ordinary conversation reads no journal.
     asks = bool(found["kinds"]) or any(row["requested"] for row in found["permissions"].values())
@@ -3772,16 +3906,23 @@ def suggestion_route(store, prompt):
     refused = [value for row in found["permissions"].values() for value in row["refused"]]
     limits = [value for value in request_parts(prompt)[1] if value not in refused]
     shorter = [f"{len(limits)} restrictions stand in the request; read them there"]
+    additions = {}
+    if matched:
+        complete = recall_fit(dict(constraints=[*limits, *refused]), related, dict, complete=True)
+        wire = hook_context("Earlier work: " + encode(complete).decode())
+        if len(complete["recall"]) > references or hook_size(wire) > budget:
+            scope = prompt_continuation_scope(store, state, complete, [], None)
+            _, additions = disclosure.retain(store, state, complete, scope, required=bool(limits or refused))
 
     def answer(work=None, limits=limits):
         lead = "Restrictions of the request: " + encode(limits).decode() + "\n" if limits and (work or suggestion or matched) else ""
         lead += "Work instructions: " + encode(work).decode() + "\n" if work else ""
         if matched:
             lead += suggestion + " " if suggestion else ""
-            return recall_fit({}, related, lambda payload: hook_context(
+            return recall_fit(additions, related, lambda payload: hook_context(
                 lead + "Earlier work: " + encode({**payload, **HOOK_CORRECTION.get()}).decode()))
         response = hook_context(lead + (suggestion or "")) if lead or suggestion else {}
-        return (response if hook_size(response) <= MAX_HOOK_BYTES else None), ()
+        return (response if hook_size(response) <= budget else None), ()
 
     if asks and state is not None and (matched or engineering_subject(prompt) or (suggest(prompt) or {}).get("disciplines")
                                        or reviews_object(found["kinds"], request_names(prompt)[0])):
@@ -3877,7 +4018,10 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     if not effective["harness"]:
         return {}
     if "goal_routes" in selected:
-        return render_goal_routes(store, state, selected, context)
+        return render_goal_routes(store, state, selected, context, prompt=prompt)
+    from . import disclosure
+
+    budget, references = disclosure.hook_limits()
     role = selected["owner_profile"]
     mode = selected["mode"]
     request = selected.get("subject") or "" if prompt is None else prompt
@@ -3932,8 +4076,6 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
     if mode == "blocked":
         return blocked(selected["reason"])
     fallback = dict(selected, work=forms[-1])
-    if len(selected.get("skill_references", ())) > MAX_HOOK_REFERENCES:
-        return hook_fallback(fallback, "compact-reference-limit", permitted=True)
 
     def render(payload):
         payload = dict(payload, **HOOK_CORRECTION.get())
@@ -3946,12 +4088,20 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
         related = related_recall(store, state, text, operation=selected["operation"],
                                  task=current_recall_task(store, state, selected, context))
         if related["references"] or related["diagnostics"]:
-            response = fit_work(forms, lambda work: recall_fit(dict(selected, work=work), related, render))
-            if response is None and len(selected["subject"]) > 400 and hook_size(render(fallback)) <= MAX_HOOK_BYTES:
-                # The client holds the request. Shorten its copy before the total and the command get lost.
-                response = fit_recall(dict(fallback, subject=selected["subject"][:-300] + "..."), related, render)
+            complete = recall_fit(dict(selected, work=forms[0]), related, dict, complete=True)
+            scope = prompt_continuation_scope(store, state, complete, [(selected, found)], context)
+            needs_continuation = (len(complete["recall"]) + len(selected.get("skill_references", ())) > references
+                                  or hook_size(render(complete)) > budget)
+            additions = {}
+            if needs_continuation or scope["effects"]:
+                _, retained = disclosure.retain(store, state, complete, scope, required=needs_continuation)
+                additions = retained if needs_continuation else {}
+            response = fit_work(forms, lambda work: recall_fit(dict(selected, work=work, **additions), related, render))
+            if response is None and len(selected["subject"]) > 400 and hook_size(render(fallback)) <= budget:
+                # A shorter display subject leaves space for the exact continuation and the ordinary read.
+                response = fit_recall(dict(fallback, subject=selected["subject"][:-300] + "...", **additions), related, render)
             if response or related["references"]:
-                return response or hook_fallback(fallback, "compact-byte-limit", permitted=mode in package.ROUTE_MODES)
+                return response or disclosure.render(store, state, complete, render, budget=budget, size=hook_size, scope=scope)
         elif related["other_sessions"]:
             selected = dict(selected, other_sessions=related["other_sessions"])
             # The command takes no place from the texts of `work`.
@@ -3962,11 +4112,16 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
                     selected = further
                     break
 
+    scope = prompt_continuation_scope(store, state, fallback, [(selected, found)], context)
+    force_scoped = len(selected.get("skill_references", ())) > references or bool(scope["effects"])
+
     def build(work):
         response = render(dict(selected, work=work))
-        return (response if hook_size(response) <= MAX_HOOK_BYTES else None), ()
+        return (response if hook_size(response) <= budget else None), ()
 
-    return fit_work(forms, build) or hook_fallback(fallback, "compact-byte-limit", permitted=mode in package.ROUTE_MODES)
+    response = None if force_scoped else fit_work(forms, build)
+    return response or disclosure.render(store, state, dict(selected, work=forms[0]), render,
+                                         budget=budget, size=hook_size, scope=scope)
 
 
 def target(store, name):
@@ -4908,6 +5063,8 @@ def update_goal(store, state, goal, current, *, producer, event_id=None):
 
 def record_goal(store, goal):
     """Store a validated current-goal assignment without modifying route authority."""
+    require(not (isinstance(goal, dict) and "advisory_ref" in goal),
+            "an advisory link requires the confirmed owner goal decision")
     goal = validate_goal(goal)
     require(goal["project"] == store.key, "goal belongs to a different project")
     key = text(goal["goal_id"], strict=True)
@@ -5007,19 +5164,21 @@ def record_conflict_decision(store, record, *, origin="operator"):
     """Record an owner-scoped conflict choice, preference or rule through the local operator path."""
     require(origin == "operator", "only a direct operator may change conflict decisions")
     require(type(record) is dict, "expected a conflict decision")
-    from . import experiments
+    from . import experiments, goal_events
 
     action = text(record["action"])
     actions = {"select", "limit", "require_decision", "correct", "withdraw",
                "acknowledge", "preference", "rule_approve", "rule_withdraw", "goal",
-               "select_option", "outcome", "goal_stop", "goal_resume", "goal_delivery_ack", "goal_observe"}
+               "select_option", "outcome", "goal_stop", "goal_resume", "goal_delivery_ack", "goal_observe", "goal_advice_withdraw"}
     require(action in actions | experiments.ACTIONS, "unsupported conflict decision action")
     if action == "limit":
         require(record.get("continuation_limit") in {"draft", "through_stage", "to_goal"},
                 "unknown conflict continuation limit")
     key = text(record["event_id"], strict=True)
     fingerprint = digest(record)
-    with store.transaction() as state:
+    goal_hold = action == "goal" and isinstance(record.get("goal"), dict) and "advisory_ref" in record["goal"]
+    advisory = goal_events.advisory_lock(store) if goal_hold or action == "goal_advice_withdraw" else nullcontext()
+    with advisory as advice, store.transaction() as state:
         prior = state["decision_events"].get(key)
         if prior:
             require(prior["fingerprint"] == fingerprint and prior["actor"] == store.actor
@@ -5072,11 +5231,15 @@ def record_conflict_decision(store, record, *, origin="operator"):
             if old and (old.get("actor"), old.get("session")) == (store.actor, store.session):
                 del state["decision_preferences"][digest(scope)]
             state["decision_preferences"][digest([store.actor, store.session, scope])] = row
+        if action == "goal_advice_withdraw":
+            goal_events.withdraw_advice(store, state, advice, record.get("advisory_ref"))
         if action == "goal":
             goal = validate_goal(record["goal"])
             require(goal["project"] == store.key, "goal belongs to a different project")
             require(goal.get("owner_instruction_ref") == record.get("owner_instruction_ref"),
                     "goal owner instruction reference differs")
+            if goal_hold:
+                goal_events.check_advisory(store, state, advice, goal)
             current = state["decision_goals"].get(goal["goal_id"])
             if record.get("previous_goal_revision") is None:
                 require(current is None, "goal already exists; provide its current revision")
@@ -8899,7 +9062,11 @@ def require_goal_guard(state, guard, request_id):
 
 def goal_request_guard(store, state, job, *, goal_guard=None):
     """Reject unsafe shared requests against every current owning goal."""
+    from . import disclosure
+
     request_id = job.get("request_id")
+    if reason := disclosure.effect_gap(store, state, request_id):
+        return [dict(reason=reason)]
     stage_ref = job.get("stage_ref") or {}
     scope = job_recall_scope(job)
     blockers, unavailable = [], []
@@ -9048,6 +9215,36 @@ def level_reply(store, state, job, blockers):
 def require_unprotected(conflicts):
     require(not conflicts, "goal-protected artifact write blocked: " + "; ".join(
         f"{item['goal_id']} protects {item['target']} ({item['reason']})" for item in conflicts))
+
+
+def _release_held_claim(store, state, job, consumers):
+    """Use an already admitted draft for a current revision of its same owning goal."""
+    original = job.get("claim_goal_revisions") or {}
+    if not job.get("level_hold") or not original:
+        return original
+    history = state.get("goal_revisions", {})
+    admitted = {}
+    for goal in consumers:
+        ident = goal["goal_id"]
+        revision = original.get(ident)
+        if revision is None:
+            continue
+        if revision == goal["revision"]:
+            admitted[ident] = revision
+            continue
+        earlier = history.get(ident, {})
+        previous = earlier.get(str(revision))
+        if (previous and previous["status"] == "ACTIVE"
+                and all(previous.get(field) == goal.get(field) for field in
+                        ("project", "actor", "session", "route_revision", "artifact_revision", "owner_instruction_ref"))
+                and any(goal_request_pin_matches(ref, job) for ref in previous["request_refs"])
+                and all(earlier.get(str(version), {}).get("status") == "ACTIVE"
+                        for version in range(revision, goal["revision"]))):
+            admitted[ident] = goal["revision"]
+    if admitted and admitted != original:
+        job.setdefault("held_result_origin", dict(claim=job["claim"], goal_revisions=original,
+                                                   result_digest=job["output_digest"]))
+    return admitted or original
 
 
 def require_original_goal_consumer(store, state, job, revisions, origin):
@@ -9480,12 +9677,13 @@ def run_claimed(store, ident, take_claim, *, resume=False, via_mcp=False, goal_g
             "effect already handed off; reconcile the original request",
         )
         drop_candidate(store, job)
+        consumers = eligible_receipt_goals(store, state, job)
+        claim_goals = (_release_held_claim(store, state, job, consumers) if kept and "claim_goal_revisions" in job else
+                       {row["goal_id"]: row["revision"] for row in consumers})
         job.update(
             status="CLAIMED", started=time.time(), claim=digest([ident, time.time_ns()]),
-            runner_process=dict(pid=os.getpid(), started=time.time()),
+            runner_process=dict(pid=os.getpid(), started=time.time()), claim_goal_revisions=claim_goals,
         )
-        if not kept or "claim_goal_revisions" not in job:
-            job["claim_goal_revisions"] = {row["goal_id"]: row["revision"] for row in eligible_receipt_goals(store, state, job)}
         take_claim(job["claim"])
         stored = None
         record = {}
@@ -9854,8 +10052,8 @@ def _continue_goal(store, request_id, *, resume=False, via_mcp=False, prepared_r
             return level_reply(store, state, initial, blockers)
         result = run(store, request_id, resume=resume, via_mcp=via_mcp)
         current = store.snapshot()
-        goals = _request_goals(store, current, request_id)
         receipt_job = current.get("jobs", {}).get(request_id, result)
+        goals = eligible_receipt_goals(store, current, receipt_job)
         try:
             receipt = _goal_receipt(store, current, receipt_job)
             receipt_issue = ""
@@ -10838,7 +11036,11 @@ def result_recall(store, state, job, scope, *, observations=None):
         return metadata, "STALE", "input digest differs"
     try:
         if metadata["artifact"]:
-            observed = digest(project_file(store, metadata["artifact"]).read_bytes())
+            filename = metadata["artifact"]
+            cached = observations.setdefault("recall_artifact_digests", {}) if observations is not None else {}
+            if filename not in cached:
+                cached[filename] = digest(project_file(store, filename).read_bytes())
+            observed = cached[filename]
         elif "result" in job:
             observed = digest(job["result"])
         else:
@@ -12031,7 +12233,7 @@ def recall_command(store, text, *, operation=None, task=None, after=None, source
     return shlex.join(["eng_sk", *session_option(session), "recall", *([] if text is None else [text]), *options])
 
 
-def related_recall(store, state, text, *, operation=None, task=None):
+def related_recall(store, state, text, *, operation=None, task=None, observations=None):
     """Return every reference to earlier work on an object that the request names, in a stable order.
 
     `task` names a verified current task. Only a record with the scope and the pins of that task can be ELIGIBLE.
@@ -12045,7 +12247,8 @@ def related_recall(store, state, text, *, operation=None, task=None):
     tasks = named_tasks(state, *parts)
     job = state["jobs"][task] if task else {}
     scope = job_recall_scope(job) if task else recall_scope({}, purpose=operation)
-    projection = recall_projection(store, state, scope, current_request=job.get("request"), observations={},
+    projection = recall_projection(store, state, scope, current_request=job.get("request"),
+                                   observations={} if observations is None else observations,
                                    operation=job.get("operation") or operation, objects=objects, tasks=tasks)
     merged = {}
     newest = sorted(projection["references"], key=lambda row: -(row["recorded_at"] or 0))

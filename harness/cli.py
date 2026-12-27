@@ -641,6 +641,8 @@ def prompt_hook(store, event):
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
+    if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
+        return prompt_reply(store, event)
     if (prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt)
             or catalogue.malformed_natural_family(prompt) or catalogue.similar_control(prompt)):
         return prompt_reply(store, event)
@@ -698,6 +700,8 @@ def prompt_reply(store, event):
                         ),
                     )
                 )
+            if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
+                return hook_reply(dict(status="PREVIEW", reason="synthetic prompt does not run the planning case"))
             result = plan_request(store, argument)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             result = dict(status="BLOCKED", reason=str(exc))
@@ -731,7 +735,8 @@ def prompt_reply(store, event):
             return hook_reply(dict(status="BLOCKED", reason="Confirm a DreamOn loop in the trusted local terminal."))
         if command.effect == "read":
             return hook_reply(dict(status="BLOCKED", reason="Run this DreamOn reader in the local terminal."))
-    if command.family == "vpn" and command.effect == "write":
+    if (command.family == "vpn" and command.effect == "write"
+            and not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))):
         # The user gives this command in the live discussion, so it takes effect without the terminal.
         return hook_reply(handoff_receipt(command, "project", control(store, prompt)))
     if command.host or command.effect == "write":
@@ -783,6 +788,14 @@ def confirm_owner(record):
                 else:
                     preview = {key: record.get(key) for key in ("assignment_id", "revision")}
                 print(json.dumps(preview, ensure_ascii=False), file=terminal_out)
+            if record.get("action") == "goal":
+                goal = record.get("goal")
+                if isinstance(goal, dict) and "advisory_ref" in goal:
+                    print(json.dumps({key: goal.get(key) for key in ("advisory_ref", "object_ref", "artifact_revision",
+                                                                    "targets", "completion_checks", "permitted_operations")},
+                                     ensure_ascii=False), file=terminal_out)
+            elif record.get("action") == "goal_advice_withdraw":
+                print(json.dumps(record.get("advisory_ref"), ensure_ascii=False), file=terminal_out)
             print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
             require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
     except OSError as error:
@@ -798,20 +811,33 @@ def invoke(store, args):
 
         valid_prompt = (isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit"
                         and isinstance(event.get("prompt"), str))
-        if valid_prompt:
-            disclosure.invalidate(store)
-        automatic = (valid_prompt and not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))
-                     and (store.base / "project-graph-policy.json").is_file())
+        live = valid_prompt and not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))
+        automatic = live and (store.base / "project-graph-policy.json").is_file()
         token = _PROMPT_REFRESH_STOP.set(False if automatic else None)
         try:
-            captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size)
-            reply = captured if captured is not None else prompt_hook(store, event)
-            if (_PROMPT_REFRESH_STOP.get() is False and isinstance(reply, dict)
-                    and reply.get("decision") != "block"):
-                from . import project_inventory
+            capabilities = event.get("host_capabilities") if live else None
+            with disclosure.prompt_delivery(live=live, capabilities=capabilities, defer=True):
+                if live:
+                    disclosure.invalidate(store)
+                captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size) if live else None
+                reply = captured if captured is not None else prompt_hook(store, event)
+                if (_PROMPT_REFRESH_STOP.get() is False and isinstance(reply, dict)
+                        and reply.get("decision") != "block"):
+                    from . import project_inventory
 
-                project_inventory.refresh_from_prompt_hook(store)
-            return reply
+                    project_inventory.refresh_from_prompt_hook(store)
+                budget, _ = disclosure.hook_limits()
+                if operations.hook_size(reply) <= budget:
+                    try:
+                        return disclosure.publish_rendered(store, reply)
+                    except (OSError, ValueError):
+                        pass
+                fallback = hook_reply(dict(status="UNAVAILABLE", reason="scoped context could not be delivered"))
+                try:
+                    disclosure.publish_rendered(store, fallback)
+                except (OSError, ValueError):
+                    pass
+                return fallback if operations.hook_size(fallback) <= budget else {}
         finally:
             _PROMPT_REFRESH_STOP.reset(token)
     given = {name: value for name, value in vars(args).items() if name not in ("action", "session")}
@@ -821,7 +847,7 @@ def invoke(store, args):
         given["data"] = read() if given.get("case") is None else None
     elif action == "recall":
         continuation = any(given.get(field) is not None
-                           for field in ("continuation", "operation_version", "group", "record"))
+                           for field in ("continuation", "operation_version", "group", "record", "records", "detail"))
         if continuation and not given.get("source"):
             given.pop("source", None)
         if given.get("text") == "-" and not continuation:

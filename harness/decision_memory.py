@@ -826,3 +826,104 @@ def summary(store, state, ident, private_text):
               for name in held["requests"] for row in _hide(
                   open_points(state["jobs"].get(name)), private_text, lambda *_: None, WITHHELD)]
     return dict(total=held["total"], command=status_command(store, ident), warnings=points)
+
+
+_CONTINUATION_COLLECTIONS = {
+    "working-state": ("jobs",),
+    "case-memory": ("jobs", "decision_records"),
+    "reported-work": ("reported_work",),
+    "failure": ("jobs", "reported_work"),
+    "stage-result": ("stage_results",),
+    "procedure": ("stages",),
+    "procedure-revision": ("stages",),
+    "decision": ("decision_records", "decision_events"),
+    "decision-route": ("decision_routes",),
+    "option-decision": ("decision_events",),
+    "conflict": ("conflict_events",),
+    "decision-rule": ("decision_rules",),
+}
+
+
+def continuation_scope(payload, *, tasks=(), requirements=()):
+    """Keep the identities and typed authority scope of the exact delivered interpretation."""
+    goals = [row for row in payload.get("goal_routes", ()) if type(row) is dict]
+    if isinstance(payload.get("goal_id"), str):
+        goals.append(payload)
+    refs = {(collection, row["goal_id"]) for row in goals if isinstance(row.get("goal_id"), str)
+            for collection in ("decision_goals",)}
+    effects = {}
+    for row in tasks:
+        ident = row.get("request_id") if type(row) is dict else None
+        if isinstance(ident, str):
+            effects[ident] = bool(effects.get(ident) or row.get("refused"))
+    refs.update(("jobs", ident) for ident in effects)
+    artifacts = {}
+    for key in ("goal_evidence", "recall"):
+        for item in payload.get(key, ()):
+            if type(item) is not dict:
+                continue
+            ref = item.get("reference", {})
+            if type(ref) is dict and isinstance(ref.get("id"), str):
+                refs.update((collection, ref["id"]) for collection in _CONTINUATION_COLLECTIONS.get(ref.get("kind"), ()))
+            named_tasks = [item.get("task"), *item.get("tasks", ())]
+            refs.update(("jobs", ident) for ident in named_tasks if isinstance(ident, str))
+            if isinstance(item.get("artifact"), str) and isinstance(item.get("artifact_digest"), str):
+                artifacts[item["artifact"]] = item["artifact_digest"]
+    sections = [{key: item[key] for key in ("skill_id", "section", "sha256")}
+                for item in payload.get("skill_references", ()) if type(item) is dict
+                and all(isinstance(item.get(key), str) for key in ("skill_id", "section", "sha256"))]
+    return dict(records=sorted(refs), effects=effects, requirements=list(requirements), artifacts=artifacts, sections=sections)
+
+
+def continuation_revisions(store, state, scope, *, verify_sources):
+    """Return current owned revisions for named inputs and applicable late owner rules."""
+    from .policy import rule_applicability
+
+    def owned(row, *, shared=False):
+        return (type(row) is dict and row.get("project", store.key) == store.key
+                and row.get("actor", store.actor) == store.actor
+                and (shared or row.get("session", store.session) == store.session))
+
+    records = []
+    for collection, ident in scope["records"]:
+        row = state.get(collection, {}).get(ident)
+        if collection == "decision_rules" and isinstance(row, list):
+            row = [item for item in row if owned(item, shared=True)]
+        elif not owned(row, shared=collection in {"stages", "decision_events"}):
+            row = None
+        method = None
+        if collection == "jobs" and isinstance(row, dict):
+            method = state.get("active", {}).get(row.get("operation"))
+            if ident in scope["effects"]:
+                # Claim and progress may follow resolution. Input and authority still need the same revision.
+                fields = ("request", "operation", "input_digest", "stage_ref", "revision", "policy_revision", "cancel_requested")
+                row = {field: row.get(field) for field in fields}
+        records.append([collection, ident, digest(row), method])
+    rules = []
+    now = time.time()
+    for revision_list in state.get("decision_rules", {}).values():
+        for row in revision_list:
+            if not owned(row, shared=True) or not row.get("active"):
+                continue
+            rule = row.get("rule")
+            if type(rule) is dict and any(
+                rule_applicability(rule, dict(project=store.key, domain=scope.get("domain"),
+                    operation=scope.get("operation"), purpose=scope.get("purpose")),
+                    scope.get("conditions", {}), now=now) is not None
+                for scope in scope["requirements"]
+            ):
+                rules.append(digest(row))
+    artifacts = scope["artifacts"]
+    sections = scope["sections"]
+    if verify_sources and (artifacts or sections):
+        from . import operations
+
+        for name, sha256 in artifacts.items():
+            require(digest(operations.project_file(store, name).read_bytes()) == sha256,
+                    "continuation artifact revision changed")
+        if sections:
+            package = operations.package
+            manifest = package.manifest()
+            for item in sections:
+                package.resolve_section(manifest, item["skill_id"], item["section"], item["sha256"])
+    return records, sorted(rules)
