@@ -79,6 +79,8 @@
     "docs/harness.md",
     "docs/failure-observation.md",
     "docs/wave-events.md",
+    "docs/knowledge-source-intake.md",
+    "docs/report-evidence-and-wording.md",
     "tests/test_wave_events.py",
     "tests/test_failure_observation.py",
     "docs/chatgpt-controls.md",

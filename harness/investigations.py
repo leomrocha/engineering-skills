@@ -14,10 +14,10 @@ QUESTIONS = {
         "Which callers, consumers, data and tests interact with it?",
     ),
     "mechanical": (
-        "How do the drive and load move under the stated operating conditions?",
+        "Which geometry, tolerances and operating conditions govern drive and load motion and fit at the interface?",
         "Which design, friction and maintenance evidence explains the behavior?",
         "Which assembly, interface, occurrence and reference frame locate it?",
-        "Which drives, loads, guards and service interfaces interact with it?",
+        "Which drives, loads, guards and service interfaces interact with the part? Which surfaces restrain it, and what clearance and path does assembly require?",
     ),
     "electrical": (
         "Which paths carry current, and which protection operates in each stated condition?",
@@ -29,7 +29,7 @@ QUESTIONS = {
         "Which elements carry the stated load or flow through the works?",
         "Which design basis, site conditions and alterations explain it?",
         "Which site, level, element and drawing revision locate it?",
-        "Which supports, neighboring works and services interact with it?",
+        "Which neighboring works and services interact with the supports? Which visible supports and ground interfaces carry loads, and which subsurface conditions lack separate evidence?",
     ),
 }
 DUTIES = ("mechanism", "reason", "location", "interaction")

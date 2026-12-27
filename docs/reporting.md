@@ -2,6 +2,8 @@
 
 [Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
 
+[Preserve technical notation and cite each source](report-evidence-and-wording.md)
+
 The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown` in the package checkout to render supplied records as Markdown. The command reads one JSON object from standard input. The default `--view json` returns the full structured report result, including section errors and draft-review checks. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records, or names project records, and the request. The reporter reads project policy and settings, reads no knowledge database, retrieves no source implicitly and grants no action authority.
 
 **On this page** — [Report an engineering decision](#report-an-engineering-decision) · [Render typed report views](#render-typed-report-views) · [Apply report visibility settings](#apply-report-visibility-settings) · [Supply required lookup evidence](#supply-required-lookup-evidence) · [Report a multi-source investigation](#report-a-multi-source-investigation) · [Deliver accepted occurrence records](#deliver-accepted-occurrence-records) · [Read report results and exit status](#read-report-results-and-exit-status) · [Pipeline example](#pipeline-example) · [Section records](#section-records) · [Result and scope](#result-and-scope) · [Compare two reports from one work revision](#compare-two-reports-from-one-work-revision)

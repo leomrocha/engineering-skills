@@ -37,6 +37,18 @@ def example(case):
 
 
 class ReaderDelivery(unittest.TestCase):
+    def test_checker_failure_preserves_evidence_and_protected_words(self):
+        from unittest.mock import patch
+        for case, error in zip(CASES, (FileNotFoundError, ImportError, SyntaxError)):
+            with self.subTest(subject=case[0]), patch.object(reporting, "_language_checks", side_effect=error):
+                output = report(example(case))
+                self.assertIn(case[2], output["markdown"])
+                self.assertIsNone(output["draft"])
+                self.assertIn("language review", [gap["kind"] for gap in output["gaps"]])
+                value = "Δ is provisional. `Δ`"
+                self.assertEqual(reporting.fixed_prose(value, {"Δ": "change"}), value)
+                self.assertEqual(reporting.plain_wording(value)[0], value)
+
     def test_subject_question_result_and_direct_links_with_three_drafting_paths(self):
         for case in CASES:
             with self.subTest(subject=case[0]):
@@ -266,7 +278,7 @@ class OpenPoints(unittest.TestCase):
     def test_a_quotation_and_the_request_keep_their_words(self):
         asked = "Why is the load provisional?"
         text, gaps = reporting.plain_wording(f'{asked} The standard says "the value remains provisional". The load is provisional.', (asked, None))
-        self.assertEqual(text, f'{asked} The standard says "the value remains provisional". The load is still open.')
+        self.assertEqual(text, f'{asked} The standard says "the value remains provisional". The load needs confirmation.')
         self.assertEqual([gap["sentence"] for gap in gaps], ["The load is provisional."])
 
     def test_each_renderer_names_an_unknown_field(self):
@@ -404,12 +416,39 @@ class OpenPoints(unittest.TestCase):
                 self.assertTrue(err.getvalue().startswith(line), err.getvalue())
                 self.assertIn("## Open points", out.getvalue())
 
+    def test_report_prose_preserves_equations_code_and_quoted_words(self):
+        passage = ('Fit remains provisional. The instrument says "fit remains provisional". '
+                   '$x_{fit}$, `fit`, and $25 retain their meaning.')
+        result = render(sections=[section("claim", kind="calculation", subject="Fit", answer=passage,
+                                          locator="D1", evidence_class="calculation")])
+        self.assertIn("Fit needs confirmation.", result["markdown"])
+        self.assertIn('"fit remains provisional"', result["markdown"])
+        self.assertIn('$x_{fit}$, `fit`, and $25', result["markdown"])
+        fence = '```text\nfit remains provisional\n```'
+        self.assertIn(fence, reporting.plain_wording(f'{passage}\n\n{fence}')[0])
+        self.assertIn(fence, reporting.fixed_prose(f'{passage}\n\n{fence}', {"fit": "clearance"}))
+        replaced, receipt = reporting.replace_prose("claim", dict(answer="π fit $fit$ `fit` “fit”"),
+                                                    {"fit": "clearance"})
+        self.assertEqual(replaced["answer"], "π clearance $fit$ `fit` “fit”")
+        self.assertEqual(receipt["applied"], [dict(field="answer", **{"from": "fit", "to": "clearance"})])
+        self.assertEqual(receipt["kept"], [dict(field="answer", word="fit")])
+
+    def test_unmatched_math_marks_report_coverage_and_keeps_independent_result(self):
+        sections = [section("claim", kind="calculation", subject=subject, answer=answer,
+                            locator="D1", evidence_class="calculation")
+                    for subject, answer in (("Travel", "Use $travel"), ("Clearance", "Clearance is 2 mm."))]
+        result = render(sections=sections)
+        self.assertIn("Use $travel", result["markdown"])
+        self.assertIn("Clearance is 2 mm.", result["markdown"])
+        self.assertTrue(any(gap["kind"] == "literal coverage" for gap in result["gaps"]))
+        self.assertEqual(result["status"], "REVIEW")
+
     def test_an_open_item_keeps_its_numbers_in_plain_words(self):
-        note = "The capacity 120 kN remains provisional until the pull test."
+        note = "The capacity 120.5 kN remains provisional until the pull test."
         quoted = dict(source="S2", locator="p. 9", claim="The limit is provisional.", origin="quotation")
         result = render(delivery=[item(notes=note, calculations="Margin -15 kN.", evidence=[*item()["evidence"], quoted])])
         self.assertEqual(result["status"], "REVIEW")
-        self.assertIn("The capacity 120 kN is still open until the pull test. Margin -15 kN.", result["markdown"])
+        self.assertIn("The capacity 120.5 kN needs confirmation until the pull test. Margin -15 kN.", result["markdown"])
         self.assertIn("“The limit is provisional.”", result["markdown"])
         self.assertEqual([gap["sentence"] for gap in result["gaps"]], [note])
 
@@ -539,6 +578,7 @@ class Quantities(unittest.TestCase):
     def test_an_investigation_shows_the_basis_of_two_values_that_agree(self):
         _, markdown = self.text(dict(value=12.0, uncertainty=0.6, edition="2015", datum="A"), dict(value=12.5, uncertainty=0.5, edition="2020", datum="A"))
         for part in ("c1: gap = 12.0 mm (uncertainty 0.6 mm; datum A; edition 2015)", "c2: gap = 12.5 mm (uncertainty 0.5 mm; datum A; edition 2020)",
+                     "Source: S1, revision 1, p1.", "Source: S2, revision 1, p1.",
                      "Claims c1 and c2 differ: 12.0 mm (uncertainty 0.6 mm) and 12.5 mm (uncertainty 0.5 mm). The stated uncertainties cover the difference."):
             self.assertIn(part, markdown)
 
