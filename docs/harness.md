@@ -813,6 +813,25 @@ Run the demonstration from a source checkout. It uses invented records in a disp
 uv run --offline --no-sync python -B benchmarks/conditional_instructions.py
 ```
 
+### Check a chat answer without a plan file
+
+For an ordinary read-only review, supply the existing `handoff` with `format` set to `chat`. Omit `plan`, `requirements` and artifact outputs. For example, a coordinator can send this assignment through `eng_sk delegate` in a named session.
+
+```json
+{
+  "request": "Review the clearance. Do not edit any file.",
+  "task": "Check the clearance against the specified limit.",
+  "inputs": ["measurement.txt"],
+  "handoff": {
+    "id": "clearance-check", "revision": 1, "worker": "reviewer-a",
+    "role": "mechanical-reviewer", "activity": "audit", "scope": "bore-clearance",
+    "format": "chat", "budget": {"seconds": 180, "calls": 0}
+  }
+}
+```
+
+Check the input list and any gaps before dispatch. Include the assignment digest in both `delivery.assignment_digest` and `result.assignment_digest`. Use the chat delivery fields below. Cite a specific nonempty passage for each duty using UTF-8 byte offsets and the passage digest. The checker rejects a whole answer, an offset inside a character or a changed input. If an input changes, issue a new revision for the affected review. A successful passage check establishes what the answer contains. The coordinator still needs to check whether the passage satisfies the duty. The checker reports assignment authority as `UNVERIFIED` without a current issue.
+
 ### Check a plan-bound handoff
 
 The coordinator can supply a `handoff` object to `eng_sk delegate`. Use the same named coordinator session for preparation and verification. Name the assignment ID and positive revision, worker, role, activity, scope, format, time and call budget, and original plan path, revision and SHA-256. Name any worker who performed earlier work in `independent_of` when the assigned review requires a different worker. The existing permission check applies to the actual request and task wording. The return still supplies the path-to-digest read map and evidence for each obligation.

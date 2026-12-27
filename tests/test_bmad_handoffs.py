@@ -354,6 +354,44 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different duty"):
             delegation.check_delegation(self.store, packet)
 
+    def test_chat_without_plan_checks_received_passages_and_current_inputs(self):
+        worker = {key: value for key, value in self.worker.items() if key != "plan"}
+        source = self.project / "measurement.txt"
+        source.write_text("Bore 12 mm")
+        request = dict(request="Audit the conveyor. Do not edit any file.",
+                       task="Audit the conveyor and explain the check.", inputs=[source.name], handoff=worker)
+        issued = self.cli(request)
+        self.assertEqual(issued.returncode, 0, issued.stdout + issued.stderr)
+        ready = json.loads(issued.stdout)
+        self.assertEqual(ready["assignment"]["inputs"], [source.name])
+        answer = "Vérification. The bore measures 12 mm."
+        packet = self.packet(ready, answer=answer, assignment_digest=ready["assignment"]["digest"])
+        self.assertEqual(delegation.check_delegation(self.store, packet)["result"], "FAIL")
+
+        def cite(start, end):
+            for row in packet["result"]["obligations"]:
+                row["evidence"] = [dict(chat=dict(start=start, end=end, sha256=digest(answer.encode()[start:end])))]
+
+        cite(2, 6)  # Inside the UTF-8 encoding of é.
+        self.assertEqual(delegation.check_delegation(self.store, packet)["result"], "FAIL")
+        cite(len("Vérification. ".encode()), len(answer.encode()))
+        checked = self.cli(packet, check=True)
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        report = json.loads(checked.stdout)
+        self.assertEqual(report["result"], "PASS")
+        self.assertEqual(report["assignment_authority"], "UNVERIFIED")
+        self.assertEqual(report["engineering_review"], "REQUIRED")
+        self.assertNotIn(answer, checked.stdout)
+        packet["delivery"]["assignment_digest"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "assignment digest"):
+            delegation.check_delegation(self.store, packet)
+        packet["delivery"]["assignment_digest"] = ready["assignment"]["digest"]
+        source.write_text("Bore 14 mm")
+        with self.assertRaisesRegex(ValueError, "input"):
+            delegation.check_delegation(self.store, packet)
+        with self.assertRaisesRegex(ValueError, "plan"):
+            self.assignment(handoff=dict(worker, format="artifact"), outputs=["report.md"])
+
     def test_actual_cli_chat_return_has_no_output_path_or_retention(self):
         lead = dict(request="Audit the conveyor. Do not edit any file. Do not remember any fact.",
                     task="Audit the conveyor and explain the check.", handoff=self.worker)

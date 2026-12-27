@@ -127,8 +127,8 @@ def record_assignment(store, item, read_file):
 
 
 def prepare(store, state, value, read_file):
-    """The owner supplies a plan pin and the coordinator supplies the worker and revision."""
-    require(type(value) is dict and FIELDS <= value.keys() <= FIELDS | {"independent_of", "requirements"} and all(_identity(value[key])
+    """Bind the worker and revision. Only ordinary chat can omit the plan file."""
+    require(type(value) is dict and FIELDS - {"plan"} <= value.keys() <= FIELDS | {"independent_of", "requirements"} and all(_identity(value[key])
             for key in ("id", "worker", "role", "activity", "scope"))
             and type(value["revision"]) is int and value["revision"] > 0
             and value["format"] in ("chat", "artifact"), "invalid handoff identity, role or format")
@@ -141,17 +141,21 @@ def prepare(store, state, value, read_file):
         require(requirements["reviewer"] not in excluded, "reviewer is named as a participant in the underlying work")
         require(all(read_file(store, pin["path"]) == pin["sha256"] for pin in requirements["sources"].values()),
                 "handoff source or prerequisite is stale or unavailable")
-    plan = value["plan"]
-    require(type(plan) is dict and plan.keys() == PLAN and isinstance(plan["path"], str)
-            and _sha(plan["sha256"]) and _identity(plan["revision"]), "handoff requires an exact plan pin")
-    require(read_file(store, plan["path"]) == plan["sha256"], "handoff plan is stale or unavailable")
+    if "plan" in value:
+        plan = value["plan"]
+        require(type(plan) is dict and plan.keys() == PLAN and isinstance(plan["path"], str)
+                and _sha(plan["sha256"]) and _identity(plan["revision"]), "handoff requires an exact plan pin")
+        require(read_file(store, plan["path"]) == plan["sha256"], "handoff plan is stale or unavailable")
+    else:
+        require(value["format"] == "chat" and "requirements" not in value,
+                "artifact or issued handoff requires an exact plan pin")
     budget = value["budget"]
     require(type(budget) is dict and budget.keys() == {"seconds", "calls"}
             and all(type(amount) is int and amount >= 0 for amount in budget.values()) and budget["seconds"] > 0,
             "handoff requires a time and call budget")
     policy = resolve(store, state)
     require(policy["harness"], "harness off")
-    require(_identity(store.session), "plan-bound handoff requires a named coordinator session")
+    require(_identity(store.session), "handoff requires a named coordinator session")
     return dict(value, project=store.key, actor=store.actor, session=store.session, policy=policy["revision"])
 
 
@@ -160,7 +164,7 @@ def delivery(store, state, assignment, files, record, read_file, *, current=None
     workflow = assignment["handoff"]
     require(type(record) is dict and record.keys() <= {
         "assignment_id", "revision", "worker", "scope", "transport_receipt", "body", "sha256", "observed_writes",
-        "usage",
+        "usage", "assignment_digest",
     } and {"assignment_id", "revision", "worker", "scope", "transport_receipt"} <= record.keys(),
             "handoff requires the coordinator's delivery receipt")
     require(_identity(record["transport_receipt"]), "invalid coordinator transport receipt")
@@ -171,8 +175,16 @@ def delivery(store, state, assignment, files, record, read_file, *, current=None
     require((store.key, store.actor, store.session, policy["revision"]) ==
             (workflow["project"], workflow["actor"], workflow["session"], workflow["policy"]),
             "handoff project, coordinator session or permission changed")
-    plan = workflow["plan"]
-    require(read_file(store, plan["path"]) == plan["sha256"], "handoff plan is stale or unavailable")
+    plan = workflow.get("plan")
+    if plan is not None:
+        require(read_file(store, plan["path"]) == plan["sha256"], "handoff plan is stale or unavailable")
+    else:
+        require(workflow["format"] == "chat" and "requirements" not in workflow and not assignment["outputs"],
+                "only ordinary chat can omit a plan")
+        require(set(assignment["inputs"]) <= files.keys() and
+                all(read_file(store, name) == pin for name, pin in files.items()), "chat input changed or unavailable")
+    if plan is None or "assignment_digest" in record:
+        require(record.get("assignment_digest") == assignment["digest"], "delivery assignment digest differs")
     raw = None
     if workflow["format"] == "chat":
         body = record.get("body")
@@ -209,9 +221,15 @@ def delivery(store, state, assignment, files, record, read_file, *, current=None
 
 def chat_span(raw, value):
     """A byte interval proves a cited passage exists in the exact received answer."""
-    return raw is not None and type(value) is dict and value.keys() == {"start", "end", "sha256"} and all(
-        type(value[key]) is int for key in ("start", "end")) and 0 <= value["start"] < value["end"] <= len(raw) and (
-            value["sha256"] == digest(raw[value["start"]:value["end"]]))
+    if not (raw is not None and type(value) is dict and value.keys() == {"start", "end", "sha256"}
+            and all(type(value[key]) is int for key in ("start", "end"))
+            and 0 <= value["start"] < value["end"] <= len(raw)):
+        return False
+    passage = raw[value["start"]:value["end"]]
+    try:
+        return bool(passage.decode("utf-8").strip()) and value["sha256"] == digest(passage)
+    except UnicodeDecodeError:
+        return False
 
 
 def affected_plan(store, request, alternatives):

@@ -262,7 +262,8 @@ def delegate(store, value):
         handoff = prepare(store, state, value["handoff"], _file_digest)
         require(handoff["format"] != "chat" or not outputs, "chat handoff cannot declare artifact outputs")
         sources = handoff.get("requirements", {}).get("sources", {}).values()
-        inputs = list(dict.fromkeys([*inputs, handoff["plan"]["path"], *(pin["path"] for pin in sources)]))
+        if "plan" in handoff:
+            inputs = list(dict.fromkeys([*inputs, handoff["plan"]["path"], *(pin["path"] for pin in sources)]))
     page = recall_page(store, state, request)
     context = page["context"]
     asked, part = request_work(request), request_work(task)
@@ -339,7 +340,7 @@ def delegate(store, value):
 
     if not outputs and (handoff is None or handoff["format"] != "chat"):
         gaps.append({"field": "outputs", "from": "task",
-                     "reason": "the assignment names no output; the check needs a file that shows the use of each obligation"})
+                     "reason": "the assignment names no output. For a chat answer supply a chat handoff and cite exact passages. Otherwise name the output file."})
 
     rows = []
     for row in context["instructions"]["items"]:
@@ -494,7 +495,7 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
         raw, attestation = delivery(store, state, assignment, receipt["files"], value.get("delivery"), _file_digest,
                                     current=current)
     else:
-        require(not ({"delivery", "review", "worker_checks"} & value.keys()), "delivery or review requires a plan-bound assignment")
+        require(not ({"delivery", "review", "worker_checks"} & value.keys()), "delivery or review requires a handoff. For chat, prepare a chat handoff before dispatch.")
         current = None
     read, stated, written, retained = _result(result, assignment)
     observed_phases, host_writes = "UNVERIFIED", None
@@ -655,7 +656,8 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
         elif any("chat" in proof for proof in row["evidence"]):
             answer = ("verified", "the coordinator's received bytes contain each exact cited span") if all(
                 "chat" in proof and chat_span(raw, proof["chat"])
-                and (current is None or (proof["chat"]["start"], proof["chat"]["end"]) != (0, len(raw)))
+                and ((current is None and "plan" in handoff)
+                     or (proof["chat"]["start"], proof["chat"]["end"]) != (0, len(raw)))
                 for proof in row["evidence"]) else (
                 "not_verified", "a chat evidence span differs, lacks exact received bytes or names the whole issued return")
             if answer[0] != "verified":
@@ -703,9 +705,13 @@ def check_delegation(store, value, *, live_current=None, observe_worker=None):
         require(current == current_assignment(store, live_state, receipt, _file_digest, live_current=live_current),
                 "assignment authority changed during return verification")
         current_policy = resolve(store, live_state)
-        require(current_policy["revision"] == handoff["policy"]
-                and _file_digest(store, handoff["plan"]["path"]) == handoff["plan"]["sha256"],
-                "handoff scope or plan changed during return verification")
+        require(current_policy["revision"] == handoff["policy"], "handoff scope changed during return verification")
+        if "plan" in handoff:
+            require(_file_digest(store, handoff["plan"]["path"]) == handoff["plan"]["sha256"],
+                    "handoff scope or plan changed during return verification")
+        else:
+            require(all(_file_digest(store, name) == pin for name, pin in receipt["files"].items()),
+                    "chat input changed during return verification")
     word = "FAIL" if failed else "UNKNOWN" if open_facts else "PASS"
     return dict(flags(word, missing=missing), obligations=obligations, instructions=instructions, effects=effects,
                 **({"contradictions": failed} if failed else {}), **({"unknown_obligations": unknown} if unknown else {}),

@@ -91,6 +91,7 @@ C4Container
     System_Ext(service, "Optional model service", "Requires permission and configuration")
     Rel(owner, host, "Requests work")
     Rel(host, launcher, "Requests a prompt route, invokes project commands or calls the tools of the action service")
+    Rel(host, launcher, "Supplies the chat assignment receipt and exact answer bytes for scoped passage checks")
     Rel(launcher, models, "Requests missing classification fields after the word rules run")
     Rel(kb, models, "Encodes the query with each selected model")
     Rel(kb, vectors, "Reads vectors for each selected collection and model")
@@ -226,6 +227,8 @@ Keep each wave's notes under `Unreleased` in the [changelog](../../CHANGELOG.md)
 
 
 ## Consume routed goals and paginated evidence
+
+For a [read-only chat review](../harness.md#check-a-chat-answer-without-a-plan-file), prepare a named chat handoff before dispatch. Preserve the exact received bytes for passage checks in memory. Compare the cited passage with the assigned duty. Never infer source use from an unchanged file digest alone.
 
 Answer a side question directly. Keep each existing deliverable and restriction. Add no new task, edit, design or delegation from the question alone. Resume only an unfinished step that still has authority. Treat IDs from prior advice as context. Check the original request when the hook cannot identify one task.
 
