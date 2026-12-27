@@ -15,7 +15,7 @@ import tomllib
 from tokenize import detect_encoding
 from urllib.parse import unquote, urlsplit
 
-PRODUCER_VERSION = "5"
+PRODUCER_VERSION = "6"
 STREAM_FAMILIES = {"jsonl", "csv", "tsv"}
 _CSV_LIMIT = Lock()
 FAMILY = {
@@ -31,7 +31,7 @@ PRIVATE_PARTS = {".git", ".env", ".engineering-skills", ".venv"}
 DECLARATION_KEYS = {"id", "name", "kind", "revision", "version", "owner", "requires-python"}
 METADATA_BUDGET = 8192
 PATH_KEYS = {"file", "path", "script", "skill", "profile", "implementation", "tests", "files"}
-HOOK_EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SubagentStop", "SessionEnd"}
+HOOK_EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStop", "SessionEnd"}
 SKILL_SCRIPT = re.compile(r"(?:\$\{?SKILL_DIR\}?|SKILL_DIR)/(scripts/[A-Za-z0-9_./-]+\.py)\b")
 
 
@@ -320,14 +320,31 @@ def python_declarations(source):
     def location_for(node):
         return locate(node.lineno, node.col_offset, node.end_lineno, node.end_col_offset)
 
+    def hook(literal, **metadata):
+        if isinstance(literal, ast.Constant) and literal.value in HOOK_EVENTS:
+            source.record("hook-declaration", f"{literal.value}@{literal.lineno}", "declaration",
+                          location_for(literal), event=literal.value, runtime_evidence="unknown", **metadata)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Dict) and source.path.startswith("installers/"):
             for key, value in zip(node.keys, node.values, strict=True):
-                if (isinstance(key, ast.Constant) and isinstance(key.value, str) and key.value in HOOK_EVENTS
-                        and isinstance(value, (ast.List, ast.Dict))):
-                    location = location_for(key)
-                    source.record("hook-declaration", f"{key.value}@{key.lineno}", "declaration",
-                                  location, event=key.value, runtime_evidence="unknown")
+                if isinstance(value, (ast.List, ast.Dict)):
+                    hook(key)
+        if source.path == "installers/native/activate_local.py" and isinstance(node, ast.Assign):
+            if (any(isinstance(t, ast.Name) and t.id == "LIFECYCLE_EVENTS" for t in node.targets)
+                    and isinstance(node.value, ast.Dict)):
+                for host, events in zip(node.value.keys, node.value.values, strict=True):
+                    if (isinstance(host, ast.Constant) and host.value in ("claude", "codex")
+                            and isinstance(events, (ast.List, ast.Tuple))):
+                        for event in events.elts:
+                            hook(event, host=host.value)
+        if (source.path == "installers/native/build.py" and isinstance(node, ast.For)
+                and isinstance(node.iter, (ast.Tuple, ast.List)) and isinstance(node.target, ast.Name)
+                and any(isinstance(item, ast.Starred) and isinstance(item.value, ast.Subscript)
+                        and isinstance(item.value.value, ast.Name) and item.value.value.id == "LIFECYCLE_EVENTS"
+                        for item in node.iter.elts)):
+            for event in node.iter.elts:
+                hook(event)
         if not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.Import, ast.ImportFrom)):
             continue
         location = location_for(node)

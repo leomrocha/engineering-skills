@@ -43,6 +43,25 @@ class Extractors(unittest.TestCase):
         self.assertEqual([row["anchor"] for row in fallback["records"] if row["kind"] == "document-section"],
                          ["portée", "suite"])
 
+    def test_native_hook_declarations_keep_host_and_original_event_spans(self):
+        def declarations(name):
+            raw = (ROOT / name).read_bytes()
+            rows = [r for r in extract(name, raw)["records"] if r["kind"] == "hook-declaration"]
+            for row in rows:
+                loc = row["location"]
+                self.assertEqual(raw[loc["start_byte"]:loc["end_byte"]].decode().strip('"\''), row["event"])
+                self.assertEqual(row["runtime_evidence"], "unknown")
+            return [(row.get("host"), row["event"]) for row in rows]
+
+        self.assertCountEqual(declarations("installers/native/activate_local.py"), [
+            ("codex", "PostToolUse"), ("codex", "Stop"), ("claude", "PostToolUse"),
+            ("claude", "PostToolUseFailure"), ("claude", "Stop")])
+        self.assertCountEqual(declarations("installers/native/build.py"),
+                              [(None, "SessionStart"), (None, "UserPromptSubmit")])
+        config = extract("hooks/hooks.json", b'{"hooks":{"PostToolUseFailure":[]}}')
+        self.assertEqual([r["event"] for r in config["records"] if r["kind"] == "hook-declaration"],
+                         ["PostToolUseFailure"])
+
     def test_native_structured_and_malformed_inputs(self):
         data = extract("contracts/example.json", b'{"id":"sample","script":"kb/run.py","credential":"private value"}')
         self.assertEqual(data["links"][0]["target"], "kb/run.py")
