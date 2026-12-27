@@ -509,6 +509,26 @@ class ContractTests(Host):
             self.assertNotIn(str(self.project), json.dumps(result))
         self.assertFalse(self.journal.exists())
 
+    def test_bound_terminal_contract_names_its_schema_pin_without_opening_a_journal(self):
+        runtime = self.project / ".engineering-skills" / "runtime" / "bound"
+        runtime.mkdir(parents=True)
+        (runtime / "engineering-package.json").write_bytes((ROOT / "engineering-package.json").read_bytes())
+        observed = interface.runtime_contract()
+        binding = runtime.parents[1] / "binding.json"
+        helper = binding.with_name("run.py")
+        helper.write_text("# Dummy helper for the read-only receipt fixture\n")
+        binding.write_text(json.dumps(dict(scope="project", code_binding_version=1,
+                                          runtime_helper_sha256=interface.digest(helper.read_bytes()),
+                                          runtime_path=runtime.relative_to(self.project).as_posix(),
+                                          package_version=observed["package_version"],
+                                          code_sha256={"contracts/engineering-commands.json": observed["contract_digest"]})))
+        with (patch.object(interface, "ROOT", runtime),
+              patch.dict(os.environ, ENGINEERING_SKILLS_BINDING=str(binding), ENGINEERING_SKILLS_RUNTIME=str(runtime)),
+              patch.object(cli, "Store", side_effect=AssertionError("contract must not open the store"))):
+            code, reply = self.terminal("contract", "recall")
+        self.assertEqual((code, reply["runtime"]["project_binding"]), (0, "contract_pinned"))
+        self.assertFalse(self.journal.exists())
+
     def test_default_and_explicit_inventory_versions_share_the_same_contract(self):
         version = interface.tool_schema("project-inventory")["properties"]["operation_version"]
         self.assertEqual((version["default"], version["enum"]), ("1", ["1"]))

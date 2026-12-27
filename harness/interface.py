@@ -7,11 +7,12 @@ service (harness/action_mcp.py) are adapters of these rows, and a Python program
 from difflib import get_close_matches
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import subprocess
 
 from . import commands, incidents, operations, policy
-from .state import digest, project_binding, require, unique_object
+from .state import digest, project_binding, project_root, require, unique_object
 
 ROOT = Path(__file__).resolve().parents[1]
 SIDES = ("terminal", "action_service", "library")
@@ -339,7 +340,12 @@ def statement(row, capabilities):
 def contract_binding(store):
     """Return the selected command contract's binding state and an internal binding pin."""
     try:
-        binding = project_binding(store.project) if store is not None else None
+        if store is not None:
+            binding = project_binding(store.project)
+        elif os.environ.get("ENGINEERING_SKILLS_BINDING"):
+            binding = project_binding(project_root())
+        else:
+            binding = None
         if binding is None:
             return "unbound", None
         raw = binding.read_bytes()
