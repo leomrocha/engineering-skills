@@ -1001,7 +1001,7 @@ def main(argv=None):
                       and args.mode in ("status", "todo") or args.action == "control" and not command)
         if store is not None and not inspection:
             span = Boundary(store, "hook" if args.action == "hook" else "cli",
-                            "dreamon" if direct_dreamon else args.action)
+                            "dreamon" if direct_dreamon else args.action, single_process=process_entry)
             span.metric("argument_bytes", sum(len(arg.encode("utf-8", "surrogatepass")) for arg in raw_args), "bytes")
             token = span.bind()
         if command and command.dreamon_args is not None:

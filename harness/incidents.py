@@ -109,7 +109,10 @@ def _event_id(store, kind, fields):
     ordinal = fields.get("ordinal", 0)
     host_session = fields.get("host_session")
     if isinstance(source, str) and source and isinstance(ordinal, int) and not isinstance(ordinal, bool):
-        seed = json.dumps([store.key, host_session or store.session, source, kind, ordinal], ensure_ascii=False, separators=(",", ":"))
+        identity = [store.key, host_session or store.session, source, kind, ordinal]
+        if kind == "route" and isinstance(fields.get("attempt_id"), str):
+            identity.append(fields["attempt_id"])
+        seed = json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
     return secrets.token_hex(16)
 
@@ -680,6 +683,8 @@ def capture_hook(store, event, route, response_size):
                                **({"message": words} if signals and setting["message_text"] else {})))
     if submission_id is None:
         print("incident capture gap: submission append failed", file=sys.stderr, flush=True)
+    from .boundary import link_hook_submission
+    attempt_id = link_hook_submission(store, submission_id)
     for signal in signals:
         fields = dict(signal=signal["signal"], severity=signal["severity"], ordinal=signal["ordinal"],
                       rule=signal["rule"], start=signal["start"], end=signal["end"],
@@ -696,7 +701,8 @@ def capture_hook(store, event, route, response_size):
         "routed" if response.get("hookSpecificOutput") else "unrouted")
         route_id = append("route", dict(
             submission_event_id=submission_id, response_bytes=response_size(response),
-            outcome=outcome, duration_ms=elapsed, **common))
+            outcome=outcome, duration_ms=elapsed, **common,
+            **({"attempt_id": attempt_id} if attempt_id is not None else {})))
         if route_id is None:
             print("incident capture gap: route append failed", file=sys.stderr, flush=True)
         return response

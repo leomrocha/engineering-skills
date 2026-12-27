@@ -60,6 +60,78 @@ class Transport(unittest.TestCase):
             self.assertEqual(log.called, code != 0)
             self.assertIn(len(text.encode()), [r["metrics"]["request_wire_bytes"]["value"] for r in self.records()])
 
+    def test_live_hook_joins_projection_and_final_wire_to_original_submission(self):
+        payload = dict(hook_event_name="UserPromptSubmit", prompt="sensitive fixture text",
+                       event_id="opaque-host-event", cwd=str(self.root))
+        projection = {"hookSpecificOutput": {"additionalContext": "é"}}
+        for _ in range(2):
+            wire = io.StringIO()
+            with patch.object(cli, "Store", return_value=self.store), patch.object(
+                    cli, "prompt_hook", return_value=projection), patch("sys.stdin", io.StringIO(json.dumps(payload))), \
+                    contextlib.redirect_stdout(wire), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(["hook"]), 0)
+            self.assertEqual(json.loads(wire.getvalue()), projection)
+        entries, diagnostics = incidents.events(self.store)
+        self.assertEqual(diagnostics, [])
+        submissions = [row for row in entries if row["kind"] == "submission"]
+        routes = [row for row in entries if row["kind"] == "route"]
+        emitted = self.records()
+        self.assertEqual(len(routes), 2)
+        self.assertEqual(len({row["attempt_id"] for row in routes}), 2)
+        self.assertEqual(len({row["event_id"] for row in submissions}), 1)
+        for route in routes:
+            boundary, = [event for event in emitted if event["attempt_id"] == route["attempt_id"]]
+            self.assertEqual(boundary["source"]["submission_event_id"], route["submission_event_id"])
+            self.assertEqual(boundary["metrics"]["response_wire_bytes"]["value"], len(wire.getvalue().encode()))
+            self.assertIsInstance(route["response_bytes"], int)
+            self.assertNotIn(payload["prompt"], json.dumps(boundary))
+            self.assertNotIn(payload["event_id"], json.dumps(boundary))
+
+    def test_failed_live_hook_keeps_submission_without_inventing_route_measurement(self):
+        payload = dict(hook_event_name="UserPromptSubmit", prompt="fixture", event_id="failed-host-event",
+                       cwd=str(self.root))
+        errors = io.StringIO()
+        with patch.object(cli, "Store", return_value=self.store), patch.object(
+                cli, "prompt_hook", side_effect=ValueError("route failed")), patch(
+                "sys.stdin", io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(self.output), \
+                contextlib.redirect_stderr(errors), patch("harness.capture.start_collect"):
+            self.assertEqual(cli.main(["hook"]), 2)
+        entries, _ = incidents.events(self.store)
+        submission, = [row for row in entries if row["kind"] == "submission"]
+        self.assertFalse(any(row["kind"] == "route" for row in entries))
+        boundary, = self.records()
+        self.assertEqual(boundary["outcome"], "FAILED")
+        self.assertEqual(boundary["source"]["submission_event_id"], submission["event_id"])
+
+    def test_process_counters_are_scoped_and_unavailable_values_stay_absent(self):
+        for before, after, expected in (((5, 11), (8, 17), (3, 6)),
+                                         ((5, 11), None, (None, None)),
+                                         ((7, 11), (5, 17), (None, 6))):
+            with patch("harness.boundary.process_disk_counters", side_effect=[before, after]), patch(
+                    "harness.boundary.process_peak_memory", return_value=4096):
+                span = Boundary(self.store, "cli", single_process=True)
+                span.finish("fixture")
+            event, = [row for row in self.records() if row["attempt_id"] == span.identifier]
+            metrics = event["metrics"]
+            self.assertEqual(metrics["peak_memory_bytes"]["value"], 4096)
+            self.assertEqual(event["scope"]["memory_scope"], "process_lifetime_high_water")
+            self.assertEqual(event["scope"]["disk_scope"], "current_process_boundary_delta")
+            self.assertEqual(tuple(metrics.get(key, {}).get("value")
+                                   for key in ("disk_read_bytes", "disk_write_bytes")), expected)
+        with patch("harness.boundary.process_disk_counters") as disk, patch(
+                "harness.boundary.process_peak_memory") as peak:
+            Boundary(self.store, "mcp", single_process=True).finish("multipart")
+            disk.assert_not_called()
+            peak.assert_not_called()
+
+    def test_process_memory_units_are_normalized(self):
+        from harness import boundary
+        from types import SimpleNamespace
+        with patch("resource.getrusage", return_value=SimpleNamespace(ru_maxrss=123)):
+            for platform, expected in (("linux", 125952), ("darwin", 123), ("win32", None)):
+                with self.subTest(platform=platform), patch.object(boundary.sys, "platform", platform):
+                    self.assertEqual(boundary.process_peak_memory(), expected)
+
     def test_interruption_and_completion_share_one_attempt(self):
         for channel in ("cli", "hook", "mcp"):
             span = Boundary(self.store, channel)

@@ -1,6 +1,8 @@
 """Observe transport work without retaining request or reply text."""
 from contextvars import ContextVar
 from datetime import datetime, timezone
+from pathlib import Path
+import re
 import secrets
 import sys
 import time
@@ -20,20 +22,63 @@ def _bytes(text):
     return len(text if isinstance(text, bytes) else text.encode("utf-8", "surrogatepass"))
 
 
+
+def link_hook_submission(store, submission):
+    """Attach the durable incident identity to the current CLI boundary."""
+    span = _active.get()
+    if (span is not None and span.store is store and span.channel == "hook"
+            and isinstance(submission, str) and re.fullmatch(r"[a-f0-9]{32}", submission)):
+        span.source = {"submission_event_id": submission}
+        return span.identifier
+    return None
+
+
+def process_disk_counters():
+    """Return Linux current-process storage counters when the kernel exposes both."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        lines = Path("/proc/self/io").read_text(encoding="ascii").splitlines()
+        counters = dict(line.split(":", 1) for line in lines if ":" in line)
+        values = tuple(int(counters[key]) for key in ("read_bytes", "write_bytes"))
+        return values if all(value >= 0 for value in values) else None
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def process_peak_memory():
+    """Return the process-lifetime resident-memory high-water mark in bytes."""
+    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+        return None
+    try:
+        import resource
+
+        value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return value * (1 if sys.platform == "darwin" else 1024) if type(value) is int and value >= 0 else None
+    except (ImportError, OSError, AttributeError, ValueError):
+        return None
+
 class Boundary:
-    def __init__(self, store, channel, operation=None, incoming=None):
+    def __init__(self, store, channel, operation=None, incoming=None, *, single_process=False):
         self.store, self.channel, self.operation = store, channel, operation
         self.started = datetime.now(timezone.utc).isoformat()
         self.clock = time.monotonic_ns()
         self.cpu = time.thread_time_ns()
         self.identifier = secrets.token_hex(16)
         self.metrics = {}
+        self.source = None
+        self.single_process = single_process and channel in {"cli", "hook"}
+        self.disk_start = None
         self.producer = operation or channel
         self.scope = dict(measurement="transport", channel=channel, operation=operation)
+        if self.single_process:
+            self.scope.update(memory_scope="process_lifetime_high_water", disk_scope="current_process_boundary_delta")
         try:
             from . import incidents
             if incidents.enabled(store):
                 self.record("STARTED")
+                if self.single_process:
+                    self.disk_start = process_disk_counters()
         except Exception as error:
             print("boundary start gap:", type(error).__name__, file=sys.stderr)
         if incoming is not None:
@@ -60,6 +105,15 @@ class Boundary:
             self.metric("elapsed_seconds", (time.monotonic_ns() - self.clock) / 1e9, "s")
             if self.channel != "mcp":
                 self.metric("cpu_seconds", (time.thread_time_ns() - self.cpu) / 1e9, "s")
+            if self.single_process:
+                memory = process_peak_memory()
+                if memory is not None:
+                    self.metric("peak_memory_bytes", memory, "bytes")
+                disk_end = process_disk_counters() if self.disk_start is not None else None
+                if disk_end is not None:
+                    for key, start, end in zip(("disk_read_bytes", "disk_write_bytes"), self.disk_start, disk_end):
+                        if end >= start:
+                            self.metric(key, end - start, "bytes")
             outcome = "FAILED" if failed else "RETURNED"
             if failed and not observed and self.operation != "capture":
                 try:
@@ -80,6 +134,6 @@ class Boundary:
             attempt_id=self.identifier, producer=self.producer, caller=self.operation,
             request_id=request_id, thread=self.store.session, started_at=self.started,
             ended_at=None if start else datetime.now(timezone.utc).isoformat(), outcome=outcome,
-            scope=self.scope, metrics=self.metrics)
+            scope=self.scope, metrics=self.metrics, source=None if start else self.source)
         if receipt.get("status") != "RECORDED" or receipt.get("capture_errors"):
             print("boundary capture gap:", self.channel, file=sys.stderr)

@@ -24,6 +24,12 @@ The recorder uses the `wave-events` directory under the private project data dir
 
 Give a correction its own event ID and a `corrects` reference to the preceding event ID. Preserve the prior attempt, producer, request, thread, scope and original goal revisions. Supply the complete corrected observation, including any fields that remain valid. Replay retains both receipts. A branch of competing corrections leaves the preceding event effective and lists the unresolved corrections. Conflicting receipts with the same event ID invalidate the affected metric until evidence resolves the conflict.
 
+## Interpret hook and process measurements
+
+Match a live hook route to its final transport observation by the incident submission ID and the CLI attempt ID. The incident route measures the earlier serialized projection. The transport boundary measures the final UTF-8 producer wire. Retrying one host submission retains its submission ID and creates a new attempt ID. A missing or uncaptured submission has no correlation receipt. Neither producer measures the bytes a resident model actually received.
+
+A single CLI process reports its lifetime resident-memory high-water mark in bytes. Linux reports the original counter in KiB and macOS reports it in bytes. On Linux, the boundary reports changes in the current process's kernel storage read and write counters when both readings are available. These counters exclude child processes and are not counts of logical payload bytes. Unsupported counters stay absent. Shared MCP requests carry no per-request attribution from process-wide memory or disk counters.
+
 ## Rebuild and read the derived statistics
 
 ```sh
