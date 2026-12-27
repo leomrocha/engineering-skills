@@ -193,6 +193,53 @@ class FailureObservationTests(unittest.TestCase):
         self.assertEqual(result["incidents"][0]["verified_remedies"], [valid["event_id"]])
         self.assertEqual(result["unmatched_remedies"], [other["event_id"]])
 
+    def test_collector_materializes_late_remedy_once_after_the_original(self):
+        self.events.chmod(0o644)
+        failure_id = self.observe("FAILED", goal_revisions={"goal-1": 2})["event_id"]
+        self.events.chmod(0o600)
+        self.observe("VERIFIED", "verified-1", retry_of=failure_id, goal_revisions={"goal-1": 2})
+        self.observe("VERIFIED", "verified-2", retry_of=failure_id, goal_revisions={"goal-1": 3})
+        self.assertEqual(capture.collect(self.store)["kinds"], {"failure": 1, "correction": 1})
+        self.assertEqual(capture.collect(self.store)["collected"], 0)
+
+    def test_collector_resumes_late_remedy_after_the_failure_append(self):
+        self.events.chmod(0o644)
+        failure_id = self.observe("FAILED")["event_id"]
+        self.events.chmod(0o600)
+        self.observe("VERIFIED", "late-remedy-1", retry_of=failure_id)
+        self.observe("VERIFIED", "late-remedy-2", retry_of=failure_id)
+        book = capture.logbook()
+        real_append = book.Store.append
+
+        def interrupted(log, entry, *args, **kwargs):
+            if entry["kind"] == "correction":
+                raise OSError("collector interrupted")
+            return real_append(log, entry, *args, **kwargs)
+
+        with patch.object(book.Store, "append", interrupted), self.assertRaises(OSError):
+            capture.collect(self.store)
+        self.assertEqual(capture.collect(self.store)["kinds"], {"correction": 2})
+        self.assertEqual(capture.collect(self.store)["collected"], 0)
+
+    def test_materialized_retry_requires_operation_session_and_channel_scope(self):
+        def event(ident, status, **fields):
+            return dict(event_id=ident, kind="operation", status=status, operation="measure", session="thread-1") | fields
+
+        typed = event("typed", "FAILED", channel="effect")
+        legacy = event("legacy", "FAILED")
+        events = [
+            typed, legacy,
+            event("missing-channel", "VERIFIED", retry_of="typed", expected="VERIFIED", actual="VERIFIED"),
+            event("different-operation", "VERIFIED", retry_of="legacy", operation="write"),
+            event("different-session", "VERIFIED", retry_of="legacy", session="thread-2"),
+            event("valid-legacy", "VERIFIED", retry_of="legacy"),
+            event("valid-typed", "VERIFIED", retry_of="typed", channel="effect", expected="VERIFIED", actual="VERIFIED"),
+        ]
+        rows = list(enumerate(events, 1))
+        entries = capture.entries(((row, end) for end, row in rows), "fixture")
+        self.assertEqual([entry["event_id"] for entry, _ in entries if entry["kind"] == "correction"],
+                         ["valid-legacy", "valid-typed"])
+
     def test_acknowledgment_leaves_incident_open(self):
         occurrence = self.observe("FAILED")
         acknowledgment = self.observe("ACKNOWLEDGED", "ack-1", retry_of=occurrence["event_id"])

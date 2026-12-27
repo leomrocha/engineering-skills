@@ -262,11 +262,19 @@ def _age(event):
 
 
 def entries(rows, project, message_text=False):
+    """Order materialized entries by the last event needed to support each one."""
+    return iter(sorted(_materialized(rows, project, message_text),
+                       key=lambda item: (item[1], item[0] is not None and item[0]["kind"] == "correction")))
+
+
+def _materialized(rows, project, message_text=False):
     """Yield the log entry of each event that needs one, with the end position of its event.
 
     `rows` holds each event of the capture file with its end position. None in place of an entry marks an open submission.
     """
-    seen, signals, messages, routed, failures = set(), {}, {}, set(), {}
+    from .failure_observation import FAILURES, same_scope
+
+    seen, signals, messages, routed, failures, observations = set(), {}, {}, set(), {}, {}
     kept = []
     for event, end in rows:
         if event["event_id"] in seen:
@@ -281,8 +289,11 @@ def entries(rows, project, message_text=False):
         elif kind == "submission":
             messages[event["event_id"]] = event.get("message")
         elif kind == "operation" and event.get("status") in incidents.FAILURES:
-            failures[event["event_id"]] = failures.get(event.get("retry_of"), event["event_id"])
-    observations = {}
+            previous = failures.get(event.get("retry_of"))
+            consistent = previous and same_scope(previous[0], event)
+            failures[event["event_id"]] = (event, end, previous[2] if consistent else event["event_id"])
+        elif kind == "failure.observation" and event.get("outcome") in FAILURES:
+            observations[event["event_id"]] = (event, end)
     started = set()
     for event, end in kept:
         kind = event.get("kind")
@@ -303,8 +314,6 @@ def entries(rows, project, message_text=False):
             yield dict(base, kind="interaction", component="user message", event_id=ident, signal=signal, repair="open",
                        refs=dict(request=ident), outcome="not confirmed", text=text), end
         elif kind == "failure.observation":
-            from .failure_observation import FAILURES, same_scope
-
             outcome = event.get("outcome")
             ident = event["event_id"]
             channel = str(event.get("channel") or "unknown channel")
@@ -314,10 +323,9 @@ def entries(rows, project, message_text=False):
             if code:
                 description += f" Outcome code: {code}."
             description += f" Evidence event: {ident}."
-            previous = observations.get(event.get("retry_of"))
+            previous, prior_end = observations.get(event.get("retry_of"), (None, 0))
             consistent = same_scope(previous, event)
             if outcome in FAILURES:
-                observations[ident] = event
                 yield dict(base, kind="failure", component=name, event_id=ident, case=event.get("case") or ident,
                            outcome="not fixed", text=description), end
             elif outcome == "CONFLICT":
@@ -326,7 +334,7 @@ def entries(rows, project, message_text=False):
             elif outcome == "VERIFIED" and consistent:
                 yield dict(base, kind="correction", component=name, event_id=ident,
                            case=previous.get("case") or previous["event_id"], outcome="fixed",
-                           text=f"{description} Prior failure: {previous['event_id']}."), end
+                           text=f"{description} Prior failure: {previous['event_id']}."), max(end, prior_end)
         elif (kind == "work.reported" and event.get("status") == "REPORTED"
               and type(event.get("failures")) is int and event["failures"] > 0):
             yield dict(base, kind="finding", component="reported work", event_id=event["event_id"],
@@ -334,17 +342,22 @@ def entries(rows, project, message_text=False):
                        f"Check the journal before assigning a cause. Event: {event['event_id']}."), end
         elif kind == "operation" and event["event_id"] in failures:
             name, code = event.get("operation") or "without a name", event.get("failure_code")
-            entry = dict(base, kind="failure", component=str(name), event_id=event["event_id"], case=failures[event["event_id"]],
+            entry = dict(base, kind="failure", component=str(name), event_id=event["event_id"], case=failures[event["event_id"]][2],
                          outcome="not fixed", text=f"The operation {name} gives the status {event['status']}. "
                          + (f"Reason code: {code}. " if code else "The event holds no reason code. ") + f"Event: {event['event_id']}.")
             if code and not event.get("channel"):
                 entry["cause"] = f"{name}: {code}"
             yield entry, end
-        elif (kind == "operation" and event.get("status") == "VERIFIED" and event.get("retry_of") in failures
-              and (not event.get("channel") or (event.get("expected") is not None and event.get("actual") is not None))):
-            name, case = event.get("operation") or "without a name", failures[event["retry_of"]]
+        elif kind == "operation" and event.get("status") == "VERIFIED" and event.get("retry_of") in failures:
+            previous, prior_end, case = failures[event["retry_of"]]
+            typed = previous.get("channel") or event.get("channel")
+            if not same_scope(previous, event):
+                continue
+            if typed and (event.get("reported_status") or event.get("expected") is None or event.get("actual") is None):
+                continue
+            name = event.get("operation") or "without a name"
             yield dict(base, kind="correction", component=str(name), event_id=event["event_id"], case=case, outcome="fixed",
-                       text=f"The operation {name} gives the status VERIFIED after a retry of the event {case}."), end
+                       text=f"The operation {name} gives the status VERIFIED after a retry of the event {case}."), max(end, prior_end)
         elif kind == "reply.finding" and event.get("rule") in CAUSES:
             text = (f"{CAUSES[event['rule']]}. Places in the reply: {event.get('count')}, the first one at the characters {event.get('start')} to "
                     f"{event.get('end')}. Rules: {event.get('revision')}. Event: {event['event_id']}.")
@@ -369,7 +382,13 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     raw = raw[:raw.rfind(b"\n") + 1]
     book, place = logbook(), setting["path"].name
     rows = [(event, end) for event, _, end in incidents.frames(raw) if event and event.get("project") == store.key]
-    start = _position(_log_state(setting), setting, len(raw))
+    def position(state):
+        end = _position(state, setting, len(raw))
+        cursor = state.get("collected") or {}
+        slot = cursor.get("slot", float("inf")) if cursor.get("bytes") == end else float("inf")
+        return end, slot
+
+    start, start_slot = position(_log_state(setting))
     added, conflicts, reached, due = {}, [], len(raw), False
     delivered = []
 
@@ -384,18 +403,21 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
                 before_write()
             return work(log)
 
+    last_end, slot = None, 0
     for entry, end in entries(rows, Path(store.project).name, setting["message_text"]):
-        if end <= start:
+        slot = slot + 1 if last_end == end else 0
+        last_end = end
+        if (end, slot) <= (start, start_slot):
             continue
         if entry is None:
             reached = max((event_end for _, event_end in rows if event_end < end), default=start)
             break
 
         def add(log):
-            if _position(log.state, setting, len(raw)) >= end:
+            if position(log.state) >= (end, slot):
                 return None, False      # Another call has added it.
             log.finish_boundary()
-            receipt = log.append(entry, book.tokenizer(log.state["reader"]), dict(path=place, bytes=end))
+            receipt = log.append(entry, book.tokenizer(log.state["reader"]), dict(path=place, bytes=end, slot=slot))
             return receipt["ref"], book.compaction_due(log)
 
         try:
