@@ -31,6 +31,10 @@ _LIST = re.compile(r"\s*,\s*(?:(?:or|and|nor|et|ou|ni)\s+)?|\s+(?:or|and|nor|et|
 _CHANGE_OF = re.compile(r"(?:(?:any|an?|the|no|further|more|de|des)\s+)*(?:changes?|corrections?|fix(?:es)?|repairs?|updates?|modifications?|edits?)\s+(?:to|of|in|on)\s+", re.I)
 _LIGHT = re.compile(r"(?:mak|do|perform|apply|execut|carry)\w*$", re.I)
 _PATH = re.compile(r"[\w.*?~-]*(?:/[\w.*?-]*)+")
+_EDIT_PROTECTED_OBJECT = re.compile(
+    r"(?:[\w.-]+\.[\w-]+|(?:historic(?:al)?|archived|retained|prior|original|recorded)\s+"
+    r"(?:evidence|observations?|outcomes?|receipts?|results?))", re.I
+)
 _CODE = re.compile(r"[^\W\d_]+[ -]?\d+")
 _PART = re.compile(r"\s*[,;:]\s*(?:(?:and|then|but|et|puis|mais)\s+)*|\s+(?:(?:and|then|but|et|puis|mais)\s+)+", re.I)
 _VERB = re.compile(r"(?:please\s+)?([^\W\d_]{2,})(?:\s+(?:up|out|down|off))?\s+(?:the|an?|it|them|these|those|all|any|each|every|its|their|our|le|la|les|un|une|ces|ses|leurs?)\b", re.I)
@@ -167,13 +171,31 @@ def _refused_file(refused, name, project, new=False):
     return None
 
 
+def _scoped_edit_refusal(limit):
+    """Recognize a literal project path or a specifically qualified prior record."""
+    for item in _LIST.split(limit):
+        body = restriction_body(item.strip())
+        verb, _, subject = body.partition(" ")
+        if not (names_action(verb) or _LIGHT.fullmatch(verb)):
+            return False
+        subject = _CHANGE_OF.sub("", subject, count=1).strip().rstrip(".")
+        subject = re.sub(r"^the\s+", "", subject, flags=re.I).strip("`")
+        literal_path = _PATH.fullmatch(subject) and _clean(subject) == subject and not re.search(r"[*?~]", subject)
+        if not (literal_path or _EDIT_PROTECTED_OBJECT.fullmatch(subject)):
+            return False
+    return True
+
+
 def _permissions(asked, task):
     """Join the permissions of the request and of the task. No state is wider than the state of the request."""
     joined, conflicts = {}, []
     for name in PERMISSIONS:
         owner, part = asked["permissions"][name], task["permissions"][name]
         refused = list(dict.fromkeys([*owner["refused"], *part["refused"]]))
-        joined[name] = dict(state="refused" if "refused" in (owner["state"], part["state"]) else
+        worker_refuses = part["state"] == "refused"
+        if worker_refuses and name == "edit" and owner["requested"]:
+            worker_refuses = not all(_scoped_edit_refusal(limit) for limit in part["refused"])
+        joined[name] = dict(state="refused" if owner["state"] == "refused" or worker_refuses else
                             permission_state(owner["requested"], refused), requested=owner["requested"], refused=refused)
         wants = part["requested"]
         if name == "edit" and not wants and "execution" in task["kinds"] and "execution" not in asked["kinds"]:

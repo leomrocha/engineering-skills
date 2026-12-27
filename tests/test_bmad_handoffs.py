@@ -94,6 +94,42 @@ class HandoffTests(unittest.TestCase):
         packet["worker_checks"] = [json.loads(worker.stdout)]
         return packet
 
+    def test_scoped_conservation_keeps_independent_authorized_output(self):
+        for name in ("measurements.py", "historic-outcomes.json"):
+            (self.project / name).write_text("unchanged baseline\n")
+        assigned = dict(request="Update measurements.py and historic-outcomes.json.",
+                        task="Verify the conditions without changing historic outcomes.")
+        reply = self.cli(dict(assigned, outputs=["measurements.py"]))
+        self.assertEqual(reply.returncode, 0, reply.stdout + reply.stderr)
+        allowed = json.loads(reply.stdout)
+        self.assertEqual(allowed["status"], "READY")
+        self.assertEqual(allowed["assignment"]["outputs"], ["measurements.py"])
+        self.assertEqual(allowed["assignment"]["work"]["permissions"]["edit"]["state"], "limited")
+        self.assertEqual(allowed["assignment"]["exclusions"]["items"][0]["text"], "without changing historic outcomes")
+        self.assertEqual(allowed["authority"], "NONE")
+
+        refused = self.cli(dict(assigned, outputs=["measurements.py", "historic-outcomes.json"]))
+        rejected = json.loads(refused.stdout)
+        self.assertEqual(rejected["status"], "CONFLICT")
+        self.assertEqual(rejected["assignment"]["outputs"], ["measurements.py"])
+        self.assertEqual(rejected["conflicts"][0]["refused"], "without changing historic outcomes")
+
+        for request, restriction in (
+            ("Update measurements.py.", "without changing any file"),
+            ("Update measurements.py.", "without changing source code"),
+            ("Update measurements.py.", "without changing /"),
+            ("Update measurements.py.", "without changing historic outcomes or any file"),
+            ("Review measurements.py.", "without changing historic outcomes"),
+        ):
+            with self.subTest(request=request, restriction=restriction):
+                reply = self.cli(dict(request=request, task="Verify the conditions " + restriction + ".",
+                                      outputs=["measurements.py"]))
+                result = json.loads(reply.stdout)
+                self.assertEqual(result["status"], "CONFLICT")
+                self.assertEqual(result["assignment"]["outputs"], [])
+                self.assertEqual(result["authority"], "NONE")
+        self.assertEqual((self.project / "historic-outcomes.json").read_text(), "unchanged baseline\n")
+
     def test_interactive_confirmation_shows_scoped_issue_before_recording(self):
         ready = self.assignment(handoff=dict(self.worker, requirements=self.requirements()))
         visible = io.StringIO()
