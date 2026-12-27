@@ -4971,11 +4971,13 @@ def record_conflict_decision(store, record, *, origin="operator"):
     """Record an owner-scoped conflict choice, preference or rule through the local operator path."""
     require(origin == "operator", "only a direct operator may change conflict decisions")
     require(type(record) is dict, "expected a conflict decision")
+    from . import experiments
+
     action = text(record["action"])
     actions = {"select", "limit", "require_decision", "correct", "withdraw",
                "acknowledge", "preference", "rule_approve", "rule_withdraw", "goal",
                "select_option", "outcome", "goal_stop", "goal_resume", "goal_delivery_ack", "goal_observe"}
-    require(action in actions, "unsupported conflict decision action")
+    require(action in actions | experiments.ACTIONS, "unsupported conflict decision action")
     if action == "limit":
         require(record.get("continuation_limit") in {"draft", "through_stage", "to_goal"},
                 "unknown conflict continuation limit")
@@ -4986,7 +4988,14 @@ def record_conflict_decision(store, record, *, origin="operator"):
         if prior:
             require(prior["fingerprint"] == fingerprint and prior["actor"] == store.actor
                     and prior["session"] == store.session, "stale or conflicting decision event")
-            return prior
+            return experiments.replay(store, state, prior) if action in experiments.ACTIONS else prior
+        if action in experiments.ACTIONS:
+            result = experiments.record(store, state, record)
+            event = dict(record=record, fingerprint=fingerprint, actor=store.actor, project=store.key,
+                         session=store.session, authority="owner-private journal", experiment=result,
+                         sequence=len(state["decision_events"]) + 1, time=time.time())
+            state["decision_events"][key] = event
+            return event
         conflict = state["conflict_events"].get(record.get("conflict_id")) if record.get("conflict_id") else None
         if action in {"select", "limit", "require_decision", "correct", "withdraw", "acknowledge"}:
             require(not (set(record) & {"project", "route_id", "route_revision", "artifact_revision",
@@ -7097,6 +7106,12 @@ def record_functional_question_coverage(functional, evidence_result):
     for row in rows:
         if isinstance(row, dict) and isinstance(row.get("id"), str):
             by_id.setdefault(row["id"], []).append(row)
+    questions = {}
+    for item in (*functional.get("questions", ()), *functional.get("follow_up", ())):
+        if isinstance(item, dict) and isinstance(item.get("question"), str):
+            pair = (item.get("id"), item.get("evidence_requirement"))
+            if all(isinstance(value, str) for value in pair):
+                questions.setdefault(pair, set()).add(item["question"])
     coverage = []
     for expected in functional.get("question_coverage", ()):
         if not isinstance(expected, dict):
@@ -7104,6 +7119,9 @@ def record_functional_question_coverage(functional, evidence_result):
         expected = {key: expected[key] for key in ("question_id", "evidence_requirement", "origin",
                                                    "basis", "identity", "missing_procedure")
                     if key in expected}
+        candidates = questions.get((expected.get("question_id"), expected.get("evidence_requirement")), ())
+        if len(candidates) == 1:
+            expected["question"] = next(iter(candidates))
         if expected.get("missing_procedure"):
             basis = expected["basis"]
             coverage.append(dict(expected, performed=False, status="NOT_RUN",
@@ -7142,7 +7160,7 @@ def record_functional_question_coverage(functional, evidence_result):
     functional["scoped_gaps"] = [dict(question_id=row["question_id"],
                                        evidence_requirement=row["evidence_requirement"],
                                        status=row["status"], gap=row["gap"],
-                                       **{k: row[k] for k in ("next_lookup", "method_leads") if k in row})
+                                       **{k: row[k] for k in ("question", "next_lookup", "method_leads") if k in row})
                                  for row in coverage if row.get("status") != "PASS"]
     evidence_result["functional_question_coverage"] = coverage
     evidence_result["functional_question_gaps"] = functional["scoped_gaps"]

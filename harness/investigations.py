@@ -1,0 +1,198 @@
+"""Plan bounded evidence questions and review attributed local source returns."""
+
+from datetime import date
+
+from . import flags
+from .state import digest, require, text
+from .experiments import _pin
+
+QUESTIONS = {
+    "software": (
+        "Which requests, decisions and state changes produce this behavior?",
+        "Which recorded decision and constraints explain this choice?",
+        "Which symbol, package, deployment and revision contain it?",
+        "Which callers, consumers, data and tests interact with it?",
+    ),
+    "mechanical": (
+        "How do the drive and load move under the stated operating conditions?",
+        "Which design, friction and maintenance evidence explains the behavior?",
+        "Which assembly, interface, occurrence and reference frame locate it?",
+        "Which drives, loads, guards and service interfaces interact with it?",
+    ),
+    "electrical": (
+        "Which paths carry current, and which protection operates in each stated condition?",
+        "Which protection objective and requirement explain this choice?",
+        "Which circuit, terminal and installation revision contain it?",
+        "Which upstream protection and downstream equipment interact with it?",
+    ),
+    "building": (
+        "Which elements carry the stated load or flow through the works?",
+        "Which design basis, site conditions and alterations explain it?",
+        "Which site, level, element and drawing revision locate it?",
+        "Which supports, neighboring works and services interact with it?",
+    ),
+}
+DUTIES = ("mechanism", "reason", "location", "interaction")
+CAUSES = ("measurement", "instrument", "configuration", "integration", "calculation", "model",
+          "missing_procedure", "wrong_use", "environment", "unsupported_inference", "unknown")
+FIELDS = {"discipline", "subject", "baseline", "conditions", "duties", "reason_kind",
+          "constraints", "criteria", "contrary", "preferred_solution", "reviewer", "research", "diagnosis"}
+REASONS = {
+    "purpose": "Which intended function or requirement does this serve?",
+    "physical_mechanism": "Which physical or computational mechanism produces this result under the stated conditions?",
+    "history": "Which recorded decision and evidence explain why this choice was made?",
+}
+
+
+def _questions(specification):
+    discipline = specification["discipline"]
+    table = QUESTIONS.get("building" if discipline == "civil" else discipline)
+    require(table is not None, "unknown investigation discipline")
+    duties = specification["duties"]
+    require(type(duties) is list and duties and len(duties) == len(set(duties))
+            and set(duties) <= {*DUTIES, "change"}, "invalid investigation duty")
+    words = dict(zip(DUTIES, table))
+    reason = specification.get("reason_kind")
+    require(reason is None or "reason" in duties and reason in REASONS, "invalid investigation reason kind")
+    if reason:
+        words["reason"] = REASONS[reason]
+    words["change"] = "Which check would demonstrate the proposed effect and preserve an unaffected function?"
+    return [dict(id=duty, question=words[duty], status="OPEN") for duty in duties]
+
+
+def _diagnosis(specification):
+    row = specification.get("diagnosis")
+    if row is None:
+        return None
+    require(type(row) is dict and row.keys() == {"failure", "unaffected_function", "hypotheses"},
+            "diagnosis needs failure, an independent unaffected function and competing explanations")
+    for field in ("failure", "unaffected_function"):
+        text(row[field])
+    hypotheses = row["hypotheses"]
+    require(type(hypotheses) is list and hypotheses, "diagnosis needs an explanation")
+    seen = set()
+    for entry in hypotheses:
+        require(type(entry) is dict and entry.keys() == {"id", "kind", "statement", "for", "against", "prediction"}
+                and entry["kind"] in CAUSES, "invalid competing explanation")
+        ident = text(entry["id"], strict=True)
+        require(ident not in seen, "duplicate explanation")
+        seen.add(ident)
+        text(entry["statement"])
+        for side in ("for", "against"):
+            require(type(entry[side]) is list and all(map(_pin, entry[side])), "diagnosis evidence needs exact pins")
+    unknown = [entry["id"] for entry in hypotheses if entry["prediction"] is None]
+    return dict(row, distinction_open=bool(unknown) or len({digest(entry["prediction"]) for entry in hypotheses}) < 2,
+                without_prediction=unknown, retains_other_causes=True)
+
+
+def _research(specification, questions):
+    from .decisions import _sources
+
+    research = specification.get("research")
+    if research is None:
+        return None
+    fields = {"decision", "permitted_origins", "quality_criteria", "max_reads",
+              "required_independent_origins", "returns"}
+    require(type(research) is dict and fields <= research.keys() <= fields | {"stop_observation"},
+            "invalid bounded research declaration")
+    text(research["decision"])
+    origins = research["permitted_origins"]
+    quality = research["quality_criteria"]
+    require(type(origins) is list and origins and all(type(value) is str and value for value in origins)
+            and len(origins) == len(set(origins)) and type(quality) is list and quality
+            and all(type(value) is str and value.strip() for value in quality), "research needs permitted origins and quality criteria")
+    budget, independence = research["max_reads"], research["required_independent_origins"]
+    require(type(budget) is int and budget > 0 and type(independence) is int and independence > 0,
+            "research needs a read budget and independence threshold")
+    returns = research["returns"]
+    require(type(returns) is list and len(returns) <= budget, "research request exceeds its read budget")
+    stop = research.get("stop_observation")
+    if stop is not None:
+        require(type(stop) is dict and stop.keys() == {"kind", "scope_digest", "source"}
+                and stop["kind"] == "no_new_leads" and _pin(stop["source"])
+                and stop["scope_digest"] == digest([research["decision"], origins, specification["conditions"]]),
+                "research stop observation has different evidence scope")
+    accepted, gaps = [], []
+    seen = set()
+    used_origins = set()
+    duties = {row["id"] for row in questions}
+    for row in returns:
+        require(type(row) is dict and row.keys() == {"id", "duty", "origin_id", "claim", "assertion", "side", "source",
+                                                       "applicability", "quality_checked"},
+                "invalid research return")
+        key = text(row["id"], strict=True)
+        text(row["claim"])
+        text(row["assertion"], strict=True)
+        require(key not in seen and row["duty"] in duties and row["side"] in ("for", "against"),
+                "duplicate research return or unknown duty")
+        seen.add(key)
+        source = row["source"]
+        if row["origin_id"] not in origins:
+            gaps.append(dict(id=key, duty=row["duty"], reason="source origin is outside the permitted scope"))
+            continue
+        used_origins.add(row["origin_id"])
+        try:
+            date.fromisoformat(source["date"])
+            dated = True
+        except (ValueError, KeyError, TypeError):
+            dated = False
+        if (type(source) is not dict or not all(source.get(field) for field in
+                ("document_id", "edition", "locator")) or not dated or not _pin(source.get("pin"))
+                or row["applicability"] != specification["conditions"] or row["quality_checked"] != quality):
+            gaps.append(dict(id=key, duty=row["duty"], reason="source pin, quality or applicable conditions are missing"))
+            continue
+        accepted.append(row)
+    for question in questions:
+        rows = [row for row in accepted if row["duty"] == question["id"]]
+        groups = {}
+        for row in rows:
+            groups.setdefault(row["assertion"], []).append(row)
+        basis = []
+        for assertion, claims in groups.items():
+            lineage = _sources([dict(id=row["id"], evidence_id=row["source"]["pin"]["id"],
+                                     source=row["source"], origin="source") for row in claims])
+            sides = {row["side"] for row in claims}
+            basis.append(dict(id=assertion, independent_origins=lineage["independent_sources"],
+                              conflict=sides == {"for", "against"}))
+        question["assertions"] = basis
+        question["independent_origins"] = min((item["independent_origins"] for item in basis), default=0)
+        question["research_claims"] = [row["id"] for row in rows]
+        question["status"] = ("CONFLICT" if any(item["conflict"] for item in basis) else
+                              "SUPPORTED" if question["independent_origins"] >= independence and not any(
+                                  gap["duty"] == question["id"] for gap in gaps) else "OPEN")
+    open_questions = [row["id"] for row in questions if row["status"] != "SUPPORTED"]
+    reason = ("sufficient" if not open_questions else "budget_exhausted" if len(returns) == budget
+              else "no_new_leads" if stop else "scope_exhausted" if used_origins == set(origins) else "open")
+    return dict(decision=research["decision"], claims=accepted, open_questions=open_questions, gaps=gaps,
+                read_count=len(returns), max_reads=budget, stop_condition=reason,
+                assessment_scope="supplied local source records",
+                **({"stop_observation": stop} if stop else {}))
+
+
+def prepare(specification):
+    """Build the neutral investigator packet without sending the preferred solution."""
+    require(type(specification) is dict and specification.keys() <= FIELDS
+            and {"discipline", "subject", "baseline", "conditions", "duties", "reviewer"} <= specification.keys(),
+            "invalid investigation declaration")
+    text(specification["subject"])
+    require(_pin(specification["baseline"]) and type(specification["conditions"]) is dict
+            and specification["conditions"], "investigation needs an exact baseline and conditions")
+    reviewer = specification["reviewer"]
+    require(type(reviewer) is dict and reviewer.keys() == {"id", "previously_exposed"}
+            and (reviewer["previously_exposed"] is None or type(reviewer["previously_exposed"]) is bool),
+            "investigation reviewer must state prior exposure")
+    text(reviewer["id"])
+    questions = _questions(specification)
+    research = _research(specification, questions)
+    diagnosis = _diagnosis(specification)
+    packet = {field: specification[field] for field in ("discipline", "subject", "baseline", "conditions",
+                                                         "constraints", "criteria", "contrary")
+              if field in specification}
+    open_questions = [row for row in questions if row["status"] == "OPEN"]
+    result = ("CONFLICT" if any(row["status"] == "CONFLICT" for row in questions) else
+              "UNKNOWN" if open_questions else "PASS")
+    sources = [row["source"] for row in research["claims"]] if research else []
+    return dict(packet=dict(packet, questions=questions), reviewer=reviewer, research=research,
+                diagnosis=diagnosis, independent_review="UNESTABLISHED",
+                flags=flags.flags(result, [{"field": row["id"], "affects": "investigation conclusion"}
+                                           for row in open_questions], sources))

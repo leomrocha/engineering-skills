@@ -526,9 +526,20 @@ def plan_request(store, value):
     require_planning(store, state)
     if type(value) is dict and "question" in value:
         from .decisions import answer
+        from .experiments import for_question
 
-        require(set(value) == {"question"}, "a question request holds only the field question")
-        return answer(value["question"])
+        require(set(value) == {"question"} and type(value["question"]) is dict,
+                "a question request holds only the field question")
+        question = value["question"]
+        return answer(question, protocols=for_question(store, state, question))
+    if type(value) is dict and set(value) == {"investigation"}:
+        from .investigations import prepare
+
+        return prepare(value["investigation"])
+    if type(value) is dict and set(value) == {"experiment"}:
+        from .experiments import view
+
+        return view(store, state, value["experiment"])
     return plan(case_request(store.project, value), store=store, state=state)
 
 
@@ -755,6 +766,9 @@ def confirm_owner(record):
                 from .decisions import choice_preview
 
                 print("\n".join(choice_preview(record)), file=terminal_out)
+            elif str(record.get("action", "")).startswith("experiment_"):
+                print(json.dumps({key: record[key] for key in ("protocol", "observation", "reason", "previous_digest")
+                                  if key in record}, ensure_ascii=False), file=terminal_out)
             print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
             require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
     except OSError as error:

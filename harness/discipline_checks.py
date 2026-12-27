@@ -258,3 +258,34 @@ def check(item, *, duty=None, sources=()):
     details = flags(outcome, gaps, sources, item.get("date"))
     return dict(**details, gaps=gaps, comparisons=results, evidence=physical,
                 physical_validation="UNDETERMINED", owner_acceptance="UNDETERMINED")
+
+
+def protocol_observation(protocol, observation):
+    """Compare a protocol reading with its fixed criterion and protective limits."""
+    unit, target = observation.get("unit"), protocol["unit"]
+    number = _decimal(observation.get("value"))
+    uncertainty = observation.get("uncertainty")
+    if isinstance(uncertainty, dict):
+        if uncertainty.get("unit", unit) != unit:
+            return dict(status="INCOMPLETE", reason="measurement uncertainty has a different unit")
+        low = _decimal(uncertainty.get("lower"))
+        high = _decimal(uncertainty.get("upper"))
+    else:
+        low = high = _decimal(uncertainty)
+    if (not _text(unit) or number is None or low is None or high is None or low < 0 or high < 0):
+        return dict(status="INCOMPLETE", reason="measurement value, unit and uncertainty are required")
+    if unit != target:
+        number = _converted(number, unit, target)
+        low = _converted(low, unit, target, difference=True)
+        high = _converted(high, unit, target, difference=True)
+    if None in (number, low, high):
+        return dict(status="INCOMPLETE", reason="measurement units do not convert to protocol units")
+    rows = (protocol["criterion"], *protocol["protective_limits"])
+    try:
+        with localcontext() as context:
+            context.traps[Inexact] = True
+            results = [_verdict(number, low, high, row, (_decimal(row["value"]), row["inclusive"])) for row in rows]
+    except (DecimalException, ValueError):
+        return dict(status="INCOMPLETE", reason="measurement or bound precision is unavailable")
+    return dict(status="COMPLETE", criterion=results[0], protective=results[1:],
+                flags=flags(results[0], sources=[protocol["criterion"]["source"]]))

@@ -196,23 +196,51 @@ def _dominated(options, goals, scores, margin):
     return result if len(result) < len(options) else {}
 
 
-def _excluded_causes(options, tests, observations):
-    """Causes whose prediction differs from each observed result of one test. An assumption excludes no cause."""
-    results = {}
-    for row in observations:
-        _check(row.get("test_id") in tests, f"observation of an unknown test {row.get('test_id')}")
-        if row.get("origin") == "assumption":
+def _prediction_evidence(question, tests, protocols):
+    """Read only matching finalized comparisons from the owning experiment journal."""
+    results, gaps = {}, []
+    for row in question.get("observations", ()):
+        _check(type(row) is dict and row.get("test_id") in tests, "observation names an unknown test")
+        if row.get("origin") != "assumption":
+            gaps.append(dict(test_id=row["test_id"], evidence_id=row.get("evidence_id"),
+                             reason="supplied observation is not an authorized experiment reading"))
+    for test_id, test in tests.items():
+        pin = test.get("protocol")
+        if pin is None:
             continue
-        _check(isinstance(row.get("origin"), str) and row["origin"].strip()
-               and isinstance(row.get("evidence_id"), str) and row["evidence_id"].strip()
-               and row.get("result") is not None, "a test observation needs origin, evidence_id and result")
-        results.setdefault(row["test_id"], []).append(row["result"])
-    excluded = {}
+        row = (protocols or {}).get(test_id)
+        if row is None:
+            gaps.append(dict(test_id=test_id, reason="exact experiment protocol unavailable"))
+            continue
+        protocol = row["protocol"]
+        if (pin != {"id": protocol["id"], "revision": protocol["revision"], "digest": row["protocol_digest"]}
+                or protocol["question_id"] != question.get("id") or protocol["test_id"] != test_id
+                or protocol["predictions"] != test.get("predictions", {})):
+            gaps.append(dict(test_id=test_id, reason="test, predictions or question differ from the frozen protocol"))
+            continue
+        review = row["review"]
+        if row["stop"] is not None or review is None or review["result"] in ("UNKNOWN", "INCONCLUSIVE"):
+            gaps.append(dict(test_id=test_id, reason="comparison stopped or lacks an eligible review"))
+            continue
+        results[test_id] = [item["finding"] for item in row["observations"]
+                            if item["status"] == "ADMITTED" and item["finding"] in ("PASS", "FAIL")]
+    return results, gaps
+
+
+def _excluded_causes(options, tests, results):
+    """Apply one unambiguous admitted result. Disagreement keeps the causes open."""
+    excluded, conflicts = {}, []
     for test_id, seen in results.items():
+        if not seen or any(value != seen[0] for value in seen):
+            if seen:
+                conflicts.append(dict(test_id=test_id, values=seen))
+            continue
+        if seen[0] not in ("PASS", "FAIL"):
+            continue
         for option, prediction in tests[test_id].get("predictions", {}).items():
-            if option in options and prediction not in seen:
+            if option != "other" and option in options and prediction != seen[0]:
                 excluded.setdefault(option, []).append(test_id)
-    return excluded, [dict(test_id=key, values=seen) for key, seen in results.items() if any(v != seen[0] for v in seen)]
+    return excluded, conflicts
 
 
 def _sources(rows):
@@ -263,7 +291,7 @@ def _without_proposals(question):
     return dict(question, criteria=[drop(row, "weight") for row in criteria], claims=[drop(row, "grade") for row in claims])
 
 
-def weigh(question):
+def weigh(question, *, protocols=None):
     """Weigh the options of one question, and add the effect of each contradiction and of each proposed weight.
 
     conflict_effect gives the recommendation for each side of each contradiction between values.
@@ -271,7 +299,7 @@ def weigh(question):
     different_conditions holds values that stand on different stated conditions: they are no contradiction.
     missing lists each absent input as field, id and the part of the result that it affects.
     """
-    result = _weigh(question)
+    result = _weigh(question, protocols=protocols)
     claims = {row["id"]: row for row in question.get("claims", [])}
     effects = []
     for row in result["contradictions"]:
@@ -283,20 +311,20 @@ def weigh(question):
             kept = [dict(c, attacks=[a for a in c.get("attacks", []) if a not in others])
                     for c in claims.values() if c["id"] not in others]
             sides.append(dict(claim_id=ident, value=claims[ident]["value"],
-                              option_id=_weigh(dict(question, claims=kept))["recommendation"]["option_id"]))
+                              option_id=_weigh(dict(question, claims=kept), protocols=protocols)["recommendation"]["option_id"]))
         effects.append(dict(option_id=row["option_id"], criterion_id=row["criterion_id"], sides=sides,
                             changes_recommendation=len({side["option_id"] for side in sides}) > 1))
     result["conflict_effect"] = effects
     reduced = _without_proposals(question)
     if reduced is not None:
-        other = _weigh(reduced)
+        other = _weigh(reduced, protocols=protocols)
         result["without_proposals"] = dict(option_id=other["recommendation"]["option_id"], close_options=other["close_options"])
         if other["recommendation"]["option_id"] != result["recommendation"]["option_id"]:
             result["recommendation"]["reason"] += " This result depends on weights or grades that the owner did not set."
     return result
 
 
-def _weigh(question):
+def _weigh(question, *, protocols=None):
     """Weigh the options of one question and return a recommendation with its reasons, or the open options.
 
     question holds options (id, statement) and optionally question_type ("design", "value" or "cause"), criteria,
@@ -308,7 +336,8 @@ def _weigh(question):
     and uncertainty, conditions, scope, datum, grade (1 is the strongest) with grade_basis, attacks (the claim IDs that it refutes), origin (the
     kind of the statement, kb/lineage.py) and source (title, issuer or author, edition, revision, locator, document_id,
     sha256, derived_from). A source in another form, such as a text, stays in the claim and names no publication.
-    observations: test_id, result, evidence_id, and optionally origin ("assumption" excludes nothing).
+    observations: supplied readings remain visible without granting prediction evidence.
+    Only reviewed, protocol-bound owner-journal observations may exclude a cause.
     An accepted claim against a constraint excludes the option. A disputed constraint gives no recommendation for the
     option. Only an observation excludes a cause, and a cause question always keeps the option "other".
     """
@@ -336,7 +365,8 @@ def _weigh(question):
     # A kind outside the two known ones is no statement of the kind.
     unstated = [row["id"] for row in criteria.values() if row.get("kind") not in ("goal", "constraint")]
     goals = [row for row in criteria.values() if row.get("kind") != "constraint"]
-    excluded, contradictions = _excluded_causes(options, tests, question.get("observations", []))
+    prediction_evidence, observation_gaps = _prediction_evidence(question, tests, protocols)
+    excluded, contradictions = _excluded_causes(options, tests, prediction_evidence)
     disputed, reasons_open, different, unproven, missing, attacked = {}, {}, [], [], [], False
     if kind is None:
         missing.append(_missing("question_type", question.get("id"), "the rule that selects between open options"))
@@ -400,8 +430,10 @@ def _weigh(question):
             selected = best[0]["option_id"]
             reason = f"{selected} has the strongest evidence grade ({best[0]['best_grade']}). The other values stay possible."
     elif kind == "cause":
-        confirmed = {row["test_id"] for row in question.get("observations", [])
-                     if row.get("origin") != "assumption" and len(named) == 1 and tests[row["test_id"]].get("predictions", {}).get(named[0]) == row["result"]}
+        confirmed = {test_id for test_id, seen in prediction_evidence.items()
+                     if len(named) == 1 and seen and seen[0] in ("PASS", "FAIL")
+                     and all(value == seen[0] for value in seen)
+                     and tests[test_id].get("predictions", {}).get(named[0]) == seen[0]}
         if len(named) == 1 and (confirmed or next(r for r in support if r["option_id"] == named[0])["independent_sources"]):
             selected = named[0]
             reason = f"{selected} is the one named cause that the evidence supports and does not contradict. Another cause stays possible."
@@ -497,31 +529,35 @@ def _weigh(question):
         undecided_claims=[ident for ident in claims if state[ident] == "undecided"],
         defeated_claims=[dict(claim_id=ident, defeated_by=sorted(a for a in attackers[ident] if state[a] == "accepted"))
                          for ident in claims if state[ident] == "defeated"],
+        **({"observation_gaps": observation_gaps} if observation_gaps else {}),
         assumed_observations=[row["test_id"] for row in question.get("observations", []) if row.get("origin") == "assumption"],
         margin=margin, final_decision="owner")
 
 
-def next_test(question):
+def next_test(question, *, protocols=None):
     """Return the test whose predictions separate the most pairs of open causes. Risk and then cost break a tie.
 
     A test holds id, predictions (option ID to expected result), and optionally risk and cost as numbers. A value breaks
     a tie only between two tests that state it. When an absent value leaves the tie, test_id is None, equal_tests names
-    the tests and missing names the values. A cause without a prediction is not separated. An observed test does not come
-    again.
+    the tests and missing names the values. A cause without a prediction is not separated. A closed protocol does not authorize another exposure.
     """
     tests = _keyed(question.get("tests", []), "tests")
-    open_causes = [option for option in weigh(dict(question, question_type="cause"))["close_options"] if option != "other"]
-    observed = {row["test_id"] for row in question.get("observations", []) if row.get("origin") != "assumption"}
+    open_causes = [option for option in weigh(dict(question, question_type="cause"), protocols=protocols)["close_options"]
+                   if option != "other"]
+    observed, gaps = _prediction_evidence(question, tests, protocols)
+    closed = {ident for ident, row in (protocols or {}).items() if row["stop"] is not None or row["review"] is not None
+              or not row.get("latest", True) or row["exposure"] is not None}
+    exclusions = {"protocol_gaps": gaps, "closed_tests": sorted(closed)} if gaps or closed else {}
     ranked = []
     for ident, test in tests.items():
         predictions = test.get("predictions", {})
         known = [option for option in open_causes if option in predictions]
         pairs = [[a, b] for i, a in enumerate(known) for b in known[i + 1:] if predictions[a] != predictions[b]]
-        if pairs and ident not in observed:
+        if pairs and ident not in observed and ident not in closed:
             ranked.append((-len(pairs), ident, pairs, [option for option in open_causes if option not in predictions]))
     if not ranked:
         return dict(test_id=None, separates=[], without_prediction=open_causes, other_tests=[], equal_tests=[], missing=[],
-                    reason="No test separates the open causes.", final_decision="owner")
+                    reason="No available test separates the open causes.", final_decision="owner", **exclusions)
 
     def before(first, other):
         """True when a stated risk, or else a stated cost, puts the first test before the other one."""
@@ -546,7 +582,7 @@ def next_test(question):
             option for option in open_causes if any(option in rows[ident][3] for ident in unbeaten)], equal_tests=unbeaten, missing=absent,
                     other_tests=sorted((ident for ident in rows if ident not in unbeaten), key=lambda ident: (rows[ident][0], ident)),
                     reason=f"{_names(unbeaten)} each separate {counts}. {rest} The stated values give no order between them.",
-                    final_decision="owner")
+                    final_decision="owner", **exclusions)
     best = rows[unbeaten[0]]
 
     def order(ident):
@@ -555,17 +591,19 @@ def next_test(question):
 
     return dict(test_id=best[1], separates=best[2], without_prediction=best[3], equal_tests=[], missing=absent,
                 other_tests=sorted((ident for ident in rows if ident != best[1]), key=order),
-                reason=f"{best[1]} separates {counts}." + (f" {rest}" if rest else ""), final_decision="owner")
+                reason=f"{best[1]} separates {counts}." + (f" {rest}" if rest else ""),
+                exposure_authority="owner protocol authorization required",
+                final_decision="owner", **exclusions)
 
 
 DIRECTIONS = ("at_least", "at_most", "equal")
 
 
-def answer(question):
+def answer(question, *, protocols=None):
     """Weigh one question. A cause question with tests also returns the next test."""
-    result = dict(question=question, weighing=weigh(question))
+    result = dict(question=question, weighing=weigh(question, protocols=protocols))
     if question.get("question_type") == "cause" and question.get("tests"):
-        result["next_test"] = next_test(question)
+        result["next_test"] = next_test(question, protocols=protocols)
     return result
 
 

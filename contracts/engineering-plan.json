@@ -37,7 +37,9 @@
       "proposed_method",
       "edit"
     ],
-    "question": "A request can hold only the field question: id, options (id, statement), and optionally object, question_type (design, value or cause), criteria, claims, tests and observations. The response weighs the options, keeps the claims that disagree and names what is open. A claim can state its origin (the kind of the statement) and its source (title, issuer, edition, locator, derived_from): editions and copies of one publication count as one independent source. The owner decides.",
+    "question": "A standalone request holds only question. Supply id and options (id, statement) with optional object, question_type (design, value or cause), criteria, claims, tests and observations. A cause test can reference an exact owner experiment by protocol id, revision and digest. Only eligible reviewed measurements influence prediction exclusion. Supplied observations without that binding remain evidence gaps. Editions and copies of one publication count as one original. The owner decides.",
+    "investigation": "A standalone request holds only investigation. Supply the discipline, subject, exact baseline, conditions, duties and reviewer exposure. Optional research and diagnosis add source scope, bounded returns, criteria, evidence, competing explanations and the unaffected function. The returned packet omits the preferred solution.",
+    "experiment": "A standalone request holds only experiment with exact id, revision and digest. Read the session-owned protocol, exposure, measurement dispositions, stop and frozen review. Record transitions through the confirmed owner command eng_sk decide.",
     "revision": "Exact artifact revision as a string.",
     "evidence": "Records with id, applicable and revision or sha256. Optional scope and artifact_revision limit use. Retain the source locator with the pin.",
     "edit": "route_id and previous_revision with optional merge, omit, order or purpose."
