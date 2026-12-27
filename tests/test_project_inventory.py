@@ -693,6 +693,32 @@ class ProjectInventoryTests(unittest.TestCase):
         self.assertEqual(len(edges), 1021)
         self.assertEqual(len(found), 511)
 
+    def test_investigation_reads_impact_continuations_and_distinguishes_a_missing_page(self):
+        from harness import knowledge_retrieval as retrieval
+
+        self.refresh()
+        def investigate(request, **options):
+            row = dict(revision="case", scope=dict(knowledge=dict(graph=request)))
+            return retrieval.investigate(self.store, row, **options)["graph"]
+
+        request = dict(tool="eng_sk_project_impact", arguments=dict(
+            id=self.source("pkg/commands.py")["id"], direction="reverse", relations=["imports"], limit=1))
+        self.assertEqual(investigate(dict(request, tool="eng_sk_project_inventory_refresh"))["status"],
+                         "invalid graph lookup")
+        first = investigate(request)
+        self.assertEqual(first["status"], "FOUND")
+        self.assertTrue(first["has_more"])
+        second = investigate(first["next"])
+        self.assertEqual(second["snapshot"], first["snapshot"])
+        callers = {edge["source"]["id"] for page in (first, second) for edge in page["edges"]}
+        self.assertEqual(callers, {self.source("pkg/cli.py")["id"]})
+        self.write("pkg/commands.py", "# changed input\n")
+        stale = investigate(first["next"])
+        self.assertEqual((stale["status"], stale["reason"]), ("graph read unavailable", "source changed"))
+        self.assertEqual(investigate(dict(request, tool=[]))["status"], "invalid graph lookup")
+        with patch.object(retrieval.time, "monotonic", side_effect=[0, 3]):
+            self.assertEqual(investigate(request)["status"], "time budget exhausted")
+
     def test_path_pages_reach_both_diamond_supports_and_refuse_changed_pins(self):
         imports = {"start": ("left", "right"), "left": ("end",), "right": ("end",), "end": ("start",)}
         for name, targets in imports.items():

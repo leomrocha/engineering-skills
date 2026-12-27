@@ -265,9 +265,10 @@ def graph_evidence(store, request):
     from . import interface
 
     tools = {"eng_sk_project_inventory": "project-inventory",
+             "eng_sk_project_impact": "project-impact",
              "eng_sk_project_roadmap": "project-roadmap",
              "eng_sk_project_graph_trace": "project-graph-trace"}
-    if (type(request) is not dict or request.get("tool") not in tools
+    if (type(request) is not dict or type(request.get("tool")) is not str or request["tool"] not in tools
             or type(request.get("arguments")) is not dict):
         return dict(status="invalid graph lookup")
     try:
@@ -277,6 +278,9 @@ def graph_evidence(store, request):
         result = interface.call(store, tools[request["tool"]], dict(request["arguments"]), side="action_service")
         return project_evidence(result)
     except CATALOGUE_ERRORS as error:
+        if str(error) == "project graph continuation source changed; restart this read":
+            return dict(status="graph read unavailable", reason="source changed",
+                        next_step="Restart the scoped lookup against the current source.")
         return dict(status="graph read unavailable", reason=type(error).__name__)
 
 
@@ -549,8 +553,13 @@ def investigate(store, row, *, seconds=2):
                 result["classifier"]["suggestions"] = project_evidence(match)
         except CATALOGUE_ERRORS as exc:
             result["classifier"] = dict(status="unavailable", error=type(exc).__name__)
-    if "graph" in query and remaining() and _scope(store) == permit:
-        result["graph"] = graph_evidence(store, query["graph"])
+    if "graph" in query:
+        if not remaining():
+            result["graph"] = dict(status="time budget exhausted")
+        elif _scope(store) == permit:
+            result["graph"] = graph_evidence(store, query["graph"])
+        else:
+            return dict(status="local knowledge access changed")
     if "claims" in query:
         result["reported_claims"] = reported_claims(query["claims"])
     if "interpretation" in query:
