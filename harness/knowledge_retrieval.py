@@ -10,10 +10,10 @@ import math
 import os
 import time
 
-from . import components, local_models, operations, policy
+from . import local_models, operations
 from .engineering_review import project_evidence
 from .state import digest
-from .knowledge_transport import ScopedReader, project_mcp, source_revisions
+from .knowledge_transport import ScopedReader, permission, project_mcp, source_revisions
 
 CATALOGUE_ERRORS = (*operations.CATALOGUE_ERRORS, AttributeError, ImportError)
 PINNED_READS = {"get", "fact_record", "passage_source", "statement_source", "discovery_record", "media_record"}
@@ -21,12 +21,10 @@ EXTRA_READS = PINNED_READS | {"answer_goal", "consult_case", "find_rules", "impa
 
 
 def _scope(store):
-    state = store.snapshot()
-    current = policy.resolve(store, state)
-    if not (current["harness"] and "local" in current["locations"]
-            and components.effective(store, state, "skills", components.KNOWLEDGE_SEARCH)):
+    try:
+        return permission(store)
+    except ValueError:
         return None
-    return current["revision"]
 
 
 def _lookup(call, args, before, catalogue, databases, remaining):
@@ -63,7 +61,7 @@ def _lookup(call, args, before, catalogue, databases, remaining):
     return dict(operation=operation, status="read", source_revision=source, reply=cleaned)
 
 
-def review_rules(call, spec, remaining):
+def review_rules(call, spec, remaining, *, frontier=None):
     """Page textual rules and join only explicit scope and duty declarations."""
     if type(spec) is not dict or not isinstance(spec.get("scope"), dict):
         raise ValueError("rule review requires a typed scope")
@@ -95,34 +93,89 @@ def review_rules(call, spec, remaining):
     args = {key: spec[key] for key in ("kb", "task", "as_of") if key in spec}
     args["deterministic"] = True
     args["limit"] = spec.get("page_size", 20)
-    if type(args["limit"]) is not int or not 1 <= args["limit"] <= 100:
-        raise ValueError("rule review page size must be from 1 to 100")
+    page_budget = spec.get("page_budget")
+    if type(args["limit"]) is not int or args["limit"] < 1:
+        raise ValueError("rule review page size requires a positive integer")
+    if page_budget is not None and (type(page_budget) is not int or page_budget < 1):
+        raise ValueError("rule review page budget requires a positive integer")
     cursor = spec.get("continuation")
-    if cursor:
+    found, groups, pages = {}, {}, []
+    offset, snapshot, total = 0, None, None
+    earlier_coverage = True
+    backend = None
+    if frontier is not None:
+        from . import project_inventory as scoped_cursor
+
+        store, source = frontier
+        query = ["rule-review", digest({key: value for key, value in spec.items()
+                                        if key not in {"page_size", "page_budget", "continuation"}})]
+        if cursor:
+            try:
+                if (type(cursor) is not dict or cursor.keys() != {"reader", "handle"}
+                        or cursor["reader"] not in {"project-mcp", "direct-local"}):
+                    raise ValueError("rule continuation belongs to another reader")
+                backend = cursor["reader"]
+                if backend == "project-mcp" and call.backend != backend:
+                    raise ValueError("rule continuation reader unavailable")
+                binding = digest([permission(store), backend, args.get("kb")])
+                saved = scoped_cursor._resume(store, cursor["handle"], binding, source, query)
+                offset, snapshot, total = saved["offset"], saved["snapshot"], saved["total"]
+                pages = saved["pages"]
+                found = {(row["rule_id"], row.get("version")): row for row in saved["rules"]}
+                groups = saved["conditions"]
+            except CATALOGUE_ERRORS:
+                return dict(status="incomplete", cause="continuation-unavailable",
+                            next_step="Restart the original scoped rule review under current access.",
+                            mandatory_complete=False, pages=[], rules=[])
+    elif cursor:
         if (type(cursor) is not dict or cursor.keys() != {"offset", "snapshot"}
                 or type(cursor["offset"]) is not int or cursor["offset"] <= 0 or not isinstance(cursor["snapshot"], str)):
             raise ValueError("invalid rule review continuation")
-        args.update(cursor)
-    offset = args.get("offset", 0)
-    snapshot = args.get("snapshot")
-    found, groups, pages = {}, {}, []
-    partial = None
+        offset, snapshot = cursor["offset"], cursor["snapshot"]
+        earlier_coverage = False
+    if offset:
+        args.update(offset=offset, snapshot=snapshot)
+    partial, cause = None, None
     complete = False
-    while remaining():
+    checked = 0
+    while remaining() and (page_budget is None or checked < page_budget):
         try:
-            result = call("find_rules", args).get("result", {})
+            reply = call("find_rules", args, backend=backend) if frontier is not None else call("find_rules", args)
+            result = reply.get("result", {})
+            if frontier is not None:
+                actual = call.receipts[-1]["backend"]
+                if backend is not None and actual != backend:
+                    raise ValueError("rule continuation reader changed")
+                backend = actual
         except CATALOGUE_ERRORS as exc:
             partial = f"rule read unavailable ({type(exc).__name__})"
+            cause = "catalogue-read"
             break
         page = result.get("page", {})
-        current = page.get("snapshot")
-        if not current or snapshot and current != snapshot or page.get("offset") != offset:
-            partial = "rule snapshot or page position changed"
+        current, current_total = page.get("snapshot"), page.get("total")
+        groups_on_page = result.get("entries", [])
+        if (not current or snapshot and current != snapshot or page.get("offset") != offset
+                or type(current_total) is not int or current_total < 0 or total is not None and current_total != total
+                or type(groups_on_page) is not list):
+            partial, cause = "rule snapshot, total or page position changed", "changed-page"
             break
-        snapshot = current
-        pages.append(dict(offset=offset, total=page.get("total"), snapshot=snapshot))
+        if any(type(group) is not dict or not isinstance(group.get("rules"), list) or not group["rules"]
+               or any(type(rule) is not dict or not isinstance(rule.get("rule_id"), str)
+                      or type(rule.get("version")) is not int or not isinstance(rule.get("condition"), str)
+                      for rule in group["rules"]) for group in groups_on_page):
+            partial, cause = "rule page lacks an exact rule ID, revision or condition", "invalid-rule-page"
+            break
+        snapshot, total = current, current_total
+        following = offset + len(groups_on_page)
+        expected_more = following < total
+        if following > total or page.get("has_more") is not expected_more or expected_more and (
+                not groups_on_page or page.get("next_offset") != following):
+            partial, cause = "rule page omitted or repeated part of the selected coverage", "invalid-continuation"
+            break
+        pages.append(dict(offset=offset, total=total, snapshot=snapshot, examined_groups=len(groups_on_page)))
+        checked += 1
         repeated = False
-        for group in result.get("entries", ()):
+        for group in groups_on_page:
             for rule in group["rules"]:
                 key = rule["rule_id"], rule.get("version")
                 if key in found:
@@ -149,30 +202,62 @@ def review_rules(call, spec, remaining):
                 found[key] = dict(rule, applicability=status, **({"reason": reason} if reason else {}),
                                   **({"judgment": judgment} if judgment else {}))
         if repeated:
-            partial = "duplicate rule identity in a continued result"
+            partial, cause = "duplicate rule identity in a continued result", "repeated-rule"
             break
-        if page.get("has_more") is False:
+        if not expected_more:
             complete = True
-            break
-        following = page.get("next_offset")
-        if type(following) is not int or following <= offset:
-            partial = "rule continuation did not advance"
             break
         offset = following
         args.update(offset=offset, snapshot=snapshot)
     if not complete and partial is None:
-        partial = "rule review time budget exhausted"
-    mandatory = [dict(id=key[0], revision=key[1],
-                      status=found.get(key, {}).get("applicability", "unexamined" if not complete or cursor else "not_current"))
-                 for key, row in rules.items() if row["mandatory"]]
-    return dict(status="complete" if complete and not cursor else "incomplete", pages=pages,
-                rules=list(found.values()), mandatory=mandatory,
-                conditions=[dict(condition=condition, rules=identities, judgment=observed.get(condition))
-                            for condition, identities in groups.items()],
-                unclassified=sum(row["applicability"] == "unclassified" for row in found.values()),
-                continuation=(dict(offset=offset, snapshot=snapshot) if not complete and offset and snapshot
-                              and partial in {"rule review time budget exhausted"} else None),
-                **({"reason": partial} if partial else {}))
+        partial, cause = ("rule review reached the page budget", "page-budget") if page_budget == checked else (
+            "rule review time budget exhausted", "time-budget")
+    coverage_complete = complete and earlier_coverage
+    mandatory = []
+    for key, declaration in rules.items():
+        if not declaration["mandatory"]:
+            continue
+        result = found.get(key, {})
+        status = result.get("applicability", "source_unavailable" if coverage_complete else "unexamined")
+        row = dict(id=key[0], revision=key[1], status=status, proof_kind="textual_rule")
+        if result:
+            row["source"] = {name: result[name] for name in ("document_id", "passage_id", "source", "locator", "condition_id")
+                             if name in result}
+            if frontier is not None:
+                row["source"]["revision"] = source
+        if status in {"candidate", "scope_unknown", "source_unavailable", "unexamined"}:
+            row["next_step"] = {
+                "candidate": "Check the exact condition and supply the matching scoped judgment.",
+                "scope_unknown": "Supply the missing declared scope conditions.",
+                "source_unavailable": "Locate the declared rule ID and revision in an authorized source.",
+                "unexamined": "Continue the same scoped catalogue read.",
+            }[status]
+        mandatory.append(row)
+    next_cursor = None
+    if not complete and offset and snapshot and cause in {"page-budget", "time-budget"}:
+        if frontier is None:
+            next_cursor = dict(offset=offset, snapshot=snapshot)
+        else:
+            try:
+                saved = dict(offset=offset, snapshot=snapshot, total=total, pages=pages,
+                             rules=list(found.values()), conditions=groups)
+                # Record the backend that actually supplied the retained evidence.
+                binding = digest([permission(store), backend, args.get("kb")])
+                next_cursor = dict(reader=backend, handle=scoped_cursor._cursor(store, binding, source, query, saved))
+            except CATALOGUE_ERRORS:
+                partial, cause = "rule continuation storage is unavailable", "cursor-storage"
+    result = dict(status="complete" if coverage_complete else "incomplete", pages=pages,
+                  rules=list(found.values()), mandatory=mandatory,
+                  mandatory_complete=coverage_complete and not any("next_step" in row for row in mandatory),
+                  conditions=[dict(condition=condition, rules=identities, judgment=observed.get(condition))
+                              for condition, identities in groups.items()],
+                  groups_examined=sum(row["examined_groups"] for row in pages), selected_groups=total,
+                  unclassified=sum(row["applicability"] == "unclassified" for row in found.values()),
+                  continuation=next_cursor)
+    if not coverage_complete:
+        result.update(cause=cause or "earlier-coverage-unavailable", reason=partial or "earlier page evidence is unavailable",
+                      next_step="Pass the returned continuation unchanged." if next_cursor else "Restart the original scoped rule review.")
+    return result
 
 
 def graph_evidence(store, request):
@@ -287,7 +372,7 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                     "source check incomplete" if catalogue.get(alias, {}).get("_checking") else "source unavailable")
                 state.append(dict(kb=alias, status=status))
         before = {alias: catalog_revision(db, catalogue[alias])[0] for alias, db in databases.items()}
-        dispatch = catalog_dispatch(catalogue, resource_query, access)
+        dispatch = catalog_dispatch(catalogue, resource_query, access, cursor_store=store)
 
         def direct(name, args):
             if _scope(store) != permit:
@@ -326,7 +411,8 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
             discovery = dict(status="time budget exhausted")
         if discover and databases and seconds_left:
             args = dict(term=query["term"], sources=[alias for alias in sources if alias in databases],
-                        detail="references", access="local", time_limit=seconds_left, page_size=8)
+                        detail="references", access="local", time_limit=seconds_left,
+                        page_size=query.get("page_size", 8))
             if query.get("operation_version") == "1":
                 args["operation_version"] = "1"
             cursor = query.get("continuation")
@@ -349,9 +435,13 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                 else:
                     discovery = dict(status="candidates require applicability review", **selected)
                     next_page = reply.get("page", {}).get("cursor")
-                    if next_page and discovery.get("matches"):
+                    page = reply.get("page", {})
+                    if next_page and next_page.get("offset", 0) > args.get("offset", 0):
                         discovery["continuation"] = dict(next_page, reader=call.receipts[-1]["backend"],
                                                          source_revisions=before)
+                    elif args.get("operation_version") == "1" and page.get("has_more"):
+                        discovery.update(status="incomplete", cause="catalogue-continuation-unavailable",
+                                         next_step="Restart the original scoped query after resolving the producer gap.")
             except CATALOGUE_ERRORS as exc:
                 discovery = dict(status="catalogue search failed", error=type(exc).__name__)
 
@@ -360,10 +450,13 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
         duty_review = None
         if "rule_review" in query:
             review_request = query["rule_review"]
-            if type(review_request) is dict and review_request.get("kb") in databases:
-                duty_review = review_rules(call, review_request, remaining)
+            if type(review_request) is dict and before.get(review_request.get("kb")):
+                duty_review = review_rules(call, review_request, remaining,
+                                           frontier=(store, before[review_request["kb"]]))
             else:
-                duty_review = dict(status="incomplete", reason="rule review source unavailable")
+                duty_review = dict(status="incomplete", cause="source-unavailable", reason="rule review source unavailable",
+                                   next_step="Open the authorized catalogue before repeating the rule review.",
+                                   mandatory_complete=False)
         impact = read(query["impact"]) if "impact" in query else None
         evaluation = None
         if "evaluation" in query:

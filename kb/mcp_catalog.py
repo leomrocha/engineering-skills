@@ -25,6 +25,7 @@ import settings
 from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, DamagedFile, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
                           validate_arguments)
 from resource_store import BASE_TABLES, public_only, read_json, verify_common
+from knowledge_contract import IMPACT_DIRECTION, IMPACT_FRONTIER_FIELDS
 import rule_search
 from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
@@ -320,6 +321,8 @@ TOOL_ARGUMENTS.update({
                                            'gives all. Example: 500000.',
                          'record_limit': 'Count of records per page. Default 1000; 0 gives all. Example: 20.'},
     'impact': {
+        'direction': IMPACT_DIRECTION['description'],
+        **{key: spec['description'] for key, spec in IMPACT_FRONTIER_FIELDS.items()},
         'kind': 'Record kind: statement, passage, fact, resource or media. Example: "resource".',
         'id': 'Record ID. Example: "R-SEH-CHANGE-IMPACT".',
         'rev': 'Resource revision. Example: 1.',

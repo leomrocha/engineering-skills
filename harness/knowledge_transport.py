@@ -31,7 +31,8 @@ def permission(store):
     if not (current["harness"] and "local" in current["locations"]
             and components.effective(store, state, "skills", components.KNOWLEDGE_SEARCH)):
         raise ValueError("local knowledge access unavailable")
-    return current["revision"]
+    restrictions = {key: value for key, value in current.items() if key not in {"generation", "revision"}}
+    return digest([store.actor, store.key, store.session, restrictions])
 
 
 class ProjectMCP:
@@ -97,7 +98,18 @@ class ProjectMCP:
         structured = value.get("structuredContent", {})
         if "result" not in structured:
             raise TransportUnavailable("local MCP did not return a structured result")
-        return structured["result"], wire_bytes
+        result = structured["result"]
+        version = args.get("operation_version")
+        if version and (not isinstance(result, dict) or result.get("operation_version") != version
+                        or result.get("encoding") != "json"):
+            raise TransportUnavailable("installed local MCP returned a different read version")
+        texts = [item["text"] for item in value.get("content", ()) if item.get("type") == "text"]
+        try:
+            if not texts or json.loads(texts[0]) != result:
+                raise ValueError()
+        except (ValueError, KeyError, TypeError) as error:
+            raise TransportUnavailable("local MCP result representations disagree") from error
+        return result, wire_bytes
 
 
 @contextmanager
@@ -187,7 +199,11 @@ class ScopedReader:
         self.receipts, self.revisions, self.exact = [], {}, {}
         self.initial_reason, self.exact_current = reason, exact_current
 
-    def __call__(self, operation, args):
+    @property
+    def backend(self):
+        return "project-mcp" if self.primary is not None else "direct-local"
+
+    def __call__(self, operation, args, *, backend=None):
         from kb.knowledge_contract import EXACT_RECORDS
 
         narrowed(operation, args)
@@ -198,18 +214,22 @@ class ScopedReader:
         can_reuse = operation in EXACT_RECORDS and isinstance(pin, str) and self.exact_current is not None
         started = time.monotonic()
         if can_reuse and key in self.exact and self.exact_current(args.get("kb"), pin):
-            self.receipts.append(dict(operation=operation, backend="reused-exact", source_revision=pin, producer=key))
+            self.receipts.append(dict(operation=operation, backend="reused-exact", source_revision=pin, producer=key,
+                                      source_read_calls=0, cache_reuses=1, authorized_supply=True, actual_consumer_use="UNKNOWN"))
             return self.exact[key]
         path, fallback, size = "project-mcp", self.initial_reason, None
-        attempted_primary = self.primary is not None
+        primary = self.primary if backend != "direct-local" else None
+        if backend == "project-mcp" and primary is None:
+            raise TransportUnavailable("continuation reader unavailable; restart the original query")
+        attempted_primary = primary is not None
         try:
             if not attempted_primary:
                 raise TransportUnavailable(fallback or "local MCP not reachable")
-            result, size = self.primary(operation, args)
+            result, size = primary(operation, args)
         except OSError as exc:
             fallback = str(exc)
             # A cursor remains with its original reader and query.
-            if attempted_primary and (args.get("cursor") or args.get("snapshot") or args.get("offset")):
+            if attempted_primary and any(args.get(name) for name in ("cursor", "snapshot", "offset", "after")):
                 raise TransportUnavailable("continuation reader unavailable; restart the original query") from exc
             if permission(self.store) != self.policy_revision:
                 raise ValueError("local knowledge access changed") from exc
@@ -220,8 +240,9 @@ class ScopedReader:
                 if any(source_revisions(inventory).get(alias) != revision for alias, revision in pinned.items()):
                     raise TransportUnavailable("fallback catalogue revision differs; preserve evidence and restart") from exc
             path = "direct-local"
-            self.primary = None
-            self.initial_reason = fallback
+            if attempted_primary:
+                self.primary = None
+                self.initial_reason = fallback
             result = version_read(self.direct, operation, args)
         if permission(self.store) != self.policy_revision:
             raise ValueError("local knowledge access changed during the read")
@@ -230,7 +251,7 @@ class ScopedReader:
         if can_reuse and isinstance(result, dict) and result.get("source_revision") == pin and result.get("record_sha256"):
             self.exact[key] = result
         receipt = dict(operation=operation, backend=path, elapsed_ms=round((time.monotonic() - started) * 1000, 3),
-                       producer=key)
+                       producer=key, source_read_calls=1, cache_reuses=0, authorized_supply=True, actual_consumer_use="UNKNOWN")
         if fallback:
             receipt.update(fallback=fallback, preserved_scope=self.policy_revision)
         if size is not None:

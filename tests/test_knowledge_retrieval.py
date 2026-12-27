@@ -110,6 +110,83 @@ class Investigation(unittest.TestCase):
         self.assertTrue(all(row["status"] == "candidate" for row in found["mandatory"]))
         self.assertTrue(all(row.get("version") for row in found["rules"]))
 
+    def test_scoped_rule_frontier_joins_200_groups_and_never_completes_after_a_missing_page(self):
+        path = self.project / "case.sqlite3"
+        with closing(rules.base(reasoned=False)) as source, closing(sqlite3.connect(path)) as db:
+            source.backup(db)
+        self.catalog(dict(case=path))
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executemany("INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) "
+                           "VALUES(?,1,'case',?,?,?)",
+                           [(f"fixture-{n:03d}", f"Observed reading {n} mW.", f"Review range {n}.", rules.P)
+                            for n in range(201)])
+        scope = {"discipline": "software"}
+        review = dict(kb="case", task="Review the observed reading", scope=scope, page_size=200, page_budget=1,
+                      declared=[dict(id=f"fixture-{n:03d}", revision=1, scope=scope, mandatory=True)
+                                for n in range(201)],
+                      judgments=[dict(condition=f"Observed reading {n} mW.", value=True, scope=scope, evidence="fixture log")
+                                 for n in range(201)])
+        first = self.investigate(sources=["case"], rule_review=review)["catalogue"]["duty_review"]
+        self.assertEqual((first["status"], first["cause"], first["groups_examined"]), ("incomplete", "page-budget", 200))
+        self.assertFalse(first["mandatory_complete"])
+        self.assertEqual(first["continuation"]["reader"], "direct-local")
+        full = self.investigate(sources=["case"], rule_review=dict(review, continuation=first["continuation"]))["catalogue"]["duty_review"]
+        self.assertEqual(full["status"], "complete")
+        self.assertTrue(full["mandatory_complete"])
+        self.assertEqual({row["status"] for row in full["mandatory"]}, {"applies"})
+        self.assertEqual(len(full["mandatory"]), 201)
+        self.assertGreaterEqual(full["groups_examined"], 201)
+        self.assertEqual({row["offset"] for row in full["pages"]}, {0, 200})
+        self.assertTrue(all(row["source"]["revision"] for row in full["mandatory"]))
+
+        altered = dict(first["continuation"], handle="0" * 48)
+        rejected = self.investigate(sources=["case"], rule_review=dict(review, continuation=altered))["catalogue"]["duty_review"]
+        self.assertEqual(rejected["cause"], "continuation-unavailable")
+        self.assertFalse(rejected["mandatory_complete"])
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE kb_inference_rule SET action='Changed' WHERE rule_id='fixture-000'")
+        stale = self.investigate(sources=["case"], rule_review=dict(review, continuation=first["continuation"]))["catalogue"]["duty_review"]
+        self.assertEqual(stale["cause"], "continuation-unavailable")
+
+    def test_rule_coverage_rejects_a_claimed_last_page_with_omitted_rows(self):
+        def malformed(_name, args):
+            return dict(result=dict(page=dict(offset=args.get("offset", 0), total=201, snapshot="pin", has_more=False),
+                                    entries=[dict(rules=[dict(rule_id="known", version=1, condition="exact")])]))
+
+        found = knowledge_retrieval.review_rules(malformed, dict(kb="case", task="observed", scope={}), lambda: 1)
+        self.assertEqual((found["status"], found["cause"]), ("incomplete", "invalid-continuation"))
+        self.assertFalse(found["mandatory_complete"])
+        self.assertTrue(found["next_step"])
+
+    def test_resumed_rule_review_stays_with_actual_fallback_when_primary_recovers(self):
+        from harness.knowledge_transport import ScopedReader, TransportUnavailable
+
+        calls = []
+        def direct(operation, args):
+            calls.append(("direct", args.get("offset", 0)))
+            offset = args.get("offset", 0)
+            return dict(result=dict(page=dict(offset=offset, total=2, snapshot="proof-test",
+                                               has_more=offset == 0, next_offset=1 if offset == 0 else None),
+                                    entries=[dict(rules=[dict(rule_id=f"r-{offset}", version=1, condition="exact")])]))
+
+        def unavailable(_name, _args):
+            raise TransportUnavailable("primary not loaded")
+
+        def recovered(_name, _args):
+            calls.append(("unexpected primary", None))
+            raise AssertionError("a saved direct-local rule continuation must stay with the direct reader")
+
+        scope = dict(kb="fixture", task="check the retained conditions", scope={}, page_budget=1)
+        first = knowledge_retrieval.review_rules(ScopedReader(self.store, direct, unavailable), scope, lambda: 1,
+                                                frontier=(self.store, "source-pin"))
+        self.assertEqual(first["continuation"]["reader"], "direct-local")
+        next_scope = dict(scope, continuation=first["continuation"])
+        final = knowledge_retrieval.review_rules(ScopedReader(self.store, direct, recovered), next_scope, lambda: 1,
+                                                frontier=(self.store, "source-pin"))
+        self.assertEqual(final["status"], "complete")
+        self.assertEqual([row["rule_id"] for row in final["rules"]], ["r-0", "r-1"])
+        self.assertEqual(calls, [("direct", 0), ("direct", 1)])
+
     def test_partial_rule_page_retains_earned_candidates(self):
         from harness.knowledge_retrieval import review_rules
 

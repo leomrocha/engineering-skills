@@ -54,9 +54,17 @@ Read the [scoped knowledge retrieval guide](scoped-knowledge-retrieval.md) for r
 
 Read the operation from the running MCP `tools/list` reply. The versioned tools advertise `capability_id`, `read_versions`, `write_versions` and `dispatch_versions`. A legacy reader exposes no `operation_version` field. Omit the field for a legacy request. Use `operation_version: "1"` for a typed local search, exact record lookup, reverse impact query or vocabulary definition lookup. Version 1 replies give the selected capability, version and JSON encoding in both MCP result representations.
 
-For a page with more results, pass the returned `page.cursor` as `cursor` on the same reader with the original query and filters. Keep the legacy `offset` and `snapshot` fields for callers that still use them. A missing cursor and incomplete coverage require recovery. An exact expansion uses the supplied `source_revision`. A changed revision requires a new lookup under current access. An impact read follows reverse dependencies and returns `direction: "reverse"` with page coverage.
+For a page with more results, pass the returned `page.cursor` as `cursor` on the same reader with the original query and filters. Keep the legacy `offset` and `snapshot` fields for callers that still use them. A missing cursor and incomplete coverage require recovery. An exact expansion uses the supplied `source_revision`. A changed revision requires a new lookup under current access. The original impact read follows reverse dependencies and returns `direction: "reverse"` with page coverage.
 
 Call `meanings` with `{"operation_version":"1","definition_source":"contract","kb":"engineering","term":"activity.comparison","language":"en"}` to read the bundled [engineering vocabulary](terminology.md). Use a stable concept ID or a written form in English or French. A written form can match several scopes. Supply `scope` and the known `revision` to select a sense. The reply retains the concept revision, original provenance, validity and the separate catalogue publication check. A missing catalogue leaves the bundled definition available. The tool applies the normal local catalog controls.
+
+### Scoped textual rule review
+
+The scoped investigation uses deterministic `find_rules` reads before optional model assistance. Supply the catalogue alias, task and typed scope. Declare each rule ID, revision, scope and mandatory status. A judgment names the original condition, observed value, evidence and matching scope. The report keeps textual rules and the operator's judgment distinct from encoded reasoning proofs.
+
+Use `page_size` to choose a positive number of rule groups per source reply. Use `page_budget` to pause after a number of source replies. The scoped reader keeps the earlier groups and conditions in an owner-private continuation tied to the reader, current catalogue, scope and declarations. Continue with the returned handle. The report distinguishes full page coverage from mandatory rule results. A candidate still needs a scoped judgment even after the catalogue coverage is complete. A missing source, invalid page progression or unavailable continuation returns the affected gap and recovery route.
+
+The scoped receipt records each source read call, exact cache reuse, authorized supply and the evidence available for consumer use. A result appearing in a reply establishes supply. The user or ordinary downstream caller supplies separate evidence of actual use.
 
 ### Resumable Knowledge impact
 

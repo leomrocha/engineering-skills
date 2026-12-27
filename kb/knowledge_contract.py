@@ -22,16 +22,23 @@ CURSOR_FIELD = {
     "additionalProperties": False,
     "description": "Pass the prior page cursor on the same reader with the original query and filters.",
 }
+IMPACT_DIRECTION = {
+    "type": "string", "enum": ["reverse", "forward"],
+    "description": 'Read reverse dependents or forward references. Forward requires frontier. Example: "forward".',
+}
 IMPACT_FRONTIER_FIELDS = {
-    "frontier": {"type": "boolean", "description": "Use a private resumable frontier and return verified supporting edges."},
-    "after": {"type": "string", "description": "Exact frontier handle from the earlier page."},
-    "nodes": {"type": "integer", "minimum": 1},
-    "work": {"type": "integer", "minimum": 1},
-    "examined": {"type": "integer", "minimum": 1},
-    "milliseconds": {"type": "integer", "minimum": 1},
-    "database_work": {"type": "integer", "minimum": 1},
-    "path_work": {"type": "integer", "minimum": 1},
-    "path_targets": {"type": "array", "items": {"type": "string"}},
+    "frontier": {"type": "boolean", "description": "Use the private resumable frontier of version 1. Example: true."},
+    "after": {"type": "string", "description": 'Opaque frontier handle from the earlier page. Example: "0a9c…".'},
+    "nodes": {"type": "integer", "minimum": 1, "description": "Maximum new records on this page. Example: 200."},
+    "work": {"type": "integer", "minimum": 1, "description": "Maximum logical neighbor probes on this page. Example: 800."},
+    "examined": {"type": "integer", "minimum": 1, "description": "Maximum candidate rows examined on this page. Example: 400."},
+    "milliseconds": {"type": "integer", "minimum": 1, "description": "Page time budget in milliseconds. Example: 2000."},
+    "database_work": {"type": "integer", "minimum": 1,
+                      "description": "Page SQLite virtual-machine instruction budget. Example: 200000."},
+    "path_work": {"type": "integer", "minimum": 1,
+                  "description": "Maximum path enumeration steps on this page. Example: 100."},
+    "path_targets": {"type": "array", "items": {"type": "string"},
+                     "description": 'Record IDs for which to enumerate verified paths. Example: ["record-4"].'},
 }
 
 MEANING_FIELDS = {
@@ -50,8 +57,7 @@ def describe(tool):
     if tool in PAGED:
         properties["cursor"] = CURSOR_FIELD
     if tool == "impact":
-        properties["direction"] = {"type": "string", "enum": ["reverse", "forward"],
-                                   "description": "Forward follows references and requires frontier=true."}
+        properties["direction"] = IMPACT_DIRECTION
         properties.update(IMPACT_FRONTIER_FIELDS)
     if tool == "meanings":
         properties.update(MEANING_FIELDS)
