@@ -189,6 +189,31 @@ def _advice_policy(store, state):
     return digest({key: policy.get(key) for key in ("project", "actor", "session", "harness", "locations", "rule_files", "stage_control")})
 
 
+def question_context(store, state):
+    """Identify advisory scope only. Never infer an active job or a grant from a prompt."""
+    from .disclosure import _runtime
+
+    snapshot = _advisory_snapshot(_runtime(store).with_suffix(".advice"))
+    if not snapshot or snapshot["policy"] != _advice_policy(store, state):
+        return ""
+    now = time.time()
+    candidates = [(task, row) for task, row in snapshot["tasks"].items()
+                  if now < row["expires_at"] and row["goals"]]
+    if not candidates:
+        return ""
+    guidance = ("Answer the question directly. The question grants no new assignment, design, edit or "
+                "delegation. Preserve the existing deliverables. Resume only previously authorized "
+                "unfinished work at its prior step if still active.")
+    if len(candidates) != 1:
+        return guidance
+    task, row = candidates[0]
+    goals = row["goals"]
+    require(re.fullmatch(r"task-[0-9a-f]{20}", task) and type(goals) is dict
+            and all(re.fullmatch(r"goal-[0-9a-f]{20}", key) for key in goals),
+            "invalid advisory identity")
+    return f"{guidance} Prior advice only {task} {' '.join(goals)}."
+
+
 def publish_advice(store, state, task_id, revision, goals):
     """Save only goal identity and scope pins in volatile storage."""
     with advisory_lock(store, create=True) as path:

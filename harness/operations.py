@@ -3937,7 +3937,19 @@ def suggestion_route(store, prompt):
             related = related_recall(store, state, prompt)
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             related = None
-    suggestion = request_suggestion(store, prompt, state)
+    guidance = ""
+    if not asks and disclosure.live_prompt() and re.fullmatch(
+            r"\s*(?:is|are|was|were|do|does|did|has|have|what|which|where|when|who|why|how|"
+            r"est-ce|est|où|quel(?:le)?s?|quand|comment|pourquoi)\b[^?!.;]*\?\s*", prompt, re.I):
+        from . import goal_events
+
+        try:
+            state = state if state is not None else store.snapshot()
+            if resolve(store, state)["harness"] and components.effective(store, state, "hook", components.HOOK):
+                guidance = goal_events.question_context(store, state)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # A missing or unreadable advisory record cannot suppress the question.
+    suggestion = guidance or request_suggestion(store, prompt, state)
     # A rule alone does not make conversation a task. A rule on a named object has a match.
     matched = bool(related) and any("match" in row for row in related["references"])
 

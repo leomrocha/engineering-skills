@@ -94,6 +94,7 @@ C4Container
     Rel(launcher, memory, "Requests scoped candidates and evidence links")
     Rel(memory, report, "Joins recall opportunities with delivery, decisions and verified reuse")
     Rel(memory, state, "Reads five task-scoped memory roles")
+    Rel(launcher, state, "Reads current session advice for follow-up questions without creating assignments")
     Rel(launcher, state, "Reads current authority and calculation receipts, records step permission checks and task results with their pins")
     Rel(launcher, libraries, "Lists, checks, resolves, packs and imports a library, and stages a procedure on request of the owner")
     Rel(launcher, kb, "Requests source evidence")
@@ -219,6 +220,8 @@ Keep each wave's notes under `Unreleased` in the [changelog](../../CHANGELOG.md)
 
 
 ## Consume routed goals and paginated evidence
+
+Answer a side question directly. Keep each existing deliverable and restriction. Add no new task, edit, design or delegation from the question alone. Resume only an unfinished step that still has authority. Treat IDs from prior advice as context. Check the original request when the hook cannot identify one task.
 
 Read `goal_routes` in the request's order. Use `task_id` and `goal_revision` for the whole interpretation, and use each row's `goal_id` and `revision` for its exact scope. Keep independent and unresolved clauses, shared restrictions and each explicit prerequisite. Use `goal_evidence` to locate earlier work for each goal. Check its applicability before reuse and record actual use separately. The [owner-confirmed goal transition](../harness.md) checks the current advisory ID, revision and object against the owner-private volatile metadata. It grants no stage effect. Resolve a required action continuation through [`eng_sk recall` or `eng_sk_recall`](../harness.md#find-earlier-work-by-its-object) in the same project, principal and session. If the continuation expired or the scope changed, keep the affected action paused and continue independent permitted work.
 

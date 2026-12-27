@@ -68,6 +68,36 @@ class DisciplineRouting(Fixture):
                 if "Do not implement" in prompt:
                     self.assertEqual(route["work"]["permissions"]["edit"]["state"], "refused")
 
+    def test_side_question_keeps_live_goals_without_new_assignment(self):
+        def ask(question, **extra):
+            event = dict(hook_event_name="UserPromptSubmit", prompt=question, **extra)
+            with patch.object(sys, "stdin", io.StringIO(json.dumps(event))):
+                reply = cli.invoke(self.store, SimpleNamespace(action="hook"))
+            return reply.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+        with patch.object(disclosure, "_volatile_root", return_value=self.project):
+            status = "Is the plan ready for execution?"
+            self.assertEqual(ask(status), "")
+            route = self.hook("Discuss the trade-offs of a modular monolith versus microservices, then propose an architecture for the service and a plan for implementation.")
+            advice, = self.project.rglob("*.advice")
+            before = advice.read_bytes()
+            for question in (status, "Does the service need a database?"):
+                with patch("harness.local_models.classify") as classifier:
+                    text = ask(question)
+                classifier.assert_not_called()
+                self.assertIn("Answer the question directly", text)
+                self.assertIn("no new assignment", text)
+                self.assertIn(route["task_id"], text)
+                for goal in route["goal_routes"]:
+                    self.assertIn(goal["goal_id"], text)
+                self.assertNotIn("execution-authorized", text)
+                self.assertNotIn("Routing decision:", text)
+                self.assertEqual(advice.read_bytes(), before)
+            self.assertNotIn(route["task_id"], ask(status, replay=True))
+            self.assertNotIn("Answer the question directly", ask("Change the implementation plan."))
+            with patch("harness.goal_events.time.time", return_value=10**12):
+                self.assertNotIn(route["task_id"], ask(status))
+
     def test_plan_order_does_not_invent_prerequisites(self):
         route = self.hook("Review software architecture. Then plan the software implementation.")
         first, second = route["goal_routes"]
