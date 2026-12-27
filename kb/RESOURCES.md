@@ -346,6 +346,8 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    Both keys are optional. A relative value starts at the project root. The additional catalog contains only explicitly permitted project KBs, for example `{"my-design":"data/design.sqlite3"}`. Relative database paths start at the catalog's folder. Give direct regular file paths. Each additional name must differ from the official names and the retired name.
 
+   For Pi, the Engineering Skills source checkout includes a project registration in `.pi/mcp.json`. Start Pi from the repository root with project trust. The shared [native launcher](../installers/native/launch.py) uses the project binding when one exists. Run `pi mcp list` from that root and expect `engineering-knowledge` to show `connected`. In an open Pi session, use `/reload` and then `/mcp`. The server exposes its tools through Pi's codemode; call `list_kbs` to check which knowledge bases the server makes available. If Pi shows no registration, check project trust. If Pi lists the registration but cannot connect, check the project binding and the server error in `/mcp`. The Pi extension supplies the Engineering Skills action tools separately.
+
    Configure the selected project client to launch `uv run python -B /absolute/path/to/project/.engineering-skills/run.py kb/resources.py mcp` over stdio. For a single Codex CLI session, open the project and pass the command overrides below. Appending `mcp get engineering_kb --json` displays the parsed registration. Tool invocation requires a client session.
 
    ```sh
