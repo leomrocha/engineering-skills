@@ -122,6 +122,34 @@ class SourceBatchTest(unittest.TestCase):
             triple=['ex:FixtureState', 'ex:reportedValue', value], object_kind='literal', language='en',
             passage_id=f'psg:{source_id}:0001')]}), encoding='utf-8')
 
+    def test_cited_wording_before_source_import(self):
+        batch = self.prepare('alpha')
+        pid = 'psg:alpha:0001'
+        form = dict(meaning_id='m:state', written_form='proposed state', language='en',
+                    form_type='canonical', passage_id=pid)
+        fact = dict(triple=['ex:Item', 'ex:claim', 'state is'], object_kind='literal',
+                    datatype='rdf:langString', language='en', passage_id=pid)
+        path = batch / 'records.json'
+        for record, field in ((form, 'forms'), (fact, 'facts')):
+            with self.subTest(field=field):
+                path.write_text(json.dumps({field: [record]}))
+                with self.assertRaisesRegex(ValueError, 'source wording.*alpha:0001'):
+                    load_sources.mark_batch_ready(batch)
+        fact['triple'][2] = 'yes'
+        decision = dict(quote='Fixture claim: state is yes.', reason='The predicate requests the state value.')
+        review_path = batch / 'review.json'
+        review = json.loads(review_path.read_text())
+        review['wording_reviews'] = {load_sources._digest('facts', fact): decision}
+        review_path.write_text(json.dumps(review))
+        changed = dict(fact, triple=['ex:Item', 'ex:other', 'yes'])
+        path.write_text(json.dumps(dict(facts=[changed])))
+        with self.assertRaisesRegex(ValueError, 'source wording'):
+            load_sources.mark_batch_ready(batch)
+        complete = dict(fact, triple=['ex:Item', 'ex:text', decision['quote']])
+        path.write_text(json.dumps(dict(facts=[fact, complete])))
+        self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+
     def test_exact_json_pointer_projection_preserves_distinct_paths_and_retries(self):
         source_id = 'pointer-fixture'
         payload = {'@graph': [{'label': '樽', 'description': ['同じ文', '同じ文', '別の文'],

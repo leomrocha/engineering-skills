@@ -1262,6 +1262,74 @@ def _ensure_projection_passages(records, projected):
             passages.append(row)
 
 
+def _check_source_wording(out, source, records, review, spans, projected=()):
+    """Check cited extracted text before sealing or importing a reviewed batch."""
+    normalized = None
+    originals = {item['passage_id']: item['summary'].removeprefix('JSON value: ')
+                 if item['locator'].startswith('JSON Pointer ') else item['summary'] for item in projected}
+    for field in ('forms', 'meanings', 'facts'):
+        for index, row in enumerate(records.get(field, ())):
+            if not isinstance(row, dict):
+                continue
+            pid = row.get('passage_id')
+            if field == 'forms' and row.get('form_type') in ('canonical', 'variant'):
+                value = row.get('written_form')
+            elif field == 'meanings' and row.get('authority') == 'domain_passage' and row.get('definitions'):
+                value = row.get('definition')
+            elif (field == 'facts' and row.get('object_kind') == 'literal'
+                  and row.get('datatype') == 'rdf:langString' and isinstance(row.get('triple'), list)
+                  and len(row['triple']) == 3):
+                value = row['triple'][2]
+            else:
+                continue
+            if not isinstance(value, str) or not value.strip():
+                continue
+            if isinstance(pid, str) and pid in originals:
+                text = originals[pid]
+            elif isinstance(pid, str) and pid in spans:
+                if normalized is None:
+                    entry = next(item for item in source_texts(out) if item['source'] == source)
+                    digest, _, _, _, normalized = cut_text(entry['path'])
+                    if digest != entry['text_sha256']:
+                        raise ValueError('source wording extraction digest differs from the manifest')
+                span = spans[pid]
+                text = normalized[span['start']:span['end']]
+                if hashlib.sha256(text.encode()).hexdigest() != span['span_sha256']:
+                    raise ValueError(f'source wording span digest differs for {pid}')
+            else:
+                raise ValueError(f'source wording requires an extracted or projected passage for {field}[{index}]: {pid}')
+            if field == 'forms':
+                if passages._form_in_text(text, value):
+                    continue
+            elif field == 'meanings':
+                if value in text:
+                    continue
+            elif _whole_claim(text, value):
+                continue
+            key = _digest(field, row)
+            reviews = review.get('wording_reviews', {})
+            decision = reviews.get(key) if isinstance(reviews, dict) else None
+            if isinstance(decision, dict):
+                quote, reason = decision.get('quote'), decision.get('reason')
+                if (isinstance(quote, str) and quote.strip() and _whole_claim(text, quote)
+                        and isinstance(reason, str) and reason.strip()
+                        and (field != 'facts' or value in quote)):
+                    continue
+            raise ValueError(f'source wording needs review for {field}[{index}] at {pid} ({key}). '
+                             'Check the label or complete claim against the cited text.')
+
+
+def _whole_claim(text, value):
+    """Accept an exact sentence or complete line. Structured values need review."""
+    for match in re.finditer(re.escape(value), text):
+        before = text[:match.start()].rstrip(' \t')
+        after = text[match.end():].lstrip(' \t')
+        if (not before or before[-1] in '\n。！？.!?') and (
+                not after or after[0] == '\n' or value[-1] in '。！？.!?'):
+            return True
+    return False
+
+
 def _annotation_warnings(records):
     import annotation_schema
     warnings = []
@@ -1345,7 +1413,8 @@ def _mark_batch_ready(root, media_root):
     review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
     if not isinstance(records, dict) or not isinstance(review, dict):
         raise ValueError('records and review artifacts must contain JSON objects')
-    if (set(review) - {'language_tags', 'evidence_gaps', 'conflicts', 'pdf_coverage'} or
+    if (set(review) - {'language_tags', 'evidence_gaps', 'conflicts', 'pdf_coverage', 'wording_reviews'} or
+            not isinstance(review.get('wording_reviews', {}), dict) or
             not isinstance(review.get('language_tags', {}), dict) or
             not isinstance(review.get('evidence_gaps', []), list) or
             not isinstance(review.get('conflicts', []), list)):
@@ -1401,6 +1470,7 @@ def _mark_batch_ready(root, media_root):
             raise ValueError('PDF batch still contains unprocessed temporary window files')
     span_rows = _batch_span_rows(out, manifest['source_id'])
     manual_passages = _validate_manual_passages(usable, manifest['source_id'], span_rows, coverage)
+    _check_source_wording(out, manifest['source_id'], usable, review, span_rows, projected)
     available_passages = set(span_rows) | set(manual_passages)
     media_rows = _read_media_rows(root / manifest['media'])
     catalog_checks = _validate_batch_media(media_rows, manifest['source_id'],
@@ -1703,6 +1773,9 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
         manifest['phase'] = state.get('phase', 'prepared')
         manifest['status'] = state.get('status', 'ready')
         review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
+        span_rows = _batch_span_rows(out, entries[0]['id'])
+        usable = _without(records, _record_defects(records, entries[0]['id']))
+        _check_source_wording(out, entries[0]['id'], usable, review, span_rows, projected)
         provenance = _review_records(manifest, review, entries[0])
         ontology_records = {key: value for key, value in records.items() if key != 'source_projection'}
         ontology_records.update(provenance)
@@ -1720,7 +1793,6 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                     raise ValueError('target_missing: initialize the destination before restoring this batch')
                 extracted = next(item for item in read_manifest(out)['files'] if item['id'] == entries[0]['id'])
                 coverage = pdf_coverage(out, entries[0]['id']) if extracted.get('pdf') else None
-                span_rows = _batch_span_rows(out, entries[0]['id'])
                 media_rows = _read_media_rows(root / manifest['media'])
                 section = records.get('source_projection') or any(
                     text['source'] == entries[0]['id'] for text in source_texts(out))
@@ -1739,7 +1811,6 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                           or 'loaded_records' in state and _digests(records) - set(state['loaded_records'])):
                         # Each record that the destination does not hold gets an attempt. The loaded records stay equal.
                         manifest.update(phase='source-loaded', status='importing')
-                usable = _without(records, _record_defects(records, entries[0]['id']))
                 manual_passages = _validate_manual_passages(usable, entries[0]['id'], span_rows, coverage, db)
                 planned_passages = set(span_rows) | set(manual_passages)
                 defects = _batch_record_defects(records, db, entries[0]['id'], planned_passages)
