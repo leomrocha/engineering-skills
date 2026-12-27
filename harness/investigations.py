@@ -85,15 +85,49 @@ def _diagnosis(specification):
                 without_prediction=unknown, retains_other_causes=True)
 
 
-def _research(specification, questions):
+def _assertion(ident, claims, independence, rejection_answers):
     from .decisions import _sources
 
+    origins, repeated = {}, {}
+    for side in ("for", "against"):
+        lineage = _sources([dict(id=row["id"], evidence_id=row["source"]["pin"]["id"],
+                                 source=row["source"], origin="source") for row in claims if row["side"] == side])
+        origins[side] = lineage["independent_sources"]
+        repeated[side] = lineage["repeated"]
+    if origins["for"] and origins["against"]:
+        status = "CONFLICT"
+    elif origins["for"] >= independence:
+        status = "SUPPORTED"
+    elif rejection_answers and origins["against"] >= independence:
+        status = "REJECTED"
+    else:
+        status = "OPEN"
+    return dict(id=ident, status=status, conflict=status == "CONFLICT",
+                independent_origins=origins["against" if status == "REJECTED" else "for"],
+                independent_origins_by_side=origins, repeated_evidence=repeated)
+
+
+def _rejection_answers(research, duties):
+    requested = research.get("rejection_answers", [])
+    require(type(requested) is list, "rejection answers must name duties and assertions")
+    pairs = set()
+    for row in requested:
+        require(type(row) is dict and row.keys() == {"duty", "assertion"}
+                and isinstance(row["duty"], str) and row["duty"] in duties,
+                "rejection answer must name a current duty and exact assertion")
+        pair = row["duty"], text(row["assertion"], strict=True)
+        require(pair not in pairs, "duplicate rejection answer")
+        pairs.add(pair)
+    return requested
+
+
+def _research(specification, questions):
     research = specification.get("research")
     if research is None:
         return None
     fields = {"decision", "permitted_origins", "quality_criteria", "max_reads",
               "required_independent_origins", "returns"}
-    require(type(research) is dict and fields <= research.keys() <= fields | {"stop_observation"},
+    require(type(research) is dict and fields <= research.keys() <= fields | {"stop_observation", "rejection_answers"},
             "invalid bounded research declaration")
     text(research["decision"])
     origins = research["permitted_origins"]
@@ -116,6 +150,7 @@ def _research(specification, questions):
     seen = set()
     used_origins = set()
     duties = {row["id"] for row in questions}
+    rejection_answers = _rejection_answers(research, duties)
     for row in returns:
         require(type(row) is dict and row.keys() == {"id", "duty", "origin_id", "claim", "assertion", "side", "source",
                                                        "applicability", "quality_checked"},
@@ -143,24 +178,23 @@ def _research(specification, questions):
             continue
         accepted.append(row)
     for question in questions:
-        rows = [row for row in accepted if row["duty"] == question["id"]]
-        groups = {}
+        duty = question["id"]
+        rows = [row for row in accepted if row["duty"] == duty]
+        permitted_rejections = {row["assertion"] for row in rejection_answers if row["duty"] == duty}
+        groups = {row["assertion"]: [] for row in rejection_answers if row["duty"] == duty}
         for row in rows:
             groups.setdefault(row["assertion"], []).append(row)
-        basis = []
-        for assertion, claims in groups.items():
-            lineage = _sources([dict(id=row["id"], evidence_id=row["source"]["pin"]["id"],
-                                     source=row["source"], origin="source") for row in claims])
-            sides = {row["side"] for row in claims}
-            basis.append(dict(id=assertion, independent_origins=lineage["independent_sources"],
-                              conflict=sides == {"for", "against"}))
+        basis = [_assertion(ident, claims, independence, ident in permitted_rejections)
+                 for ident, claims in groups.items()]
         question["assertions"] = basis
         question["independent_origins"] = min((item["independent_origins"] for item in basis), default=0)
         question["research_claims"] = [row["id"] for row in rows]
-        question["status"] = ("CONFLICT" if any(item["conflict"] for item in basis) else
-                              "SUPPORTED" if question["independent_origins"] >= independence and not any(
-                                  gap["duty"] == question["id"] for gap in gaps) else "OPEN")
-    open_questions = [row["id"] for row in questions if row["status"] != "SUPPORTED"]
+        states = {item["status"] for item in basis}
+        if "CONFLICT" in states:
+            question["status"] = "CONFLICT"
+        elif states and "OPEN" not in states and not any(gap["duty"] == duty for gap in gaps):
+            question["status"] = states.pop() if len(states) == 1 else "RESOLVED"
+    open_questions = [row["id"] for row in questions if row["status"] in {"OPEN", "CONFLICT"}]
     reason = ("sufficient" if not open_questions else "budget_exhausted" if len(returns) == budget
               else "no_new_leads" if stop else "scope_exhausted" if used_origins == set(origins) else "open")
     return dict(decision=research["decision"], claims=accepted, open_questions=open_questions, gaps=gaps,
