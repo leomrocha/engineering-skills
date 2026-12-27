@@ -10,6 +10,19 @@ uv run --locked python -B installers/native/build.py HOST DESTINATION
 
 Set `HOST` to `codex` or `claude`. The builder stages the host manifest, router and shared skill instructions, and MCP registration. It writes no client configuration.
 
+### Replace a registered local Codex plugin
+
+Build the candidate outside the checkout with `--marketplace-name NAME` matching the registered local marketplace. Preserve its build options, including `--command-skills` when the installed package provides those commands. The installer requires the candidate to keep the current MCP registration.
+
+```sh
+uv run --offline --no-sync python -B installers/native/build.py install-codex REGISTERED_SOURCE \
+  --staged-marketplace CANDIDATE
+```
+
+The installer verifies the Codex profile's exact local source. Use `--codex-home PROFILE` for a disposable profile. The helper replaces only the Engineering Skills package at the registered source and invokes Codex's local plugin installer. The receipt gives the rolling previous source path for rollback. If installation fails or the receipt cannot be verified, the helper restores the source package. The helper restores the previous cache from its snapshot when validation fails. A cache entry with conflicting bytes is retained for inspection.
+
+Codex may retire the previous cache directory during replacement. If it leaves the verified previous version behind, the helper checks the new receipt and the full installed package digest. It removes a verified duplicate of the saved source or moves the other verified prior caches to private recovery and gives their paths in the receipt. The operation preserves other marketplace entries, products and project runtimes. Unsafe cache entries or a mismatched source require review. Restart Codex after a successful replacement.
+
 A Claude build holds each file of `engineering-package.json`, without the command skills of Codex. Its skills find each script that they name, with the modules of `harness/` and `kb/` that the script imports. The plugin folder is a package root: `scripts/bind_runtime.py` of a skill accepts it as `--runtime`. The package lists no database. The reply of the build gives the relative links without a target in `broken_links`.
 
 Claude builds include `hooks/hooks.json` and `hooks/session_start.py`. The script reads `skills/engineering-router/SKILL.md` and returns it as `SessionStart` additional context. When the project has a recorded task, the open tasks, each different cause of a failure and the counterexamples follow the router. The list gives no permission to resume a task. [Recover the work of an earlier session](../../docs/harness.md#recover-the-work-of-an-earlier-session) The build does not provide a host delivery receipt.

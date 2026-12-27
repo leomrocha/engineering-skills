@@ -76,6 +76,136 @@ class ProjectUpgradeTests(unittest.TestCase):
         return self.call(UPGRADE, action, '--stage-dir', self.stage,
                          '--approval', plan['plan_id'], ok=ok)
 
+    def old_cache(self):
+        return self.project / json.loads(self.binding.read_text())['runtime_path']
+
+    def stale_cache(self, suffix):
+        modules, _ = project_modules()
+        temporary = self.root / suffix
+        helper = 'installers/multiclient/adapter/run.py'
+        (temporary / helper).parent.mkdir(parents=True)
+        (temporary / helper).write_text('# Disposable cache fixture')
+        (temporary / 'README.md').write_text(suffix)
+        version = json.loads(self.binding.read_text())['package_version']
+        (temporary / 'engineering-package.json').write_text(json.dumps({
+            'version': version, 'files': [helper, 'engineering-package.json', 'README.md'],
+        }))
+        target = self.old_cache().parent / f'{version}-{modules.tree_hash(temporary)[:12]}'
+        temporary.rename(target)
+        return target
+
+    def test_clean_stale_caches_retire_without_rollback_backups(self):
+        old = self.old_cache()
+        stale = [self.stale_cache('stale-a'), self.stale_cache('stale-b')]
+        unrelated = old.parent / 'owner-notes'
+        unrelated.mkdir()
+        (unrelated / 'notes').write_text('preserve')
+        plan = json.loads(self.preview().stdout)
+        self.assertEqual(len(plan['runtime_cache']['stale']), 2)
+        for cache in stale:
+            self.assertFalse((self.stage / 'before' / cache.relative_to(self.project)).exists())
+        result = json.loads(self.update('apply').stdout)
+        self.assertEqual(set(result['runtime_cache']['retired']),
+                         {str(cache.relative_to(self.project)) for cache in [old, *stale]})
+        self.assertTrue(self.old_cache().is_dir())
+        self.assertTrue(all(not cache.exists() for cache in [old, *stale]))
+        self.update('rollback')
+        self.assertTrue(old.is_dir())
+        self.assertTrue(all(not cache.exists() for cache in stale))
+        self.assertEqual((unrelated / 'notes').read_text(), 'preserve')
+
+    def test_linked_dirty_and_database_caches_stay_while_healthy_sibling_retires(self):
+        protected = self.stale_cache('protected')
+        dirty = self.stale_cache('dirty')
+        data = self.stale_cache('data')
+        healthy = self.stale_cache('healthy')
+        hardlinked = self.stale_cache('hardlinked')
+        os.link(hardlinked / 'README.md', self.root / 'linked-readme')
+        (data / 'local.sqlite3').write_bytes(b'SQLite format 3\0owner')
+        (dirty / 'README.md').write_text('owner edit')
+        lock = json.loads(self.lock.read_text())
+        lock['skills']['owner-unrelated']['source'] = str(protected.relative_to(self.project))
+        self.lock.write_text(json.dumps(lock))
+        self.preview()
+        result = json.loads(self.update('apply').stdout)['runtime_cache']
+        self.assertEqual({str(cache.relative_to(self.project)) for cache in [protected, dirty, data, hardlinked]},
+                         {row['path'] for row in result['retained']})
+        self.assertEqual((dirty / 'README.md').read_text(), 'owner edit')
+        self.assertTrue((data / 'local.sqlite3').is_file())
+        self.assertTrue(protected.is_dir())
+        self.assertTrue(hardlinked.is_dir())
+        self.assertFalse(healthy.exists())
+
+    def test_changed_stale_cache_is_reported_without_blocking_upgrade(self):
+        changed = self.stale_cache('changed-after-review')
+        healthy = self.stale_cache('healthy')
+        self.preview()
+        (changed / 'README.md').chmod(0o600)
+        result = json.loads(self.update('apply').stdout)['runtime_cache']
+        self.assertTrue(changed.is_dir())
+        self.assertFalse(healthy.exists())
+        self.assertEqual(result['retained'], [{
+            'path': str(changed.relative_to(self.project)), 'reason': 'runtime cache changed since review',
+        }])
+
+    def test_changed_backup_permissions_prevent_apply_before_writes(self):
+        old = self.old_cache()
+        before = self.binding.read_bytes()
+        self.preview()
+        backup = self.stage / 'before' / old.relative_to(self.project) / 'README.md'
+        backup.chmod(backup.stat().st_mode ^ 0o100)
+        self.assertIn('backup differs', self.update('apply', ok=False).stderr)
+        self.assertEqual(self.binding.read_bytes(), before)
+        self.assertTrue(old.is_dir())
+        self.assertFalse((self.binding.parent / 'update-journal.json').exists())
+
+    def test_corrupt_previous_backup_prevents_rollback_before_writes(self):
+        old = self.old_cache()
+        self.preview()
+        self.update('apply')
+        current = self.old_cache()
+        backup = self.stage / 'before' / old.relative_to(self.project) / 'README.md'
+        backup.write_text('broken backup')
+        self.assertIn('update snapshot differs', self.update('rollback', ok=False).stderr)
+        self.assertEqual(self.old_cache(), current)
+        self.assertTrue(current.is_dir())
+        self.assertFalse(old.exists())
+
+    def test_recover_restores_previous_runtime_after_retirement_interruption(self):
+        old = self.old_cache()
+        self.preview()
+        plan = json.loads((self.stage / 'plan.json').read_text())
+        original = (self.stage / 'before' / self.binding.relative_to(self.project)).read_bytes()
+        self.update('apply')
+        new = self.old_cache()
+        journal = self.binding.parent / 'update-journal.json'
+        journal.write_text(json.dumps({
+            'plan_id': plan['plan_id'],
+            'in_flight': [row['path'] for row in plan['paths'] if row['before'] != row['after']],
+        }))
+        self.update('recover')
+        self.assertEqual(self.binding.read_bytes(), original)
+        self.assertTrue(old.is_dir())
+        self.assertFalse(new.exists())
+        self.assertFalse(journal.exists())
+        self.update('apply')
+        self.assertFalse(old.exists())
+
+    def test_unrelated_lock_keeps_previous_runtime(self):
+        old = self.old_cache()
+        stale = self.stale_cache('stale-with-retained-previous')
+        lock = json.loads(self.lock.read_text())
+        lock['skills']['owner-unrelated']['source'] = str(old.relative_to(self.project))
+        self.lock.write_text(json.dumps(lock))
+        plan = json.loads(self.preview().stdout)
+        self.assertIsNone(plan['runtime_cache']['previous'])
+        self.update('apply')
+        self.assertTrue(old.is_dir())
+        self.assertFalse(stale.exists())
+        self.assertNotEqual(self.old_cache(), old)
+        self.update('rollback')
+        self.assertEqual(self.old_cache(), old)
+
     def test_upgrade_restore_lock_and_rollback(self):
         before = {p: p.read_bytes() for p in (self.binding, self.lock, self.skill, self.project / 'AGENTS.md')}
         owner_file = self.project/'.engineering-skills/data.json'
@@ -136,7 +266,7 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.binding.write_bytes(original)
         before = self.lock.read_bytes()
         plan = json.loads((self.stage / 'plan.json').read_text())
-        journal = self.project / '.engineering-skills/update-journal.json'
+        journal = self.binding.parent / 'update-journal.json'
         journal.write_text(json.dumps({'plan_id': plan['plan_id'], 'in_flight': ['skills-lock.json']}))
         self.lock.write_bytes((self.stage / 'after/skills-lock.json').read_bytes())
         self.update('recover')
@@ -335,8 +465,7 @@ class ProjectUpgradeTests(unittest.TestCase):
         self.assertEqual(instruction.read_bytes(),before_instruction)
         self.assertEqual(data_path.read_bytes(),before_data)
         self.assertEqual(private_path.read_bytes(),before_private)
-        self.assertTrue(old_runtime.is_dir())
-        self.assertEqual(project_setup.tree_hash(old_runtime),old_runtime_digest)
+        self.assertFalse(old_runtime.exists())
         self.call(UPGRADE,'rollback','--stage-dir',stage,'--approval',token,cwd=standalone)
         self.assertEqual(binding_path.read_bytes(),before_binding)
         self.assertEqual(instruction.read_bytes(),before_instruction)

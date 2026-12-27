@@ -4,6 +4,7 @@
 
 ### 0.6.024
 
+- Verify replacements before retiring old [project runtimes](installers/multiclient/README.md) and check the [local Codex plugin cache](installers/native/README.md) after installation. Keep one previous project runtime in the upgrade stage for rollback.
 - Resume [DreamOn host dispatch and checked advice](docs/dreamon-effects.md) under the original assignment. Recover missing [attempt measurements](docs/wave-events.md) by receipt and preview [scoped source impact](docs/kb-discovery-index.md#preview-exact-discovery-edition-removal) before removal.
 
 - Resume a [DreamOn helper assignment](docs/dreamon-effects.md) in the original iteration. Record a memory proposal decision, stop an iteration and inspect the effect without repeating it.
