@@ -45,6 +45,13 @@ class SoftwareEngineeringSkillTests(unittest.TestCase):
         self.assertIn('"unresolved"', specialties)
         review = self.text.split('## Code change review', 1)[1].split('\n## ', 1)[0]
         self.assertIn('references/change-impact.md', review)
+        impact = (SKILL.parent.parent / 'engineering-discussion/references/change-impact.md').read_text()
+        for command in ('project-inventory', 'project-impact', 'project-graph-trace'):
+            self.assertIn(command, review)
+            self.assertIn(command, impact)
+        for step in ('--direction forward', '--direction reverse', '--candidates', 'active assignments',
+                     'independent source search', 'stale'):
+            self.assertIn(step, review)
         self.assertIn('"possible dependent"', review)
         self.assertIn('R-SW-MAINTENANCE-IMPACT', review)
         evidence = self.text.split('## Kinds of evidence about code', 1)[1]

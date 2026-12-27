@@ -89,6 +89,12 @@ Record the repository, the commit and the state of the working tree: clean, or t
 
 3. **Search for each use**
 
+Before assigning work, check active assignments, existing implementations, tests and prior results. When the project allows graph reads, use `eng_sk project-inventory --mode coverage` and `eng_sk project-inventory --mode records --path PATH` to locate the source and symbol IDs. Record the selected generation and check each source revision against the working tree.
+
+Use `eng_sk project-impact ID --direction forward` for dependencies and `--direction reverse` for callers. Inspect unresolved links separately with `--candidates`. Follow each returned `next` within the same scope. Pass an exact inventory or roadmap reference to `eng_sk project-graph-trace` on standard input to check related decisions and journal evidence. Check the owning record for actual execution and results.
+
+Compare both walks with an independent source search. Record missed callers, stale records, access limits and the next check in the work report. Continue with permitted source inspection when the graph cannot answer. A gap leaves coverage open. Reuse matching work and assign only the remaining change.
+
 Search the repository for each use of the changed name with the tool that the project provides. Record the tool, its query, its scope and the revision of its index.
 
 

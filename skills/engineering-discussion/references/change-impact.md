@@ -28,6 +28,7 @@ Call `select` of `knowledge-search` with the kind, the goal and the scope of the
 
 Build the list from the records that exist:
 
+- For a project with an authorized graph, locate the record with `eng_sk project-inventory`. Check dependencies and dependents with `eng_sk project-impact` in both directions. Use `eng_sk project-graph-trace` with the exact reference to check links to the roadmap and journal. Apply the [code change review](../../software-engineering/SKILL.md#code-change-review) for software. Keep unverified links separate.
 - For a recorded decision, run the read-only `review-case` operation of `contracts/package.md`. It reopens a decision when a pinned dependency changes revision.
 - For a private record, run `private-impact PRIVATE_FILE` with the access scope and the proposed common snapshot (`kb/RESOURCES.md`).
 - For a knowledge base record, call the tool `impact` of `knowledge-search`.
