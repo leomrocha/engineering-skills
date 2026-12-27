@@ -400,6 +400,10 @@ def _normalize(runs):
                for stage in row["stages"] if stage.get("stage") == "implement" and stage.get("status") == "COMPLETE"
                for record in stage["records"]):
             row.pop("readiness_stop", None)
+        latest = row["stages"][-1] if row["stages"] else {}
+        if latest.get("stage") == "implement" and any(
+                record.get("receipt", {}).get("status") == "refused" for record in latest["records"]):
+            row.pop("readiness_stop", None)
         if row.get("readiness_stop"):
             row["readiness_reason"] = {
                 "evidence_required": "DreamOn needs the next fact in the observation table before it can propose a repair.",

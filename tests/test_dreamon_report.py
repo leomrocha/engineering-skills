@@ -76,6 +76,16 @@ class DreamOnReportTests(unittest.TestCase):
         self.assertIn("Diagnostics | 1", text)
         self.assertEqual(historical, before)
 
+    def test_refused_implementation_supersedes_proposal_readiness(self):
+        refused = dict(id="finding", receipt=dict(status="refused", cause="private-verification"))
+        attempt = stage("implement", status="PARTIAL", records=[refused])
+        item = dict(run("retry", stage("propose"), attempt, stop="decision_required"), readiness_stop=True)
+        result = render(self.root, [item])
+        self.assertEqual(result["stats"]["summary"]["readiness_stops"], 0)
+        self.assertNotIn("readiness_reason", result["stats"]["iteration"])
+        self.assertIn("refused", result["markdown"])
+        self.assertNotIn("private-verification", json.dumps(result))
+
     def test_readiness_without_attempt_keeps_distinct_effects_and_errors(self):
         applied = dict(id="finding", receipt=dict(status="applied", commit="commit-one"))
         recovery = dict(id="finding", receipt=dict(status="applied", commit="commit-one", recovered=True))

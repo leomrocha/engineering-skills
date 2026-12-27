@@ -180,6 +180,7 @@ class Grants(engine_fixture.EngineCase):
         dreamon_run.command(self.store, ["on", "assist-fix", self.area])
         result = dreamon_run.command(self.store, ["run", self.area])
         self.assertIn("policy differs", json.dumps(result))
+        self.assertFalse(result["iterations"][0]["readiness_stop"])
         self.unchanged()
 
     def test_scoped_grant_reuses_same_runner_and_applies_one_proven_change(self):

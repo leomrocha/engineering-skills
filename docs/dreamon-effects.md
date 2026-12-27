@@ -2,7 +2,7 @@
 
 `/eng_sk_dreamon implement` and `/eng_sk_dreamon fix` use the same implementation path. A full run may reach that path once per iteration. The runner checks that the current investigation identifies a local repair with `status=REVIEW`, `action=REPAIR` and `implementation_candidate=true`. Research, procedure proposals, reuse and transfer each need a separate decision. A local repair grant authorizes none of those actions. The implementation path takes an existing proposal from the area's `iteration-N/proposals/P-K.json` folder. The proposal stage prepares a review record. It creates no authorization.
 
-The runner pins interrupted work separately from newer findings. Keep the reservation revision and the later correction checkpoint separate. A resume checks the original grant, patch, commit parent, content and ancestry. When delivery fails after the receiver might have accepted a result, check the delivery ID at that receiver before retrying. An unknown acknowledgment leaves delivery pending. Never repeat an effect to regenerate a report.
+The runner pins interrupted work separately from newer findings. Keep the reservation revision and the later correction checkpoint separate. A resume checks the original grant, patch, commit parent, content and ancestry. When delivery fails after the receiver might have accepted a result, check the delivery ID at that receiver before retrying. An unknown acknowledgment leaves delivery pending. Never repeat an effect to regenerate a report. A refused implementation receipt supersedes an earlier proposal readiness warning. The report shows the refusal without the private diagnostic. Inspect the saved receipt for the cause.
 
 ## Trace a direct report to a scoped correction
 

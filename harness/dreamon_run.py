@@ -1272,8 +1272,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         if aid["outcome"] == "check_at_replay" and receipt["status"] == "applied":
                             aid["outcome"] = "counterexample_verified"
                         records = [dict(row, receipt=receipt, fix_assistance=aid)]
-                        if receipt["status"] == "applied":
-                            run.pop("readiness_stop", None)
+                        # An implementation receipt supersedes the earlier proposal stop, even on refusal.
+                        run.pop("readiness_stop", None)
                         if receipt["status"] != "applied":
                             try:
                                 private_effect = read_receipt(store, effect_input)
