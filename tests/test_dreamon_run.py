@@ -171,6 +171,67 @@ class StageTest(Project):
             operations.record_work(self.store, {"dreamon_advice": event})
         self.assertEqual(self.call("review")["pending_assignments"], [])
 
+    def test_journal_retrieval_keeps_distinct_gaps_and_original_scope(self):
+        from harness import operations, reported_work
+
+        foreign = Store(self.root, session="other session")
+        operations.record_work(foreign, dict(id="other", failures=[dict(failure="foreign content")]))
+        operations.record_work(self.store, dict(id="owned", failures=[dict(failure="owned content")]))
+        foreign_event = reported_work.event_key(foreign, "reported:other", 1)
+        owned_event = reported_work.event_key(self.store, "reported:owned", 1)
+        for case in ("distinct", "duplicate", "without scope", "partial", "failed", "denied", "budget"):
+            with self.subTest(case=case):
+                refs = ["1:10", "1:11"] if case != "duplicate" else ["1:10", "1:10", "1:11"]
+                scope = {} if case == "without scope" else {"knowledge": {"recall": "existing query"}}
+                finding = dict(id=case, kind="failure", scope=scope, refs=refs, evidence=refs,
+                               unresolved_journal_refs=refs,
+                               unresolved_journal_events={"1:10": foreign_event, "1:11": owned_event})
+                observed = []
+
+                def retrieve(store, item, *, seconds):
+                    recall = (item.get("scope") or {}).get("knowledge", {}).get("recall", "")
+                    observed.append(recall)
+                    if "1:10" in recall:
+                        if case == "failed":
+                            raise OSError("reader interrupted")
+                        if case == "denied":
+                            return {"status": "local knowledge access denied"}
+                        if case == "partial":
+                            return {"status": "checked", "recall": {"status": "incomplete", "next": "cursor"}}
+                    return {"status": "checked"}
+
+                with mock.patch.object(runner, "groups", return_value=[finding]), mock.patch(
+                    "harness.knowledge_retrieval.investigate", side_effect=retrieve
+                ):
+                    if case == "budget":
+                        original = runner.run_budget
+                        with mock.patch.object(runner, "run_budget", side_effect=lambda *args: original(*args) | {"seconds": 1}), mock.patch.object(
+                            runner, "elapsed", side_effect=lambda *args: {
+                                "seconds": 1 if observed else 0
+                            }
+                        ):
+                            self.call("run")
+                    else:
+                        self.call("run")
+                    row = next(row for row in self.call("review")["pending"] if row["id"] == case)
+                investigation = row["investigation"]
+                self.assertEqual(investigation["local_retrieval"], {"status": "checked"})
+                results = investigation.get("journal_retrieval", [])
+                self.assertEqual([entry["log_ref"] for entry in results], ["1:10", "1:11"])
+                self.assertEqual(observed[0], scope.get("knowledge", {}).get("recall", ""))
+                self.assertEqual(len(observed), 1 if case == "budget" else 3)
+                self.assertEqual(results[0]["journal"], {"status": "journal revision belongs to another session"})
+                self.assertEqual(results[1]["journal"], {"status": "owned journal revision located",
+                                                        "record": "reported:owned", "revision": 1})
+                for entry in results:
+                    self.assertEqual(entry["continuation"]["finding"], case)
+                    self.assertEqual(entry["continuation"]["recall"], entry["question"])
+                expected = {"failed": "local lookup failed", "denied": "local knowledge access denied",
+                            "budget": "time budget exhausted"}.get(case, "checked")
+                self.assertEqual(results[0]["result"]["status"], expected)
+                if case == "partial":
+                    self.assertEqual(results[0]["result"]["recall"]["next"], "cursor")
+
     def test_missing_journal_revision_without_disposition_builds_question(self):
         with mock.patch.object(runner, "groups", return_value=[
             dict(id="1:10", kind="failure", refs=["1:10"], evidence=["1:10"],

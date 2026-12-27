@@ -292,6 +292,33 @@ def journal_links(store, state):
             yield key, evidence
 
 
+
+def journal_event_scope(store, state, events):
+    """Match exact capture events to owner journal revisions without opening foreign contents."""
+    access = policy.resolve(store, state)
+    if not access["harness"] or "local" not in access["locations"]:
+        return dict.fromkeys(events, {"status": "local journal access denied"})
+    matches = {event: [] for event in events}
+    for ident, entry in reported_work.entries(state).items():
+        try:
+            entry = reported_work.check_entry(entry)
+        except (ValueError, KeyError, TypeError):
+            continue
+        if entry.get("project") != store.key or entry.get("actor") != store.actor:
+            continue
+        for revision in range(1, len(entry["revisions"]) + 1):
+            event = digest([store.key, entry.get("session"), ident, revision])
+            if event in matches:
+                if reported_work.owned(store, entry) and reported_work.event_key(store, ident, revision) == event:
+                    matches[event].append(dict(status="owned journal revision located", record=ident,
+                                               revision=revision))
+                else:
+                    matches[event].append(dict(status="journal revision belongs to another session"))
+    return {event: values[0] if len(values) == 1 else
+            dict(status="conflicting journal revision" if values else "owned journal revision not found")
+            for event, values in matches.items()}
+
+
 def groups(store, state, errors):
     folder = dreamon.log_folder(store)
     if not (folder / "state.json").is_file():
@@ -321,6 +348,8 @@ def groups(store, state, errors):
             continue
         result.append(dict(group, id=group["refs"][0], kind="failure", occurrences=group["count"],
                            unresolved_journal_refs=[k for k in group["refs"] if k in reported and k not in refs],
+                           unresolved_journal_events={k: event_ids[k] for k in group["refs"]
+                                                      if k in reported and k not in refs and k in event_ids},
                            journal=[dict(refs[k], log_ref=k, event_id=event_ids[k]) for k in group["refs"] if k in refs],
                            evidence=group["refs"] + [event_ids[k] for k in group["refs"] if k in event_ids]))
     return result
@@ -453,7 +482,8 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
                         source = dict(row, id=ident, kind=row.get("kind", "failure"), finding_revision=digest(row),
                                       evidence=row.get("evidence") or [dreamon.relative(store, path) + "#" + str(n)])
                         for reserved in ("observations", "observation_dispositions", "investigation_id",
-                                         "investigation_error", "journal", "journal_links", "reservation", "journal_consumed"):
+                                         "investigation_error", "journal", "journal_links", "unresolved_journal_events",
+                                         "reservation", "journal_consumed"):
                             source.pop(reserved, None)
                         if "journal_links" in row or re.fullmatch(r"journal-[0-9a-f]{64}", str(row["item"])):
                             expected = scoped.get(row["item"])
@@ -947,15 +977,55 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         except FAULTS as exc:
                             errors.append("route inventory unavailable: " + type(exc).__name__)
                         from .knowledge_retrieval import investigate as retrieve
-                        remaining = max(0, budget["seconds"] - elapsed(store, start)["seconds"]) if "seconds" in budget else 2
+                        deadline = budget.get("seconds")
+
+                        def remaining():
+                            return max(0, deadline - elapsed(store, start)["seconds"]) if deadline is not None else 2
+
                         records = [assistance.investigate(store, row)]
-                        questions = records[0]["investigation"]["questions"]
+                        investigation = records[0]["investigation"]
+                        questions = investigation["questions"]
+                        scope = row.get("scope") or {}
+                        ordinary = next((q["lookup"] for q in questions
+                                         if q["wake"] != "matching journal revision"), None)
                         local_input = row
-                        if questions and not (row.get("scope") or {}).get("knowledge"):
-                            question = questions[0]["lookup"]
-                            local_input = dict(row, scope=dict(row.get("scope") or {}, knowledge=dict(recall=question)))
-                        local = retrieve(store, local_input, seconds=remaining)
-                        records[0]["investigation"]["local_retrieval"] = local
+                        if ordinary and not scope.get("knowledge"):
+                            local_input = dict(row, scope=dict(scope, knowledge=dict(recall=ordinary)))
+                        local = retrieve(store, local_input, seconds=remaining())
+                        investigation["local_retrieval"] = local
+
+                        original_query = (local_input.get("scope") or {}).get("knowledge")
+                        lookup_results = {}
+                        events = row.get("unresolved_journal_events", {})
+                        event_results = journal_event_scope(store, store.snapshot(), set(events.values())) if events else {}
+                        for question in questions:
+                            if question["wake"] != "matching journal revision":
+                                continue
+                            lookup = question["lookup"]
+                            if lookup in lookup_results:
+                                continue
+                            recall = dict(recall=lookup)
+                            if original_query == recall:
+                                reply = local
+                            elif denial := permission(area, stage, check_budget=False):
+                                reply = dict(status=denial)
+                            elif not (seconds := remaining()):
+                                reply = dict(status="time budget exhausted")
+                            else:
+                                # Keep the original catalogue and software inventory reads on their own path.
+                                try:
+                                    reply = retrieve(store, dict(revision=row["revision"], scope=dict(knowledge=recall)),
+                                                     seconds=seconds)
+                                except FAULTS as exc:
+                                    reply = dict(status="local lookup failed", error=type(exc).__name__)
+                            ref = question["observation"]
+                            lookup_results[lookup] = dict(
+                                question=lookup, log_ref=ref, result=reply,
+                                journal=event_results.get(events.get(ref), {"status": "no capture event available"}),
+                                continuation=dict(finding=row["id"], revision=row["revision"], recall=lookup),
+                            )
+                        if lookup_results:
+                            investigation["journal_retrieval"] = list(lookup_results.values())
                         if area == "knowledge" and row.get("acquisition_key") and records:
                             from . import acquisition
                             if isinstance(row["acquisition_key"], str) and row["id"] == "knowledge-" + row["acquisition_key"]:
