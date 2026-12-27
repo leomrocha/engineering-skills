@@ -253,11 +253,16 @@ def _effective(groups):
     return effective, conflicts, sorted(set(unresolved))
 
 
+def _connection(event):
+    source = event.get("source")
+    return source.get("connection_id") if isinstance(source, dict) else None
+
+
 def _attempt_key(event):
     scope = event.get("scope")
     transport = isinstance(scope, dict) and scope.get("measurement") == "transport"
-    return (event.get("attempt_id"), _encode([event.get(k) for k in
-            ("project", "kind", "producer", "thread", "scope")]) if transport else b"")
+    identity = [event.get(k) for k in ("project", "kind", "producer", "thread", "scope")]
+    return event.get("attempt_id"), _encode([*identity, _connection(event)]) if transport else b""
 
 
 def _transport_operation(event, operation):
@@ -300,6 +305,7 @@ def _attempts(events, conflicted_events):
         if transport:
             last = terminal[0] if len(terminal) == 1 and key_id not in uncertain else {}
             detail["transport"] = dict(thread=rows[0].get("thread") if rows else None,
+                                       connection_id=_connection(rows[0]) if rows else None,
                                        starts=len(rows) - len(terminal), terminals=len(terminal),
                                        terminal=last.get("outcome"), caller=last.get("caller"))
         result.append(dict(**detail, attempt_id=attempt_id, event_ids=events, metrics=metrics, metric_conflicts=sorted(conflicts),

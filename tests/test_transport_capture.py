@@ -32,6 +32,40 @@ class Transport(unittest.TestCase):
         return [json.loads(p.read_bytes()) for p in (self.root / wave_events.PRIMARY).glob("*.json")
                 if starts or json.loads(p.read_bytes())["outcome"] != "STARTED"]
 
+    def test_native_mcp_preserves_explicit_session_and_distinguishes_connections(self):
+        import subprocess
+        launch = Path(__file__).resolve().parents[1] / "installers/native/launch.py"
+        wire = "".join(json.dumps(dict(jsonrpc="2.0", id=i, method=method,
+                                        params={"protocolVersion": "2025-03-26"} if i == 1 else {})) + "\n"
+                       for i, method in enumerate(("initialize", "ping"), 1))
+        connections = set()
+        for service, session in (("mcp", "transport-test"), ("actions", "transport-test"), ("mcp", None)):
+            prior = {r["event_id"] for r in self.records(starts=True)}
+            command = [sys.executable, "-B", str(launch), service, "--binding", "none"]
+            if session:
+                command.extend(["--session", session])
+            done = subprocess.run(command, input=wire, cwd=self.root, text=True, capture_output=True, timeout=30)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            replies = [json.loads(line) for line in done.stdout.splitlines()]
+            self.assertEqual([reply["id"] for reply in replies], [1, 2])
+            self.assertTrue(all("result" in reply for reply in replies))
+            rows = [r for r in self.records(starts=True) if r["event_id"] not in prior]
+            self.assertEqual(len(rows), 4)
+            self.assertEqual({r["thread"] for r in rows}, {session})
+            connection, = {r["source"]["connection_id"] for r in rows}
+            projection = wave_events.summarize([dict(path=r["event_id"], event=r) for r in rows])
+            group, = projection["scopes"]
+            self.assertEqual(len(group["attempts"]), 2)
+            for attempt in group["attempts"]:
+                self.assertEqual(attempt["transport"]["connection_id"], connection)
+                self.assertEqual(attempt["transport"]["starts"], 1)
+            self.assertNotIn(connection, connections)
+            connections.add(connection)
+        for args in (["--session", "../other"], ["--session", "valid", "--config", "other"]):
+            refused = subprocess.run([sys.executable, "-B", str(launch), "mcp", *args],
+                                     cwd=self.root, input="", text=True, capture_output=True, timeout=30)
+            self.assertEqual(refused.returncode, 2)
+
     def test_action_and_knowledge_wire(self):
         for method in ("ping", "missing", "initialize"):
             line = json.dumps(dict(jsonrpc="2.0", id="é", method=method, params={"protocolVersion":"1"}),

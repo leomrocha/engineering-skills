@@ -13,8 +13,9 @@ _PROTOCOLS = ("2024-11-05", "2025-03-26", "2025-06-18")
 def serve(store):
     initialized = ready = False
     initial_binding = ("unavailable", None)
+    boundary = Boundary.mcp_connection(store, "actions")
     for line in sys.stdin:
-        span = Boundary(store, "mcp", "actions", line)
+        span = boundary(line)
         observed = False
         ident = None
         action = request_id = effect = None

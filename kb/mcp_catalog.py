@@ -2116,8 +2116,7 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
             boundary = None
             print("Knowledge MCP cannot record transport measurements. Check the runtime package.", file=sys.stderr)
         else:
-            def boundary(line):
-                return Boundary(store, "mcp", "knowledge", line)
+            boundary = Boundary.mcp_connection(store, "knowledge")
         serve(None, dispatch, schemas=schemas, enabled=enabled, package=package, negotiation=negotiation,
               boundary=boundary)
 

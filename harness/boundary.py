@@ -59,7 +59,14 @@ def process_peak_memory():
         return None
 
 class Boundary:
-    def __init__(self, store, channel, operation=None, incoming=None, *, single_process=False):
+    @classmethod
+    def mcp_connection(cls, store, service):
+        """Share one opaque identity across the messages of a single stdio service."""
+        connection = secrets.token_hex(16)
+        return lambda line: cls(store, "mcp", service, line, connection=connection)
+
+    def __init__(self, store, channel, operation=None, incoming=None, *, single_process=False, connection=None):
+        self.connection = connection
         self.store, self.channel, self.operation = store, channel, operation
         self.started = datetime.now(timezone.utc).isoformat()
         self.clock = time.monotonic_ns()
@@ -174,12 +181,15 @@ class Boundary:
     def record(self, outcome, request_id=None):
         from .wave_events import capture
         start = outcome == "STARTED"
+        source = None if start else self.source
+        if self.connection:
+            source = dict(source or {}, connection_id=self.connection)
         receipt = capture(
             self.store.project, self.channel, event_id=self.identifier + ("-start" if start else ""),
             attempt_id=self.identifier, producer=self.producer, caller=self.operation,
             request_id=request_id, thread=self.store.session, started_at=self.started,
             ended_at=None if start else datetime.now(timezone.utc).isoformat(), outcome=outcome,
-            scope=self.scope, metrics=self.metrics, source=None if start else self.source,
+            scope=self.scope, metrics=self.metrics, source=source,
             goals=None if start else self.goals, contract=None if start else self.contract)
         if receipt.get("status") != "RECORDED" or receipt.get("capture_errors"):
             status = "FALLBACK" if receipt.get("status") == "RECORDED" else "UNAVAILABLE"

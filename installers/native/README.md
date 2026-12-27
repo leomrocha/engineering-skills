@@ -39,6 +39,8 @@ Codex CLI `0.179.0` injected zero router bodies from untrusted project or plugin
 
 The `--prompt-hook` option adds `UserPromptSubmit`, `PostToolUse` and `Stop` to both host layouts. The Claude layout also adds `PostToolUseFailure`. `UserPromptSubmit` routes direct prompt commands and supplies submission events. The tool and stop callbacks supply evidence when the host delivers them and the project enables capture. Select one owner for each event. Local capability evidence comes from the embedded event schemas in Codex CLI `0.180.0` and the hook event descriptions in Claude Code `2.1.241`. [Observe failures in Engineering Skills](../../docs/failure-observation.md)
 
+For a dedicated session, pass `--session ID` to `installers/native/launch.py mcp` or `installers/native/launch.py actions` at startup. Both services use that Engineering Skills control session for the entire connection. Omit the option for shared registrations. A connection ID in the [transport evidence](../../docs/wave-events.md) identifies a service invocation even without a session.
+
 The MCP registration launches the existing Python environment through `uv run --no-sync --offline --no-cache`. The launch uses no persistent uv cache or network package resolution. The MCP registration runs the current Engineering Skills checkout in place. Its launcher looks for a project runtime binding in the client’s current directory and its ancestors. A project binding selects the same common runtime for either client. Without a project binding, the launcher uses the official databases from the source checkout. Keep the source checkout accessible. Keep database and private edition permissions at their existing paths.
 
 ## Install the project-owned Codex SessionStart hook

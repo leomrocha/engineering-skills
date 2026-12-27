@@ -22,6 +22,14 @@ def arguments(operation, remaining, cwd, selected=None):
     }
     sys.path.insert(0, str(ROOT))
     from harness.state import digest, project_binding
+    if operation in ('mcp', 'actions') and remaining:
+        from harness.incidents import _identifier
+        if (len(remaining) != 2 or remaining[0] != '--session'
+                or not _identifier(remaining[1])):
+            raise ValueError('MCP accepts only --session ID without path or command overrides')
+        if operation == 'actions':
+            paths[operation] = ('scripts/eng_sk.py', *remaining, 'mcp')
+            remaining = []
 
     candidate = None if selected == 'none' else project_binding(cwd)
     if selected not in (None, 'none') and candidate is None:
@@ -50,8 +58,6 @@ def main():
     parser.add_argument('--binding', metavar='SHA256',
                         help='run the runtime of the binding file with this SHA-256 only, or this package for the value none')
     args, remaining = parser.parse_known_args()
-    if args.operation in ('mcp', 'actions') and remaining:
-        parser.error('MCP accepts no path or command overrides')
     try:
         argv = arguments(args.operation, remaining, Path.cwd().resolve(), args.binding)
         env = dict(os.environ)
