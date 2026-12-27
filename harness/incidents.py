@@ -774,7 +774,9 @@ def capture_host_result(store, event):
         observe(store, channel, outcome, source_event_id=source, host_session=host,
                 operation=operation if _identifier(operation) else name, code="host_tool_failure")
     else:
-        emit(store, "host.result", channel=channel, operation=name, outcome=outcome,
+        tool = event.get("tool_name") if channel == "tool" else None
+        emit(store, "host.result", channel=channel, hook_event_name=name,
+             operation=tool if _identifier(tool) else name, outcome=outcome,
              host_session=host, source_event_id=source)
     if name == "Stop":
         transcript = event.get("transcript_path")

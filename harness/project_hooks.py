@@ -59,10 +59,13 @@ def _invocations(store, name):
                 kind, row.get("channel"), row.get("code"), outcome
         ) == ("failure.observation", "tool", "host_tool_failure", "FAILED"):
             fields = {}
-        elif name in ("PostToolUse", "Stop") and (kind, operation, outcome) == ("host.result", name, "DELIVERED"):
+        elif (name in ("PostToolUse", "Stop") and kind == "host.result" and outcome == "DELIVERED"
+              and row.get("hook_event_name", operation) == name):
             fields = {}
         else:
             continue
+        if name in ("PostToolUse", "PostToolUseFailure"):
+            fields["operation"] = operation if incidents._identifier(operation) and operation != name else MISSING
         key = row["event_id"]
         result = dict(event_id=key, outcome=outcome, runtime_revision=MISSING,
                       source_event_identity="pinned" if row.get("source_event_id") else "unavailable", **fields)

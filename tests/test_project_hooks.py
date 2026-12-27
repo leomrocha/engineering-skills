@@ -101,10 +101,18 @@ class HookEvidenceTests(unittest.TestCase):
             result = json.loads(self.invoke("project-hook-evidence", event))
             row, = result["invocation_records"]
             self.assertEqual(row["outcome"], outcome)
+            if event != "Stop":
+                self.assertEqual(row["operation"], "fixture-tool")
+            else:
+                self.assertNotIn("operation", row)
             self.assertEqual(result["stages"]["invoked"], "OBSERVED")
             self.assertEqual(result["stages"]["registered"], "UNKNOWN")
             self.assertEqual(result["stages"]["host_acknowledged"], "UNKNOWN")
             self.assertNotIn("fixture-secret", json.dumps(result))
+        self.invoke("hook", data=json.dumps(dict(hook_event_name="PostToolUse", tool_name="/private/path",
+                                                 session_id=self.store.session, event_id="invalid-name")))
+        rows = project_hooks.read(self.store, "PostToolUse")["invocation_records"]
+        self.assertCountEqual([item["operation"] for item in rows], ["fixture-tool", "UNKNOWN"])
         other = json.loads(self.invoke("project-hook-evidence", "PostToolUseFailure", session="other"))
         self.assertEqual(other["invocation_records"], [])
 
