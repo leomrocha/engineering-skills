@@ -832,6 +832,33 @@ class SourceBatchTest(unittest.TestCase):
             self.assertEqual(after[page], stable[page])
         self.assertEqual({item['page'] for item in expanded['spans']}, {1, 2, 3, 4, 5})
 
+    def test_independent_pdf_selections_import_distinct_spans_on_the_same_page(self):
+        def prepare(name, title, body, top):
+            batch, state = self.prepare_pdf('2-2', batch_name=name)
+            texts = [test_extract.text_item(title, 2, 'section_header', top=top),
+                     test_extract.text_item(body, 2, top=top + 20)]
+            window, = state['pdf_windows']
+            test_extract.write_output(window, texts, {'page': 2, 'text': body}, sequence_end=True)
+            self.assertEqual(load_sources.advance_batch_pdf(batch)['status'], 'prepared')
+            self.ready(batch)
+            spans = load_sources._batch_span_rows(batch / 'out', 'pdf-fixture')
+            return batch, next(row for row in spans.values() if row['page'] == 2)
+
+        first, left = prepare('first-selection', 'First heading', 'First evidence.', 20)
+        second, right = prepare('second-selection', 'Second heading', 'Second evidence.', 150)
+        repeated, exact = prepare('repeat-selection', 'First heading', 'First evidence.', 20)
+        self.assertNotEqual(left['passage_id'], right['passage_id'])
+        self.assertNotEqual(left['ordinal'], right['ordinal'])
+        self.assertEqual(left['locator'], right['locator'])
+        self.assertEqual(left['passage_id'], exact['passage_id'])
+        self.assertEqual(left['ordinal'], exact['ordinal'])
+        for batch in (first, second, repeated):
+            self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        with sqlite3.connect(self.db) as db:
+            rows = db.execute('SELECT passage_id,ordinal,locator FROM src_source_passage').fetchall()
+            self.assertEqual(set(rows), {(item['passage_id'], item['ordinal'], item['locator']) for item in (left, right)})
+            self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())
+
     def test_selected_pdf_span_change_appends_a_new_identity_and_retains_prior_evidence(self):
         batch, state = self.prepare_pdf('2-3')
         self.complete_pdf(batch, state)

@@ -1595,12 +1595,12 @@ def explain(db, root):
         frontier = following
     steps, notes = [], []
     for fid in sorted(order, key=lambda f: (depth[f], f)):
-        s, p, o, kind, origin, passage, rule_id, version, rule_passage, round_, start, end, note = db.execute(
-            """SELECT f.subject,f.predicate,f.object,f.object_kind,f.origin,f.passage_id,t.rule_id,t.version,r.passage_id,t.round,
+        s, p, o, kind, datatype, origin, passage, rule_id, version, rule_passage, round_, start, end, note = db.execute(
+            """SELECT f.subject,f.predicate,f.object,f.object_kind,f.datatype,f.origin,f.passage_id,t.rule_id,t.version,r.passage_id,t.round,
                       f.valid_from,f.valid_until,f.annotations
                FROM kb_fact f LEFT JOIN kb_fact_trace t USING(fact_id) LEFT JOIN kb_inference_rule r USING(rule_id,version)
                WHERE f.fact_id=?""", (fid,)).fetchone()
-        steps.append(dict(fact_id=fid, depth=depth[fid], triple=[s, p, o], object_kind=kind, origin=origin,
+        steps.append(dict(fact_id=fid, depth=depth[fid], triple=[s, p, o], object_kind=kind, datatype=datatype, origin=origin,
                           passage_id=passage, rule=None if rule_id is None else dict(id=rule_id, version=version,
                           passage_id=rule_passage, round=round_), premises=premises_of[fid], valid_from=start,
                           valid_until=end))

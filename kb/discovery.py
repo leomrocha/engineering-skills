@@ -895,6 +895,71 @@ def page_parts(text, limit=PAGE_TEXT):
     yield text[start:]
 
 
+CODE_MEMBER_SUFFIXES = {'.py', '.js', '.ts', '.tsx', '.sh', '.bash', '.sql',
+                        '.go', '.rs', '.c', '.cpp', '.h', '.java'}
+
+
+def _code_member_records(path, proof):
+    """Project-extractor output is a discovery observation, with no executable or ontology authority."""
+    from project_extract import extract
+
+    member = proof.get('member_path')
+    if not member or Path(member).suffix.lower() not in CODE_MEMBER_SUFFIXES:
+        return []
+    parts = member.split('/')
+    if any(part in ('', '.', '..') for part in parts) or any(c in member for c in '\\\r\n'):
+        raise ValueError('repository member path must be a relative POSIX path')
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != proof['member_sha256']:
+        raise ValueError('repository member changed during extraction')
+    revision = proof.get('commit')
+    provenance = dict(proof, repository_revision=revision, source_sha256=proof['member_sha256'])
+    rows = []
+
+    def add(kind, observation, *, gap=False):
+        location = observation['location']
+        first, stop = location['start_byte'], location['end_byte']
+        if not 0 <= first <= stop <= len(data):
+            raise ValueError(f'{member}: source-code offset lies outside the pinned member')
+        line = f"{member}:{location['start_line']}-{location['end_line']}"
+        identity = hashlib.sha256(_json([kind, location, observation.get('key'),
+                                        observation.get('reason')]).encode()).hexdigest()
+        if gap:
+            content = observation['reason']
+        else:
+            try:
+                content = data[first:stop].decode('utf-8')
+            except UnicodeDecodeError:
+                add('code-gap', dict(observation, reason='typed span is not UTF-8'), gap=True)
+                return
+        rows.append(dict(locator=f'{line}, {kind} {identity}', row_locator=line, content=content,
+                         text_status='metadata_only' if gap else 'extracted_text',
+                         discovery_status='partial' if gap else 'ready',
+                         evidence=dict(provenance, type=kind, observation=observation)))
+
+    if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?', revision):
+        add('code-gap', dict(reason='typed source-code intake requires a pinned repository commit',
+                             location=dict(path=member, start_line=1, end_line=1, start_byte=0, end_byte=0)), gap=True)
+        return rows
+    result = extract(member, data)
+    provenance.update(language=result['language'], parser=result['parser'], parser_version=result['parser_version'])
+    for row in result['records']:
+        if row['kind'] in {'code-definition', 'python-definition', 'python-import'}:
+            kind = 'code-import' if row['kind'] == 'python-import' else 'code-declaration'
+            add(kind, row)
+            if kind == 'code-import':
+                add('code-gap', dict(row, reason='Python import target has no verified source resolution'), gap=True)
+    for row in result['links']:
+        if row['relation'] == 'imports':
+            add('code-import', row)
+            add('code-gap', dict(row, reason='relative import target has no verified source resolution'), gap=True)
+    for row in result['gaps']:
+        if row['reason'] == 'module import has no local resolved file':
+            add('code-import', row)
+        add('code-gap', row, gap=True)
+    return rows
+
+
 def _extract_records(entry, source_list, batch, source_kind):
     """Reuse the installed extraction pipeline for text and structured sources; images stay metadata-only."""
     if source_kind == 'image':
@@ -904,8 +969,7 @@ def _extract_records(entry, source_list, batch, source_kind):
     one_entry = dict(entry)
     source_path = acquire.entry_path(source_list, entry).resolve(strict=True)
     # Read source-code members as data only. Preserve the archive identity supplied by the register.
-    if source_path.suffix.lower() in {'.py', '.yaml', '.yml', '.example', '.toml', '.ini', '.lock', '.cfg',
-                                      '.go', '.rs', '.c', '.cpp', '.h', '.java', '.js', '.ts', '.sh'} or (
+    if source_path.suffix.lower() in ({'.yaml', '.yml', '.example', '.toml', '.ini', '.lock', '.cfg'} | CODE_MEMBER_SUFFIXES) or (
             not source_path.suffix and any(key in entry for key in ('archive_member', 'archive_path', 'member_path',
                                                                    'archive_sha256', 'archive'))):
         data = source_path.read_bytes()
@@ -1130,9 +1194,15 @@ def prepare_many(source_list, out, *, limit=100, offset=0, source_kinds=None,
                     extraction = _merge_evidence(extraction, proof)
                     for row in page_rows or ():
                         row['evidence'] = _merge_evidence(row.get('evidence', {}), proof)
+                    typed = _code_member_records(source_path, proof)
+                    if typed:
+                        page_rows = [*(page_rows or ()), *typed]
+                        if any(row['discovery_status'] == 'partial' for row in typed):
+                            extraction['status'] = 'partial'
                 generated_evidence.update({'extraction': extraction})
                 status = 'partial' if extraction.get('status') == 'partial' else 'ready'
-                source_text_status = ('extracted_text' if any(r.get('content', '').strip() for r in page_rows or ())
+                source_text_status = ('extracted_text' if any(r.get('text_status') != 'metadata_only' and r.get('content', '').strip()
+                                             for r in page_rows or ())
                                       else 'metadata_only')
                 source_ocr_status = 'pending' if kind in {'image', 'pdf'} else 'not_applicable'
                 if page_rows:

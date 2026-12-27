@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -213,6 +214,64 @@ class Replay(unittest.TestCase):
                 match = discovery.search_discoveries(db, {'term': 'unique_identifier'})[0]
                 self.assertEqual(match[0]['locator'], 'package0/module.py:2')
 
+    def test_typed_code_reopens_source_bytes_in_multiple_languages(self):
+        snippets = {
+            'module.py': 'import missing_target\n\ndef bridge_example():\n    return 17\n',
+            'module.ts': 'import { item } from "./missing";\nfunction tsBridge() { return item; }\n',
+            'module.go': 'package bridge\nfunc rawCodeStillVisible() {}\n',
+        }
+        entries = []
+        for name, text in snippets.items():
+            path = self.root / name
+            path.write_text(text)
+            entries.append(dict(id=name, path=name, member_path='src/' + name, edition='revision A',
+                                sha256=discovery._digest(path), repository_commit='a' * 40))
+        self.register.write_text(''.join(json.dumps(row) + '\n' for row in entries))
+
+        def command(*args):
+            result = subprocess.run([sys.executable, '-B', discovery.__file__, *map(str, args)],
+                                    capture_output=True, text=True, check=True)
+            return json.loads(result.stdout)
+
+        selection = command('prepare-many', '--source-list', self.register, '--out', self.root / 'typed')['selection']
+        self.assertEqual(command('import-many', '--db', self.db, '--selection', selection)['imported'], 3)
+        self.assertEqual(command('import-many', '--db', self.db, '--selection', selection)['attempted'], 0)
+        with closing(self.connection()) as db:
+            for name in ('module.py', 'module.ts'):
+                view = discovery.get_discovery(db, name)
+                typed = {row['evidence'].get('type'): row for row in view['records'] if row.get('evidence')}
+                self.assertTrue({'code-declaration', 'code-import', 'code-gap'} <= typed.keys())
+                for kind in ('code-declaration', 'code-import'):
+                    row = typed[kind]
+                    evidence = row['evidence']
+                    location = evidence['observation']['location']
+                    value = snippets[name].encode()[location['start_byte']:location['end_byte']].decode()
+                    self.assertEqual(row['content'], value)
+                    self.assertEqual(evidence['repository_revision'], 'a' * 40)
+                    self.assertEqual(evidence['source_sha256'], discovery._digest(self.root / name))
+                    self.assertEqual(location['path'], 'src/' + name)
+            rows, _ = discovery.search_discoveries(db, {'term': 'rawCodeStillVisible'})
+            self.assertTrue(any(row['locator'] == 'src/module.go:2' for row in rows))
+            gap = [row for row in discovery.get_discovery(db, 'module.go')['records']
+                   if row.get('evidence', {}).get('type') == 'code-gap']
+            self.assertEqual(len(gap), 1)
+            self.assertEqual(gap[0]['discovery_status'], 'partial')
+            self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())
+
+        snippets['module.py'] = snippets['module.py'].replace('return 17', 'return 29')
+        python = self.root / 'updated.py'
+        python.write_text(snippets['module.py'])
+        entry = dict(entries[0], path=python.name, edition='revision B', sha256=discovery._digest(python),
+                     repository_commit='b' * 40)
+        self.register.write_text(''.join(json.dumps(row) + '\n' for row in (entries[0], entry)))
+        second = command('prepare-many', '--source-list', self.register, '--out', self.root / 'changed',
+                         '--offset', 1)['selection']
+        self.assertEqual(command('import-many', '--db', self.db, '--selection', second)['imported'], 1)
+        with closing(self.connection()) as db:
+            self.assertEqual([row['source_id'] for row in db.execute(
+                "SELECT source_id FROM discovery_source ORDER BY source_id"
+            )], ['module.go', 'module.py', 'module.py', 'module.ts'])
+
     def test_archive_pins_outside_selection_and_resume(self):
         commit = 'a' * 40
         edition = f'Git tag v1.2.3 peeled commit {commit}; tag date 2026-01-01'
@@ -322,9 +381,13 @@ class Replay(unittest.TestCase):
             self.assertEqual(source['evidence']['extraction']['method'], 'utf8-lines')
             self.assertEqual(source['text_status'], 'extracted_text')
             rows = db.execute("SELECT evidence_json FROM discovery_record WHERE locator!='source metadata'").fetchall()
-            self.assertEqual(len(rows), 2)
-            for row in rows:
-                self.assertEqual(json.loads(row[0])['archive_sha256'], parent['sha256'])
+            evidence_rows = [json.loads(row[0]) for row in rows]
+            gaps = [row for row in evidence_rows if row.get('type') == 'code-gap']
+            self.assertEqual(len(evidence_rows) - len(gaps), 2)
+            self.assertEqual(len(gaps), 1)
+            self.assertIn('pinned repository commit', gaps[0]['observation']['reason'])
+            for row in evidence_rows:
+                self.assertEqual(row['archive_sha256'], parent['sha256'])
         for changes in (dict(source_sha256='e' * 64), dict(method='another-reader')):
             with self.assertRaisesRegex(ValueError, 'conflicting'):
                 discovery._merge_source_evidence({'extraction': legacy},
@@ -374,12 +437,24 @@ class Replay(unittest.TestCase):
             if not name.startswith('cls-max'):
                 continue
             tested.append(name)
-            with closing(test_ontology.new_db()) as db:
-                assertions = test_ontology.facts(*asserted)
-                assertions[0]['datatype'] = 'xsd:string'
-                ontology.load(db, dict(facts=assertions))
-                reasoning.reason(db, test_ontology.AS_OF)
-                self.assertIsNone(test_ontology.derived(db, *expected))
+            for datatype in ('xsd:nonNegativeInteger', 'xsd:string', 'xsd:integer', 'xsd:decimal'):
+                with self.subTest(rule=name, datatype=datatype), closing(test_ontology.new_db()) as db:
+                    assertions = test_ontology.facts(*asserted)
+                    assertions[0]['datatype'] = datatype
+                    ontology.load(db, dict(facts=assertions))
+                    reasoning.reason(db, test_ontology.AS_OF, identity='merge')
+                    actual = test_ontology.derived(db, *expected)
+                    if datatype != 'xsd:nonNegativeInteger':
+                        self.assertIsNone(actual)
+                    else:
+                        self.assertEqual(actual, 'owl2rl:' + name)
+                        derived_id = db.execute(
+                            "SELECT f.fact_id FROM kb_fact f JOIN kb_fact_trace t USING(fact_id) WHERE t.rule_id=?",
+                            (actual,)).fetchone()[0]
+                        trace = reasoning.explain(db, derived_id)['steps']
+                        premise = next(step for step in trace if step['triple'] == assertions[0]['triple'])
+                        self.assertEqual(premise['datatype'], datatype)
+                        self.assertEqual(trace[0]['rule']['version'], 1)
         self.assertEqual(len(tested), 6)
         self.assertEqual(set(owl2rl.DATATYPE_COVERAGE), {'dt-type1', 'dt-type2', 'dt-eq', 'dt-diff', 'dt-not-type'})
         for name, record in owl2rl.DATATYPE_COVERAGE.items():
@@ -387,6 +462,36 @@ class Replay(unittest.TestCase):
             self.assertIn('Table 8', record['locator'])
             self.assertIn(name, record['locator'])
         self.assertIn('W3C-OWL2-RL-T8', [r['id'] for r in owl2rl.source_seed()['evidence']])
+
+    def test_cardinality_correction_preserves_the_earlier_rule_version(self):
+        from unittest.mock import patch
+
+        original = owl2rl.records
+
+        def prior_records(passages):
+            rows = original(passages)
+            for row in rows:
+                if row['rule_id'].startswith('owl2rl:cls-max'):
+                    row['body'] = [pattern[:4] for pattern in row['body']]
+            return rows
+
+        name, assertions, expected = next(row for row in test_ontology.RULE_CASES if row[0] == 'cls-maxc1')
+        asserted = test_ontology.facts(*assertions)
+        asserted[0]['datatype'] = 'xsd:integer'
+        with patch.object(owl2rl, 'records', side_effect=prior_records):
+            db = test_ontology.new_db()
+        with closing(db):
+            ontology.load(db, dict(facts=asserted))
+            change = ontology.load_owl2rl(db, valid_from='2026-01-02')
+            self.assertEqual(len(change['added']), 6)
+            versions = db.execute(
+                "SELECT version, valid_from, valid_until FROM kb_inference_rule WHERE rule_id=? ORDER BY version",
+                ('owl2rl:' + name,)).fetchall()
+            self.assertEqual(versions, [(1, None, '2026-01-02'), (2, '2026-01-02', None)])
+            reasoning.reason(db, '2026-01-01')
+            self.assertEqual(test_ontology.derived(db, *expected), 'owl2rl:' + name)
+            reasoning.reason(db, '2026-01-02')
+            self.assertIsNone(test_ontology.derived(db, *expected))
 
     def test_candidate_context_round_trip(self):
         with closing(test_ontology.new_db()) as db:
