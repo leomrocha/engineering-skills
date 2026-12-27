@@ -18,6 +18,7 @@ class Milestone:
     resume: bool = False
     reserve_only: bool = False
     correction_checkpoint: str | None = None
+    closure: dict | None = None
 
     def key(self, store):
         require(isinstance(self.sequence, str) and re.fullmatch(r"[A-Za-z0-9._-]+", self.sequence)
@@ -44,6 +45,11 @@ def guard(db, claim):
     require(current and current["writer"] == claim["writer"]
             and current["generation"] == claim["generation"] and current["phase"] == claim["phase"],
             "stale milestone writer")
+    if current.get("closure"):
+        from .wave_closure import check
+
+        require(current["closure"] == claim.get("closure"), "milestone authorization differs")
+        check(current["closure"])
 
 
 def advance(db, claim, **fields):
@@ -86,16 +92,34 @@ def claim_once(store, db, request, areas):
     with db:
         db.execute("BEGIN IMMEDIATE")
         row = read(db, key)
+        if request.closure is not None:
+            from .wave_closure import SEQUENCE, WAVE, check
+
+            require((request.sequence, request.wave) == (SEQUENCE, WAVE) and request.revision == request.closure["revision"]
+                    and request.correction_checkpoint is None, "invalid canonical closure identity")
+            check(request.closure)
+            other = db.execute("SELECT id FROM milestones WHERE json_extract(body,'$.project')=? "
+                               "AND json_extract(body,'$.wave')=? AND id<>?",
+                               (store.key, WAVE, key)).fetchone()
+            require(other is None, "a different reservation already owns this project wave")
+            require(row is not None or request.reserve_only, "reserve the canonical closure before dispatch")
+        else:
+            from .wave_closure import WAVE
+
+            require(request.wave != WAVE, "Wave 11 requires the canonical authorized closure")
         if not row:
             require(not request.resume, "no reservation to resume")
             row = dict(id=key, project=store.key, sequence=request.sequence, wave=request.wave,
                        revision=request.revision, cursor=dict(db.execute("SELECT area,cursor FROM progress")),
                        action="run", areas=list(areas), trigger="manual", writer=None, generation=0,
                        phase="reserved", runner=None, checkpoint=None)
+            if request.closure:
+                row["closure"] = request.closure
             db.execute("INSERT INTO milestones VALUES(?,?)", (key, encode(row)))
     require(row["revision"] == request.revision and row["areas"] == list(areas)
-            and row["project"] == store.key and row["action"] == "run", "reservation mismatch")
-    if row["phase"] in ("complete", "delivered", "outcome") and not request.reserve_only:
+            and row["project"] == store.key and row["action"] == "run"
+            and row.get("closure") == request.closure, "reservation mismatch")
+    if row["phase"] in ("complete", "delivered", "outcome", "saved", "dispatched", "acknowledged") and not request.reserve_only:
         require(request.correction_checkpoint in (None, row["checkpoint"]), "correction checkpoint mismatch")
         return row
     if request.correction_checkpoint is not None:
@@ -197,6 +221,48 @@ def deliver_outcome(store, db, claim, deliver):
         advance(db, claim, phase="delivered", delivery=delivery, result=result)
 
 
+def closure_payload(result, delivery, reservation):
+    public = {field: result[field] for field in ("status", "stop", "remaining", "paths", "report") if field in result}
+    return dict(public, status=result.get("status", "UNKNOWN"), iterations=delivery["iterations"],
+                missing_count=len(result.get("missing", ())), delivery_id=delivery["id"], reservation=reservation)
+
+
+def deliver_closure(store, db, claim, receiver):
+    """Save the result, dispatch its exact bytes once and wait for a separate receipt."""
+    from .dreamon_run import _runs
+    from kb.dreamon_report import render
+
+    guard(db, claim)
+    if claim["phase"] == "outcome":
+        result = dict(claim["result"])
+        if claim["runner"]:
+            match = next(_runs(db, ident=claim["runner"]), None)
+            require(match and match["id"] == claim["runner"] and match.get("reservation") == claim["id"],
+                    "reconcile selected closure runner")
+            report = render(store.project, [match], persist=True, selected=True)
+            result["paths"] = report["paths"]
+        else:
+            report = render(store.project, [])
+        result["report"] = report["markdown"]
+        ident = digest([store.key, claim["id"], claim["runner"]])
+        delivery = dict(id=ident, state="saved", recipient=claim["closure"]["receiver"],
+                        iterations=report["stats"]["iterations"])
+        delivery["sha256"] = digest(encode(closure_payload(result, delivery, claim["id"])))
+        with db:
+            advance(db, claim, phase="saved", delivery=delivery, result=result)
+    if receiver is None:
+        return
+    delivery = dict(claim["delivery"])
+    require(getattr(receiver, "recipient_id", None) == delivery["recipient"],
+            "closure receiver differs from the authorization")
+    guard(db, claim)
+    landed = receiver(closure_payload(claim["result"], delivery, claim["id"]))
+    require(landed == delivery["sha256"], "closure receiver bytes differ")
+    delivery["state"] = "dispatched"
+    with db:
+        advance(db, claim, phase="dispatched", delivery=delivery)
+
+
 def dispatch(store, db, request, areas, invoke, deliver):
     state = store.snapshot()
     require(policy.resolve(store, state)["harness"], "harness off")
@@ -214,7 +280,9 @@ def dispatch(store, db, request, areas, invoke, deliver):
             return dict(claim, recovery=result)
         if claim["phase"] == "started":
             outcome(store, db, claim, result)
-    if claim["phase"] == "outcome":
+    if request.closure is not None and claim["phase"] in ("outcome", "saved"):
+        deliver_closure(store, db, claim, deliver)
+    elif claim["phase"] == "outcome":
         deliver_outcome(store, db, claim, deliver)
     return claim
 
@@ -226,11 +294,25 @@ def complete(store, receipt, report, evidence):
         db.execute("BEGIN IMMEDIATE")
         guard(db, receipt)
         row = read(db, receipt["id"])
-        require(row["phase"] == "delivered", "missing report delivery")
+        required = "acknowledged" if row.get("closure") else "delivered"
+        if row["phase"] == "complete" and row.get("closure"):
+            require(all(path.resolve() == path and path.is_relative_to(store.project) and path.is_file()
+                        for path in (report, evidence))
+                    and row["handoff"] == digest(report.read_bytes()) and row["evidence"] == digest(evidence.read_bytes()),
+                    "completion evidence differs")
+            return row
+        require(row["phase"] == required, "missing report delivery acknowledgment")
         for path in (report, evidence):
             require(path.resolve() == path and path.is_relative_to(store.project) and path.is_file()
                     and row["id"] in path.read_text(), "missing handoff evidence")
         require(json.loads(evidence.read_bytes()) == row, "different handoff receipt")
+        if row.get("closure"):
+            from .wave_closure import _file, inbox
+
+            delivery = row["delivery"]
+            require(row["result"]["report"] in report.read_text() and
+                    digest(_file(inbox(store, delivery["id"]), 8 * 1024 * 1024)) == delivery["sha256"],
+                    "closure handoff differs from the acknowledged report")
         advance(db, row, phase="complete", handoff=digest(report.read_bytes()),
                 evidence=digest(evidence.read_bytes()), completed=time.time())
         return row

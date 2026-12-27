@@ -244,8 +244,33 @@ def socket_folder():
     return folder
 
 
+def bound_classifier_identity():
+    """Use a separate classifier for the currently verified project runtime."""
+    folder = ROOT.parent
+    if folder.name != 'runtime' or folder.parent.name != '.engineering-skills':
+        return None
+    binding = folder.parent / 'binding.json'
+    try:
+        if binding.resolve() != binding:
+            return None
+        value = json.loads(binding.read_bytes())
+        project = binding.parent.parent
+        pins = value['code_sha256']
+        if (value.get('scope') != 'project' or value.get('code_binding_version') != 1
+                or project / value['runtime_path'] != ROOT
+                or any(hashlib.sha256((ROOT / path).read_bytes()).hexdigest() != pins.get(path)
+                       for path in ('harness/local_models.py', 'kb/model_worker.py', *CLASSIFIER_FILES))):
+            return None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return hashlib.sha256(os.fsencode(ROOT) + code_version().encode()).hexdigest()
+
+
 def socket_path(option):
-    return socket_folder() / f'{option}-{PROTOCOL}-{environment(option)}.sock'
+    namespace = environment(option)
+    if option == 'classifier' and (project := bound_classifier_identity()):
+        namespace = hashlib.sha256((namespace + project).encode()).hexdigest()[:12]
+    return socket_folder() / f'{option}-{PROTOCOL}-{namespace}.sock'
 
 
 def private_folder(folder):
@@ -258,9 +283,11 @@ def private_folder(folder):
     return folder
 
 
-def start(option):
+def start(option, *, expected=None):
     """Start the process of an option, except when it runs or starts already. Return at once."""
     path = socket_path(option)
+    if expected is not None and path != expected:
+        raise ValueError('project classifier namespace changed')
     folder = private_folder(path.parent)
     with open(path.with_suffix('.lock'), 'a') as lock:
         try:
@@ -430,13 +457,59 @@ def classify_loaded(text, timeout=0.25):
         return None
     try:
         version = code_version()
-        answer = exchange(socket_path('classifier'), dict(operation='classify_loaded', text=text, version=version,
-                                                            root=str(ROOT)), timeout)
+        path = socket_path('classifier')
+        deadline = time.monotonic() + timeout
+        ready = exchange(path, dict(operation='status', version=version), timeout)
+        remaining = deadline - time.monotonic()
+        if ready.get('same_code') is not True or remaining <= 0:
+            return None
+        answer = exchange(path, dict(operation='classify_loaded', text=text, version=version), remaining)
     except (OSError, ValueError):
         return None
     if answer.get('state') != 'ready':
         return None
     return dict(answer, worker_revision=version)
+
+
+def cached_classifier_directory():
+    """Resolve the existing cache ABI without entering the model's training loader."""
+    from importlib.metadata import version
+
+    digest = hashlib.sha256((ROOT / 'kb/request-examples.jsonl').read_bytes()
+                            + (ROOT / 'kb/request_model.py').read_bytes() + version('spacy').encode())
+    target = cache_folder() / 'models' / ('request-' + digest.hexdigest()[:16])
+    if not all(path.is_dir() and path.resolve() == path and path.stat().st_uid == os.getuid()
+               for path in (target, target / 'kinds', target / 'roles')):
+        raise ValueError('matching owner-local classifier cache unavailable')
+    return target
+
+
+def warm_cached_classifier(timeout=30):
+    """Explicitly warm the bound project classifier using only its verified existing cache."""
+    identity = bound_classifier_identity()
+    if not identity or not settings()['classifier']:
+        raise ValueError('bound project classifier is disabled or unverifiable')
+    cached = cached_classifier_directory()
+    path = socket_path('classifier')
+    revision = code_version()
+    message = dict(operation='warm_cached_classifier', cache_identity=cached.name, version=revision)
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        if bound_classifier_identity() != identity:
+            raise ValueError('project classifier runtime changed')
+        try:
+            response = exchange(path, message, min(remaining, 1))
+        except (FileNotFoundError, ConnectionError):
+            start('classifier', expected=path)
+        except (OSError, ValueError):
+            pass
+        else:
+            if response.get('state') == 'ready' and response.get('cache_identity') == cached.name:
+                return dict(response, project_classifier=identity, worker_revision=revision)
+            if response.get('error') or response.get('state') == 'other-version':
+                raise ValueError('cached project classifier refused the verified load')
+        time.sleep(min(0.05, remaining))
+    raise ValueError('cached project classifier did not become ready')
 
 
 def install(option, run=subprocess.run):

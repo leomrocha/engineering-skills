@@ -24,6 +24,18 @@ The [usage reader](../../harness/workflow_usage.py) joins the incident log and j
 
 The runner holds the project lock and records the start before reading work. A fresh milestone skips historical runner selection. Recovery selects its own runner by ID. Automatic collection reads only the newest receipt when a minimum interval applies. Ordinary manual commands search newest first for a matching interruption. Cumulative rendering still reads the complete ledger. For a confirmed interruption, inspect the original receipt and pass `resume=True` on that same milestone. A change to the input revision requires reconciliation. An idle result consumes the round. After delivery verify the Markdown handoff and the exact JSON receipt, then call `complete` with both paths. A failed delivery needs only report recovery. Never supply a replacement sequence to retry a milestone.
 
+The Wave 11 closure uses the ordinary terminal command `eng_sk --session RECEIVER /eng_sk_dreamon run --wave-11 PHASE`. The owner-private authorization binds the project, actor, receiver, reviewed Git revision and loaded runtime. Use `reserve`, then one `dispatch`. The project selector refuses another reservation for the same project and wave. Recovery reopens the same saved outcome and delivery ID. The owner-private receiver reads the exact dispatched bytes before it supplies `acknowledge --delivery ID --sha256 DIGEST`. Complete the closure with the separate `complete --report PATH --evidence PATH` check. A saved report without a matching receiver stays incomplete. Recheck both automatic-run settings before switching runtime or handling queued work. The closure operates under the project's review-only settings.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Reserved
+    Reserved --> Running: authorized dispatch
+    Running --> Saved: one recorded outcome
+    Saved --> Dispatched: owner-private receiver inbox
+    Dispatched --> Acknowledged: confirm exact received bytes
+    Acknowledged --> Complete: verify report and receipt
+```
+
 Match each journal observation to the authorized target. Only [the effect handler](../../harness/dreamon_effect.py) may apply or recover a DreamOn correction. Obtain the exact grant after the checkpoint. Check the original failure, unaffected behavior, counterexample and real caller. A missing grant leaves the proposal available for review.
 
 ## Component map

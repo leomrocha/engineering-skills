@@ -5,6 +5,7 @@ from decimal import Decimal
 import json
 import math
 import os
+from pathlib import Path
 import re
 import resource
 import stat
@@ -17,7 +18,7 @@ from . import capture, dreamon, incidents, policy, reported_work, workflow_usage
 from . import dreamon_milestone as milestone
 from . import dreamon_assistance as assistance
 from .commands import AREAS
-from .state import Store, digest, encode, private, require, unique_object
+from .state import Store, digest, encode, private, project_binding, require, unique_object
 
 STAGES = ("capture", "consolidate", "analyse", "propose", "implement")
 FLAGS = dict(analyse=True, propose=False, implement=False)
@@ -1059,6 +1060,24 @@ def run_budget(store, automatic):
     return budget
 
 
+def _worker_runtime_pin(store):
+    loaded = Path(__file__).resolve().parents[1]
+    try:
+        binding = project_binding(store.project)
+        current_code = digest(Path(__file__).read_bytes())
+        if binding is None:
+            return current_code
+        raw = binding.read_bytes()
+        record = json.loads(raw, object_pairs_hook=unique_object)
+        if (binding.parent.parent != store.project or store.project / record["runtime_path"] != loaded
+                or record["code_binding_version"] != 1
+                or record["code_sha256"].get("harness/dreamon_run.py") != current_code):
+            return None
+        return digest([digest(raw), current_code])
+    except FAULTS:
+        return None
+
+
 def worker_ticket(store, state=None, resolved=None):
     state = store.snapshot() if state is None else state
     resolved = policy.resolve(store, state) if resolved is None else resolved
@@ -1070,7 +1089,7 @@ def worker_ticket(store, state=None, resolved=None):
     except FAULTS:
         capture_pin = None
     return dict(policy=resolved["revision"], capture=capture_pin, full=automatic_full(state),
-                generation=saved.get("worker_generation", 0), areas={
+                runtime=_worker_runtime_pin(store), generation=saved.get("worker_generation", 0), areas={
                     area: digest([options(state, area), saved.get("areas", {}).get(area, {}).get("worker_generation", 0)])
                     for area in AREAS})
 
@@ -1086,7 +1105,10 @@ def worker_access(store, action, ticket, areas, state, resolved):
         return "off", []
     if current["capture"] is None:
         return "capture_off", []
-    if (not ticket or any(ticket.get(key) != current[key] for key in ("policy", "capture", "full", "generation"))):
+    if current["runtime"] is None:
+        return "worker_runtime_unavailable", []
+    if (not ticket or any(ticket.get(key) != current[key]
+                          for key in ("policy", "capture", "full", "generation", "runtime"))):
         return "worker_superseded", []
     keep = [area for area in active if ticket.get("areas", {}).get(area) == current["areas"][area]]
     return (None, keep) if keep else ("worker_superseded", [])

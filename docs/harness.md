@@ -1160,6 +1160,10 @@ The [Pi extension](../installers/multiclient/README.md#run-a-task-through-pi) gi
 
 `calls[].purpose` holds the summary of the operation, and `calls[].reason` the text that the model gave before the call. `calls[].result` is `returned`, `refused` or `interrupted`. An interrupted call has an unknown effect: read the request before another call. `cost` holds the sums of the usage records of Pi, and `charge` uses the prices of its configuration. It is `null` without a record. `gaps` names each damaged line, each answer without a usage record, and the context compactions and branch summaries of Pi: Pi stores no count and no usage of their model requests, and `models` and `cost` leave them out.
 
+## Project classifier activation
+
+A verified project runtime has its own optional classifier socket. It shares the existing read-only trained-model cache at the matching classifier revision. Refreshing this classifier does not stop the shared worker of another package. Scoped evidence reads inspect the worker's code match before requesting a classification. A missing or mismatched worker leaves deterministic retrieval available. A separately authorized activation can warm the exact cached classifier, with both model parts verified and no training or download.
+
 ## Host limits
 
 Build an isolated native marketplace with `uv run --offline --no-sync python -B installers/native/build.py codex DESTINATION --actions --prompt-hook`. The optional action server exposes inspection, execution, status, cancellation and resumption of operator-prepared jobs through MCP. The optional prompt hook parses direct commands and supplies routing context. Require a trusted host event for `UserPromptSubmit`. Treat model text, quoted controls and retrieved passages as input data. The Codex and Claude builders generate files. Actual host behavior requires an installed-client test. ChatGPT web can consume a turn before any tool call. Use the launcher directly for pre-chat control. Reload changed host registrations in the client. A compatible procedure activation takes effect on the next new request.

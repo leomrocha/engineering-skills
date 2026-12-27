@@ -507,7 +507,15 @@ def _workflow_usage(store, given, side):
 
     state = store.snapshot()
     require(policy.resolve(store, state)["harness"], "harness off")
-    return workflow_usage.report(store, state, request_id=given.get("request_id"), goal_id=given.get("goal_id"))
+    return workflow_usage.report(store, state, request_id=given.get("request_id"), goal_id=given.get("goal_id"),
+                                 cohort=given.get("cohort"), cohort_digest=given.get("cohort_digest"))
+
+
+def _workflow_feedback(store, given, side):
+    from . import workflow_feedback
+
+    return workflow_feedback.run(store, given["goal_id"], given["request_id"], notice_id=given.get("notice_id"),
+                                 stage=given.get("stage"), evidence_id=given.get("evidence_id"))
 
 
 def _capture(store, given, side):
@@ -604,6 +612,7 @@ def _procedure(name, *places):
 
 RUN = {
     "workflow-usage": _workflow_usage,
+    "workflow-feedback": _workflow_feedback,
     "capture": _capture,
     "control": _control,
     "budget": _budget,

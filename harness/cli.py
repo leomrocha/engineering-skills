@@ -902,6 +902,17 @@ def main(argv=None):
     raw_args = sys.argv[1:] if process_entry else list(argv)
     first = 2 if raw_args[:1] == ["--session"] else 0
     direct_dreamon = raw_args[first:first + 1] == [catalogue.DREAMON_SLASH]
+    if direct_dreamon and raw_args[first + 1:first + 3] == ["run", "--wave-11"]:
+        from .wave_closure import command
+
+        try:
+            receiver = raw_args[1] if first else None
+            receipt = command(Store(session=receiver), raw_args[first + 3:])
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            print(json.dumps(dict(status="BLOCKED", reason=str(error))))
+            return 1
+        print(json.dumps(receipt, ensure_ascii=False))
+        return 0
     argv = slash_arguments(raw_args)
     if argv[:1] == ["benchmark"]:
         from .benchmark.commands import main as benchmark

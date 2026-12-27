@@ -435,7 +435,8 @@ class RefusalTests(Host):
         reader.start()
         self.addCleanup(reader.stop)
         given = {
-            "workflow-usage": {}, "stage": dict(data={}), "report": dict(data=dict(sections=[])), "plan": dict(data={}),
+            "workflow-usage": {}, "workflow-feedback": dict(goal_id="goal", request_id="wait"),
+            "stage": dict(data={}), "report": dict(data=dict(sections=[])), "plan": dict(data={}),
             "evaluate": dict(resource="a", revision=1, snapshot="b", scope="c", data=dict(facts={})), "route": dict(role="mechanical-engineer"),
             "dispatch": dict(data=dict(request_id="m", task="t", input={})), "activate": dict(operation=name, revision=revision, reviewer="r"),
             "rollback": dict(operation=name, previous=revision, reviewer="r", to_inactive=True),

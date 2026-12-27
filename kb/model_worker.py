@@ -94,6 +94,20 @@ class Worker:
                 return request_model.load(local_models.cache_folder() / 'models')
         return self.parts.get('classifier', make)
 
+    def cached_classifier(self, cache_identity):
+        target = local_models.cached_classifier_directory()
+        if cache_identity != target.name:
+            raise ValueError('classifier cache identity differs')
+        def make():
+            import request_model
+            with self.import_lock:
+                confirmed = local_models.cached_classifier_directory()
+                if confirmed != target:
+                    raise ValueError('classifier cache changed during load')
+                spacy = request_model.import_spacy()
+                return request_model.RequestModel(*(spacy.load(target / name) for name in ('kinds', 'roles')))
+        return self.parts.get('classifier', make)
+
     def searcher(self):
         def make():
             with self.import_lock:
@@ -126,6 +140,13 @@ class Worker:
             for row in message.get('searches', []):
                 threading.Thread(target=self.warm_search, args=(row,), daemon=True).start()
             return dict(state='ready')
+        if operation == 'warm_cached_classifier':
+            if local_models.bound_classifier_identity() is None:
+                raise ValueError('cached warm requires the verified project worker')
+            model = self.cached_classifier(message['cache_identity'])
+            if model is None:
+                return dict(state='loading')
+            return dict(state='ready', cache_identity=message['cache_identity'])
         if operation == 'classify_loaded':
             with self.parts.lock:
                 model = self.parts.values.get('classifier')

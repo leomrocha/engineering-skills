@@ -30,7 +30,21 @@ def _revision_keys(store, state, request_id):
     return {}
 
 
-def report(store, state, *, request_id=None, goal_id=None):
+def report(store, state, *, request_id=None, goal_id=None, cohort=None, cohort_digest=None):
+    """Report the ordinary usage window and optionally the independent declared comparison."""
+    from .state import require
+
+    require((cohort is None) == (cohort_digest is None), "comparison requires cohort ID and SHA-256")
+    require(cohort is None or request_id is None and goal_id is None, "a declared comparison has its own population")
+    result = _report(store, state, request_id=request_id, goal_id=goal_id)
+    if cohort is not None:
+        from . import wave_measurements
+
+        result["declared_comparison"] = wave_measurements.report(store, cohort, cohort_digest)
+    return result
+
+
+def _report(store, state, *, request_id=None, goal_id=None):
     rows, diagnostics = incidents.events(store)
     revisions = _revision_keys(store, state, request_id)
     # events() already collapses exact duplicates within a project and session.
