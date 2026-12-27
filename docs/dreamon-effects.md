@@ -57,6 +57,8 @@ When a call stops before the commit, retry `/eng_sk_dreamon implement` for the s
 
 When a call stops after the commit, the next call can verify the exact commit against the original receipt and patch. The bridge can report the earlier commit even after the grant expires. It never repeats that commit. If a receipt lacks valid evidence, preserve the files and compare the private receipt, original proposal and Git history before retrying. Independent review remains available. If the current Git HEAD or changed files cannot establish the previous effect, DreamOn reports the condition for review. The bridge does not reverse an ambiguous working-tree change. If the sandbox is unavailable, the bridge stops before applying the patch.
 
+Run the bound project command through its validated project Python environment. The test launcher checks that the project binding pins the loaded runtime and accepts packages only from the approved environment or Python base runtime. The sandbox mounts the runtime and installed packages without exposing the owning project. If runtime validation fails, restore the project binding or environment before retrying the same correction.
+
 DreamOn uses one elapsed-time budget for both sandbox runs. Each test run uses the remaining time or the existing sandbox test limit, whichever is smaller. DreamOn checks the caller's current budget again before writing the effect receipt and applying the patch. Receipt reconciliation can report an earlier commit after the budget runs out.
 
 ### Challenge an assisted fix
