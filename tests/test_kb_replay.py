@@ -260,6 +260,52 @@ class Replay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "absent"):
             prepare(dict(image, file_sha256=hashlib.sha256(parent.read_bytes()).hexdigest()))
 
+    def test_html_conversion_keeps_language_separate_from_register(self):
+        source = self.root / "paper.html"
+        source.write_text('<html lang="en"><body><p>Joinery details</p></body></html>')
+        self.register.write_text(json.dumps(dict(self.entry, path=source.name, language="ja")) + "\n")
+        result = discovery.prepare_many(self.register, self.root / "selection")
+        manifest, records = discovery._validated_batch(result["items"][0]["batch"])
+        row, = [r for r in records if r["content"]]
+        self.assertEqual((row["language_candidate"], row["language_declared"], row["language_reviewed"]),
+                         ("en", "ja", ""))
+        self.assertEqual(manifest["evidence"]["extraction"]["parser"], "Docling")
+
+    def test_html_conversion_failure_keeps_body_language_and_source_proof(self):
+        import hashlib
+        import extract
+        from unittest.mock import patch
+        source = self.root / "paper.html"
+        source.write_text('<html lang="en"><head><title>Title</title><style>css</style></head>'
+                          '<body>Joinery &amp; 木材<script>secret</script><img src="data:image/png;base64,abc">'
+                          '<template>sample</template><div hidden>concealed</div></body></html>')
+        self.register.write_text(json.dumps(dict(self.entry, path=source.name)) + "\n")
+        out = self.root / "selection"
+        with patch.object(extract, "convert_other", side_effect=ModuleNotFoundError("missing converter")):
+            result = discovery.prepare_many(self.register, out)
+            batch = Path(result["items"][0]["batch"])
+            manifest, records = discovery._validated_batch(batch)
+            row, = [r for r in records if r["content"]]
+            self.assertEqual(row["content"].strip(), "Joinery & 木材")
+            self.assertEqual((row["language_candidate"], row["language_declared"], row["language_reviewed"]),
+                             ("en", "", ""))
+            proof = manifest["evidence"]["extraction"]
+            self.assertIn("ModuleNotFoundError", proof["reason"])
+            self.assertEqual(proof["method"], "passages.normalize_html")
+            self.assertEqual(proof["source_sha256"], hashlib.sha256(source.read_bytes()).hexdigest())
+            self.assertEqual(proof["text_sha256"], hashlib.sha256(row["content"].encode()).hexdigest())
+            self.assertEqual(manifest["discovery_status"], "partial")
+            old = dict(method="kb/extract.py", status="partial", reason="source extraction produced no manifest entry")
+            manifest["evidence"]["extraction"] = old
+            (batch / "discovery-batch.json").write_text(json.dumps(manifest))
+            self.assertEqual(discovery.prepare_many(self.register, out, resume=True)["prepared"], 1)
+            updated, _ = discovery._validated_batch(batch)
+            self.assertIn(old, updated["evidence"]["extraction_history"].values())
+        discovery.import_batch(self.db, batch)
+        with closing(self.connection()) as db:
+            self.assertTrue(discovery.search_discoveries(db, {"term":"Joinery"})[0])
+            self.assertFalse(discovery.search_discoveries(db, {"term":"concealed"})[0])
+
     def test_exact_removal(self):
         for edition in ('first', 'second'):
             discovery.import_batch(self.db, self.batch(edition, {}, edition_id=edition))

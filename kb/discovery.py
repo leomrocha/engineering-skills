@@ -197,13 +197,16 @@ def _archive_identity(previous, incoming, manifest):
 
 
 def _merge_source_evidence(previous, incoming, digest):
-    """Retain the unsupported-reader result when the same member gains a line reader."""
+    """Retain prior failed extraction evidence when a fallback recovers the same source."""
     prior = previous.get('extraction', {})
     current = incoming.get('extraction', {})
     if isinstance(current, dict) and isinstance(prior, dict):
+        member = (prior.get('extraction_class') == 'unsupported' and current.get('method') == 'utf8-lines'
+                  and prior.get('source_sha256') == digest)
+        html = (prior.get('reason') == 'source extraction produced no manifest entry'
+                and current.get('method') == 'passages.normalize_html')
         if (digest and prior.get('method') == 'kb/extract.py' and prior.get('status') == 'partial'
-                and prior.get('extraction_class') == 'unsupported' and current.get('method') == 'utf8-lines'
-                and prior.get('source_sha256') == current.get('source_sha256') == digest):
+                and current.get('source_sha256') == digest and (member or html)):
             # Reject conflicting declarations even when changing reader.
             for field in prior.keys() & current.keys() - {'method', 'reason', 'status', 'extraction_class'}:
                 if prior[field] != current[field]:
@@ -1054,8 +1057,28 @@ def _extract_records(entry, source_list, batch, source_kind):
         manifest = extract.read_manifest(out)
         extracted = next((item for item in manifest.get('files', []) if item.get('id') == entry['id']), None)
         if extracted is None:
-            return None, {'method': 'kb/extract.py', 'status': 'partial',
-                          'reason': 'source extraction produced no manifest entry'}
+            reason = manifest.get('not_read', {}).get(str(entry['id'])) or 'source extraction produced no manifest entry'
+            evidence = dict(method='kb/extract.py', status='partial', reason=reason)
+            if source_path.suffix.lower() not in {'.html', '.htm'} or not reason.startswith('conversion failed:'):
+                return None, evidence
+            data = source_path.read_bytes()
+            evidence.update(method='passages.normalize_html', source_sha256=hashlib.sha256(data).hexdigest(),
+                            primary='kb/extract.py', parser='html.parser.HTMLParser')
+            try:
+                source = data.decode('utf-8-sig')
+            except UnicodeDecodeError:
+                return None, dict(evidence, recovery='Review source encoding before extracting HTML text.')
+            parser = passages.BodyText()
+            text, _ = passages.normalize_html(source, parser=parser)
+            evidence.update(html_lang=parser.language, text_sha256=hashlib.sha256(text.encode()).hexdigest())
+            if not text.strip():
+                return None, dict(evidence, recovery='Inspect the saved HTML for static body text.')
+            rows = [dict(locator=f'HTML body, part {n}', content=part,
+                         language_candidate=parser.language, discovery_status='partial',
+                         text_status='extracted_text', ocr_status='not_applicable',
+                         evidence=dict(evidence, span_sha256=hashlib.sha256(part.encode()).hexdigest()))
+                    for n, part in enumerate(page_parts(text), 1)]
+            return rows, evidence
         evidence = {'method': 'kb/extract.py', 'extraction_class': extracted.get('class'),
                     'source_sha256': extracted.get('source_sha256')}
         if extracted.get('rows'):
@@ -1077,6 +1100,15 @@ def _extract_records(entry, source_list, batch, source_kind):
             docling_path = out / extracted['docling']
             digest, _, _, spans, normalized = cut_text(docling_path)
             evidence['docling_sha256'] = digest
+            if source_path.suffix.lower() in {'.html', '.htm'}:
+                parser = passages.BodyText()
+                with source_path.open(encoding='utf-8-sig', errors='replace') as stream:
+                    while chunk := stream.read(4096):
+                        parser.feed(chunk)
+                        if parser.language or parser.parts:
+                            break
+                evidence.update(parser='Docling', html_lang=parser.language,
+                                text_sha256=hashlib.sha256(normalized.encode()).hexdigest())
             page_rows = []
             for span in spans:
                 page = span.get('page')
@@ -1088,7 +1120,7 @@ def _extract_records(entry, source_list, batch, source_kind):
                     place = {'part': number, 'parts': len(parts)} if len(parts) > 1 else {}
                     page_rows.append({'locator': f'{locator}, part {number}' if place else locator,
                                       'page_number': page if type(page) is int else None,
-                                      'content': part, 'language': entry.get('language', ''),
+                                      'content': part, 'language': evidence.get('html_lang', entry.get('language', '')),
                                       'text_status': 'native_text_candidate' if source_kind == 'pdf' else 'extracted_text',
                                       'ocr_status': 'pending' if source_kind == 'pdf' else 'not_applicable',
                                       'evidence': {**evidence, 'span_sha256': span['span_sha256'], **place}})

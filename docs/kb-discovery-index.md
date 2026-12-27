@@ -36,6 +36,8 @@ uv run --offline --no-sync python -B kb/discovery.py prepare-many \
 
 The producer's page `language` remains `language_candidate`. The source-list `language` remains `language_declared`. Only a review row matching the source ID, source digest, physical page and raw extraction digest sets `language_reviewed` and the filterable `language`. A reviewed `mul` page can therefore retain its original `fr` heuristic candidate.
 
+When HTML conversion fails, discovery reads the saved UTF-8 page with the local HTML parser. It retains the conversion failure, source digest, normalized text digest and per-part digest. The HTML language attribute is a candidate. The register supplies the declared language. Static body text excludes scripts, styles, templates and hidden elements. The result remains partial because the parser does not run scripts or render CSS. A missing body or invalid encoding requires review of the original file.
+
 Image sources retain source metadata and an OCR-pending state; this command does not run OCR. Page inventory statuses describe extraction coverage and do not certify text fidelity. A prepared `native_text_verified` row requires explicit review evidence.
 
 ## Importing prepared records

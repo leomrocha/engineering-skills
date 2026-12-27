@@ -209,9 +209,42 @@ def _lines(raw):
     return out
 
 
-def normalize_html(source):
+class BodyText(_Html):
+    """Exclude non-body and hidden subtrees when recovering static HTML search text."""
+    def __init__(self):
+        super().__init__()
+        self.language = ""
+        self.hidden = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "html" and not self.language:
+            self.language = (values.get("lang") or "").strip()
+        if tag in {"head", "title", "template", "script", "style", "noscript"} or (
+                "hidden" in values and tag not in {"area", "base", "br", "col", "embed", "hr", "img",
+                                                  "input", "link", "meta", "param", "source", "track", "wbr"}):
+            self.hidden.append(tag)
+        elif self.hidden and tag == self.hidden[-1]:
+            self.hidden.append(tag)
+        elif not self.hidden:
+            super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if self.hidden:
+            if self.hidden[-1] == tag:
+                self.hidden.pop()
+        else:
+            super().handle_endtag(tag)
+
+    def handle_data(self, data):
+        if not self.hidden:
+            super().handle_data(data)
+
+
+def normalize_html(source, *, parser=None):
     """Return (text, heading marks). A mark has level, anchor and the line number of the heading."""
-    parser = _Html()
+    if parser is None:
+        parser = _Html()
     parser.feed(source)
     parser.close()
     raw = ''.join(parser.parts)
