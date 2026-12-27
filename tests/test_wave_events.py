@@ -204,6 +204,24 @@ class WaveEvents(unittest.TestCase):
         self.assertEqual(view["scopes"][0]["metrics"]["encoded_input_bytes"]["known"][0]["amount"], 74)
         self.assertEqual(view["replay"]["retained_without_input"], [bad["path"]])
 
+    def test_wave_filters_preserve_cross_scope_conflicts_and_revisions(self):
+        self.record("base", metrics={"input_tokens": amount(3, "tokens")})
+        self.record("revision", 1, corrects="base", metrics={"input_tokens": amount(5, "tokens")})
+        self.record("overlap", 1, scope="tracked")
+        self.record("overlap", 1, scope="tracked-other")
+        self.record("tool", 1, scope={"operation": "lookup"})
+        self.record("later", 2)
+        self.cli("build")
+        view = self.cli("wave", "--scope", "tracked", "--since", TIMES[1], "--cutoff", TIMES[1])
+        self.assertEqual(view["conflicts"], ["overlap"])
+        self.assertEqual(view["effective_events"], 1)
+        self.assertEqual(view["scopes"][0]["metrics"]["input_tokens"]["known"][0]["amount"], 5)
+        self.assertEqual([r["event_id"] for r in view["late"]], ["later"])
+        self.assertNotIn("tracked-other", json.dumps(view))
+        self.assertEqual(self.cli("wave", "--operation", "lookup")["receipts"], 1)
+        self.assertEqual(self.cli("wave", "--scope", "tracked", "--scope", "tracked-other")["receipts"], 5)
+        self.cli("wave", "--since", TIMES[2], "--cutoff", TIMES[0], status=1)
+
     def test_lost_database_replays_partial_events_and_corrections(self):
         self.record("original")
         self.record("update", 1, corrects="original", metrics={"disk_write_bytes": amount(40)})

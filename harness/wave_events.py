@@ -411,21 +411,45 @@ def native_usage(root, path, session, turns, cutoff):
     return result
 
 
-def summarize(records, *, cutoff=None):
+def summarize(records, *, cutoff=None, since=None, scopes=None, operation=None):
     """Reconstruct known attempt totals. The ledger does not prove a complete Wave census."""
     cutoff_time = _time(cutoff) if cutoff is not None else None
+    start = _time(since) if since is not None else None
+    if start and cutoff_time and start > cutoff_time:
+        raise ValueError("receipt interval starts after the cutoff")
+    selected = []
+    labels = tuple(scopes or ())
+
+    def matches(event):
+        scope = event.get("scope")
+        return ((not labels or scope in labels)
+                and (operation is None or isinstance(scope, dict) and scope.get("operation") == operation)
+                and (start is None or _time(event["recorded_at"]) >= start))
+
     groups, late, fallbacks = defaultdict(dict), [], []
     for entry in sorted(records, key=lambda row: (_time(row["event"]["recorded_at"]), row["path"])):
         event = entry["event"]
+        after = cutoff_time is not None and _time(event["recorded_at"]) > cutoff_time
+        if not after:
+            # Resolve identity across the whole ledger before narrowing the view.
+            groups[event["event_id"]].setdefault(_subject(event), event)
+        if not matches(event):
+            continue
+        selected.append(entry)
         if event.get("capture_errors"):
             fallbacks.append(dict(event_id=event["event_id"], path=entry["path"], errors=event["capture_errors"]))
-        if cutoff_time is not None and _time(event["recorded_at"]) > cutoff_time:
+        if after:
             late.append(dict(event_id=event["event_id"], path=entry["path"], recorded_at=event["recorded_at"]))
-        else:
-            groups[event["event_id"]].setdefault(_subject(event), event)
     events, conflicts, unresolved = _effective(groups)
-    conflicted = [event for key in conflicts for event in groups[key].values()]
+    events = [event for event in events if matches(event)]
+    conflicts = [key for key in conflicts if any(map(matches, groups[key].values()))]
+    unresolved = [key for key in unresolved if any(map(matches, groups[key].values()))]
+    conflicted = [event for key in conflicts for event in groups[key].values() if matches(event)]
     # Branches do not pick a correction as the current fact. The prior event remains visible.
+    selection = {}
+    if labels or operation is not None or start is not None:
+        selection = dict(selection=dict(scopes=list(labels), operation=operation, since=since),
+                         events=[r for r in selected if not cutoff_time or _time(r["event"]["recorded_at"]) <= cutoff_time])
     scopes = []
     scope_keys = {_encode(event.get("scope")) for event in events + conflicted}
     for key in sorted(scope_keys):
@@ -436,6 +460,6 @@ def summarize(records, *, cutoff=None):
                            unassigned_events=[row["event_id"] for row in rows if not row.get("attempt_id")],
                            scope_observations=[dict(event_id=row["event_id"], metrics=row["metrics"])
                                                for row in rows if not row.get("attempt_id") and row["metrics"]]))
-    return dict(cutoff=cutoff, receipts=len(records), effective_events=len(events), conflicts=conflicts,
+    return dict(**selection, cutoff=cutoff, receipts=len(selected), effective_events=len(events), conflicts=conflicts,
                 unresolved_corrections=unresolved, late=late, capture_fallbacks=fallbacks, scopes=scopes,
                 whole_wave_totals=None, coverage="recorded_observations_only")
