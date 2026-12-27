@@ -39,7 +39,7 @@ def decision(db,resource,args):
     """The evaluation of one resource with its three flags (harness/flags.py). A date changes no outcome. A withdrawn rule or source,
     and a cited statement that a withdrawn one supersedes, give no PASS: the outcome is UNKNOWN, and
     result_with_withdrawn_records keeps the computed one."""
-    from harness.flags import QUESTION_DATE, flags, missing_text, sentence
+    from harness.flags import QUESTION_DATE, flags, missing_text, sentence, unread_date
     proof=None
     rule=resource.get('rule')
     if rule:
@@ -76,8 +76,11 @@ def decision(db,resource,args):
     # The sentence of the flags names the state, and the notes name each missing item one time.
     answer.update(as_of=asked,information=state['information'],missing=state['missing'],validity=state['validity'],
                   withdrawn_records=withdrawn,text=' '.join([sentence(dict(state,missing=[])),*notes]))
-    if asked and state['validity'][0]['validity'] in DATE_APPLICABILITY:
-        answer['date_applicability']=DATE_APPLICABILITY[state['validity'][0]['validity']]
+    if asked and not unread_date(asked):
+        # Applicability requires the resource and every pinned rule on its proof path.
+        dates={DATE_APPLICABILITY.get(row['validity'],'unknown') if not row.get('unread') else 'unknown'
+               for row in state['validity']}
+        answer['date_applicability']='outside' if 'outside' in dates else 'inside' if dates=={'inside'} else 'unknown'
     open_dates=any(row['validity'] not in ('VALID','NO_DATE_IN_SOURCE') for row in state['validity'])
     if withdrawn or doubted or computed=='PASS' and (notes or open_dates):
         branch=answer['next_action'] if computed!='PASS' else resource.get('branches',{}).get(answer['outcome'])
