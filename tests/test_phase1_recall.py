@@ -753,7 +753,7 @@ class RelatedWorkTests(RecallProject):
     def ask(self, prompt, **event):
         event.setdefault("host_capabilities", {"context_bytes": operations.MAX_HOOK_BYTES})
         reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt, **event))
-        self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
+        self.assertLessEqual(operations.hook_size(reply), event["host_capabilities"]["context_bytes"])
         self.assertNotIn(SECRET, json.dumps(reply))
         text = reply.get("hookSpecificOutput", {}).get("additionalContext", "")
         for lead in ("Earlier work: ", "Routing decision: "):

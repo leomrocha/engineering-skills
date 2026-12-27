@@ -893,7 +893,9 @@ def continuation_revisions(store, state, scope, *, verify_sources):
             row = None
         method = None
         if collection == "jobs" and isinstance(row, dict):
-            method = state.get("active", {}).get(row.get("operation"))
+            operation = row.get("operation")
+            if isinstance(operation, str):
+                method = state.get("active", {}).get(operation)
             if ident in scope["effects"]:
                 # Claim and progress may follow resolution. Input and authority still need the same revision.
                 fields = ("request", "operation", "input_digest", "stage_ref", "revision", "policy_revision", "cancel_requested")

@@ -429,9 +429,17 @@ class HookTests(Recovery):
     def test_two_causes_of_one_task_give_two_rows_and_one_reference(self):
         self.add("one", gap="second", failed_attempts=self.attempts("first", "second"))
         self.write(self.state)
-        reply = self.ask(f"Audit the {SUBJECTS[0]}.")
+        reply = self.ask(f"Audit the {SUBJECTS[0]}.", host_capabilities={"context_bytes": 8192})
         self.assertEqual([row.get("cause") for row in reply["recall"]][:2], ["second", "first"])
         self.assertEqual((reply["recall_total"], reply["more_references"]), (2, False))
+
+        compact = self.ask(f"Audit the {SUBJECTS[0]}.", host_capabilities={"context_bytes": 4096})
+        self.assertEqual(compact["recall_total"], 2)
+        next_command = shlex.split(compact["recall_next"])[1:]
+        actual = self.cli(*next_command)
+        self.assertEqual({row["cause"] for row in actual["context"]["failures"]["groups"]["items"]}, {"first", "second"})
+        self.assertEqual({row["task"] for row in actual["context"]["failures"]["items"]}, {"one"})
+
 
     def test_a_counterexample_comes_after_the_causes(self):
         self.procedure("m", dict(input={}, reason="a wet joint"))
