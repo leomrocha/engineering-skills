@@ -48,6 +48,8 @@ python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --request-
 python -B .engineering-skills/run.py scripts/eng_sk.py workflow-usage --goal-id GOAL_ID
 ```
 
+Use `operations.by_operation` for the purpose, attempts, transitions, outcomes and timing of each operation. The purpose comes from the current command catalog or the report writer role. A start and return with the same attempt identity count once. `RETURNED` records delivery by the producer. Only a recorded verification yields `VERIFIED`. Conflicting terminal outcomes count as `CONFLICT` and a lone start counts as `UNCLOSED`. Compare `timed` with `attempts` before using the sum. The existing caller, request and goal counts describe transitions.
+
 The observation window includes reads. Use `read_timing` for the whole selection and `read_timing.by_family` for each family. Compare `timed` with `calls`. The report sums known durations in `observed_s` and gives `elapsed_s` only with complete timing. Concurrent reads can overlap. These sums measure work, not time to success.
 
 Use `dispatch_usage.token_subtotals` to read each token count across models. For example, an input row with `observed=120`, `measured=2` and `eligible=4` accounts for 120 input tokens from two of four attempts. Inspect `missing`, `invalid` and `conflicting` before comparing totals. The reader counts the valid canonical value once and uses an alias only when the canonical value lacks a valid count. A measured attempt can also carry a conflict or invalid alias. It reports `UNKNOWN` when no attempt supplies a usable value. A measured zero counts as an observation. Check the original response records for gaps. Do not retry a paid call to fill a reporting gap.

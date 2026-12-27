@@ -66,6 +66,23 @@ class WorkflowUsageTests(unittest.TestCase):
         self.assertEqual(result["submissions"], 1)
         self.assertNotIn("other", json.dumps(result))
 
+    def test_operation_outcomes_count_attempts_and_keep_unknowns(self):
+        for attempt, status, seconds in [
+                ("a", "STARTED", None), ("a", "RETURNED", 0), ("b", "FAILED", 1.25),
+                ("c", "VERIFIED", 2), ("d", "STARTED", None), ("e", "UNKNOWN", None),
+                ("f", "VERIFIED", None), ("f", "FAILED", None)]:
+            incidents.emit(self.store, "operation", request_id="job", operation="workflow-usage",
+                           attempt_id=attempt, status=status, elapsed_s=seconds)
+        result = self.run_cli("--request-id", "job")["operations"]
+        row = result["by_operation"]["workflow-usage"]
+        self.assertEqual(row["attempts"], 6)
+        self.assertEqual(row["transitions"], 8)
+        self.assertEqual(row["outcomes"], {"RETURNED": 1, "FAILED": 1, "VERIFIED": 1,
+                                           "UNCLOSED": 1, "UNKNOWN": 1, "CONFLICT": 1})
+        self.assertEqual((row["timed"], row["observed_s"], row["elapsed_s"]), (3, 3.25, "UNKNOWN"))
+        self.assertIn("workflow", row["purpose"])
+        self.assertEqual(self.run_cli("--request-id", "other")["operations"]["by_operation"], {})
+
     def test_uses_count_each_family_and_need_a_later_event_that_names_an_id(self):
         use = lambda name, outcome, refs=(), given=(): incidents.emit(self.store, "use", family=name, name=name, outcome=outcome, total=len(refs),
                                                                     elapsed_s=.1, refs=list(refs), input_refs=list(given))

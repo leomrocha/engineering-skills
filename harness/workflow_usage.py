@@ -168,6 +168,7 @@ def _report(store, state, *, request_id=None, goal_id=None):
         "observed_window": ({"start": min(times).isoformat(), "end": max(times).isoformat(),
                              "meaning": "incident capture interval; not delivery time"} if times else "UNKNOWN"),
         "operations": {"attempts": len(intervals), "transitions": len(operations), "statuses": dict(statuses),
+                       "by_operation": _operation_summary(operations, intervals),
                        "retries": len(retries), "recoveries": len(recoveries),
                        "elapsed_s": sum(elapsed_values) if intervals and len(elapsed_values) == len(intervals) else "UNKNOWN",
                        "observed_s": sum(elapsed_values) if elapsed_values else "UNKNOWN",
@@ -469,6 +470,44 @@ def _decided(answer, operations):
     shown = reported_work.readable_parts(answer["reported"], operations.PRIVATE_TEXT)[0]
     rows = [item for _, item in reported_work.parts(shown, "decisions") if reported_work.readable(item.get("decision"))]
     return dict(rows[-1], task=answer["request_id"], revision=answer["revision"]) if rows else None
+
+
+def _operation_summary(operations, intervals):
+    """Use the same attempt population as timing. A returned result alone proves no effect."""
+    from . import interface
+
+    if not intervals:
+        return {}
+    try:
+        catalogue = interface.known()
+    except (OSError, ValueError, KeyError, TypeError):
+        catalogue = {}
+    purposes = {"report.current": "write the caller's report", "report.pipeline": "render the structured report"}
+    events = {row["event_id"]: row for row in operations}
+    groups = defaultdict(list)
+    for interval in intervals:
+        rows = [events[key] for key in interval["evidence"]]
+        name = rows[0].get("operation")
+        name = name if incidents._identifier(name) else "UNKNOWN"
+        states = {row.get("status") for row in rows}
+        final = states & {"VERIFIED", "FAILED", "CANCELLED", "NO_EFFECT", "QUARANTINED", "INTERRUPTED", "BLOCKED"}
+        if final:
+            outcome = next(iter(final)) if len(final) == 1 else "CONFLICT"
+        elif "RETURNED" in states and "UNKNOWN" not in states:
+            outcome = "RETURNED"
+        elif states == {"STARTED"}:
+            outcome = "UNCLOSED"
+        else:
+            outcome = "UNKNOWN"
+        groups[name].append((outcome, interval["seconds"], len(rows)))
+    result = {}
+    for name, attempts in groups.items():
+        durations = [duration for _, duration, _ in attempts if duration is not None]
+        result[name] = dict(purpose=catalogue.get(name, {}).get("summary", purposes.get(name, "UNKNOWN")),
+                            attempts=len(attempts), transitions=sum(count for _, _, count in attempts),
+                            outcomes=dict(Counter(status for status, _, _ in attempts)),
+                            timed=len(durations), observed_s=_known(durations), elapsed_s=_total(durations, attempts))
+    return result
 
 
 def _use_timing(calls):
