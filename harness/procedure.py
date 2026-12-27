@@ -1154,7 +1154,10 @@ def candidates(store, state, request, *, strict=False, base=None, known=None):
     find, found = goal_matcher(request["goal"]), []
     for item in base:
         judged = known is not None and item["key"] in known
-        found.append(known[item["key"]] if judged else find(item["row"], item["names"]))
+        if item["row"]["kind"] == "resource-method":
+            found.append(dict(rank=-2, reason="exact owner method binding", terms=[request["goal"]]))
+        else:
+            found.append(known[item["key"]] if judged else find(item["row"], item["names"]))
     order = range(len(base))
     if known is None:
         scores = rule_search.word_scores([dict(condition=item["row"]["goal"] or "", action=" ".join(item["names"]))
@@ -1341,6 +1344,16 @@ def record_search(store, search, request, result, scope, rows):
         return selection_view(store, state, record, rows)
 
 
+def governed_method_base(store, base, revision, request):
+    """Add the owner's current resource method to the exact question's candidate catalogue."""
+    from .method_publication import consumer_candidate
+
+    governed = consumer_candidate(store, request["goal"], request["conditions"], revision)
+    if governed is None:
+        return base, revision, None
+    return [*base, governed], digest([revision, reference(governed["row"])]), governed
+
+
 def find(store, goal=None, *, conditions=None, data=None, answers=None, search=None, limit=PAGE, after=None, partial_after=None,
          record=True):
     """Search the stored procedures and the capabilities for a goal, and record the result in the private journal.
@@ -1354,7 +1367,8 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
     else:
         require(goal is None, "give a goal or --search")
         request = {name: stored_search(store, state, search)[name] for name in SEARCH_FIELDS}
-    base, revision = candidate_base(store, state)
+    base, original_revision = candidate_base(store, state)
+    base, revision, governed = governed_method_base(store, base, original_revision, request)
     rows = candidates(store, state, request, strict=search is None, base=base)
     if search is None:
         # Two orders of the same answers are one search.
@@ -1386,21 +1400,34 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
         questions=sorted(questions.values(), key=lambda row: -row["candidates"]),
         usable=[reference(row) for row in rows if obstacle(row) is None],
         **partial, selection=selection, next=following)
-    if not result["matched"] and response["complete"]:
+    response["coverage"] = dict(assessed=len(rows), returned=end-start, start=start, end=end,
+                                inventory_revision=original_revision)
+    if governed is not None:
+        selected = next((row for row in rows if reference(row) == reference(governed["row"])
+                         and obstacle(row) is None), None)
+        if selected is not None:
+            response["selected_method"] = dict(reference=reference(selected), evidence=governed["evidence"],
+                                               use="selected as method evidence for the original question")
+    elif end == len(rows):
+        # This reader assesses the entire revision even when it projects one page.
+        # A lexical match cannot stand in for the owner's exact method binding.
         from .acquisition import method_gap
-        gap = method_gap(store, request["goal"], request["conditions"], revision, allow_acquisition=record)
+        gap = method_gap(store, request["goal"], request["conditions"], original_revision, allow_acquisition=record)
         if gap is not None:
             response["knowledge"] = gap
+            response["method_status"] = "NO_MATCH"
     return response
 
 
 def search_changes(store, state, searches):
     """Compare stored searches with the present catalogue. Yield (search, record, changes, present candidates)."""
-    base = candidate_base(store, state)[0] if searches else []
+    base, revision = candidate_base(store, state) if searches else ([], None)
     for search, record in sorted(searches.items(), key=lambda pair: (pair[1]["recorded_at"], pair[0])):
         # The digest fixes the text of a candidate, so an earlier match stays valid.
         known = dict.fromkeys(record["unmatched"]) | {digest(row["reference"]): row["match"] for row in record["candidates"]}
-        rows = candidates(store, state, {name: record[name] for name in SEARCH_FIELDS}, base=base, known=known)
+        request = {name: record[name] for name in SEARCH_FIELDS}
+        scoped_base, _, _ = governed_method_base(store, base, revision, request)
+        rows = candidates(store, state, request, base=scoped_base, known=known)
         before, after = ({digest(row["reference"]): row for row in found}
                          for found in (record["candidates"], search_result(rows, None)["candidates"]))
         facts = lambda row: {name: row[name] for name in ("state", "available", "authority")}

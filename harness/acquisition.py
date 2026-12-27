@@ -267,7 +267,10 @@ def run(store, action, data=None, *, trigger="manual", adapter=None, budget=None
                     diagnosis["proposal"] = None
                     if not can_read(store, request):
                         return dict(status="source_scope_error", key=key)
-                    if present["result"] == "PASS" and not present["gaps"]:
+                    pending_publication = (action == "improve" and trigger != "dreamon"
+                                           and key in config.get("method_publications", {})
+                                           and key in config.get("reviewed", {}))
+                    if present["result"] == "PASS" and not present["gaps"] and not pending_publication:
                         return dict(result, status="local_reuse", verification=present)
                     if present["result"] == "CONFLICT":
                         return dict(result, status="conflict", verification=present)
@@ -426,6 +429,12 @@ def run(store, action, data=None, *, trigger="manual", adapter=None, budget=None
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     result["integration"] = acquisition_store.run(db, request, local, "integrate", permit)
+                if key in config.get("method_publications", {}):
+                    from .method_publication import publish_and_reselect
+
+                    publication = publish_and_reselect(store, config, request, result["integration"], permit)
+                    if publication is not None:
+                        result["publication"] = publication
             if trigger == "dreamon" and ((result.get("stage") and not result["stage"]["gaps"]) or
                                          (not local and result["status"] in ("complete", "reuse"))):
                 if not result.get("continuation"):
@@ -494,16 +503,12 @@ def method_gap(store, goal, conditions, revision, *, allow_acquisition=True):
     """Read indexed sources for this exact scoped method question through its caller."""
     try:
         config = settings(store)
-        identifier = digest([goal, conditions, revision])
-        request = config.get("method_needs", {}).get(identifier)
-        if not request or (request.get("requirement"), request.get("conditions"), request.get("revision")) != (
-                goal, conditions, revision):
+        from .method_publication import approved_binding, request_for
+
+        identifier, binding = approved_binding(config, goal, conditions, revision)
+        if binding is None:
             return None
-        request = dict(request)
-        request.setdefault("project", store.key)
-        if "date" in conditions:
-            require(request.setdefault("date", conditions["date"]) == conditions["date"], "inconsistent validity dates")
-        request.setdefault("key", rules.key(request))
+        request = request_for(store, binding)
         if not can_read(store, request):
             return dict(status="source_scope_error")
         with database(store) as db:
@@ -514,6 +519,8 @@ def method_gap(store, goal, conditions, revision, *, allow_acquisition=True):
                     return dict(status="source_scope_error")
                 if proof["retrieved"]:
                     return dict(status="local_retrieval", scope=request["key"], revision=revision, verification=proof)
+        if settings(store).get("method_needs", {}).get(identifier) != binding or not can_read(store, request):
+            return dict(status="source_scope_error")
         return needed(store, request) if allow_acquisition else dict(status="no_accessible_index")
     except FAULTS as exc:
         return dict(status="incomplete", error=type(exc).__name__)

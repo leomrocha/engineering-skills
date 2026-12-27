@@ -182,6 +182,11 @@ def diagnose(request):
             requirement=request["requirement"], decision=evidence.get("decision") or request["requirement"],
             questions=[request["question"]], conditions=request.get("conditions"), revision=request.get("revision"),
             checked=checked, candidate_sources=request.get("sources"), estimated_effort=evidence.get("estimated_effort", request.get("estimate")),
+            beneficiary=evidence.get("beneficiary") or "original decision owner",
+            local_coverage=dict(sources=checked, checks=trace, recovery=local),
+            verification=evidence.get("verification") or ("Check the original procedure selection and exact source revision."
+                                                           if "method_gap" in proposed else
+                                                           "Check the independent expected claim under its exact source revision."),
             uncertainty=evidence.get("uncertainty") or "Local coverage cannot establish what an external source contains.",
             expected_benefit=evidence.get("expected_benefit") or "Supply evidence for " + request["requirement"],
             target=dict(kb=request["kb"], change=request["target"]),

@@ -8,9 +8,11 @@ from harness.state import Store, private, save, digest, encode
 try:
     from .test_dreamon import Project
     from .test_acquisition_store import sample
+    from .test_resources import Resources
 except ImportError:
     from test_dreamon import Project
     from test_acquisition_store import sample
+    from test_resources import Resources
 
 
 class Knowledge(Project):
@@ -443,3 +445,295 @@ class Knowledge(Project):
         self.assertEqual(usage[0]["status"], "revoked")
         self.assertEqual(usage[0]["tokens"], 100)
         self.assertNotIn(b"withdrawn runner marker", (self.store.base / a.DB).read_bytes())
+
+
+class ReviewedMethodPublication(Project):
+    """Use a disposable public resource database and private owner policy."""
+
+    set_config = Knowledge.set_config
+    call = Knowledge.call
+
+    def setUp(self):
+        super().setUp()
+        env = patch.dict(os.environ, self.env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.store = Store(self.root)
+        request, self.item = sample()
+        self.data = {k: v for k, v in request.items() if k not in ("project", "key", "reviewed")}
+        self.config = dict(project=self.store.key, sources=["publisher"], mode="manual",
+                           effects=dict.fromkeys(rules.EFFECTS, "auto"))
+        self.adapter = Mock(side_effect=AssertionError("unexpected external acquisition"))
+        from harness import procedure
+        import sqlite3
+        from contextlib import closing
+        from resource_store import canonical
+
+        resources_fixture = Resources()
+        self.addCleanup(resources_fixture.doCleanups)
+        resources_fixture.setUp()
+        self.path = self.root / "kb" / "engineering" / "engineering.sqlite3"
+        self.path.parent.mkdir(parents=True)
+        self.path.write_bytes(resources_fixture.common.read_bytes())
+        self.path.parent.parent.joinpath("mcp-catalog.json").write_text(
+            '{"engineering":"kb/engineering/engineering.sqlite3"}')
+        launcher = patch("mcp_catalog.launch_paths", return_value=(None, self.root))
+        launcher.start()
+        self.addCleanup(launcher.stop)
+        with closing(sqlite3.connect(self.path)) as db:
+            edition, locator, original = db.execute(
+                "SELECT edition_id,locator,statement_text FROM citation_path WHERE statement_id='FHWA-METHOD'").fetchone()
+        _, revision = procedure.candidate_base(self.store, self.store.snapshot())
+        self.data.update(kb="engineering", target="engineering", revision=revision, expected_claim=original)
+        self.item.update(edition=edition, locator=locator, original=original, claim=original)
+        self.key = rules.key(dict(self.data, project=self.store.key))
+        resource = dict(id="OwnerReviewedMethod", rev=1, kind="protocol", title="Owner reviewed method",
+                        scope="fixture", goal=self.data["requirement"], source="FHWA-METHOD")
+        import hashlib
+        review = dict(parent="v1", author="fixture-author", reviewer="fixture-reviewer", scope="COMMON",
+                      reviewed_at="2026-12-03T00:00:00+00:00", content_checked=True, rights_checked=True,
+                      dependencies_checked=True, rights_basis="Disposable source and reviewed fixture",
+                      input_sha256=hashlib.sha256(canonical(resource) + b"\n").hexdigest(),
+                      base_sha256=hashlib.sha256(self.path.read_bytes()).hexdigest())
+        self.binding_id = digest([self.data["requirement"], self.data["conditions"], revision])
+        self.spec = dict(path=self.path.relative_to(self.root).as_posix(), writer="engineering-in-place",
+                         binding_digest=digest(self.data), candidate=digest(self.item), resource=resource,
+                         source_revision=digest([edition, locator, original]), review=review)
+        self.set_config(network=False, reviewed={self.key: [digest(self.item)]}, promote={self.key: "authority"},
+                        method_needs={self.binding_id: self.data}, method_publications={self.key: self.spec})
+
+    def test_owner_publication_and_original_reselection(self):
+        from harness import procedure
+        import resources
+        from unittest.mock import patch
+
+        old = procedure.find(self.store, self.data["requirement"], record=False)
+        self.assertNotIn("selected_method", old)
+        with patch.object(a, "needed", side_effect=AssertionError("recursive acquisition")):
+            result = self.call("improve", candidates=[self.item])
+        self.assertEqual(result["integration"]["result"], "PASS")
+        self.assertEqual(result["publication"]["status"], "published", result)
+        selection = result["publication"]["reselection"]
+        self.assertEqual(selection["status"], "selected", selection)
+        self.assertEqual(selection["reference"]["id"], "OwnerReviewedMethod")
+        first = self.path.read_bytes()
+        with patch.object(resources, "publish_method", side_effect=AssertionError("duplicate write")):
+            repeated = self.call("integrate")
+        self.assertEqual(repeated["publication"]["receipt"], result["publication"]["receipt"])
+        self.assertEqual(first, self.path.read_bytes())
+        self.assertNotIn("publication", self.call("verify"))
+
+    def test_explicit_integrate_recovers_committed_owner_receipt(self):
+        import resources
+        from unittest.mock import patch
+
+        self.set_config(reviewed={})
+        self.assertEqual(self.call("improve", candidates=[self.item])["stage"]["writes"]["stage"], 1)
+        self.set_config(reviewed={self.key: [digest(self.item)]})
+        write = resources.publish_method
+        def lost(*args):
+            write(*args)
+            raise OSError("lost writer acknowledgment")
+        with patch.object(resources, "publish_method", side_effect=lost) as writer:
+            integrated = self.call("integrate")
+        self.assertEqual(writer.call_count, 1)
+        self.assertEqual(integrated["publication"]["status"], "published", integrated)
+        self.assertEqual(integrated["publication"]["reselection"]["status"], "selected")
+
+    def test_incompatible_target_retains_private_readback_and_bytes(self):
+        from harness import procedure
+        import resources
+        from unittest.mock import patch
+
+        self.spec["writer"] = "reviewed-resource"
+        self.set_config()
+        before = self.path.read_bytes()
+        with patch.object(resources, "publish_method", side_effect=AssertionError("incompatible writer invoked")):
+            result = self.call("improve", candidates=[self.item])
+        self.assertEqual(result["publication"]["status"], "blocked")
+        self.assertEqual(before, self.path.read_bytes())
+        exact = procedure.find(self.store, self.data["requirement"], record=False)
+        self.assertEqual(exact["status"], "NO_MATCH")
+        self.assertEqual(exact["knowledge"]["status"], "local_retrieval")
+
+    def test_writer_refuses_mismatched_review_without_change(self):
+        self.spec["review"]["base_sha256"] = "0" * 64
+        self.set_config()
+        before = self.path.read_bytes()
+        result = self.call("improve", candidates=[self.item])
+        self.assertEqual(result["publication"]["status"], "blocked")
+        self.assertEqual(before, self.path.read_bytes())
+        self.assertEqual(self.call("verify")["verification"]["result"], "PASS")
+
+    def test_binding_withdrawal_after_publication_withholds_reselection(self):
+        from harness import procedure
+        import resources
+        from unittest.mock import patch
+
+        self.set_config(mode="on-demand")
+        write = resources.publish_method
+        def withdraw(*args):
+            receipt = write(*args)
+            self.set_config(method_needs={})
+            return receipt
+        with patch.object(resources, "publish_method", side_effect=withdraw), patch.object(
+                a, "needed", side_effect=AssertionError("recursive acquisition")):
+            outcome = self.call("improve", candidates=[self.item])
+            result = procedure.find(self.store, self.data["requirement"], record=False)
+        self.assertEqual(outcome["publication"]["status"], "withheld")
+        self.assertNotIn("receipt", outcome["publication"])
+        self.assertNotIn("selected_method", result)
+        self.assertEqual(self.call("verify")["verification"]["result"], "PASS")
+
+    def test_owner_write_can_succeed_without_candidate_visibility(self):
+        from harness import procedure
+        from unittest.mock import patch
+
+        original = procedure.find
+        with patch.object(procedure, "find", side_effect=lambda *args, **kwargs: dict(
+                original(*args, **kwargs), selected_method=None)):
+            outcome = self.call("improve", candidates=[self.item])
+        self.assertEqual(outcome["publication"]["status"], "published")
+        self.assertEqual(outcome["publication"]["reselection"]["status"], "blocked")
+
+    def test_exact_gap_waits_for_last_page_even_with_unrelated_matches(self):
+        from harness import procedure
+        from unittest.mock import patch
+
+        def unrelated(goal):
+            def match(row, names):
+                if row["kind"] == "capability":
+                    return dict(rank=1, reason="unrelated lexical term", terms=["equipment"])
+                return None
+            return match
+
+        with patch.object(procedure, "goal_matcher", unrelated), patch.object(
+                a, "needed", side_effect=AssertionError("recursive acquisition")):
+            first = procedure.find(self.store, self.data["requirement"], limit=1, record=False)
+            last = procedure.find(self.store, self.data["requirement"], limit=1,
+                                  after=f"{first['catalogue_revision']}:{first['total'] - 1}", record=False)
+        self.assertTrue(first["candidates"][0]["match"])
+        self.assertNotIn("knowledge", first)
+        self.assertEqual(last["coverage"]["assessed"], first["total"])
+        self.assertEqual(last["method_status"], "NO_MATCH")
+        self.assertEqual(last["knowledge"]["status"], "no_accessible_index")
+
+    def test_changed_procedure_catalogue_blocks_writer(self):
+        from harness import procedure
+        import resources
+        from unittest.mock import patch
+
+        before = self.path.read_bytes()
+        candidate_base = procedure.candidate_base
+        with patch.object(procedure, "candidate_base", side_effect=lambda *args: (candidate_base(*args)[0], "changed")), patch.object(
+                resources, "publish_method", side_effect=AssertionError("changed scope called writer")):
+            result = self.call("improve", candidates=[self.item])
+        self.assertEqual(result["publication"]["status"], "blocked")
+        self.assertEqual(result["integration"]["result"], "PASS")
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_separately_owned_resource_database_uses_compatible_writer(self):
+        from unittest.mock import patch
+
+        destination = self.root / "kb" / "fixture.sqlite3"
+        self.path.rename(destination)
+        project_catalog = self.root / "fixture-catalog.json"
+        project_catalog.write_text('{"fixture":"kb/fixture.sqlite3"}')
+        self.data.update(kb="fixture", target="fixture")
+        self.key = rules.key(dict(self.data, project=self.store.key))
+        self.spec.update(path=destination.relative_to(self.root).as_posix(), writer="reviewed-resource",
+                         binding_digest=digest(self.data))
+        self.set_config(reviewed={self.key: [digest(self.item)]}, promote={self.key: "authority"},
+                        method_publications={self.key: self.spec}, method_needs={self.binding_id: self.data})
+        with patch("mcp_catalog.launch_paths", return_value=(project_catalog, self.root)):
+            result = self.call("improve", candidates=[self.item])
+        self.assertEqual(result["publication"]["status"], "published", result)
+        self.assertEqual(result["publication"]["reselection"]["status"], "selected")
+
+    def test_two_subscribers_share_publication_and_revocation_withholds_only_one(self):
+        from harness import procedure
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import closing
+        import sqlite3
+
+        allowed = Store(self.root, session="allowed")
+        denied = Store(self.root, session="denied")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(lambda store: a.run(store, "improve", dict(self.data, candidates=[self.item])),
+                                    (allowed, denied)))
+        self.assertEqual([reply["publication"]["status"] for reply in replies], ["published", "published"], replies)
+        with closing(sqlite3.connect(self.path)) as db:
+            total = db.execute("SELECT count(*) FROM resource_snapshot WHERE snapshot_id LIKE 'method-%'").fetchone()[0]
+        self.assertEqual(total, 1)
+        with a.database(self.store) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM method_delivery").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM dispatches").fetchone()[0], 0)
+        with denied.transaction() as state:
+            state["sessions"].setdefault("denied", {})["location"] = "external"
+        self.assertIn("selected_method", procedure.find(allowed, self.data["requirement"], record=False))
+        self.assertNotIn("selected_method", procedure.find(denied, self.data["requirement"], record=False))
+
+    def test_interrupted_private_delivery_reconciles_using_owner_receipt(self):
+        from harness import method_publication
+        import resources
+
+        with patch.object(method_publication, "record_delivery", side_effect=OSError("interrupted before private receipt")):
+            first = self.call("improve", candidates=[self.item])
+        self.assertEqual(first["publication"]["status"], "published")
+        self.assertEqual(first["publication"]["delivery"]["status"], "reconcile")
+        before = self.path.read_bytes()
+        with patch.object(resources, "publish_method", side_effect=AssertionError("publication already committed")):
+            retried = self.call("improve")
+        self.assertEqual(retried["publication"]["delivery"]["status"], "recorded")
+        self.assertEqual(retried["publication"]["receipt"], first["publication"]["receipt"])
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_owner_source_withdrawal_removes_selection_without_rewriting_receipt(self):
+        from harness import procedure
+        from contextlib import closing
+        import sqlite3
+
+        result = self.call("improve", candidates=[self.item])
+        self.assertEqual(result["publication"]["status"], "published")
+        stored = procedure.find(self.store, self.data["requirement"], record=True)
+        self.assertEqual(procedure.searches(self.store, stored["search"])["searches"][0]["status"], "CURRENT")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE source_statement SET status='withdrawn' WHERE statement_id='FHWA-METHOD'")
+        checked = procedure.find(self.store, self.data["requirement"], record=False)
+        self.assertNotIn("selected_method", checked)
+        self.assertEqual(checked["knowledge"]["status"], "local_retrieval")
+        self.assertEqual(procedure.searches(self.store, stored["search"])["searches"][0]["status"], "CHANGED")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertIsNotNone(db.execute("SELECT 1 FROM resource_snapshot WHERE snapshot_id=?",
+                                           (result["publication"]["receipt"]["snapshot"],)).fetchone())
+
+    def test_revocation_before_delivery_keeps_the_other_subscribers_read(self):
+        from harness import method_publication
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import closing
+        import sqlite3
+
+        allowed = Store(self.root, session="allowed")
+        denied = Store(self.root, session="denied")
+        record = method_publication.record_delivery
+        revocations = []
+
+        def revoke(store, *args):
+            if store.session == "denied":
+                revocations.append(store.session)
+                with store.transaction() as state:
+                    state["sessions"].setdefault("denied", {})["location"] = "external"
+            return record(store, *args)
+
+        with patch.object(method_publication, "record_delivery", side_effect=revoke), ThreadPoolExecutor(max_workers=2) as pool:
+            visible, withheld = pool.map(lambda store: a.run(store, "improve", dict(self.data, candidates=[self.item])),
+                                         (allowed, denied))
+        self.assertEqual(visible["publication"]["delivery"]["status"], "recorded")
+        self.assertEqual(revocations, ["denied"])
+        self.assertEqual(withheld["status"], "revoked")
+        self.assertNotIn("publication", withheld)
+        self.assertNotIn("integration", withheld)
+        with a.database(self.store) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM method_delivery").fetchone()[0], 1)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM resource_snapshot WHERE snapshot_id LIKE 'method-%'").fetchone()[0], 1)

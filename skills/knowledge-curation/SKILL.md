@@ -236,7 +236,7 @@ The [merge checks](../../tools/kb-identity/merge-learning-checks.md) define comp
 
 The five research modes govern dispatch through the same policy. In `dreamon` mode, a foreground request can queue eligible work. Only an authorized DreamOn investigation can dispatch it. A missing worker, a partial page or a revoked grant leaves the exact request pending. Resume at the stored cursor under current source scope and budget. A dispatch with an uncertain outcome requires reconciliation before retry. The ledger records measured usage for a withheld reply without retaining its candidate content.
 
-Keep the grants for acquisition, stage, ingest, index and promotion separate. Verify a reviewed answer through the original procedure lookup or the applicable ordinary reader with independent expected evidence. A private index check records index integrity and preserves conflicts.
+Keep the grants for acquisition, stage, ingest, index and promotion separate. Verify a reviewed answer through the original procedure lookup or the applicable ordinary reader with independent expected evidence. A private index check records index integrity and preserves conflicts. Use the [owner-bound method publication procedure](../../docs/memory-and-knowledge.md#publish-and-reselect-a-reviewed-method) when the original question has an exact method binding and the owner has reviewed the target and effect. For the active Engineering database, use its in-place writer. Read the owner receipt and original procedure selection separately.
 
 ## Extend a reviewed resource snapshot
 

@@ -79,6 +79,8 @@ C4Container
     Rel(host, state, "Records scoped advisory evidence separately from independent checks")
     Rel(launcher, capture, "Appends events when owner capture is enabled")
     Rel(launcher, needs, "Checks local coverage and applies current permissions for each effect")
+    Rel(needs, kb, "Publishes an owner-reviewed method with a receipt in the same resource transaction")
+    Rel(launcher, kb, "Checks the exact published method in the original procedure search")
     Rel(needs, rounds, "Supplies scoped investigation requests without authorizing integration")
     Rel(launcher, rounds, "Matches journal owner, event, revision and observation index before scoped import")
     Rel(rounds, report, "Supplies stored outcomes without dispatch")

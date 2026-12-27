@@ -203,6 +203,86 @@ def build(source,dest,input_path,review_path,source_seed=None):
     return dict(result,database=str(source))
 
 
+def _method_receipt(db, spec):
+    from resource_store import canonical, digest
+
+    resource, review = spec["resource"], spec["review"]
+    row = db.execute("""SELECT s.input_sha256,s.review_sha256,r.content_sha256,r.statement_id
+                       FROM resource_snapshot s JOIN snapshot_member m USING(snapshot_id)
+                       JOIN resource_revision r USING(resource_id,revision)
+                       JOIN snapshot_export_seal e USING(snapshot_id)
+                       WHERE s.snapshot_id=? AND r.resource_id=? AND r.revision=?""",
+                     (review["snapshot"], resource["id"], resource["rev"])).fetchone()
+    if row is None:
+        return None
+    content = canonical(resource)
+    require(tuple(row[:3]) == (digest(content + b"\n"), digest(canonical(review)), digest(content)),
+            "owner method receipt differs from the approved publication")
+    edition, locator, source, status = _method_source(db, row[3])
+    from harness.state import digest as reference_digest
+
+    require(reference_digest([edition, locator, source]) == spec["source_revision"],
+            "published method source revision changed")
+    require(status != "withdrawn", "published method source was withdrawn")
+    require(db.execute("SELECT max(revision) FROM resource_revision WHERE resource_id=?",
+                       (resource["id"],)).fetchone()[0] == resource["rev"], "published method revision is no longer current")
+    dates = db.execute("SELECT applicable_from,applicable_until FROM resource_dates WHERE resource_id=? AND revision=?",
+                       (resource["id"], resource["rev"])).fetchone()
+    return dict(publication=spec["identity"], snapshot=review["snapshot"], id=resource["id"], revision=resource["rev"],
+                method_digest=row[2], source_revision=spec["source_revision"], edition=edition, locator=locator,
+                dates=dict(applicable_from=dates[0], applicable_until=dates[1]))
+
+
+def _method_source(db, statement):
+    rows = db.execute("""SELECT DISTINCT edition_id,locator,statement_text,status FROM citation_path
+                         WHERE statement_id=?""", (statement,)).fetchall()
+    require(len(rows) == 1, "reviewed method source is absent or ambiguous")
+    return rows[0]
+
+
+def method_publication_receipt(path, spec):
+    """Read the exact receipt carried by the owning resource snapshot."""
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        return _method_receipt(db, spec)
+
+
+def publish_method(path, spec, candidate, permit):
+    """Import one reviewed method in place and seal its stable owner receipt in one transaction."""
+    import one_database
+    from resource_store import canonical
+    from settings import engineering_layout
+    from harness.state import digest as reference_digest
+
+    mode = spec["writer"]
+    layout = engineering_layout(path)
+    require(layout != "retired" and not path.name.startswith("mini-")
+            and ((layout == "unified" and mode == "engineering-in-place")
+                 or (layout != "unified" and mode == "reviewed-resource")), "unsupported method writer target")
+    require(permit(), "method publication permission changed")
+    resource, review = spec["resource"], spec["review"]
+    require(resource["kind"] in {"protocol", "checklist"}, "method publication requires a reviewed protocol or checklist")
+    with contextlib.closing(one_database.open_whole(path, foreign_keys=True)) as db:
+        db.row_factory = sqlite3.Row
+        before = _method_receipt(db, spec)
+        if before is not None:
+            require(permit(), "method publication permission changed")
+            return before
+        verify_common(db)
+        edition, locator, source, status = _method_source(db, resource["source"])
+        require(candidate["edition"] == edition and candidate["locator"] == locator and candidate["claim"] in source
+                and status != "withdrawn" and reference_digest([edition, locator, source]) == spec["source_revision"],
+                "reviewed method source does not match the acquired evidence")
+        require(permit(), "method publication permission changed")
+        import_reviewed(db, canonical(resource) + b"\n", review, one_database.file_sha256(db, path))
+        receipt = _method_receipt(db, spec)
+        require(receipt is not None, "method publication receipt is missing")
+        require(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                and not db.execute("PRAGMA foreign_key_check").fetchall(), "method publication integrity check failed")
+        require(permit(), "method publication permission changed")
+        db.end_whole()
+    return receipt
+
+
 def command_parser(argv):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db',type=Path,required=argv[:1] not in (['mcp'],['add-source'],['storage']))

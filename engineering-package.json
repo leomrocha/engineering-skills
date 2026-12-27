@@ -4,7 +4,7 @@
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "e063d8cd31cc5a7cb661841e0d9e3930dd22577a3c80071b9f16a53c4a19e2aa"
+    "sha256": "fe1065ec2b43ceba2d38bd1a1420927d74fb5cc418e692e5ef7e112408e90e8a"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -116,6 +116,7 @@
     "harness/memory_report.py",
     "harness/memory_trace.py",
     "harness/acquisition.py",
+    "harness/method_publication.py",
     "harness/acquisition_policy.py",
     "harness/acquisition_store.py",
     "harness/engineering_review.py",

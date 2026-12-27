@@ -55,7 +55,7 @@ The local owner controls `acquisition.json` beside the private journal under `St
 
 A candidate needs `source`, `edition`, `locator`, `original`, a literal `claim`, `rights`, `question` and `requirement`. Supply candidates in `candidates` or through the owner's `provided` map. Preserve `opposing` evidence and `derivation` separately. The stage response gives candidate IDs. The [private store](../harness/acquisition_store.py) checks validity and supersession before indexing. A missing review or permission preserves prior evidence. Private promotion does not publish to production, install a rule or execute source text.
 
-The host binds an authorized agent through [the acquisition service](../harness/acquisition.py) with `worker(adapter)`. The adapter takes the permitted question scope, continuation cursor and remaining limits. It returns candidates, completion, the next cursor for partial coverage, tokens and cost. The host checks agent, network, privacy and licensing permissions before binding. The standalone CLI reports `missing_adapter` without a worker. An uncertain dispatch requires reconciliation. Never retry by changing the question key. A complete procedure lookup without a match checks the owner's `method_needs` map by the digest of goal, conditions and catalogue revision. Only a matching evidence record can trigger further work.
+The host binds an authorized agent through [the acquisition service](../harness/acquisition.py) with `worker(adapter)`. The adapter takes the permitted question scope, continuation cursor and remaining limits. It returns candidates, completion, the next cursor for partial coverage, tokens and cost. The host checks agent, network, privacy and licensing permissions before binding. The standalone CLI reports `missing_adapter` without a worker. An uncertain dispatch requires reconciliation. Never retry by changing the question key. At the end of the revision-bound procedure search, the reader checks the owner's `method_needs` map by the digest of the goal, conditions and base catalogue revision. Unrelated lexical matches do not satisfy the exact binding. A read-only procedure lookup checks the private index and starts no acquisition.
 
 ## Check journal coverage and memory use
 
@@ -96,3 +96,17 @@ A logbook entry is an observation in a separate private folder, and a reader fin
 1. **Select the source.** Ask Knowledge Search for the NASA verification preparation checklist, resource `R-SEH-VERIFY-READY`, revision 1, snapshot `nasa-base-03`.
 2. **Supply the observations.** In the example, article `unit A` is available and the plan reference is `VP-9/3`. Ask the skill to evaluate product verification preparation with those facts.
 3. **Read the result.** The example returns `UNKNOWN` at `procedure_approved`. Obtain the procedure approval record before concluding that the article is ready. [Knowledge Search procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/knowledge-search/SKILL.md)
+
+
+## Publish and reselect a reviewed method
+
+The owner can add a `method_publications` entry in private acquisition policy for the exact acquisition request key. Use the independent review and `authority` effect for the publication. `reviewed` must include the candidate digest and `promote` must grant `authority` for the same key. The entry supplies:
+
+- `binding_digest` for the exact owner `method_needs` record, and `candidate` for the reviewed private evidence.
+- `source_revision` as the digest of the source edition ID, locator and original stored statement, in that order.
+- `path` for the project-relative authoritative database and `writer` as `engineering-in-place` for the active Engineering database or `reviewed-resource` for a compatible separately owned resource database. The request names the same KB alias in `kb` and `target`.
+- `resource` as the exact reviewed protocol or checklist JSON record and `review` with the existing common resource review fields. The writer derives the snapshot identity from the approved binding, candidate, source revision, target and method. The input digest covers the canonical resource JSON followed by one newline. The base digest and parent snapshot refer to the current target.
+
+A reviewed `improve` or explicit `integrate` first verifies private index readback. The writer checks target compatibility, source, permission and database integrity, then commits the method with its owner receipt. A retry checks the existing receipt before writing. A withdrawn binding withholds delivery. `verify` reports private index readback only.
+
+After publication, the original read-only procedure search returns the matching method revision and evidence when the exact binding and source are still current. The acquisition service records the procedure reader's selection with a private receipt scoped to the requesting session. If recording fails after publication, repeat the same request to reconcile against the owner's receipt and record the missing delivery. A publication receipt can coexist with a blocked selection. The owner can withdraw the method binding to hide that selection while retaining publication provenance. A separate permission governs executing or changing a procedure.
