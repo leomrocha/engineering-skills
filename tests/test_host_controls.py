@@ -170,6 +170,28 @@ class HostControls(unittest.TestCase):
         observed, = [row for row, _, _ in incidents.frames(raw) if row]
         self.assertEqual((observed["kind"], observed["source_event_id"]), ("host.result", "tool-use-1"))
         self.assertNotIn(b"private tool reply", raw)
+        self.assertNotIn("--session", shlex.split(command))
+        self.assertEqual(observed["session"], "thread-1")
+
+        from harness.state import encode, private, save
+        private(self.store.base)
+        save(self.store.base / "project-graph-policy.json", encode(dict(version=1, include=["harness"], exclude=[])))
+
+        def invocations(session):
+            result = subprocess.run([*local.launcher(), "--session", session, "project-hook-evidence", "PostToolUse"],
+                                    cwd=self.project, text=True, capture_output=True, check=True)
+            return json.loads(result.stdout)["invocation_records"]
+
+        invocation, = invocations("thread-1")
+        self.assertEqual((invocation["event_id"], invocation["operation"]), (observed["event_id"], "Bash"))
+        self.assertEqual(invocations("other"), [])
+
+        explicit = dict(event, tool_use_id="tool-use-2", tool_name="Read")
+        subprocess.run([*local.launcher(), "--session", "explicit", "hook"], cwd=self.project,
+                       input=json.dumps(explicit), text=True, capture_output=True, check=True)
+        self.assertEqual([row["operation"] for row in invocations("explicit")], ["Read"])
+        self.assertEqual(invocations("thread-1"), [invocation])
+        raw = incidents.read_capture(self.store)
         capture.turn_off(self.store)
         self.assertEqual(json.loads(deliver().stdout), {})
         self.assertEqual(incidents.read_capture(self.store), raw)

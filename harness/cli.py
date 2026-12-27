@@ -509,12 +509,13 @@ def read():
     return value
 
 
-def read_exact():
+def read_exact(raw=None):
     """Read one JSON object and refuse a duplicate field and a number that JSON does not permit."""
     from .session_start import invalid_constant
 
     try:
-        value = json.loads(read_input(sys.stdin), object_pairs_hook=unique_object, parse_constant=invalid_constant)
+        value = json.loads(read_input(sys.stdin) if raw is None else raw,
+                           object_pairs_hook=unique_object, parse_constant=invalid_constant)
     except RecursionError:
         raise ValueError("the object holds a depth that the command cannot read") from None
     require(type(value) is dict, "supply one JSON object")
@@ -816,11 +817,29 @@ def confirm_owner(record):
         raise ValueError("owner decision requires an interactive local terminal") from error
 
 
+def _hook_session(store, event):
+    """Bind the host session only on a live callback within the selected project."""
+    from .incidents import _identifier
+
+    session = event.get("session_id")
+    if (store.session is not None or not _identifier(session)
+            or event.get("hook_event_name") not in ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")
+            or any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))):
+        return store
+    try:
+        directory = Path(event.get("cwd", Path.cwd()))
+        if directory.is_absolute() and directory.resolve(strict=True).is_relative_to(store.project) and directory.is_dir():
+            return Store(store.project, session=session)
+    except (OSError, ValueError, TypeError):
+        pass
+    return store
+
+
 def invoke(store, args):
     """Read standard input for one command, ask for a confirmation and call the operation."""
     action = args.action
     if action == "hook":
-        event = read()
+        event = args.hook_event if hasattr(args, "hook_event") else read()
         from . import disclosure, incidents
 
         if incidents.capture_host_result(store, event):
@@ -1006,13 +1025,24 @@ def main(argv=None, *, dreamon_host=None):
         inspection = (command and command.effect == "read" or args.action == "capture"
                       and args.mode in ("status", "todo") or args.action == "control" and not command)
         if store is not None and not inspection:
+            incoming = hook_error = None
+            if args.action == "hook" and store.session is None:
+                # The registered launcher has no --session. Read once before the start receipt.
+                try:
+                    incoming = sys.stdin.read()
+                    args.hook_event = read_exact(incoming)
+                    store = _hook_session(store, args.hook_event)
+                except (OSError, ValueError) as error:
+                    hook_error = error
             span = Boundary(store, "hook" if args.action == "hook" else "cli",
-                            "dreamon" if direct_dreamon else args.action, single_process=process_entry)
+                            "dreamon" if direct_dreamon else args.action, incoming=incoming, single_process=process_entry)
             if args.session and span.channel == "cli":
                 span.tool_use_id = tool_use_id
             span.metric("argument_bytes", sum(len(arg.encode("utf-8", "surrogatepass")) for arg in raw_args), "bytes")
             span.pin_request(getattr(args, "request_id", None))
             token = span.bind()
+            if hook_error is not None:
+                raise hook_error
         if command and command.dreamon_args is not None:
             manual = False
             if (dreamon_loop(command) and process_entry and sys.stdin.isatty() and sys.stderr.isatty()):
