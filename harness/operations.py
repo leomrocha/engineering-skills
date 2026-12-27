@@ -4089,14 +4089,14 @@ def render_prompt_route(store, selected, context=None, *, state=None, prompt=Non
                 require("local" in effective["locations"], "local harness unavailable")
                 manifest = package.manifest()
                 index = package.read_route_sections(manifest)
-                references = []
+                section_references = []
                 for skill, section in RECONSTRUCTION_SECTIONS.items():
                     reference = package.section_reference(index, skill, section)
                     raw = package.verified_route_bytes(manifest, package.ROOT, index["components"][skill])
                     if digest(raw[reference["start_byte"]:reference["end_byte"]]) != reference["sha256"]:
                         raise package.RouteSourceError("reconstruction section changed")
-                    references.append(reference)
-                selected.update(detail="compact", package_version=manifest["version"], skill_references=references)
+                    section_references.append(reference)
+                selected.update(detail="compact", package_version=manifest["version"], skill_references=section_references)
                 selected["digest"] = digest(selected)  # `render` computes it again with the final form of `work`
     except package.RouteSourceError:
         return hook_fallback(selected, "compact-source-unverified", permitted=False)
