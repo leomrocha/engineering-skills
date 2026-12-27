@@ -156,6 +156,12 @@ uv sync --check --locked --offline --inexact --no-python-downloads --no-build --
 
 A successful check reports no changes. A different interpreter requires correction of the launcher. A cache or permission error leaves the package check incomplete. Keep the existing cache for direct model URLs. Never interpret a failed metadata read as a stale lock or a missing package. When the check identifies missing distributions, run `uv sync --locked --inexact` with the same extras. If an authorized dependency change invalidates the lock, run `uv lock` without a general upgrade, inspect the diff and repeat the check. Verify the affected imports through `uv run --offline --no-sync python -B`. Keep isolation active when the test runner refuses a runtime. Record a failed development operation, its cause and the recovery in the same journal as the resulting correction.
 
+## Review and write an authorized local commit
+
+Use the [shared local Git service](../../harness/commit_service.py) for new checkpoints, result commits and existing automated writers. Use `review --repo . --path FILE` to validate the exact staged candidate. Repeat `--path` for every approved repository-relative path. For an empty checkpoint, supply `--allow-empty` with no paths. The review returns the base commit and a digest of the staged entries. Use `commit --repo .` with the same paths, `--expect-head`, `--expect-index` and `--message-file`. Run the service from the source checkout or loaded package with the project Python. Provide a Conventional Commit subject and a blank line before any explanatory body. A public object ID or digest in the message requires an explicit reviewed `--public-id`. Keep private evidence and digests in their owning project records.
+
+The local commit service calls existing hooks and verifies the final message and staged entries before Git creates the commit. It also checks the commit tree and message afterward. An unexpected written outcome requires inspection of the existing commit. Preserve it and avoid undoing associated work or retrying the commit blindly. The service installs no persistent hooks, and it performs no remote operation. A manually authorized integration in progress needs a separately reviewed final candidate. [Repository Git rules](../../AGENTS.md#git-and-workspace-preservation)
+
 ## Documentation procedure
 
 Apply this procedure to every development change, including fixes, removals and changed defaults. The implementer owns the affected documentation. The coordinator reviews it with the same change.

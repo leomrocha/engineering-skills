@@ -249,7 +249,7 @@ For consecutive links to different sections of one Markdown file, the project re
 | `held-out` | The exit code, the output and the digests of the frozen files before and after | A frozen file is absent or changed, or the command fails |
 | `suite` | The exit code, the output, the count of tests and `not_passed`: the modules that did not pass | The command fails and its report names no such module, or no test ran, or each test was skipped |
 | `repeat` | The same for each group, and a pass of each module of `not_passed`. An empty list needs `repeat_reason` | One group fails, or no group shows a pass of a module of `not_passed` |
-| `tag` | The annotated tag on the commit, without a personal name | The tag exists on another commit or with another text |
+| `tag` | The public-safe annotated tag on the commit, without a personal name. Keep the checkpoint reference and proof digest in the private step receipt. | The tag exists on another commit or with another text |
 | `log` | The reference of the entry with the state `fixed` for each case | The log holds no earlier entry of a case in the project, or the program cannot read or write the log |
 | `plan` | The file and the line | The line `old` does not occur exactly one time |
 

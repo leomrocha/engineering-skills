@@ -299,7 +299,8 @@ class ShareTests(unittest.TestCase):
                          ('PREPARED', 'https://github.com/sample-org/sample-tools/compare/main...state-units?expand=1'))
         self.assertEqual(sorted(reply['files']), ['patch', 'text'])
         self.assertEqual(self.git('show', f'state-units:{PAGE}') + '\n', NEW)
-        self.assertEqual(self.git('log', '-1', '--format=%an|%ae|%cn|%ce|%s', 'state-units'), f'Anonymous||Anonymous||{TITLE}')
+        self.assertEqual(self.git('log', '-1', '--format=%an|%ae|%cn|%ce|%s', 'state-units'),
+                         'Anonymous||Anonymous||fix(improvement): share a reviewed correction')
         self.assertEqual(self.git('rev-parse', 'state-units^'), self.git('rev-parse', 'origin/main'))
         self.assertEqual((self.git('branch', '--show-current'), (self.clone / PAGE).read_text()), ('main', 'unfinished work\n'))
         self.assertEqual(self.git('branch', '--list', folder=self.remote), '* main')

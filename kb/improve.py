@@ -502,6 +502,9 @@ import settings
 import triage
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from harness import commit_service
 
 STEPS = ('start', 'measure', 'findings', 'select', 'builder-change', 'content-change', 'measure-after', 'close',
          'report')
@@ -1446,9 +1449,7 @@ def step_start(context):
             if existing.stdout.strip() != commit:
                 raise ValueError(f'tag {tag} exists on commit {existing.stdout.strip()}; HEAD is commit {commit}')
         else:
-            made = git(root, 'tag', tag, commit)
-            if made.returncode != 0:
-                raise ValueError(f'git tag {tag}: {made.stderr.strip()}')
+            commit_service.create_tag(root, tag, commit)
     round_info = context.get('round') or {}
     line = dict(iteration=iteration, kb=entry['kb'], tag=tag, commit=commit, start=now(), end=None,
                 input=json.dumps(entry['input'], ensure_ascii=False, sort_keys=True),
@@ -3435,20 +3436,12 @@ def replay(root, patch, files, tests, folder):
 
 
 def commit_change(root, files, message):
-    """Stage the explicit paths files and commit only these paths (git commit --only) with the message, under
-    COMMIT_LOCK. Result: the commit. ValueError for a path of path_errors or a failed git command."""
+    """Commit the explicit approved paths through the shared Git service."""
     errors = path_errors(files)
     if errors:
         raise ValueError('; '.join(errors))
     with COMMIT_LOCK:
-        added = git(root, '--literal-pathspecs', 'add', '--', *files)
-        if added.returncode != 0:
-            raise ValueError(f'git add: {added.stderr.strip()}')
-        made = git(root, '--literal-pathspecs', 'commit', '-q', '--only', '-m', message, '--', *files)
-        if made.returncode != 0:
-            raise ValueError(f'git commit: {made.stderr.strip() or made.stdout.strip()}')
-        return git(root, 'rev-parse', 'HEAD').stdout.strip()
-
+        return commit_service.commit_paths(root, files, message)
 
 def dirty_error(root, files):
     """The refusal text when the working tree or the index of root holds uncommitted changes of the files, else
@@ -3527,6 +3520,12 @@ def commit_message(iteration, files, reason, round_number=None):
     scope, title = message_parts(files, reason)
     origin = f'round {round_number}' if iteration is None and round_number is not None else f'iteration {iteration}'
     return f'fix({scope}): {origin}, {title}'
+
+
+def public_change_message(*, reverting=False):
+    if reverting:
+        return commit_service.public_message('revert', 'kb', 'withdraw an improvement after verification')
+    return commit_service.public_message('fix', 'kb', 'apply a verified improvement')
 
 
 def commit_of_patch(root, patch, files, subject, tag, excluded=()):
@@ -3779,12 +3778,13 @@ def process_change(context, number, finding, target_files):
     errors = path_errors(files) or loop_custody.patch_file_errors(root, patch, files)
     if errors:
         return failed('; '.join(errors))
-    message = commit_message(iteration, files, change['reason'])
+    message = public_change_message()
     if earlier and earlier.get('status') == 'applying':
         others = {(stored_value(path) or {}).get('commit') for path in result_file.parent.glob('*.result.json')
                   if path != result_file}
         tag = (context['outputs'].get('start') or {}).get('tag')
-        commit = commit_of_patch(root, patch, files, message, tag, others)
+        earlier_subject = earlier.get('message') or commit_message(iteration, files, change['reason'])
+        commit = commit_of_patch(root, patch, files, earlier_subject, tag, others)
         if commit:
             result.update(earlier, status='applied', commit=commit)
             write_json(result_file, result)
@@ -3987,7 +3987,7 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
     scope = scope_check(root, files, keys, findings_files)
     folder = path.parent / f'{path.stem}.apply'
     result_file = path.parent / f'{path.stem}.apply.json'
-    message = commit_message(proposal['iteration'], files, proposal['reason'], proposal.get('round'))
+    message = public_change_message()
     result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now(),
                   scope=scope['scope'], kb=scope['kb'], targets=scope['targets'], occurrences=scope['occurrences'],
                   findings=[str(name) for name in findings_files], absent_findings_files=absent,
@@ -3995,7 +3995,9 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
     earlier = stored_value(result_file) if result_file.is_file() else None
     if isinstance(earlier, dict) and earlier.get('status') == 'applying':  # a stop during the apply
         if before_effect is None:
-            commit = commit_of_patch(root, patch, files, message, None)
+            earlier_subject = earlier.get('message') or commit_message(
+                proposal['iteration'], files, proposal['reason'], proposal.get('round'))
+            commit = commit_of_patch(root, patch, files, earlier_subject, None)
             if commit:
                 earlier.update(status='applied', commit=commit)
                 write_json(result_file, earlier)
@@ -4030,6 +4032,7 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
         if cause:
             result.update(status='refused', cause=cause)
         else:
+            result['message'] = message
             write_json(result_file, dict(result, status='applying'))
             try:
                 if before_effect is None:
@@ -4290,15 +4293,19 @@ def revert_change(context, change, folder):
     start) whose subject equals the message of the revert (commit_with_subject) and applies no second reverse diff.
     Result: the change with the status proposal, the keys proposal, revert_commit and the reason in kept_as_proposal."""
     root, iteration, number = context['root'], context['iteration'], change['number']
-    files, message = change['files'], revert_message(iteration, change)
-    revert = commit_with_subject(root, message, (context['outputs'].get('start') or {}).get('tag'))
-    if revert is None:
-        diff = git(root, 'diff', '--binary', change['commit'], f'{change["commit"]}^', '--', *files)
-        if diff.returncode != 0 or not diff.stdout:
-            raise ValueError(f'git diff of commit {change["commit"]}: {diff.stderr.strip() or "no difference"}')
-        patch = Path(folder) / f'revert-{number}.patch'
-        patch.parent.mkdir(parents=True, exist_ok=True)
-        patch.write_text(diff.stdout, encoding='utf-8')
+    files = change['files']
+    message = public_change_message(reverting=True)
+    diff = git(root, 'diff', '--binary', change['commit'], f'{change["commit"]}^', '--', *files)
+    if diff.returncode != 0 or not diff.stdout:
+        raise ValueError('read the reverse diff of the approved change')
+    patch = Path(folder) / f'revert-{number}.patch'
+    patch.parent.mkdir(parents=True, exist_ok=True)
+    patch.write_text(diff.stdout, encoding='utf-8')
+    tag = (context['outputs'].get('start') or {}).get('tag')
+    revert = commit_of_patch(root, patch, files, message, tag)
+    if not revert:
+        revert = commit_of_patch(root, patch, files, revert_message(iteration, change), tag)
+    if not revert:
         revert = apply_to_repo(root, patch, files, message)
     record = read_stored(change['change'])
     patch_file = loop_custody.sibling_patch(root, paths.local(change['change']), record['patch'])
@@ -5910,8 +5917,7 @@ def revert_generic_change(root, rdir, state, change, check_number):
     the test modules of its files in the key tests, the scope keys).
     Result: the change with the keys reverted, revert_commit and proposal."""
     number, commit, files = state['round'], change['commit'], change['files']
-    scope, title = message_parts(files, change['subject'])
-    message = f'revert({scope}): round {number}, {GENERALIZATION_REASON}, {title}'
+    message = public_change_message(reverting=True)
     forward = git(root, 'diff', '--binary', f'{commit}^', commit, '--', *files)
     reverse = git(root, 'diff', '--binary', commit, f'{commit}^', '--', *files)
     if reverse.returncode != 0 or not reverse.stdout or forward.returncode != 0:

@@ -338,17 +338,16 @@ def make_branch(clone, base, branch, message, files, place):
         else:
             blob = run(['git', 'hash-object', '-w', '--stdin'], clone, data=content[1]).decode().strip()
             run(['git', 'update-index', '--add', '--cacheinfo', f'{content[0]},{blob},{path}'], clone, env=index)
-    tree = run(['git', 'write-tree'], clone, env=index).decode().strip()
-    ref = f'refs/heads/{branch}'
-    present = run(['git', 'rev-parse', '--verify', '--quiet', ref], clone, passed=(0, 1)).decode().strip()
-    if present:
-        same = run(['git', 'log', '-1', '--no-show-signature', '--encoding=UTF-8', '--format=%T %P%n%B', present], clone).decode().rstrip('\n')
-        if same != f'{tree} {base}\n{message}'.rstrip('\n'):
-            raise Refused(f'the branch {branch} exists with other content. Name another branch')
-        return present
-    commit = run(['git', '-c', 'i18n.commitEncoding=UTF-8', 'commit-tree', tree, '-p', base], clone, data=message.encode(), env=ANONYMOUS).decode().strip()
-    run(['git', 'update-ref', ref, commit, '0' * len(commit)], clone, env=ANONYMOUS)
-    return commit
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from harness import commit_service
+
+    subject = commit_service.public_message('fix', 'improvement', 'share a reviewed correction')
+    try:
+        return commit_service.commit_branch(clone, base=base, branch=branch, allowed=files, message=subject,
+                                            env=index, actor=ANONYMOUS, legacy_message=message)
+    except (commit_service.Refused, commit_service.WrittenError) as error:
+        raise Refused(str(error)) from error
 
 
 def pull_request(args):

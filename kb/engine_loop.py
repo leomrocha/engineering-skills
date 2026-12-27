@@ -538,8 +538,11 @@ def applied_commit(root, path, proposal, patch, files):
         return None
     others = {(improve.stored_value(name) or {}).get('commit') for name in path.parent.glob('P-*.apply.json')
               if name != path.with_suffix('.apply.json')}
-    return improve.commit_of_patch(root, patch, files, improve.commit_message(
-        proposal['iteration'], files, proposal['reason'], proposal.get('round')), None, others)
+    receipt = improve.stored_value(path.with_suffix('.apply.json')) or {}
+    current = receipt.get('message') or improve.public_change_message()
+    legacy = improve.commit_message(proposal['iteration'], files, proposal['reason'], proposal.get('round'))
+    return (improve.commit_of_patch(root, patch, files, current, None, others)
+            or improve.commit_of_patch(root, patch, files, legacy, None, others))
 
 
 def record_fixed(log, line, group, proposal, stored, commit):
