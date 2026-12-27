@@ -267,6 +267,7 @@ class _Reader(ast.NodeVisitor):
         self.modules = modules
         self.symbols = symbols
         self.owners = [self.module]
+        self.function_scope = False
         self.bindings = [{}]
         self.edges = []
         self.unknown = []
@@ -317,12 +318,17 @@ class _Reader(ast.NodeVisitor):
 
     def _body(self, node, parameters=()):
         owner = f"{self.owners[-1]}.{node.name}"
+        outer_function = self.function_scope
+        if outer_function:
+            self._bind(node.name, owner)
+        self.function_scope = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         self.owners.append(owner)
         self.bindings.append(dict.fromkeys(parameters))
         for child in node.body:
             self.visit(child)
         self.bindings.pop()
         self.owners.pop()
+        self.function_scope = outer_function
 
     def visit_ClassDef(self, node):
         self._body(node)
@@ -375,12 +381,14 @@ class _Reader(ast.NodeVisitor):
 
 def _symbols(module, tree, path):
     result = {}
-    for node in tree.body:
+    pending = [(module, tree)]
+    while pending:
+        owner, node = pending.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            name = f"{module}.{node.name}"
-            result[name] = dict(path=path, line=node.lineno)
-            if isinstance(node, ast.ClassDef):
-                result.update(_symbols(name, node, path))
+            owner = f"{owner}.{node.name}"
+            result[owner] = dict(path=path, line=node.lineno)
+        pending.extend((owner, child) for child in reversed(list(ast.iter_child_nodes(node)))
+                       if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
     return result
 
 

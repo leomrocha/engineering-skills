@@ -531,6 +531,26 @@ class ProjectInventoryTests(unittest.TestCase):
         self.assertFalse(any(row["relation"] == "calls" for row in shadowed["edges"]))
         self.assertTrue(any(row["disposition"] == "unresolved" for row in shadowed["edges"]))
 
+    def test_nested_callbacks_keep_their_lexical_owners_in_both_readers(self):
+        from harness import software_inventory
+        path = "pkg/callbacks.py"
+        self.write(path, "from . import commands\n"
+                   "def first():\n    def run(): return commands.parse()\n    return run()\n"
+                   "class Second:\n    async def check(self):\n        if self.ready:\n"
+                   "            async def run(): return commands.parse()\n            return await run()\n")
+        self.git("add", path)
+        self.refresh()
+        callers = {"pkg.callbacks.first.run", "pkg.callbacks.Second.check.run"}
+        symbols = inventory.read(self.store, mode="records", path=path, kind="code_symbol")["records"]
+        ids = {row["reference"]["id"]: row["title"] for row in symbols}
+        self.assertTrue(callers.issubset(ids.values()))
+        target, = inventory.read(self.store, mode="records", path="pkg/commands.py", kind="code_symbol")["records"]
+        impact = inventory.impact(self.store, ident=target["reference"]["id"], relations=["calls"], depth=1)
+        self.assertEqual({ids[e["source"]["id"]] for e in impact["edges"] if e["source"]["id"] in ids}, callers)
+        review = software_inventory.read(self.store, dict(files=[path, "pkg/commands.py"], symbol="pkg.commands.parse"))
+        self.assertTrue(callers.issubset(review["symbols"]))
+        self.assertTrue({"pkg.callbacks.first", "pkg.callbacks.Second.check"}.issubset(review["affected"]))
+
     def test_lexical_receiver_and_encoded_call_sites_distinguish_scopes(self):
         source = ("# coding: latin-1\r\nfrom . import commands as catalogue\r\n"
                   "def valid_global():\r\n    'é'; catalogue.parse(); catalogue.parse()\r\n"
