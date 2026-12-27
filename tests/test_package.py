@@ -107,11 +107,112 @@ class PackageDocumentTests(unittest.TestCase):
         self.assertEqual(set(shown) - set(read), {'APPLY_CHANGES', 'AGENT_COMMAND'})
 
     def test_one_version_in_the_manifest_the_project_and_the_lock(self):
-        version = json.loads((ROOT / 'engineering-package.json').read_text())['version']
-        project = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']
-        locked, = [row for row in tomllib.loads((ROOT / 'uv.lock').read_text())['package']
-                   if row['name'] == project['name']]
-        self.assertEqual((project['version'], locked['version']), (version, version))
+        from harness.release_checks import numeric_version, version_metadata
+
+        manifest = json.loads((ROOT / 'engineering-package.json').read_text())
+        result = version_metadata(ROOT, manifest)
+        self.assertEqual(result['display_version'], result['python_version'])
+        self.assertEqual(numeric_version(result['display_version']), numeric_version(result['lock_version']))
+        self.assertNotEqual(numeric_version('0.6.023'), numeric_version('0.6.24'))
+
+    def test_release_gate_checks_notes_lock_routes_links_and_optional_binding(self):
+        package = runpy.run_path(str(ROOT / 'scripts/package.py'))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            version = '0.6.023'
+            project = root / 'pyproject.toml'
+            project.write_text('[project]\nname = "engineering-skills"\nversion = "0.6.023"\n')
+            lock = root / 'uv.lock'
+            lock.write_text('[[package]]\nname = "engineering-skills"\nversion = "0.6.23"\n')
+            (root / 'README.md').write_text('# Owner opening\n')
+            original_readme = (root / 'README.md').read_bytes()
+            components = []
+            for key in ('engineering-writing', 'engineering-controlled-language', 'engineering-discussion',
+                        'software-engineering', 'knowledge-search'):
+                name = f'skills/{key}/SKILL.md'
+                path = root / name
+                path.parent.mkdir(parents=True)
+                text = '# ' + key + '\n'
+                if key == 'software-engineering':
+                    text += ''.join(f'\n## {part.replace("-", " ")}\nProcedure.\n'
+                                    for part in package['SOFTWARE_ARCHITECTURE_SECTIONS'])
+                path.write_text(text)
+                component = dict(id=key, kind='skill', owner='engineering-skills', path=name)
+                if key == 'engineering-writing':
+                    component['on_request'] = ['engineering-controlled-language']
+                components.append(component)
+            section_path = 'contracts/route-sections.json'
+            routes = root / section_path
+            routes.parent.mkdir()
+            manifest = dict(id='engineering-skills', version=version, components=components,
+                            profile_procedure='skills/engineering-discussion/SKILL.md',
+                            files=['README.md', 'CHANGELOG.md', section_path, *[row['path'] for row in components]])
+            routes.write_bytes(package['route_index_bytes'](package['generate_route_sections'](manifest, root)))
+            manifest['route_sections'] = dict(path=section_path, sha256=hashlib.sha256(routes.read_bytes()).hexdigest())
+            generated = routes.read_bytes()
+
+            def candidate(notes, *, heading=version, more=''):
+                (root / 'CHANGELOG.md').write_text(f'# Changelog\n\n## Unreleased\n\n## {heading}\n\n{notes}\n{more}')
+
+            check = package['check_release']
+            ordinary = '- Keep current dependent reads consistent across pages.'
+            candidate(ordinary)
+            verified = check(manifest, version, ordinary, root=root)
+            self.assertEqual(verified['status'], 'PASS')
+            self.assertEqual(verified, check(manifest, version, ordinary, root=root))
+            self.assertEqual((root / 'README.md').read_bytes(), original_readme)
+            omitted = dict(manifest, files=[name for name in manifest['files'] if name != 'CHANGELOG.md'])
+            with self.assertRaisesRegex(ValueError, 'omits the changelog'):
+                check(omitted, version, ordinary, root=root)
+            with self.assertRaisesRegex(ValueError, 'differs from the approved release notes'):
+                check(manifest, version, '- Different approval.', root=root)
+            with self.assertRaisesRegex(ValueError, 'public package version'):
+                check(manifest, '0.6.24', ordinary, root=root)
+            with self.assertRaisesRegex(ValueError, 'reader upgrade action'):
+                check(manifest, version, ordinary, breaking=True, root=root)
+            upgrade = '### Upgrade\n\n- Send direction with the versioned request.\n\n### Breaking changes\n\n- Direction is required.'
+            candidate(upgrade)
+            self.assertEqual(check(manifest, version, upgrade, breaking=True, root=root)['status'], 'PASS')
+            docs_only = '- Update installation instructions for approved clients.'
+            candidate(docs_only)
+            self.assertEqual(check(manifest, version, docs_only, root=root)['status'], 'PASS')
+            private = '- Add an internal release note at tmp/owner-release.md.'
+            candidate(private)
+            with self.assertRaisesRegex(ValueError, 'disclosure'):
+                check(manifest, version, private, root=root)
+            candidate(ordinary, more='\n## 0.6.23\n\n- Duplicate.\n')
+            with self.assertRaisesRegex(ValueError, 'repeats a release version'):
+                check(manifest, version, ordinary, root=root)
+            candidate(ordinary, heading='0.6.22')
+            with self.assertRaisesRegex(ValueError, 'no entry'):
+                check(manifest, version, ordinary, root=root)
+            candidate(ordinary)
+            lock.write_text(lock.read_text().replace('0.6.23', '0.6.24'))
+            with self.assertRaisesRegex(ValueError, 'lock has a different release version'):
+                check(manifest, version, ordinary, root=root)
+            lock.write_text(lock.read_text().replace('0.6.24', '0.6.23'))
+            routes.write_bytes(generated + b'\n')
+            with self.assertRaisesRegex(ValueError, 'section map differs'):
+                check(manifest, version, ordinary, root=root)
+            routes.write_bytes(generated)
+            (root / 'README.md').write_text('# Owner opening\n\n[Guide](omitted.md)\n')
+            with self.assertRaisesRegex(ValueError, 'broken relative links'):
+                check(manifest, version, ordinary, root=root)
+            (root / 'README.md').write_bytes(original_readme)
+            binding = root / '.engineering-skills' / 'binding.json'
+            runtime = binding.parent / 'runtime' / 'fixture'
+            (runtime / 'contracts').mkdir(parents=True)
+            (runtime / section_path).write_bytes(generated)
+            manifest_raw = json.dumps(manifest).encode()
+            (runtime / 'engineering-package.json').write_bytes(manifest_raw)
+            bind = dict(package_version=version, runtime_path=runtime.relative_to(root).as_posix(),
+                        code_sha256={section_path: manifest['route_sections']['sha256'],
+                                     'engineering-package.json': hashlib.sha256(manifest_raw).hexdigest()})
+            binding.write_text(json.dumps(bind))
+            self.assertEqual(check(manifest, version, ordinary, binding=binding, root=root)['bound_runtime'], 'verified')
+            binding.write_text(json.dumps(dict(bind, package_version='0.6.22')))
+            with self.assertRaisesRegex(ValueError, 'bound runtime release version differs'):
+                check(manifest, version, ordinary, binding=binding, root=root)
 
     def test_installation_documents_name_no_fixed_release(self):
         for name in ('MANUAL-VALIDATION.md', 'installers/multiclient/README.md'):

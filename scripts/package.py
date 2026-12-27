@@ -701,6 +701,33 @@ def build(m, destination):
             'files': len(m['files']), 'broken_links': links}
 
 
+def check_release(m, version, notes, *, breaking=False, binding=None, root=ROOT):
+    """Validate an explicit release candidate without publishing or writing package files."""
+    sys.path.insert(0, str(root))
+    from harness import commit_service, release_checks
+
+    if m['version'] != version:
+        raise ValueError('requested release differs from the public package version')
+    versions = release_checks.version_metadata(root, m)
+    if 'CHANGELOG.md' not in m['files']:
+        raise ValueError('package omits the changelog')
+    changelog = inside(root, 'CHANGELOG.md').read_text(encoding='utf-8')
+    entry = release_checks.released_entry(changelog, version, notes, breaking=breaking)
+    try:
+        commit_service.validate_message('Release notes\n\n' + entry, root=root, tag=True)
+    except commit_service.Refused as error:
+        raise ValueError('release notes failed the public disclosure check') from error
+    if 'route_sections' not in m or ROUTE_SECTIONS not in m['files']:
+        raise ValueError('package omits the generated route section contract')
+    verify_route_sections(m, root=root)
+    links = broken_links(m['files'], lambda name: inside(root, name).read_text(encoding='utf-8'))
+    if links['count']:
+        raise ValueError('package has broken relative links')
+    bound = release_checks.binding_version(root, binding, version) if binding else 'not requested'
+    return dict(status='PASS', **versions, changelog='verified', generated_routes='verified',
+                relative_links='verified', bound_runtime=bound, release_effect='NONE')
+
+
 def row_limit(value):
     """Read a number of rows, or None for the word all."""
     if value == 'all':
@@ -786,12 +813,20 @@ def main():
     loc.add_argument('group', choices=['projects','collections'])
     loc.add_argument('id')
     commands.add_parser('build').add_argument('archive', type=Path)
+    release = commands.add_parser('check-release', help='Read and verify an exact changelog entry and package version')
+    release.add_argument('--version', required=True)
+    release.add_argument('--notes', required=True, type=Path, help='Approved changelog entry text')
+    release.add_argument('--breaking', action='store_true')
+    release.add_argument('--binding', type=Path)
     add_library_commands(commands)
     args = parser.parse_args()
     try:
         m = manifest()
         if args.action == 'build':
             result = build(m, args.archive)
+        elif args.action == 'check-release':
+            result = check_release(m, args.version, args.notes.read_text(encoding='utf-8'),
+                                   breaking=args.breaking, binding=args.binding)
         elif args.action == 'library':
             result = library_command(args)
         elif args.action == 'review-case':

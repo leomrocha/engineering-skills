@@ -162,6 +162,8 @@ Use the [shared local Git service](../../harness/commit_service.py) for new chec
 
 The local commit service calls existing hooks and verifies the final message and staged entries before Git creates the commit. It also checks the commit tree and message afterward. An unexpected written outcome requires inspection of the existing commit. Preserve it and avoid undoing associated work or retrying the commit blindly. The service installs no persistent hooks, and it performs no remote operation. A manually authorized integration in progress needs a separately reviewed final candidate. Follow the repository Git rules in `AGENTS.md` for local commit authority.
 
+When the owner authorizes a repository-local `commit-msg` hook, use `python -B harness/commit_service.py install-hook --repo .`. The installer verifies the normal Git hook directory and preserves existing hooks and custom directories. A repeated installation of the same hook reports `UNCHANGED`. This check handles the ordinary Git message and actual staged contents. A protected README edit requires current local-terminal confirmation for the exact staged candidate. A refusal preserves the index so the owner can correct the candidate and run the check again. Use the shared commit service for explicitly verified public artifact hashes and for project automation.
+
 ## Software responsibilities in ordinary work
 
 Check the [named responsibility and duty](../../profiles/disciplines.md#software-delivery-responsibilities) against the current request. A role-only prompt asks the agent to wait. For a requested action, apply the selected professional procedure and use the exact owner instructions, source revisions, conditions and exclusions. Record a proposal, plan, executed result or independent check at its applicable state. The [harness routing procedure](../harness.md#select-a-software-delivery-responsibility) explains the role and profile exclusions. A role name cannot appoint an agent as the project owner or grant authority for an effect.
@@ -186,6 +188,15 @@ Apply this procedure to every development change, including fixes, removals and 
 | Distribution or generated content | Check the [package inventory](../../engineering-package.json) and canonical sources. Keep packaged references usable at the installed location. Follow the applicable package procedure for generated outputs. |
 
 Keep user documentation understandable without a source checkout. Keep implementation details and internal command contracts in the agent guide or the owning reference. Check repository and site links in their respective contexts.
+
+### Protect the owner’s root README and check release notes
+
+Review each staged Engineering Skills root README change against the owner’s current approved baseline. The shared commit service protects the entire root README when the owner has not placed valid markers and approved exact edit sections. Keep the owner’s introductory block inside `<!-- BEGIN HUMAN-ONLY -->` and `<!-- END HUMAN-ONLY -->`. Use `<!-- BEGIN AGENT-EDITABLE id=SECTION -->` and `<!-- END AGENT-EDITABLE id=SECTION -->` to identify each owner-approved later section. The owner establishes or moves markers through ordinary Git at the local terminal. The installed commit-message check asks the owner to confirm the exact staged README bytes. That confirmation belongs to one commit attempt. Independent staged changes use their ordinary review. An automated writer keeps the existing file mode, headings, markers and all protected bytes.
+
+For an authorized later-section edit, the owner supplies the file `readme-edit-approval.json` in the project’s private `.engineering-skills` directory with mode `0600`. Set `version` to `1`. Set `baseline_sha256` to the exact README bytes reviewed in the current Git baseline. Supply `sections` as a map from every tagged ID to its exact Markdown heading, and `editable` as the IDs approved for this candidate. The reviewer and final commit check compare the same staged input and approval. A changed baseline or approval requires a new review. The README remains outside an unrelated guide change.
+
+Keep verified public changes in the [changelog](../../CHANGELOG.md). Use the [read-only release check](../../contracts/package.md#verify-a-proposed-release) with the exact approved notes and version. Keep implementation, package verification and publication evidence separate.
+
 
 ## Consume routed goals and paginated evidence
 

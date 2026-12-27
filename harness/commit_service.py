@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -21,6 +22,16 @@ LOCAL = re.compile(r"(?<![\w/])(?:~|/(?:home|Users|root|tmp|private)|[A-Za-z]:)/
 TMP = re.compile(r"(?<![\w/])tmp/[\w./-]+")
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{30,}|\bAKIA[0-9A-Z]{16}\b")
 ACTOR = "Leo Rocha (@leomrocha)"
+_AUTOMATED_CREDIT = re.compile(
+    r"(?im)^(?:(?:co-authored-by|signed-off-by):[^\n]*\b(?:chatgpt|codex|openai|claude|anthropic|github copilot)\b"
+    r"|(?:generated|written|authored) (?:with|by) (?:chatgpt|codex|openai|claude|anthropic|github copilot)\b)"
+)
+_HOOK = (b'#!/bin/sh\nset -eu\nroot=$(git rev-parse --show-toplevel)\n'
+         b'git -C "$root" ls-files --error-unmatch -- harness/commit_service.py >/dev/null 2>&1 || exit 2\n'
+         b'if ! git -C "$root" diff --quiet --no-ext-diff HEAD -- harness/commit_service.py harness/release_checks.py; then\n'
+         b'  printf "%s\\n" "Commit guard code differs from HEAD. Review it through the shared Git service." >&2\n'
+         b'  exit 2\nfi\n'
+         b'exec python3 -B "$root/harness/commit_service.py" check-hook --repo "$root" --message-file "$1"\n')
 _GENERIC_SCOPE = re.compile(r"(?:wave[- ]?\d+|general|misc|improvements?)", re.I)
 _GENERIC_CHANGE = re.compile(
     r"(?:apply (?:a )?(?:(?:reviewed|verified) )?(?:(?:round) )?(?:corrections?|improvements?|changes?)"
@@ -32,6 +43,14 @@ _GENERIC_CHANGE = re.compile(
 
 class Refused(ValueError):
     """The candidate failed a check without a confirmed commit."""
+
+
+class ReadmeOwnerRequired(Refused):
+    """A protected README edit requires confirmation at the ordinary operator terminal."""
+
+    def __init__(self, reason, pair):
+        super().__init__(reason)
+        self.pair = pair
 
 
 class WrittenError(RuntimeError):
@@ -83,6 +102,8 @@ def validate_message(message, *, root=None, public_ids=(), tag=False):
         raise Refused("separate subject and body with a blank line")
     if private(value, root, message=True):
         raise Refused("Git message contains a private reference or value")
+    if _AUTOMATED_CREDIT.search(value):
+        raise Refused("Git message contains automated authorship attribution")
     if set(HASH.findall(value)) - set(public_ids):
         raise Refused("Git message contains an unclassified object ID or digest")
     return value
@@ -149,7 +170,7 @@ class Review:
     paths: tuple
 
 
-def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False):
+def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, owner_readme=None):
     root = repo_root(root)
     base = git(root, "rev-parse", "--verify", base + "^{commit}", env=env).decode().strip()
     options = ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames"]
@@ -172,7 +193,38 @@ def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False):
     for row in entries.split(b"\0"):
         if row and row.partition(b"\t")[0].split()[-1] != b"0":
             raise Refused("staged candidate has unresolved paths")
-    return Review(base, hashlib.sha256(entries).hexdigest(), paths)
+    approval_digest = ""
+    if "README.md" in paths:
+        package_paths = git(root, "ls-tree", "--name-only", base, "--", "engineering-package.json", env=env)
+        if package_paths:
+            try:
+                package = json.loads(git(root, "show", base + ":engineering-package.json", env=env))
+            except (ValueError, UnicodeError) as error:
+                raise Refused("cannot determine the README ownership contract") from error
+            if not isinstance(package, dict):
+                raise Refused("cannot determine the README ownership contract")
+            if package.get("id") == "engineering-skills":
+                if __package__:
+                    from . import release_checks
+                else:
+                    import release_checks
+                if git(root, *options, "--summary", base, "--", "README.md", env=env):
+                    raise Refused("the owner protects README file identity and mode")
+                original = git(root, "show", base + ":README.md", env=env)
+                staged = git(root, "show", ":README.md", env=env)
+                if owner_readme is not None:
+                    try:
+                        approval_digest = release_checks.check_owner_readme(original, staged, owner_readme)
+                    except ValueError as error:
+                        raise Refused(str(error)) from error
+                else:
+                    try:
+                        approval, approval_digest = release_checks.readme_policy(root)
+                        release_checks.check_readme(original, staged, approval)
+                    except ValueError as error:
+                        pair = (hashlib.sha256(original).hexdigest(), hashlib.sha256(staged).hexdigest())
+                        raise ReadmeOwnerRequired(str(error), pair) from error
+    return Review(base, hashlib.sha256(entries + approval_digest.encode("ascii")).hexdigest(), paths)
 
 
 def identity(env=None):
@@ -205,6 +257,74 @@ def _hook_program(path, commands):
     path.chmod(0o700)
 
 
+def _owned_commit_hook(path):
+    return (not path.is_symlink() and path.is_file() and path.stat().st_size == len(_HOOK)
+            and path.read_bytes() == _HOOK and os.access(path, os.X_OK))
+
+
+def install_commit_hook(root):
+    """Install the project-local check without overwriting an existing or shared hook."""
+    root = repo_root(root)
+    expected = root / ".git" / "hooks"
+    effective = Path(os.fsdecode(git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")).strip())
+    require_default = effective == expected and not expected.is_symlink() and expected.resolve() == expected
+    if not require_default or not expected.is_dir():
+        raise Refused("the current hook directory is custom, linked or unavailable; preserve it")
+    hook = expected / "commit-msg"
+    with lock(root):
+        if _owned_commit_hook(hook):
+            return "UNCHANGED"
+        if hook.exists() or hook.is_symlink():
+            raise Refused("an existing commit message hook is preserved; use the shared service check")
+        with tempfile.TemporaryDirectory(prefix="engineering-skills-hook-", dir=expected) as work:
+            incoming = Path(work) / "commit-msg"
+            incoming.write_bytes(_HOOK)
+            incoming.chmod(0o700)
+            os.link(incoming, hook, follow_symlinks=False)
+        if not _owned_commit_hook(hook):
+            raise Refused("the installed commit message hook differs from its reviewed bytes")
+    return "INSTALLED"
+
+
+def _confirm_readme_owner(challenge):
+    try:
+        with open("/dev/tty", "r", encoding="utf-8") as terminal_in, \
+                open("/dev/tty", "w", encoding="utf-8") as terminal_out:
+            print("A protected README edit requires the owner. Review the exact staged README first.", file=terminal_out)
+            print(f"Type {challenge} to approve this staged commit: ", end="", file=terminal_out, flush=True)
+            if terminal_in.readline().strip() != challenge:
+                raise Refused("protected README owner confirmation did not match")
+    except OSError:
+        raise Refused("protected README owner confirmation needs an interactive local terminal") from None
+
+
+def check_hook(root, message_file):
+    """Validate the normal Git candidate and stop for an exact, local owner decision when required."""
+    root = repo_root(root)
+    base = git(root, "rev-parse", "--verify", "-q", "HEAD", missing_ok=True).decode().strip()
+    if not base:
+        raise Refused("initialize an explicitly reviewed repository before enabling its project hook")
+    entries = git(root, "ls-files", "--stage", "-z")
+    raw_paths = git(root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames",
+                    "--name-only", "-z", base, "--")
+    paths = [os.fsdecode(name) for name in raw_paths.split(b"\0") if name]
+    message = message_file.read_bytes()
+    _check_what(validate_message(message.decode(), root=root), checkpoint=not paths)
+    owner_readme = None
+    try:
+        reviewed = review_index(root, allowed=paths, base=base, allow_empty=not paths)
+    except ReadmeOwnerRequired as required:
+        proof = hashlib.sha256(entries + base.encode() + message + str(required.pair).encode()).hexdigest()
+        _confirm_readme_owner("approve " + proof[:16] + "-" + secrets.token_hex(4))
+        owner_readme = required.pair
+        reviewed = review_index(root, allowed=paths, base=base, owner_readme=owner_readme)
+    if (git(root, "rev-parse", "HEAD").decode().strip() != base
+            or git(root, "ls-files", "--stage", "-z") != entries
+            or message_file.read_bytes() != message
+            or review_index(root, allowed=paths, base=base, allow_empty=not paths, owner_readme=owner_readme) != reviewed):
+        raise Refused("the final candidate changed during hook review; review the new staged candidate")
+
+
 def _guarded_hooks(root, folder, candidate, value):
     """Run existing hooks at their own paths, then check the final Git input."""
     original = Path(os.fsdecode(git(root, "rev-parse", "--path-format=absolute", "--git-path", "hooks")).strip())
@@ -221,7 +341,7 @@ def _guarded_hooks(root, folder, candidate, value):
     invoke = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()), "check-final", "--repo", str(root),
                          "--approved-file", str(approved)])
     commands = []
-    if message_hook.is_file() and os.access(message_hook, os.X_OK):
+    if message_hook.is_file() and os.access(message_hook, os.X_OK) and not _owned_commit_hook(message_hook):
         commands.append(f'{shlex.quote(str(message_hook))} "$@" || exit $?')
     commands.append(f'exec {invoke} --message-file "$1"')
     _hook_program(hooks / "commit-msg", commands)
@@ -347,7 +467,7 @@ def create_tag(root, name, target, *, message=None, actor=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("verb", choices=["compose", "review", "commit", "check-message", "check-final"])
+    parser.add_argument("verb", choices=["compose", "review", "commit", "check-message", "check-final", "check-hook", "install-hook"])
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     parser.add_argument("--path", action="append", default=[])
     parser.add_argument("--allow-empty", action="store_true")
@@ -377,6 +497,12 @@ def main():
             if args.message_file is None or args.approved_file is None:
                 parser.error("--message-file and --approved-file are required")
             _check_final(args.repo, args.approved_file, args.message_file)
+        elif args.verb == "install-hook":
+            print(json.dumps({"status": install_commit_hook(args.repo)}))
+        elif args.verb == "check-hook":
+            if args.message_file is None:
+                parser.error("--message-file is required")
+            check_hook(args.repo, args.message_file)
         elif args.verb == "check-message":
             if args.message_file is None:
                 parser.error("--message-file is required")
@@ -394,6 +520,9 @@ def main():
                 parser.error("--message-file is required")
             revision = commit_staged(args.repo, candidate, args.message_file.read_text(), public_ids=args.public_id)
             print(json.dumps({"commit": revision}))
+    except UnicodeError:
+        print("Git message or staged metadata is not valid UTF-8", file=sys.stderr)
+        raise SystemExit(2) from None
     except (OSError, Refused, WrittenError) as error:
         print(str(error) if not isinstance(error, OSError) else "cannot read or write Git candidate", file=sys.stderr)
         raise SystemExit(2) from None

@@ -1,10 +1,13 @@
 """Verify the shared Git service against disposable repositories."""
 
 import ast
+import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from harness import commit_service as service
 
@@ -138,6 +141,97 @@ class CommitServiceTest(unittest.TestCase):
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "owned.txt")
         self.assertIn("changed by hook", hook.read_text(encoding="utf-8"))
 
+    def _ship_local_commit_guard(self):
+        for name in ("commit_service.py", "release_checks.py"):
+            original = Path(service.__file__).with_name(name)
+            self.write("harness/" + name, original.read_text(encoding="utf-8"))
+            self.git("add", "harness/" + name)
+        self.git("commit", "-qm", "chore(git): record the local guard baseline")
+
+    def test_protected_readme_in_normal_git_needs_a_local_terminal(self):
+        self._readme_owner_baseline("Human introduction\n")
+        self._ship_local_commit_guard()
+        self.assertEqual(service.install_commit_hook(self.root), "INSTALLED")
+        self.stage("README.md", "An owner edit awaiting a terminal confirmation\n")
+        base = self.git("rev-parse", "HEAD")
+        index = self.git("ls-files", "--stage")
+        result = subprocess.run(["git", "-C", str(self.root), "commit", "-m", "docs(readme): revise the introduction"],
+                                capture_output=True, text=True, start_new_session=True)
+        self.assertIn("needs an interactive local terminal", result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), base)
+        self.assertEqual(self.git("ls-files", "--stage"), index)
+
+    def test_protected_readme_confirmation_pins_the_index_and_message(self):
+        self._readme_owner_baseline("Human introduction\n")
+        self.stage("README.md", "Exact human edit\n")
+        message = self.write("message.txt", "docs(readme): revise the introduction\n")
+        with patch.object(service, "_confirm_readme_owner") as confirm:
+            service.check_hook(self.root, message)
+            self.assertTrue(confirm.call_args.args[0].startswith("approve "))
+            confirm.assert_called_once()
+        def concurrent_edit(_):
+            self.stage("sibling.txt", "Changed after confirmation started\n")
+        with patch.object(service, "_confirm_readme_owner", side_effect=concurrent_edit):
+            with self.assertRaisesRegex(service.Refused, "staged paths differ"):
+                service.check_hook(self.root, message)
+        self.assertEqual(self.git("diff", "--cached", "--name-only").splitlines(), ["README.md", "sibling.txt"])
+
+    def test_installed_hook_checks_the_final_message_and_preserves_a_failed_index(self):
+        self._ship_local_commit_guard()
+        self.assertEqual(service.install_commit_hook(self.root), "INSTALLED")
+        self.assertEqual(service.install_commit_hook(self.root), "UNCHANGED")
+        self.stage("owned.txt", "approved\n")
+        before = self.git("rev-parse", "HEAD")
+        before_index = self.git("ls-files", "--stage")
+        for message in ("fix(git): describe scoped hook validation\n\nRead " + "_local" + "/case.md",
+                        "fix(git): describe scoped hook validation\n\nCo-authored-by: ChatGPT <fixture@example.test>",
+                        "Merge branch trial"):
+            with self.subTest(message=message):
+                result = subprocess.run(["git", "-C", str(self.root), "commit", "-m", message],
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.git("rev-parse", "HEAD"), before)
+                self.assertEqual(self.git("ls-files", "--stage"), before_index)
+        self.git("commit", "-m", "fix(git): describe scoped hook validation")
+        self.assertEqual(self.git("show", "HEAD:owned.txt"), "approved")
+
+    def test_installed_hook_checks_new_staged_references_and_preserves_a_prior_hook(self):
+        prior = self.write(".git/hooks/commit-msg", "#!/bin/sh\nexit 0\n")
+        prior.chmod(0o700)
+        original = prior.read_bytes()
+        with self.assertRaisesRegex(service.Refused, "an existing commit message hook is preserved"):
+            service.install_commit_hook(self.root)
+        self.assertEqual(prior.read_bytes(), original)
+        prior.unlink()
+        self._ship_local_commit_guard()
+        self.assertEqual(service.install_commit_hook(self.root), "INSTALLED")
+        self.stage("owned.txt", "Read " + "_local" + "/case.md\n")
+        revision = self.git("rev-parse", "HEAD")
+        index = self.git("ls-files", "--stage")
+        result = subprocess.run(["git", "-C", str(self.root), "commit", "-m", "fix(git): keep scoped content"],
+                                capture_output=True, text=True)
+        self.assertIn("staged candidate contains a private reference", result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), revision)
+        self.assertEqual(self.git("ls-files", "--stage"), index)
+
+    def test_hook_install_leaves_a_custom_directory_unchanged(self):
+        alternate = self.write("fixture-hooks/commit-msg", "#!/bin/sh\nexit 0\n")
+        alternate.chmod(0o700)
+        self.git("config", "--local", "core.hooksPath", "fixture-hooks")
+        with self.assertRaisesRegex(service.Refused, "custom, linked or unavailable"):
+            service.install_commit_hook(self.root)
+        self.assertEqual(alternate.read_text(), "#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.git("config", "--local", "core.hooksPath"), "fixture-hooks")
+
+    def test_shared_service_with_a_managed_hook_retains_explicit_public_artifact_pin(self):
+        self.assertEqual(service.install_commit_hook(self.root), "INSTALLED")
+        self.stage("owned.txt", "published artifact\n")
+        candidate = service.review_index(self.root, allowed=["owned.txt"])
+        public_sha = "a" * 64
+        value = "docs(git): publish an artifact digest\n\nArtifact: " + public_sha
+        revision = service.commit_staged(self.root, candidate, value, public_ids=[public_sha])
+        self.assertEqual(self.git("log", "-1", "--format=%B", revision), value)
+
     def test_void_candidate_retry_creates_one_commit(self):
         review = service.review_index(self.root, allowed=[], allow_empty=True)
         revision = service.commit_staged(self.root, review, "chore(git): record fixture base and staged state")
@@ -145,6 +239,69 @@ class CommitServiceTest(unittest.TestCase):
             service.commit_staged(self.root, review, "chore(git): record fixture base and staged state")
         self.assertEqual(self.git("rev-parse", "HEAD"), revision)
 
+
+    def _readme_owner_baseline(self, text):
+        self.write("README.md", text)
+        self.write("engineering-package.json", json.dumps({"id": "engineering-skills"}))
+        self.git("add", "README.md", "engineering-package.json")
+        self.git("commit", "-qm", "docs(readme): establish owner baseline")
+
+    def _approve_readme(self, baseline, editable):
+        folder = self.root / ".engineering-skills"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        path = folder / "readme-edit-approval.json"
+        path.write_text(json.dumps({"version": 1, "baseline_sha256": hashlib.sha256(baseline.encode()).hexdigest(),
+                                    "sections": {"setup": "## Setup", "reference": "## Reference"},
+                                    "editable": editable}))
+        path.chmod(0o600)
+        return path
+
+    def test_root_readme_without_owner_markers_pauses_only_its_candidate(self):
+        original = "Human opening\n"
+        self._readme_owner_baseline(original)
+        self.stage("README.md", "Agent change\n")
+        with self.assertRaisesRegex(service.ReadmeOwnerRequired, "protects the entire README") as refused:
+            service.review_index(self.root, allowed=["README.md"])
+        pair = refused.exception.pair
+        human = service.review_index(self.root, allowed=["README.md"], owner_readme=pair)
+        self.assertEqual(human.paths, ("README.md",))
+        with self.assertRaises(service.ReadmeOwnerRequired):
+            service.commit_staged(self.root, human, "docs(readme): change the protected introduction")
+        self.assertEqual(self.git("show", "HEAD:README.md"), original.strip())
+        self.git("restore", "--staged", "--", "README.md")
+        self.stage("owned.txt", "Independent guidance\n")
+        self.assertEqual(service.review_index(self.root, allowed=["owned.txt"]).paths, ("owned.txt",))
+
+    def test_readme_approval_limits_exact_staged_bytes_and_rechecks_at_commit(self):
+        baseline = ("<!-- BEGIN HUMAN-ONLY -->\nOpening\n<!-- END HUMAN-ONLY -->\n"
+                    "<!-- BEGIN AGENT-EDITABLE id=setup -->\n## Setup\nOriginal setup\n"
+                    "<!-- END AGENT-EDITABLE id=setup -->\n"
+                    "<!-- BEGIN AGENT-EDITABLE id=reference -->\n## Reference\nOriginal reference\n"
+                    "<!-- END AGENT-EDITABLE id=reference -->\n")
+        self._readme_owner_baseline(baseline)
+        approval = self._approve_readme(baseline, ["setup"])
+        self.stage("README.md", baseline.replace("Original setup", "Updated setup\nSecond step"))
+        checked = service.review_index(self.root, allowed=["README.md"])
+        before = self.git("rev-parse", "HEAD")
+        # A concurrent owner revision of the approval retires the saved candidate, even with the same edit scope.
+        approval.write_text(approval.read_text() + "\n")
+        with self.assertRaisesRegex(service.Refused, "staged candidate changed"):
+            service.commit_staged(self.root, checked, "docs(readme): update setup steps")
+        self.assertEqual(self.git("rev-parse", "HEAD"), before)
+        for text, reason in (
+                (baseline.replace("Opening", "Changed opening"), "protected content"),
+                (baseline.replace("Original reference", "Out of scope"), "approved section scope"),
+                (baseline.replace("id=setup", "id=reference"), "repeat or overlap"),
+                (baseline.replace("## Setup", "## Relocated setup"), "heading or identity"),
+                (baseline.replace("Original setup\n", "Changed\r\n"), "line endings"),
+                (baseline.replace("<!-- BEGIN HUMAN-ONLY -->", "<!-- Begin HUMAN-ONLY -->"), "malformed")):
+            with self.subTest(reason=reason):
+                self.stage("README.md", text)
+                with self.assertRaisesRegex(service.Refused, reason):
+                    service.review_index(self.root, allowed=["README.md"])
+        self._approve_readme(baseline, ["reference"])
+        self.stage("README.md", baseline.replace("Original reference", "Updated reference"))
+        self.assertEqual(service.review_index(self.root, allowed=["README.md"]).paths, ("README.md",))
 
 class SingleGitWriterTest(unittest.TestCase):
     def test_existing_production_adapters_do_not_write_git_objects_directly(self):

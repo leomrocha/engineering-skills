@@ -136,6 +136,7 @@
     "harness/policy.py",
     "harness/providers.py",
     "harness/registry.py",
+    "harness/release_checks.py",
     "harness/reported_work.py",
     "harness/reporting.py",
     "harness/requests.py",

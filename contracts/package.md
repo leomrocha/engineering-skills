@@ -37,6 +37,14 @@ Action MCP execute and resume accept `request_id` and optional `response_mode` o
 
 The package holds each file that a relative link of its Markdown files names. Runtime component and operation lookup uses the manifest and the selected local bindings.
 
+### Verify a proposed release
+
+Keep pending public changes in `CHANGELOG.md` under `Unreleased`. An authorized release has one entry for the exact public package version. Newest entries come first. Use `## VERSION` or `## VERSION - YYYY-MM-DD` for an entry heading. Record the approved date when one exists. A breaking change includes a `### Upgrade` section with the required reader action.
+
+Run `uv run python -B scripts/package.py check-release --version VERSION --notes NOTES.md`. The notes input holds the approved body of that version's entry. Add `--breaking` when the release changes existing user behavior incompatibly. Add `--binding FILE` when the verification scope includes the project binding. The check compares the exact public manifest and Python project version. It compares the numeric release identity of the lock version, so a lock that omits leading zeroes can still identify the same release. The reader checks the entry, disclosure, generated routes and packaged relative links. It can also check the selected bound route files.
+
+The command reads the current candidate. It creates no archive, version, tag or publication. A retry with the same verified entry succeeds. A missing, conflicting or duplicate entry pauses that release. The project keeps `Unreleased` material and the results of other authorized documentation changes.
+
 ### Run the tests
 
 `uv run python -B scripts/run_tests.py` runs each test module of `tests/` and `installers/*/tests/` in its own process. Each module gets its own folders for state, settings and cache. Its cache folder links to the models and the indexes of the user cache, and holds its own folder of the shared model process. A path selects a module or a folder. The report names each failure, and each skip with its reason. The exit code is 0 when no test failed and each skip belongs to another platform. With the exit code 1, a line `NOT PASSED: MODULE` at the end names each module with a failure or a counted skip. `--fail-on-skip` counts each skip. `--timeout SECONDS` stops a module after that time, names it and keeps the results of the other modules. No time limit applies without this option.
