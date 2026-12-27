@@ -107,6 +107,43 @@ class RoadmapTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "inventory snapshot unavailable"):
             roadmap.read(self.store, with_inventory=True)
 
+    def test_unavailable_cursor_keeps_roadmap_page_and_independent_exact_read(self):
+        roadmap.refresh(self.store, self.authority(self.row("one"), self.row("two"), self.row("three")))
+        failures = (
+            (graph, "_locked", OSError("read-only state")),
+            (inventory, "private", ValueError("cursor directory is not owner-private")),
+            (inventory, "save", OSError("cursor save has no space")),
+        )
+        for module, attribute, error in failures:
+            with self.subTest(component=attribute):
+                with patch.object(module, attribute, side_effect=error):
+                    page = roadmap.read(self.store, limit=1)
+                    exact = roadmap.read(self.store, ident="two", revision=1)
+                self.assertEqual(page["status"], "INCOMPLETE")
+                self.assertEqual(page["limit_reason"], "cursor-unavailable")
+                self.assertTrue(page["has_more"])
+                self.assertIsNone(page["next"])
+                self.assertEqual([row["id"] for row in page["records"]], ["one"])
+                self.assertEqual([row["id"] for row in exact["records"]], ["two"])
+
+    def test_roadmap_records_resume_at_exact_boundary_and_complete_without_cursor(self):
+        roadmap.refresh(self.store, self.authority(self.row("one"), self.row("two"), self.row("three")))
+        for limit in (1, 2, 3):
+            with self.subTest(limit=limit):
+                next_cursor, found = None, []
+                while True:
+                    page = roadmap.read(self.store, limit=limit, after=next_cursor)
+                    self.assertEqual(page["status"], "FOUND")
+                    found.extend(row["id"] for row in page["records"])
+                    next_cursor = page["after"]
+                    if not page["has_more"]:
+                        self.assertIsNone(next_cursor)
+                        break
+                    self.assertIsNotNone(next_cursor)
+                self.assertEqual(found, ["one", "three", "two"])
+        with patch.object(inventory, "_cursor", side_effect=AssertionError("no cursor is needed")):
+            self.assertEqual(roadmap.read(self.store, ident="absent")["records"], [])
+
     def test_cursor_policy_recheck_and_exact_source_validation(self):
         rows = [self.row(ident=name) for name in ("alpha", "beta")]
         wrong = self.authority(*rows)

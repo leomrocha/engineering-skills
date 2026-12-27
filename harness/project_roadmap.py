@@ -528,15 +528,22 @@ def read(store, *, ident=None, revision=None, kind=None, limit=20, after=None, w
             has_more, next_key = _page_records(
                 store, scope, roadmap, rows, limit, with_inventory, output)
     require(graph.owner_scope(store)[1] == binding, "roadmap access changed during the read")
-    cursor = inventory._cursor(store, binding, snapshot, query, next_key) if has_more else None
+    cursor, gap = None, {}
+    if has_more:
+        try:
+            cursor = inventory._cursor(store, binding, snapshot, query, next_key)
+        except (OSError, ValueError):
+            gap = dict(limit_reason="cursor-unavailable",
+                       recovery="Restore access to the project cursor store and restart the same scoped read.")
+    require(graph.owner_scope(store)[1] == binding, "roadmap access changed during delivery")
     next_call = None
     if cursor:
         parameters = dict(id=ident, revision=revision, kind=kind, limit=limit, after=cursor,
                           with_inventory=with_inventory, links=links, source=source)
         next_call = dict(tool="eng_sk_project_roadmap",
                          arguments={name: value for name, value in parameters.items() if value is not None})
-    return dict(status="FOUND", operation_version="1", capability_id="project-roadmap", encoding="json",
-                snapshot=snapshot, has_more=has_more, after=cursor, next=next_call,
+    return dict(status="INCOMPLETE" if gap else "FOUND", operation_version="1", capability_id="project-roadmap", encoding="json",
+                snapshot=snapshot, has_more=has_more, after=cursor, next=next_call, **gap,
                 selection_generation=manifest["generation"], scope_current=member["scope"] == scope_digest,
                 policy_current=member["policy_revision"] == graph._publication_policy(store, scope),
                 **{"source" if source else "links" if links else "records": output},
