@@ -1392,7 +1392,7 @@ def _removal_dependencies(db, pair):
         if to_col is None and not 0 <= seq < len(primary[target]):
             raise ValueError("unsupported dependency key on discovery table")
         field = to_col or primary[target][seq]
-        joins.setdefault((table, ident, target), []).append(f"child.{quoted(from_col)} = parent.{quoted(field)}")
+        joins.setdefault((table, ident, target), []).append(f"parent.{quoted(field)} = +child.{quoted(from_col)}")
     dependencies = []
     for (table, ident, target), keys in joins.items():
         count, = db.execute(
@@ -1428,6 +1428,8 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
         count = 0
         kinds = Counter()
         aliases = set()
+        records = []
+        used_terms = set()
         unreadable_alias_records = 0
         cursor = db.execute('SELECT * FROM discovery_record ' + where + ' ORDER BY discovery_id', pair)
         columns = [item[0] for item in cursor.description]
@@ -1435,6 +1437,9 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
             digest.update(_json(row).encode())
             record = dict(zip(columns, row))
             kinds[record["kind"]] += 1
+            detail = {key: record[key] for key in ("discovery_id", "locator", "page_number", "row_locator")}
+            detail["reviewed_aliases"] = None
+            records.append(detail)
             try:
                 evidence = json.loads(record["evidence_json"])
                 review = evidence.get("reviewed_aliases", []) if isinstance(evidence, dict) else None
@@ -1442,6 +1447,8 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
                                                            and isinstance(item.get("equivalent"), str) for item in review):
                     raise ValueError("invalid reviewed aliases")
                 aliases.update(alias["equivalent"] for alias in review)
+                detail["reviewed_aliases"] = review
+                used_terms.update(a["written"] for a in review if isinstance(a.get("written"), str))
             except (TypeError, ValueError, RecursionError):
                 unreadable_alias_records += 1
             count += 1
@@ -1451,6 +1458,7 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
         result = dict(source_id=source_id, edition_id=edition_id, source_rows=int(source is not None),
                       record_rows=count, preview=digest.hexdigest(), removed=0,
                       affected_indexes=["discovery_fts"] if count else [],
+                      records=records, used_terms=sorted(used_terms),
                       record_kinds=dict(kinds), reviewed_search_aliases=sorted(aliases),
                       unreadable_alias_records=unreadable_alias_records, dependent_tables=dependents)
         if confirm is None:
@@ -1461,7 +1469,9 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
             raise ValueError('removal preview is stale or names another target')
         if dependents:
             raise ValueError('selected edition has dependent rows outside discovery')
-        db.execute('DELETE FROM discovery_source ' + where, pair)
+        if db.execute('DELETE FROM discovery_source ' + where, pair).rowcount != 1 or db.execute(
+                'SELECT 1 FROM discovery_source ' + where, pair).fetchone():
+            raise ValueError('selected source row was not removed')
         if db.execute('SELECT 1 FROM discovery_record ' + where, pair).fetchone():
             raise ValueError('dependent discovery records remain')
         if db.execute('PRAGMA foreign_key_check').fetchone():

@@ -179,6 +179,34 @@ class Replay(unittest.TestCase):
         invalid = discovery.import_many(self.db, selection, restore_missing=True)
         self.assertEqual((invalid['target_invalid'], invalid['attempted']), (1, 0))
 
+    def test_removal_preserves_case_distinct_reference_and_rolls_back_ignored_delete(self):
+        for edition in ("A", "a"):
+            discovery.import_batch(self.db, self.batch("batch-" + edition, {}, edition_id=edition))
+        args = self.db, "spec", "A"
+        with closing(self.connection()) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE claim(s TEXT, e TEXT COLLATE NOCASE, "
+                       "FOREIGN KEY(s,e) REFERENCES discovery_source(source_id,edition_id))")
+            db.execute("INSERT INTO claim VALUES ('spec','a')")
+            db.execute("CREATE TRIGGER skip BEFORE DELETE ON discovery_source BEGIN "
+                       "DELETE FROM discovery_record WHERE edition_id='A'; SELECT RAISE(IGNORE); END")
+        preview = discovery.remove_source(*args)
+        self.assertEqual(preview["dependent_tables"], [])
+        with self.assertRaisesRegex(ValueError, "source row"):
+            discovery.remove_source(*args, confirm=preview["preview"])
+        self.assertEqual(discovery.remove_source(*args), preview)
+        with closing(self.connection()) as reader:
+            reader.execute("DROP TRIGGER skip")
+            reader.execute("BEGIN")
+            query = "SELECT edition_id FROM discovery_record ORDER BY edition_id"
+            previous = reader.execute(query).fetchall()
+            self.assertEqual(discovery.remove_source(*args, confirm=preview["preview"])["removed"],
+                             preview["record_rows"])
+            self.assertEqual(reader.execute(query).fetchall(), previous)
+            reader.rollback()
+            self.assertEqual([r[0] for r in reader.execute(query)], [r[0] for r in previous if r[0] == "a"])
+            self.assertEqual(reader.execute("SELECT count(*) FROM claim").fetchone()[0], 1)
+
     def test_exact_removal(self):
         for edition in ('first', 'second'):
             discovery.import_batch(self.db, self.batch(edition, {}, edition_id=edition))
@@ -209,6 +237,10 @@ class Replay(unittest.TestCase):
             before, _ = discovery.search_discoveries(db, {"term":"Fixture reviewed alias", "edition_id":"selected"})
             self.assertTrue(before)
         preview = discovery.remove_source(self.db, "spec", "selected")
+        passage, = [r for r in preview["records"] if r["locator"] == "line 1"]
+        self.assertEqual(passage["discovery_id"], before[0]["discovery_id"])
+        self.assertEqual(passage["reviewed_aliases"][0]["written"], "Original label")
+        self.assertEqual(preview["used_terms"], ["Original label"])
         self.assertEqual(preview["affected_indexes"], ["discovery_fts"])
         self.assertEqual(preview["reviewed_search_aliases"], ["Fixture reviewed alias"])
         self.assertEqual(preview["record_kinds"], {"discovery": 2})
