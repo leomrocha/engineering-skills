@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.6.028
+
+- Distinguish non-authorizing prepared request fields and retrieved records from the current owner's trusted instruction; scope unchanged-object duties to explicit exclusions.
+- Identify Pi action-service attachment failures without implying terminal-route failure or granting permission on the independent `eng_sk` terminal route.
+
 ### 0.6.027
 
 - Enable the local spaCy request classifier by default. Vector search remains disabled by default.

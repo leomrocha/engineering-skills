@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.027",
+  "version": "0.6.028",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "6a4e79200f601c903f2e2c75b8ab5ed239b93ca04af256f9ad4909965bfc00ee"
+    "sha256": "0bf020703b85a3eca630dc49000a8d9b04b67d6c2ba0a0279efa0f5773d7b4c6"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
