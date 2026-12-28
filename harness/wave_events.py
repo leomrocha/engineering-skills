@@ -1,16 +1,13 @@
 """Owner-local observations and replay for improvement statistics."""
 
 from collections import defaultdict
-from contextlib import closing
 from datetime import datetime, timezone
 import errno
-import fcntl
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
-import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
 
@@ -25,29 +22,6 @@ METRICS = (
     "cached_tokens", "output_tokens", "calls", "cpu_seconds",
     "peak_memory_bytes", "disk_read_bytes", "disk_write_bytes", "cost",
 )
-STATISTICS = Path("_local") / "improvement-statistics.sqlite3"
-STATISTICS_WAIT = 0.25      # seconds that one event waits for another writer of the database
-STATISTICS_SCHEMA = """
-CREATE TABLE IF NOT EXISTS iteration(iteration_id TEXT PRIMARY KEY, loop TEXT NOT NULL, number INTEGER NOT NULL, area TEXT,
-  target TEXT, commit_id TEXT, started TEXT, ended TEXT, report TEXT NOT NULL, report_sha256 TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS measure(iteration_id TEXT NOT NULL, name TEXT NOT NULL, moment TEXT NOT NULL,
-  definition_version, value, unit TEXT, cases INTEGER, conditions TEXT, better TEXT, absent_cause TEXT, source_file TEXT NOT NULL,
-  source_sha256 TEXT NOT NULL, PRIMARY KEY(iteration_id, name, moment));
-CREATE TABLE IF NOT EXISTS issue(iteration_id TEXT NOT NULL, ref TEXT NOT NULL, count_before INTEGER, count_after INTEGER,
-  returns INTEGER, state TEXT);
-CREATE TABLE IF NOT EXISTS change(iteration_id TEXT NOT NULL, position INTEGER NOT NULL, commit_id TEXT, proposal TEXT, cause TEXT,
-  test TEXT, result TEXT, PRIMARY KEY(iteration_id, position));
-CREATE TABLE IF NOT EXISTS cleanup(iteration_id TEXT NOT NULL, class TEXT NOT NULL, files INTEGER, bytes INTEGER,
-  source_file TEXT NOT NULL, source_sha256 TEXT NOT NULL, PRIMARY KEY(iteration_id, class));
-CREATE TABLE IF NOT EXISTS dreamon_summary(
-  source_file TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, schema_version INTEGER NOT NULL, summary TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS wave_event(
-  source_path TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, event TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS wave_replay(
-  singleton INTEGER PRIMARY KEY CHECK(singleton = 1), diagnostics TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS measure_name ON measure(name, moment);
-CREATE INDEX IF NOT EXISTS issue_ref ON issue(ref);
-"""
 IDENTITY = ("project", "kind", "attempt_id", "producer", "request_id", "thread", "scope")
 
 
@@ -177,62 +151,6 @@ def _write(root, relative, record, *, once=False):
     return str(target.relative_to(root))
 
 
-def _insert(root, path, rows):
-    with closing(sqlite3.connect(path, timeout=STATISTICS_WAIT)) as db:
-        values = [(row["path"], row["digest"], json.dumps(row["event"], ensure_ascii=False)) for row in rows]
-        statement = "INSERT OR REPLACE INTO wave_event VALUES(?, ?, ?)"
-        try:
-            with db:
-                db.executemany(statement, values)
-        except sqlite3.OperationalError as error:
-            if "no such table" not in str(error):
-                raise
-            db.executescript(STATISTICS_SCHEMA)
-            with db:
-                db.executemany(statement, values)
-
-
-def _publish(root, location, record):
-    """Write one receipt into the statistics database at once. The receipt file stays the source.
-
-    Another writer or a rebuild can hold the database. The path of the receipt then waits in a list beside it, and the
-    next event or rebuild stores it. A failure here changes neither the receipt nor the observed work.
-    """
-    path = root / STATISTICS
-    pending = path.with_suffix(".pending")
-    try:
-        with open(path.with_suffix(".lock"), "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            if not path.exists():
-                os.close(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600))
-                rows = replay(root)[0]      # the receipts from before the database
-            else:
-                rows = [dict(path=location, digest=_digest(_encode(record)), event=record)]
-            _insert(root, path, rows)
-            if pending.exists():
-                with open(pending, "r+", encoding="utf-8") as waiting:
-                    fcntl.flock(waiting, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    rows = []
-                    for name in dict.fromkeys(waiting.read().splitlines()):
-                        try:
-                            event, digest = _read_record(root / name)
-                        except (OSError, ValueError, TypeError, KeyError):
-                            continue        # a rebuild names an unreadable receipt
-                        rows.append(dict(path=name, digest=digest, event=event))
-                    _insert(root, path, rows)
-                    waiting.seek(0)
-                    waiting.truncate()
-        return "STORED"
-    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, RecursionError):
-        try:
-            with open(pending, "a", encoding="utf-8") as waiting:
-                fcntl.flock(waiting, fcntl.LOCK_EX)
-                waiting.write(location + "\n")
-            return "PENDING"
-        except OSError:
-            return "UNAVAILABLE"
-
-
 def capture(project_root, kind, *, event_id, attempt_id=None, producer, consumer=None,
             request_id=None, thread=None, goals=None, contract=None, scope=None,
             started_at=None, ended_at=None, outcome=None, error=None, metrics=None,
@@ -267,8 +185,7 @@ def capture(project_root, kind, *, event_id, attempt_id=None, producer, consumer
             if problems:
                 record["capture_errors"] = problems.copy()
             location = _write(root, path, record, once=True) if once else _write(root, path, record)
-            return dict(status="RECORDED", event_id=event_id, path=location, capture_errors=problems,
-                        statistics=_publish(root, location, record))
+            return dict(status="RECORDED", event_id=event_id, path=location, capture_errors=problems)
         except (OSError, OverflowError, ValueError, TypeError, KeyError, RecursionError, AttributeError) as failure:
             name = type(failure).__name__
             problems.append(dict(path=str(path), reason=str(failure),

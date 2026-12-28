@@ -1,7 +1,5 @@
-from contextlib import closing
 import json
 from pathlib import Path
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -25,57 +23,6 @@ class WaveEvents(unittest.TestCase):
         self.addCleanup(disposable.cleanup)
         self.root = Path(disposable.name).resolve()
         self.db = self.root / "derived.sqlite3"
-
-    def stored(self):
-        path = self.root / wave_events.STATISTICS
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
-            return loop_statistics.stored_wave_events(db)
-
-    def observe(self, name):
-        return wave_events.capture(self.root, "cli", event_id=name, producer="fixture", outcome="RETURNED")
-
-    def test_each_event_stands_in_the_database_at_once_and_a_rebuild_changes_no_row(self):
-        for name in ("first", "second"):
-            self.assertEqual(self.observe(name)["statistics"], "STORED")
-            self.assertEqual(self.stored(), wave_events.replay(self.root)[0])
-        self.assertEqual((self.root / wave_events.STATISTICS).stat().st_mode & 0o777, 0o600)
-        live = self.stored()
-        report = loop_statistics.build(self.root, [], self.root / wave_events.STATISTICS)
-        self.assertEqual((report["unreadable"], report["wave"]["receipts"]), ([], 2))
-        self.assertEqual(self.stored(), live)
-        self.observe("third")
-        self.assertEqual(len(self.stored()), 3)
-
-    def test_an_event_during_a_rebuild_or_another_write_waits_and_the_next_event_stores_it(self):
-        self.observe("first")
-        path = self.root / wave_events.STATISTICS
-        with loop_statistics.writer(path):
-            self.assertEqual(self.observe("rebuild")["statistics"], "PENDING")
-        with closing(sqlite3.connect(path)) as db, patch.object(wave_events, "STATISTICS_WAIT", 0.01):
-            db.execute("BEGIN IMMEDIATE")
-            self.assertEqual(self.observe("busy")["statistics"], "PENDING")
-            db.rollback()
-        self.assertEqual(len(self.stored()), 1)
-        self.assertEqual(self.observe("last")["statistics"], "STORED")
-        self.assertEqual(self.stored(), wave_events.replay(self.root)[0])
-        self.assertEqual(path.with_suffix(".pending").read_text(), "")
-
-    def test_a_damaged_database_keeps_the_receipt_and_a_rebuild_recovers_it(self):
-        self.observe("first")
-        path = self.root / wave_events.STATISTICS
-        path.write_bytes(b"damaged" * 500)
-        receipt = self.observe("second")
-        self.assertEqual((receipt["status"], receipt["statistics"]), ("RECORDED", "PENDING"))
-        loop_statistics.build(self.root, [], path)
-        self.assertEqual(self.stored(), wave_events.replay(self.root)[0])
-
-    def test_parallel_processes_lose_no_event(self):
-        code = ("import sys; from harness import wave_events as w\n"
-                "for i in range(15): w.capture(sys.argv[1], 'cli', event_id=sys.argv[2] + str(i), producer='fixture')")
-        running = [subprocess.Popen([sys.executable, "-B", "-c", code, str(self.root), f"p{n}-"], cwd=ROOT) for n in range(4)]
-        self.assertEqual([process.wait(60) for process in running], [0] * 4)
-        self.observe("last")
-        self.assertEqual(len(self.stored()), 61)
 
     def test_native_response_scope_replay_review_and_cutoff(self):
         path = self.root / "private.jsonl"

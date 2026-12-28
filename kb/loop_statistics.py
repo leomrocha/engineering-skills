@@ -29,7 +29,7 @@ from kb.dreamon_report import REPORTS
 from harness import wave_events
 
 DREAMON = REPORTS / "cumulative.json"
-FILE = wave_events.STATISTICS
+FILE = Path('_local/improvement-statistics.sqlite3')
 PAGE_FOLDER = Path('_local/improvement-statistics')
 REPORT, CLEANUP = 'report.json', 'cleanup.json'
 LIMIT = 5000
@@ -48,7 +48,27 @@ COLUMNS = {
     'issue': ('iteration_id', 'ref', 'count_before', 'count_after', 'returns', 'state'),
     'change': ('iteration_id', 'position', 'commit_id', 'proposal', 'cause', 'test', 'result'),
     'cleanup': ('iteration_id', 'class', 'files', 'bytes', 'source_file', 'source_sha256')}
-SCHEMA = wave_events.STATISTICS_SCHEMA
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS iteration(iteration_id TEXT PRIMARY KEY, loop TEXT NOT NULL, number INTEGER NOT NULL, area TEXT,
+  target TEXT, commit_id TEXT, started TEXT, ended TEXT, report TEXT NOT NULL, report_sha256 TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS measure(iteration_id TEXT NOT NULL, name TEXT NOT NULL, moment TEXT NOT NULL,
+  definition_version, value, unit TEXT, cases INTEGER, conditions TEXT, better TEXT, absent_cause TEXT, source_file TEXT NOT NULL,
+  source_sha256 TEXT NOT NULL, PRIMARY KEY(iteration_id, name, moment));
+CREATE TABLE IF NOT EXISTS issue(iteration_id TEXT NOT NULL, ref TEXT NOT NULL, count_before INTEGER, count_after INTEGER,
+  returns INTEGER, state TEXT);
+CREATE TABLE IF NOT EXISTS change(iteration_id TEXT NOT NULL, position INTEGER NOT NULL, commit_id TEXT, proposal TEXT, cause TEXT,
+  test TEXT, result TEXT, PRIMARY KEY(iteration_id, position));
+CREATE TABLE IF NOT EXISTS cleanup(iteration_id TEXT NOT NULL, class TEXT NOT NULL, files INTEGER, bytes INTEGER,
+  source_file TEXT NOT NULL, source_sha256 TEXT NOT NULL, PRIMARY KEY(iteration_id, class));
+CREATE TABLE IF NOT EXISTS dreamon_summary(
+  source_file TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, schema_version INTEGER NOT NULL, summary TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wave_event(
+  source_path TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, event TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wave_replay(
+  singleton INTEGER PRIMARY KEY CHECK(singleton = 1), diagnostics TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS measure_name ON measure(name, moment);
+CREATE INDEX IF NOT EXISTS issue_ref ON issue(ref);
+"""
 
 
 class Refused(Exception):
@@ -386,8 +406,6 @@ def build(root, folders, path):
     snapshot, retained_dreamon = None, False
     retained_wave = []
     with writer(path):
-        # The replay reads every receipt, also those that waited for the database.
-        path.with_suffix('.pending').unlink(missing_ok=True)
         wave, wave_faults = wave_events.replay(root)
         unreadable.extend(wave_faults)
         wave_by_path = {row['path']: row for row in wave}
