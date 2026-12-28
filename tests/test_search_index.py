@@ -150,6 +150,67 @@ class ManyMatches(unittest.TestCase):
         for row in part.rows: self.assertAlmostEqual(row[5],scores[row[3]],places=9)
         self.assertEqual((state['common_words'],state['count_is_minimum']),([{'word':'type','documents':261}],True))
 
+    def test_a_caller_sets_the_count_of_a_common_word_and_asks_for_every_match(self):
+        question={'term':'insulin type absentword','page_size':20,'kinds':['statement']}
+        complete,whole=self.ask(**question)
+        self.assertEqual((whole['page']['total'],whole['sources'][0].get('common_words')),(201,None))
+        catalog_search.RANKINGS.clear()
+        part,reply=self.ask(**question,common_documents=50)
+        self.assertEqual((len(part),reply['page']['total'],reply['sources'][0]['count_is_minimum']),(5,5,True))
+        self.assertIn('"common_documents": 0',reply['sources'][0]['action'])
+        with patch.object(search_index,'COMMON_DOCUMENTS',50):
+            self.assertEqual(self.ask(**question)[0],part)
+            found,offset=[],0
+            while offset is not None:       # the kept ranking of the call without the argument does not serve these pages
+                ids,reply=self.ask(**question,common_documents=0,offset=offset)
+                found+=ids;offset=reply['page']['next_offset']
+                self.assertEqual((reply['page']['total'],reply['query']['common_documents']),(201,0))
+            self.assertEqual(found[:20],complete)
+        self.assertEqual(found,[row[3] for row in search_index.match_keys(self.db,'fixture',{'term':question['term'],'kinds':['statement']})[0].rows])
+        for value in (-1,True,'50'):
+            with self.assertRaisesRegex(ValueError,'common_documents'): self.ask(**question,common_documents=value)
+
+    def steps(self,call):
+        """The steps of the word index in a call."""
+        done,real=[0],search_index._open_index
+        class Counting(sqlite3.Connection):
+            def set_progress_handler(self,handler,count): super().set_progress_handler(lambda:done.__setitem__(0,done[0]+1),1)
+        def opened(source,stale=False):
+            index,state=real(source,stale)
+            path=index.execute('PRAGMA database_list').fetchone()[2];index.close()
+            return sqlite3.connect(Path(path).as_uri()+'?mode=ro',uri=True,factory=Counting),state
+        with patch.object(search_index,'_open_index',opened): result=call()
+        return done[0],result
+
+    def test_a_walk_through_all_pages_reads_the_matches_one_time(self):
+        for asked in ({'term':'type'},{'term':'part type'}):
+            asked={**asked,'kinds':['statement']}
+            with self.subTest(asked=asked):
+                catalog_search.RANKINGS.clear()
+                with patch.object(catalog_search,'FIRST_MATCHES',10_000):
+                    once,(_,reply)=self.steps(lambda:self.ask(**asked))
+                catalog_search.RANKINGS.clear()
+                total=reply['page']['total'];found=[]
+                with patch.object(catalog_search,'FIRST_MATCHES',100):
+                    for offset in range(0,total,10):
+                        steps,(ids,_)=self.steps(lambda:self.ask(**asked,offset=offset))
+                        found+=[(steps,ids)]
+                self.assertEqual(len({ident for _,ids in found for ident in ids}),total)
+                self.assertLess(sum(steps for steps,_ in found),2*once,[steps for steps,_ in found])
+
+    def test_a_question_reads_the_identity_of_its_first_matches_only(self):
+        for mode in ('auto','question'):
+            question={'term':'insulin type absentword','mode':mode}
+            whole,(complete,state)=self.steps(lambda:search_index.match_keys(self.db,'fixture',question))
+            part,(first,again)=self.steps(lambda:search_index.match_keys(self.db,'fixture',{**question,'_window':10}))
+            self.assertEqual((len(first.rows),first.total),(10,261))
+            self.assertEqual(first.rows,[tuple(row) for row in complete.rows[:10]])
+            self.assertEqual(again['words'],state['words'])
+            self.assertLess(part,whole)
+            more,(longer,_)=self.steps(lambda:search_index.match_keys(self.db,'fixture',{**question,'_window':30,'_counted':first.counted}))
+            self.assertEqual(longer.rows,[tuple(row) for row in complete.rows[:30]])
+            self.assertLess(3*more,part)
+
     def test_words_that_are_all_common_select_their_records(self):
         with patch.object(search_index,'COMMON_DOCUMENTS',50):
             for term,count in (('type',261),('type of part',263)):

@@ -11,8 +11,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / 'kb')]
+import catalog_search  # noqa: E402
 import controlled_language  # noqa: E402
 import improve  # noqa: E402
+import index_structures  # noqa: E402
 import merge_entities  # noqa: E402
 import reasoning  # noqa: E402
 import resource_rules  # noqa: E402
@@ -84,6 +86,22 @@ class ProofPlans(unittest.TestCase):
 
     def test_passages_of_a_proof(self):
         self.check(lambda db: rows(db, reasoning.SUPPORT_PASSAGES, 'c'), [('p:a',), ('p:b',), ('p:rule',)], 1500)
+
+    def test_facts_that_use_one_passage(self):
+        query = catalog_search._facts_of_proofs({'kb_inference_rule'})
+        def indexes(db):
+            index_structures.add(db)
+        self.check(lambda db: rows(db, query, 'p:a'), [('a',), ('c',), ('l1',), ('l2',), ('v',)], 3000, indexes)
+        for statistics in (False, True):
+            for indexed in (False, True):       # a database without the index of the premises keeps the order too
+                with self.subTest(statistics=statistics, indexed=indexed), closing(ontology_layer(SMALL, statistics)) as db:
+                    if indexed:
+                        indexes(db)
+                    plan = [row[3] for row in db.execute('EXPLAIN QUERY PLAN ' + query, ('p:a',))]
+                    place = plan.index('RECURSIVE STEP')
+                    self.assertEqual(plan[place + 1], 'SCAN uses')
+                    if indexed:
+                        self.assertRegex(plan[place + 2], r'SEARCH p USING .*\(premise_fact_id=\?\)')
 
     def test_rule_versions_of_a_proof(self):
         self.check(lambda db: rows(db, reasoning.RULE_CHANGES, 'c', DATE), [], 1000)

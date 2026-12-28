@@ -19,7 +19,7 @@ from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
                                 public_annotations, validate_annotation_fields)
-from file_cache import file_value, list_rows, list_total, same_file, store, stored_path
+from file_cache import file_value, kept_keys, list_rows, list_total, same_file, store, stored_path
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
 from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, DamagedFile, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
@@ -55,13 +55,39 @@ SELECT fact_id, subject, predicate, object, object_kind, datatype, language, ori
        passage_id, run_id, valid_from, valid_until, annotations FROM kb_fact"""
 
 # The entities with a written form that holds a text. The subject and the object of a fact read one result.
-NAMED_ENTITIES = """
+FORM_ENTITIES = """
 WITH named_form(form_id) AS MATERIALIZED (
     SELECT form_id FROM kb_lexical_form WHERE instr(normalized(written_form),?)>0
-), named_entity(entity_id) AS MATERIALIZED (
-    SELECT m.entity_id FROM kb_meaning_form mf CROSS JOIN kb_meaning m USING(meaning_id)
-    WHERE mf.form_id IN (SELECT form_id FROM named_form)
-)"""
+)
+SELECT DISTINCT m.entity_id FROM kb_meaning_form mf CROSS JOIN kb_meaning m USING(meaning_id)
+WHERE mf.form_id IN (SELECT form_id FROM named_form)"""
+NAMED_ENTITIES = """
+WITH named_entity(entity_id) AS MATERIALIZED (SELECT value FROM json_each(?))"""
+
+
+class NamedEntities:
+    """The entities with a written form that holds a text, as one JSON text. len gives their count for kept_keys."""
+
+    def __init__(self, rows):
+        self.count, self.text = len(rows), json.dumps([row[0] for row in rows])
+
+    def __len__(self):
+        return self.count
+
+
+def named_entities(db, term, clock=None):
+    """NamedEntities of a normalized text. One read of the written forms serves each page and the count of a list of facts."""
+    before = clock and clock.fetched
+
+    def make():
+        rows = clock.fetch(db, FORM_ENTITIES, (term,)) if clock else db.execute(FORM_ENTITIES, (term,)).fetchall()
+        return None if clock and clock.ended else NamedEntities(rows)
+    found = kept_keys(db, ('entities of a written form', term), make)
+    if clock:
+        clock.fetched = before      # the count of these entities is no count of the list
+    return (found or NamedEntities(())).text
+
+
 FACT_SUBJECT_FORM = 'subject IN (SELECT entity_id FROM named_entity)'
 FACT_OBJECT_FORM = "object_kind='entity' AND object IN (SELECT entity_id FROM named_entity)"
 
@@ -103,7 +129,7 @@ CATALOG_TOOLS = {
                    'all subject words, word beginnings, any subject word, beginning of any subject word, and the rules of the pages. '
                    'subject_words_omitted names the words to search one by one when records with only some of '
                    'them exist. common_words names the words that select no record alone, because very many records hold them, and '
-                   'count_is_minimum then marks the count. A language also takes its regions (en finds en-US); language_unknown counts the matches '
+                   'count_is_minimum then marks the count; common_documents 0 gives every match. A language also takes its regions (en finds en-US); language_unknown counts the matches '
                    'without a recorded language, which the language und selects. kinds ["rule"] gives every active text rule in the reading order for term; '
                    'rules in a source state counts the rules that another search leaves out. A page match (kind discovery) gives source_id, title, page_number, locator, excerpt and '
                    'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
@@ -124,7 +150,7 @@ CATALOG_TOOLS = {
                    'filters and the passages of the entity give, each with its step, its basis and its limit. A record of recovery is '
                    'no match, and an empty search states nothing about the content of a publication. '
                    'Call search_autocomplete for term suggestions; call the source tools for one exact ID.',
-                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes excerpt_size vector_limit vector_models role_text related_limit related_offset recovery_limit recovery_offset', ''),
+                   'sources term access public_query dbpedia_resource page_size offset snapshot mode kind kinds language subject media_types annotation_filters source_id edition_id source_kind discovery_status text_status detail link_offset time_limit reply_bytes excerpt_size vector_limit vector_models role_text common_documents related_limit related_offset recovery_limit recovery_offset', ''),
     'search_autocomplete': ('Return indexed token-prefix suggestions with document counts from the selected local '
                             'sources. Call it to complete a partial term. Call search_kbs with the selected term. '
                             'Continue with page.next_offset and page.snapshot.',
@@ -196,6 +222,7 @@ FIELD_TYPES.setdefault('vector_limit', ('integer', int))
 FIELD_TYPES.setdefault('vector_models', ('array', list))
 ARRAY_SHAPES['vector_models'] = {'items': {'type': 'string'}}
 FIELD_TYPES.setdefault('role_text', ('integer', int))
+FIELD_TYPES.setdefault('common_documents', ('integer', int))
 FIELD_TYPES.setdefault('related_limit', ('integer', int))
 FIELD_TYPES.setdefault('related_offset', ('integer', int))
 FIELD_TYPES.setdefault('recovery_limit', ('integer', int))
@@ -241,6 +268,8 @@ ARGUMENTS.update({
     'role_text': 'Count of characters up to which the search reads the text of a page record for its role, a contents page or an '
                  'index page; 0 reads each text. Default 1000000. page_role_missing in a record names a longer text. '
                  'Example: 30000000.',
+    'common_documents': 'Count of records above which a word of a question selects no record alone, when also more than ten times '
+                        'as many records hold it as the rarest word; 0 gives every match. Default 100000. Example: 0.',
     'reply_bytes': 'Size limit of a compact reply in bytes; 0 means no limit. A larger page ends earlier and '
                    'page.next_offset leads on. Example: 500000.',
     'excerpt_size': f'Count of characters of the text excerpt of each match with detail references; 0 gives the complete text. '
@@ -772,7 +801,7 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         if search == 'facts' and has_subject_forms(db):
             matches.append(FACT_SUBJECT_FORM)
             matches.append(FACT_OBJECT_FORM)
-            first, first_params = NAMED_ENTITIES, [_normalize(term)]
+            first, first_params = NAMED_ENTITIES, [named_entities(db, _normalize(term), clock)]
         if search == 'statements' and 'term_alias' in table_names(db):
             matches.append('EXISTS (SELECT 1 FROM term_alias a WHERE a.statement_id=t.statement_id '
                            'AND normalized(a.label)=?)')

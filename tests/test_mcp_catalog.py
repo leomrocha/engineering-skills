@@ -753,8 +753,42 @@ class ListSteps(unittest.TestCase):
     def test_the_subject_and_the_object_of_a_fact_share_one_read_of_the_written_forms(self):
         rows, statements, _ = self.read('facts', term='joint 77')
         self.assertEqual([row['fact_id'] for row in rows], ['x-0076', 'x-0077'])
-        listing = next(text for text in statements if 'kb_fact' in text and 'normalized(' in text and 'kb_lexical_form' in text)
-        self.assertEqual(listing.count('kb_lexical_form'), 1)
+        self.assertEqual(sum(text.count('normalized(written_form)') for text in statements), 1)
+
+    def test_the_pages_of_the_facts_of_a_term_read_the_written_forms_one_time(self):
+        whole = self.read('facts', term='joint')[0]
+        self.assertEqual(len(whole), self.count)
+        found, reads = [], 0
+        for offset in range(0, self.count, 50):
+            rows, statements, steps = self.read('facts', term='joint', limit=50, offset=offset)
+            found += rows
+            reads += sum(text.count('normalized(written_form)') for text in statements)
+        self.assertEqual((found, reads), (whole, 0))        # the complete list read them
+        from file_cache import _VALUES
+        _VALUES.clear()
+        self.assertEqual(self.read('facts', term='joint', limit=50, offset=150)[0], whole[150:200])
+
+    def test_a_page_of_the_media_reads_its_own_rows(self):
+        from catalog_ranking import browse
+        from catalog_search import search_media
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executescript((KB / 'media_reference.sql').read_text())
+            db.executemany("INSERT INTO media_reference(media_reference_id,media_type,title,provider,canonical_uri,record_id,revision,mime_type,observed_at,passage_id) "
+                           "VALUES(?,'image',?,'P','https://example.test/i',?,'1','image/png','2026-01-01','p-1')", [(f'i-{n}', f'Title {n % 7}', f'r-{n}') for n in range(900)])
+        def page(call):
+            steps = [0]
+            with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 1)
+                return call(db), steps[0]
+        lists = (lambda db, offset: browse(db, 'f', {'media'}, dict(kind='media', offset=offset))['rows'],
+                 lambda db, offset: search_media(db, limit=30, offset=offset), lambda db, offset: search_media(db, 'title', limit=30, offset=offset))
+        for number, call in enumerate(lists):
+            with self.subTest(number=number):
+                pages = [page(lambda db: call(db, offset)) for offset in range(0, 900, 30)]
+                ids = [row.get('id') or row['media_reference_id'] for rows, _ in pages for row in rows]
+                self.assertEqual(ids, sorted((f'i-{n}' for n in range(900)), key=lambda ident: (int(ident[2:]) % 7, 'r' + ident[1:])))
+                self.assertLess(max(steps for _, steps in pages[2:]), pages[0][1] / 3)
 
     def test_a_page_of_definitions_reads_the_meanings_one_time(self):
         rows, statements, _ = self.read('statements')

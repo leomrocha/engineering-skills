@@ -23,7 +23,7 @@ import unicodedata
 from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, explain, joined_points, rank, unit_spellings)
 import excerpts
 from external_sources import PROVIDERS, query_edition
-from file_cache import file_value
+from file_cache import file_value, ordered_rows
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
 from search_index import LANGUAGE_TAG, WORD, _cache_path, _normalize, language_condition, register_normalized
@@ -1058,9 +1058,8 @@ def search_media(db,term='',media_types=None,language=None,limit=None,offset=0):
           'WHERE s.media_reference_id=m.media_reference_id AND instr(normalized(s.text),?)>0))')
         params.extend([_normalize(term)]*(len(fields)+1))
     where=' WHERE '+' AND '.join(filters) if filters else ''
-    params.extend([-1 if limit is None else limit,offset])
-    return [dict(row) for row in db.execute('SELECT m.* FROM media_reference m'+where+
-            ' ORDER BY m.title COLLATE NOCASE,m.provider,m.record_id,m.revision,m.media_reference_id LIMIT ? OFFSET ?',params)]
+    return [dict(row) for row in ordered_rows(db,'m.*','media_reference m',('m.media_reference_id',),
+            'm.title COLLATE NOCASE,m.provider,m.record_id,m.revision,m.media_reference_id',where,params,-1 if limit is None else limit,offset)]
 
 
 def media_record(db,identifier):
@@ -1437,7 +1436,7 @@ def exact_matches(db, term, exact, lexical, match, vectors):
 
 # The rank of a match gives 1/(RANK_BASE+rank) points, so lists with values of different scales join.
 RANK_BASE = 60
-FIRST_MATCHES = 1_000     # a list of word matches first gives this number of them, or all matches of a longer page
+FIRST_MATCHES = 1_000     # a list of word matches first reads the identity of this number of them, or of all matches of a longer page
 # States of a source that repeat for the same query and the same files.
 REPEATABLE = {'kind-unsupported', 'unsupported-mode', 'discovery-unavailable', 'discovery-filter-unsupported', 'annotation-filter-unsupported',
               'media-annotation-filter-unsupported', 'private-annotation-filter-unsupported', 'private-filter-unsupported',
@@ -1857,6 +1856,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             count_limit(args['role_text'])
         except ValueError:
             raise ValueError('role_text must be 0 for no limit or a positive integer') from None
+    if 'common_documents' in args and (type(args['common_documents']) is not int or args['common_documents']<0):
+        raise ValueError('common_documents must be 0 for every match or a positive integer')
     media_types=args.get('media_types') or []
     checked_media_types(media_types)
     requested=args.get('_requested',list(args.get('sources') or []))
@@ -1901,7 +1902,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             return ([(record_key(row['kind'],row['id'],row.get('revision')),row['score'],row['matches']) for row in rows],
                     None,fallback,word_rules)
         if language and language.casefold()!='und' and state.get('index') in {'ready','stale-with-changes'}:
-            unknown,_=search_recovery.word_index(db).match_keys(db,alias,{**local_args,'language':'und'},source_deadline[0],changes=True)
+            unknown,_=search_recovery.word_index(db).match_keys(db,alias,{**local_args,'language':'und','_counted':None},source_deadline[0],changes=True)
             if unknown.total: state['language_unknown']=unknown.total
         return ([(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state,
                 {record_key(*key):rule for key,rule in hits.rules.items()})
@@ -1943,8 +1944,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return [*([other,args.get('_versions',{}).get(other)] for other in selected if other!=alias),
                 *([other,_file_revision(index) if (index:=_cache_path(path)).is_file() else None] for other,path in files.items())]
 
-    def search_source(db,alias,info,first_only=True):
-        """Return the ranking and the state of one source. With first_only, a list of word matches alone can hold its first ones only."""
+    def search_source(db,alias,info,earlier=None):
+        """Return the ranking and the state of one source. A list of word matches alone can hold its first ones only. earlier is
+        the ranking of these first matches: its Hits.counted then gives the next ones without a new read of the matches."""
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
         if 'media_record' in info.get('tools',[]):supported.add('media')
         pages_known='discovery_record' in info.get('tools',[])
@@ -2136,9 +2138,12 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if mode=='typo': correct()
         if word_kinds and mode!='semantic':
             word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode}
-            if first_only and mode=='auto' and offset+count<2**62 and not args.get('_identities') and not exact_first(term) and not (match and match['rows']):
+            if mode=='auto' and offset+count<2**62 and not args.get('_identities') and not exact_first(term) and not (match and match['rows']):
                 # No other list joins the word matches, so their order is the order of the reply.
-                word_args['_window']=max(FIRST_MATCHES,offset+count)
+                # Each longer list holds two times the matches of the list before it, so a walk through all pages stays short.
+                word_args['_window']=max(FIRST_MATCHES,offset+count,2*len(earlier.order) if earlier else 0)
+                # The row numbers of a working copy change with each copy, so only the index of a file serves the next call.
+                if earlier and earlier.hits is not None and not hasattr(db,'word_index'): word_args['_counted']=getattr(earlier.hits,'counted',None)
             lexical,hits,lexical_state,word_rules=word_matches(db,alias,word_args,mode=='hybrid' and len(term.split())>=3)
             if lexical_state.get('index_cause'):
                 causes.append(lexical_state['index_cause'])
@@ -2221,7 +2226,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
                 db.set_progress_handler(lambda:int(source_stopped()),1000)
             named=None
-            if term.strip() and not first and (lexical or near):
+            if earlier and earlier.beyond:
+                named=earlier.named         # the same request on the same files
+            elif term.strip() and not first and (lexical or near):
                 step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
                 late=lambda:source_stopped() or time.monotonic()>=step_end
                 db.set_progress_handler(lambda:int(late()),1000)
@@ -2239,7 +2246,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     keys={key for key,(own,_) in named.items() if own==level}
                     if keys&shown: break
                     found,state=search_recovery.word_index(db).match_keys(db,alias,{
-                        **word_args,'_window':None,'_records':[[kind,str(ident)] for kind,ident,_ in keys]},source_deadline[0],changes=True)
+                        **word_args,'_window':None,'_counted':getattr(hits,'counted',None),'_any':bool({ANY,ANY_BEGINNING}&set(hits.rules.values())),'_records':[[kind,str(ident)] for kind,ident,_ in keys]},source_deadline[0],changes=True)
                     if state.get('index')!='ready': raise sqlite3.OperationalError('interrupted')
                     row=next((row for row in found.rows if record_key(*row[2:5]) in keys),None)
                     if row:
@@ -2413,7 +2420,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             joined=key and _token([key,other_versions(alias)])
             known_order=_known_ranking(key) or _known_ranking(joined)
             ranking,state=(known_order if known_order and known_order[0].reaches(offset+count) else
-                           search_source(db,alias,info,first_only=not known_order))
+                           search_source(db,alias,info,known_order and known_order[0]))
             if not args.get('_identities'):
                 with limited([db],source_stopped):
                     ranking.advance(db,min(len(ranking),offset+count))
@@ -2638,7 +2645,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if state.get('common_words'):
             action=' '.join(filter(None,(action,'The count is a minimum. A record that holds of the subject words only '+' or '.join(
                 f"{row['word']} (in {row['documents']} records)" for row in state['common_words'])+' is outside this result, because '
-                'these words stand in very many records. A call with one of these words alone finds its records.')))
+                'these words stand in very many records. The same query with "common_documents": 0 gives every match.')))
         semantic=state.get('semantic') or {}
         if semantic.get('count',0)<semantic.get('total',0):
             action=' '.join(filter(None,(action,f"The vectors give the {semantic['count']} nearest of {semantic['total']} records. "
@@ -2910,11 +2917,12 @@ def _facts_of_proofs(tables):
     """The SQL for each fact whose stored proof can name one passage: through a fact, a rule or a premise.
 
     It reads tables only. The view fact_source_passage calls the function as_of_date(), and SQLite refuses a function of the
-    connection in a view while trusted_schema is OFF. ProofReader.support decides for each fact of the result."""
+    connection in a view while trusted_schema is OFF. ProofReader.support decides for each fact of the result. CROSS JOIN keeps the
+    order of the recursion without planner statistics: from each fact to the facts that use it."""
     rules = ('' if 'kb_inference_rule' not in tables else
              'UNION SELECT t.fact_id FROM kb_inference_rule r JOIN kb_fact_trace t USING(rule_id,version) WHERE r.passage_id=?1 ')
     return ('WITH RECURSIVE uses(fact_id) AS (SELECT fact_id FROM kb_fact WHERE passage_id=?1 ' + rules +
-            'UNION SELECT p.fact_id FROM uses JOIN kb_fact_premise p ON p.premise_fact_id=uses.fact_id) '
+            'UNION SELECT p.fact_id FROM uses CROSS JOIN kb_fact_premise p ON p.premise_fact_id=uses.fact_id) '
             'SELECT fact_id FROM uses ORDER BY fact_id')
 
 

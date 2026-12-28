@@ -72,6 +72,38 @@ class ListRows(FileCase):
         for offset in range(0, 12, 2):
             self.assertEqual(self.page(2, offset)[0], whole[offset:offset + 2])
 
+    def ordered(self, limit, offset, where='', values=()):
+        steps = [0]
+        self.db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 1)
+        rows = file_cache.ordered_rows(self.db, 'p.*', 'part p', ('p.key', 'p.number'), "p.name='odd' DESC,p.number DESC,p.key", where, values, limit, offset)
+        self.db.set_progress_handler(None, 0)
+        return [tuple(row) for row in rows], steps[0]
+
+    def test_an_order_with_an_expression_gives_each_page_by_its_keys(self):
+        for where, values in (('', ()), (' WHERE p.number<?', (2,))):
+            whole = [tuple(row) for row in self.db.execute(f"SELECT * FROM part p{where} ORDER BY name='odd' DESC,number DESC,key", values)]
+            first = self.ordered(10, 0, where, values)[1]
+            for limit, offset in ((10, 0), (10, 10), (7, 1003), (10, len(whole) - 5), (10, len(whole)), (-1, 5), (-1, 0)):
+                with self.subTest(where=where, limit=limit, offset=offset):
+                    found, steps = self.ordered(limit, offset, where, values)
+                    self.assertEqual(found, whole[offset:] if limit < 0 else whole[offset:offset + limit])
+                    if offset > 10 and limit > 0:
+                        self.assertLess(steps, first / 20)
+
+    def test_the_kept_keys_have_a_limit_for_all_lists_and_none_for_one_list(self):
+        made = []
+        keep = lambda name, count: file_cache.kept_keys(self.db, name, lambda: made.append(name) or [0] * count)  # noqa: E731
+        with patch.object(file_cache, 'LIST_KEYS', 100):
+            self.assertEqual(len(keep('long', 500)), 500)
+            keep('long', 500)
+            self.assertEqual(made, ['long'])
+            keep('a', 60), keep('b', 40), keep('a', 60), keep('b', 40)
+            self.assertEqual(made, ['long', 'a', 'b'])
+            keep('c', 1), keep('b', 40), keep('a', 60)
+            self.assertEqual(made, ['long', 'a', 'b', 'c', 'a'])
+        self.assertIsNone(file_cache.kept_keys(self.db, 'ended', lambda: None))
+        self.assertEqual(file_cache.kept_keys(self.db, 'ended', lambda: [1]), [1])
+
     def test_a_changed_file_gets_new_places(self):
         self.page(10, 0)
         with closing(sqlite3.connect(self.path)) as db, db:

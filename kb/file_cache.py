@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import hashlib
+import json
 import os
 from pathlib import Path
 import threading
 
 MAX_ENTRIES = 320       # one file needs about 10 values; a changed file replaces its values under the same keys
 LIST_ENTRIES = 4_000    # kept totals and places of the lists of one file; a list without an entry reads its keys again
+LIST_KEYS = 200_000     # kept keys of the ordered lists of one file; the last list stays at each length
 _VALUES: dict = {}
 _LOCK = threading.Lock()
 
@@ -115,6 +117,41 @@ def _keep_entry(entries, name, value):
 
 def _all_rows(db):
     return lambda sql, values: db.execute(sql, values).fetchall()
+
+
+def kept_keys(db, name, make):
+    """make() returns a sized value, for example the keys of a list. The value stays until the file changes. The last value
+    stays at each length, and the oldest ones leave when all kept values together hold more than LIST_KEYS keys. make returns
+    None when a time limit ended it, and the function then keeps nothing."""
+    entries = file_value(db, 'ordered lists', lambda _: OrderedDict())
+    with _LOCK:
+        if name in entries:
+            entries.move_to_end(name)
+            return entries[name]
+    value = make()
+    if value is None:
+        return None
+    with _LOCK:
+        entries[name] = value
+        entries.move_to_end(name)
+        while len(entries) > 1 and sum(map(len, entries.values())) > LIST_KEYS:
+            entries.popitem(last=False)
+    return value
+
+
+def ordered_rows(db, columns, table, key, order, where='', values=(), limit=-1, offset=0):
+    """The rows of one page of a list in an order that no index gives, for example with an expression or a descending part.
+
+    The first page reads its rows in this order. The first call with an offset reads the keys of the complete list one time,
+    and the process keeps them until the file changes. Each page after it reads its own rows by key.
+    table names one table with its alias, and key the columns of its unique key."""
+    if not offset:
+        return db.execute(f'SELECT {columns} FROM {table}{where} ORDER BY {order} LIMIT ?', (*values, limit)).fetchall()
+    keys = kept_keys(db, (table, where, order, *values), lambda: [tuple(row) for row in db.execute(
+        f"SELECT {','.join(key)} FROM {table}{where} ORDER BY {order}", values)])
+    page = keys[offset:] if limit < 0 else keys[offset:offset + limit]
+    match = ' AND '.join(f'{name} IS j.value->>{place}' for place, name in enumerate(key))
+    return db.execute(f'SELECT {columns} FROM json_each(?) j CROSS JOIN {table} ON {match} ORDER BY j.key', (json.dumps(page),)).fetchall()
 
 
 def list_total(db, sql, values, read=None):

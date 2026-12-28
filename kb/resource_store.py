@@ -8,6 +8,7 @@ import re
 import sqlite3
 import sys
 
+from file_cache import list_total
 from resource_model import KINDS, OUTCOMES, valid
 from settings import count_limit
 from row_write import HISTORY_TABLE, add_time_columns, content_columns, write
@@ -538,7 +539,7 @@ def discover(db,args,all_words=True,any_word=True):
     why={k:v for k,v in args.items() if k!='facts'}
     hits,ran,total,limit=Hits(),[],0,None
     for name,sql,values,limit in steps:
-        total=db.execute('SELECT count(*) FROM ('+sql+')',values).fetchone()[0] if sql else 0
+        total=list_total(db,'SELECT count(*) FROM ('+sql+')',values) if sql else 0
         ran.append(dict(match=name,total=total,**({'words':words} if name=='any subject word' else {})))
         if total:
             break

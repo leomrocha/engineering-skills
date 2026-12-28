@@ -4,7 +4,7 @@ import math
 import re
 import unicodedata
 
-from file_cache import list_rows, list_total
+from file_cache import list_rows, list_total, ordered_rows
 from units import exact
 
 # These fixed projections also drive the zero-term catalog browser. Never accept SQL
@@ -389,7 +389,9 @@ def browse(db, alias, kinds, args):
         places = [fields.index(name) for name in key]
         rows = list_rows(db,select,f' FROM {table}',key,limit=30,offset=start,place=lambda row:[row[place] for place in places])
     else:
-        rows = db.execute(f'{select} ORDER BY {order} LIMIT 30 OFFSET ?',(start,))
+        key = ('resource_id','revision') if kind == 'resource' else ('media_reference_id',)
+        rows = ordered_rows(db,','.join(f'{table}.{name}' if name != 'NULL' else name for name in fields),table,
+                            [f'{table}.{name}' for name in key],order,limit=30,offset=start)
     for row in rows:
         record = dict(zip(fields[2:],row[2:]))
         if kind == 'fact':
