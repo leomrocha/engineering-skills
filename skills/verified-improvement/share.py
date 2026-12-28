@@ -1,5 +1,6 @@
 """Share a reviewed COMMON change: write a patch file and its text, then open or prepare a pull request. It pushes nothing."""
 import argparse
+import functools
 import hashlib
 import importlib.util
 import ipaddress
@@ -106,6 +107,13 @@ def network_6(text):
     return False
 
 
+@functools.lru_cache(maxsize=8)
+def computer_names(home):
+    """Read the names of the computer and of its user once for each home folder. Each read starts Git twice."""
+    from harness.benchmark.render.scan import local_names
+    return tuple(local_names())
+
+
 def private_text(files, project, terms=()):
     """files: {name: [(line, path, content)] or text}. Return a row for each private text, without the text itself.
     An ImportError names the absent privacy functions of the package."""
@@ -114,12 +122,12 @@ def private_text(files, project, terms=()):
             raise ImportError(f'{name} is absent')
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from harness.benchmark.render.scan import local_names, scan
+    from harness.benchmark.render.scan import scan
     from harness.library import LOCAL, OWN, own_places, private_findings
     if not all(map(name_pattern, terms)):
         raise ValueError('a private term is empty')
     folders = project_folders(project)
-    names = [(name, 'a name of this computer or of its user') for name in local_names()]
+    names = [(name, 'a name of this computer or of its user') for name in computer_names(os.environ.get('HOME'))]
     names += [(name, 'the name of the project folder') for folder in folders for name in project_names(folder.name)]
     names += [(term, 'a private term') for term in terms]
     patterns = [(pattern, rule) for name, rule in names if (pattern := name_pattern(name))]
@@ -162,6 +170,47 @@ def private_text(files, project, terms=()):
             rows.append(dict(file=name, line=number, path=None if path in hidden else path, rule=rule,
                              accept=None if rule == OWN else digest(json.dumps([rule, content, *sorted(matched)]).encode())[:16]))
     return rows
+
+
+WITHHELD = '[withheld: private text]'
+KEPT_FIELDS = ('event_id', 'case', 'same_cause_as', 'refs', 'date')     # A program compares these identifiers.
+
+
+def without_private(event, project):
+    """Return a log entry without its private lines. A path below the home folder starts with ~, and each other private line
+    gets the text WITHHELD. The other lines stay. An ImportError names the absent privacy functions of the package."""
+    if not (ROOT / 'harness/dreamon_evidence.py').is_file():
+        raise ImportError('harness/dreamon_evidence.py is absent')
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from harness.dreamon_evidence import SECRET_NAME, protected_lines, shown
+    from harness.library import LOCAL, OWN
+    home, texts = re.compile(re.escape(str(Path.home())) + r'(?![\w.-])'), []
+
+    def visit(value, change):
+        if isinstance(value, str):
+            return change(value)
+        if isinstance(value, dict):
+            return {key: visit(entry, change) for key, entry in value.items()}
+        return [visit(entry, change) for entry in value] if isinstance(value, list) else value
+
+    def collect(text):
+        texts.append(home.sub('~', text))
+        return text
+
+    open_fields = {key: value for key, value in event.items() if key not in KEPT_FIELDS}
+    visit(open_fields, collect)
+    places = (LOCAL, OWN, 'the name of the project folder')     # A path of the project says where the fault is.
+    found = {(int(row['file']), row['line']) for row in private_text(
+        {str(index): text for index, text in enumerate(texts)}, project) if row['rule'] not in places}
+    cleaned = []
+    for index, text in enumerate(texts):
+        lines = text.split('\n')
+        hidden = {line for place, line in found if place == index} | protected_lines(lines)
+        cleaned.append('\n'.join(WITHHELD if number in hidden or SECRET_NAME.search(line) and not shown(line) else line
+                                 for number, line in enumerate(lines, 1)))
+    rest = iter(cleaned)
+    return {**event, **visit(open_fields, lambda text: next(rest))}
 
 
 def refuse_private(files, project, terms, accept):

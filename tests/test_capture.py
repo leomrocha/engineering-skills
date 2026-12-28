@@ -47,6 +47,20 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), expected, result.stderr)
             self.assertEqual(self.events_file.read_bytes() == before, expected == "DISABLED")
 
+    def test_the_entry_of_a_message_holds_no_private_line(self):
+        self.script("scripts/eng_sk.py", "capture", "on")
+        self.config.write_text(json.dumps(dict(json.loads(self.config.read_text()), message_text=True)))
+        secret, address = "violet-" + "tractor-58", "marga" + "@plant-otter.org"
+        words = "\n".join(("No, this is wrong again. The pump stops at 40 bar.", "pass" + "word:", secret, "", f"Write to {address}."))
+        self.add(kind="submission", event_id="message-1", message=words)
+        self.add(kind="interaction.signal", event_id="signal-1", submission_event_id="message-1", signal="insult", rule="direct-signals-7")
+        self.launcher("capture", "collect")
+        texts = [row["text"] for row in self.entries()]
+        self.assertTrue(any("The pump stops at 40 bar." in text for text in texts), texts)
+        stored = "".join(path.read_text() for path in self.events_file.with_name("project-log").iterdir() if path.suffix in (".json", ".jsonl"))
+        for private in (secret, address):
+            self.assertNotIn(private, stored)
+
     def launcher(self, *arguments, text=None):
         return json.loads(self.script("scripts/eng_sk.py", *arguments, text=text).stdout)
 

@@ -23,15 +23,23 @@ _SIGNAL_KINDS = (("correction", incidents.CORRECTION_SIGNALS),
                  ("repetition", {"repeat_order"}), ("frustration", {"frustration", "rage", "insult"}))
 
 
-def logbook():
-    """Return the program of the project log. The harness writes entries through its append only."""
-    name = "engineering_skills_logbook"
+def _program(name, path):
     if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, LOGBOOK)
+        spec = importlib.util.spec_from_file_location(name, path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         sys.modules[name] = module
     return sys.modules[name]
+
+
+def logbook():
+    """Return the program of the project log. The harness writes entries through its append only."""
+    return _program("engineering_skills_logbook", LOGBOOK)
+
+
+def without_private(entry, project):
+    """Return a log entry without its private lines."""
+    return _program("engineering_skills_share", LOGBOOK.with_name("share.py")).without_private(entry, project)
 
 
 def _file(path, data):
@@ -437,6 +445,8 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
         if entry is None:
             reached = max((event_end for _, event_end in rows if event_end < end), default=start)
             break
+
+        entry = without_private(entry, Path(store.project))
 
         def add(log):
             if position(log.state) >= (end, slot):
