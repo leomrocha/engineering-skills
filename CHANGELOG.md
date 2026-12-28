@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.027
+
+- Enable the local spaCy request classifier by default. Vector search remains disabled by default.
+
 ### 0.6.026
 
 - Route “give an implementation plan” as the planning goal of a compound software architecture request.
