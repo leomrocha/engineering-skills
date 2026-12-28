@@ -81,25 +81,31 @@ def dated_fields(records, as_of=None):
         'validity for this question is unknown. ' + ('End dates: ' + '; '.join(ends) + '.' if ends else 'None of them has an end date.')))
 
 
-def read_rules(db, as_of=None):
-    """The text rules with the source of each one, in the order of the ID. A date selects the rules that are valid on it.
-
-    Without a date, a rule keeps its place and shows its dates."""
+def _active_rules(db):
+    """[(rule, start date, end date)] of the active text rules, in the order of the ID."""
     rows = db.execute("""SELECT r.rule_id,r.version,r.condition,r.action,r.passage_id,p.locator,d.document_id,d.title,e.url,
                r.valid_from,r.valid_until
         FROM kb_inference_rule r LEFT JOIN src_source_passage p USING(passage_id)
         LEFT JOIN document_section s ON s.section_id=p.section_id LEFT JOIN document_edition e USING(edition_id)
         LEFT JOIN source_document d USING(document_id)
-        WHERE r.kind='case' AND r.status='active' AND (:d IS NULL OR (r.valid_from IS NULL OR r.valid_from<=:d)
-          AND (r.valid_until IS NULL OR r.valid_until>:d)) ORDER BY r.rule_id,r.version""", dict(d=as_of))
+        WHERE r.kind='case' AND r.status='active' ORDER BY r.rule_id,r.version""")
     names = ('rule_id', 'version', 'condition', 'action', 'passage_id', 'locator', 'document_id', 'source', 'url')
-    return [dict(zip(names, row), condition_id=condition_id(row[2]), **{
-        name: value for name, value in zip(('valid_from', 'valid_until'), row[9:]) if value}) for row in rows]
+    return [(dict(zip(names, row), condition_id=condition_id(row[2]), **{
+        name: value for name, value in zip(('valid_from', 'valid_until'), row[9:]) if value}), *row[9:]) for row in rows]
+
+
+def read_rules(db, as_of=None):
+    """The text rules with the source of each one, in the order of the ID. A date selects the rules that are valid on it.
+
+    Without a date, a rule keeps its place and shows its dates. The process reads the rules one time for each state of the
+    file, and each date uses the same rules. Callers must not change a rule."""
+    return [rule for rule, start, end in file_value(db, 'active rules', _active_rules)
+            if as_of is None or (start is None or start <= as_of) and (end is None or end > as_of)]
 
 
 def outside_date(db, rules, as_of):
     """The count of the active rules that a date leaves out, with a sentence about them. Empty when it leaves out none."""
-    total = db.execute("SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'").fetchone()[0] if as_of else 0
+    total = len(file_value(db, 'active rules', _active_rules)) if as_of else 0
     left = total - len(rules)
     return dict(rules_outside_date=left, rules_outside_date_text=(
         f'{left} of {total} active rules are not valid on {as_of} and are absent from this reply. '

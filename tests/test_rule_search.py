@@ -14,6 +14,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
+import catalog_search
 import mcp_catalog
 import ontology
 import rule_search
@@ -200,6 +201,33 @@ class RuleSearch(unittest.TestCase):
                 dict(condition='Paint peels from a wall.', answer='unknown', question='Does the housing have paint?')])
             self.assertEqual({row['state'] for row in judged['entries']}, {'applies', 'open'})
             self.assertEqual(judged['questions'][0]['question'], 'Does the housing have paint?')
+
+    def test_one_read_of_the_rules_serves_each_date_until_the_file_changes(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict('os.environ', XDG_CONFIG_HOME=folder):
+            path = self.rule_file(folder)
+            with closing(sqlite3.connect(path)) as db:
+                db.executemany('UPDATE kb_inference_rule SET valid_from=?,valid_until=? WHERE rule_id=?',
+                               [('2020-01-01', '2021-01-01', 'heat'), ('', None, 'bolt'), (None, '2020-06-01', 'paint')])
+                db.commit()
+            db = sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+            self.addCleanup(db.close)
+            read = []
+            db.set_trace_callback(lambda sql: read.append(sql) if 'FROM kb_inference_rule' in sql else None)
+            every = sorted(row['rule_id'] for row in RULES)
+            self.assertEqual(sorted(names(self.tool(db))), every)
+            count = len(read)
+            for day, absent in (('2019-12-31', {'heat'}), ('2020-01-01', set()), ('2020-06-01', {'paint'}), ('2021-01-01', {'heat', 'paint'})):
+                reply = self.tool(db, as_of=day)
+                self.assertEqual((day, set(every) - set(names(reply)), reply.get('rules_outside_date', 0)), (day, absent, len(absent)))
+            self.assertEqual(sorted(names(self.tool(db))), every)
+            ordered, _ = catalog_search.ordered_rules(db, 'bolts', 'revision')
+            self.assertEqual(sorted(row['rule_id'] for row in ordered), every)
+            self.assertLessEqual({sql for sql in read[count:]}, {
+                "SELECT count(*) FROM kb_inference_rule WHERE kind='case' AND status='active'"})
+            with closing(sqlite3.connect(path)) as other:
+                other.execute("DELETE FROM kb_inference_rule WHERE rule_id='paint'")
+                other.commit()
+            self.assertNotIn('paint', [row['rule_id'] for row in rule_search.read_rules(db)])
 
     def test_the_tool_uses_the_loaded_model_and_names_its_absence(self):
         from harness import local_models

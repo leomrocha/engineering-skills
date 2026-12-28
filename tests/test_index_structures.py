@@ -114,6 +114,18 @@ class IndexStructures(unittest.TestCase):
         again = self.run_command('--apply')
         self.assertEqual((again['applied'], again['absent'], again['bytes_estimated']), (False, 0, 0))
 
+    def test_a_deleted_meaning_reads_no_other_occurrence(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            index_structures.add(db)
+            db.executemany("INSERT INTO src_entity_occurrence(occurrence_id,passage_id,form_id,start_offset,method) VALUES(?,'psg:0','f:0',?,'manual')",
+                           [(f'o{number}', number) for number in range(5000)])
+            db.execute("DELETE FROM kb_meaning_form WHERE meaning_id='m:5'")
+            db.commit()
+            db.execute('PRAGMA foreign_keys=ON')
+            count, _ = steps(db, "DELETE FROM kb_meaning WHERE meaning_id='m:5'")
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_meaning").fetchone()[0], FACTS - 1)
+        self.assertLess(count, 2000)
+
     def test_an_index_that_was_stale_stays_stale(self):
         search_index.build_index(self.path)
         with closing(sqlite3.connect(self.path)) as db, db:

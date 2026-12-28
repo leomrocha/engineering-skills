@@ -40,6 +40,7 @@ INDEXES = {
     'kb_vocabulary_gap_record': ('kb_vocabulary_gap', ('record_table', 'record_id'), '', 'marks of a meaning'),
     'kb_entity_replaced': ('kb_entity', ('replaced_by',), 'replaced_by IS NOT NULL', 'entities that an entity replaced'),
     'src_entity_occurrence_form': ('src_entity_occurrence', ('form_id',), '', 'occurrences of a name; foreign key of a deleted name'),
+    'src_entity_occurrence_meaning': ('src_entity_occurrence', ('meaning_id',), 'meaning_id IS NOT NULL', 'foreign key of a deleted meaning'),
 }
 SAMPLES = 2000
 # A vector file of the rules compares the digest of each text, so a change of the file does not concern it.
