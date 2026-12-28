@@ -300,10 +300,29 @@ def accounting(store, state, selected, attempts, diagnostics, request_id, goal_i
                 time_to_verified_success=summary["time_to_verified_success"])
 
 
+_EVENTS = {}
+
+
+def _events(store):
+    """Read the event file again only after a change. One run asks for the same file once for each finding."""
+    try:
+        marks = []
+        for path in (store.project / incidents._CONFIG, incidents.settings(store, validate_destination=False)["path"]):
+            info = path.stat()
+            marks.append((info.st_ino, info.st_mtime_ns, info.st_size))
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
+        return incidents.events(store)
+    key = str(store.project), store.key
+    if _EVENTS.get(key, (None,))[0] != marks:
+        _EVENTS[key] = marks, incidents.events(store)
+    events, diagnostics = _EVENTS[key][1]
+    return list(events), list(diagnostics)
+
+
 def _read(store, row):
     """Read the scoped incident, journal, operation, and managed dispatch records."""
     state = store.snapshot()
-    events, diagnostics = incidents.events(store)
+    events, diagnostics = _events(store)
     scoped = [event for event in events if event.get("project") == store.key and event.get("session") == store.session]
     counts = Counter(event["event_id"] for event in scoped)
     if any(v > 1 for v in counts.values()):

@@ -1040,8 +1040,8 @@ def has_return(store, row, *, state=None):
     """True when an answer or a confirmation exists that this finding has not used."""
     state = store.snapshot() if state is None else state
     read = (row.get("investigation") or {}).get("answers_read") or ()
-    if any(saved["fields"] and ident not in read and saved["finding"] != finding_key(row)
-           for ident, saved in typed_answers(state, row)):
+    # The answer can come from another session or for another finding of the group.
+    if any(saved["fields"] and ident not in read for ident, saved in typed_answers(state, row)):
         return bool((row.get("proposal") or {}).get("missing"))
     return any(req.get("confirmation") in state.get("dreamon_confirmations", {}) or
                req.get("assignment") in state.get("dreamon_advice", {}) and

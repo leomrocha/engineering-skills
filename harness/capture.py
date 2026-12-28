@@ -813,7 +813,11 @@ def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, la
                 result, measurement = dreamon_run.collect_once(store, before_write=verify_capture)
             result["dreamon"] = dreamon_run.background(store, measurement, ticket=ticket)
         except dreamon_run.FAULTS as exc:
-            result["dreamon"] = dict(status="PARTIAL", reason=type(exc).__name__)
+            if current := dreamon_run.dreamon.running(store):
+                # One worker holds the project lock. The event file keeps each new event for the next automatic run.
+                result["dreamon"] = dict(status="SKIPPED", reason="another run holds the project lock", current=current)
+            else:
+                result["dreamon"] = dict(status="PARTIAL", reason=type(exc).__name__)
         return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)
     result = collect(store, dispatch=not compact)
     if compact and incidents.enabled(store):

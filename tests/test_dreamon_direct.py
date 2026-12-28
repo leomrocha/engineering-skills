@@ -144,11 +144,13 @@ class DirectCorrection(fixture.EngineCase):
     def test_active_agent_counterexample_needs_independent_replay(self):
         self.investigate(self.submit_and_review(), assisted=True)
         self.prepare()
-        self.assertEqual(self.command("fix")["stop"], "independent_review_required")
+        waiting = self.command("fix")
+        self.assertEqual(waiting["stop"], "independent_review_required")
+        packet, = waiting["iterations"][0]["pending_assignments"]
         self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
         row, = [r for r in self.command("review")["pending"] if r.get("journal_links")]
         req, = [q for q in row["assistance"] if q["stage"] == "fix"]
-        advice = dict(req, hypothesis="boundary", alternative="strict comparison",
+        advice = dict(req, assignment_version="1", receipt=packet["receipt"], hypothesis="boundary", alternative="strict comparison",
                       counterexample=CHECKS["counterexample"], consequence="false stop below threshold",
                       assumptions="same input", model="fixture")
         operations.record_work(self.store, {"dreamon_advice":advice})

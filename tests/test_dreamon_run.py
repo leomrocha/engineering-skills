@@ -329,7 +329,7 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         from types import SimpleNamespace
         self.supply("first", "second")
         host = SimpleNamespace(launch=mock.Mock(side_effect=OSError("response lost")))
-        runs = [self.call("run", host=host)["iterations"][0] for _ in range(2)]
+        runs = self.call("run", host=host)["iterations"]
         first, second = [run["pending_assignments"][0]["assignment"] for run in runs]
         def lookup(ident):
             if ident == first:
@@ -340,13 +340,13 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
 
         host.lookup = mock.Mock(side_effect=lookup)
         waiting = self.call("run", host=host)
-        self.assertEqual(waiting["host_progress"][0]["status"], "reconnect_required")
-        ready = self.call("run", host=host)
         self.assertEqual(host.lookup.call_args_list, [mock.call(first), mock.call(second)])
-        self.assertEqual(ready["host_progress"][0]["status"], "returned")
-        resumed, = self.call("run", host=host)["iterations"]
+        self.assertEqual([row["status"] for row in waiting["host_progress"]], ["reconnect_required", "returned"])
+        self.assertEqual(waiting["helpers_started"], 0)
+        after = self.call("run", host=host)
+        resumed, = after["iterations"]
         self.assertEqual(resumed["id"], runs[1]["id"])
-        self.assertEqual(self.call("run", host=host)["iteration"], runs[0]["id"])
+        self.assertEqual([packet["assignment"] for packet in after["pending_assignments"]], [first])
         self.assertEqual(host.launch.call_count, 2)
 
     def test_callable_host_reconnects_uncertain_launch_without_relaunch(self):
@@ -635,9 +635,11 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
             self.supply(risk, risk=risk)
         self.supply("frequent", occurrences=900, interrupted_effect=True, effect_state="UNCERTAIN",
                     ranking={"serious": True}, follow_up={"decision": "KEEP_OBSERVING"})
-        for _ in range(3):
-            run, = self.call("run")["iterations"]
+        for left in (3, 2, 1):
+            result = self.call("run", "--iterations", "1", manual=True)
+            run, = result["iterations"]
             self.assertTrue(run["readiness_stop"])
+            self.assertEqual((result["examined"], result["total"], result["ended_by"]), (1, left + 1, "iteration_limit"))
             row = self.call("review")["pending"]
             self.assertEqual(sum(r["item"] == "frequent" and r["position"] == 1 for r in row), 1)
         self.assertNotIn("follow_up", next(r for r in row if r["item"] == "frequent"))
@@ -726,15 +728,15 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         self.assertEqual(len(result["missing"]), 4)
         self.assertEqual(self.call("analyse")["remaining"], 1)
 
-    def test_bare_explicit_and_area_each_run_one(self):
-        self.supply("joint", "hinge", "sensor", "pin")
-        for args in ([], ["run"], ["run", "--area", "project"]):
+    def test_bare_explicit_and_area_runs_examine_each_new_finding(self):
+        for args, names in (([], ("joint", "hinge")), (["run"], ("sensor",)), (["run", "--area", "project"], ("pin", "seal"))):
+            self.supply(*names)
             result = self.cli(*args)
-            self.assertEqual(len(result["iterations"]), 1, result)
+            self.assertEqual((len(result["iterations"]), result["examined"]), (len(names), len(names)))
             self.assertEqual(result["iterations"][0]["stages"], list(runner.STAGES[1:4]))
             self.assertTrue(result["iterations"][0]["readiness_stop"])
             self.assertTrue(result["remaining"])
-        self.assertEqual(len(self.cli("report", "analyse")["stats"]["iterations"]), 3)
+        self.assertEqual(len(self.cli("report", "analyse")["stats"]["iterations"]), 5)
 
     def test_real_log_and_compaction(self):
         for i in range(3):
@@ -750,7 +752,8 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
         self.cli("on")
         self.supply("one", "two", "three")
         first = self.eng("capture", "collect", "--compact")["dreamon"]
-        self.assertEqual(first["iterations"][0]["stages"], ["capture", "consolidate", "analyse"])
+        self.assertEqual(first["iterations"][0]["stages"], ["capture", "consolidate", "analyse", "propose"])
+        self.assertEqual((first["examined"], first["total"], first["helpers_started"]), (3, 3, 0))
         self.assertFalse(self.eng("capture", "collect", "--compact")["dreamon"]["iterations"])
         self.supply("self", origin="dreamon")
         self.assertFalse(self.call("run", automatic=True)["iterations"])
@@ -826,8 +829,9 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
             prior = runner.history(db)[-1]
         self.assertEqual(prior["stop"], "interrupted")
         result = self.cli("run")
-        self.assertEqual([r["id"] for r in result["iterations"]], [prior["id"]])
-        self.assertEqual(result["iterations"][0]["stages"].count("analyse"), 1)
+        self.assertEqual(result["iterations"][0]["id"], prior["id"])
+        self.assertEqual([r["stages"].count("analyse") for r in result["iterations"]], [1, 1])
+        self.assertEqual(self.cli("run")["iterations"], [])
 
     def test_manual_loop_counts_resumed_iteration_in_limit(self):
         self.supply("first", "second", "third")
@@ -908,7 +912,7 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
                          ["consolidate", "analyse", "propose"])
         self.call("on", "implement")
         self.supply("c")
-        self.assertEqual(self.call("run", automatic=True)["stop"], "evidence_required")
+        self.assertEqual(self.call("run", automatic=True)["stop"], "helper_waiting")
         self.call("off")
         self.assertEqual(self.call("run", automatic=True)["stop"], "off")
 
@@ -1198,11 +1202,11 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
 
     def test_selected_receipts_avoid_unrelated_decoding(self):
         self.supply("first", "second", "third")
-        ids = [self.call("run")["iterations"][0]["id"] for _ in range(3)]
+        ids = [row["id"] for row in self.call("run")["iterations"]]
         with closing(runner.database(self.store, False)) as db:
             bodies = {v for table in ("work", "runs") for v, in db.execute("SELECT body FROM " + table)}
         decode = json.loads
-        for args, count in [(("status",), 4), (("stats",), 3), (("review",), 6),
+        for args, count in [(("status",), 1), (("stats",), 3), (("review",), 6),
                             *[(("report", ident), 1) for ident in ids]]:
             with self.subTest(args=args), mock.patch.object(json, "loads", wraps=decode) as read:
                 result = self.call(*args)
@@ -1220,10 +1224,11 @@ print(json.dumps(dict(status="executed", worker=f"helper-{os.getpid()}", answer=
     def test_open_proposals_never_start_an_effect(self):
         self.supply("fit", "timing", "current")
         with mock.patch("harness.dreamon_effect.implement", side_effect=AssertionError):
-            for args in ([], ["run"], ["run", "project"]):
-                result = self.call(*args)
-                self.assertTrue(result["iterations"][0]["readiness_stop"])
-                self.assertNotIn("implement", result["iterations"][0]["stages"])
+            result = self.call("run")
+            self.assertEqual(len(result["iterations"]), 3)
+            for run in result["iterations"]:
+                self.assertTrue(run["readiness_stop"])
+                self.assertNotIn("implement", run["stages"])
             self.assertEqual(self.call("run")["status"], "IDLE")
             self.assertEqual(self.call("review")["decisions"], [])
 
