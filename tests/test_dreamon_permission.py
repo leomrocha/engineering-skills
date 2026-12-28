@@ -52,6 +52,8 @@ class RunPermission(effects.Grants):
             reply = self.run_again()
         fix, = reply["fixes"]
         self.assertEqual(fix["commit"], self.git("rev-parse", "HEAD"))
+        self.assertEqual(reply["stops"], {"complete": 1})
+        self.assertFalse([run for run in reply["iterations"] if run.get("pending_assignments")])
         self.assertEqual((fix["result"], fix["tests"]), ("PASSED", dict(failure=effects.CHECKS["failure"])))
         self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)
         self.assertEqual(self.git("show", "HEAD:harness/torque.py"), engine_fixture.FIXED.rstrip())
@@ -79,6 +81,13 @@ class RunPermission(effects.Grants):
         self.assertIn("no named test fails before the change", again["question"])
         self.patch_answer(again)
         self.assertEqual(len(self.run_again()["fixes"]), 1)
+
+    def test_a_finished_finding_starts_no_other_helper(self):
+        _, packet = self.start()
+        self.patch_answer(packet, fields={})        # The other items of the finding stay missing.
+        reply = self.run_again()
+        self.assertEqual((len(reply["fixes"]), reply["stops"]), (1, {"complete": 1}))
+        self.assertFalse([run for run in reply["iterations"] if run.get("pending_assignments")])
 
     def test_a_refusal_names_the_other_tests_that_fail_after_the_patch(self):
         _, packet = self.start()

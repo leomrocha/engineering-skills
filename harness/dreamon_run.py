@@ -2175,7 +2175,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             shown = None
             # The next run continues a knowledge search itself. A helper would hold the finding until its answer.
             if (row and not auto and (not claim or host_available) and action in ("run", "propose", "implement")
-                    and reason not in ("knowledge_pending", "correction_refused")):
+                    and reason not in ("knowledge_pending", "correction_refused")
+                    and (row.get("receipt") or {}).get("status") != "applied"):
                 stages_for_action = {"run": assistance.METHODS, "propose": ("investigate", "propose"),
                                      "implement": ("fix",)}
                 pending_requests = [request for request in row.get("assistance", ())
