@@ -1,10 +1,14 @@
 """Verify values kept for one database file, and file checks that run beside the answers of the server."""
 
 from contextlib import closing
+import json
+import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -126,6 +130,121 @@ class FileChecks(FileCase):
                 self.call()
         self.call()
         self.assertEqual(self.in_call, [True, False, True])
+
+
+class StoredCheck(FileCase):
+    """A passed check that an earlier process stored, and the state of the file after a restart of the computer."""
+
+    def setUp(self):
+        super().setUp()
+        for change in (patch.dict(os.environ, XDG_CACHE_HOME=str(self.path.parent / 'cache')),
+                       patch.object(mcp_catalog, 'capabilities', self.capabilities)):
+            change.start()
+            self.addCleanup(change.stop)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executemany('INSERT INTO item VALUES(?)', [('x' * 900,)] * 50)
+        self.assertTrue(mcp_catalog.store_file_check(self.path))
+
+    def capabilities(self, db, *, file_checked=False, sealed=False):
+        self.sealed = sealed
+        if not file_checked:
+            mcp_catalog.check_file(db)
+        return ['statements'], ['statements']
+
+    def new_process(self, **options):
+        """The count of the checks of one call in a new process, or the text of its refusal."""
+        with patch.object(mcp_catalog, 'CHECKED_FILES', {}), patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
+                patch.object(mcp_catalog, 'check_file', wraps=mcp_catalog.check_file) as check, closing(sqlite3.connect(self.path)) as db:
+            try:
+                mcp_catalog.checked_capabilities(db, self.path, **options)
+            except (ValueError, sqlite3.Error) as error:
+                return str(error)
+            finally:
+                mcp_catalog.FILE_CHECKS.wait([self.path])
+            return check.call_count
+
+    def stored(self, name=mcp_catalog.passed_check_file, **parts):
+        """Give the stored stamp other values, as after a restart."""
+        place, target = ['device', 'inode', 'mode', 'size', 'written', 'changed'], name(self.path)
+        row = json.loads(target.read_text())
+        for part, value in parts.items():
+            row['stamp'][0][place.index(part)] += value
+        target.write_text(json.dumps(row))
+
+    def damage(self):
+        raw = bytearray(self.path.read_bytes())
+        raw[4096:4196] = b'\xff' * 100
+        with open(self.path, 'r+b') as file:
+            file.write(raw)
+
+    def test_a_restart_keeps_the_check_of_an_unchanged_file(self):
+        self.stored(device=1)
+        self.assertEqual(self.new_process(), 0)
+        self.stored(changed=-7)
+        self.assertEqual(self.new_process(), 0)
+        os.chmod(self.path, 0o600)              # another change time and another mode, and the same content
+        self.assertEqual(self.new_process(), 0)
+
+    def test_a_changed_a_replaced_and_a_damaged_file_get_a_check(self):
+        good = mcp_catalog.passed_check_file(self.path).read_text()
+        for part in ('inode', 'size', 'written'):
+            with self.subTest(part=part):
+                self.stored(**{part: 1})
+                self.assertEqual(self.new_process(), 1)
+                mcp_catalog.passed_check_file(self.path).write_text(good)
+        self.assertEqual(self.new_process(), 0)
+        with self.subTest('write-ahead log'):
+            log = Path(f'{self.path}-wal')
+            log.write_bytes(b'')
+            self.assertFalse(mcp_catalog.check_holds(mcp_catalog.read_passed_check(self.path), mcp_catalog.catalog_file_stamp(self.path)))
+            log.unlink()
+        with self.subTest('copy'):
+            other = self.path.with_name('copy')
+            shutil.copy2(self.path, other)
+            os.replace(other, self.path)
+            self.assertEqual(self.new_process(), 1)
+        self.assertTrue(mcp_catalog.store_file_check(self.path))
+        self.damage()
+        self.assertRegex(str(self.new_process()), 'integrity|malformed')
+
+    def test_the_seal_also_compares_the_change_time(self):
+        stamp = mcp_catalog.catalog_file_stamp(self.path)
+        seal = mcp_catalog.passed_seal_file(self.path)
+        seal.write_text(json.dumps(mcp_catalog.passed_check(stamp, mcp_catalog.SEAL_CHECK_VERSION)))
+        self.stored(mcp_catalog.passed_seal_file, device=1)
+        self.new_process()
+        self.assertTrue(self.sealed)
+        before = self.path.stat()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE item SET name='other' WHERE name='first'")
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.new_process()
+        self.assertFalse(self.sealed)
+
+    def test_a_stored_check_of_an_earlier_content_lets_a_search_answer_beside_the_new_check(self):
+        self.add('second')
+        with patch.object(mcp_catalog, 'CHECKED_FILES', {}), patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()):
+            go, check = threading.Event(), mcp_catalog.check_file
+            self.addCleanup(go.set)
+            with patch.object(mcp_catalog, 'check_file', lambda db, **given: (go.wait(30), check(db, **given))), \
+                    closing(sqlite3.connect(self.path)) as db:
+                self.assertEqual(mcp_catalog.checked_capabilities(db, self.path, wait=False), (['statements'], ['statements']))
+                self.assertTrue(mcp_catalog.FILE_CHECKS.runs(self.path))
+                go.set()
+                mcp_catalog.FILE_CHECKS.wait([self.path])
+                self.assertEqual(mcp_catalog.CHECKED_FILES['passed', str(self.path)], mcp_catalog.catalog_file_stamp(self.path))
+        self.assertEqual(self.new_process(), 1)         # a call without a time limit waits for the check
+
+    def test_a_damaged_file_with_an_earlier_check_is_refused_after_its_check(self):
+        self.damage()
+        with patch.object(mcp_catalog, 'CHECKED_FILES', {}), patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
+                closing(sqlite3.connect(self.path)) as db:
+            mcp_catalog.checked_capabilities(db, self.path, wait=False)
+            mcp_catalog.FILE_CHECKS.wait([self.path])
+            for text in ('integrity|malformed', 'first check of this file', 'integrity|malformed'):
+                with self.assertRaisesRegex(ValueError, text):
+                    mcp_catalog.checked_capabilities(db, self.path, wait=False)
+                mcp_catalog.FILE_CHECKS.wait([self.path])
 
 
 class QuestionMatch(unittest.TestCase):

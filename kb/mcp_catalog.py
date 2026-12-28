@@ -19,7 +19,7 @@ from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
                                 public_annotations, validate_annotation_fields)
-from file_cache import file_value, store, stored_path
+from file_cache import file_value, same_file, store, stored_path
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
 from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, DamagedFile, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
@@ -966,6 +966,14 @@ def passed_check(stamp, version=FILE_CHECK_VERSION):
     return dict(version=version, stamp=json.loads(json.dumps(stamp)))
 
 
+def check_holds(stored, stamp, version=FILE_CHECK_VERSION, *, inode_time=False):
+    """True when a stored passed check belongs to the present content of the file (file_cache.same_file).
+
+    check_file finds damage, and a write that damages the file moves its modification time. The seal check finds a change of
+    reviewed content, also from a program that sets the modification time back. So the seal needs inode_time."""
+    return isinstance(stored, dict) and stored.get('version') == version and same_file(stored.get('stamp'), stamp, inode_time=inode_time)
+
+
 def seal_passes(db):
     """True for a file with reviewed resources whose content passes verify_common."""
     if 'resource_revision' not in table_names(db):
@@ -1016,6 +1024,7 @@ class FileChecks:
         self.failed = {}       # file path -> reason of the last failed check
         self.started = {}      # file path -> start time of the last check
         self.schemas = {}      # file path -> stamp, layers and tools of a file whose first check runs
+        self.refused = set()   # the file paths whose check failed: a stored check of an earlier content serves them no more
         self.earlier = {}      # file path -> stamp of a file that passed its first check and changed during the check
 
     def start(self, path, foreign_keys):
@@ -1068,13 +1077,23 @@ def file_identity(stamp):
     return list(stamp[0][:2]) if stamp and stamp[0] else None
 
 
+def passed_before(stored, stamp):
+    """True when a stored passed check names an earlier content of the same file. The device number is no part of the comparison."""
+    try:
+        return stored['version'] == FILE_CHECK_VERSION and stored['stamp'][0][1] == stamp[0][1]
+    except (TypeError, LookupError):
+        return False
+
+
 def checked_capabilities(db, path, *, wait=True):
     """Return capabilities(db), and keep the result of one file until its stamp changes.
 
     check_file reads the whole file: on a file of 1 GB it takes 5 seconds from the memory cache and up to one minute
     from the disk. The call runs check_file for a file without an earlier passed check. For a changed file with an
     earlier passed check of the same inode, FILE_CHECKS runs it beside the answers. The schema checks run in the call.
-    With wait false, FILE_CHECKS runs the first check too, and the call raises FileCheckRunning until the check passed.
+    With wait false, FILE_CHECKS runs the first check too, and the call raises FileCheckRunning until the check passed. A
+    stored passed check of the unchanged file (check_holds) saves the check. A stored passed check of an earlier content of
+    the same file lets a call with wait false answer beside the check of the present content.
     """
     name = str(path)
     if wait and FILE_CHECKS.runs(path) and name not in CHECKED_FILES:
@@ -1085,17 +1104,20 @@ def checked_capabilities(db, path, *, wait=True):
     if failed is not None:
         CHECKED_FILES.pop(name, None)
         CHECKED_FILES.pop(('passed', name), None)
+        FILE_CHECKS.refused.add(name)
         raise ValueError(failed)
     if known is not None and known[0] == stamp:
         if CHECKED_FILES.get(('passed', name)) != stamp:
             FILE_CHECKS.start(path, 'resources' not in known[1])
         return list(known[1]), list(known[2])
-    if read_passed_check(path) == passed_check(stamp):
+    stored = read_passed_check(path)
+    if check_holds(stored, stamp):
         CHECKED_FILES['passed', name] = stamp
     before = known[0] if known is not None else FILE_CHECKS.earlier.get(name)
-    earlier = before is not None and file_identity(before) == file_identity(stamp) is not None
+    earlier = before is not None and file_identity(before) == file_identity(stamp) is not None or (
+        not wait and name not in FILE_CHECKS.refused and passed_before(stored, stamp))
     # A changed file has another stamp, so its reviewed content gets the complete check in this call.
-    sealed = dict(sealed=True) if _stored_check(passed_seal_file(path)) == passed_check(stamp, SEAL_CHECK_VERSION) else {}
+    sealed = dict(sealed=True) if check_holds(_stored_check(passed_seal_file(path)), stamp, SEAL_CHECK_VERSION, inode_time=True) else {}
     passed = earlier or CHECKED_FILES.get(('passed', name)) == stamp
     schema = FILE_CHECKS.schemas.pop(name, None)
     if schema is None or schema[0] != stamp:
