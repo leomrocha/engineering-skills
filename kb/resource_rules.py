@@ -20,19 +20,19 @@ def case_rule_record(db, rule_id, version):
 
 
 def contract(db, resource):
-    # UNION bounds traversal even if an invalid cyclic dependency was imported.
+    # CROSS JOIN keeps the search on the keys: from each resource to its rule. UNION bounds traversal even if an invalid cyclic dependency was imported.
     nodes=db.execute("""
         WITH RECURSIVE linked(resource_id,revision) AS (
           VALUES(?,?)
           UNION
           SELECT edge.target_id,edge.target_revision FROM linked
-          JOIN resource_link edge USING(resource_id,revision)
-          JOIN resource_rule child ON child.resource_id=edge.target_id AND child.revision=edge.target_revision
+          CROSS JOIN resource_link edge USING(resource_id,revision)
+          CROSS JOIN resource_rule child ON child.resource_id=edge.target_id AND child.revision=edge.target_revision
           WHERE edge.relation='depends_on'
         )
         SELECT linked.resource_id,linked.revision,rule.* FROM linked
-        JOIN resource_rule pin USING(resource_id,revision)
-        JOIN rule_version rule ON rule.rule_id=pin.rule_id AND rule.version=pin.rule_version
+        CROSS JOIN resource_rule pin USING(resource_id,revision)
+        CROSS JOIN rule_version rule ON rule.rule_id=pin.rule_id AND rule.version=pin.rule_version
         ORDER BY rule.rule_id,rule.version
         """,(resource['id'],resource['rev'])).fetchall()
     rules=[]

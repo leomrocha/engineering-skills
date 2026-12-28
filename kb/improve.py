@@ -2075,6 +2075,13 @@ SELECT subject FROM subject_origin WHERE structured = 1 AND other = 0
                     AND m.passage_id NOT IN (SELECT passage_id FROM rdf_passage))"""
 
 
+def source_passage_range(source):
+    """The first passage ID psg:SOURCE:* and the first text after the last one: ';' is the character after ':'.
+
+    A comparison with both texts uses the key of the table. A function on the column reads each passage."""
+    return f'psg:{source}:', f'psg:{source};'
+
+
 class RecordIndex:
     """The records of the database db (read-only) that a text of a defect row names: the domains, the documents and
     the written forms of a meaning, an entity, a lexical form, an occurrence, a passage, a section, an edition or a
@@ -2226,11 +2233,10 @@ class RecordIndex:
         documents of the passages psg:SOURCE:* and of the section sec:SOURCE."""
         documents = self.values(('source_document',), 'SELECT document_id FROM source_document WHERE document_id IN '
                                                       '(?,?)', (source, f'doc:{source}'))
-        prefix = f'psg:{source}:'
         documents |= self.values(('src_source_passage', 'document_section', 'document_edition'),
                                  'SELECT DISTINCT e.document_id FROM src_source_passage p JOIN document_section s '
                                  'USING(section_id) JOIN document_edition e USING(edition_id) '
-                                 'WHERE substr(p.passage_id,1,?)=?', (len(prefix), prefix))
+                                 'WHERE p.passage_id>=? AND p.passage_id<?', source_passage_range(source))
         documents |= self.values(('document_section', 'document_edition'),
                                  'SELECT e.document_id FROM document_section s JOIN document_edition e '
                                  'USING(edition_id) WHERE s.section_id=?', (f'sec:{source}',))
@@ -2241,10 +2247,9 @@ class RecordIndex:
         page numbers and of ranges [first, last]."""
         if 'src_source_passage' not in self.tables:
             return set()
-        prefix = f'psg:{source}:'
         found = set()
         for passage, locator in self.con.execute('SELECT passage_id,locator FROM src_source_passage '
-                                                 'WHERE substr(passage_id,1,?)=?', (len(prefix), prefix)):
+                                                 'WHERE passage_id>=? AND passage_id<?', source_passage_range(source)):
             page = LOCATOR_PAGE.search(locator or '')
             if page and any(int(page.group(1)) in (range(item[0], item[1] + 1) if isinstance(item, list)
                                                    else (item,)) for item in pages):

@@ -25,6 +25,10 @@ COLUMNS = {
     "term": "label id",
 }
 
+# A unit, its senses and their governed forms. CROSS JOIN starts each search with the units that the walk found.
+UNIT_TREE = """WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL SELECT u.id FROM tree CROSS JOIN unit u ON u.parent=tree.id)
+    SELECT u.id,kind,locator,parent,payload,source_page FROM tree CROSS JOIN unit u ON u.id=tree.id ORDER BY u.id"""
+
 
 class Failure(ValueError):
     """Stable diagnostic safe to return without exposing corpus contents."""
@@ -319,12 +323,15 @@ def open_snapshot(root, pin, name=None):
             db.execute("BEGIN")
             found = db.execute("SELECT number FROM snapshot WHERE snapshot=?", (pin,)).fetchone()
             require(found, "snapshot_absent")
+            rows = {}
             for table, names in COLUMNS.items():
-                db.execute(
-                    f"CREATE TEMP VIEW {table} AS SELECT {','.join('s.' + n for n in names.split())} FROM stored_{table} s "
-                    f"JOIN snapshot_row r ON r.row_id=s.row_id AND r.table_name='{table}' AND r.number={found[0]}"
-                )
-            rows = {table: db.execute("SELECT * FROM " + table) for table in COLUMNS}
+                # CROSS JOIN keeps the order of the search. A view finds a row by its own index and then tests the snapshot.
+                # The digest reads the complete snapshot, so its search starts with the rows of the snapshot.
+                values = ",".join("s." + n for n in names.split())
+                stored, member = f"stored_{table} s", "snapshot_row r"
+                match = f"ON r.row_id=s.row_id AND r.table_name='{table}' AND r.number={found[0]}"
+                db.execute(f"CREATE TEMP VIEW {table} AS SELECT {values} FROM {stored} CROSS JOIN {member} {match}")
+                rows[table] = db.execute(f"SELECT {values} FROM {member} CROSS JOIN {stored} {match}")
             require(rows_digest(rows) == pin, "snapshot_corrupt")
         except sqlite3.DatabaseError as error:
             raise Failure("snapshot_corrupt") from error
@@ -595,12 +602,7 @@ def lookup(root, req, cache=None, *, candidate=False):
                     if not parent:
                         break
                     top = parent
-                rows = db.execute(
-                    """WITH RECURSIVE tree(id) AS (SELECT ? UNION ALL
-                        SELECT u.id FROM unit u JOIN tree ON u.parent=tree.id)
-                        SELECT id,kind,locator,parent,payload,source_page FROM unit JOIN tree USING(id) ORDER BY id""",
-                    (top,),
-                )
+                rows = db.execute(UNIT_TREE, (top,))
                 for key, kind, locator, parent, payload, source_page in rows:
                     data = json.loads(payload)
                     if kind == "technical_term" and data["domain"] != item["domain"]:

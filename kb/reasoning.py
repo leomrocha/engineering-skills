@@ -486,7 +486,7 @@ def _reaches(db, start, goal):
     """True when start reaches goal through NARROWER relations of the active facts."""
     marks = ','.join('?' * len(NARROWER))
     return db.execute(f"""WITH RECURSIVE up(node) AS (SELECT ? UNION
-        SELECT f.object FROM up JOIN active_fact f ON f.subject=up.node AND f.predicate IN ({marks}) AND f.object_kind='entity')
+        SELECT f.object FROM up CROSS JOIN active_fact f ON f.subject=up.node AND f.predicate IN ({marks}) AND f.object_kind='entity')
         SELECT 1 FROM up WHERE node=?""", (start, *NARROWER, goal)).fetchone() is not None
 
 
@@ -571,7 +571,7 @@ def different_groups(db):
                      LIMIT 1""").fetchone():
         for predicate in ('owl:members', 'owl:distinctMembers'):
             for owner, member in db.execute(list_members(predicate) + """SELECT m.owner,m.ci FROM member m
-                    JOIN active_fact d ON d.subject=m.c AND d.predicate='rdf:type' AND d.object IN ('owl:AllDifferent','owl:AllDisjointClasses')"""):
+                    CROSS JOIN active_fact d ON d.subject=m.c AND d.predicate='rdf:type' AND d.object IN ('owl:AllDifferent','owl:AllDisjointClasses')"""):
                 groups.setdefault((predicate, owner), set()).add(member)
     return list(groups.values())
 
@@ -686,8 +686,8 @@ def stored_value_conflicts(db):
         for value in values:
             value['dependent_facts'] = db.execute(
                 """WITH RECURSIVE use(fact_id) AS (SELECT ? UNION
-                     SELECT p.fact_id FROM use JOIN kb_fact_premise p ON p.premise_fact_id=use.fact_id)
-                   SELECT count(*) FROM use JOIN kb_fact f USING(fact_id) WHERE f.fact_id<>? AND f.predicate<>?""",
+                     SELECT p.fact_id FROM use CROSS JOIN kb_fact_premise p ON p.premise_fact_id=use.fact_id)
+                   SELECT count(*) FROM use CROSS JOIN kb_fact f USING(fact_id) WHERE f.fact_id<>? AND f.predicate<>?""",
                 (value['fact_id'], value['fact_id'], VIOLATION)).fetchone()[0]
         result.append(dict(violation_fact_id=violation, subject=subject, property=predicate, rule_id=rule_id,
                            status=json.loads(annotations or '{}').get('status'), values=values, decision='owner'))
@@ -1381,32 +1381,34 @@ def _write_run(db, run, run_id, states):
         write(db, 'kb_fact_premise', rows=premises)
 
 
+# CROSS JOIN keeps the order of the search: from each fact of the proof to its row. Without planner statistics, SQLite can
+# start a plain JOIN with a read of the complete table kb_fact.
 PROOF_TREE = """WITH RECURSIVE step(fact_id) AS (SELECT ?1
-    UNION SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
+    UNION SELECT premise.premise_fact_id FROM step CROSS JOIN kb_fact_premise premise USING(fact_id))
 """
 # The passages of the stored proof. An asserted fact with a trace is active through its rule only, so its own
 # passage supports the assertion of its validity dates and not the derivation.
-SUPPORT_PASSAGES = PROOF_TREE + """SELECT f.passage_id FROM step JOIN kb_fact f USING(fact_id)
+SUPPORT_PASSAGES = PROOF_TREE + """SELECT f.passage_id FROM step CROSS JOIN kb_fact f USING(fact_id)
     LEFT JOIN kb_fact_trace t USING(fact_id)
     WHERE f.passage_id IS NOT NULL AND (t.fact_id IS NULL OR f.origin='derived')
-  UNION SELECT r.passage_id FROM step JOIN kb_fact_trace t USING(fact_id)
-    JOIN kb_inference_rule r USING(rule_id,version) ORDER BY 1"""
+  UNION SELECT r.passage_id FROM step CROSS JOIN kb_fact_trace t USING(fact_id)
+    CROSS JOIN kb_inference_rule r USING(rule_id,version) ORDER BY 1"""
 RULE_CHANGES = PROOF_TREE + """SELECT * FROM (SELECT DISTINCT t.rule_id,t.version,
     (SELECT max(v.version) FROM kb_inference_rule v WHERE v.rule_id=t.rule_id AND v.status='active'
       AND (v.valid_from IS NULL OR v.valid_from<=?2 OR date(v.valid_from) IS NOT v.valid_from)
       AND (v.valid_until IS NULL OR v.valid_until>?2 OR date(v.valid_until) IS NOT v.valid_until)) AS selected
-    FROM step JOIN kb_fact_trace t USING(fact_id)) WHERE selected IS NOT version ORDER BY 1,2"""
-INACTIVE_PREMISES = PROOF_TREE + """SELECT f.fact_id,f.valid_from,f.valid_until FROM step JOIN kb_fact f USING(fact_id)
-    WHERE f.origin='asserted' AND f.fact_id NOT IN (SELECT fact_id FROM kb_fact_trace)
+    FROM step CROSS JOIN kb_fact_trace t USING(fact_id)) WHERE selected IS NOT version ORDER BY 1,2"""
+INACTIVE_PREMISES = PROOF_TREE + """SELECT f.fact_id,f.valid_from,f.valid_until FROM step CROSS JOIN kb_fact f USING(fact_id)
+    WHERE f.origin='asserted' AND NOT EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=f.fact_id)
       AND (f.valid_from>?2 AND date(f.valid_from) IS f.valid_from OR f.valid_until<=?2 AND date(f.valid_until) IS f.valid_until)
     ORDER BY 1"""
 DERIVED_MARKS = """
 WITH RECURSIVE step(fact_id) AS (
   SELECT fact_id FROM kb_fact_trace WHERE fact_id=?
-  UNION SELECT premise.premise_fact_id FROM step JOIN kb_fact_premise premise USING(fact_id))
+  UNION SELECT premise.premise_fact_id FROM step CROSS JOIN kb_fact_premise premise USING(fact_id))
 SELECT DISTINCT f.fact_id,m.entity_id,m.meaning_id,m.definition_mark,g.case_id
-FROM step JOIN kb_fact f USING(fact_id)
-JOIN kb_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
+FROM step CROSS JOIN kb_fact f USING(fact_id)
+CROSS JOIN kb_meaning m ON m.entity_id IN (f.subject,f.predicate,CASE WHEN f.object_kind='entity' THEN f.object END)
 LEFT JOIN kb_vocabulary_gap g ON g.record_table='kb_meaning' AND g.record_id=m.meaning_id
 JOIN kb_entity e ON e.entity_id=m.entity_id
 WHERE (m.definition_mark IS NOT NULL OR g.case_id IS NOT NULL)
@@ -1519,14 +1521,14 @@ class ProofReader:
                                    for s in fact_supports(self.db, r[0])[1:])]
         elif has_supports(self.db):
             # A question without a date reads no withdrawn statement. At a date before its end, the statement still counts.
-            premises = [row[0] for row in self.db.execute(PROOF_TREE + """SELECT fact_id FROM step JOIN kb_fact f USING(fact_id)
-                WHERE f.origin='asserted' AND fact_id NOT IN (SELECT fact_id FROM kb_fact_trace) ORDER BY 1""", (fact_id,))]
+            premises = [row[0] for row in self.db.execute(PROOF_TREE + """SELECT f.fact_id FROM step CROSS JOIN kb_fact f USING(fact_id)
+                WHERE f.origin='asserted' AND NOT EXISTS(SELECT 1 FROM kb_fact_trace t WHERE t.fact_id=f.fact_id) ORDER BY 1""", (fact_id,))]
             changes = [dict(reason='premise withdrawn', premise_fact_id=fid) for fid in premises
                        if all(s['status'] == 'withdrawn' for s in fact_supports(self.db, fid))]
         change, state = self.change, 'unknown'
         negated = {row[0] for row in self.db.execute(
-            PROOF_TREE + """SELECT DISTINCT e.negated_predicate FROM step JOIN kb_fact_trace t USING(fact_id)
-                            JOIN kb_rule_exception e USING(rule_id,version)""", (fact_id,))} if self.exceptions else set()
+            PROOF_TREE + """SELECT DISTINCT e.negated_predicate FROM step CROSS JOIN kb_fact_trace t USING(fact_id)
+                            CROSS JOIN kb_rule_exception e USING(rule_id,version)""", (fact_id,))} if self.exceptions else set()
         if change['state'] == 'stale' and negated:
             named = [row[0] for row in self.db.execute(
                 f"""SELECT fact_id FROM kb_fact WHERE fact_id IN (SELECT value FROM json_each(?))

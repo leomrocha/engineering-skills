@@ -54,10 +54,10 @@ def check_different(db, old, new, despite):
             for passage in _stated(db, fact)[:1]:
                 raise ValueError(f'{old}: the passage {passage} states {subject} {predicate} {obj} (fact {fact}). The merge '
                                  'needs the withdrawal of this statement or the key despite with a reason')
-    above = """WITH RECURSIVE up(node) AS (SELECT ? UNION SELECT f.subject FROM up JOIN kb_fact f ON f.object=up.node
+    above = """WITH RECURSIVE up(node) AS (SELECT ? UNION SELECT f.subject FROM up CROSS JOIN kb_fact f ON f.object=up.node
         AND f.object_kind='entity' AND (f.predicate IN ('rdf:first','rdf:rest','owl:members','owl:distinctMembers')
           OR f.predicate GLOB 'rdf:_[0-9]*'))
-        SELECT t.fact_id,t.subject FROM up JOIN kb_fact t ON t.subject=up.node AND t.predicate='rdf:type'
+        SELECT t.fact_id,t.subject FROM up CROSS JOIN kb_fact t ON t.subject=up.node AND t.predicate='rdf:type'
         AND t.object='owl:AllDifferent' AND t.origin='asserted'"""
     both = set(db.execute(above, (old,))) & set(db.execute(above, (new,)))
     for fact, node in sorted(both):
