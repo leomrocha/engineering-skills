@@ -145,7 +145,7 @@ class CommitServiceTest(unittest.TestCase):
     def test_private_candidate_preserves_index(self):
         self.stage("owned.txt", "++ see " + "_local" + "/private.md\n")
         before = self.git("ls-files", "--stage")
-        with self.assertRaisesRegex(service.Refused, "private reference"):
+        with self.assertRaisesRegex(service.Refused, "private reference or value: owned.txt:1$"):
             service.review_index(self.root, allowed=["owned.txt"])
         self.assertEqual(self.git("ls-files", "--stage"), before)
 

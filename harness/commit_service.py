@@ -217,14 +217,19 @@ def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, own
     if not paths and not allow_empty:
         raise Refused("staged candidate is empty")
     changes = git(root, *options, "--unified=0", "--text", base, "--", env=env)
-    in_hunk = False
+    in_hunk, name, number = False, "", 0
     for line in changes.decode("utf-8", "replace").splitlines():
         if line.startswith("diff --git "):
             in_hunk = False
         elif line.startswith("@@ "):
-            in_hunk = True
-        elif in_hunk and line.startswith("+") and private(line[1:], root):
-            raise Refused("staged candidate contains a private reference or value")
+            in_hunk, number = True, int(re.search(r"\+([0-9]+)", line)[1])
+        elif in_hunk and line.startswith("+"):
+            if private(line[1:], root):
+                # The place without the text: the message can reach a log.
+                raise Refused(f"staged candidate contains a private reference or value: {name}:{number}")
+            number += 1
+        elif not in_hunk and line.startswith("+++ "):
+            name = line[4:].strip('"').removeprefix("b/")
     entries = git(root, "ls-files", "--stage", "-z", env=env)
     for row in entries.split(b"\0"):
         if row and row.partition(b"\t")[0].split()[-1] != b"0":
