@@ -74,7 +74,7 @@ class Grouping(BugTest):
         bug = next(row for row in self.rows().values() if row["item"] != "other")
         self.assertEqual(len(bug["occurrence_ids"]), 3)
         self.call("run", "--finding", bug["occurrence_ids"][0])
-        self.assertEqual(self.call("status")["assignments"], dict(waiting=0, open=2, answered=0))
+        self.assertEqual(self.call("status")["assignments"], dict(waiting=0, open=2, answered=0, off=0))
 
     def test_another_number_or_an_unknown_cause_is_another_bug(self):
         self.supply("a", cause="The table loses row 12", component="load.py")

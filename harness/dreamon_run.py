@@ -61,6 +61,7 @@ ACTIONS = dict(
     decision_required=f"read the reason in `missing` and correct it, then type `{COMMAND} run`",
     resolve_conflict=_REVIEW + " and resolve the conflicting evidence",
     authority_required=f"type `{COMMAND} run --fixes N`, or authorize the correction in the local terminal",
+    assistance_off=f"type `{COMMAND} on agents`, or add the missing evidence to the finding, then type `{COMMAND} run`",
     correction_refused=f"type `{COMMAND} run`. The next helper reads the reason and changes the patch",
     independent_review_required="obtain the independent review of the correction",
     review_reuse=_REVIEW, review_procedure_proposal=_REVIEW, review_controlled_research=_REVIEW,
@@ -308,16 +309,18 @@ def _waiting_rows(db):
 
 
 def assignments(store, db, areas=AREAS, *, state=None):
-    """Count the distinct helper assignments: `waiting` for a start, `open` without an answer and `answered` but unread."""
-    result = dict(waiting=0, open=0, answered=0)
+    """Count the distinct helper assignments: `waiting` for a start, `open` without an answer, `answered` but unread, and
+    `off` where the present setting starts no helper."""
+    result = dict(waiting=0, open=0, answered=0, off=0)
     if not _table(db, "work"):
         return result
-    advice = (store.snapshot() if state is None else state).get("dreamon_advice", {})
+    state = store.snapshot() if state is None else state
+    advice, modes = state.get("dreamon_advice", {}), {area: assistance.settings(state, area) for area in areas}
     active = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
-    for area, ident, revision, assignment in db.execute(
-            f"SELECT w.area,w.id,w.revision,json_extract(r.value,'$.assignment') {_AWAITING}"):
+    for area, ident, revision, assignment, stage in db.execute(
+            f"SELECT w.area,w.id,w.revision,json_extract(r.value,'$.assignment'),json_extract(r.value,'$.stage') {_AWAITING}"):
         if area in areas:
-            result["answered" if assignment in advice else "open" if (area, ident, revision) in active else "waiting"] += 1
+            result["off" if modes[area][stage]["mode"] == "off" else "answered" if assignment in advice else "open" if (area, ident, revision) in active else "waiting"] += 1
     return result
 
 
@@ -426,6 +429,8 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         queue += f" {_plural(kinds['note'], 'note')} of reports state no bug."
     helpers = (f"{_plural(waiting['waiting'], 'helper assignment')} without a start, {waiting['open']} started without an "
                f"answer, {waiting['answered']} answered and not read.")
+    if waiting["off"]:
+        helpers += f" The assistance is off for {_plural(waiting['off'], 'assignment')}."
     if current:
         action = "Wait for the end of the present run."
     elif not permitted:
@@ -434,6 +439,8 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         action = f"Type `{COMMAND} run` to continue."
     elif waiting["open"]:
         action = f"Record the answer of each started helper with `eng_sk record`, then type `{COMMAND} run`."
+    elif waiting["off"]:
+        action = f"Type `{COMMAND} on agents` to permit the helpers, or add the missing evidence. Then type `{COMMAND} run`."
     elif counts["next"].get("implement"):
         action = f"Read the corrections with `{COMMAND} review` and authorize one with `{COMMAND} authorize PROPOSAL`."
     elif counts["incomplete"]:
@@ -1271,6 +1278,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     summary = summary or new_pass(uuid.uuid4().hex, auto, action, areas)
     stop_counts, started, live, reconnect, early = summary["stops"], 0, {}, [], []
     from . import dreamon_effect
+    from .dreamon_evidence import local_search
 
     # The start of a manual run permits its corrections. An automatic run and a controlled round have no such permission.
     permitted_fixes = fixes if action == "run" and not auto and not claim else 0
@@ -1381,7 +1389,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                        action="run", stages=[], stop="assistance_pending", wave_capture_enabled=_wave_enabled(store),
                        receiver=receiver, started_at=time.time(), finished_at=time.time(), missing=[],
                        remaining=remaining_count(db, areas))
-            packet = dict(packet, iteration=run["id"], dispatch_state="requested")
+            packet = dict(packet, iteration=run["id"], dispatch_state="requested",
+                          issued=local_search(store).position())
             run["pending_assignments"] = [packet]
             with db:
                 save_work(db, row, 3, True)
@@ -1464,8 +1473,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             save_pass(db, summary)
         left = summary["total"] - summary["examined"]
         waiting = dict(stop_counts)
+        waiting.pop("helper_waiting", None)     # The present queue gives this count.
         if counts["waiting"]:
             waiting["helper_waiting"] = counts["waiting"]
+        if counts["off"]:
+            waiting["assistance_off"] = counts["off"]
         if counts["open"]:
             waiting["assistance_pending"] = counts["open"]
         if left > 0:
@@ -1622,6 +1634,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 deactivate(prior, "user_stop")
             elif current is not None and current["revision"] != prior["revision"]:
                 deactivate(prior, "stale_assistance_input")
+            elif (action in ("run", "implement") and current is not None
+                  and dreamon_effect.owner_grant(store, current)):
+                deactivate(prior, "assignment_released")        # The owner authorized a correction of this finding.
             elif prior.get("receiver") != receiver:
                 # Another session cannot return here. Use its answer now, or ask again after the hold time.
                 answered = any(packet["assignment"] in advice for packet in prior.get("pending_assignments", ()))
@@ -1681,6 +1696,13 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 returned.add(key_of(row))
             elif full:
                 continue
+        if (row["position"] == 3 and _repair(row) and not auto and not claim and action == "run"
+                and not dreamon_effect.interrupted(store, row)
+                and (permitted_fixes and not _request_of(row, "awaiting_agent", "answer_limit", "owner_confirmation")
+                     and not dreamon_effect.owner_grant(store, row) or assistance.lost_source(store, snapshot, row))):
+            # A complete proposal without a patch needs one. A changed source makes its item missing again.
+            row = dict(row, position=2)
+            returned.add(key_of(row))
         if action in STAGES[:2]:
             continue
         current = row if prior is not None else live.get((row["area"], row["id"]))
@@ -1997,7 +2019,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                 search.knowledge_left = min(search.knowledge_left, remaining())
                             records = [assistance.investigate(store, row, retrieval=retrieval,
                                                               groups=shared_groups if complete else None,
-                                                              correct=bool(fixes) and not auto and not claim)]
+                                                              correct=None if auto or claim or not fixes else action)]
                             if area == "knowledge" and row.get("acquisition_key") and records:
                                 from . import acquisition
                                 if isinstance(row["acquisition_key"], str) and row["id"] == "knowledge-" + row["acquisition_key"]:
@@ -2171,7 +2193,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         shown = reason      # The helper request supplies no part of this wait.
                     reason = "assistance_pending"
                     run["receiver"] = receiver
-                    run["pending_assignments"] = [dict(packet, iteration=run["id"], dispatch_state="requested")
+                    run["pending_assignments"] = [dict(packet, iteration=run["id"], dispatch_state="requested",
+                                                       issued=local_search(store).position())
                                                   for packet in packets]
             if row and complete:
                 if request := _request_of(row, "awaiting_agent"):

@@ -1,4 +1,5 @@
 """Bounded handoff to an existing agent. This component never launches a worker."""
+import json
 from . import policy
 from .engineering_review import project_evidence
 from .state import digest, require
@@ -316,7 +317,7 @@ def contribution(store, row, pending, answer, *, delegated=None):
     checks = {}
     if typed is not None:
         require(packet is not None, "typed fields need the current assignment receipt")
-        checks = check_answer(store, row, typed)
+        checks = check_answer(store, row, typed, issued_position(store, pending["assignment"]))
     return dict(assignment=pending["assignment"], references=refs, authority="NONE",
                 route="unverified delegation" if delegated is not None else "current agent",
                 status="requires independent check", **{k:answer[k] for k in fields},
@@ -325,7 +326,22 @@ def contribution(store, row, pending, answer, *, delegated=None):
                 **checks)
 
 
-def check_answer(store, row, typed):
+def issued_position(store, ident):
+    """Read the position of the sources at the first start of an assignment. An earlier version stored none."""
+    from contextlib import closing
+    from . import dreamon_run
+
+    with closing(dreamon_run.database(store, False)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='runs' AND type='table'").fetchone():
+            return {}
+        found = db.execute("""SELECT json_extract(packet.value,'$.issued')
+                              FROM runs r, json_each(r.body,'$.pending_assignments') packet
+                              WHERE json_extract(packet.value,'$.assignment')=? AND
+                                    json_extract(packet.value,'$.issued') IS NOT NULL ORDER BY r.rowid LIMIT 1""", (ident,)).fetchone()
+    return json.loads(found[0]) if found else {}
+
+
+def check_answer(store, row, typed, issued=None):
     """Open the source of each typed field. Keep each refused field with its reason and without its value."""
     from .dreamon_evidence import ANSWER_FIELDS, check_field, group_key, local_search
 
@@ -338,14 +354,14 @@ def check_answer(store, row, typed):
             results[label] = dict(result="UNKNOWN", reason="the assignment does not ask for this field")
             continue
         named = search.named_files(row) if named is None else named
-        results[name] = check_field(search, row, name, typed[name], named=named)
+        results[name] = check_field(search, row, name, typed[name], named=named, issued=issued)
         if results[name]["result"] == "PASS":
             kept[name] = {key: typed[name][key] for key in ("value", "source", "quote")}
             kept[name]["source"] = results[name]["locator"]
             files.update({results[name]["locator"].rpartition(":")[0]} & named.keys())
     for name in sorted(asked - typed.keys()):
         results[name] = dict(result="UNKNOWN", reason="the answer gives no such field")
-    return dict(fields=kept, field_checks=results, evidence_files=sorted(files), finding=finding_key(row),
+    return dict(fields=kept, field_checks=results, issued=issued, evidence_files=sorted(files), finding=finding_key(row),
                 group=group_key(row))
 
 
@@ -359,9 +375,12 @@ def field_report(saved):
 
 
 def typed_answers(state, row):
-    """Return the saved typed answers for a finding, then those for a finding with the same cause, component and check."""
+    """Return the saved typed answers for a finding, then those for a finding with the same cause, component and check.
+    With the assistance off, DreamOn uses no saved answer."""
     from .dreamon_evidence import group_key
 
+    if settings(state, row["area"])["investigate"]["mode"] == "off":
+        return []
     own, group = finding_key(row), group_key(row)
     found = [(saved["finding"] != own, ident, saved) for ident, saved in state.get("dreamon_advice", {}).items()
              if "field_checks" in saved and (saved.get("finding") == own or saved.get("group") == group)]
@@ -485,12 +504,36 @@ def checked_fields(store, state, row, missing, facts, investigation):
                 named = search.named_files(row)
             # Each source stands open again here, because a file can change after the answer.
             found = search.check(row, field["source"], field["quote"],
-                                 named={**named, **dict.fromkeys(saved.get("evidence_files", ()), [])})
+                                 named={**named, **dict.fromkeys(saved.get("evidence_files", ()), [])},
+                                 issued=saved.get("issued", {}))
             if found["result"] == "PASS":
                 fields[name] = dict(field, origin="helper answer", assignment=ident)
             else:
                 refused[name] = found["reason"]
     return fields, {name: reason for name, reason in refused.items() if name not in fields}
+
+
+def lost_source(store, state, row):
+    """Return the first field of a complete proposal whose source no longer holds its quoted text, or None."""
+    from .dreamon_evidence import local_search
+
+    fields = (row.get("investigation") or {}).get("fields") or {}
+    if not fields:
+        return None
+    answers, search, named = dict(typed_answers(state, row)), local_search(store), None
+    for name, field in fields.items():
+        saved = answers.get(field.get("assignment"))
+        if field.get("origin") == "helper answer" and saved is None:
+            return name         # The user stopped the assistance, so the answer has no use now.
+        if not field.get("source") or not field.get("quote"):
+            continue
+        named = search.named_files(row) if named is None else named
+        found = search.check(row, field["source"], field["quote"],
+                             named={**named, **dict.fromkeys((saved or {}).get("evidence_files", ()), [])},
+                             issued=saved.get("issued", {}) if saved else None)
+        if found["result"] != "PASS":
+            return name
+    return None
 
 
 CORRECTION = "Write the smallest correction and one test that fails before it and passes after it."
@@ -530,12 +573,13 @@ def item_question(proposal, answers):
     return question + (f" This is answer {answers + 1} of {ANSWER_LIMIT}." if answers else "")
 
 
-def investigate(store, row, *, retrieval=None, groups=None, correct=False):
+def investigate(store, row, *, retrieval=None, groups=None, correct=None):
     """Apply current observations and checked advice to the same scoped proposal.
 
     `groups` maps `dreamon_evidence.group_key` to the open assignment of another finding. A finding of the same group
-    then waits for that assignment and receives no assignment of its own. `correct` states that the present run may commit
-    a correction, so the question asks for the patch and its failing test.
+    then waits for that assignment and receives no assignment of its own. `correct` is the command `run` or `propose` when
+    a run may commit a correction. The question then asks for the patch and its failing test. A complete proposal needs
+    a patch only in a run.
     """
     from kb.dreamon_analysis import _observation_dispositions, propose
     from .dreamon_evidence import finalize_checks, group_key, local_search
@@ -589,7 +633,7 @@ def investigate(store, row, *, retrieval=None, groups=None, correct=False):
     gap_question = next((q["lookup"] for q in questions if q["wake"] == "matching journal revision"), None)
     answers = len([saved for _, saved in typed_answers(state, row) if saved["finding"] == finding_key(row)])
     question = gap_question or item_question(proposal, answers)
-    if correct and wait in ("evidence_required", "check_grant"):
+    if correct and (wait == "evidence_required" or wait == "check_grant" and correct == "run"):
         patch = correction_question(store, row)
         question, needs = f"{patch} {question}" if wait == "evidence_required" else patch, True
     stage = "investigate" if gap_question or not proposal["first_cause"] else "propose"

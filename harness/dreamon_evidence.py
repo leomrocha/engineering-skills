@@ -372,11 +372,40 @@ def shown(value):
     return not operations.private_report(value) and project_evidence(dict(text=value)) == dict(text=value)
 
 
+OPEN_END = re.compile(r"[:=|>\\\[({\"'][ \t]*$")       # The value of such a line stands on the next lines.
+KEY_LINE = re.compile(r"\s*[\w.-]+\s*[:=]")
+BLOCK_START, BLOCK_END = re.compile(r"-----BEGIN "), re.compile(r"-----END ")
+
+
+def protected_lines(rows):
+    """Return the numbers of the lines that hold the value of a protected line before them.
+
+    The filter withholds the line with the name of a secret. Its value can stand on the next lines."""
+    found, number = set(), 0
+    while number < len(rows):
+        line, number = rows[number], number + 1
+        if BLOCK_START.search(line):
+            found.add(number)
+            while number < len(rows):
+                number += 1
+                found.add(number)
+                if BLOCK_END.search(rows[number - 1]):
+                    break
+        elif OPEN_END.search(line) and not shown(line):
+            while number < len(rows) and rows[number].strip() and not KEY_LINE.match(rows[number]):
+                if BLOCK_START.search(rows[number]):
+                    break
+                number += 1
+                found.add(number)
+    return found
+
+
 def shown_lines(value):
     """Return the readable lines of a text and the count of the withheld lines."""
-    kept, withheld = [], 0
-    for line in value.splitlines():
-        if shown(line):
+    kept, withheld, rows = [], 0, value.splitlines()
+    protected = protected_lines(rows)
+    for number, line in enumerate(rows, 1):
+        if number not in protected and shown(line):
             kept.append(line)
         else:
             withheld += 1
@@ -501,10 +530,11 @@ class LocalSearch:
         return self.texts[name][1]
 
     def private_place(self, name):
-        return "_local" in PurePosixPath(name).parts
+        # A file system without case distinction opens the same file for each form of the name.
+        return "_local" in PurePosixPath(name.casefold()).parts
 
     def closed(self, name):
-        parts = PurePosixPath(name).parts
+        parts = PurePosixPath(name.casefold()).parts
         return (not parts or PurePosixPath(name).is_absolute() or reported_work.outside(name)
                 or bool(CLOSED_FOLDERS.intersection(parts)))
 
@@ -697,8 +727,9 @@ class LocalSearch:
                     # A word on many lines is a field of a data file. The count stands without the lines.
                     picked.update(places if len(places) <= SHOWN else ())
             picked = sorted(number for number in picked if 0 < number <= len(rows) and rows[number - 1].strip())
+            protected = protected_lines(rows) if picked else ()
             passages = [dict(locator=f"{name}:{number}", text=rows[number - 1]) for number in picked[:10 * SHOWN]
-                        if shown(rows[number - 1])]
+                        if number not in protected and shown(rows[number - 1])]
             files.append(dict(file=name, lines=len(rows), sha256=digest(text.encode()), passages=passages,
                               passages_total=len(picked), named_code=named_code, rest=f"read {name} in the project"))
         public = [name for name in named if not self.private_place(name)]
@@ -725,8 +756,51 @@ class LocalSearch:
 
     # Check of one quoted source
 
-    def check(self, row, locator, quote, *, named=None):
-        """Open one source and find the quoted text there. Return PASS with the locator or the reason."""
+    def position(self):
+        """State the present end of each source that a helper can write to: the commit, the log record and the time."""
+        import time
+
+        head = self.git("rev-parse", "--verify", "HEAD") if self.tracked() is not None else None
+        try:
+            last = max((tuple(map(int, ref.split(":"))) for ref in self.log().records), default=(0, 0))
+        except (OSError, ValueError):
+            last = (0, 0)
+        return dict(head=head.strip() if head else None, log=list(last), at=time.time())
+
+    def earlier(self, row, locator, quote, issued):
+        """Return the reason that a source is newer than its assignment, or None. A helper never proves its own text."""
+        if match := RECORD_REF.fullmatch(locator):
+            ref = tuple(map(int, match.groups()))
+            old = ref <= tuple(issued["log"]) if issued.get("log") else locator.removeprefix("log:") in self.own_refs(row)
+            return None if old else "the log record is newer than the assignment"
+        head = issued.get("head") or "HEAD"
+        if match := COMMIT_REF.fullmatch(locator):
+            return (None if self.git("merge-base", "--is-ancestor", match[1], head) is not None
+                    else "the commit is newer than the assignment")
+        if KNOWLEDGE_REF.fullmatch(locator):
+            return None
+        name = locator.rpartition(":")[0]
+        if name in (self.tracked() or ()):
+            committed = self.git("show", f"{head}:{name}")
+            return (None if committed is not None and flat(quote) in flat(committed)
+                    else "the committed file at the time of the assignment does not hold the quoted text")
+        try:
+            changed = (self.store.project / name).stat().st_mtime
+        except OSError:
+            return "source unavailable at the project locator"
+        return None if changed <= issued.get("at", changed) else "the file changed after the assignment"
+
+    def check(self, row, locator, quote, *, named=None, issued=None):
+        """Open one source and find the quoted text there. Return PASS with the locator or the reason.
+
+        `issued` is the position of the sources at the start of an assignment. An answer needs a source before it."""
+        found = self._check(row, locator, quote, named=named)
+        if issued is not None and found["result"] == "PASS" and (
+                reason := self.earlier(row, found["locator"], quote, issued)):
+            return dict(result="UNKNOWN", reason=reason)
+        return found
+
+    def _check(self, row, locator, quote, *, named=None):
         def gap(reason):
             return dict(result="UNKNOWN", reason=reason)
 
@@ -948,7 +1022,7 @@ def _field_value(name, value):
     return None if reported_work.readable(value) else "the field gives no text"
 
 
-def check_field(search, row, name, answer, *, named=None):
+def check_field(search, row, name, answer, *, named=None, issued=None):
     """Check one typed field: its form, its privacy and its quoted source."""
     if type(answer) is not dict:
         return dict(result="UNKNOWN", reason="the field needs an object with value, source and quote")
@@ -956,4 +1030,4 @@ def check_field(search, row, name, answer, *, named=None):
         return dict(result="UNKNOWN", reason="the field holds a text that the privacy filter withholds")
     if reason := _field_value(name, answer.get("value")):
         return dict(result="UNKNOWN", reason=reason)
-    return search.check(row, answer.get("source"), answer.get("quote"), named=named)
+    return search.check(row, answer.get("source"), answer.get("quote"), named=named, issued=issued)

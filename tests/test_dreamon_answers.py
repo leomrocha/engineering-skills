@@ -101,6 +101,74 @@ class AnswerTest(Project):
         self.assertTrue(packet["question"].startswith("Write the smallest correction and one test"))
         self.assertEqual((self.root / "pump/limit.py").read_text(), "def limit(torque):\n    return torque > 60\n")
 
+    def test_no_text_that_a_helper_writes_proves_its_answer(self):
+        _, packet = self.start()
+        text = "The recovery action is a revert of the correction commit."
+        self.log(kind="failure", case="pump-9", component="other pump", outcome="not fixed", text=text)
+        with (self.root / "pump/limit.py").open("a") as stream:
+            stream.write("# " + text + "\n")
+        (self.root / NOTE).write_text(BENCH + "\n" + text + "\n")
+        for source, reason in (("log:1:2", "newer than the assignment"), ("pump/limit.py:3", "at the time of the assignment"),
+                               (NOTE + ":2", "changed after the assignment")):
+            with self.subTest(source=source):
+                search = evidence.local_search(self.store)
+                issued = assistance.issued_position(self.store, packet["assignment"])
+                row = next(row for row in self.call("review")["pending"] if row["component"] == "pump/limit.py")
+                self.assertEqual(search.check(row, source, text)["result"], "PASS")
+                self.assertIn(reason, search.check(row, source, text, issued=issued)["reason"])
+        self.git("commit", "-qam", text)
+        reply = self.answer(packet, dict(recovery=dict(value=text, source="commit:" + self.git("rev-parse", "HEAD"), quote=text)))
+        self.assertIn("newer than the assignment", {row["field"]: row["reason"] for row in reply["fields"]["missing"]}["recovery"])
+
+    def test_a_changed_source_returns_a_complete_proposal_to_its_check(self):
+        _, packet = self.start()
+        self.answer(packet, self.fields())
+        self.assertEqual(self.call("run", "--fixes", "0")["stops"], {"authority_required": 1})
+        self.assertEqual(self.finding()["proposal"]["information"], "COMPLETE")
+        (self.root / NOTE).write_text("The note lost its text.\n")
+        self.call("run", "--fixes", "0")
+        proposal = self.finding()["proposal"]
+        self.assertEqual((proposal["information"], proposal["missing"]), ("INCOMPLETE", ["counterexample"]))
+
+    def test_assistance_off_uses_no_saved_answer_and_names_the_command_that_continues(self):
+        _, packet = self.start()
+        self.answer(packet, self.fields())
+        self.call("off", "agents")
+        reply = self.call("run")
+        self.assertEqual(self.finding()["proposal"]["information"], "INCOMPLETE")
+        self.assertNotIn("helper_waiting", {row["reason"] for row in reply["continuation"]})
+        self.call("on", "agents")
+        self.call("run")
+        self.assertEqual(self.finding()["proposal"]["information"], "COMPLETE")
+
+    def test_status_names_the_setting_when_it_holds_the_assignments(self):
+        self.call("run", "--helpers", "0")
+        self.call("off", "agents")
+        status = self.call("status")
+        self.assertEqual((status["assignments"]["waiting"], status["assignments"]["off"]), (0, 1))
+        self.assertIn("on agents", status["next_action"])
+
+    def test_the_value_after_a_protected_line_stays_withheld(self):
+        word = "pass" + "word"
+        head, tail = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
+        text = "\n".join(["Readable start", word + ":", "  hunter2-plant-login", "", "Readable middle", head, "MIIEvQIBADANBg", tail,
+                          "Readable end"])
+        shown, withheld = evidence.shown_lines(text)
+        self.assertEqual(shown.splitlines(), ["Readable start", "", "Readable middle", "Readable end"])
+        self.assertEqual(withheld, 5)
+        self.write(NOTE, BENCH + "\n" + word + ":\nhunter2-plant-login\n")
+        _, packet = self.start()
+        read = self.call("review", "--assignment", packet["assignment"])
+        self.assertNotIn("hunter2-plant-login", json.dumps(read))
+
+    def test_each_form_of_a_private_folder_name_gets_the_same_check(self):
+        self.start()
+        row, search = self.finding(), evidence.local_search(self.store)
+        for name in (OTHER, OTHER.upper(), OTHER.replace("_l", "_L")):
+            self.assertTrue(search.private_place(name), name)
+            self.assertIsNotNone(search.allowed_file(row, name), name)
+            self.assertNotEqual(assistance.reopen_return(self.store, dict(source=name), row=row)["result"], "PASS")
+
     def test_one_wrong_source_keeps_that_field_missing(self):
         _, packet = self.start()
         wrong = dict(value="The pump runs below 60 N m.", source="pump/limit.py:1", quote="return torque > 60")

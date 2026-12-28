@@ -95,6 +95,10 @@ For the worker return, copy `assignment_version`, `assignment`, `revision` and `
 
 DreamOn accepts a file that Git tracks and a file that a record of the finding names. This includes a named file below `_local/`. The reply lists `fields.accepted` and `fields.missing` with the reason for each refused field. An accepted field enters the investigation of the finding. DreamOn opens each source again before it uses the field, so a changed source makes the item missing again. A checked quote shows that the source holds the text. The value stays a helper statement without authority. A test run of DreamOn proves the correction.
 
+A source must be older than the assignment. DreamOn records the commit, the last log record and the time when it starts an assignment. It refuses a later commit, a later log record and an uncommitted text. A complete proposal returns to the source check when a source loses its quoted text. With `off agents`, DreamOn uses no saved answer.
+
+The packet withholds a protected line and the lines that hold its value. A private folder gets the same check in each form of its name.
+
 A partial answer leads to a new question for the items that stay missing. DreamOn reads at most three typed answers for one finding revision. The request then has the outcome `answer_limit`. Findings with the same cause, component and check can use one answer.
 
 When a manual run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. The worker changes no project file. Save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`.

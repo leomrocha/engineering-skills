@@ -253,7 +253,7 @@ class AutomaticRun(LoopTest):
         self.assertFalse(any("proposal" in row for row in after.values()))
         self.assertFalse(self.event()["iterations"])
         self.assertEqual(self.code(), code)
-        self.assertEqual(self.call("status")["assignments"], dict(waiting=0, open=0, answered=0))
+        self.assertEqual(self.call("status")["assignments"], dict(waiting=0, open=0, answered=0, off=0))
 
     def test_full_mode_takes_older_findings_and_continues_after_its_time_limit(self):
         self.supply("old 1", "old 2", "old 3")

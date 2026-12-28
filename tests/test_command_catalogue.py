@@ -117,7 +117,7 @@ class CommandCatalogue(unittest.TestCase):
             self.assertEqual(menu(self.store), 0)
         self.assertEqual(confirm.call_count, 3)
         self.assertEqual([(call.args[1], call.kwargs["manual"]) for call in launch.call_args_list],
-                         [(["status"], False), (["on"], False), (["run", "--until-idle"], True)])
+                         [(["status"], False), (["on"], False), (["run", "--helpers", "0", "--until-idle"], True)])
 
     def test_dreamon_cli_rejects_declined_confirmation(self):
         with patch("harness.cli.Store", return_value=self.store), \

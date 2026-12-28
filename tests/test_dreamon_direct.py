@@ -141,6 +141,14 @@ class DirectCorrection(fixture.EngineCase):
         self.assertEqual(self.lines()[self.row["item"]]["status"], "closed")
         return commit
 
+    def test_the_owner_grant_goes_before_an_open_question_for_a_patch(self):
+        self.investigate(self.submit_and_review())
+        waiting = self.command("run")
+        packet, = [packet for run in waiting["iterations"] for packet in run.get("pending_assignments", ())]
+        self.assertIn("Write the smallest correction", packet["question"])
+        self.prepare()
+        self.apply_one()
+
     def test_active_agent_counterexample_needs_independent_replay(self):
         self.investigate(self.submit_and_review(), assisted=True)
         self.prepare()
