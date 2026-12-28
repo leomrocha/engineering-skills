@@ -1,6 +1,7 @@
 """The compact format of the search index gives the matches, the order and the scores of the full format."""
 import random
 import sqlite3
+import threading
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -85,9 +86,41 @@ class Formats(unittest.TestCase):
         self.assertEqual(search_index.build_index(self.path, self.index)['status'], 'current')
         search_index.build_index(self.path, self.index, 'full')
         self.assertEqual(version(), (search_index.INDEX_VERSION, True, False))
-        self.assertEqual([path.name for path in Path(self.root).glob('index*')], ['index.sqlite3'])
+        self.assertEqual({path.name for path in Path(self.root).glob('index*')}, {'index.sqlite3', 'index.sqlite3.lock'})
         with self.assertRaises(ValueError):
             search_index.build_index(self.path, self.index, 'other')
+
+    def test_two_builds_change_the_format_one_after_the_other(self):
+        started, go, results, real = threading.Event(), threading.Event(), [], search_index._index_rows
+
+        def slow(*args, **more):
+            started.set()
+            go.wait(20)
+            return real(*args, **more)
+
+        def build():
+            try:
+                results.append(search_index.build_index(self.path, self.index, 'compact')['status'])
+            except Exception as error:
+                results.append(repr(error))
+
+        def version():
+            with closing(sqlite3.connect(self.index.as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
+                return db.execute("SELECT value FROM search_state WHERE key='version'").fetchone()[0], \
+                    db.execute('SELECT count(*) FROM search_meta').fetchone()[0] > 0
+        with patch.object(search_index, '_index_rows', slow):
+            first, second = threading.Thread(target=build), threading.Thread(target=build)
+            first.start()
+            self.assertTrue(started.wait(20))
+            second.start()
+            second.join(.3)
+            self.assertEqual((version(), second.is_alive()), ((search_index.INDEX_VERSION, True), True))
+            go.set()
+            while first.is_alive() or second.is_alive():
+                self.assertIn(version(), ((search_index.INDEX_VERSION, True), (search_index.FORMATS['compact'], True)))
+            first.join()
+            second.join()
+        self.assertEqual(results, ['ready', 'current'])
 
 
 if __name__ == '__main__':

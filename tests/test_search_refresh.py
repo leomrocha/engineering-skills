@@ -234,6 +234,21 @@ class Refresh(unittest.TestCase):
         self.assertEqual(refreshed, complete)
         self.assertGreater(len(complete[0]), 50)
 
+    def test_the_argument_every_document_finds_a_row_without_a_new_row_time(self):
+        self.write("UPDATE kb_fact SET object='brass gasket' WHERE fact_id='f-007'")
+        result = build_index(self.path, self.index)
+        self.assertEqual((result['read'], result['documents_read']), ('changed records', 0))
+        self.assertIn('--every-document', result['not_compared'])
+        self.assertIn('--every-document', build_index(self.path, self.index)['not_compared'])
+        command = [sys.executable, '-B', str(ROOT / 'kb' / 'search_index.py'), 'build', '--db', str(self.path), '--index', str(self.index)]
+        shown = subprocess.run([*command, '--every-document'], capture_output=True, text=True, timeout=60, check=True).stdout
+        self.assertIn("'read': 'every document'", shown)
+        self.assertIn("'changed_documents': 1", shown)
+        self.assertNotIn('not_compared', shown)
+        complete = self.root / 'complete.sqlite3'
+        build_index(self.path, complete, self.FORMAT)
+        self.assertEqual(content(self.index), content(complete))
+
     def test_the_index_keeps_no_work_table(self):
         with closing(sqlite3.connect(self.index)) as index, index:
             index.execute('CREATE TABLE search_refresh_seen(doc_key TEXT PRIMARY KEY)')       # an index of an earlier build

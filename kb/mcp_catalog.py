@@ -27,7 +27,7 @@ from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHE
 from resource_store import BASE_TABLES, public_only, read_json, verify_common
 from knowledge_contract import IMPACT_DIRECTION, IMPACT_FRONTIER_FIELDS
 import rule_search
-from search_index import LANGUAGE_TAG, _normalize, language_condition, name_rows, register_normalized
+from search_index import LANGUAGE_TAG, _normalize, form_meanings, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 from one_database import project_graph_path
 
@@ -708,18 +708,16 @@ def meanings(db, args, *, probe=False, count=False, clock=None):
         if condition:
             filters.append(condition)
             params.extend(dates)
-    # The word index holds the meanings of the words of each written form. An equal form has equal words, so the comparison
-    # of the texts reads these meanings only. Without the index, or for a text without a word, it reads every written form.
-    from discovery import _words
-    words = _words(term)
-    held = name_rows(db, 'form_meanings', [words]) if words and not probe else None
+    # The word index gives the meanings whose written form can be equal, so the comparison of the texts reads these meanings
+    # only. Without the index, or for a text without a word, it reads every written form.
+    held = form_meanings(db, term) if not probe else None
     tables = """kb_lexical_form f JOIN kb_meaning_form mf USING(form_id)
         JOIN kb_meaning m USING(meaning_id)"""
     if held is not None:
         tables = """kb_meaning m CROSS JOIN kb_meaning_form mf USING(meaning_id)
         CROSS JOIN kb_lexical_form f USING(form_id)"""
         filters.append('m.meaning_id IN (SELECT value FROM json_each(?))')
-        params.append(json.dumps(sorted({meaning for _, meaning in held if meaning} | ({term} if exact else set()))))
+        params.append(json.dumps(sorted(held | ({term} if exact else set()))))
     query = """
         SELECT DISTINCT m.meaning_id, m.entity_id, m.domain_id, d.label AS domain,
                COALESCE(json_extract(m.definitions,'$[0]."@value"'), m.definition) AS definition,
@@ -1030,7 +1028,7 @@ def check_holds(stored, stamp, version=FILE_CHECK_VERSION, *, inode_time=False):
 
     With inode_time=True the check proves the present content: only the device number can differ. Without it, the change time
     can differ too. A new right or a new name moves it, and so does a write whose program sets the modification time back.
-    checked_capabilities then answers and lets FILE_CHECKS run check_file beside the answers. The seal check and a command
+    A server then answers and lets FILE_CHECKS run check_file beside the answers (checked_capabilities). The seal check and a command
     that states a passed check use inode_time=True."""
     return isinstance(stored, dict) and stored.get('version') == version and same_file(stored.get('stamp'), stamp, inode_time=inode_time)
 
@@ -1113,6 +1111,7 @@ class FileChecks:
         with self.lock:
             if reason is not None:
                 self.failed[str(path)] = reason
+                self.earlier.pop(str(path), None)       # the present content failed, so an earlier check proves nothing
             elif catalog_file_stamp(path) == stamp:
                 CHECKED_FILES['passed', str(path)] = stamp
             else:
@@ -1146,7 +1145,7 @@ def passed_before(stored, stamp):
         return False
 
 
-def checked_capabilities(db, path, *, wait=True):
+def checked_capabilities(db, path, *, wait=True, beside=False):
     """Return capabilities(db), and keep the result of one file until its stamp changes.
 
     check_file reads the whole file: on a file of 1 GB it takes 5 seconds from the memory cache and up to one minute
@@ -1155,9 +1154,11 @@ def checked_capabilities(db, path, *, wait=True):
     With wait false, FILE_CHECKS runs the first check too, and the call raises FileCheckRunning until the check passed.
 
     A stored passed check has three states. Each field except the device number is equal: no check runs. Inode, size and
-    modification time are equal and the change time differs: each call answers, and FILE_CHECKS runs the check beside the
-    answers. Another content of the same inode: a call with wait false answers beside the check. After a failed check, a
-    stored check of the last two states serves the file no more.
+    modification time are equal and the change time differs: a call with beside true answers, and FILE_CHECKS runs the check
+    beside the answers. Another content of the same inode: a call with wait false answers beside the check. After a failed
+    check, a stored check of the last two states serves the file no more.
+    beside is for a process that serves later calls: the next call gets the refusal. A one-time command ends with its reply,
+    so it runs the check in the call.
     """
     name = str(path)
     if wait and FILE_CHECKS.runs(path) and name not in CHECKED_FILES:
@@ -1179,7 +1180,7 @@ def checked_capabilities(db, path, *, wait=True):
         CHECKED_FILES['passed', name] = stamp
     before = known[0] if known is not None else FILE_CHECKS.earlier.get(name)
     earlier = before is not None and file_identity(before) == file_identity(stamp) is not None or (
-        name not in FILE_CHECKS.refused and (check_holds(stored, stamp) or not wait and passed_before(stored, stamp)))
+        name not in FILE_CHECKS.refused and (beside and check_holds(stored, stamp) or not wait and passed_before(stored, stamp)))
     # A changed file has another stamp, so its reviewed content gets the complete check in this call.
     sealed = dict(sealed=True) if check_holds(_stored_check(passed_seal_file(path)), stamp, SEAL_CHECK_VERSION, inode_time=True) else {}
     passed = earlier or CHECKED_FILES.get(('passed', name)) == stamp
@@ -1205,13 +1206,14 @@ def checked_capabilities(db, path, *, wait=True):
 
 
 def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None, storage=None, opened=None,
-                 wait=True):
+                 wait=True, beside=False):
     """Open each selected alias. Return {alias: description} and {alias: SQLite connection}.
 
     storage is the Storage object that catalog_metadata planned. With selected None, an alias with a server route stays for
     the call that needs it. opened holds the descriptions of the files that another call of this function already opened.
     A server collection stands in the description as _server, and its connection is the working copy of kb/postgres_store.py.
-    With wait false, a file whose first check runs has the key _checking with the path in its description, and no connection."""
+    With wait false, a file whose first check runs has the key _checking with the path in its description, and no connection.
+    beside: see checked_capabilities."""
     if metadata is None:
         storage = Storage(project) if storage is None else storage
         metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None, storage=storage)
@@ -1287,7 +1289,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                     layers,ops = ['private'],['private_records']
                     access[alias] = (project,path,identity)
                 else:
-                    layers, ops = checked_capabilities(db, path, wait=wait)
+                    layers, ops = checked_capabilities(db, path, wait=wait, beside=beside)
                 if alias in canonical:
                     expected = {'resources'} if alias == 'engineering-resources' else {'ontology'}
                     if alias == 'engineering' and 'engineering-resources' not in canonical:
@@ -1843,7 +1845,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             if wanted:
                 before = {alias: catalog_file_stamp(paths[alias]) for alias in wanted}
                 entries, readers = open_until(until, session, launch_paths(config, data_root)[1], project=project, access=access,
-                                              selected=set(wanted), metadata=metadata, storage=storage, opened=catalog)
+                                              selected=set(wanted), metadata=metadata, storage=storage, opened=catalog, beside=enforce_mcp)
                 running = {alias: row for alias, row in entries.items() if '_checking' in row}
                 known = {**catalog, **entries}
                 catalog = {alias: known[alias] for alias in paths if alias in known and alias not in running}
@@ -1961,7 +1963,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             with ExitStack() as temporary:
                 scoped_access = {}
                 scoped_catalog, scoped_readers = open_until(until, temporary, official, project=project, access=scoped_access,
-                                                            selected=set(selected), metadata=metadata, storage=plan)
+                                                            selected=set(selected), metadata=metadata, storage=plan, beside=enforce_mcp)
                 scoped_catalog.update(unlisted(plan, selected, paths))
                 if compact_permission() != permitted:
                     raise ValueError('catalog permissions changed during lookup, restart under current access')
@@ -1974,7 +1976,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                         again = {alias: catalog_file_stamp(paths.get(alias)) for alias in changed}
                         opening.update(again)
                         entries, readers = open_until(until, temporary, official, project=project, access=scoped_access,
-                                                      selected=set(changed), metadata=metadata, storage=plan)
+                                                      selected=set(changed), metadata=metadata, storage=plan, beside=enforce_mcp)
                         scoped_catalog.update(entries)
                         scoped_readers = {**{alias: db for alias, db in scoped_readers.items() if alias not in again}, **readers}
                         if compact_permission() != permitted:

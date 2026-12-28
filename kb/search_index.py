@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import argparse
 import difflib
+import fcntl
 from array import array
 from contextlib import closing, contextmanager, nullcontext
 from heapq import nsmallest
@@ -18,7 +19,7 @@ import time
 import unicodedata
 import weakref
 from fnmatch import fnmatchcase
-from functools import partial
+from functools import cache, partial
 
 from catalog_ranking import UNSPACED_SCRIPT, asked, quantities
 from file_cache import file_value
@@ -139,10 +140,15 @@ def common_words(index, groups, documents=None) -> dict:
     return {item: count for item, count in counts.items() if count > least}
 
 
+def _fts_rare(group, common):
+    """The match of the documents with a word of the group that is not common."""
+    return _fts_groups([[item for item in group if item not in common]])
+
+
 def _fts_common(group, common):
     """The match of the documents with a word that is not common. bm25 gives two times the score of the match of all words:
     each word stands two times in the expression, and bm25 adds the parts of all words of a document."""
-    rare = _fts_groups([[item for item in group if item not in common]])
+    rare = _fts_rare(group, common)
     more = _fts_groups([[item for item in common for _ in range(2)]])
     return f'{rare} AND ({rare} OR {more})'
 
@@ -505,8 +511,8 @@ def _store_names(index, source, token, compact=False):
     index.execute("INSERT INTO search_state VALUES('names',?)",(token,))
 
 
-def name_rows(source, name, keys):
-    """Return the rows (key, meaning ID) of 'form_meanings' or 'entity_meanings' for some keys.
+def name_rows(source, name, keys, ranges=()):
+    """Return the rows (key, meaning ID) of 'form_meanings' or 'entity_meanings' for some keys and for some ranges (first, end).
 
     None means that the index has no such rows for the present state of the source, for example an index of an earlier build.
     """
@@ -516,12 +522,47 @@ def name_rows(source, name, keys):
     try:
         state=dict(index.execute("SELECT key,value FROM search_state WHERE key IN ('names','source')"))
         if state.get('names')!=state['source']: return None
-        return index.execute(f'SELECT name,meaning_id FROM search_{name} WHERE name IN (SELECT value FROM json_each(?)) '
-                             'ORDER BY name,meaning_id',(json.dumps(sorted(keys)),)).fetchall()
+        rows=index.execute(f'SELECT name,meaning_id FROM search_{name} WHERE name IN (SELECT value FROM json_each(?)) '
+                           'ORDER BY name,meaning_id',(json.dumps(sorted(keys)),)).fetchall()
+        for borders in ranges: rows+=index.execute(f'SELECT name,meaning_id FROM search_{name} WHERE name>=? AND name<?',borders)
+        return rows
     except sqlite3.Error:
         return None
     finally:
         index.close()
+
+
+@cache
+def _marked_letters():
+    """{letter: the characters that hold it with a mark} for the scripts without spaces, without the Korean syllables."""
+    found={}
+    for code in range(0xE00,0x3100):
+        letter=unicodedata.normalize('NFKD',chr(code))[0]
+        if letter!=chr(code): found.setdefault(letter,set()).add(chr(code))
+    return found
+
+
+def form_meanings(source, term):
+    """The IDs of the meanings that can have a written form equal to term (_normalize), or None when the index cannot tell.
+
+    The names of the index keep the sound marks of a script without spaces, and _normalize drops them. An equal form can then
+    have another name, for example in the composed and in the decomposed form of Unicode. All these names begin with one text
+    up to the first letter of such a script, so the call compares the names of these ranges without their marks."""
+    from discovery import _words
+    letters=lambda text: ''.join(WORD.findall(_normalize(text)))
+    key,plain=_words(term),' '.join(WORD.findall(_normalize(term)))
+    if not key or not plain: return None
+    ranges=[]
+    first=next((place for place,char in enumerate(plain) if UNSPACED_SCRIPT.match(char) or '\u1100'<=char<='\u11ff'),None)
+    if first is not None:
+        rest=plain[first:]
+        # A Korean syllable is one character or its two or three parts.
+        begins={rest[0],*_marked_letters().get(rest[0],()),*(unicodedata.normalize('NFC',rest[:size])[0] for size in (2,3))}
+        ranges=[(plain[:first]+char,plain[:first]+chr(ord(char)+1)) for char in sorted(begins)]
+    rows=name_rows(source,'form_meanings',[key],ranges)
+    if rows is None: return None
+    wanted=letters(term)
+    return {meaning for name,meaning in rows if meaning and (name==key or letters(name)==wanted)}
 
 
 def named_keys(index, source, text) -> set:
@@ -538,8 +579,34 @@ def named_keys(index, source, text) -> set:
     return keys
 
 
-def build_index(source_path: str | Path, index_path: str | Path | None = None, format: str | None = None) -> dict:
-    """Explicit offline writer for a disposable search-index sidecar. format: a name of FORMATS, or None for the present format."""
+# The row times cannot show this change, so each reply that rests on them names the command that finds it.
+NOT_COMPARED = 'a row that a program changed without a new _last_updated_at; the argument --every-document of the command build reads it'
+
+
+def _change_format(source_path, target, format):
+    """Build the other format beside the index, which answers until the new file takes its place.
+
+    A lock file lets one build at a time do this. A build that waited finds the format of the first one and only refreshes it."""
+    with Path(str(target)+'.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        with closing(sqlite3.connect(target.as_uri()+'?mode=ro',uri=True,timeout=5)) as index:
+            held=index.execute("SELECT value FROM search_state WHERE key='version'").fetchone()
+        if held and held[0]==FORMATS[format]: return build_index(source_path,target,format)
+        other=target.with_name(target.name+'.new-format')
+        other.unlink(missing_ok=True)       # the rest of a build that ended early
+        try:
+            result=build_index(source_path,other,format)
+            os.replace(other,target)
+        finally:
+            other.unlink(missing_ok=True)
+        return {**result,'index':str(target)}
+
+
+def build_index(source_path: str | Path, index_path: str | Path | None = None, format: str | None = None,
+                every_document: bool = False) -> dict:
+    """Explicit offline writer for a disposable search-index sidecar. format: a name of FORMATS, or None for the present format.
+
+    every_document=True compares each document with the index, also when the row times show no change."""
     if format is not None and format not in FORMATS: raise ValueError('unknown index format: '+str(format))
     source_path=Path(source_path).resolve(strict=True)
     target=Path(index_path).resolve() if index_path else _cache_path(source_path)
@@ -569,28 +636,21 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None, f
         if format is None: format=next((name for name,version in FORMATS.items() if version==held),'full')
         compact,version=format=='compact',FORMATS[format]
         if held is not None and held!=version and (compact or held in VERSIONS):
-            # The two formats have different tables. The present index answers until the new file takes its place.
-            index.close()
+            index.close()       # the two formats have different tables
             index=None
-            other=target.with_name(target.name+'.new-format')
-            other.unlink(missing_ok=True)
-            try:
-                result=build_index(source_path,other,format)
-                os.replace(other,target)
-            finally:
-                other.unlink(missing_ok=True)
-            return {**result,'index':str(target)}
+            return _change_format(source_path,target,format)
         _schema(index,compact)
         index.execute('BEGIN IMMEDIATE')
         state=stored_state()
-        current=state.get('version')==version and same_source(state.get('source'),token)
+        current=not every_document and state.get('version')==version and same_source(state.get('source'),token)
         if current and same_source(state.get('names'),token):
             index.rollback()
             index.close()
             index=None
             if any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
                 raise sqlite3.OperationalError('search cache retained a WAL sidecar')
-            return dict(source=str(source_path),index=str(target),format=format,changed_documents=0,documents_read=0,read='no document',status='current')
+            return dict(source=str(source_path),index=str(target),format=format,changed_documents=0,documents_read=0,read='no document',
+                        not_compared=NOT_COMPARED,status='current')
         changed=0
         reads=[0]
         def counted(documents):
@@ -599,7 +659,7 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None, f
         if not current:
             index.execute('DROP TABLE IF EXISTS search_refresh_seen')       # a work table of an earlier build
             # The row times come before the documents, so a row that changes during the build differs from its stored time.
-            found=_refreshable(source,index,state,version)
+            found=None if every_document else _refreshable(source,index,state,version)
             if found is not None:
                 names=not found.names and same_source(state.get('source'),state.get('names',''))
                 words=ChangedWords(index)
@@ -640,6 +700,7 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None, f
                 raise sqlite3.OperationalError('search cache retained a WAL sidecar')
         return dict(source=str(source_path),index=str(target),format=format,changed_documents=changed,documents_read=reads[0],
                     read='no document' if current else 'every document' if found is None else 'changed records',
+                    **({} if found is None and not current else {'not_compared':NOT_COMPARED}),
                     status='ready' if token==after else 'source_changed_during_build')
     except Exception:
         if index is not None:
@@ -1305,6 +1366,7 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
     the matches of some of the words. With args['_counted'], the lists of the earlier call give them.
 
     The state names common_words when a question also holds a rarer word: a record that holds common words only is no match.
+    When no record of the filters holds a rarer word, the common words select their records.
     args['common_documents'] sets the count of records above which a word is common, and 0 gives every match.
     """
     started=time.monotonic()
@@ -1427,6 +1489,22 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                      f'WHERE {table} MATCH ?) SELECT m.rowid,m.kind,m.ident,m.revision,hits.score '
                      'FROM hits JOIN search_meta m ON m.rowid=hits.rowid'+texts)
             if clauses: sql+=' WHERE '+' AND '.join(clauses)
+        def match_text(rule,groups):
+            """The full-text match of a word rule. The first rule of the mode auto keeps a repeated word, which counts again in bm25."""
+            return query if mode=='auto' and rule==TYPED else _fts_groups(groups)
+        def common_here(groups):
+            """The common words of a rule. {} when no record of the filters holds another word: each word then selects its records."""
+            often=common_words(index,groups,args.get('common_documents'))
+            if not often: return often
+            # The chosen records are no filter of the request.
+            held,values=(filters,params) if chosen is None else (filters[:-1],params[:-1])
+            for number in layers:
+                with reader(number) as layer:
+                    if layer is None: return often      # the time ended, and the next read of this layer states it
+                    for row in layer.execute('SELECT m.kind,m.ident,m.revision FROM search_fts JOIN search_meta m ON m.rowid=search_fts.rowid '
+                                             'WHERE search_fts MATCH ?'+''.join(' AND '+item for item in held),(_fts_rare(groups[0],often),*values)):
+                        if number or changed is None or tuple(row) not in changed.gone: return often
+            return {}
         def answer(sql,values,ranked,scan=None):
             """The ordered matches of one statement in each layer, or None when the time ended."""
             found=[]
@@ -1461,12 +1539,11 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                 if rule in (ANY,ANY_BEGINNING):
                     if given or mode=='auto' and annotation_filters: break
                     later=steps[place+1:]
-                    often=common_words(index,groups,args.get('common_documents'))
+                    often=common_here(groups)
                     counted.common.update((word,count) for (word,_),count in often.items())
-                    match,used=(_fts_common(groups[0],often),_fts_groups([[item for item in groups[0] if item not in often]])
-                                ) if often else [_fts_groups(groups)]*2
+                    match,used=(_fts_common(groups[0],often),_fts_rare(groups[0],often)) if often else [_fts_groups(groups)]*2
                 else:
-                    often,match=None,_fts_groups(groups)
+                    often,match=None,match_text(rule,groups)
                     used=match
                 # Each rule accepts the matches of the rule before it, so the difference of two counts gives its own matches.
                 if len(rows)<size and rule not in counted.lists:
@@ -1574,13 +1651,13 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                                                         '(SELECT value FROM json_each(?)) LIMIT 1',(_fts_groups(groups),json.dumps(chosen))).fetchone():
                 return []
             match=' WHERE '+' AND '.join(filters) if filters else ''
-            often=common_words(index,groups,args.get('common_documents')) if rule in (ANY,ANY_BEGINNING) else {}
+            often=common_here(groups) if rule in (ANY,ANY_BEGINNING) else {}
             common.update((word,count) for (word,_),count in often.items())
-            query=_fts_common(groups[0],often) if often else _fts_groups(groups)
+            match_all=_fts_common(groups[0],often) if often else match_text(rule,groups)
             return answer(f'WITH hits AS (SELECT rowid,bm25(search_fts,8.0,5.0,1.0,6.0,4.0){"/2" if often else ""} AS score FROM search_fts '
                           'WHERE search_fts MATCH ?'+(' AND +rowid IN (SELECT value FROM json_each(?))' if chosen is not None else '')+
                           ') SELECT m.rowid,m.kind,m.ident,m.revision,hits.score FROM hits JOIN search_meta m ON m.rowid=hits.rowid'+match,
-                          (query,*([json.dumps(chosen)] if chosen is not None else []),*params),True)
+                          (match_all,*([json.dumps(chosen)] if chosen is not None else []),*params),True)
         def runs(groups):
             """The matches inside a run of a script without spaces. The word index keeps such a run as one word."""
             several=len(groups)==1 and len(groups[0])>1
@@ -1827,8 +1904,10 @@ def main(argv=None):
     build.add_argument('--db',required=True)
     build.add_argument('--index')
     build.add_argument('--format',choices=FORMATS,help='compact needs fewer bytes. Without this argument, an index keeps its format and a new one gets full.')
+    build.add_argument('--every-document',action='store_true',
+                       help='compare each document with the index. A refresh reads the rows with a new row time only, so it misses a row that a program changed without one.')
     args=parser.parse_args(argv)
-    result=build_index(args.db,args.index,args.format)
+    result=build_index(args.db,args.index,args.format,args.every_document)
     # A knowledge server skips the check of the whole file when this command already ran it on the unchanged file.
     from mcp_catalog import store_file_check
     print({**result,'file_checked':store_file_check(args.db)})

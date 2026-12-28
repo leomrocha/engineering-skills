@@ -573,11 +573,11 @@ class RelatedRules(unittest.TestCase):
                 mock.patch.object(mcp_catalog, 'CHECKED_FILES', {}), mock.patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
                 mock.patch.object(mcp_catalog, 'capabilities', return_value=(['ontology'], ['find_rules'])), \
                 mock.patch.object(rule_search, 'general_rules', return_value='computed') as made:
-            mcp_catalog.checked_capabilities(db, self.path)
+            mcp_catalog.checked_capabilities(db, self.path, beside=True)
             self.assertEqual((rule_search.stored_general_rules(db), made.call_count), ('computed', 1))
             mcp_catalog.FILE_CHECKS.wait([self.path])
             with self.assertRaisesRegex(ValueError, 'integrity|malformed'):
-                mcp_catalog.checked_capabilities(db, self.path)
+                mcp_catalog.checked_capabilities(db, self.path, beside=True)
 
     def test_a_small_reply_keeps_the_references_and_states_the_total(self):
         self.write(*(f"INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) VALUES('n{n}',1,'case',"

@@ -217,6 +217,43 @@ class ManyMatches(unittest.TestCase):
                 hits,state=search_index.match_keys(self.db,'fixture',{'term':term,'mode':'question'})
                 self.assertEqual((len(hits.rows),state.get('common_words')),(count,None))
 
+    def test_a_common_word_selects_its_records_when_the_filters_leave_out_the_rarer_word(self):
+        for mode in ('auto','question'):
+            asked={'term':'insulin type','mode':mode,'kinds':['fact']}
+            whole,_=search_index.match_keys(self.db,'fixture',{**asked,'common_documents':0})
+            self.assertGreater(len(whole.rows),0)
+            for more in ({},{'_window':1000}):
+                with self.subTest(mode=mode,more=more):
+                    part,state=search_index.match_keys(self.db,'fixture',{**asked,**more,'common_documents':50})
+                    self.assertEqual([tuple(row) for row in part.rows],[tuple(row) for row in whole.rows])
+                    self.assertEqual((state['count'],state.get('common_words'),state.get('count_is_minimum')),(len(whole.rows),None,None))
+            # The chosen records are no filter: a record with the common word only is no match of the complete search.
+            chosen,_=search_index.match_keys(self.db,'fixture',{'term':'insulin type','mode':mode,'common_documents':50,'_any':True,'_records':{('statement','T-001')}})
+            self.assertEqual(chosen.rows,[])
+        catalog_search.RANKINGS.clear()
+        _,reply=self.ask(term='insulin type',kinds=['fact'],common_documents=50)
+        self.assertEqual((reply['sources'][0]['outcome'],reply['page']['total']),('complete_with_results',len(whole.rows)))
+
+    def test_a_repeated_word_counts_again_in_each_way_to_read_the_matches(self):
+        catalog={'term':'type part type type'}
+        plain,_=search_index.match_keys(self.db,'fixture',catalog)
+        self.assertGreater(len(plain.rows),1)
+        single,_=search_index.match_keys(self.db,'fixture',{'term':'type part'})
+        self.assertNotEqual([row[5] for row in plain.rows],[row[5] for row in single.rows])
+        first,_=search_index.match_keys(self.db,'fixture',{**catalog,'_window':1000})
+        self.assertEqual([tuple(row) for row in first.rows],[tuple(row) for row in plain.rows])
+        ident=plain.rows[0][2:4]
+        chosen,_=search_index.match_keys(self.db,'fixture',{**catalog,'_records':{ident}})
+        self.assertEqual([tuple(row) for row in chosen.rows],[tuple(plain.rows[0])])
+        # The same index beside a changed source.
+        empty=search_index.Changes(sqlite3.connect(':memory:'),frozenset(),0,True)
+        search_index._schema(empty.memory)
+        index=lambda source:(search_index._open_index(source)[0],'stale',empty)
+        with patch.object(search_index,'_open_layers',index):
+            stale,state=search_index.match_keys(self.db,'fixture',{**catalog,'_window':1000},changes=True)
+        self.assertEqual(state['index'],'stale-with-changes')
+        self.assertEqual([tuple(row) for row in stale.rows],[tuple(row) for row in plain.rows])
+
     def test_the_reply_names_the_common_words_and_the_call_that_finds_their_records(self):
         with patch.object(search_index,'COMMON_DOCUMENTS',50):
             _,reply=self.ask(term='insulin type absentword')

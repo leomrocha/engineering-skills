@@ -12,6 +12,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import unicodedata
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -749,6 +750,26 @@ class ListSteps(unittest.TestCase):
                 found = self.read('meanings', **args)
                 self.assertEqual(found[0], rows)
         self.assertLess(self.read('meanings', term='joint 7')[2], complete[0][2] / 2)
+
+    def test_a_term_gives_its_meanings_in_each_form_of_unicode(self):
+        written = ['\u30c7\u30fc\u30bf\u99c6\u52d5\u30c6\u30b9\u30c8', '\uc810\uac80', 'Data \uc6cc\ud06c', '\u30d1\u30a4\u30d7', '\u30d0\u30a4\u30d7', '\ufee1caf\u00e9', '\u0e40\u0e1e\u0e25\u0e32',
+                   '\u8f74\u627f \u8ba1\u7b97']
+        kinds = ('NFC', 'NFD', 'NFKC', 'NFKD')
+        stored = sorted({unicodedata.normalize(kind, text) for text in written for kind in kinds})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executemany("INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES(?,?,'und',?)",
+                           [(f'u-{n}', text, text) for n, text in enumerate(stored)])
+            db.executemany("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type) VALUES(?,?,'canonical')",
+                           [(f'm-{n + 1:04}', f'u-{n}') for n in range(len(stored))])
+        asked = {*stored, *map(mcp_catalog._normalize, stored)}
+        found = lambda term: [row['meaning_id'] for row in self.read('meanings', term=term, limit=100)[0]]
+        complete = {term: found(term) for term in asked}
+        self.build()
+        for term in sorted(asked):
+            with self.subTest(term=ascii(term)):
+                self.assertGreater(len(complete[term]), 0)
+                self.assertEqual(found(term), complete[term])
+                self.assertLess(self.read('meanings', term=term)[2], self.read('meanings', term='-')[2] / 2)
 
     def test_the_subject_and_the_object_of_a_fact_share_one_read_of_the_written_forms(self):
         rows, statements, _ = self.read('facts', term='joint 77')
