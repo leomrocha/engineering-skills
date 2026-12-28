@@ -29,7 +29,11 @@ DATABASE = "dreamon.sqlite3"
 FAULTS = dreamon.FAULTS + (sqlite3.Error, IndexError, OverflowError)
 LIMITS = ("seconds", "cpu_seconds", "peak_kib", "storage_bytes", "findings", "depth", "interval_seconds")
 SEARCH_CAPS = {"calls": "model_calls", "tokens": "tokens", "cost": "cost"}
-HELPERS = 10                # Helper starts of one run. The option --helpers N of the caller replaces this number.
+HELPERS = 10                # Helpers that work at one time. The option --helpers N of the caller replaces this number.
+FIXES = 5                   # Corrections that one run commits. `fixes` in the limits file or --fixes N replaces this number.
+HELPER_SECONDS = 3600       # An own process waits this time for the next helper answer. `helper_seconds` replaces it.
+HEAD_ATTEMPTS = 3           # Another commit during a check starts the check again. This is the number of checks.
+SCOPE = ("helpers", "corrections", "tests", "local commits")     # What the start of a DreamOn run permits.
 AUTOMATIC_FULL = "automatic-full"
 AUTOMATIC_SECONDS = 60      # Time of one automatic run in full mode. The limits file can hold another number.
 REPORTED_FINDINGS = 100     # Findings of one run with an own iteration record and report. The queue holds each result.
@@ -45,7 +49,7 @@ OCCURRENCE = 6               # Position of a finding whose cause stands in the q
 ENDED = ("complete", "decision_required", "evidence_required", "resolve_conflict", "verified_remedy", "justified_no_action",
          "assistance_pending", "shared_assignment", "helper_waiting", "review_reuse", "review_procedure_proposal",
          "review_controlled_research", "knowledge_pending", "independent_review_required", "authority_required",
-         "answer_limit", "recovered_effect", "reconcile_interruption", "background_complete")
+         "answer_limit", "correction_refused", "recovered_effect", "reconcile_interruption", "background_complete")
 _ANSWER = f"record each answer with `eng_sk record`, then type `{COMMAND} run`"
 _SUPPLY = f"add the missing evidence to the finding, then type `{COMMAND} run`"
 _REVIEW = f"read the proposal with `{COMMAND} review`"
@@ -56,7 +60,8 @@ ACTIONS = dict(
     evidence_required=_SUPPLY, answer_limit=_SUPPLY,
     decision_required=f"read the reason in `missing` and correct it, then type `{COMMAND} run`",
     resolve_conflict=_REVIEW + " and resolve the conflicting evidence",
-    authority_required="authorize the correction in the local terminal",
+    authority_required=f"type `{COMMAND} run --fixes N`, or authorize the correction in the local terminal",
+    correction_refused=f"type `{COMMAND} run`. The next helper reads the reason and changes the patch",
     independent_review_required="obtain the independent review of the correction",
     review_reuse=_REVIEW, review_procedure_proposal=_REVIEW, review_controlled_research=_REVIEW,
     knowledge_pending=f"type `{COMMAND} run` to continue the knowledge search",
@@ -371,6 +376,8 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         now = f"DreamOn runs now in the area {current.get('area') or 'UNKNOWN'}. The start was {current.get('start') or 'UNKNOWN'}."
         if current.get("run"):
             now += f" The run ID is {current['run']}. Type `{COMMAND} stop` to stop it."
+            if last and last["id"] == current["run"] and last.get("waits_for"):
+                now += f" It waits for the answers of {_plural(last['waits_for'], 'helper')}."
     elif not permitted:
         now = "DreamOn waits, because the harness is off in this project."
     elif not full:
@@ -394,13 +401,17 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
                      "The next run continues after them.")
         else:
             reason = {"no_distinct_work": "no eligible finding was left", "iteration_limit": "it reached the limit of the caller",
-                      "user_stop": "the user stopped it", "harness_off": "the harness was off",
+                      "user_stop": "the user stopped it", "fix_limit": "it committed the permitted number of corrections",
+                      "helpers_silent": "no helper answered within the wait time", "harness_off": "the harness was off",
                       "failed": f"it failed: {last.get('reason')}",
                       "report_failed": "it could not deliver a report"}.get(last["ended_by"])
             if reason is None:
                 reason = (f"it reached its limit `{last['ended_by'].removeprefix('budget_')}`"
                           if last["ended_by"].startswith("budget_") else f"it reached the stop `{last['ended_by']}`")
             ended = f"The last {name} ended at {_moment(last['finished_at'])}, because {reason}. {progress}."
+        if last.get("fixes"):
+            ended += f" It committed {_plural(len(last['fixes']), 'correction')}: " + ", ".join(
+                fix["commit"][:8] for fix in last["fixes"]) + "."
     held = [f"{number} {STAGE_WORDS[name]}" for name, number in counts["next"].items()]
     queue = (f"The queue holds {_plural(counts['total'], 'finding')}: " + ", ".join(held) + ". "
              f"{counts['incomplete']} of them are INCOMPLETE." if held else "The queue holds no finding.")
@@ -541,12 +552,12 @@ def limits(store):
     except (OSError, ValueError, UnicodeError) as exc:
         # Unreadable policy cannot grant paid operations. Local evidence remains available.
         return dict.fromkeys(SEARCH_CAPS.values(), 0) | {"paid_limits_gap": str(exc)}
-    require(type(values) is dict and values.keys() <= {*LIMITS, "automatic_seconds", *SEARCH_CAPS.values()},
+    require(type(values) is dict and values.keys() <= {*LIMITS, "automatic_seconds", "helper_seconds", "fixes", *SEARCH_CAPS.values()},
             "invalid resource policy")
     paid_gap = None
     for key, value in values.items():
         valid = (type(value) in (float, int) and math.isfinite(value) and value >= 0
-                 and (key not in ("depth", "findings", "model_calls", "tokens") or type(value) is int))
+                 and (key not in ("depth", "findings", "fixes", "model_calls", "tokens") or type(value) is int))
         if not valid:
             if key in SEARCH_CAPS.values():
                 paid_gap = "invalid limit " + key
@@ -1244,7 +1255,7 @@ def _resumable(run, state, receiver, action, areas):
 
 
 def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, captured, claim=None, ticket=None,
-            selected=None, host_available=False, helpers=HELPERS, summary=None):
+            selected=None, host_available=False, helpers=HELPERS, summary=None, fixes=0, wait_seconds=0):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
     from .dreamon_evidence import documented_kind
@@ -1259,6 +1270,14 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     counted = action in ("run", "background") and not claim
     summary = summary or new_pass(uuid.uuid4().hex, auto, action, areas)
     stop_counts, started, live, reconnect, early = summary["stops"], 0, {}, [], []
+    from . import dreamon_effect
+
+    # The start of a manual run permits its corrections. An automatic run and a controlled round have no such permission.
+    permitted_fixes = fixes if action == "run" and not auto and not claim else 0
+    if permitted_fixes:
+        summary["permission"] = dict(run=summary["id"], started_by=summary.get("started_by"), at=summary["started_at"],
+                                     project=str(store.project), scope=SCOPE, fixes=permitted_fixes)
+    head_attempts, answers_mark = Counter(), None
 
     def record_dispatch(receipt):
         if isinstance(receipt, dict) and isinstance(receipt.get("id"), str):
@@ -1372,11 +1391,64 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             room -= 1
         return packets
 
+    def room():
+        """The helpers that can start now. An assignment without an answer holds one place."""
+        return helpers - len(own_assignments(store, db, store.snapshot())) if helpers else 0
+
+    def start_waiting(skip=frozenset()):
+        nonlocal started
+        packets = issue(room(), skip) if helpers else []
+        started += sum("dispatching" not in packet.get("host_events", {}) for packet in packets)
+        early.extend(packets)
+
+    def take_answers():
+        """Return each answered finding to the queue of this run and start the next helpers."""
+        nonlocal answers_mark
+        mark = (store.base / "state.json").stat().st_mtime_ns if (store.base / "state.json").exists() else None
+        if mark == answers_mark:
+            return
+        answers_mark, state = mark, store.snapshot()
+        known = {run["id"] for run in revived.values()}
+        for prior in list(_open_runs(db, "assistance_pending")):
+            if prior["id"] in known or prior["item"] is None or not _resumable(prior, state, receiver, action, areas):
+                continue
+            if not selected or prior["item"] == selected:
+                row = pinned_work(db, prior)
+                if not assistance._matches_finding(row, live.get((row["area"], row["id"]))):
+                    deactivate(prior, "stale_assistance_input")
+                    continue
+                continue_assignments(prior, row)
+                revived[key_of(row)] = prior
+                candidates.append(row)
+                summary["total"] += 1
+        if complete:
+            start_waiting({(row["area"], row["id"]) for row in candidates if row})
+
+    def more_answers():
+        """Wait in an own process for the open helpers. Return the end of the run, or None when a finding is ready."""
+        quiet = time.monotonic()
+        while True:
+            take_answers()
+            if candidates:
+                return None
+            open_now = len(own_assignments(store, db, store.snapshot())) if wait_seconds and helpers else 0
+            if not open_now:
+                return "no_distinct_work"
+            if denial := permission():
+                return denial
+            if time.monotonic() - quiet > wait_seconds:
+                return "helpers_silent"
+            if summary.get("waits_for") != open_now:
+                summary["waits_for"] = open_now
+                with db:
+                    save_pass(db, summary)
+            time.sleep(0.5)
+
     def conclude(ended, reply):
         """State what the run examined, each stop with its count and the exact continuation."""
         nonlocal started
         if complete and not auto and ended != "report_failed" and permission(check_budget=False) is None:
-            packets = issue(helpers - started)
+            packets = issue(room())
             started += sum("dispatching" not in packet.get("host_events", {}) for packet in packets)
         else:
             packets = []
@@ -1387,6 +1459,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 reply["stop"] = "assistance_pending"
         counts = assignments(store, db, areas)
         summary.update(finished_at=time.time(), ended_by=ended, helpers_started=started)
+        summary.pop("waits_for", None)
         with db:
             save_pass(db, summary)
         left = summary["total"] - summary["examined"]
@@ -1401,6 +1474,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                           f" AND area IN ({','.join('?' * len(areas))})", tuple(areas)).fetchone()[0]
         reply["remaining"] = remaining_count(db, areas)
         return dict(reply, ended_by=ended, examined=summary["examined"], total=summary["total"], stops=dict(stop_counts),
+                    fixes=summary.get("fixes", []),
                     incomplete=gaps, helpers_started=started, helpers_waiting=counts["waiting"], helpers_open=counts["open"],
                     continuation=[dict(reason=name, count=number, action=ACTIONS[name])
                                   for name, number in waiting.items() if name in ACTIONS])
@@ -1650,8 +1724,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 candidates.append(dict(row, position=2))
         if not auto:
             # The assignments of earlier runs start first. This run can work for hours after this step.
-            early = issue(helpers, {(row["area"], row["id"]) for row in candidates})
-            started = sum("dispatching" not in packet.get("host_events", {}) for packet in early)
+            start_waiting({(row["area"], row["id"]) for row in candidates})
             reconnect.clear()
     if reconnect and not complete and (selected or host_available and not candidates):
         # Keep independent work eligible. Reconnect only a live, still authorized request.
@@ -1692,7 +1765,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         reply = dict(status="PARTIAL" if errors and errors != ["idle"] else "IDLE", iterations=[],
                      stop="idle", missing=errors, stages=stages, remaining=len(queue),
                      report=None if claim else render(store.project, []))
-        return conclude("no_distinct_work", reply) if counted else reply
+        if not complete or auto:
+            return conclude("no_distinct_work", reply) if counted else reply
+        if finished := more_answers():
+            return conclude(finished, reply)
     count = 0
     active = store.snapshot()
     if (action in ("analyse", "implement") or full and
@@ -1726,6 +1802,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if count and (key := exhausted(store, start, budget, count, 0)):
                 reason = ended = "budget_" + key
                 break
+            if complete and not auto:
+                take_answers()
             row = candidates.popleft() if candidates else None
             area = row["area"] if row else (areas[0] if len(areas) == 1 else "project")
             resumed = missing_input if row is None else revived.pop(key_of(row), None)
@@ -1786,6 +1864,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 anchored = True
 
             depth, resource_stop, effect_pending = 0, None, False
+            # A resumed iteration keeps its granted correction.
+            resumed_fix = (run.get("correction") or {}).get("assignment") if run.get("scoped_effect") else None
+            correction = (resumed_fix, {}) if resumed_fix else None
             if row:
                 for pos in range(row["position"]+1, 5):
                     stage = STAGES[pos]
@@ -1797,8 +1878,30 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     if complete and stage == "implement" and recovery and _repair(row):
                         reason = "reconcile_effect"
                         break
+                    if (stage == "implement" and permitted_fixes and not run.get("scoped_effect")
+                            and len(summary.get("fixes", ())) < permitted_fixes
+                            and not dreamon_effect.interrupted(store, row)):     # A started effect ends first.
+                        if denial := permission(area, stage):
+                            reason = denial
+                            break
+                        if correction := assistance.returned_correction(store, row):
+                            if not anchored:
+                                anchor()
+                            try:
+                                run["correction"] = dreamon_effect.permit_correction(store, db, run, row, summary["permission"], *correction)
+                                run["scoped_effect"] = True
+                                checkpoint(db, run)
+                            except FAULTS as exc:
+                                correction = correction[0], str(exc)
+                                errors.append(correction[1])
+                                reason = "correction_refused"
+                                break
+                        elif (_repair(row) and _request_of(row, "awaiting_agent", "answer_limit")
+                              and not dreamon_effect.owner_grant(store, row)):
+                            reason = "evidence_required"        # The patch is the missing evidence.
+                            break
                     # A proposal without a correction needs no permission and no time for its last step.
-                    closing_step = complete and stage == "implement" and not _repair(row)
+                    closing_step = complete and stage == "implement" and not _repair(row) and not run.get("scoped_effect")
                     if not closing_step and (denial := allowed(area, stage)):
                         reason = denial
                         break
@@ -1893,7 +1996,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                 search = local_search(store)
                                 search.knowledge_left = min(search.knowledge_left, remaining())
                             records = [assistance.investigate(store, row, retrieval=retrieval,
-                                                              groups=shared_groups if complete else None)]
+                                                              groups=shared_groups if complete else None,
+                                                              correct=bool(fixes) and not auto and not claim)]
                             if area == "knowledge" and row.get("acquisition_key") and records:
                                 from . import acquisition
                                 if isinstance(row["acquisition_key"], str) and row["id"] == "knowledge-" + row["acquisition_key"]:
@@ -1960,6 +2064,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                     pass
                                 resource_stop = receipt.get("resource")
                                 missing.append(receipt.get("cause") or "effect unverified")
+                                if correction:
+                                    correction = correction[0], missing[-1]
                         if not records:
                             missing.append("no eligible output")
                     except FAULTS as exc:
@@ -2010,6 +2116,35 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                             "dreamon-authority.json is absent" in item for item in missing) else "decision_required")
                         errors.extend(missing)
                         break
+            if correction and not effect_pending:
+                from .dreamon_effect import end_correction
+                ident, refusal = correction[0], correction[1] if isinstance(correction[1], str) else None
+                applied = refusal is None and (row.get("receipt") or {}).get("status") == "applied"
+                ends = applied
+                if applied:
+                    reason = "complete"
+                    summary.setdefault("fixes", []).append(dict(
+                        finding=row["id"], commit=row["receipt"]["commit"], tests=run["correction"].get("checks"), result="PASSED"))
+                    with db:
+                        db.execute("UPDATE work SET position=4 WHERE area=? AND position=? AND "
+                                   "json_extract(body,'$.occurrence_of')=?", (row["area"], OCCURRENCE, row["id"]))
+                elif refusal:
+                    head_attempts[ident] += "Git HEAD" in refusal or "checkpoint is stale" in refusal
+                    ends = not 0 < head_attempts[ident] < HEAD_ATTEMPTS
+                    if ends:
+                        row = dict(row, corrections=dict(row.get("corrections") or {}, **{ident: dict(
+                            status="REFUSED", reason=refusal, run=summary["id"])}))
+                    reason = "correction_refused"
+                    with db:
+                        keep(row, 2)
+                    candidates.appendleft(dict(row, position=2))
+                    summary["total"] += 1
+                if not applied:
+                    run.pop("scoped_effect", None)
+                try:
+                    end_correction(store, run, ident, applied=applied, files=ends)
+                except FAULTS as exc:
+                    errors.append("temporary files: " + str(exc))
             over = exhausted(store, start, budget, count, 0)
             if over and not complete:
                 reason = "budget_" + over
@@ -2018,14 +2153,14 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             shown = None
             # The next run continues a knowledge search itself. A helper would hold the finding until its answer.
             if (row and not auto and (not claim or host_available) and action in ("run", "propose", "implement")
-                    and reason != "knowledge_pending"):
+                    and reason not in ("knowledge_pending", "correction_refused")):
                 stages_for_action = {"run": assistance.METHODS, "propose": ("investigate", "propose"),
                                      "implement": ("fix",)}
                 pending_requests = [request for request in row.get("assistance", ())
                                     if request.get("outcome") == "awaiting_agent"
                                     and request.get("stage") in stages_for_action[action]]
-                room = len(pending_requests) if claim else helpers - started
-                packets = [packet for request in pending_requests[:max(0, room)]
+                places = len(pending_requests) if claim else room() if pending_requests else 0
+                packets = [packet for request in pending_requests[:max(0, places)]
                            if (packet := assistance.delivery(store, row, request)) is not None]
                 if packets:
                     if not anchored:
@@ -2060,7 +2195,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
 
                 run.update(remaining=remaining_count(db, areas),
                            measurement_boundaries=stage_measurements(run["stages"], runner=run))
-            if (row and not auto and not claim and action == "run"
+            if (row and not auto and not claim and action == "run" and not permitted_fixes
                     and reason in ("evidence_required", "helper_waiting", "answer_limit", "shared_assignment")
                     and run.get("continued_assignments") and not run.get("scoped_effect") and not effect_pending):
                 from .dreamon_effect import worker_draft
@@ -2146,8 +2281,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             if complete:
                 if ended:
                     break
-                if not candidates:
-                    ended = "no_distinct_work"
+                if permitted_fixes and len(summary.get("fixes", ())) >= permitted_fixes:
+                    ended = "fix_limit"
+                elif not candidates:
+                    ended = "no_distinct_work" if auto else more_answers()
                 elif limit is not None and count >= limit:
                     ended = "iteration_limit"
                 if ended:
@@ -2168,13 +2305,13 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             block(row, exc)
             with db:
                 save_pass(db, summary)
-            ended = ("no_distinct_work" if not candidates else
+            ended = ("no_distinct_work" if not candidates and auto else more_answers() if not candidates else
                      "iteration_limit" if limit is not None and count >= limit else None)
             if ended:
                 break
     if complete:
         # `stop` names the stop of the last finding, `ended_by` the end of the run and `stops` each stop with its count.
-        if ended not in ("no_distinct_work", "iteration_limit") or reason == "complete":
+        if ended not in ("no_distinct_work", "iteration_limit", "helpers_silent", "fix_limit") or reason == "complete":
             reason = ended
         elif recovery is None:
             reason = shown or reason
@@ -2371,14 +2508,16 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
     require(action in STAGES or action in ("run", "background"), "unknown DreamOn stage")
     # A plain run and an automatic run in full mode examine each eligible finding.
     limit = None if action == "run" else 1
-    selected, helpers = None, HELPERS
-    if "--helpers" in words:
-        place = words.index("--helpers")
-        number = words[place+1:place+2]
-        require(action == "run" and not automatic and number and number[0].isascii() and number[0].isdecimal(),
-                "use run --helpers N")
-        helpers = int(number[0])
-        del words[place:place+2]
+    selected, numbers = None, {}
+    for name in ("--helpers", "--fixes"):
+        if name in words:
+            place = words.index(name)
+            number = words[place+1:place+2]
+            require(action == "run" and not automatic and number and number[0].isascii() and number[0].isdecimal(),
+                    f"use run {name} N")
+            numbers[name] = int(number[0])
+            del words[place:place+2]
+    helpers = numbers.get("--helpers", HELPERS)
     if words[:1] == ["--finding"]:
         require(action == "run" and not automatic and len(words) == 2 and words[1].strip(),
                 "use run --finding FINDING_ID")
@@ -2395,7 +2534,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                     and words[1].isdecimal() and int(words[1]) > 0, "expected --iterations N or --until-idle")
             limit = int(words[1])
     ident = os.environ.pop(RUN_ID, None) if action == "run" and not automatic else None
-    ident = ident if ident and re.fullmatch(r"[0-9a-f]{32}", ident) else uuid.uuid4().hex
+    own_process = bool(ident and re.fullmatch(r"[0-9a-f]{32}", ident))
+    ident = ident if own_process else uuid.uuid4().hex
     waits = ident if action == "run" and not automatic and milestone_request is None else None
     state = store.snapshot()
     resolved = policy.resolve(store, state)
@@ -2433,10 +2573,13 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                     result = milestone.dispatch(store, db, milestone_request, areas, invoke, deliver)
                 else:
                     summary = new_pass(ident, automatic, action, areas)
+                    summary["started_by"] = dict(way="event" if automatic else "prompt" if own_process else "command",
+                                                 session=store.session)
                     try:
                         result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
                                          ticket=ticket, selected=selected, host_available=host is not None, helpers=helpers,
-                                         summary=summary)
+                                         summary=summary, fixes=numbers.get("--fixes", config.get("fixes", FIXES)),
+                                         wait_seconds=config.get("helper_seconds", HELPER_SECONDS) if own_process else 0)
                     except Exception as error:
                         if action == "run":
                             fail_pass(db, summary, error)

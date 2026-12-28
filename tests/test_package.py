@@ -160,6 +160,18 @@ class PackageDocumentTests(unittest.TestCase):
             routes.write_bytes(package['route_index_bytes'](package['generate_route_sections'](manifest, root)))
             manifest['route_sections'] = dict(path=section_path, sha256=hashlib.sha256(routes.read_bytes()).hexdigest())
             generated = routes.read_bytes()
+            # One command renews the sections and their digest after a change of a skill.
+            package_file = root / 'engineering-package.json'
+            package_file.write_text(json.dumps(manifest))
+            self.assertEqual(package['write_route_sections'](root)['status'], 'UNCHANGED')
+            skill = root / components[-1]['path']
+            earlier = skill.read_text()
+            skill.write_text(earlier + '\n## Added section\n\nText.\n')
+            self.assertEqual(package['write_route_sections'](root)['status'], 'CHANGED')
+            package['verify_route_sections'](json.loads(package_file.read_bytes()), root=root)
+            skill.write_text(earlier)
+            self.assertEqual(package['write_route_sections'](root)['status'], 'CHANGED')
+            self.assertEqual(routes.read_bytes(), generated)
 
             def candidate(notes, *, heading=version, more=''):
                 (root / 'CHANGELOG.md').write_text(f'# Changelog\n\n## Unreleased\n\n## {heading}\n\n{notes}\n{more}')

@@ -2857,6 +2857,7 @@
     "tests/test_goal_comparison.py",
     "tests/test_dreamon_report.py",
     "tests/test_dreamon_bugs.py",
+    "tests/test_dreamon_permission.py",
     "tests/test_dreamon_direct.py",
     "tests/test_dreamon_milestone.py",
     "tests/test_dreamon_run.py",

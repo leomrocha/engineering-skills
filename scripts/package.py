@@ -452,6 +452,22 @@ def route_index_bytes(index):
     return (json.dumps(index, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode()
 
 
+def write_route_sections(root=ROOT):
+    """Write the sections of the present skills and profiles, and their digest in the package manifest."""
+    path = root / 'engineering-package.json'
+    source = path.read_text(encoding='utf-8')
+    package = json.loads(source)
+    data = route_index_bytes(generate_route_sections(package, root))
+    earlier, digest = package['route_sections']['sha256'], hashlib.sha256(data).hexdigest()
+    changed = (root / ROUTE_SECTIONS).read_bytes() != data or earlier != digest
+    if changed:
+        if source.count(earlier) != 1:
+            raise ValueError('the digest of the route sections must stand one time in engineering-package.json')
+        (root / ROUTE_SECTIONS).write_bytes(data)
+        path.write_text(source.replace(earlier, digest), encoding='utf-8')
+    return dict(status='CHANGED' if changed else 'UNCHANGED', file=ROUTE_SECTIONS, sha256=digest)
+
+
 def read_route_sections(m, root=ROOT):
     """Validate metadata and its distribution pin before opening a selected source."""
     try:
@@ -813,6 +829,7 @@ def main():
     loc.add_argument('group', choices=['projects','collections'])
     loc.add_argument('id')
     commands.add_parser('build').add_argument('archive', type=Path)
+    commands.add_parser('sections', help='Renew the route sections and their digest after a change of a skill or a profile')
     release = commands.add_parser('check-release', help='Read and verify an exact changelog entry and package version')
     release.add_argument('--version', required=True)
     release.add_argument('--notes', required=True, type=Path, help='Approved changelog entry text')
@@ -824,6 +841,8 @@ def main():
         m = manifest()
         if args.action == 'build':
             result = build(m, args.archive)
+        elif args.action == 'sections':
+            result = write_route_sections()
         elif args.action == 'check-release':
             result = check_release(m, args.version, args.notes.read_text(encoding='utf-8'),
                                    breaking=args.breaking, binding=args.binding)

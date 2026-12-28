@@ -139,14 +139,13 @@ def stage_arguments(line):
         return tuple(args)
     if verb == "review" and options == ["--documented"]:
         return tuple(args)
-    if verb == "run" and "--helpers" in options:
-        # The limit of helper starts stands beside each other option of a run.
-        start = options.index("--helpers")
+    if verb == "run" and (name := next((word for word in ("--helpers", "--fixes") if word in options), None)):
+        # Each number stands beside each other option of a run.
+        start = options.index(name)
         number = options[start + 1:start + 2]
-        require(number and number[0].isascii() and number[0].isdecimal() and options.count("--helpers") == 1,
-                "Use run --helpers N")
+        require(number and number[0].isascii() and number[0].isdecimal() and options.count(name) == 1, f"Use run {name} N")
         rest = stage_arguments(shlex.join([DREAMON_SLASH, verb, *options[:start], *options[start + 2:]]))
-        return (rest[0], "--helpers", number[0], *rest[1:])
+        return (rest[0], name, number[0], *rest[1:])
     if verb == "run" and options[:1] == ["--finding"]:
         require(len(options) == 2 and re.fullmatch(r"[a-zA-Z0-9._:-]+", options[1]),
                 "Use run --finding FINDING_ID")

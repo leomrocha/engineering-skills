@@ -710,12 +710,13 @@ flowchart LR
 | `consolidate` | Compact log entries, retain original references and save the current finding revisions. Compaction groups records. Compression encodes bytes and uses a separate storage policy. |
 | `analyse` | Rank current findings and examine one. Keep required repeat checks distinct. |
 | `propose` | Check causes, compare alternatives and record evidence gaps. |
-| `implement`, `fix` | Check an existing proposal and the [owner grant](dreamon-effects.md). Apply and verify the authorized correction once. |
+| `implement`, `fix` | Check an existing proposal and the [owner grant](dreamon-effects.md). Apply and verify the correction once. [The start of a run is the permission for its corrections](#permission-of-a-run). |
 | `status`, `review` | Read saved choices, effective settings, cursors, budget and stop condition, or inspect evidence and decisions. |
 | `stats`, `report` | Read existing measures or render [Markdown and JSON](reporting.md). Use `report analyse` or `report ITERATION_ID` for one stage or iteration. |
 | `on automatic-full`, `off automatic-full` | Permit or stop [complete automatic runs](#automatic-full-mode). Only the owner types these two commands and confirms at the terminal. |
 | `stop` | End the present run after its present step. The queue keeps each result. |
-| `run --helpers 3` | Permit at most 3 helper starts in this run. The default is 10. |
+| `run --helpers 3` | Let 3 helpers work at one time. The default is 10. |
+| `run --fixes 3` | Commit at most 3 tested corrections in this run. The default is 5. The key `fixes` in `dreamon-limits.json` replaces the default. |
 | `run --iterations 3`, `run --until-idle` | Confirm a loop at the interactive terminal for this launch only. Read each report before the next start. A stop, a budget limit, failed delivery or lack of distinct work ends the loop. |
 
 Use `run --area engine` for one stage cycle in the engine area. Use `area run engine` for the [legacy engine workflow](#legacy-area-controls). The terminal rejects `run engine`, `on engine` and `off engine` because earlier clients used those forms for other operations. Run `eng_sk /eng_sk_help dreamon` for the replacement forms. In `eng_sk menu`, paste the DreamOn command with or without the `eng_sk` launcher name. Check the command before confirming a write. Bare `stats`, `status`, `report` and `review` read existing evidence. Only `export stats` requests the legacy HTML page. When an area includes journal findings, follow the review command. Use the guarded `implement` stage for journal corrections.
@@ -728,7 +729,7 @@ Investigation, proposal and fix assistance default to `on` when the selected sta
 
 #### Start the helpers from an interactive client
 
-Type `/eng_sk_dreamon run`, or `/engineering-skills:eng_sk_dreamon run` with the Claude Code plugin. The prompt hook starts the run as its own process and returns at once. No hook time limits the run. The reply gives the run ID, the status command and the stop command. `/eng_sk_dreamon stop` works as a prompt too. With assistance on, the hook gives the client agent a short context. The context holds the commands that read a packet, record an answer and resume, the plugin agent `engineering-skills:dreamon-helper` and the assignment IDs that wait now. The run saves more assignments while it works, and the field `helper_assignments` of `status` lists those of the session. The context holds no evidence text. The agent starts at most the `--helpers` number of helpers. With assistance off or `--helpers 0`, the hook blocks the prompt and shows the run ID and the two commands. The private file `dreamon-run.log` in the state folder holds the reply or the fault of the last run that the hook started.
+Type `/eng_sk_dreamon run`, or `/engineering-skills:eng_sk_dreamon run` with the Claude Code plugin. The prompt hook starts the run as its own process and returns at once. No hook time limits the run. The reply gives the run ID, the status command and the stop command. `/eng_sk_dreamon stop` works as a prompt too. With assistance on, the hook gives the client agent a short context. The context holds the commands that read a packet, record an answer and resume, the plugin agent `engineering-skills:dreamon-helper` and the assignment IDs that wait now. The run saves more assignments while it works, and the field `helper_assignments` of `status` lists those of the session. The context holds no evidence text. The agent keeps at most the `--helpers` number of helpers at work. The run waits for their answers, examines each answered finding again and saves the next assignment. It ends when no assignment waits, when the user stops it, or when no helper answered for `helper_seconds` of `dreamon-limits.json`. The default is 3600 seconds. With assistance off or `--helpers 0`, the hook blocks the prompt and shows the run ID and the two commands. The private file `dreamon-run.log` in the state folder holds the reply or the fault of the last run that the hook started.
 
 A helper assignment belongs to one session. Another session asks the same question again with its own ID, after the answer arrives or after one hour without an answer.
 
@@ -759,6 +760,14 @@ Automatic full mode is off by default. Only the owner changes it: `eng_sk /eng_s
 | Code change | no | only with the grant and the present authorization steps |
 
 With the mode on, each event has a time limit of 60 seconds, and the next event continues the work. The number `automatic_seconds` in the private file `dreamon-limits.json` changes this limit.
+
+#### Permission of a run
+
+A user or a coordinating agent that starts `/eng_sk_dreamon run` permits the tasks of this run in this project: helpers, corrections, tests and local commits. DreamOn records the start one time, with the starter, the time, the scope and the number of corrections. `status` shows it under `last_run.permission`. DreamOn asks for no second permission for one patch.
+
+DreamOn proves each correction itself. The patch must fit its digest, its checkpoint and its files. The named test must fail before the patch and pass after it. DreamOn then makes the local commit and deletes its own temporary files. A refused patch gives its reason to the next helper. DreamOn tries at most three patches for one finding, and a refused patch does not count toward `--fixes`.
+
+The permission covers no push, no `sudo`, no deletion of a project file, no knowledge base content, no hidden folder, no agent instruction file and no file with open changes. A run that an event starts has no such permission.
 
 #### One cause is one bug
 

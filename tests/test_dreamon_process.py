@@ -44,18 +44,38 @@ class ProcessTest(_LoopTest):
 class OwnProcess(ProcessTest):
     def test_the_hook_returns_at_once_and_the_run_ends_by_itself(self):
         self.supply("a", "b", "c")
+        self.limit(helper_seconds=1)
         with mock.patch.object(runner, "execute", side_effect=AssertionError("the hook runs no step")):
             ident, text = self.started(self.hook("/eng_sk_dreamon run"))
         self.assertIn("eng_sk --session live /eng_sk_dreamon status", text)
         self.assertIn("eng_sk --session live /eng_sk_dreamon stop", text)
         done = self.wait(lambda: (row := self.last()) and row["finished_at"] and row)
-        self.assertEqual((done["id"], done["ended_by"], done["examined"]), (ident, "no_distinct_work", 3))
+        self.assertEqual((done["id"], done["ended_by"], done["examined"]), (ident, "helpers_silent", 3))
         # The agent of the same session reads the assignments of the run and can open each one.
         live = Store(self.root, session="live")
         named = self.call("status", store=live)["helper_assignments"]
         self.assertEqual(len(named), 3)
         self.assertEqual(self.call("review", "--assignment", named[0], store=live)["packet"]["assignment"], named[0])
         self.assertEqual(self.call("status")["helper_assignments"], [])
+
+    def test_one_run_takes_each_answer_and_starts_the_next_helper(self):
+        self.supply("a", "b", "c")
+        ident, _ = self.started(self.hook("/eng_sk_dreamon run --helpers 1"))
+        live, seen = Store(self.root, session="live"), []
+        for _ in range(3):
+            new = self.wait(lambda: [name for name in self.call("status", store=live)["helper_assignments"]
+                                     if name not in seen])
+            self.assertEqual(len(new), 1)                       # One helper works at one time.
+            self.assertIn("It waits for the answers of 1 helper", self.wait(
+                lambda: (text := self.call("status")["text"]) if "It waits for" in (text := self.call("status")["text"]) else ""))
+            seen += new
+            packet = self.call("review", "--assignment", new[0], store=live)["packet"]
+            self.answer(packet, store=live)
+        self.assertEqual(len(set(seen)), 3)
+        self.assertEqual(json.loads(self.hook("/eng_sk_dreamon stop")["reason"])["run"], ident)
+        done = self.wait(lambda: (row := self.last())["finished_at"] and row)
+        self.assertEqual((done["id"], done["ended_by"]), (ident, "user_stop"))
+        self.assertGreater(done["examined"], 3)
 
     def test_a_second_run_names_the_present_one_and_the_user_can_stop_it(self):
         self.supply(*(f"finding {n}" for n in range(400)))

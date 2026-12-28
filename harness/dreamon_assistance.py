@@ -493,6 +493,32 @@ def checked_fields(store, state, row, missing, facts, investigation):
     return fields, {name: reason for name, reason in refused.items() if name not in fields}
 
 
+CORRECTION = "Write the smallest correction and one test that fails before it and passes after it."
+
+
+def returned_correction(store, row, state=None):
+    """Return the assignment ID and the answer of the newest returned patch that no run tried, or None."""
+    state = store.snapshot() if state is None else state
+    tried, advice, modes = row.get("corrections") or {}, state.get("dreamon_advice", {}), settings(state, row["area"])
+    for req in reversed(row.get("assistance") or ()):
+        saved = advice.get(ident := req.get("assignment")) or {}
+        if saved.get("correction") and ident not in tried and modes[req["stage"]]["mode"] == "on":
+            return ident, saved
+    return None
+
+
+def correction_question(store, row):
+    """Name the reason of the last refused correction, so the next helper changes the patch."""
+    from .dreamon_evidence import shown
+
+    if not row.get("corrections"):
+        return CORRECTION
+    reason = list(row["corrections"].values())[-1]["reason"].replace(str(store.project) + "/", "")[:1000]
+    if not shown(reason) or project_evidence(reason) != reason:
+        reason = "the check of DreamOn did not accept the patch"
+    return f"{CORRECTION} DreamOn refused correction {len(row['corrections'])}: {reason}"
+
+
 def item_question(proposal, answers):
     """Name the missing items that a helper can supply. The question changes with the items and the answer count."""
     from kb.dreamon_analysis import describe_missing
@@ -504,11 +530,12 @@ def item_question(proposal, answers):
     return question + (f" This is answer {answers + 1} of {ANSWER_LIMIT}." if answers else "")
 
 
-def investigate(store, row, *, retrieval=None, groups=None):
+def investigate(store, row, *, retrieval=None, groups=None, correct=False):
     """Apply current observations and checked advice to the same scoped proposal.
 
     `groups` maps `dreamon_evidence.group_key` to the open assignment of another finding. A finding of the same group
-    then waits for that assignment and receives no assignment of its own.
+    then waits for that assignment and receives no assignment of its own. `correct` states that the present run may commit
+    a correction, so the question asks for the patch and its failing test.
     """
     from kb.dreamon_analysis import _observation_dispositions, propose
     from .dreamon_evidence import finalize_checks, group_key, local_search
@@ -562,14 +589,18 @@ def investigate(store, row, *, retrieval=None, groups=None):
     gap_question = next((q["lookup"] for q in questions if q["wake"] == "matching journal revision"), None)
     answers = len([saved for _, saved in typed_answers(state, row) if saved["finding"] == finding_key(row)])
     question = gap_question or item_question(proposal, answers)
+    if correct and wait in ("evidence_required", "check_grant"):
+        patch = correction_question(store, row)
+        question, needs = f"{patch} {question}" if wait == "evidence_required" else patch, True
     stage = "investigate" if gap_question or not proposal["first_cause"] else "propose"
     result["assistance"] = [request(store, row, name, question if needs and name == stage else None, state=state)
                             for name in ("investigate", "propose")]
     waiting = next((req for req in result["assistance"] if req.get("assignment") or req.get("confirmation")), None)
-    if waiting is not None and answers >= ANSWER_LIMIT and not gap_question:
+    refused = len(row.get("corrections") or ())
+    if waiting is not None and max(answers, refused) >= ANSWER_LIMIT and (refused or not gap_question):
         waiting.clear()
         waiting.update(stage=stage, mode="on", outcome="answer_limit", calls=0, authority="NONE",
-                       reason=f"the program read {answers} answers for this finding revision")
+                       reason=f"the program read {answers} answers and refused {refused} corrections for this finding revision")
     result["assistance_group"] = group_key(row)
     if read := [ident for ident, _ in typed_answers(state, row)]:
         investigation["answers_read"] = read
@@ -711,6 +742,13 @@ def _current_assignment(store, db, run, packet):
     raise ValueError("DreamOn assistance permission changed")
 
 
+def _head(store):
+    from . import dreamon
+
+    found = dreamon.git(store, "rev-parse", "--verify", "HEAD")
+    return found.stdout.strip() if found.returncode == 0 else None
+
+
 def read_assignment(store, ident):
     """Read only one pending question. A read neither reserves nor confirms a launch."""
     from contextlib import closing
@@ -734,7 +772,7 @@ def read_assignment(store, ident):
             and fresh["stage"] in ("investigate", "propose")
             and settings(store.snapshot(), row["area"])["propose"]["mode"] == "on"):
         optional["correction_format"] = dict(patch=f"tmp/{ident}.patch", authority="NONE",
-            required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
+            checkpoint=_head(store), test="tests.test_MODULE.CLASS.test_NAME", required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
                       "correction.checks.failure"])
     return dict(status="OK", packet=fresh, context=context, iteration=run["id"], **optional,
                 return_fields={k: fresh[k] for k in ("assignment_version", "assignment", "revision", "receipt")})

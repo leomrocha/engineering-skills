@@ -95,8 +95,10 @@ class AnswerTest(Project):
         self.assertEqual(proposal["sources"]["protected_behavior"], "pump/limit.py:2")
         # The record itself gives the component. No helper supplies it.
         self.assertEqual(row["investigation"]["fields"]["scope"]["origin"], "project log")
-        # A complete proposal still needs the owner grant before any effect.
-        self.assertEqual(continued["stop"], "authority_required")
+        # The start of the run permits the correction, so the program asks a helper for the patch and changes no file itself.
+        self.assertEqual(continued["stop"], "assistance_pending")
+        packet, = continued["pending_assignments"]
+        self.assertTrue(packet["question"].startswith("Write the smallest correction and one test"))
         self.assertEqual((self.root / "pump/limit.py").read_text(), "def limit(torque):\n    return torque > 60\n")
 
     def test_one_wrong_source_keeps_that_field_missing(self):

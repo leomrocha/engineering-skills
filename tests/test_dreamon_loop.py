@@ -44,6 +44,7 @@ class LoopTest(Project):
 
     def limit(self, **values):
         path = self.store.base / "dreamon-limits.json"
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.write_text(json.dumps(values))
         path.chmod(0o600)
 
@@ -183,10 +184,10 @@ class ManualRun(LoopTest):
         with self.assertRaisesRegex(ValueError, "current manual user"):
             self.call("run", "--iterations", "2")
         later = self.call("run", "--helpers", "3")
-        self.assertEqual((later["examined"], later["helpers_started"], later["helpers_waiting"]), (2, 3, 1))
+        self.assertEqual((later["examined"], later["helpers_started"], later["helpers_waiting"]), (2, 2, 2))      # One helper of the first run still works.
         self.assertEqual(self.call("run", "--helpers", "0")["helpers_started"], 0)
         last = self.call("run")
-        self.assertEqual((last["helpers_started"], last["helpers_waiting"], last["helpers_open"]), (1, 0, 5))
+        self.assertEqual((last["helpers_started"], last["helpers_waiting"], last["helpers_open"]), (2, 0, 5))
         for wrong in (["--helpers"], ["--helpers", "-1"], ["--helpers", "two"]):
             with self.assertRaises(ValueError):
                 self.call("run", *wrong)

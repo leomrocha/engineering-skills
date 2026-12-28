@@ -1,0 +1,142 @@
+"""The start of a DreamOn run permits its corrections. DreamOn proves each one with its own test run."""
+import json
+import time
+import unittest
+from unittest import mock
+
+from harness import dreamon_assistance as assistance, dreamon_effect, dreamon_run as runner
+from harness.state import digest
+import test_dreamon_effect as effects
+import test_engine_loop as engine_fixture
+
+
+class RunPermission(effects.Grants):
+    def setUp(self):
+        super().setUp()
+        self.project_finding()
+        self.git("config", "status.showUntrackedFiles", "no")       # The setting of the capture is no project change.
+
+    def start(self, *options):
+        reply = runner.command(self.store, ["run", *options, "project"])
+        packet, = reply["iterations"][0]["pending_assignments"]
+        return reply, packet
+
+    def patch_answer(self, packet, text=engine_fixture.CODE_PATCH, **changes):
+        path = self.root / "tmp" / (packet["assignment"] + ".patch")
+        path.write_text(text)
+        (path.parent / packet["assignment"]).mkdir(exist_ok=True)
+        (path.parent / packet["assignment"] / "copy.py").write_text("")
+        checks = changes.pop("checks", dict(failure=effects.CHECKS["failure"]))
+        binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
+        return assistance.receive(self.store, dict(
+            binding, outcome="answer", source="harness/torque.py", text="Include the boundary",
+            counterexample="A value below the limit stays false",
+            correction=dict(patch_sha256=digest(path.read_bytes()), checkpoint=changes.pop("checkpoint", self.head),
+                            checks=checks), **changes))
+
+    def run_again(self, *options):
+        reply = runner.command(self.store, ["run", *options, "project"])
+        if "test sandbox is not available" in json.dumps(reply):
+            self.skipTest("test sandbox is not available")
+        return reply
+
+    def test_a_returned_patch_becomes_a_tested_commit_without_a_second_grant(self):
+        _, packet = self.start()
+        self.assertIn("one test that fails before it", packet["question"])
+        read = runner.command(self.store, ["review", "--assignment", packet["assignment"]])
+        self.assertEqual(read["correction_format"]["checkpoint"], self.head)
+        self.patch_answer(packet)
+        kept = self.root / "tmp/other.txt"
+        kept.write_text("another agent")
+        with mock.patch.object(dreamon_effect, "authorize", side_effect=AssertionError("no second question")):
+            reply = self.run_again()
+        fix, = reply["fixes"]
+        self.assertEqual(fix["commit"], self.git("rev-parse", "HEAD"))
+        self.assertEqual((fix["result"], fix["tests"]), ("PASSED", dict(failure=effects.CHECKS["failure"])))
+        self.assertEqual(self.git("rev-parse", "HEAD^"), self.head)
+        self.assertEqual(self.git("show", "HEAD:harness/torque.py"), engine_fixture.FIXED.rstrip())
+        # DreamOn deletes only its own temporary files.
+        left = {path.name for path in (self.root / "tmp").iterdir()}
+        self.assertFalse([name for name in left if name.startswith(packet["assignment"])])
+        self.assertIn("other.txt", left)
+        self.assertFalse(list(self.root.rglob("*.scoped-trial")))
+        status = runner.command(self.store, ["status"])
+        permission = status["last_run"]["permission"]
+        self.assertEqual((permission["fixes"], permission["started_by"]["way"]), (runner.FIXES, "command"))
+        self.assertEqual(set(permission["scope"]), {"helpers", "corrections", "tests", "local commits"})
+        self.assertIn("It committed 1 correction: " + fix["commit"][:8], status["text"])
+        self.assertEqual(self.run_again()["fixes"], [])
+
+    def test_a_patch_without_a_failing_test_gives_its_reason_to_the_next_helper(self):
+        _, packet = self.start()
+        self.patch_answer(packet, checks=dict(failure=effects.CHECKS["unaffected"]))
+        reply = self.run_again()
+        self.unchanged()
+        self.assertEqual(reply["fixes"], [])
+        self.assertEqual(reply["stops"]["correction_refused"], 1)
+        again, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertNotEqual(again["assignment"], packet["assignment"])
+        self.assertIn("no named test fails before the change", again["question"])
+        self.patch_answer(again)
+        self.assertEqual(len(self.run_again()["fixes"]), 1)
+
+    def test_no_fix_number_and_no_event_permits_a_commit(self):
+        _, packet = self.start("--fixes", "0")
+        self.patch_answer(packet)
+        self.assertEqual(self.run_again("--fixes", "0")["fixes"], [])
+        self.unchanged()
+        runner.command(self.store, ["on", "implement"])
+        runner.command(self.store, ["on"])
+        with self.store.transaction() as state:
+            state[runner.KEY]["automatic_full"] = True
+        reply = runner.command(self.store, ["run"], automatic=True)
+        self.assertFalse(reply.get("fixes"))
+        self.assertNotIn("permission", runner.command(self.store, ["status"])["last_run"])
+        self.unchanged()
+        self.store.base.joinpath("dreamon-limits.json").write_text('{"fixes": 0}')
+        self.store.base.joinpath("dreamon-limits.json").chmod(0o600)
+        self.assertEqual(self.run_again()["fixes"], [])
+        self.unchanged()
+
+    def test_the_permission_stops_at_its_scope(self):
+        _, packet = self.start()
+        for name, text in (("deletion", "deleted file mode 100644\n--- a/harness/torque.py\n+++ /dev/null\n"),):
+            self.assertIn("no deletion", dreamon_effect.scope_error(self.store, ["harness/torque.py"], text))
+        (self.root / "kb/pumps").mkdir(parents=True)
+        (self.root / "kb/pumps/kb.json").write_text("{}")
+        for name in (".claude/settings.json", "CLAUDE.md", "docs/AGENTS.md", "kb/pumps/sources.jsonl"):
+            self.assertIn(name, dreamon_effect.scope_error(self.store, [name], ""))
+        self.assertIsNone(dreamon_effect.scope_error(self.store, ["harness/torque.py", "kb/build.py"], ""))
+        # A file with open changes of another agent stays as it is.
+        path = self.root / "harness/torque.py"
+        path.write_text(path.read_text() + "\nOPEN = True\n")
+        self.patch_answer(packet)
+        reply = self.run_again()
+        self.assertEqual(reply["fixes"], [])
+        self.assertIn("needs clean affected files", json.dumps(reply["missing"]))
+        self.assertTrue(path.read_text().endswith("OPEN = True\n"))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+
+    def test_another_commit_during_the_work_starts_the_check_again(self):
+        _, packet = self.start()
+        self.patch_answer(packet)
+        self.update_baseline("docs/other.md", "another agent")
+        original, seen = dreamon_effect._modules()[1].replay, []
+
+        def replay(*args, **options):
+            seen.append(1)
+            if len(seen) == 1:
+                self.update_baseline("docs/other.md", "another commit")
+            return original(*args, **options)
+
+        with mock.patch.object(dreamon_effect._modules()[1], "replay", side_effect=replay):
+            reply = self.run_again()
+        self.assertEqual((len(reply["fixes"]), len(seen)), (1, 2))
+
+
+for _name in dir(effects.Grants):
+    if _name.startswith("test_"):
+        setattr(RunPermission, _name, None)
+
+if __name__ == "__main__":
+    unittest.main()

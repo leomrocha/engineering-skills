@@ -10,13 +10,14 @@ from pathlib import Path
 import re
 import secrets
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
 import time
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
-from .state import Store, digest, require, session_option, text, unique_object
+from .state import Store, digest, project_binding, require, session_option, text, unique_object
 
 
 _PROMPT_REFRESH_STOP = ContextVar("prompt_refresh_stop", default=None)
@@ -142,7 +143,7 @@ DREAMON_AGENT = "engineering-skills:dreamon-helper"
 
 
 def helper_limit(command):
-    """The number of helper starts that one run permits."""
+    """The number of helpers that work at one time in one run."""
     from .dreamon_run import HELPERS
 
     args = command.dreamon_args
@@ -154,7 +155,11 @@ def dreamon_prompt_run(store, command):
     from contextlib import closing
     from . import dreamon_assistance, dreamon_run
 
-    program = shlex.join(["eng_sk", *session_option(store.session)])
+    # A bound project has its own entry. The program `eng_sk` is absent from the shell of many clients.
+    binding = project_binding(store.project)
+    entry = (["uv", "run", "python", "-B", str(binding.with_name("run.py")), "scripts/eng_sk.py"]
+             if binding and not shutil.which("eng_sk") else ["eng_sk"])
+    program = shlex.join([*entry, *session_option(store.session)])
     reader, stop = f"{program} {catalogue.DREAMON_SLASH} status", f"{program} {catalogue.DREAMON_SLASH} stop"
     try:
         current = dreamon.running(store) or {}
@@ -174,12 +179,16 @@ def dreamon_prompt_run(store, command):
     resume = shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args])
     lines = [first, f"Tell the user the run ID, the status command `{reader}` and the stop command `{stop}`.",
              "The run saves helper assignments while it works. The field `helper_assignments` of the status names the "
-             f"assignments of this session. This run permits {limit} helper starts.",
+             f"assignments of this session. This run permits {limit} helpers at one time. It takes each answer and saves the "
+             "next assignment. Read the status again after each answer.",
              f"Do the complete process. For each assignment ID, start one `{DREAMON_AGENT}` agent. "
-             "Use a subagent with read tools when the client has no such agent. Give it the ID and the two commands.",
+             "Use a subagent when the client has no such agent. When you can start no subagent, do this work yourself. "
+             "Give it the ID and the two commands.",
+             "The start of this run permits its helpers, corrections, tests and local commits in this project. A helper writes "
+             "a correction only as the patch file that the packet names. DreamOn tests it and commits it.",
              f"Read one packet: `{program} {catalogue.DREAMON_SLASH} review --assignment ID`.",
              f"Return its typed answer: `{program} record` with the `dreamon_advice` JSON envelope on standard input.",
-             f"After the end of the run and the last answer, resume: `{program} {resume}`."]
+             f"When an answer comes after the end of the run, resume: `{program} {resume}`."]
     if named:
         lines.append("Assignment IDs without an answer now: " + " ".join(named))
     return operations.hook_context("\n".join(lines))
@@ -196,10 +205,14 @@ def terminal_helpers(store, command, value):
                                f"Type `{catalogue.DREAMON_SLASH} run` in an interactive client to start the helpers.")
 
 
-def dreamon_command(store, command, *, manual=False, deliver=None, host=None, stop=None):
-    """Dispatch project DreamOn controls without changing the legacy area controls."""
+def dreamon_command(store, command, *, manual=False, deliver=None, host=None, stop=None, helpers=True):
+    """Dispatch project DreamOn controls without changing the legacy area controls. Without `helpers` the caller can
+    start none, so the run binds no assignment to its session."""
     from . import dreamon_run
 
+    words = list(command.dreamon_args)
+    if command.action == "run" and not helpers and "--helpers" not in words:
+        words[1:1] = ["--helpers", "0"]
     options = {} if stop is None else dict(stop=stop)
     if host is not None and command.action in ("run", "propose", "implement", "fix") and not dreamon_loop(command):
         options["host"] = host
@@ -209,7 +222,7 @@ def dreamon_command(store, command, *, manual=False, deliver=None, host=None, st
             print(json.dumps(grant, indent=2, ensure_ascii=False), file=sys.stderr)
             return confirm_dreamon(command, file=sys.stderr)
         options["confirm"] = review
-    return dreamon_run.command(store, list(command.dreamon_args), manual=manual, deliver=deliver, **options)
+    return dreamon_run.command(store, words, manual=manual, deliver=deliver, **options)
 
 
 def automatic_full_command(command):
@@ -518,7 +531,7 @@ def menu(store):
                     print(json.dumps(dict(status="CANCELLED")))
                     continue
                 manual = dreamon_loop(command)
-                value = dreamon_command(store, command, manual=manual,
+                value = dreamon_command(store, command, manual=manual, helpers=False,
                                         deliver=deliver_dreamon_iteration if manual else None)
                 print(json.dumps(terminal_helpers(store, command, value), ensure_ascii=False, allow_nan=False))
                 continue
@@ -1197,9 +1210,10 @@ def main(argv=None, *, dreamon_host=None):
                     print(json.dumps(dict(status="CANCELLED")))
                     return 1
                 manual = True
-            value = dreamon_command(store, command, manual=manual, host=dreamon_host,
+            terminal = dreamon_host is None and process_entry and sys.stdin.isatty() and sys.stdout.isatty()
+            value = dreamon_command(store, command, manual=manual, host=dreamon_host, helpers=not terminal,
                                     deliver=deliver_dreamon_iteration if manual else None)
-            if dreamon_host is None and process_entry and sys.stdin.isatty() and sys.stdout.isatty():
+            if terminal:
                 value = terminal_helpers(store, command, value)
         else:
             value = invoke(store, args)

@@ -93,11 +93,13 @@ For the worker return, copy `assignment_version`, `assignment`, `revision` and `
 | Commit in the current history | `commit:HASH`. The quoted text stands in the message or in the change. |
 | Knowledge record | The `knowledge:KB:TOOL:ID` locator from the packet |
 
-DreamOn accepts a file that Git tracks and a file that a record of the finding names. This includes a named file below `_local/`. The reply lists `fields.accepted` and `fields.missing` with the reason for each refused field. An accepted field enters the investigation of the finding. DreamOn opens each source again before it uses the field, so a changed source makes the item missing again. A checked quote shows that the source holds the text. The value stays a helper statement without authority, and a correction still needs its grant.
+DreamOn accepts a file that Git tracks and a file that a record of the finding names. This includes a named file below `_local/`. The reply lists `fields.accepted` and `fields.missing` with the reason for each refused field. An accepted field enters the investigation of the finding. DreamOn opens each source again before it uses the field, so a changed source makes the item missing again. A checked quote shows that the source holds the text. The value stays a helper statement without authority. A test run of DreamOn proves the correction.
 
 A partial answer leads to a new question for the items that stay missing. DreamOn reads at most three typed answers for one finding revision. The request then has the outcome `answer_limit`. Findings with the same cause, component and check can use one answer.
 
-When a manual run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. It grants no write permission. When authorized, save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`.
+When a manual run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. The worker changes no project file. Save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`.
+
+A run with a [permission for corrections](harness.md#permission-of-a-run) tests the returned patch and commits it. DreamOn writes the exact grant of this patch itself and names the run in it. The rest of this section applies to a run with `--fixes 0`.
 
 On resumption, a manual run with proposal assistance on can prepare the draft when the finding still needs evidence. DreamOn checks recorded worker execution, reopens the source, compares the patch digest and checkpoint, then uses the same scoped preparation procedure as `prepare`. Inspect the iteration’s `correction` for the draft path or refusal. Review and authorize the exact proposal through the existing menu. No worker return authorizes application.
 
@@ -123,7 +125,7 @@ flowchart LR
 
 ### Start the helpers after a typed run
 
-The prompt hook starts `/eng_sk_dreamon run` as its own process and gives the client agent the run ID and the commands. The agent reads the waiting assignment IDs in the field `helper_assignments` of `/eng_sk_dreamon status`. For each ID, up to the `--helpers` number, the agent starts the plugin agent `engineering-skills:dreamon-helper`. A client without this agent uses a subagent with read tools. The helper reads the packet, records its typed answer with `eng_sk record` and returns the accepted and missing fields. After the end of the run, the agent runs the command again with the same `--session` words. The agent definition names no model. Its instructions limit Bash to the two commands of the assignment. The tool list of the definition does not enforce this limit.
+The prompt hook starts `/eng_sk_dreamon run` as its own process and gives the client agent the run ID and the commands. The agent reads the waiting assignment IDs in the field `helper_assignments` of `/eng_sk_dreamon status`. For each ID, up to the `--helpers` number, the agent starts the plugin agent `engineering-skills:dreamon-helper`. A client without this agent uses a subagent, or does the work itself. The helper reads the packet, records its typed answer with `eng_sk record` and returns the accepted and missing fields. The run takes the answer and saves the next assignment while it works. After the end of the run, the agent runs the command again only for a later answer. The agent definition names no model. Its instructions limit the writes to the patch file and to `tmp/ASSIGNMENT_ID/`. The tool list of the definition does not enforce this limit.
 
 ```mermaid
 sequenceDiagram
@@ -140,8 +142,10 @@ sequenceDiagram
     A->>W: One helper for each assignment
     W->>W: review --assignment ID
     W->>R: eng_sk record (dreamon_advice)
-    A->>R: eng_sk /eng_sk_dreamon run
-    R->>A: Examined, total, stops, continuation
+    R->>R: Test the patch before and after, commit
+    R->>A: Next assignment IDs
+    A->>R: status
+    R->>A: Commits, examined, total, stops
 ```
 
 ## Record a memory proposal decision

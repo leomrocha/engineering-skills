@@ -25,6 +25,10 @@ class HookTest(BASE):
     def setUp(self):
         super().setUp()
         self.session = Store(self.root, session="live-session")
+        limits = self.store.base / "dreamon-limits.json"
+        limits.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        limits.write_text('{"helper_seconds": 1}')      # No helper answers here, so the run waits one second.
+        limits.chmod(0o600)
 
     def prompt(self, line, **extra):
         return cli.prompt_hook(self.session, dict(hook_event_name="UserPromptSubmit", prompt=line, **extra))
@@ -62,7 +66,7 @@ class HookTest(BASE):
                 ident, = runner.command(self.session, ["status"])["helper_assignments"]
                 for part in (AGENT, "eng_sk --session live-session /eng_sk_dreamon review --assignment ID",
                              "eng_sk --session live-session record", "dreamon_advice", "helper_assignments",
-                             "eng_sk --session live-session /eng_sk_dreamon run", "permits 10 helper starts"):
+                             "eng_sk --session live-session /eng_sk_dreamon run", "permits 10 helpers at one time", "local commits in this project"):
                     self.assertIn(part, text)
                 for evidence in ("leaves out the exact limit", BENCH, "pump/limit.py"):
                     self.assertNotIn(evidence, text)
@@ -103,6 +107,10 @@ class HookTest(BASE):
         code, output, errors = self.main("/eng_sk_dreamon", "run", tty=True)
         value = json.loads(output)
         self.assertIn("Helpers are unavailable in this terminal. 1 assignments stay saved.", value["helpers"], errors)
+        # The terminal session holds no assignment, so the next client session starts the helper.
+        self.assertEqual((value["helpers_started"], value["helpers_waiting"]), (0, 1))
+        client = Store(self.root, session="client")
+        self.assertEqual(runner.command(client, ["run"])["helpers_started"], 1)
         sentence = commands.waiting_helpers_sentence(Store(self.root, session="later"))
         self.assertEqual(sentence, "DreamOn: 1 helper assignment has no answer. "
                                    "The command `/eng_sk_dreamon run` starts the helpers.")
@@ -127,9 +135,10 @@ class HookTest(BASE):
     def test_run_option_forms(self):
         for line, args in (("run --helpers 3", ("run", "--helpers", "3")),
                            ("run --iterations 2 --helpers 3", ("run", "--helpers", "3", "--iterations", "2")),
+                           ("run --fixes 2 --helpers 3", ("run", "--helpers", "3", "--fixes", "2")),
                            ("run --helpers 3 --area engine", ("run", "--helpers", "3", "engine")),
                            ("off automatic-full", ("off", "automatic-full"))):
             self.assertEqual(commands.parse("/eng_sk_dreamon " + line).dreamon_args, args)
-        for line in ("run --helpers", "run --helpers x", "run --helpers 1 --helpers 2", "on automatic-full engine"):
+        for line in ("run --helpers", "run --helpers x", "run --helpers 1 --helpers 2", "run --fixes", "run --fixes x", "on automatic-full engine"):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 commands.parse("/eng_sk_dreamon " + line)

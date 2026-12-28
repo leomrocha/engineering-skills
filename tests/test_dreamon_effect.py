@@ -134,7 +134,7 @@ class Grants(engine_fixture.EngineCase):
                                           checks=dict(failure=CHECKS["failure"], counterexample=CHECKS["unaffected"])))
             return dict(status="executed", worker="engineer", answer=answer)
 
-        started = dreamon_run.command(self.store, ["run", self.area], host=SimpleNamespace(launch=launch))
+        started = dreamon_run.command(self.store, ["run", "--fixes", "0", self.area], host=SimpleNamespace(launch=launch))
         self.assertEqual(started["host_progress"][0]["status"], "returned")
         return started["iterations"][0]
 
@@ -142,7 +142,7 @@ class Grants(engine_fixture.EngineCase):
         started = self.worker_patch()
         ident = started["pending_assignments"][0]["assignment"]
         (self.root / "tmp" / (ident + ".patch")).write_text(engine_fixture.TEST_PATCH)
-        resumed, = dreamon_run.command(self.store, ["run", self.area])["iterations"]
+        resumed, = dreamon_run.command(self.store, ["run", "--fixes", "0", self.area])["iterations"]
         self.assertEqual(resumed["correction"]["status"], "REFUSED")
         self.assertIn("patch changed", resumed["correction"]["reason"])
         folder = self.root / dreamon.loop_folder(self.store, self.area)
@@ -151,7 +151,7 @@ class Grants(engine_fixture.EngineCase):
 
     def test_worker_patch_reaches_manual_draft_without_a_grant(self):
         started = self.worker_patch()
-        resumed, = dreamon_run.command(self.store, ["run", self.area])["iterations"]
+        resumed, = dreamon_run.command(self.store, ["run", "--fixes", "0", self.area])["iterations"]
         self.assertEqual(resumed["id"], started["id"])
         draft = resumed["correction"]
         self.assertEqual(draft["status"], "DRAFT")

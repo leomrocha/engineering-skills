@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -26,6 +27,7 @@ KEYS = {
     "proposal", "proposal_sha256", "patch_sha256", "checks",
 }
 SCOPED_KEYS = KEYS - {"expires_at"} | {"runner", "finding_id", "files"}
+PERMITTED_KEYS = SCOPED_KEYS | {"permission"}     # The ID of the DreamOn run whose start gave the permission.
 HEX = re.compile(r"[a-f0-9]{64}")
 
 
@@ -112,6 +114,15 @@ def _grant(store, area, row, automatic):
 
 
 
+def owner_grant(store, row):
+    """True when the owner placed a grant for this revision of the finding. Its own proposal then goes first."""
+    try:
+        grant = _private_json(store.base / AUTHORITY)
+    except (OSError, ValueError):
+        return False
+    return type(grant) is dict and all(grant.get(key) == row.get(key) for key in ("area", "item", "revision"))
+
+
 def _scoped_authority(store, runner):
     if isinstance(runner, str) and re.fullmatch(r"[a-f0-9]{32}", runner):
         return store.base / "dreamon-grants" / (runner + ".json")
@@ -121,7 +132,7 @@ def _scoped_authority(store, runner):
 def _grant_shape(grant):
     return (type(grant) is dict and type(grant.get("version")) is int
             and ((grant["version"] == 1 and grant.keys() == KEYS)
-                 or (grant["version"] == 2 and grant.keys() == SCOPED_KEYS)))
+                 or (grant["version"] == 2 and grant.keys() in (SCOPED_KEYS, PERMITTED_KEYS))))
 
 
 def _scoped_row(store, db, run):
@@ -168,12 +179,76 @@ def worker_draft(store, db, run, row):
                                    assignment=ident, counterexample=answer["counterexample"])
 
 
-def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, source=None):
+def scope_error(store, files, text):
+    """Return the reason that a patch lies outside the permission of a DreamOn run, or None."""
+    if re.search(r"^(?:deleted file mode |\+\+\+ /dev/null)", text, re.MULTILINE):
+        return "the permission of a run covers no deletion of a project file"
+    for name in files:
+        parts = Path(name).parts
+        if any(part.startswith(".") for part in parts) or parts[-1] in ("AGENTS.md", "CLAUDE.md"):
+            return f"the permission of a run covers no change of {name}"
+        if len(parts) > 2 and parts[0] == "kb" and (store.project / "kb" / parts[1] / "kb.json").is_file():
+            return f"{name} is knowledge base content, which waits for the owner's analysis"
+    return None
+
+
+def permit_correction(store, db, run, row, permission, ident, answer):
+    """Turn a returned patch into the exact grant that the start of this run permits. The replay stays the proof."""
+    from .dreamon_assistance import reopen_return
+
+    _, improve, custody = _modules()
+    require(row["area"] in AREAS, "this area has no supported correction apply procedure")
+    candidate = answer["correction"]
+    check = reopen_return(store, answer, row=row)
+    require(check["result"] == "PASS", "correction source: " + str(check.get("reason")))
+    patch = custody.local_path(store.project, f"tmp/{ident}.patch")
+    require(patch.is_file(), f"the correction patch tmp/{ident}.patch is missing")
+    text = patch.read_text(encoding="utf-8")
+    require((reason := scope_error(store, improve.parse_patch(text)["files"], text)) is None, reason)
+    draft = _prepare_locked(store, db, run, f"tmp/{ident}.patch", candidate["checks"], candidate=candidate,
+                            source=check["locator"], permitted=True)
+    grant = dict(_scoped_grant(store, row, run["id"], draft["proposal"]), permission=permission["run"])
+    path = _scoped_authority(store, run["id"])
+    private(path.parent)
+    save(path, encode(grant))
+    return dict(draft, assignment=ident, checks=grant["checks"], authority="the start of run " + permission["run"])
+
+
+def end_correction(store, run, ident, *, applied, files):
+    """Withdraw the grant of a correction without a commit. `files` also deletes the temporary files of the correction.
+    The proposal, its patch and the receipt stay as evidence."""
+    _, _, custody = _modules()
+    require(re.fullmatch(r"[a-f0-9]{64}", ident), "invalid assignment ID")
+    path = _scoped_authority(store, run["id"])
+    proposal = _private_json(path)["proposal"] if path.is_file() else None
+    if not applied:
+        path.unlink(missing_ok=True)
+    names = [] if not files else [f"tmp/{ident}.patch", f"tmp/{ident}"]
+    if proposal:
+        names.append(str(Path(proposal).with_suffix(".scoped-trial")))
+    for name in names:
+        try:
+            found = custody.local_path(store.project, name)
+        except ValueError:
+            continue        # A link leads out of the project. DreamOn deletes only its own files.
+        if found.is_dir():
+            shutil.rmtree(found)
+        else:
+            found.unlink(missing_ok=True)
+
+
+def _same_files(store, checkpoint, head, files):
+    """True when the later commits leave the files of a correction as they stood at its checkpoint."""
+    return (dreamon.git(store, "merge-base", "--is-ancestor", checkpoint, head).returncode == 0
+            and dreamon.git(store, "diff", "--quiet", checkpoint, head, "--", *files).returncode == 0)
+
+
+def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, source=None, permitted=False):
     _, improve, custody = _modules()
     iteration = run["id"]
     row = _scoped_row(store, db, run)
     _current_finding(store, row["area"], row, scoped=True)
-    require(run["stop"] not in ("assistance_pending", "effect_ready", "interrupted", "user_stop"),
+    require(permitted or run["stop"] not in ("assistance_pending", "effect_ready", "interrupted", "user_stop"),
             "finish the authorized iteration or recover its effect first")
     fresh = store.snapshot()
     require(policy.resolve(store, fresh)["harness"] and "local" in policy.resolve(store, fresh)["locations"],
@@ -193,7 +268,8 @@ def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, sourc
     _verify_sources(store, improve, custody, files, checks)
     head = _git_head(store)
     if candidate:
-        require(head == candidate["checkpoint"] and source in files, "worker correction scope or checkpoint differs")
+        require(source in files and (head == candidate["checkpoint"] or permitted and _same_files(
+            store, candidate["checkpoint"], head, files)), "worker correction scope or checkpoint differs")
     directory = custody.local_path(store.project, dreamon.loop_folder(store, row["area"]))
     try:
         directory = improve.out_dir(store.project, directory)
@@ -218,10 +294,27 @@ def _prepare_locked(store, db, run, patch_path, checks, *, candidate=None, sourc
                 files=files, authority="NONE")
 
 
+def _scoped_grant(store, row, runner, proposal_path):
+    """Describe one current patch with each digest that the apply path compares."""
+    _, improve, custody = _modules()
+    path = custody.local_path(store.project, proposal_path)
+    proposal = json.loads(path.read_bytes(), object_pairs_hook=unique_object)
+    head = _git_head(store)
+    require(proposal.get("checkpoint") == head, "the proposal checkpoint is stale")
+    patch = custody.sibling_patch(store.project, path, proposal["patch"])
+    files = improve.parse_patch(patch.read_text(encoding="utf-8"))["files"]
+    grant = dict(version=2, area=row["area"], item=row["item"], revision=row["revision"], head=head,
+                 policy=policy_digest(store), automatic=False, runner=runner, finding_id=row["id"],
+                 files=files, proposal=str(path.relative_to(store.project)), proposal_sha256=digest(path.read_bytes()),
+                 patch_sha256=digest(patch.read_bytes()), checks=proposal["dreamon_checks"])
+    _proposal(store, row["area"], row, grant, improve, custody)
+    return grant
+
+
 def authorize(store, proposal_path, confirm):
     """Ask the trusted terminal owner to authorize exactly one current proposed patch."""
     from . import dreamon_run
-    _, improve, custody = _modules()
+    _, _, custody = _modules()
 
     def preview(db):
         path = custody.local_path(store.project, proposal_path)
@@ -231,15 +324,7 @@ def authorize(store, proposal_path, confirm):
         require(run is not None, "proposal has no current manual DreamOn iteration")
         row = _scoped_row(store, db, run)
         _current_finding(store, row["area"], row, scoped=True)
-        head = _git_head(store)
-        require(proposal.get("checkpoint") == head, "the proposal checkpoint is stale")
-        patch = custody.sibling_patch(store.project, path, proposal["patch"])
-        files = improve.parse_patch(patch.read_text(encoding="utf-8"))["files"]
-        grant = dict(version=2, area=row["area"], item=row["item"], revision=row["revision"], head=head,
-                     policy=policy_digest(store), automatic=False, runner=runner, finding_id=row["id"],
-                     files=files, proposal=str(path.relative_to(store.project)), proposal_sha256=digest(path.read_bytes()),
-                     patch_sha256=digest(patch.read_bytes()), checks=proposal["dreamon_checks"])
-        _proposal(store, row["area"], row, grant, improve, custody)
+        grant = _scoped_grant(store, row, runner, proposal_path)
         return grant, run
 
     with closing(dreamon_run.database(store, False)) as db:
