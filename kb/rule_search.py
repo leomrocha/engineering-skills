@@ -590,16 +590,14 @@ def store_general_rules(db):
 def stored_general_rules(db):
     """The stored result of general_rules, or a new one when the file, the version or the store differs.
 
-    The result stays for a file whose device number or change time differs (file_cache.same_file). For another change time,
-    mcp_catalog.checked_capabilities runs the complete file check beside the answers, and a damaged file gives no next answer.
-    A program that changes rules without damage and then sets the modification time back keeps the stored result."""
+    The result stays for a file with another device number, for example after a restart. Another change time computes it again:
+    a program can change a rule and set the modification time back, and the file check finds only damage, not other rules."""
     stamp = file_stamp(db)
     if stamp is not None:
         try:
             with open(stored_path(stamp[0], '.rules'), 'rb') as file:
                 header = json.loads(file.readline())
-                # The device number and the change time of the file differ after a restart, and its content does not.
-                if header['version'] == GENERAL_RULES_VERSION and same_file(header['stamp'], stamp[1]):
+                if header['version'] == GENERAL_RULES_VERSION and same_file(header['stamp'], stamp[1], inode_time=True):
                     return _unpacked(file.read())
         except (OSError, ValueError, KeyError, TypeError, zlib.error):
             pass
