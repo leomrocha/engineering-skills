@@ -22,6 +22,7 @@ HANDLERS = {
 ARGUMENTS = {None, "id", "registry_key", "family", "planning", "area", "dreamon_options"}
 DREAMON_SLASH = "/eng_sk_dreamon"
 AREAS = ("engine", "project", "memory", "knowledge")      # The areas of the command DreamOn.
+AUTOMATIC_FULL = "automatic-full"                        # The setting that permits complete automatic runs.
 
 
 @dataclass(frozen=True)
@@ -136,9 +137,20 @@ def stage_arguments(line):
         require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{64}", options[1]),
                 "Use review --assignment ASSIGNMENT_ID")
         return tuple(args)
+    if verb == "run" and "--helpers" in options:
+        # The limit of helper starts stands beside each other option of a run.
+        start = options.index("--helpers")
+        number = options[start + 1:start + 2]
+        require(number and number[0].isascii() and number[0].isdecimal() and options.count("--helpers") == 1,
+                "Use run --helpers N")
+        rest = stage_arguments(shlex.join([DREAMON_SLASH, verb, *options[:start], *options[start + 2:]]))
+        return (rest[0], "--helpers", number[0], *rest[1:])
     if verb == "run" and options[:1] == ["--finding"]:
         require(len(options) == 2 and re.fullmatch(r"[a-zA-Z0-9._:-]+", options[1]),
                 "Use run --finding FINDING_ID")
+        return tuple(args)
+    if verb in ("on", "off") and AUTOMATIC_FULL in options:
+        require(options == [AUTOMATIC_FULL], f"Use {verb} {AUTOMATIC_FULL} without an area")
         return tuple(args)
     if verb == "prepare":
         require(len(options) >= 3 and re.fullmatch(r"[a-f0-9]{32}", options[0])
@@ -197,6 +209,44 @@ def parse(line):
         raise ValueError("Invalid DreamOn command. Use /eng_sk_help dreamon. "
                          "Earlier area controls now use /eng_sk_dreamon area. Export HTML with /eng_sk_dreamon export stats.")
     raise ValueError(f"unknown control or invalid arguments. {recovery(line)}")
+
+
+def waiting_helpers_sentence(store):
+    """One sentence with the count of waiting DreamOn helper assignments and the command that starts the helpers.
+
+    The text is empty without a waiting assignment. The function reads the saved queue and writes nothing. A queue
+    that it cannot read gives an empty text, because a session start reports no DreamOn fault.
+    """
+    count = len(waiting_helpers(store))
+    if not count:
+        return ""
+    noun = "assignment has" if count == 1 else "assignments have"
+    return f"DreamOn: {count} helper {noun} no answer. The command `{DREAMON_SLASH} run` starts the helpers."
+
+
+def waiting_helpers(store):
+    """The IDs of the saved helper assignments without an answer, in queue order. Each session counts each one."""
+    import sqlite3
+    from contextlib import closing
+
+    path = store.base / "dreamon.sqlite3"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return []
+        state = store.snapshot()
+        answered = state.get("dreamon_advice", {})
+        assistance = state.get("dreamon", {}).get("agent_assistance", {})
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute("""SELECT w.area, json_extract(r.value,'$.assignment')
+                                 FROM work w, json_each(w.body,'$.assistance') r
+                                 WHERE w.position=3 AND json_extract(r.value,'$.outcome')='awaiting_agent'
+                                 ORDER BY w.rowid""").fetchall()
+        off = {area for area, _ in rows
+               if "off" in (assistance.get("master"), assistance.get("areas", {}).get(area, {}).get("master"))}
+        return list(dict.fromkeys(ident for area, ident in rows
+                                  if area not in off and ident and ident not in answered))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
+        return []
 
 
 def recognized_family(line):

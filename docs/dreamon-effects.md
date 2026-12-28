@@ -121,6 +121,26 @@ flowchart LR
 ```
 
 
+### Start the helpers after a typed run
+
+The prompt hook runs the code steps of `/eng_sk_dreamon run` and gives the client agent the waiting assignment IDs. For each ID, up to the `--helpers` number, the agent starts the plugin agent `engineering-skills:dreamon-helper`. A client without this agent uses a subagent with read tools. The helper reads the packet, records its typed answer with `eng_sk record` and returns the accepted and missing fields. The agent then runs the command again with the same `--session` words. The agent definition names no model. Its instructions limit Bash to the two commands of the assignment. The tool list of the definition does not enforce this limit.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant H as Prompt hook
+    participant A as Client agent
+    participant W as Helper
+    U->>H: /eng_sk_dreamon run
+    H->>H: Code steps
+    H->>A: Count, assignment IDs, commands
+    A->>W: One helper for each assignment
+    W->>W: review --assignment ID
+    W->>H: eng_sk record (dreamon_advice)
+    A->>H: eng_sk /eng_sk_dreamon run
+    H->>A: Examined, total, stops, continuation
+```
+
 ## Record a memory proposal decision
 
 Use `/eng_sk_dreamon memory-decision ITERATION accept` or `reject` in the trusted terminal after the original manual memory iteration has reached review. The terminal checks the original receiver, current proposal revision, decision and authority. The approved operation records the decision in the existing proposal journal. It does not activate a memory rule. A repeated request returns the same record. A different existing decision remains in the journal and blocks the write.

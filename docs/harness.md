@@ -685,7 +685,21 @@ Run `eng_sk /eng_sk_dreamon review` for private selection reasons and alternativ
 
 To follow a correction, include an `effect_review` in the scoped finding. Supply the correction revision and time, baseline and later ordinary exposures, local goal check receipts and observed costs. See [the comparison rules](../kb/IMPROVEMENT-LOOP.md). Missing checks, recurrence or uncertain benefit require review. DreamOn never replays work for measurement or reverses a change on that basis.
 
-Run `eng_sk /eng_sk_dreamon` or `eng_sk /eng_sk_dreamon run` to start or resume **one iteration**. Both commands consolidate existing evidence, analyse one cause, investigate and propose a correction, check authority, verify any effect, report and return. A resume consumes that iteration. The command leaves other causes in the queue. An empty queue gives an idle response. Capture runs separately.
+Run `eng_sk /eng_sk_dreamon run` to run the complete process. `eng_sk /eng_sk_dreamon` has the same effect. The run takes each eligible finding in turn until none is left or a limit that the caller sets. For each finding it consolidates existing evidence, analyses one cause, investigates and proposes a correction, checks authority and verifies an authorized effect. A finding with a missing item is stored as `INCOMPLETE`, and the run takes the next finding. A pending helper assignment for one finding stops no other finding. The reply states the examined count, the total, each stop with its count and the continuation. An interrupted run resumes and repeats no completed finding. Capture runs separately.
+
+```mermaid
+flowchart LR
+    A["Command run"] --> B["Code steps for the next eligible finding"]
+    B --> C{"Item missing?"}
+    C -->|yes| D["Store INCOMPLETE and one assignment for each group"]
+    C -->|no| E["Proposal for review"]
+    D --> F{"Finding left and no limit?"}
+    E --> F
+    F -->|yes| B
+    F -->|no| G["Reply: examined, total, stops, continuation"]
+    G --> H["Interactive client starts the helpers"]
+    H --> I["Run again to use the typed answers"]
+```
 
 | Command after `eng_sk /eng_sk_dreamon` | Action |
 |---|---|
@@ -699,6 +713,8 @@ Run `eng_sk /eng_sk_dreamon` or `eng_sk /eng_sk_dreamon run` to start or resume 
 | `implement`, `fix` | Check an existing proposal and the [owner grant](dreamon-effects.md). Apply and verify the authorized correction once. |
 | `status`, `review` | Read saved choices, effective settings, cursors, budget and stop condition, or inspect evidence and decisions. |
 | `stats`, `report` | Read existing measures or render [Markdown and JSON](reporting.md). Use `report analyse` or `report ITERATION_ID` for one stage or iteration. |
+| `on automatic-full`, `off automatic-full` | Permit or stop [complete automatic runs](#automatic-full-mode). Only the owner types these two commands and confirms at the terminal. |
+| `run --helpers 3` | Permit at most 3 helper starts in this run. The default is 10. |
 | `run --iterations 3`, `run --until-idle` | Confirm a loop at the interactive terminal for this launch only. Read each report before the next start. A stop, a budget limit, failed delivery or lack of distinct work ends the loop. |
 
 Use `run --area engine` for one stage cycle in the engine area. Use `area run engine` for the [legacy engine workflow](#legacy-area-controls). The terminal rejects `run engine`, `on engine` and `off engine` because earlier clients used those forms for other operations. Run `eng_sk /eng_sk_help dreamon` for the replacement forms. In `eng_sk menu`, paste the DreamOn command with or without the `eng_sk` launcher name. Check the command before confirming a write. Bare `stats`, `status`, `report` and `review` read existing evidence. Only `export stats` requests the legacy HTML page. When an area includes journal findings, follow the review command. Use the guarded `implement` stage for journal corrections.
@@ -709,7 +725,15 @@ Append an area to limit a single stage, for example `eng_sk /eng_sk_dreamon anal
 
 Investigation, proposal and fix assistance default to `on` when the selected stage needs judgment. Use `off assist-fix` to disable fix assistance, `on ask-assist-fix` to require an owner decision, or `off agents` to disable all three methods. Append an area such as `memory` to narrow a setting. An applicable `off` takes precedence over `ask` and `on`. The current setting affects the next decision and launch. It grants no access, write, spending or automatic iteration.
 
-Run `eng_sk /eng_sk_dreamon run` once. Use `run --finding FINDING_ID` to select one existing finding by its ID from `review`. When the result includes `pending_assignments`, the original receiver can hand the scoped question and visible references to its authorized host agent. The original host records dispatch and worker execution using the assignment ID. The worker returns an answer, partial result, discovered local source or missing-source reason. For `ask`, enter `/eng_sk_dreamon confirm ID` in the trusted interactive `eng_sk menu` before advancing the pending stage. Use the same project and session to record the return and resume the original iteration. [Host handoff and return](dreamon-effects.md#review-an-investigation-assignment)
+#### Start the helpers from an interactive client
+
+Type `/eng_sk_dreamon run`, or `/engineering-skills:eng_sk_dreamon run` with the Claude Code plugin. The prompt hook runs the code steps first. The hook stops its code steps after 20 seconds, below its time limit of 30 seconds, and names the continuation. When assignments wait and assistance is on, the hook gives the client agent a short context. The context holds the count, the assignment IDs, the commands that read a packet, record an answer and resume, and the plugin agent `engineering-skills:dreamon-helper`. It holds no evidence text. The agent starts at most the `--helpers` number of helpers. Without a waiting assignment, the hook blocks the prompt and shows the result.
+
+A helper assignment belongs to one session. Another session asks the same question again with its own ID, after the answer arrives or after one hour without an answer.
+
+A terminal starts no helper. There the reply says that helpers are unavailable, keeps the assignments and continues with the other findings.
+
+Run `eng_sk /eng_sk_dreamon run`. Use `run --finding FINDING_ID` to select one existing finding by its ID from `review`. When the result includes `pending_assignments`, the original receiver can hand the scoped question and visible references to its authorized host agent. The original host records dispatch and worker execution using the assignment ID. The worker returns an answer, partial result, discovered local source or missing-source reason. For `ask`, enter `/eng_sk_dreamon confirm ID` in the trusted interactive `eng_sk menu` before advancing the pending stage. Use the same project and session to record the return and resume the original iteration. [Host handoff and return](dreamon-effects.md#review-an-investigation-assignment)
 
 Before DreamOn asks a helper, it searches the local sources of the finding: the project log records and their linked records, the files and lines that these records name, the Git history of these files, the tracked tests and each knowledge base that the finding names. `investigation.local_search` in `review` lists each search with its query, result, total and sources. A record that states its component, expected behavior or first failing step fills the matching item. Two records with different values fill no item. The knowledge search has a default budget of 120 seconds for each process. The result `NOT_RUN` names a search that the budget stopped.
 
@@ -719,7 +743,25 @@ For a failure with a known component, include a `scope` object on that failure i
 
 ### Continuous operation and evidence
 
-First activation enables capture, consolidation and deterministic analysis. Proposal and implementation each require a separate opt-in. Turning off capture or consolidation through DreamOn stops that scope. DreamOn preserves separate logging and explicit stage choices. Session and prompt hooks start the collector. With `automatic_full` off, fresh evidence can advance background consolidation and analysis. The collector stops before proposing or implementing a correction. Only a separate `automatic_full` permission permits an automatic full cycle. Read `status` to check this permission, the saved stage preferences, effective settings and separate legacy choices. A backlog, a report or repeated delivery never authorizes another iteration. The project lock serializes work. Agents, schedules, saved settings and past sessions cannot grant a loop.
+First activation enables capture, consolidation and deterministic analysis. Proposal and implementation each require a separate opt-in. Turning off capture or consolidation through DreamOn stops that scope. DreamOn preserves separate logging and explicit stage choices. Session and prompt hooks start the collector. A backlog, a report or repeated delivery never authorizes a repeated run. The project lock serializes work, so one worker runs at a time. No hook waits for the worker. Agents, schedules, saved settings and past sessions cannot grant a loop.
+
+#### Automatic full mode
+
+Automatic full mode is off by default. Only the owner changes it: `eng_sk /eng_sk_dreamon on automatic-full` or `off automatic-full`, with a confirmation at the interactive terminal. `help dreamon` states what the mode permits.
+
+| Automatic run | Mode off | Mode on |
+|---|---|---|
+| Capture and consolidation of new events | yes | yes |
+| Analysis of one new finding | yes | yes |
+| Older findings, proposals, local search | no | yes, the same process as `run` |
+| Helper start or model request | no | no. It saves the assignments for the next interactive session. |
+| Code change | no | only with the grant and the present authorization steps |
+
+With the mode on, each event has a time limit of 60 seconds, and the next event continues the work. The number `automatic_seconds` in the private file `dreamon-limits.json` changes this limit.
+
+#### Read what DreamOn does now
+
+`eng_sk /eng_sk_dreamon status` says in words what DreamOn does now. It names a running worker, or the reason for the wait and the command that starts the run. It states when the last run ended and why, how many findings each stage holds, how many are `INCOMPLETE`, how many assignments wait for a helper and the action that continues the work. The command also runs as a prompt in an interactive client.
 
 DreamOn reads the project log, owned journal revisions, workflow checks, memory proposals and area `findings.jsonl` files. Engine source checkouts use `tmp/improvement-loop/loops/AREA`. Other projects use `_local/improvement-loop/AREA`. The project journal holds `dreamon_stages`. Its private sibling `dreamon.sqlite3` holds resumable work, area positions and iteration evidence. The [statistics reader](../kb/IMPROVEMENT-LOOP.md) uses the existing statistics database. Find the iteration reports under `tmp/architecture-results/dreamon/`. A failed report write leaves the SQLite evidence available through `report`.
 
@@ -741,7 +783,7 @@ A version 2 assessment separates change from significance under the recorded con
 
 ### DreamOn resources
 
-One project worker handles at most one cause per automatic launch. Each stage runs at most once per iteration. Automatic work has zero external allowance. Manual acquisition can use a registered adapter only with owner permission. In the private limits file, set integer ceilings for `model_calls` and `tokens`, a finite nonnegative `cost` and a wall time in `seconds`. External spending defaults to zero. A manual loop shares these allowances across iterations. A missing measurement stops further governed paid dispatch. Malformed paid limits disable that dispatch while local evidence work continues. Limits grant no access. It preserves original evidence. To restrict local work, use the owner-private file `dreamon-limits.json` beside the journal, mode `0600`. Set nonnegative ceilings for `seconds`, `cpu_seconds`, `peak_kib`, `storage_bytes` (working database growth), `findings` and `depth` (steps after consolidation). The last two require integers. `interval_seconds` sets the minimum automatic launch interval. Zero capacity stops work. DreamOn checks local consumption at stage boundaries and before a correction, and gives sandbox verification the remaining wall time. These checks do not impose operating system quotas on file I/O or memory. A budget stop preserves completed outputs. A missing price supplies no evidence of a zero ordinary-work charge.
+With automatic full mode off, one automatic launch analyses at most one new finding. Each stage runs at most once per finding. Automatic work has zero external allowance. Manual acquisition can use a registered adapter only with owner permission. In the private limits file, set integer ceilings for `model_calls` and `tokens`, a finite nonnegative `cost` and a wall time in `seconds`. External spending defaults to zero. A manual loop shares these allowances across iterations. A missing measurement stops further governed paid dispatch. Malformed paid limits disable that dispatch while local evidence work continues. Limits grant no access. It preserves original evidence. To restrict local work, use the owner-private file `dreamon-limits.json` beside the journal, mode `0600`. Set nonnegative ceilings for `seconds`, `cpu_seconds`, `peak_kib`, `storage_bytes` (working database growth), `findings` and `depth` (steps after consolidation). The last two require integers. `interval_seconds` sets the minimum automatic launch interval. `automatic_seconds` sets the time of one automatic run in full mode, 60 by default. Zero capacity stops work. DreamOn checks local consumption at stage boundaries and before a correction, and gives sandbox verification the remaining wall time. These checks do not impose operating system quotas on file I/O or memory. A budget stop preserves completed outputs. A missing price supplies no evidence of a zero ordinary-work charge.
 
 ### Legacy area controls
 

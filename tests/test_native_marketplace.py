@@ -485,7 +485,13 @@ class NativeMarketplace(unittest.TestCase):
 
             agents = sorted((plugin / "agents").glob("*.md"))
             self.assertEqual([path.stem for path in agents],
-                             ["engineering-review", "knowledge-search", "software-engineering"])
+                             ["dreamon-helper", "engineering-review", "knowledge-search", "software-engineering"])
+            helper = (plugin / "agents/dreamon-helper.md").read_text()
+            for part in ("tools: Read, Grep, Glob, Bash, mcp__plugin_engineering-skills_engineering-knowledge\n",
+                         "eng_sk /eng_sk_dreamon review --assignment ID", "eng_sk record"):
+                self.assertIn(part, helper)
+            self.assertIn("plugin agent `engineering-skills:dreamon-helper`",
+                          (plugin / "skills/eng_sk_dreamon/SKILL.md").read_text())
             for path in agents:
                 _, front, body = path.read_text().split("---\n", 2)
                 self.assertIn(f"name: {path.stem}\n", front)

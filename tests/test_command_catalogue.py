@@ -69,11 +69,11 @@ class CommandCatalogue(unittest.TestCase):
     def test_dreamon_prompt_hook_refuses_repeat_and_previews_writes(self):
         event = dict(hook_event_name="UserPromptSubmit")
         with patch("harness.dreamon_run.command", create=True) as launch:
-            for prompt in ("/eng_sk_dreamon", "/eng_sk_dreamon on", "/eng_sk_dreamon implement"):
+            for prompt in ("/eng_sk_dreamon on", "/eng_sk_dreamon implement", "/eng_sk_dreamon on automatic-full"):
                 with self.subTest(prompt=prompt):
                     result = prompt_hook(self.store, dict(event, prompt=prompt))
                     self.assertEqual(json.loads(result["reason"])["status"], "PREVIEW")
-            for prompt in ("/eng_sk_dreamon run --iterations 3", "/eng_sk_dreamon run --until-idle", "/eng_sk_dreamon status"):
+            for prompt in ("/eng_sk_dreamon run --iterations 3", "/eng_sk_dreamon run --until-idle", "/eng_sk_dreamon review"):
                 with self.subTest(prompt=prompt):
                     result = prompt_hook(self.store, dict(event, prompt=prompt))
                     self.assertEqual(json.loads(result["reason"])["status"], "BLOCKED")

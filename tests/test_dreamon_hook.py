@@ -1,0 +1,125 @@
+"""A typed DreamOn run runs the code steps in the prompt hook and gives the client agent the waiting assignments."""
+import io
+import json
+import os
+import re
+from contextlib import redirect_stdout
+from unittest import mock
+
+try:
+    from .test_dreamon_answers import AnswerTest, BENCH
+except ImportError:
+    from test_dreamon_answers import AnswerTest, BENCH
+
+from harness import cli, commands, dreamon_run as runner
+from harness.state import Store
+
+AGENT = "engineering-skills:dreamon-helper"
+# The fixture of the answer tests holds its own tests. This module runs only the tests of the hook.
+BASE = type("HookBase", (AnswerTest,), {name: None for name in dir(AnswerTest) if name.startswith("test_")})
+del AnswerTest
+
+
+class HookTest(BASE):
+    def setUp(self):
+        super().setUp()
+        self.session = Store(self.root, session="live-session")
+
+    def prompt(self, line, **extra):
+        return cli.prompt_hook(self.session, dict(hook_event_name="UserPromptSubmit", prompt=line, **extra))
+
+    def context(self, reply):
+        self.assertNotIn("decision", reply)
+        return reply["hookSpecificOutput"]["additionalContext"]
+
+    def main(self, *argv, tty=False, answer=None):
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch("harness.cli.Store", lambda session=None: Store(self.root, session=session)), \
+                mock.patch("sys.argv", ["eng_sk", *argv]), mock.patch("sys.stdin.isatty", return_value=tty), \
+                mock.patch("sys.stdout", output), mock.patch("sys.stderr", errors), \
+                mock.patch.object(output, "isatty", lambda: tty), mock.patch.object(errors, "isatty", lambda: tty), \
+                mock.patch("builtins.input", lambda: answer(errors.getvalue()) if answer else ""):
+            code = cli.main()
+        return code, output.getvalue(), errors.getvalue()
+
+    def test_both_command_names_give_the_waiting_assignment_without_evidence_text(self):
+        for line in ("/eng_sk_dreamon run", "/engineering-skills:eng_sk_dreamon run"):
+            with self.subTest(line=line):
+                text = self.context(self.prompt(line))
+                ident, = re.findall(r"\b[a-f0-9]{64}\b", text)
+                for part in (AGENT, f"eng_sk --session live-session /eng_sk_dreamon review --assignment {ident}"
+                             .replace(ident, "ID"), "eng_sk --session live-session record", "dreamon_advice",
+                             "eng_sk --session live-session /eng_sk_dreamon run", "1 helper assignments wait"):
+                    self.assertIn(part, text)
+                for evidence in ("leaves out the exact limit", BENCH, "pump/limit.py"):
+                    self.assertNotIn(evidence, text)
+                read = runner.command(self.session, ["review", "--assignment", ident])
+                self.assertEqual(read["packet"]["assignment"], ident)
+
+    def test_hook_time_limit_names_the_continuation(self):
+        with mock.patch("harness.cli.DREAMON_HOOK_SECONDS", 0):
+            reply = self.prompt("/eng_sk_dreamon run")
+        value = json.loads(reply["reason"])
+        self.assertIn("Run `eng_sk /eng_sk_dreamon run` in the terminal to continue.", value["hook_limit"])
+        self.assertTrue(self.context(self.prompt("/eng_sk_dreamon run")))
+
+    def test_helper_limit_of_the_caller_bounds_the_started_helpers(self):
+        reply = self.prompt("/eng_sk_dreamon run --helpers 0")
+        self.assertEqual(reply["decision"], "block")
+        self.assertEqual(json.loads(reply["reason"])["helpers_started"], 0)
+
+    def test_run_without_waiting_assignment_blocks_with_the_result(self):
+        with self.store.transaction() as state:
+            state.setdefault("dreamon", {})["agent_assistance"] = dict(master="off")
+        reply = self.prompt("/eng_sk_dreamon run")
+        self.assertEqual(reply["decision"], "block")
+        value = json.loads(reply["reason"])
+        self.assertEqual((value["examined"], value["total"]), (1, 1))
+        self.assertNotIn("report", value["iterations"][0])
+        self.assertEqual(commands.waiting_helpers_sentence(self.session), "")
+
+    def test_status_gives_sentences_and_a_replay_runs_nothing(self):
+        reply = self.prompt("/eng_sk_dreamon status")
+        self.assertEqual(reply["decision"], "block")
+        self.assertIn("DreamOn waits, because automatic full mode is off.", reply["reason"])
+        with mock.patch("harness.dreamon_run.command") as launch:
+            replay = self.prompt("/eng_sk_dreamon run", replay=True)
+            self.assertEqual(json.loads(replay["reason"])["status"], "PREVIEW")
+            for line in ("/eng_sk_dreamon run --iterations 2", "/eng_sk_dreamon on automatic-full"):
+                self.assertIn(json.loads(self.prompt(line)["reason"])["status"], ("BLOCKED", "PREVIEW"))
+            launch.assert_not_called()
+
+    def test_terminal_says_that_helpers_are_unavailable(self):
+        code, output, errors = self.main("/eng_sk_dreamon", "run", tty=True)
+        value = json.loads(output)
+        self.assertIn("Helpers are unavailable in this terminal. 1 assignments stay saved.", value["helpers"], errors)
+        sentence = commands.waiting_helpers_sentence(Store(self.root, session="later"))
+        self.assertEqual(sentence, "DreamOn: 1 helper assignment has no answer. "
+                                   "The command `/eng_sk_dreamon run` starts the helpers.")
+        code, output, errors = self.main("/eng_sk_dreamon", "run")
+        self.assertNotIn("helpers", json.loads(output))
+
+    def test_only_a_terminal_confirmation_changes_automatic_full_mode(self):
+        full = lambda: self.store.snapshot().get("dreamon_stages", {}).get("automatic_full")
+        for argv in (("/eng_sk_dreamon", "on", "automatic-full"), ("control", "/eng_sk_dreamon on automatic-full")):
+            code, output, errors = self.main(*argv)
+            self.assertNotEqual(code, 0, output)
+            self.assertIn("Only the owner changes this mode", errors)
+            self.assertIsNone(full())
+        typed = lambda shown: re.findall(r"apply [a-f0-9]{8}", shown)[-1]
+        code, output, errors = self.main("/eng_sk_dreamon", "on", "automatic-full", tty=True, answer=lambda shown: "no")
+        self.assertEqual(json.loads(output)["status"], "CANCELLED")
+        self.assertIsNone(full())
+        for action, expected in (("on", True), ("off", False)):
+            code, output, errors = self.main("/eng_sk_dreamon", action, "automatic-full", tty=True, answer=typed)
+            self.assertEqual((code, full()), (0, expected), errors)
+
+    def test_run_option_forms(self):
+        for line, args in (("run --helpers 3", ("run", "--helpers", "3")),
+                           ("run --iterations 2 --helpers 3", ("run", "--helpers", "3", "--iterations", "2")),
+                           ("run --helpers 3 --area engine", ("run", "--helpers", "3", "engine")),
+                           ("off automatic-full", ("off", "automatic-full"))):
+            self.assertEqual(commands.parse("/eng_sk_dreamon " + line).dreamon_args, args)
+        for line in ("run --helpers", "run --helpers x", "run --helpers 1 --helpers 2", "on automatic-full engine"):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                commands.parse("/eng_sk_dreamon " + line)
