@@ -6,6 +6,7 @@
 
 - Use hyphens in [Pi command skill names](docs/harness.md#project-discovery-and-recovery) and retain underscores in Engineering Skills control commands.
 - Register the [Engineering Skills knowledge server](kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server) in Pi for this checkout.
+- Record final Pi agent settlement and finalized tool outcomes in the [Pi session view](docs/harness.md#run-a-task-through-pi), and count Pi subagent usage in the parent session.
 - Preserve sibling goals during follow-up questions and verify the [source passages used by reviewers](docs/architecture/agent-guide.md#consume-routed-goals-and-paginated-evidence).
 - Resume [manual DreamOn work](docs/dreamon-effects.md) under the original assignment and check worker corrections before preparation.
 - Distinguish attempts, transport sessions and partial usage in [operation measurements](docs/wave-events.md).

@@ -76,9 +76,15 @@ uv run --offline --no-sync --project /path/to/engineering-skills python -B \
   /path/to/engineering-skills/installers/multiclient/adapter/pi_view.py SESSION_FILE
 ```
 
-The [launcher guide](../../docs/harness.md#run-a-task-through-pi) defines the states of the view. Pi writes a session file after the first answer of the model.
+The [launcher guide](../../docs/harness.md#run-a-task-through-pi) defines the states of the view. `runs[].settled` and `runs[].settled_aborted` show Pi's final agent-settlement receipt. The adapter also records one `tool_completed` receipt for each finalized Pi tool call; it records identifiers, tool name, error state and duration, but no tool output. Pi writes a session file after the first answer of the model.
 
 `uv run --offline --no-sync python -B benchmarks/pi_execution.py` in the source checkout shows these cases with invented procedures, a disposable home and a synthetic model on 127.0.0.1. It needs `pi` and `node` on the `PATH`.
+
+### Reuse Pi user extensions
+
+The Pi package `@earendil-works/pi-coding-agent` version `1.12.0` declares the `MIT` license in its package metadata. Its bundled `subagent`, `plan-mode`, `handoff` and `notify` examples belong in Pi's user extension configuration; Engineering Skills neither copies nor replaces them. The Pi `subagent` example owns child-process execution, chain transport, cancellation and child usage display. Pi `plan-mode` owns host-side read-only tool restriction. Engineering Skills supplies the request, procedure, authorization, evidence and verification rules to a child assignment.
+
+The bundled subagent example records child usage in its own tool result but does not add it to the parent Pi session totals. Load [subagent-usage.ts](adapter/pi/subagent-usage.ts) with that example to append every child assistant response through Pi `appendUsage`; Pi and `pi_view.py` then count the child usage in the parent session. A child launched by that example has its own Pi process and session behavior. Engineering Skills must not claim a checked delegation, runtime trust or action-service access without separate observed integration evidence.
 
 ## Recover an interrupted setup
 

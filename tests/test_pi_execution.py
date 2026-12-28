@@ -58,6 +58,12 @@ def reply(ident, text="{}", error=False, **details):
     return message("toolResult", text, toolCallId=ident, isError=error, details=details)
 
 
+def usage(kind="subagent", provider="p", model="m", values=None):
+    values = values or dict(input=7, output=4, cacheRead=3, cacheWrite=0, totalTokens=14,
+                            cost=dict(input=0.0007, output=0.0004, cacheRead=0.0003, cacheWrite=0, total=0.002))
+    return dict(type="usage", kind=kind, provider=provider, model=model, usage=values)
+
+
 class ViewTests(unittest.TestCase):
     """Static and simulated part. No Pi process runs."""
 
@@ -96,9 +102,10 @@ class ViewTests(unittest.TestCase):
             dict(type="custom_message", customType="engineering-skills", content="private context", details=context),
             custom("request", provider="p", model="m", endpoint="loopback"), answer("Because", ("c1", "eng_sk_status", dict(request_id="r1")), stop="toolUse"),
             reply("c1", request_id="r1", status="VERIFIED"), custom("request", provider="p", model="m", endpoint="loopback"),
-            answer("done"), custom("run_completed", stopReason="stop"), custom("session_settled"))
+            answer("done"), custom("run_completed", stopReason="stop"), custom("agent_settled", aborted=False), custom("session_settled"))
         run = found["runs"][0]
-        self.assertEqual((run["queued"], run["completed"], run["stop"], run["error"]), (True, True, "stop", None))
+        self.assertEqual((run["queued"], run["completed"], run["settled"], run["settled_aborted"], run["stop"], run["error"]),
+                         (True, True, True, False, "stop", None))
         self.assertEqual(run["prompt"], dict(digest=sha(SECRET), characters=len(SECRET)))
         self.assertEqual(run["instructions"], [dict(digest="d", characters=9, obligation_ids=["check"], skill_references=[])])
         self.assertEqual(run["models"], [dict(provider="p", model="m", endpoint="loopback", requests=2)])
@@ -108,6 +115,12 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(run["cost"], dict(input=20, output=10, cache_read=0, cache_write=0, total=30, charge=0.002))
         self.assertEqual((found["session"], found["gaps"]), (dict(id="s1", settled=True), []))
         self.assertEqual(set(interface.find("pi.view")["reply"]["fields"]), found.keys())
+
+    def test_the_view_counts_external_subagent_usage(self):
+        found = self.view(message("user", "a"), answer("done"), usage())
+        run = found["runs"][0]
+        self.assertEqual(run["models"], [dict(provider="p", model="m", endpoint=None, requests=2)])
+        self.assertEqual(run["cost"], dict(input=17, output=9, cache_read=3, cache_write=0, total=29, charge=0.003))
 
     def test_replayed_host_receipt_keeps_one_prompt_and_completion(self):
         received = custom("queued", digest=sha("a"), characters=1, state="idle", receipt="session-note:1")
@@ -342,6 +355,11 @@ class PiTests(unittest.TestCase):
         self.assertEqual(code, 0)
         return found
 
+    def host_receipts(self, *events):
+        rows = [json.loads(line) for line in self.host.files()[-1].read_text().splitlines()]
+        return [row["data"] for row in rows if row.get("type") == "custom"
+                and row.get("customType") == "engineering-skills" and row.get("data", {}).get("event") in events]
+
 
 class TaskTests(PiTests):
     def test_a_permitted_calculation_in_three_disciplines(self):
@@ -367,6 +385,12 @@ class TaskTests(PiTests):
                 self.assertEqual(run["models"], [dict(provider="synthetic", model="synthetic-a", endpoint="loopback", requests=2)])
                 # The session file holds the reply one time.
                 self.assertEqual(self.host.files()[-1].read_text().count(json.dumps(call["text"])), 1)
+                tool, = self.host_receipts("tool_completed")
+                settled, = self.host_receipts("agent_settled")
+                self.assertEqual((tool["toolName"], tool["parentToolCallId"], tool["isError"], settled["aborted"]),
+                                 ("eng_sk_execute", None, False, False))
+                self.assertIsInstance(tool["toolCallId"], str)
+                self.assertIsInstance(tool["durationMs"], int)
 
     def test_an_inspection_changes_no_journal(self):
         self.host.install(*WORK[0][:2])
@@ -380,7 +404,8 @@ class TaskTests(PiTests):
         self.assertIn("shim-thickness", [row["id"] for row in replies["eng_sk_procedure_find"]["usable"]])
         self.assertEqual(self.journal(), before)
         sent = pi_host.tools(self.model.seen[0])
-        self.assertEqual([name for name in sent if name.startswith("eng_sk_")], list(interface.tools()))
+        self.assertEqual([name for name in sent if name.startswith("eng_sk_")],
+                         [entry["name"] for entry in interface.tool_list()])
 
     def test_a_task_of_a_killed_process_ends_through_pi(self):
         self.host.install(*WORK[0][:2])
@@ -413,6 +438,9 @@ class TaskTests(PiTests):
         self.assertIn("prepared job unavailable", next(row["text"] for row in done["calls"] if row["tool"] == "eng_sk_execute"))
         self.assertEqual(self.journal(), before)
         self.assertEqual(pi_host.tools(self.model.seen[0]), ["eng_sk_execute", "eng_sk_status", "eng_sk_recall"])
+        receipts = self.host_receipts("tool_completed")
+        self.assertEqual({row["toolName"] for row in receipts}, {"eng_sk_execute", "eng_sk_status", "eng_sk_recall", "eng_sk_stage"})
+        self.assertTrue(all(row["isError"] for row in receipts))
 
     def test_the_context_depends_on_the_prompt(self):
         done = self.host.pi("hello")
@@ -463,7 +491,8 @@ class TrustTests(PiTests):
         for words in (["hello", "--engineering-trust"], ["--engineering-trust=true", "hello"]):
             with self.subTest(words):
                 self.host.pi(*words)
-                self.assertEqual((self.eng_sk(self.model.seen[-1]), mark.exists()), (list(interface.tools()), True))
+                self.assertEqual((self.eng_sk(self.model.seen[-1]), mark.exists()),
+                                 ([entry["name"] for entry in interface.tool_list()], True))
                 mark.unlink()
         self.host.pi("hello")
         self.assertEqual((self.eng_sk(self.model.seen[-1]), mark.exists()), ([], False))
