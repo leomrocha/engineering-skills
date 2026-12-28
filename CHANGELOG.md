@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Carry explicitly requested project-document, helper and procedure candidates in delegated assignments.
+
 ### 0.6.029
 
 - Match natural-language delegation exclusions to whole path components while retaining literal protected targets and global new-file denials; document terminal discovery and the checked return shape.

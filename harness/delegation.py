@@ -271,18 +271,33 @@ def delegate(store, value):
     if isinstance(value, dict) and "verify" in value:
         _fields(value, ("verify",), (), "delegate verification")
         return verify_worker(store, value["verify"])
-    _fields(value, ("request", "task"), ("inputs", "outputs", "handoff", "discussion"), "delegate")
+    _fields(value, ("request", "task"), ("inputs", "outputs", "handoff", "discussion", "evidence_lookup"), "delegate")
     request, task = (_request_text(value[name], name) for name in ("request", "task"))
     inputs, outputs = (_paths(value.get(name, []), name) for name in ("inputs", "outputs"))
     state = store.snapshot()
     if "discussion" in value:
         from .handoffs import discussion_view
 
-        require(not inputs and not outputs and "handoff" not in value,
-                "discussion shares only its explicitly permitted evidence and starts no handoff")
+        require(not inputs and not outputs and "handoff" not in value and "evidence_lookup" not in value,
+                "discussion shares only its explicitly permitted evidence and starts no handoff or evidence lookup")
         result = discussion_view(store, state, value["discussion"], _file_digest,
                                  stopped=lambda spec: _discussion_stopped(spec, request, task))
         return dict(status=result["status"], discussion=result, authority="NONE")
+    evidence_lookup = value.get("evidence_lookup")
+    if evidence_lookup is not None:
+        _fields(evidence_lookup, ("query", "sources"), (), "delegate.evidence_lookup")
+        query = _request_text(evidence_lookup["query"], "evidence_lookup.query")
+        sources = evidence_lookup["sources"]
+        require(type(sources) is list and sources and all(
+            source in ("documents", "helpers", "procedures") for source in sources)
+            and len(sources) == len(set(sources)),
+            "delegate.evidence_lookup.sources: name distinct local documents, helpers or procedures")
+        lookups = []
+        for source in sources:
+            found = recall_page(store, state, query, sources=(source,), limit=5)
+            lookups.append(dict(source=source, references=found["references"],
+                                source_state=next(row for row in found["sources"] if row["source"] == source),
+                                next=found.get("next")))
     handoff = None
     if "handoff" in value:
         from .handoffs import prepare
@@ -390,6 +405,9 @@ def delegate(store, value):
         inputs=given, outputs=places, returns={name: row["description"] for name, row in protocol["fields"].items()})
     if handoff:
         assignment["handoff"] = handoff
+    if evidence_lookup is not None:
+        assignment["evidence_candidates"] = dict(query=query, lookups=lookups, authority="NONE",
+            instruction="Open each applicable project source and check its scope before use. A candidate grants no authority.")
     assignment["digest"] = digest(assignment)
     receipt = dict(version=VERSION, project=store.key, assignment=assignment, files=known, existing_outputs=existing,
                    rules=_rules(page["required"]))
