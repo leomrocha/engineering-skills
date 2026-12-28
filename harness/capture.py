@@ -656,6 +656,14 @@ def last_reply(path, before=None, *, diagnostics=None):
 _DIRECT_REPLY = "ENGINEERING_SKILLS_DIRECT_REPLY"
 
 
+def detach(store, words, *, stdin=subprocess.DEVNULL, output=subprocess.DEVNULL, env=None):
+    """Start one eng_sk command of this session as its own process. The caller waits for no result."""
+    session = ["--session", str(store.session)] if store.session else []
+    return subprocess.Popen([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), *session, *words], cwd=store.project,
+                            stdin=stdin, stdout=output, stderr=output, close_fds=True, start_new_session=True,
+                            env={**os.environ, **(env or {})})
+
+
 def start_collect(store, transcript=None, before=None, compact=False, *, submission=None, trigger=None, direct=None):
     """Start the collection as a detached process. The hook waits for no result."""
     if not incidents.enabled(store):
@@ -666,10 +674,7 @@ def start_collect(store, transcript=None, before=None, compact=False, *, submiss
         from .dreamon_run import worker_ticket as ticket
 
         worker_ticket = json.dumps(ticket(store)) if store.snapshot().get("dreamon_stages", {}).get("enabled") else ""
-    command = [sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py")]
-    if store.session:
-        command += ["--session", str(store.session)]
-    command += ["capture", "collect"]
+    command = ["capture", "collect"]
     if transcript:
         command += ["--transcript", transcript]
         if before:
@@ -677,11 +682,8 @@ def start_collect(store, transcript=None, before=None, compact=False, *, submiss
     if compact:
         command.append("--compact")
     try:
-        worker = subprocess.Popen(command, cwd=store.project, stdin=subprocess.PIPE if direct else subprocess.DEVNULL,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                  close_fds=True, start_new_session=True,
-                                  env={**os.environ, _REQUEST: token or "", _WORKER_TICKET: worker_ticket,
-                                       _DIRECT_REPLY: "1" if direct else ""})
+        worker = detach(store, command, stdin=subprocess.PIPE if direct else subprocess.DEVNULL,
+                        env={_REQUEST: token or "", _WORKER_TICKET: worker_ticket, _DIRECT_REPLY: "1" if direct else ""})
         if direct:
             # Close the private pipe before the detached collector starts checking the text.
             with worker.stdin as stream:
@@ -754,6 +756,11 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
     return result
 
 
+def _compact(store, **options):
+    done = logbook().compact(incidents.settings(store)["log"], **options)
+    return dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
+
+
 def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, launched=None, direct=None):
     if worker_ticket:
         from . import dreamon_run
@@ -808,19 +815,23 @@ def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, la
 
         result = dict(status="PARTIAL", reason="capture unavailable")
         try:
-            with dreamon_run.dreamon.only_run(store, "project"):
-                verify_capture()
-                result, measurement = dreamon_run.collect_once(store, before_write=verify_capture)
+            # The project log has its own lock. The capture never waits for a DreamOn run or for another DreamOn tool.
+            verify_capture()
+            result, measurement = dreamon_run.collect_once(store, before_write=verify_capture)
             result["dreamon"] = dreamon_run.background(store, measurement, ticket=ticket)
         except dreamon_run.FAULTS as exc:
             if current := dreamon_run.dreamon.running(store):
-                # One worker holds the project lock. The event file keeps each new event for the next automatic run.
+                # Another tool holds the project lock. DreamOn compact works now, and the next event consolidates.
                 result["dreamon"] = dict(status="SKIPPED", reason="another run holds the project lock", current=current)
+                try:
+                    verify_capture()
+                    result["compaction"] = _compact(store, before_write=verify_capture)
+                except dreamon_run.FAULTS as error:
+                    result["compaction"] = dict(state="failed", reason=str(error))
             else:
                 result["dreamon"] = dict(status="PARTIAL", reason=type(exc).__name__)
         return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)
     result = collect(store, dispatch=not compact)
     if compact and incidents.enabled(store):
-        done = logbook().compact(incidents.settings(store)["log"])
-        result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
+        result["compaction"] = _compact(store)
     return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)

@@ -123,7 +123,7 @@ flowchart LR
 
 ### Start the helpers after a typed run
 
-The prompt hook runs the code steps of `/eng_sk_dreamon run` and gives the client agent the waiting assignment IDs. For each ID, up to the `--helpers` number, the agent starts the plugin agent `engineering-skills:dreamon-helper`. A client without this agent uses a subagent with read tools. The helper reads the packet, records its typed answer with `eng_sk record` and returns the accepted and missing fields. The agent then runs the command again with the same `--session` words. The agent definition names no model. Its instructions limit Bash to the two commands of the assignment. The tool list of the definition does not enforce this limit.
+The prompt hook starts `/eng_sk_dreamon run` as its own process and gives the client agent the run ID and the commands. The agent reads the waiting assignment IDs in the field `helper_assignments` of `/eng_sk_dreamon status`. For each ID, up to the `--helpers` number, the agent starts the plugin agent `engineering-skills:dreamon-helper`. A client without this agent uses a subagent with read tools. The helper reads the packet, records its typed answer with `eng_sk record` and returns the accepted and missing fields. After the end of the run, the agent runs the command again with the same `--session` words. The agent definition names no model. Its instructions limit Bash to the two commands of the assignment. The tool list of the definition does not enforce this limit.
 
 ```mermaid
 sequenceDiagram
@@ -131,14 +131,17 @@ sequenceDiagram
     participant H as Prompt hook
     participant A as Client agent
     participant W as Helper
+    participant R as DreamOn run
     U->>H: /eng_sk_dreamon run
-    H->>H: Code steps
-    H->>A: Count, assignment IDs, commands
+    H->>R: Start the process
+    H->>A: Run ID, commands
+    A->>R: status
+    R->>A: Assignment IDs
     A->>W: One helper for each assignment
     W->>W: review --assignment ID
-    W->>H: eng_sk record (dreamon_advice)
-    A->>H: eng_sk /eng_sk_dreamon run
-    H->>A: Examined, total, stops, continuation
+    W->>R: eng_sk record (dreamon_advice)
+    A->>R: eng_sk /eng_sk_dreamon run
+    R->>A: Examined, total, stops, continuation
 ```
 
 ## Record a memory proposal decision

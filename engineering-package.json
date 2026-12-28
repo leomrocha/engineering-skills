@@ -2862,6 +2862,7 @@
     "tests/test_dreamon_loop.py",
     "tests/test_dreamon_answers.py",
     "tests/test_dreamon_hook.py",
+    "tests/test_dreamon_process.py",
     "tests/test_install_commit.py",
     "tests/test_dreamon_terminal.py",
     "tests/test_dreamon_usage.py",

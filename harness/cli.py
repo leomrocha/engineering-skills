@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import secrets
 import shlex
+import sqlite3
 import subprocess
 import sys
 import time
@@ -137,8 +138,6 @@ def apply_command(store, state, command, record):
     raise ValueError("missing command handler")
 
 
-# The prompt hook has a time limit of 30 seconds in the plugin. The code steps of a run stop before this limit.
-DREAMON_HOOK_SECONDS = 20
 DREAMON_AGENT = "engineering-skills:dreamon-helper"
 
 
@@ -150,68 +149,40 @@ def helper_limit(command):
     return int(args[args.index("--helpers") + 1]) if "--helpers" in args else HELPERS
 
 
-def session_assignments(store, result):
-    """The assignment IDs that this session can read and answer: first those of the present run, then saved ones."""
-    from contextlib import closing
-    from . import dreamon_run
-
-    packets = [*result.get("pending_assignments", ()),
-               *(packet for row in result.get("iterations", ()) for packet in row.get("pending_assignments", ()))]
-    receiver = digest([store.key, store.actor, store.session])
-    with closing(dreamon_run.database(store, False)) as db:
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").fetchone():
-            packets.extend(packet for row in dreamon_run._open_runs(db, "assistance_pending")
-                           if row.get("receiver") == receiver for packet in row.get("pending_assignments", ()))
-    waiting = set(catalogue.waiting_helpers(store))
-    return list(dict.fromkeys(packet["assignment"] for packet in packets if packet["assignment"] in waiting))
-
-
-def helpers_context(store, command, result, assignments):
-    """Tell the client agent which helpers to start. The text holds assignment IDs and no evidence text."""
-    program = shlex.join(["eng_sk", *session_option(store.session)])
-    resume = shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args])
-    named = assignments[:helper_limit(command)]
-    beyond = len(set(catalogue.waiting_helpers(store)) - set(named))
-    counts = "".join(f" {label}: {json.dumps(result[key], ensure_ascii=False)}." for key, label in (
-        ("examined", "Examined findings"), ("total", "Total findings"), ("stops", "Stops"))
-        if result.get(key) is not None)
-    lines = [f"DreamOn ran the code steps of this prompt. Start no second run before the helpers return.{counts}",
-             f"{len(named) + beyond} helper assignments wait. This run permits {helper_limit(command)} helper starts."]
-    if named:
-        lines.extend((
-            f"Do the complete process now. For each assignment ID below, start one `{DREAMON_AGENT}` agent. "
-            "Use a subagent with read tools when the client has no such agent. Give it the ID and the two commands.",
-            f"Read one packet: `{program} {catalogue.DREAMON_SLASH} review --assignment ID`.",
-            f"Return its typed answer: `{program} record` with the `dreamon_advice` JSON envelope on standard input.",
-            f"After the returns, resume: `{program} {resume}`.",
-            "Assignment IDs: " + " ".join(named),
-        ))
-    if beyond:
-        lines.append(f"{beyond} assignments wait beyond the limit and stay saved.")
-    return operations.hook_context("\n".join(lines))
-
-
 def dreamon_prompt_run(store, command):
-    """Run the code steps of a typed run. Give the client agent the waiting assignments, or block with the result."""
-    deadline = time.monotonic() + DREAMON_HOOK_SECONDS
+    """Start a typed DreamOn run as its own process. Return its ID and its commands at once."""
+    from contextlib import closing
+    from . import dreamon_assistance, dreamon_run
+
+    program = shlex.join(["eng_sk", *session_option(store.session)])
+    reader, stop = f"{program} {catalogue.DREAMON_SLASH} status", f"{program} {catalogue.DREAMON_SLASH} stop"
     try:
-        result = dreamon_command(store, command, stop=lambda: time.monotonic() >= deadline)
-        assignments = session_assignments(store, result) if helper_limit(command) else []
-    except (ValueError, KeyError, TypeError, OSError) as exc:
+        current = dreamon.running(store) or {}
+        ident = current.get("run") or dreamon_run.start(store, command.dreamon_args)
+        state = store.snapshot()
+        with closing(dreamon_run.database(store, False)) as db:
+            named = dreamon_run.own_assignments(store, db, state)
+    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
         return hook_reply(dict(status="BLOCKED", reason=str(exc)))
-    if time.monotonic() >= deadline:
-        line = shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args])
-        result = dict(result, hook_limit=f"The prompt hook stopped the code steps after {DREAMON_HOOK_SECONDS} "
-                      f"seconds. Run `eng_sk {line}` in the terminal to continue.")
-    if assignments:
-        reply = helpers_context(store, command, result, assignments)
-        return operations.add_context(store, reply, result["hook_limit"]) if "hook_limit" in result else reply
-    # The report text of an iteration stays in its saved files.
-    shown = {key: value for key, value in result.items() if key != "iterations"}
-    if result.get("iterations"):
-        shown["iterations"] = [{key: row[key] for key in ("id", "area", "stop", "paths", "correction") if key in row}
-                               for row in result["iterations"]]
-    return hook_reply(shown)
+    first = (f"The DreamOn run {ident} works already. This prompt started no second run." if current.get("run") else
+             f"The DreamOn run {ident} started as its own process.")
+    first += " It ends when no eligible finding is left, when the user stops it or at a limit of the caller."
+    limit = helper_limit(command)
+    if not limit or all(value["mode"] == "off" for area in catalogue.AREAS
+                        for value in dreamon_assistance.settings(state, area).values()):
+        return hook_reply(dict(status="RUNNING", run=ident, text=first, status_command=reader, stop_command=stop))
+    resume = shlex.join([catalogue.DREAMON_SLASH, *command.dreamon_args])
+    lines = [first, f"Tell the user the run ID, the status command `{reader}` and the stop command `{stop}`.",
+             "The run saves helper assignments while it works. The field `helper_assignments` of the status names the "
+             f"assignments of this session. This run permits {limit} helper starts.",
+             f"Do the complete process. For each assignment ID, start one `{DREAMON_AGENT}` agent. "
+             "Use a subagent with read tools when the client has no such agent. Give it the ID and the two commands.",
+             f"Read one packet: `{program} {catalogue.DREAMON_SLASH} review --assignment ID`.",
+             f"Return its typed answer: `{program} record` with the `dreamon_advice` JSON envelope on standard input.",
+             f"After the end of the run and the last answer, resume: `{program} {resume}`."]
+    if named:
+        lines.append("Assignment IDs without an answer now: " + " ".join(named))
+    return operations.hook_context("\n".join(lines))
 
 
 def terminal_helpers(store, command, value):
@@ -893,6 +864,11 @@ def prompt_reply(store, event):
         live = not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))
         if live and command.action == "run":
             return dreamon_prompt_run(store, command)
+        if live and command.action == "stop":
+            try:
+                return hook_reply(dreamon_command(store, command))
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                return hook_reply(dict(status="BLOCKED", reason=str(exc)))
         if command.action == "status":
             try:
                 # The user reads the sentences of the status. The terminal shows each field.
