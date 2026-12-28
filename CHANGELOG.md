@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 0.6.027
+
+- Install [one commit with one command](installers/native/README.md#install-one-commit). The installed version names the commit, and `--return` installs the version that was active before.
+- Set no hook time limit of this package in a [Claude Code build](installers/native/README.md).
+- DreamOn searches the local evidence of a finding before it asks a helper, gives the helper the readable evidence and checks the source of each typed answer field. A [plain DreamOn run](docs/harness.md) examines each eligible finding, stores an incomplete finding and continues.
+
 ### 0.6.026
 
 - Register `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default in a [Claude Code build](installers/native/README.md), each with a time limit. `--no-prompt-hook` leaves them out. The build also holds the program `bin/eng_sk`, the `eng_sk_*` command skills and three agent definitions.

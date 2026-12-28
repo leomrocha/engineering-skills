@@ -15,8 +15,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = 'engineering-skills'
 MARKETPLACE_NAME = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
-PLUGIN_VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
-LAUNCH = ROOT / 'installers/native/launch.py'
+LAUNCH = Path('installers/native/launch.py')
 ROUTER = 'skills/engineering-router/SKILL.md'
 PLUGIN_JSON_SCHEMAS = {'skills/knowledge-curation/agents/docling-items.json'}
 PLUGIN_REFERENCE_DOCS = {'kb/SOURCE-BATCHES.md'}
@@ -28,9 +27,9 @@ SESSION_RUNTIME = {
     'installers/native/activate_local.py', 'installers/multiclient/adapter/bind_runtime.py',
 }
 AGENTS = ROOT / 'installers/native/claude_agents'
-# Seconds. The README states the measured durations.
-CLAUDE_HOOK_TIMEOUTS = {'SessionStart': 30, 'UserPromptSubmit': 30, 'PostToolUse': 15, 'PostToolUseFailure': 15,
-                        'Stop': 30, 'SubagentStart': 15}
+# Seconds. This package sets no time limit of its own for a hook. Without a value the client applies its default. This is
+# the greatest value: a client timer holds at most 2**31 - 1 milliseconds, and a greater delay ends at once.
+CLAUDE_HOOK_SECONDS = (2**31 - 1) // 1000
 # Claude Code adds these entries to an installed plugin folder. They are not package bytes.
 CACHE_MARKS = {'.orphaned_at', '.in_use', '__pycache__'}
 CLAUDE_COMMAND_SECONDS = 300
@@ -60,7 +59,11 @@ def json_file(path, value):
 
 
 def build(destination, host, *, actions=False, prompt_hook=None, command_skills=False, session_hook=False,
-          marketplace_name="engineering-local"):
+          marketplace_name="engineering-local", checkout=None):
+    """Build from ROOT. The plugin starts the programs of `checkout`, which is ROOT or the checkout of an exported commit."""
+    checkout = ROOT if checkout is None else checkout.absolute()
+    if checkout.resolve() != checkout or not (checkout / LAUNCH).is_file():
+        raise ValueError('the checkout holds no launcher: ' + str(checkout))
     if not MARKETPLACE_NAME.fullmatch(marketplace_name):
         raise ValueError("invalid marketplace name")
     destination = destination.absolute()
@@ -82,7 +85,7 @@ def build(destination, host, *, actions=False, prompt_hook=None, command_skills=
         prompt_hook = host == 'claude'
     extension = '.codex-plugin' if host == 'codex' else '.claude-plugin'
     marketplace_dir = '.agents/plugins' if host == 'codex' else extension
-    launcher = str(LAUNCH)
+    launcher = str(checkout / LAUNCH)
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         stage = Path(temp) / 'marketplace'
         plugin = stage / 'plugins' / PACKAGE
@@ -95,12 +98,12 @@ def build(destination, host, *, actions=False, prompt_hook=None, command_skills=
         json_file(plugin / extension / 'plugin.json', manifest)
         json_file(plugin / '.mcp.json', dict(mcpServers={
             'engineering-knowledge': dict(command='uv', args=['run', '--no-sync', '--offline', '--no-cache',
-                                                               '--project', str(ROOT), 'python', '-B', launcher, 'mcp'])}))
+                                                               '--project', str(checkout), 'python', '-B', launcher, 'mcp'])}))
         if actions:
             servers = json.loads((plugin / '.mcp.json').read_text())
             servers["mcpServers"]["engineering-actions"] = dict(
                 command="uv", args=["run", "--no-sync", "--offline", "--no-cache",
-                                    "--project", str(ROOT), "python", "-B", launcher, "actions"])
+                                    "--project", str(checkout), "python", "-B", launcher, "actions"])
             json_file(plugin / ".mcp.json", servers)
         source = {'source': 'local', 'path': './plugins/' + PACKAGE} if host == 'codex' else './plugins/' + PACKAGE
         json_file(stage / marketplace_dir / 'marketplace.json', dict(
@@ -150,7 +153,7 @@ def build(destination, host, *, actions=False, prompt_hook=None, command_skills=
             # The same script as the user launcher. The plugin folder is a home without an installed launcher.
             program = plugin / 'bin/eng_sk'
             program.parent.mkdir()
-            program.write_bytes(launcher_change(plugin.resolve())[1])
+            program.write_bytes(launcher_change(plugin.resolve(), checkout)[1])
             program.chmod(0o755)
             (plugin / 'agents').mkdir()
             for agent in sorted(AGENTS.glob('*.md')):
@@ -159,7 +162,7 @@ def build(destination, host, *, actions=False, prompt_hook=None, command_skills=
             (plugin / 'hooks/session_start.py').write_text(SESSION_START, encoding='utf-8')
             json_file(plugin / 'hooks/hooks.json', dict(hooks=dict(SessionStart=[dict(hooks=[dict(
                 type='command', command=' '.join(
-                    ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', shlex.quote(str(ROOT)),
+                    ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', shlex.quote(str(checkout)),
                      'python', '-B', '"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py"']))])])))
         if session_hook:
             from harness.session_start import pins
@@ -173,7 +176,7 @@ def build(destination, host, *, actions=False, prompt_hook=None, command_skills=
             spec = json.loads(hooks.read_text()) if hooks.exists() else {"hooks": {}}
             from installers.native.activate_local import LIFECYCLE_EVENTS, launcher as prompt_launcher
 
-            command = shlex.join([*prompt_launcher(), "hook"])
+            command = shlex.join([*prompt_launcher(checkout), "hook"])
             if host == 'claude':
                 # Exit code 2 of a Claude Code hook blocks the prompt or the stop. A launcher failure must not.
                 command += " || exit 1"
@@ -185,8 +188,8 @@ def build(destination, host, *, actions=False, prompt_hook=None, command_skills=
         if host == 'claude':
             hooks = plugin / "hooks/hooks.json"
             spec = json.loads(hooks.read_text())
-            for event, groups in spec["hooks"].items():
-                groups[0]["hooks"][0]["timeout"] = CLAUDE_HOOK_TIMEOUTS[event]
+            for groups in spec["hooks"].values():
+                groups[0]["hooks"][0]["timeout"] = CLAUDE_HOOK_SECONDS
             json_file(hooks, spec)
         stage.rename(destination)
     return dict(host=host, marketplace=marketplace_name, plugin=PACKAGE, version=package['version'],
@@ -203,13 +206,17 @@ def direct_file(path):
 def plugin_version(path, extension=".codex-plugin"):
     manifest = json.loads(direct_file(path / extension / "plugin.json"))
     version = manifest.get("version")
-    if manifest.get("name") != PACKAGE or not isinstance(version, str) or not PLUGIN_VERSION.fullmatch(version):
+    from installers.multiclient.adapter.bind_runtime import VERSION
+
+    if manifest.get("name") != PACKAGE or not isinstance(version, str) or not VERSION.fullmatch(version):
         raise ValueError(f"unexpected Engineering Skills plugin manifest: {path}")
     return version
 
 
 def version_key(version):
-    return tuple(map(int, version.split(".")))
+    from installers.multiclient.adapter.bind_runtime import version_key as numbers
+
+    return numbers(version)
 
 
 def staged_plugin(source, staged, marketplace):
@@ -525,7 +532,7 @@ def install_codex(source, profile, *, prior_source_hash=None):
     for previous in sorted(cache.iterdir()) if cache.exists() else ():
         if previous.name != plugin_version(previous):
             raise ValueError("cached directory name differs from its plugin version")
-        if tuple(map(int, previous.name.split("."))) > tuple(map(int, version.split("."))):
+        if version_key(previous.name) > version_key(version):
             raise ValueError("replacement would downgrade the installed plugin")
         prior[previous] = installed_tree(previous)
     recovery = profile / "engineering-skills-recovery"
@@ -611,6 +618,7 @@ def main():
     parser.add_argument('--claude-home', type=Path, help="Claude Code profile folder for install-claude")
     parser.add_argument('--restore', action='store_true', help="install-claude: install the previous source again")
     parser.add_argument("--staged-marketplace", type=Path)
+    parser.add_argument("--checkout", type=Path, help="checkout whose launcher the plugin starts (default: this package)")
     parser.add_argument("--actions", action="store_true")
     parser.add_argument("--prompt-hook", action=argparse.BooleanOptionalAction, default=None,
                         help="include prompt routing and the host callbacks (default: claude on, codex off)")
@@ -647,11 +655,14 @@ def main():
                       if args.staged_marketplace else install_codex(args.destination, profile))
             print(json.dumps(result))
             return
+        if args.checkout is not None and (args.host != 'claude'):
+            raise ValueError("--checkout applies to a Claude Code build")
         if args.codex_home is not None or args.staged_marketplace is not None:
             raise ValueError("--codex-home applies to install-codex; --staged-marketplace applies to an installation")
         print(json.dumps(build(args.destination, args.host, actions=args.actions,
                                prompt_hook=args.prompt_hook, command_skills=args.command_skills,
-                               session_hook=args.session_hook, marketplace_name=args.marketplace_name)))
+                               session_hook=args.session_hook, marketplace_name=args.marketplace_name,
+                               checkout=args.checkout)))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         parser.exit(2, f'native plugin: {exc}\n')
     except Stopped as exc:

@@ -20,7 +20,7 @@ SOURCES = {"startup", "resume", "clear", "compact", "fork"}
 ROUTER = Path("skills/engineering-router/SKILL.md")
 HELPER = Path("installers/multiclient/adapter/run.py")
 SHA = re.compile(r"[0-9a-f]{64}")
-VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9a-f]{7,40})?")
 
 
 def direct_bytes(path):

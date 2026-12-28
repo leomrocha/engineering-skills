@@ -17,10 +17,20 @@ CODE_SUFFIXES = {'.json', '.md', '.py', '.sql'}
 CODE_INPUTS = {'kb/request-examples.jsonl'}
 CATALOG = 'kb/mcp-catalog.json'
 SQLITE_HEADER = b'SQLite format 3\0'
+# A build of one commit adds the commit hash, for example 1.2.003-0a1b2c3d.
+VERSION = re.compile(r'(\d+\.\d+\.\d+)(?:-[0-9a-f]{7,40})?')
 
 
 class BindError(ValueError):
     pass
+
+
+def version_key(version):
+    """Order two versions by their three numbers. The commit of a build gives no order."""
+    match = VERSION.fullmatch(version) if isinstance(version, str) else None
+    if match is None:
+        raise BindError(f'package version must be major.minor.patch with an optional commit: {version}')
+    return tuple(map(int, match[1].split('.')))
 
 
 def sha_file(path):
@@ -143,8 +153,7 @@ def read_manifest(source):
     if not isinstance(manifest, dict):
         raise BindError('package manifest must be an object')
     version = str(manifest.get('version'))
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
-        raise BindError('package version must be major.minor.patch')
+    version_key(version)
     files = manifest.get('files')
     if (not isinstance(files, list) or any(not isinstance(f, str) for f in files)
             or len(set(files)) != len(files)):

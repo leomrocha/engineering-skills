@@ -78,8 +78,8 @@ def skill_hash(files):
     return h.hexdigest()
 
 
-def launcher():
-    return _native_launcher(ROOT)
+def launcher(root=ROOT):
+    return _native_launcher(root)
 
 
 def _native_launcher(root):
@@ -220,8 +220,8 @@ def session_changes(project, prior, mode, owner_raw, owner_mode):
     return after, mode if mode is not None else 0o600, owner_data
 
 
-def launcher_change(home):
-    command = shlex.join(launcher())
+def launcher_change(home, root=ROOT):
+    command = shlex.join(launcher(root))
     binary = home / ".local/bin/eng_sk"
     before, _ = direct(binary)
     old_script = 'case "${1-}" in /eng_sk_*) set -- control "$*" ;; esac\n'

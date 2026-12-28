@@ -47,14 +47,16 @@ A Claude build registers `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`
 
 Each of the five Claude commands is the launcher with the argument `hook`, followed by `|| exit 1`. Exit code 2 of a Claude Code hook blocks the prompt or the stop. With `|| exit 1`, a launcher failure gives a non-blocking hook error. For `SubagentStart` the launcher returns `hookSpecificOutput.additionalContext`, or no output.
 
-Each Claude hook has a `timeout` in seconds. The measurement is the median and the maximum of 5 runs in an empty project, on a macOS computer with a load average of 7.8:
+This package sets no time limit of its own for a hook. Each Claude hook has the `timeout` 2147483 seconds, because the client applies its own default to a hook without a value. A client timer holds at most 2^31 - 1 milliseconds. A greater delay overflows and ends at once.
 
-- `SessionStart`: `timeout` 30, median 0.52 s, maximum 0.58 s.
-- `UserPromptSubmit`: `timeout` 30, median 0.81 s, maximum 1.23 s.
-- `PostToolUse`: `timeout` 15, median 0.54 s, maximum 0.58 s.
-- `PostToolUseFailure`: `timeout` 15, median 0.46 s, maximum 0.47 s.
-- `Stop`: `timeout` 30, median 0.59 s, maximum 0.66 s.
-- `SubagentStart`: `timeout` 15, median 0.76 s, maximum 0.83 s, load average 9.4.
+The measurement is the median and the maximum of 5 runs in an empty project, on a macOS computer with a load average of 7.8:
+
+- `SessionStart`: median 0.52 s, maximum 0.58 s.
+- `UserPromptSubmit`: median 0.81 s, maximum 1.23 s.
+- `PostToolUse`: median 0.54 s, maximum 0.58 s.
+- `PostToolUseFailure`: median 0.46 s, maximum 0.47 s.
+- `Stop`: median 0.59 s, maximum 0.66 s.
+- `SubagentStart`: median 0.76 s, maximum 0.83 s, load average 9.4.
 
 `UserPromptSubmit` routes direct prompt commands and supplies submission events. The tool and stop callbacks supply evidence when the host delivers them and the project enables capture. Select one owner for each event. Local capability evidence comes from the embedded event schemas in Codex CLI `0.180.0` and the hook event descriptions in Claude Code `2.1.241`. [Observe failures in Engineering Skills](../../docs/failure-observation.md)
 
@@ -64,7 +66,7 @@ The MCP registration launches the existing Python environment through `uv run --
 
 ## Install or replace the local Claude Code plugin
 
-Register the marketplace once with `claude plugin marketplace add REGISTERED_SOURCE`. Build the candidate outside the checkout with the same `--marketplace-name`. Then run:
+Register the marketplace once with `claude plugin marketplace add REGISTERED_SOURCE`. Build the candidate outside the checkout with the same `--marketplace-name`. For a package outside the checkout, `--checkout CHECKOUT` names the checkout whose launcher the plugin starts. Then run:
 
 ```sh
 uv run --offline --no-sync python -B installers/native/build.py install-claude REGISTERED_SOURCE \
@@ -88,6 +90,21 @@ On `SIGTERM`, `SIGHUP` and `SIGINT` the installer does the same restore. `SIGKIL
 `disable-model-invocation` applies to the plugin copies only. A separate copy of an `eng_sk_*` skill in `~/.claude/skills/` keeps its description in the model context. `user_skill_copies` lists these folders. The installer changes none of them.
 
 Without `--staged-marketplace`, `install-claude` installs or updates from the registered source as it is. Use `--claude-home PROFILE` for a disposable profile. It sets `CLAUDE_CONFIG_DIR` for each `claude` command. Restart Claude Code after an installation.
+
+## Install one commit
+
+One command exports a commit, adds the commit hash to the version, builds the package and installs the project runtime and the registered Claude Code plugin. It then starts the installed program once as a check. Run it in the project:
+
+```sh
+uv run --offline --no-sync python -B installers/native/install_commit.py COMMIT
+uv run --offline --no-sync python -B installers/native/install_commit.py --return
+```
+
+The installed version names the commit, for example `1.2.003-0a1b2c3d`. The package files come from the commit. The working tree supplies the installer program only. Two builds of one release have no order, so each one can replace the other. The plugin starts the launcher of the checkout, as each other build does.
+
+`--return` installs the runtime and the plugin that were active before. Each earlier runtime folder stays in the runtime folder of the project, because a running program can use it. The reply gives the version before and after. The receipt stands in the state folder of the project, in `installations/VERSION/receipt.json`. A failed check returns the project to the earlier version.
+
+`--project PROJECT` selects another project with a runtime binding. `--no-plugin` leaves the plugin as it is. A running session keeps its loaded hooks, skills and agents. A new session loads the new ones.
 
 ## Install the project-owned Codex SessionStart hook
 

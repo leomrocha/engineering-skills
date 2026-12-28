@@ -465,7 +465,7 @@ class NativeMarketplace(unittest.TestCase):
             self.assertEqual(set(hooks), {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure",
                                           "Stop", "SubagentStart"})
             handlers = {name: hooks[name][0]["hooks"][0] for name in hooks}
-            self.assertTrue(all(handler["timeout"] > 0 for handler in handlers.values()))
+            self.assertEqual({handler["timeout"] for handler in handlers.values()}, {2147483})
             self.assertEqual({handler["command"] for name, handler in handlers.items() if name != "SessionStart"},
                              {shlex.join([*activate_local.launcher(), "hook"]) + " || exit 1"})
             quiet = json.loads((work / "quiet/plugins/engineering-skills/hooks/hooks.json").read_bytes())["hooks"]

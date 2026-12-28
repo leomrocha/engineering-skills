@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.026",
+  "version": "0.6.027",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "515850770657de4d0e0ed5bd9b899edde121dab8da26f08622e900ea9aae3853"
+    "sha256": "6a4e79200f601c903f2e2c75b8ab5ed239b93ca04af256f9ad4909965bfc00ee"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -16,6 +16,8 @@
     "installers/native/claude_agents/engineering-review.md",
     "installers/native/claude_agents/knowledge-search.md",
     "installers/native/claude_agents/software-engineering.md",
+    "installers/native/claude_agents/dreamon-helper.md",
+    "installers/native/install_commit.py",
     "tests/test_claude_hooks.py",
     ".env.example",
     "docs/libraries.md",
@@ -392,6 +394,7 @@
     "kb/relational.py",
     "kb/requirements-reasoning.txt",
     "kb/search_index.py",
+    "kb/index_structures.py",
     "kb/mcp-catalog.json",
     "kb/mcp_catalog.py",
     "kb/project_catalog.py",
@@ -2856,6 +2859,10 @@
     "tests/test_dreamon_direct.py",
     "tests/test_dreamon_milestone.py",
     "tests/test_dreamon_run.py",
+    "tests/test_dreamon_loop.py",
+    "tests/test_dreamon_answers.py",
+    "tests/test_dreamon_hook.py",
+    "tests/test_install_commit.py",
     "tests/test_dreamon_terminal.py",
     "tests/test_dreamon_usage.py",
     "tests/test_engine_loop.py",

@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse, base64, contextlib, datetime, fcntl, hashlib, json, logging, os, re, shutil, subprocess, sys
 from pathlib import Path
 
-from bind_runtime import (read_manifest, stage_runtime, tree_hash, digest_files, sha_file, code_digests,
+from bind_runtime import (version_key, read_manifest, stage_runtime, tree_hash, digest_files, sha_file, code_digests,
                           data_root_state, installed_name)
 
 HERE = Path(__file__).resolve().parent
@@ -361,8 +361,7 @@ def plan_stage(args) -> None:
         raise ValueError('staging directory already exists')
     runtime = Path(args.runtime).resolve()
     manifest = json.loads((runtime / 'engineering-package.json').read_text())
-    if not re.fullmatch(r'\d+\.\d+\.\d+', str(manifest.get('version'))):
-        raise ValueError('runtime version must be a major.minor.patch package version')
+    version_key(manifest.get('version'))
     known = available_skills(runtime)
     commands = command_skill_names(runtime, manifest)
     choice = getattr(args, 'command_skills', None)
