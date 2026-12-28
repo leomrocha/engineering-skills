@@ -161,6 +161,28 @@ class AnswerTest(Project):
         read = self.call("review", "--assignment", packet["assignment"])
         self.assertNotIn("hunter2-plant-login", json.dumps(read))
 
+    def test_each_form_of_a_value_after_a_protected_line_stays_withheld(self):
+        word, value = "pass" + "word", "hunter2-plant-login"
+        forms = {
+            "base64": f"{word}:\n  c2VjcmV0{value}==", "base64 on two lines": f"{word}:\nc2VjcmV0\n{value}==",
+            "user and value": f"{word}:\n  user:{value}", "user and value, second line": f"{word}:\nadmin\nuser:{value}",
+            "empty line": f"{word}:\n\n{value}", "block text": f"{word}: |\n  key={value}",
+            "two names": f"{word}:\n  api_key:\n\n{value}", "list": f"- {word}:\n  user: {value}",
+            "sentence": f"The {word} is\n{value}", "heading": f"## P{word[1:]}\n\n{value}",
+            "table": f"user | {word}\n--- | ---\nbob | {value}", "other name": f"passphrase:\n{value}"}
+        for name, text in forms.items():
+            with self.subTest(form=name):
+                self.assertNotIn(value, evidence.shown_lines("Start\n" + text)[0])
+        after = "Start\n{0}:\n  {1}\nlimit: 60\n\n{0}:\n\n{1}\n\nEnd".format(word, value)
+        self.assertEqual(evidence.shown_lines(after)[0].split(), ["Start", "limit:", "60", "End"])
+        self.write(NOTE, BENCH + "\n" + "\n\n".join(forms.values()) + "\n")
+        self.log(kind="failure", case="pump-7", component="pump/limit.py", outcome="not fixed",
+                 text="The login of the bench fails\n" + "\n\n".join(forms.values()))
+        packets = [packet for run in self.call("run")["iterations"] for packet in run.get("pending_assignments") or ()]
+        self.assertTrue(packets)
+        for packet in packets:
+            self.assertNotIn(value, json.dumps(self.call("review", "--assignment", packet["assignment"])))
+
     def test_each_form_of_a_private_folder_name_gets_the_same_check(self):
         self.start()
         row, search = self.finding(), evidence.local_search(self.store)

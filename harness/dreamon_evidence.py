@@ -373,14 +373,25 @@ def shown(value):
 
 
 OPEN_END = re.compile(r"[:=|>\\\[({\"'][ \t]*$")       # The value of such a line stands on the next lines.
-KEY_LINE = re.compile(r"\s*[\w.-]+\s*[:=]")
+# `name: value` or `name=value`. A value such as `user:VALUE`, or one that ends in `=`, is no such line.
+KEY_LINE = re.compile(r"\s*[\w.-]+\s*(?::(?=\s|$)|=(?!=*\s*$))")
+SECRET = (r"(?i)(?:tokens?|pass(?:words?|wd|phrases?)|pwd|mot de passe|secrets?|credentials?|bearer"
+          r"|(?:api|access|private|secret|auth|encryption|signing)[ _-]?keys?)(?![a-z0-9])")
+SECRET_NAME = re.compile(SECRET)
+SECRET_END = re.compile(SECRET + r"\W*(?:(?:is|are|was|were)\W*)?$")      # A sentence or a heading that ends with the name.
 BLOCK_START, BLOCK_END = re.compile(r"-----BEGIN "), re.compile(r"-----END ")
+
+
+def names_secret(line):
+    """True for a line whose protected value can stand on the next lines."""
+    return bool(SECRET_END.search(line) or OPEN_END.search(line) and (SECRET_NAME.search(line) or not shown(line)))
 
 
 def protected_lines(rows):
     """Return the numbers of the lines that hold the value of a protected line before them.
 
-    The filter withholds the line with the name of a secret. Its value can stand on the next lines."""
+    The filter withholds the line with the name of a secret. Its value can stand on the next lines, also after an empty
+    line. The value ends at the first empty line after it, or at a key line that stands no deeper than the name."""
     found, number = set(), 0
     while number < len(rows):
         line, number = rows[number], number + 1
@@ -391,10 +402,19 @@ def protected_lines(rows):
                 found.add(number)
                 if BLOCK_END.search(rows[number - 1]):
                     break
-        elif OPEN_END.search(line) and not shown(line):
-            while number < len(rows) and rows[number].strip() and not KEY_LINE.match(rows[number]):
-                if BLOCK_START.search(rows[number]):
+        elif names_secret(line):
+            depth, value = len(line) - len(line.lstrip()), False
+            while number < len(rows) and not BLOCK_START.search(rows[number]):
+                row = rows[number]
+                if value and (not row.strip() or KEY_LINE.match(row) and len(row) - len(row.lstrip()) <= depth):
                     break
+                number += 1
+                if row.strip():
+                    found.add(number)
+                    value = value or not names_secret(row)
+        elif "|" in line and SECRET_NAME.search(line) and (number < 2 or "|" not in rows[number - 2]):
+            # The header of a table. Each row below it can hold a value.
+            while number < len(rows) and "|" in rows[number]:
                 number += 1
                 found.add(number)
     return found
