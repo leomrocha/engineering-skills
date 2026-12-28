@@ -682,6 +682,14 @@ def prompt_hook(store, event):
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
+    # Text of another session or of a client notification gives no order, no setting and no goal of the user.
+    from .incidents import user_text
+
+    typed = user_text(prompt)
+    if typed != prompt:
+        if not typed:
+            return {}
+        event, prompt = dict(event, prompt=typed), typed
     # A command skill of a Claude Code plugin reaches the hook as /engineering-skills:eng_sk_NAME.
     named = re.sub(r"\A/(?:engineering-skills:)?eng[-_]sk[-_]", "/eng_sk_", prompt)
     if named != prompt:

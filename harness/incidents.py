@@ -560,8 +560,21 @@ _AGREEMENT = re.compile(r"\b(?:thanks?|perfect|great|excellent|well done|exactly
 _NEGATION = re.compile(r"\b(?:not|but|never|no|pas|mais|jamais)\b|n['’]t\b", re.IGNORECASE)
 
 # Text that a client writes into the prompt. The user did not write it.
-_CLIENT_TEXT = (r"<(bash-input|bash-stdout|bash-stderr|system-reminder|task-notification|local-command-stdout)>[\s\S]*?(?:</\1>|\Z)"
+_CLIENT_TEXT = (r"<(bash-input|bash-stdout|bash-stderr|system-reminder|local-command-stdout)(?:\s[^>\n]*)?>[\s\S]*?(?:</\1>|\Z)"
+                # The content of these two comes from another program. A closing tag inside it ends nothing.
+                r"|<(cross-session-message|task-notification)(?:\s[^>\n]*)?>(?:[\s\S]*</\2>|[\s\S]*\Z)"
                 r"|\[Request interrupted by user[^\]\n]*\]?")
+# A block starts a line. A tag name inside a sentence of the user is a word of the user.
+_CLIENT_BLOCK = re.compile(
+    r"(?m)(?:^Another Claude session sent a message[^\n]*:[ \t]*\n)?^[ \t]*(?:"
+    r"<(bash-input|bash-stdout|bash-stderr|system-reminder|local-command-stdout)(?:\s[^>\n]*)?>[\s\S]*?</\1>"
+    r"|<(cross-session-message|task-notification)(?:\s[^>\n]*)?>(?:[\s\S]*</\2>|(?=[^\n]*\n)[\s\S]*\Z))"
+    r"(?:\s*^This came from another Claude session\b[^\n]*)?")
+
+
+def user_text(prompt):
+    """Return the prompt without the blocks that a client adds from another session, a task or a command."""
+    return _CLIENT_BLOCK.sub("", prompt).strip() if _CLIENT_BLOCK.search(prompt) else prompt
 
 
 @lru_cache(maxsize=None)

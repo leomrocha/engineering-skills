@@ -2362,10 +2362,14 @@ def stop_parts(clause, source=None):
     source = clause if source is None else source
     parts, start = [], 0
     for joined in STOP_JOINED.finditer(clause):
-        if stop_request(clause[joined.end():]):
+        described = STOP_DUTY.search(clause[start:joined.start()]) and (
+            re.search(r"\w", joined[0]) or re.match(r"\w+\s+(?:and|or|et|ou)\s", clause[joined.end():], re.I))
+        if not described and stop_request(clause[joined.end():]):
             parts.append(source[start:joined.start()].strip())
             start = joined.end()
     return [part for part in (*parts, source[start:].strip()) if part]
+# "You start, stop and correct its steps" states who does the work. "You run, stop the job" gives an order.
+STOP_DUTY = re.compile(r"(?:^|[:;(]\s*)(?:you|they|we|who)\s+(?:\w+,\s*)*(?:start|launch|begin|open|create)(?:,\s*\w+)*$", re.I)
 RESUME_REQUEST = re.compile(r"^(?:please\s+)?(?:continue|resume|carry on)\b", re.I)
 GOAL_ACTION = re.compile(r"(?:please\s+)?(?:audit|assess|calculate|check|compare|design|determine|discuss|"
                          r"draft|evaluate|execute|explain|fix|inspect|outline|plan|propose|recommend|review|show|trace|verify|discute[rz]?|examine[rz]?|planifie[rz]?|propose[rz]?|vérifie[rz]?)\b", re.I)
