@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Recognize explicit physical modeling increments and physical model creation in delegation permission checks.
+
+- Carry explicitly requested project-document, helper and procedure candidates in delegated assignments.
+
 ### 0.6.030
 
 - Install [one commit with one command](installers/native/README.md#install-one-commit). The installed version names the commit, and `--return` installs the version that was active before.

@@ -265,7 +265,7 @@ The hook reads the kind of work and the permissions from the English and French 
 
 The hook shows only the stated permissions. When the texts do not fit within the host reply capacity, the hook first removes the texts of the general obligations, then the copied words of the request, then the texts of the conditions. It keeps the kinds, the states and the IDs. An owner rule, a conflict, an exclusion of an earlier task and one reference of each named object come before the texts. `more` then gives the `eng_sk recall` command for the texts. A route always gives each ID in `obligation_ids`. In a reply without a route, the IDs give way only to an owner rule, a conflict or the recall command; `obligation_total` then gives their number.
 
-Each item of a list is a part of the request. The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
+An explicit request to execute a physical modeling increment or create a physical model names an edit; the actual permission still belongs to the owner, and named exclusions continue to apply. Each item of a list is a part of the request. The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
 
 ### Read operation and worker return versions
 
@@ -880,6 +880,8 @@ uv run --offline --no-sync python -B -m unittest -v tests.test_dreamon.RunTest
 ```sh
 printf '%s' '{"request": "Review the wiring of panel E4. Do not edit any file.", "task": "Review panel E4 and write a report.", "inputs": ["wiring.md"], "outputs": ["report.md"]}' | eng_sk delegate
 ```
+
+For a scoped project-evidence lookup, add `"evidence_lookup": {"query": "...", "sources": ["documents", "helpers"]}` to the delegation request. Select any distinct sources from `documents`, `helpers` and `procedures`. The assignment carries up to five advisory references per selected source, its source state and continuation. The receiver opens each applicable source and checks its scope; a reference grants no authority. The lookup is opt-in and does not change the default task-only recall.
 
 1. **Send `assignment` to the receiver.** It holds the task, the request, the [instructions for the kind of work](#read-the-instructions-for-the-kind-of-work), the exclusions, the project rules, the paths of the instruction files, the decisions, the failures, the counterexamples, the unfinished tasks, the earlier work, the reported work, the inputs, the outputs and the fields of the return in `returns`. It holds no digest of an instruction file or an input: the receiver computes them from the bytes that it reads.
 2. **Keep `receipt`.** It holds the expected digests, also of each present file of a folder in `outputs`, and the identity of each owner rule. Name the smallest output folder. The checker skips links and `.git`. If a link replaces an output or its parent, the checker reports a gap and checks the other outputs. Do not send it to the receiver.

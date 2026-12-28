@@ -424,6 +424,11 @@ _EDIT_VERBS, _ADVICE_VERBS, _MEMORY_VERBS, _LIGHT_VERBS = (
 _NOMINAL = re.compile(  # "Do a complete review of ...", "EXECUTE the correction of ..."
     r"[\w\u00c0-\u017f-]+(?:\s+(?:out|over|off))?\s+(?:(?!(?:of|for|to|and|or|on|in|at|by|with|that|de|du|des|et|pour|sur)\b)[\w'’\u00c0-\u017f-]+\s+){0,6}?(?:l['’]|d['’])?(?:"
     + "|".join(f"(?P<{name}>{pattern})" for name, pattern in _NOUNS) + r")(?![\w-])", re.I)
+# A physical-model creation or modeling increment names a file-producing modeling action.
+# Keep this narrower than a general execute/create verb: those can describe reads or reports.
+_MODEL_EDIT = re.compile(
+    r"(?:execute\s+[^.;\n]{0,140}\bphysical\s+model(?:l)?ing\s+increment\b"
+    r"|create\s+[^.;\n]{0,140}\bphysical\s+model\b(?=\s+(?:under|in|at|with|for)\b|[.,;:]|$))", re.I)
 _STRICT, _TIME = re.compile(r"(?:\s+(?:only|[a-z]+ly|seulement|uniquement))?\s+" + _DETERMINER, re.I), re.compile(r"\s+(?:the|a|an|this|that|it|each|every|our|my|how)\b", re.I)
 _PRONOUN = re.compile(r"\s+(?:it|them|this|these|those)\b", re.I)
 
@@ -503,7 +508,7 @@ def permission_state(requested, refused):
 
 def _asks(masked, start, first, asked, alone):
     """True when a verb at this place asks for its action. `alone` states that the part before it holds one verb only."""
-    found = next((found for pattern in (*_KIND_VERBS.values(), _EDIT_VERBS, _ADVICE_VERBS, _MEMORY_VERBS, _LIGHT_VERBS)
+    found = next((found for pattern in (*_KIND_VERBS.values(), _EDIT_VERBS, _MODEL_EDIT, _ADVICE_VERBS, _MEMORY_VERBS, _LIGHT_VERBS)
                   if (found := pattern.match(masked, start))), None)
     if not found or _NO_REQUEST.match(masked, found.end()):
         return False
@@ -680,7 +685,8 @@ def work(clauses, limits, stops):
                 state = "refused" if nothing else "requested"
                 named = [name for name, pattern in _KIND_VERBS.items() if (verb := pattern.match(segment))
                          and (name != "writing" or verb[0].casefold().startswith("document") or _document_object(rest if verb[0] == segment.strip() else segment, verb))]
-                if edit := _EDIT_VERBS.match(segment):
+                edit = _EDIT_VERBS.match(segment) or _MODEL_EDIT.match(segment)
+                if edit:
                     named.append("execution")
                 light = _LIGHT_VERBS.match(segment) or re.match(r"(?:execute|run|ex[ée]cute[rsz]?|lance[rsz]?)\b", segment, re.I)
                 noun = _NOMINAL.match(segment).lastgroup if light and _NOMINAL.match(segment) else None

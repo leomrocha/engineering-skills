@@ -1516,7 +1516,7 @@
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on. It starts no agent.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task with optional inputs, outputs, handoff or discussion. The verify object takes receipt, phase, worker, read and effect for before_effect. With --check, pass receipt, result and a bound delivery, worker_checks for issued work and the applicable review"},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task with optional inputs, outputs, handoff, discussion or evidence_lookup. The evidence_lookup names a query and distinct local document, helper or procedure sources. The verify object takes receipt, phase, worker, read and effect for before_effect. With --check, pass receipt, result and a bound delivery, worker_checks for issued work and the applicable review"},
         {"name": "check", "type": "flag", "required": false, "option": "--check", "help": "compare the return of the agent with its receipt from JSON on stdin"}
       ],
       "refusals": [
