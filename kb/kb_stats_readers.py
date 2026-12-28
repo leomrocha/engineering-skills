@@ -788,7 +788,7 @@ def word_index(source, token, mode, as_of, deadline):
     def read(result):
         with closing(Reader(path, as_of=as_of, deadline=deadline)) as reader:
             state = dict(tuple(row) for row in reader.rows('SELECT key,value FROM search_state'))
-            ready = state.get('version') == search_index.INDEX_VERSION and token is not None and search_index.same_source(state.get('source'), token)
+            ready = state.get('version') in search_index.VERSIONS and token is not None and search_index.same_source(state.get('source'), token)
             result.update(state='ready' if ready else 'stale', version=state.get('version'),
                           reader_version=search_index.INDEX_VERSION, reason=None)
             counts = result['metrics']

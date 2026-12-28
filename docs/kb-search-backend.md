@@ -28,6 +28,23 @@ A program such as `git` replaces the source with a file of another inode. The ro
 
 The server checks the sidecar version and source fingerprint before an indexed search. A stale sidecar of the same file answers together with the changed records, see "Search with a stale index". A missing or unavailable sidecar starts a read-only scan for ordinary lexical search. Structured `annotation_filters` require sidecar version 6 and return an incomplete source state with no fallback matches when the sidecar is missing or unavailable. The source response keeps `index=bounded-readonly-fallback` for ordinary lexical queries and adds `index_cause=missing`, `index_cause=stale` or `index_cause=unavailable`, with a reason naming that cause. The scan returns every match that it finds before the request deadline. At the deadline it returns the rows found so far with an incomplete state. Kind filters skip unrelated record scans, and subject mappings load only when a requested kind needs them. A sidecar version change makes existing indexes stale until the explicit offline builder refreshes them. The server does not silently return an empty result after an index error.
 
+## Compact index format
+
+The builder writes one of two formats. `--format full` is sidecar version 6 and the default of a new sidecar. `--format compact` is sidecar version 7. Without the argument, a sidecar keeps its format. The server reads both. A change of the format builds a new file beside the present sidecar, and the present sidecar answers until the new file replaces it.
+
+```sh
+uv run --offline --no-sync python -B kb/search_index.py build --db PATH_TO_KNOWLEDGE_BASE.sqlite3 --format compact
+```
+
+The compact format has two differences:
+
+- `search_parts` holds the runs of three characters of the distinct words. The full format holds these runs, and a second copy of each text, in `search_tri`. For a `substring` or a `wildcard` query, the words give the documents that can match, and the text of each one proves the match. The program then calculates the `bm25` score of the full format from the texts.
+- `search_alias` holds the written forms of each entity one time. The full format holds them again for each fact of the entity. An `exact` query reads the facts of the entity from the source.
+
+Each record keeps its document in the compact format, also a fact with names only. Without these documents, `bm25`, the counts of `search_term` and the results of the common words change.
+
+On a knowledge base of 1.1 GB with 119,079 documents, the full format has 480,714,752 bytes and the compact format 164,212,736 bytes. 384 questions in the modes `auto`, `phrase`, `prefix`, `substring`, `wildcard`, `typo`, `exact` and `question` gave equal matches in an equal order. The score of a `substring` or a `wildcard` match can differ in its last digit. The mean time of a `substring` query was 81 ms in the full format and 147 ms in the compact format, and of a `wildcard` query 78 ms and 148 ms. A part of a word that stands in more than a third of the documents reads the text of every document.
+
 ## Search with a stale index
 
 A source file changes after the build. The server then reads the records with a `_last_updated_at` after the build time minus 60 seconds, the records without this time, the new keys and the removed keys. The sidecar table `search_source_row` holds the row times of the build. A record whose rows have another time or another count is a changed record too, for example after `update-kbs` writes a row with the time of the package, or after the removal of an alias. It puts the changed records in an FTS5 index in memory and keeps this index until the file changes again. A query searches the sidecar without the changed and removed records, and the index in memory. The index in memory has no trigrams: a `substring` or `wildcard` query scans the changed records. The source state is `index=stale-with-changes` with `index_cause=stale` and `changed_records`, and the reply is complete. Readers can finish a search after the cache replaces the index. The server closes the SQLite connection when the last reference to the old index goes away, or at shutdown.

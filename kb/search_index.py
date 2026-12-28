@@ -24,6 +24,11 @@ from catalog_ranking import UNSPACED_SCRIPT, asked, quantities
 from file_cache import file_value
 
 INDEX_VERSION = "6"
+# The version of each index format. A build without a format keeps the format of its index file, and a new file gets 'full'.
+# 'compact' holds the runs of three characters of the distinct words in place of the complete texts, and the names of the
+# subjects and the objects of the facts one time for each entity.
+FORMATS = {'full': INDEX_VERSION, 'compact': '7'}
+VERSIONS = frozenset(FORMATS.values())
 # A search on a stale index reads the changed records again. Above this count the search scans the source instead.
 CHANGED_RECORDS = 20_000
 # A changed row can carry a time that is a little older than the file time of the last build.
@@ -172,7 +177,10 @@ def same_source(stored: str | None, token: str) -> bool:
 TOKENIZER = "tokenize='unicode61 remove_diacritics 2'"
 
 
-def _schema(db: sqlite3.Connection) -> None:
+def _schema(db: sqlite3.Connection, compact: bool = False) -> None:
+    # search_parts reads the words from search_term, so it holds no copy of them.
+    parts = ("search_parts USING fts5(term,tokenize='trigram',content='search_term',content_rowid='rowid',detail=none,columnsize=0)"
+             if compact else "search_tri USING fts5(identifier,title,body,alias,subject,tokenize='trigram')")
     db.executescript("""
       CREATE TABLE IF NOT EXISTS search_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS search_meta(
@@ -196,8 +204,6 @@ def _schema(db: sqlite3.Connection) -> None:
       CREATE INDEX IF NOT EXISTS search_annotation_facet_lookup ON search_annotation_facet(key,value,rowid);
       CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
         identifier,title,body,alias,subject,""" + TOKENIZER + """);
-      CREATE VIRTUAL TABLE IF NOT EXISTS search_tri USING fts5(
-        identifier,title,body,alias,subject,tokenize='trigram');
       CREATE TABLE IF NOT EXISTS search_alias(alias TEXT NOT NULL,language TEXT NOT NULL,
         kind TEXT NOT NULL,ident TEXT NOT NULL,revision INTEGER,normalized TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS search_alias_exact ON search_alias(normalized,language,kind,ident);
@@ -210,7 +216,7 @@ def _schema(db: sqlite3.Connection) -> None:
         PRIMARY KEY(name,meaning_id)) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS search_entity_meanings(name TEXT NOT NULL,meaning_id TEXT NOT NULL,
         PRIMARY KEY(name,meaning_id)) WITHOUT ROWID;
-    """)
+      CREATE VIRTUAL TABLE IF NOT EXISTS """ + parts)
     columns={row[1] for row in db.execute('PRAGMA table_info(search_meta)')}
     if 'media_type' not in columns:
         db.execute("ALTER TABLE search_meta ADD COLUMN media_type TEXT NOT NULL DEFAULT ''")
@@ -375,36 +381,53 @@ def _store_annotation_index(index: sqlite3.Connection, rowid: int, kind: str, an
                               (rowid,key,value.casefold()))
 
 
-def _delete_document(index, rowid, key):
-    for table in ('search_quantity','search_annotation_facet','search_fts','search_tri','search_meta'):
+def _delete_document(index, rowid, key, trigrams=True):
+    for table in ('search_quantity','search_annotation_facet','search_fts','search_meta',*(('search_tri',) if trigrams else ())):
         index.execute(f'DELETE FROM {table} WHERE rowid=?',(rowid,))
     index.execute('DELETE FROM search_alias WHERE kind=? AND ident=? AND revision IS ?',key)
+
+
+def _runs(texts):
+    """The count of the runs of three characters in some texts."""
+    return sum(max(0,len(text)-2) for text in texts)
 
 
 class ChangedWords:
     """The words of the documents that a refresh writes or deletes. The word index of the file gives their new counts."""
 
     def __init__(self, index):
-        self.index=index
+        self.index,self.documents,self.runs=index,0,0       # the difference in documents and in runs of three characters
         # This table has the words of the word index because it uses the same tokenizer.
         index.execute(f'CREATE VIRTUAL TABLE temp.search_changed USING fts5(text,{TOKENIZER})')
         index.execute("CREATE VIRTUAL TABLE temp.search_changed_words USING fts5vocab(temp,search_changed,'row')")
 
-    def add(self, texts):
+    def add(self, texts, step=1):
+        """Take the texts of a document that enters the index (step 1) or leaves it (step -1)."""
+        self.documents+=step
+        self.runs+=step*_runs(texts)
         self.index.executemany('INSERT INTO temp.search_changed VALUES(?)',((text,) for text in texts if text))
 
-    def store(self):
-        """Renew the rows of search_term for these words."""
+    def store(self, compact=False):
+        """Renew the rows of search_term for these words, and in a compact index their runs of three characters."""
         for (word,) in self.index.execute('SELECT term FROM temp.search_changed_words').fetchall():
             row=self.index.execute('SELECT doc FROM search_vocab WHERE term=?',(word,)).fetchone()
-            if row and row[0]: self.index.execute('INSERT OR REPLACE INTO search_term VALUES(?,?)',(word,row[0]))
-            else: self.index.execute('DELETE FROM search_term WHERE term=?',(word,))
+            known=self.index.execute('SELECT rowid FROM search_term WHERE term=?',(word,)).fetchone()
+            if row and row[0]:
+                self.index.execute('INSERT INTO search_term VALUES(?,?) ON CONFLICT(term) DO UPDATE SET documents=excluded.documents',(word,row[0]))
+                if compact and not known:
+                    self.index.execute('INSERT INTO search_parts(rowid,term) SELECT rowid,term FROM search_term WHERE term=?',(word,))
+            elif known:
+                if compact: self.index.execute("INSERT INTO search_parts(search_parts,rowid,term) VALUES('delete',?,?)",(known[0],word))
+                self.index.execute('DELETE FROM search_term WHERE term=?',(word,))
+        if compact:
+            documents,runs=json.loads(self.index.execute("SELECT value FROM search_state WHERE key='runs'").fetchone()[0])
+            self.index.execute("UPDATE search_state SET value=? WHERE key='runs'",(json.dumps([documents+self.documents,runs+self.runs]),))
         self.index.execute('DROP TABLE temp.search_changed_words')
         self.index.execute('DROP TABLE temp.search_changed')
 
 
-def _index_rows(index: sqlite3.Connection, rows, trigrams: bool = True, only=None, words: ChangedWords | None = None) -> int:
-    """Write the documents of rows and return the count of the changes.
+def _index_rows(index: sqlite3.Connection, rows, trigrams: bool = True, only=None, words: ChangedWords | None = None, compact=False) -> int:
+    """Write the documents of rows and return the count of the changes. A compact index has no trigrams of the texts.
 
     Without only, rows holds every document of the source, and each other document leaves the index. only gives the row numbers
     of the documents that can leave it: a refresh of the changed records reads no other document."""
@@ -424,6 +447,8 @@ def _index_rows(index: sqlite3.Connection, rows, trigrams: bool = True, only=Non
         old=index.execute('SELECT m.rowid,m.language,m.subject,m.media_type,m.annotations,f.identifier,f.title,f.body,f.alias,f.subject '
                           'FROM search_meta m JOIN search_fts f ON f.rowid=m.rowid '
                           'WHERE m.kind=? AND m.ident=? AND m.revision IS ?',key).fetchone()
+        # A compact index holds the names of a fact beside its entities (_store_names).
+        if compact and kind=='fact': labels=[]
         # The text of the names does not show where one name ends, so the names are compared one by one.
         if old is not None and tuple(old[1:])==values and sorted(map(tuple,labels))==sorted(index.execute(
                 'SELECT alias,language FROM search_alias WHERE kind=? AND ident=? AND revision IS ?',key)):
@@ -434,8 +459,8 @@ def _index_rows(index: sqlite3.Connection, rows, trigrams: bool = True, only=Non
             _store_annotation_index(index,old[0],kind,annotations)
             continue
         if old is not None:
-            if words: words.add(old[5:])
-            _delete_document(index,old[0],key)
+            if words: words.add(old[5:],-1)
+            _delete_document(index,old[0],key,trigrams)
         # A changed document keeps its row number, so the greatest row number stays near the count of the documents.
         rowid=index.execute("INSERT INTO search_meta(rowid,kind,ident,revision,language,subject,media_type,annotations) VALUES(?,?,?,?,?,?,?,?)",
                             (old and old[0],kind,ident,revision,language_norm,subject_norm,media_type or '',annotations)).lastrowid
@@ -453,15 +478,17 @@ def _index_rows(index: sqlite3.Connection, rows, trigrams: bool = True, only=Non
                         () if only is None else (json.dumps(only),))
     while batch:=stale.fetchmany(500):
         for rowid,*key in batch:
-            if words: words.add(index.execute('SELECT identifier,title,body,alias,subject FROM search_fts WHERE rowid=?',(rowid,)).fetchone())
-            _delete_document(index,rowid,key)
+            if words: words.add(index.execute('SELECT identifier,title,body,alias,subject FROM search_fts WHERE rowid=?',(rowid,)).fetchone(),-1)
+            _delete_document(index,rowid,key,trigrams)
             changed+=1
     index.execute('DROP TABLE temp.search_seen')
     return changed
 
 
-def _store_names(index, source, token):
-    """Store the meanings of each written form and of each entity. The state 'names' holds the token of their source."""
+def _store_names(index, source, token, compact=False):
+    """Store the meanings of each written form and of each entity. The state 'names' holds the token of their source.
+
+    A compact index also gets the written forms of each entity in search_alias, under the kind 'entity'."""
     from discovery import entity_rows, form_rows
     index.execute("DELETE FROM search_state WHERE key='names'")
     tables={row[0] for row in source.execute("SELECT name FROM sqlite_schema WHERE type IN ('table','view')")}
@@ -469,6 +496,12 @@ def _store_names(index, source, token):
         index.execute('DELETE FROM '+table)
         if NAME_TABLES<=tables:
             index.executemany(f'INSERT OR IGNORE INTO {table} VALUES(?,?)',map(tuple,rows(source)))
+    if compact:
+        index.execute("DELETE FROM search_alias WHERE kind='entity'")
+        if NAME_TABLES<=tables:
+            index.executemany("INSERT INTO search_alias VALUES(?,?,'entity',?,NULL,?)",((label,language,entity,_normalize(label)) for form,language,entity in
+                source.execute('SELECT DISTINCT f.written_form,f.language,m.entity_id FROM kb_meaning_form mf CROSS JOIN kb_meaning m USING(meaning_id) '
+                               "CROSS JOIN kb_lexical_form f USING(form_id) ORDER BY 3,1,2") for label in form.split(chr(31)) if label))
     index.execute("INSERT INTO search_state VALUES('names',?)",(token,))
 
 
@@ -491,8 +524,23 @@ def name_rows(source, name, keys):
         index.close()
 
 
-def build_index(source_path: str | Path, index_path: str | Path | None = None) -> dict:
-    """Explicit offline writer for a disposable search-index sidecar."""
+def named_keys(index, source, text) -> set:
+    """The keys (kind, ID, revision) of the records with a name. text is normalized. A compact index names the entities of the
+    facts, and the source gives the facts of an entity. The caller drops a fact that the index does not hold."""
+    keys={tuple(row) for row in index.execute('SELECT DISTINCT kind,ident,revision FROM search_alias WHERE normalized=?',(text,))}
+    entities=[ident for kind,ident,_ in keys if kind=='entity']
+    if entities:
+        keys={key for key in keys if key[0]!='entity'}
+        values=json.dumps(sorted(entities))
+        for column in ('subject','object') if 'fact_id' in _columns(source,'kb_fact') else ():
+            keys.update(('fact',ident,None) for (ident,) in source.execute(
+                f'SELECT fact_id FROM kb_fact WHERE {column} IN (SELECT value FROM json_each(?))',(values,)))
+    return keys
+
+
+def build_index(source_path: str | Path, index_path: str | Path | None = None, format: str | None = None) -> dict:
+    """Explicit offline writer for a disposable search-index sidecar. format: a name of FORMATS, or None for the present format."""
+    if format is not None and format not in FORMATS: raise ValueError('unknown index format: '+str(format))
     source_path=Path(source_path).resolve(strict=True)
     target=Path(index_path).resolve() if index_path else _cache_path(source_path)
     target.parent.mkdir(parents=True,exist_ok=True)
@@ -514,17 +562,35 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
             mode=index.execute('PRAGMA journal_mode=DELETE').fetchone()[0].casefold()
         if mode!='delete':
             raise sqlite3.OperationalError('search cache could not enter DELETE journal mode')
-        _schema(index)
+        def stored_state():
+            present=index.execute("SELECT 1 FROM sqlite_schema WHERE name='search_state'").fetchone()
+            return dict(index.execute('SELECT key,value FROM search_state')) if present else {}
+        held=stored_state().get('version')
+        if format is None: format=next((name for name,version in FORMATS.items() if version==held),'full')
+        compact,version=format=='compact',FORMATS[format]
+        if held is not None and held!=version and (compact or held in VERSIONS):
+            # The two formats have different tables. The present index answers until the new file takes its place.
+            index.close()
+            index=None
+            other=target.with_name(target.name+'.new-format')
+            other.unlink(missing_ok=True)
+            try:
+                result=build_index(source_path,other,format)
+                os.replace(other,target)
+            finally:
+                other.unlink(missing_ok=True)
+            return {**result,'index':str(target)}
+        _schema(index,compact)
         index.execute('BEGIN IMMEDIATE')
-        state=dict(index.execute('SELECT key,value FROM search_state'))
-        current=state.get('version')==INDEX_VERSION and same_source(state.get('source'),token)
+        state=stored_state()
+        current=state.get('version')==version and same_source(state.get('source'),token)
         if current and same_source(state.get('names'),token):
             index.rollback()
             index.close()
             index=None
             if any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
                 raise sqlite3.OperationalError('search cache retained a WAL sidecar')
-            return dict(source=str(source_path),index=str(target),changed_documents=0,documents_read=0,read='no document',status='current')
+            return dict(source=str(source_path),index=str(target),format=format,changed_documents=0,documents_read=0,read='no document',status='current')
         changed=0
         reads=[0]
         def counted(documents):
@@ -533,12 +599,12 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
         if not current:
             index.execute('DROP TABLE IF EXISTS search_refresh_seen')       # a work table of an earlier build
             # The row times come before the documents, so a row that changes during the build differs from its stored time.
-            found=_refreshable(source,index,state)
+            found=_refreshable(source,index,state,version)
             if found is not None:
                 names=not found.names and same_source(state.get('source'),state.get('names',''))
                 words=ChangedWords(index)
-                changed=_index_rows(index,counted(_documents(source,found.only)),only=list(_document_rows(index,found)),words=words)
-                words.store()
+                changed=_index_rows(index,counted(_documents(source,found.only)),trigrams=not compact,only=list(_document_rows(index,found)),words=words,compact=compact)
+                words.store(compact)
                 index.executemany('DELETE FROM search_source_row WHERE source_table=? AND value=? AND time=? AND count=?',found.old_times)
                 index.executemany('INSERT INTO search_source_row VALUES(?,?,?,?)',found.new_times)
             else:
@@ -547,14 +613,20 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
                     index.executemany('INSERT INTO search_source_row VALUES(?,?,?,?)',
                                       ((table,*row) for row in _row_times(source,table,column)))
                 index.execute("INSERT OR REPLACE INTO search_state VALUES('source_rows','1')")
-                changed=_index_rows(index,counted(_documents(source)))
+                changed=_index_rows(index,counted(_documents(source)),**(dict(trigrams=False,compact=True) if compact else {}))
                 index.execute('DELETE FROM search_term')
                 index.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
+                if compact:
+                    index.execute("INSERT INTO search_parts(search_parts) VALUES('rebuild')")
+                    totals=[0,0]
+                    for texts in index.execute('SELECT identifier,title,body,alias,subject FROM search_fts'):
+                        totals=[totals[0]+1,totals[1]+_runs(texts)]
+                    index.execute("INSERT OR REPLACE INTO search_state VALUES('runs',?)",(json.dumps(totals),))
         # The names of an index stay when no written form and no meaning changed.
         if names: index.execute("UPDATE search_state SET value=? WHERE key='names'",(token,))
-        else: _store_names(index,source,token)
+        else: _store_names(index,source,token,compact)
         after=_source_token(source)
-        index.execute("INSERT OR REPLACE INTO search_state VALUES('version',?)",(INDEX_VERSION,))
+        index.execute("INSERT OR REPLACE INTO search_state VALUES('version',?)",(version,))
         index.execute("INSERT OR REPLACE INTO search_state VALUES('source',?)",
                       ((token if token==after else 'stale:'+token),))
         index.commit()
@@ -566,7 +638,7 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
         for suffix in ('-wal','-shm'):
             if Path(str(target)+suffix).exists():
                 raise sqlite3.OperationalError('search cache retained a WAL sidecar')
-        return dict(source=str(source_path),index=str(target),changed_documents=changed,documents_read=reads[0],
+        return dict(source=str(source_path),index=str(target),format=format,changed_documents=changed,documents_read=reads[0],
                     read='no document' if current else 'every document' if found is None else 'changed records',
                     status='ready' if token==after else 'source_changed_during_build')
     except Exception:
@@ -593,7 +665,7 @@ def _open_index(source: sqlite3.Connection, stale: bool=False):
         if journal_mode!='delete' or any(Path(str(target)+suffix).exists() for suffix in ('-wal','-shm')):
             index.close();return None,'unavailable'
         state=dict(index.execute('SELECT key,value FROM search_state'))
-        if state.get('version')!=INDEX_VERSION: index.close();return None,'stale'
+        if state.get('version') not in VERSIONS: index.close();return None,'stale'
         if not same_source(state.get('source'),_source_token(source)):
             if stale: return index,'stale'
             index.close();return None,'stale'
@@ -944,12 +1016,12 @@ def _document_rows(index, found) -> dict:
     return rows
 
 
-def _refreshable(source, index, state):
+def _refreshable(source, index, state, version):
     """The changed records for a refresh of an index, or None when the refresh has to read every document.
 
     The row times prove the changes, also in a file that replaced the source at its path. Without them, or when half of the
     documents changed, the refresh reads every document."""
-    if state.get('version') != INDEX_VERSION or 'source_rows' not in state:
+    if state.get('version') != version or 'source_rows' not in state:
         return None
     tables = {row[0] for row in source.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     for table, _ in SOURCE_ROWS:
@@ -1142,6 +1214,75 @@ def _conditions(args, kinds, language, subject):
     return filters,params
 
 
+def _tokens(text):
+    """The words of a text in the form and in the order of the word index."""
+    with closing(sqlite3.connect(':memory:')) as db:
+        db.execute(f'CREATE VIRTUAL TABLE texts USING fts5(text,{TOKENIZER})')
+        db.execute("CREATE VIRTUAL TABLE words USING fts5vocab(texts,'instance')")
+        db.execute('INSERT INTO texts VALUES(?)',(text,))
+        return [row[0] for row in db.execute('SELECT term FROM words ORDER BY offset')]
+
+
+def _part_texts(index, part, documents):
+    """Yield the row number and the texts of each document that can hold a part of a text. Some of them do not hold it.
+
+    The part can cross a space or a punctuation mark. A word of the document then ends with its first word, the inner words
+    are complete words of the document, and a word of the document begins with its last word. The rarest of these conditions
+    gives the documents. A frequent part, or a part without a letter or a digit, reads the text of each document."""
+    texts='SELECT rowid,identifier,title,body,alias,subject FROM search_fts '
+    words=_tokens(part)
+    choices=[]              # (count of the documents, matches of the word index that give them)
+    if words:
+        first,rest=words[0],[f'"{word}"' for word in dict.fromkeys(words[1:-1])]+[f'"{words[-1]}"*']*(len(words)>1)
+        place='substr(term,-length(?))=?' if rest else 'instr(term,?) AND ?'
+        values=(first,first) if rest else (first,1)
+        if len(first)>=3:
+            runs=' AND '.join('"'+first[at:at+3]+'"' for at in range(len(first)-2))
+            place,values='rowid IN (SELECT rowid FROM search_parts WHERE search_parts MATCH ?) AND '+place,(runs,*values)
+        found=index.execute('SELECT term,documents FROM search_term WHERE '+place,values).fetchall()
+        choices.append((sum(count for _,count in found),[f'"{word}"' for word,_ in found]))
+        for number,word in enumerate(words[1:],1):
+            choices.append((_documents_with(index,word,number==len(words)-1),[' AND '.join(rest)]))
+    if not choices or (choice:=min(choices,key=lambda item:item[0]))[0]>documents/3:
+        yield from index.execute(texts+'WHERE '+' OR '.join(f'instr({field},?)' for field in FIELDS),[part]*len(FIELDS))
+        return
+    seen=set()
+    for match in choice[1]:
+        for row in index.execute(texts+'WHERE search_fts MATCH ?',(match,)):
+            if row[0] not in seen:
+                seen.add(row[0])
+                yield row
+
+
+FIELD_WEIGHTS = (8.0, 5.0, 1.0, 6.0, 4.0)
+
+
+def part_matches(index, parts) -> dict:
+    """The documents of a compact index that hold each part of a text: {row number: score}.
+
+    The words of the index give the candidates, and their texts prove the match. The score is bm25 of an index with the runs
+    of three characters of the complete texts: a text of n characters has n-2 runs."""
+    count,runs=json.loads(index.execute("SELECT value FROM search_state WHERE key='runs'").fetchone()[0])
+    scores=None
+    for part in parts:
+        found={}
+        for rowid,*fields in _part_texts(index,part,count):
+            weight=0.0
+            for field,value in zip(fields,FIELD_WEIGHTS):
+                at=field.find(part)
+                while at>=0:
+                    weight+=value
+                    at=field.find(part,at+1)
+            if weight: found[rowid]=weight,_runs(fields)
+        if not found: return {}
+        rarity=math.log((count-len(found)+.5)/(len(found)+.5))
+        rarity=rarity if rarity>0 else 1e-6
+        # The program computes bm25 of SQLite. The last digit can differ, because SQLite can join a product and a sum in one step.
+        scores={rowid:(0.0 if scores is None else scores[rowid])+rarity*((weight*2.2)/(weight+1.2*(1-.75+.75*size/(runs/count))))
+                for rowid,(weight,size) in found.items() if scores is None or rowid in scores}
+    return {rowid:-1.0*score for rowid,score in scores.items()}
+
+
 def match_order(row):
     """The place of a row (layer, row number, kind, ID, revision, score) in the order of the matches."""
     return row[5],row[2],row[3],type(row[4]) is str,row[4] or 0
@@ -1225,7 +1366,8 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         annotation_filters=args.get('annotation_filters') or {}
         filter_only=not term.strip()        # without a term, the filters alone select the records
         table='search_tri' if channel=='trigram' else 'search_fts'
-        ranked=False;scan=None
+        compact=index.execute("SELECT value FROM search_state WHERE key='version'").fetchone()[0]==FORMATS['compact']
+        ranked=False;scan=None;literals=None
         if mode=='exact' and not filter_only:
             clause=''.join(' AND '+item for item in filters)
             sql=('SELECT m.rowid,m.kind,m.ident,m.revision,1.0 FROM search_meta m WHERE m.ident=?'+clause+
@@ -1233,6 +1375,11 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                  'JOIN search_meta m ON m.kind=a.kind AND m.ident=a.ident AND m.revision IS a.revision '
                  'WHERE a.normalized=?'+clause)
             values=[term.strip(),*params,query,*params]
+            if compact:
+                scan=sql,values         # the changed records have their names in the index in memory
+                sql+=(" UNION SELECT m.rowid,m.kind,m.ident,m.revision,1.0 FROM json_each(?) j CROSS JOIN search_meta m "
+                      "ON m.kind='fact' AND m.ident=j.value WHERE 1"+clause)
+                values=[*values,json.dumps(sorted(ident for kind,ident,_ in named_keys(index,source,query) if kind=='fact')),*params]
         elif filter_only:
             sql='SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM search_meta m'
             if filters: sql+=' WHERE '+' AND '.join(filters)
@@ -1270,6 +1417,10 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                       'JOIN search_fts f ON f.rowid=m.rowid WHERE '+' AND '.join(part[0]),part[1])
             if channel=='scan':
                 sql='SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM search_meta m'+texts
+            elif channel=='trigram' and compact:
+                # part_matches gives the score of each row number.
+                ranked=True;literals=long if mode=='runs' else [query[1:-1].replace('""','"')]
+                sql='SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM json_each(?) j CROSS JOIN search_meta m ON m.rowid=j.value'+texts
             else:
                 ranked=True;values=[query,*values]
                 sql=(f'WITH hits AS (SELECT rowid,bm25({table},8.0,5.0,1.0,6.0,4.0) AS score FROM {table} '
@@ -1282,7 +1433,11 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
             for number in layers:
                 with reader(number) as layer:
                     if layer is None: return None
-                    rows=[(number,*row) for row in layer.execute(*(scan if number and scan else (sql,values)))]
+                    if literals and not number:
+                        scores=part_matches(index,literals)
+                        rows=[(0,*row[:4],scores[row[0]]) for row in layer.execute(sql,(json.dumps(list(scores)),*values))]
+                    else:
+                        rows=[(number,*row) for row in layer.execute(*(scan if number and scan else (sql,values)))]
                 if number==0 and changed is not None:
                     rows=[row for row in rows if tuple(row[2:5]) not in changed.gone]
                 rows.sort(key=match_order)
@@ -1671,8 +1826,9 @@ def main(argv=None):
     build=sub.add_parser('build',help='write the disposable sidecar from a read-only source database')
     build.add_argument('--db',required=True)
     build.add_argument('--index')
+    build.add_argument('--format',choices=FORMATS,help='compact needs fewer bytes. Without this argument, an index keeps its format and a new one gets full.')
     args=parser.parse_args(argv)
-    result=build_index(args.db,args.index)
+    result=build_index(args.db,args.index,args.format)
     # A knowledge server skips the check of the whole file when this command already ran it on the unchanged file.
     from mcp_catalog import store_file_check
     print({**result,'file_checked':store_file_check(args.db)})

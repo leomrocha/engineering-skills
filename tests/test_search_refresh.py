@@ -64,24 +64,28 @@ def stamp(db, moment):
 def content(path):
     """The content of each table of an index without its row numbers."""
     with closing(sqlite3.connect(path)) as db:
+        compact = db.execute("SELECT value FROM search_state WHERE key='version'").fetchone()[0] == search_index.FORMATS['compact']
+        runs = 'search_parts' if compact else 'search_tri'
         key = '(SELECT kind||char(31)||ident||char(31)||ifnull(revision,\'\') FROM search_meta m WHERE m.rowid=x.rowid)'
         fields = 'identifier,title,body,alias,subject'
         result = {name: sorted(map(repr, db.execute(sql))) for name, sql in dict(
             meta='SELECT kind,ident,revision,language,subject,media_type,annotations FROM search_meta',
-            words=f'SELECT {key},{fields} FROM search_fts x', parts=f'SELECT {key},{fields} FROM search_tri x',
+            words=f'SELECT {key},{fields} FROM search_fts x', parts='SELECT term FROM search_parts' if compact else f'SELECT {key},{fields} FROM search_tri x',
             quantities=f'SELECT {key},name,value_numeric,range_lower,range_upper,unit,status FROM search_quantity x',
             facets=f'SELECT {key},key,value FROM search_annotation_facet x', aliases='SELECT * FROM search_alias',
             terms='SELECT * FROM search_term', times='SELECT * FROM search_source_row', forms='SELECT * FROM search_form_meanings',
             entities='SELECT * FROM search_entity_meanings',
             state="SELECT key,CASE WHEN key IN ('source','names') THEN substr(value,instr(value,':')) ELSE value END FROM search_state").items()}
         db.execute("INSERT INTO search_fts(search_fts) VALUES('integrity-check')")
-        db.execute("INSERT INTO search_tri(search_tri) VALUES('integrity-check')")
-        db.execute("CREATE VIRTUAL TABLE temp.parts USING fts5vocab(main,search_tri,'row')")
+        db.execute(f"INSERT INTO {runs}({runs}{',rank' if compact else ''}) VALUES('integrity-check'{',1' if compact else ''})")
+        db.execute(f"CREATE VIRTUAL TABLE temp.parts USING fts5vocab(main,{runs},'row')")
         result['trigrams'] = sorted(map(repr, db.execute('SELECT * FROM temp.parts')))
         return result
 
 
 class Refresh(unittest.TestCase):
+    FORMAT = 'full'
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -91,7 +95,7 @@ class Refresh(unittest.TestCase):
         self.addCleanup(change.stop)
         self.path, self.index = self.root / 'source.sqlite3', self.root / 'index.sqlite3'
         create(self.path)
-        build_index(self.path, self.index)
+        build_index(self.path, self.index, self.FORMAT)
 
     def write(self, *statements):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -101,10 +105,10 @@ class Refresh(unittest.TestCase):
 
     def refresh(self, most=None, read='changed records'):
         """Refresh the index, compare it with a complete build, and return the result."""
-        result = build_index(self.path, self.index)
+        result = build_index(self.path, self.index, self.FORMAT)
         complete = self.root / 'complete.sqlite3'
         complete.unlink(missing_ok=True)
-        expected = build_index(self.path, complete)
+        expected = build_index(self.path, complete, self.FORMAT)
         self.assertEqual((result['status'], result['read'], expected['read']), ('ready', read, 'every document'))
         found, wanted = content(self.index), content(complete)
         for name in wanted:
@@ -172,7 +176,7 @@ class Refresh(unittest.TestCase):
         self.assertEqual(content(self.index), before)
         # A process that ends in the middle leaves a journal. The next program restores the earlier state from it.
         program = ("import os,sys;sys.path.insert(0,sys.argv[1])\nimport search_index as s\nreal=s.ChangedWords.store\n"
-                   "def end(self):\n real(self);self.index.execute('PRAGMA cache_spill=1');self.index.execute('PRAGMA cache_size=1')\n"
+                   "def end(self,*rest):\n real(self,*rest);self.index.execute('PRAGMA cache_spill=1');self.index.execute('PRAGMA cache_size=1')\n"
                    " self.index.execute(\"INSERT INTO search_state VALUES('large',hex(zeroblob(900000)))\");os._exit(9)\n"
                    "s.ChangedWords.store=end\ns.build_index(sys.argv[2],sys.argv[3])")
         ended = subprocess.run([sys.executable, '-B', '-c', program, str(ROOT / 'kb'), str(self.path), str(self.index)], timeout=60)
@@ -220,7 +224,7 @@ class Refresh(unittest.TestCase):
     def test_the_matches_keep_their_order_after_a_refresh(self):
         self.write(*(f"UPDATE kb_fact SET object='steel lid {n}',_last_updated_at='{NEW}' WHERE fact_id='f-{n:03}'" for n in range(0, 40, 7)))
         with closing(sqlite3.connect(self.path)) as source:
-            build_index(self.path)
+            build_index(self.path, None, self.FORMAT)
             build_index(self.path, self.index)
             complete = [[row[2:] for row in search_index.match_keys(source, 'x', dict(term=term, mode=mode))[0].rows]
                         for term, mode in (('steel', 'auto'), ('teel', 'substring'), ('steel bearing', 'question'), ('steel*', 'wildcard'))]
@@ -237,6 +241,11 @@ class Refresh(unittest.TestCase):
         self.refresh(most=1)
         with closing(sqlite3.connect(self.index)) as index:
             self.assertEqual(index.execute("SELECT name FROM sqlite_schema WHERE name GLOB '*seen*' OR name GLOB '*changed*'").fetchall(), [])
+
+
+class CompactRefresh(Refresh):
+    """The same changes on an index in the compact format."""
+    FORMAT = 'compact'
 
 
 if __name__ == '__main__':
