@@ -1,4 +1,4 @@
-"""Read verified Engineering Router instructions for a Codex lifecycle event."""
+"""Read verified Engineering Router instructions for a lifecycle event of a client."""
 
 import json
 from pathlib import Path
@@ -7,9 +7,15 @@ from uuid import UUID
 
 from . import components, policy
 from .commands import unique_object
-from .state import Store, digest, project_binding, require
+from .state import Store, digest, project_binding, require, text
 
 EVENT = "SessionStart"
+SUBAGENT_EVENT = "SubagentStart"
+SUBAGENT_CONTEXT = (
+    "Engineering Skills is installed. For an engineering decision, review, calculation or source-backed claim, load the "
+    "skill engineering-router before other Engineering Skills. The MCP server engineering-knowledge gives the knowledge "
+    "tools search_kbs, find_rules and get; load a deferred tool schema before the call. Other work needs no route. The "
+    "task and the limits that the caller gave come first. This text gives no permission.")
 SOURCES = {"startup", "resume", "clear", "compact", "fork"}
 ROUTER = Path("skills/engineering-router/SKILL.md")
 HELPER = Path("installers/multiclient/adapter/run.py")
@@ -171,6 +177,22 @@ def unbound_project(directory):
     projects = [candidate for candidate in ancestors
                 if candidate != Path.home() and (candidate / ".codex").exists()]
     return projects[-1] if projects else directory
+
+
+def subagent_context(event):
+    """Answer SubagentStart of Claude Code. A switch that is off gives an empty reply. A project needs no binding."""
+    directory = Path(event.get("cwd") or Path.cwd()).resolve(strict=True)
+    binding = project_binding(directory)
+    project = binding.parent.parent if binding else unbound_project(directory)
+    try:
+        session = text(event.get("session_id"), strict=True)
+    except ValueError:
+        session = None
+    store = Store(project, session)
+    state = store.snapshot()
+    if not permission(store, state) or not components.effective(store, state, "hook", components.HOOK):
+        return {}
+    return {"hookSpecificOutput": {"hookEventName": SUBAGENT_EVENT, "additionalContext": SUBAGENT_CONTEXT}}
 
 
 def render_required(references, load, *, host_context=""):

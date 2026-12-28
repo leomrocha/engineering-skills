@@ -214,6 +214,30 @@ The plan lists added command skills and any conflicting names. Reload the client
 
 `/eng_sk_hook session status` reports the configured owner, effective permission, registration, host trust, expected router digest and recovery instruction. `/eng_sk_hook session on` and `off` control router injection for either the plugin-owned or project-owned SessionStart hook. `/eng_sk_hook session attach` and `detach` preview changes only to the project-owned hook; confirm the displayed plan in the trusted project terminal. The project-owned hook is the preferred route for the current Engineering Skills installation.
 
+### Claude Code hook events
+
+The hook command `eng_sk hook` reads one Claude Code payload from standard input.
+
+| Event | Reply of the hook command |
+|---|---|
+| `UserPromptSubmit` | Routing context for a request. `{}` for ordinary chat. A block for a control, such as an unknown `/eng_sk_` command. |
+| `PostToolUse`, `PostToolUseFailure`, `Stop` | `{}`. With capture on, the command records the event. A `Stop` reply holds no `decision`, so it starts no further work. |
+| `SubagentStart` | `hookSpecificOutput.additionalContext` of less than 1200 bytes: the entry skill `engineering-router`, the knowledge tools `search_kbs`, `find_rules` and `get`, the priority of the task of the caller, and the statement that the text gives no permission. A project needs no binding. |
+
+`SubagentStart` gives no output when `/eng_sk_harness off`, `/eng_sk_hook off`, `/eng_sk_hook session off` or a disabled `engineering-router` skill applies.
+
+The host must register an event before it calls the command. `/eng_sk_hook status` shows the registered events.
+
+A failure of the hook command ends with exit code `0`. Examples are a damaged payload, a damaged binding, a damaged policy and an unreadable journal. Claude Code then continues the prompt, the tool and the stop. For `UserPromptSubmit` the reply can hold `systemMessage` with the reason. When the failure affects only the route of a request, the context names the reason. The launcher `installers/native/launch.py` runs before the hook command. It ends with exit code `2` for a binding file without its runner `run.py`. The hook command of the Claude plugin ends with `|| exit 1`, so Claude Code reports this failure and blocks nothing.
+
+`/eng_sk_hook status` and `/eng_sk_hook session status` add the field `claude_code` to the entry. The command reads these files and writes none of them:
+
+- `settings.json` in the Claude Code folder (`CLAUDE_CONFIG_DIR`, default `~/.claude`), and `.claude/settings.json` and `.claude/settings.local.json` of the project.
+- `plugins/installed_plugins.json` in the Claude Code folder.
+- `hooks/hooks.json` of each enabled and installed `engineering-skills` plugin.
+
+`claude_code` holds `registration` (`registered`, `not registered`, `disabled by disableAllHooks` or `UNKNOWN`), `events`, and `sources` with the file, the events, the plugin and its version. `unread` names each file that the command cannot read. `host_delivery` is `UNKNOWN`: a registration does not show that Claude Code called the hook. The fields `registration` and `configured_owner` of the entry describe the Codex registration.
+
 ### Suggestions for other requests
 
 The prompt hook reads English and French words of a request that no route pattern matches (`harness/requests.py`). It reads the first 40,000 characters; `suggest(text, limit)` takes another count, and `None` reads the whole text. For a longer text the result of `suggest` holds `characters_read` and `characters_total`, and the hook text gives both counts. It can add one sentence with the question type (`cause`, `design` or `value`) and at most two possible disciplines. The suggestion selects no profile and no mode, grants no permission and blocks nothing. A request without technical words gets no suggestion. `/eng_sk_hook off` removes the suggestions.

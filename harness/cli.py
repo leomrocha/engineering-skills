@@ -197,7 +197,9 @@ def control(store, command, record=None, *, preview_revision=None):
         key = None if command.action == "list" else components.preference_key(command)
         result = components.describe(store, store.snapshot(), command.family, key)
         if command.family == "hook" and result["entries"]:
-            from installers.native.component_controls import observed_hook, observed_session_hook
+            from installers.native.component_controls import observed_claude_hooks, observed_hook, observed_session_hook
+
+            result["entries"][0]["claude_code"] = observed_claude_hooks(store)
 
             if key == components.SESSION_HOOK:
                 result["entries"][0].update(observed_session_hook(store))
@@ -722,6 +724,7 @@ def prompt_reply(store, event):
     except ValueError:
         if prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt) or catalogue.malformed_natural_family(prompt):
             return dict(decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}")
+        selected = None
         try:
             context = event.get("task_context")
             selected = operations.classify_prompt(prompt, context)
@@ -740,7 +743,11 @@ def prompt_reply(store, event):
                 state = store.snapshot()
             return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
-            return hook_reply(dict(status="BLOCKED", reason=str(exc)))
+            # A failure blocks no prompt. Ordinary chat gets no text.
+            if selected is None:
+                return {}
+            return operations.hook_context(f"Engineering Skills gives no route for this prompt: {exc}. "
+                                           "Resolve this before an action that depends on the route.")
     if command.dreamon_args is not None:
         if dreamon_loop(command):
             return hook_reply(dict(status="BLOCKED", reason="Confirm a DreamOn loop in the trusted local terminal."))
@@ -823,7 +830,8 @@ def _hook_session(store, event):
 
     session = event.get("session_id")
     if (store.session is not None or not _identifier(session)
-            or event.get("hook_event_name") not in ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")
+            or event.get("hook_event_name") not in (
+                "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStart")
             or any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))):
         return store
     try:
@@ -842,6 +850,10 @@ def invoke(store, args):
         event = args.hook_event if hasattr(args, "hook_event") else read()
         from . import disclosure, incidents
 
+        if isinstance(event, dict) and event.get("hook_event_name") == "SubagentStart":
+            from .session_start import subagent_context
+
+            return subagent_context(event)
         if incidents.capture_host_result(store, event):
             return {}
         valid_prompt = (isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit"
@@ -982,6 +994,17 @@ def command_parser():
     return parser
 
 
+def _hook_event(args):
+    event = getattr(args, "hook_event", None)
+    return event if isinstance(event, dict) else {}
+
+
+def hook_failure(args, reason):
+    """Reply to a failed hook. The user sees a notice for a prompt. No other event gets a reply."""
+    if _hook_event(args).get("hook_event_name") == "UserPromptSubmit":
+        print(json.dumps(dict(systemMessage=f"Engineering Skills hook unavailable: {reason}"), ensure_ascii=False))
+
+
 def main(argv=None, *, dreamon_host=None):
     process_entry = argv is None
     tool_use_id = os.environ.pop("ENGINEERING_SKILLS_TOOL_USE_ID", None) if process_entry else None
@@ -1066,9 +1089,12 @@ def main(argv=None, *, dreamon_host=None):
             for child in value.get("conflict_notices", []):
                 print(child.get("notice", "Conflict " + str(child.get("id", "unknown"))), file=sys.stderr, flush=True)
         wire = json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n"
+        if value == {} and _hook_event(args).get("hook_event_name") == "SubagentStart":
+            wire = ""
         print(wire, end="")
         failed = exit_code(args.action, value)
-        return failed
+        # A host reads exit code 2 of a hook as a block of the prompt or as an order to continue after Stop.
+        return 0 if args.action == "hook" else failed
     except (
         ValueError,
         KeyError,
@@ -1092,7 +1118,17 @@ def main(argv=None, *, dreamon_host=None):
         observed = getattr(exc, "_engsk_observed", False)
         wire = json.dumps(diagnostic) + "\n"
         print(wire, file=sys.stderr, end="")
-        return 2
+        if args.action != "hook":
+            return 2
+        hook_failure(args, diagnostic.get("reason"))
+        return 0
+    except Exception as exc:
+        if args.action != "hook":
+            raise
+        failed = True
+        print(f"engineering hook: {type(exc).__name__}", file=sys.stderr)
+        hook_failure(args, type(exc).__name__)
+        return 0
     finally:
         if span is not None:
             span.finish(wire, failed or sys.exc_info()[0] is not None, token=token,

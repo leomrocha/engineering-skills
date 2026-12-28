@@ -769,6 +769,78 @@ def observed_hook(store, event=None):
     return "UNKNOWN"
 
 
+def claude_json(path):
+    """Read one Claude Code JSON file. An absent file gives an empty object. This module never writes these files."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return {}
+    value = JSON.decode(raw.decode("utf-8"))
+    require(type(value) is dict, "expected object")
+    return value
+
+
+def claude_hook_events(spec, accepts=lambda command: True):
+    """Return the events of `spec` that hold a command handler which `accepts` selects."""
+    hooks = spec.get("hooks", {})
+    require(type(hooks) is dict, "invalid hook configuration")
+    return [event for event in hooks
+            if any(accepts(str(handler.get("command", "")))
+                   for group in hook_groups(spec, event) for handler in group["hooks"])]
+
+
+def engineering_command(command):
+    return (all(word in command for word in ("launch.py", "harness", "hook")) or "codex_session_start.py" in command
+            or re.search(r"\beng_sk(\.py)?\b.*\bhook\b", command) is not None)
+
+
+def observed_claude_hooks(store):
+    """Report the Claude Code registration of this project. A file that cannot be read appears in `unread`."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    local_files = [store.project / ".claude/settings.json", store.project / ".claude/settings.local.json"]
+    sources, unread, enabled, disabled, settings_of = [], [], {}, False, {}
+
+    def read(path, load):
+        try:
+            return load(claude_json(path))
+        except (ValueError, KeyError, TypeError, OSError, AttributeError):
+            unread.append(str(path))
+            return None
+
+    for path in dict.fromkeys((home / "settings.json", *local_files)):
+        data = read(path, lambda value: (dict(value.get("enabledPlugins", {})), value.get("disableAllHooks"), value))
+        if data is None:
+            continue
+        enabled.update(data[0])
+        disabled = disabled if data[1] is None else data[1] is True
+        settings_of[path] = data[2]
+    for path in local_files:
+        if path in settings_of:
+            events = read(path, lambda value: claude_hook_events(value, engineering_command))
+            if events:
+                sources.append(dict(source=str(path), events=events))
+    registry = home / "plugins/installed_plugins.json"
+    installed = read(registry, lambda value: dict(value.get("plugins", {}))) or {}
+    for plugin, value in enabled.items():
+        if not plugin.startswith(ENGINEERING_PLUGIN_PREFIX) or value is not True:
+            continue
+        rows = installed.get(plugin)
+        rows = [row for row in rows if type(row) is dict and isinstance(row.get("installPath"), str)
+                and row.get("projectPath") in (None, str(store.project))] if type(rows) is list else []
+        if not rows:
+            unread.append(f"{registry}: {plugin}")
+        for row in rows:
+            path = Path(row["installPath"]) / "hooks/hooks.json"
+            events = read(path, claude_hook_events)
+            if events is not None:
+                sources.append(dict(source=str(path), plugin=plugin, version=row.get("version", "UNKNOWN"), events=events))
+    events = list(dict.fromkeys(event for row in sources for event in row["events"]))
+    registration = ("disabled by disableAllHooks" if disabled else "registered" if events
+                    else "UNKNOWN" if unread else "not registered")
+    return dict(registration=registration, events=events, sources=sources, host_delivery="UNKNOWN",
+                **({"unread": unread} if unread else {}))
+
+
 def observed_session_hook(store, state=None):
     from harness.session_start import ROUTER, permission, verified_runtime
     from harness.state import project_binding
