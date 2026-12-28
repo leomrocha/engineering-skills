@@ -6,7 +6,7 @@
 |---|---|---|---|---|
 | Codex CLI | `AGENTS.md`, `.agents/skills` | `codex-cli` | Pass: official CLI install fixture; static `debug prompt-input` distinguished ON/OFF files | Installed at `/opt/codex/bin/codex`; no model task run, no activation claim |
 | Claude Code CLI | `CLAUDE.md`, `.claude/skills` | `claude-code` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
-| Pi CLI | Agent Skills directories; AGENTS.md context files | `pi` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
+| Pi CLI | Agent Skills directories; `AGENTS.md` context files; project MCP configuration | `pi` | Pass: official CLI target installed and byte-verified in a disposable project | Current local qualification below; automatic retrieval, consumer use, complete accounting and checked delegation remain separate checks |
 | OpenCode CLI | `AGENTS.md`; native and `.agents/skills` compatibility sources | `opencode` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
 | Gemini CLI | `GEMINI.md`; workspace `.agents/skills` alias | `gemini-cli` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
 | GitHub Copilot CLI | Project skills under `.github/skills`, `.claude/skills`, or `.agents/skills`; `.github/copilot-instructions.md` | `copilot-cli` | Pass: official CLI target installed and byte-verified in disposable project | Host executable unavailable; not launch-tested |
@@ -40,6 +40,7 @@ Current live validation covers Codex. Other client rows describe documented inte
 | Codex app-server stdio | 0.162.1 | LIVE PASS for the approved one-file edit | The model read the fixture and used a test tool constrained to the approved file and replacement. Shell access stayed read-only. The before-and-after hashes showed exactly one changed file. This covers the stdio test harness. |
 | Claude Code CLI | 2.1.241 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
 | Pi CLI | 0.84.4 | STATIC ONLY | Seven project skills were installed. Pi's offline RPC command list showed zero project skills in an unapproved fixture. Pi gates project skills behind project trust. See the Linux checks below for one-run approval and execution. |
+| Pi CLI | 1.12.0 | LIVE PARTIAL | Project MCP `engineering-knowledge` connected with 23 tools. The Pi integration tests exercised lifecycle receipts, action tools, trust boundaries and the session view. One parent session recorded four child assistant usage records and `67,036` parent-plus-child tokens. |
 | OpenCode CLI | 2.2.7 | STATIC ONLY | Version observed with isolated local state. The Skills CLI fixture checks installation. Live task receipts require a user-run client session. |
 | Gemini CLI | Unavailable from version probe | STATIC ONLY | The Skills CLI fixture checks installation. The local client version probe timed out. |
 | GitHub Copilot CLI, Zed, Kiro | Executable unavailable on PATH | STATIC ONLY | The Skills CLI fixture checks the target files. Client startup and task execution require the respective client. |
@@ -103,3 +104,9 @@ Pi `0.75.5`, Node `26.4.0`, macOS. The host had its own home, configuration and 
 | Real model, another Pi version, Linux, the terminal screen of Pi | None | None | Not run |
 
 The earlier static check of Pi `0.84.4` used another computer. On Linux with Node `24.11.1`, the installed Pi `0.84.4` and the extension ran the three calculations against the local synthetic server. Pi included the project skill with `--approve` and excluded it with `--no-approve` or `--no-skills`. The test used a disposable project. A stopped tool call left an interrupted result. Pi recorded the abort as `error` with the message `This operation was aborted`. The view preserved the host's stop reason and later read the verified result from the journal.
+
+## Current Pi qualification
+
+Pi `1.12.0` registered the project-scoped `engineering-knowledge` MCP server from `.pi/mcp.json`. `pi mcp list --json` reported the server `connected`, with no errors and 23 exposed tools. A `list_kbs` call returned four knowledge-base entries. The Pi extension recorded `agent_settled` and finalized `tool_completed` receipts. `tests/test_pi_execution.py` exercised those receipt states, trust boundaries and parent-session child-usage projection. The recorded parent-session view contained four child assistant usage records and `67,036` parent-plus-child tokens.
+
+This qualification does not establish automatic retrieval selection, a retrieved result's consumption by an ordinary task, complete usage accounting, or a checked Engineering Skills delegation through a Pi child. The delegation action-service interface remains absent. The trusted operator terminal prepares an assignment and checks its return with `eng_sk delegate --check`.
