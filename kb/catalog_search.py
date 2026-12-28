@@ -202,6 +202,7 @@ def _page_receipt(result, databases, catalog, args, before):
             stable = False
         version = (alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause'),
                    *([state['corrected'].get('searched')] if state.get('corrected') else []),
+                   *([['common words', *(row['word'] for row in state['common_words'])]] if state.get('common_words') else []),
                    *([info['_copy'].identity()] if info.get('_copy') else []))
         semantic = state.get('semantic')
         # A page of the joined search continues only with the same vectors.
@@ -252,7 +253,7 @@ REFERENCE_FIELDS = (
 SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
-    'words', 'subject_words_omitted', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason', 'corrected',
+    'words', 'subject_words_omitted', 'common_words', 'count_is_minimum', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason', 'corrected',
     'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy', 'subset',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
@@ -1436,6 +1437,7 @@ def exact_matches(db, term, exact, lexical, match, vectors):
 
 # The rank of a match gives 1/(RANK_BASE+rank) points, so lists with values of different scales join.
 RANK_BASE = 60
+FIRST_MATCHES = 1_000     # a list of word matches first gives this number of them, or all matches of a longer page
 # States of a source that repeat for the same query and the same files.
 REPEATABLE = {'kind-unsupported', 'unsupported-mode', 'discovery-unavailable', 'discovery-filter-unsupported', 'annotation-filter-unsupported',
               'media-annotation-filter-unsupported', 'private-annotation-filter-unsupported', 'private-filter-unsupported',
@@ -1475,6 +1477,7 @@ class Ranking:
         self.position, self.later, self.final, self.roles = 0, [], [], {}
         self.words, self.similarity, self.hits, self.match, self.index = {}, {}, None, None, None
         self.word_rules = {}        # key -> the word rule of the match
+        self.beyond = 0             # the word matches after the last one of the order. Another search reads them for a later page
         self.corrected = ()         # the keys of the matches of the corrected text
         # A search with further models: (label, similarity by key in the order of the model) of each answering model, and
         # the place of each word match in its list.
@@ -1483,7 +1486,11 @@ class Ranking:
         self.lock = threading.Lock()
 
     def __len__(self):
-        return len(self.order)
+        return len(self.order) + self.beyond
+
+    def reaches(self, count):
+        """True when the order holds each of the first count places."""
+        return not self.beyond or count <= len(self.order)
 
     def movable(self, row):
         return row[1] == 'discovery' and self.pages[row[4][1]][1] != 1.0
@@ -1895,7 +1902,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     None,fallback,word_rules)
         if language and language.casefold()!='und' and state.get('index') in {'ready','stale-with-changes'}:
             unknown,_=search_recovery.word_index(db).match_keys(db,alias,{**local_args,'language':'und'},source_deadline[0],changes=True)
-            if unknown.rows: state['language_unknown']=len(unknown.rows)
+            if unknown.total: state['language_unknown']=unknown.total
         return ([(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state,
                 {record_key(*key):rule for key,rule in hits.rules.items()})
 
@@ -1936,8 +1943,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return [*([other,args.get('_versions',{}).get(other)] for other in selected if other!=alias),
                 *([other,_file_revision(index) if (index:=_cache_path(path)).is_file() else None] for other,path in files.items())]
 
-    def search_source(db,alias,info):
-        """Return the ranking and the state of one source."""
+    def search_source(db,alias,info,first_only=True):
+        """Return the ranking and the state of one source. With first_only, a list of word matches alone can hold its first ones only."""
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
         if 'media_record' in info.get('tools',[]):supported.add('media')
         pages_known='discovery_record' in info.get('tools',[])
@@ -2129,6 +2136,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if mode=='typo': correct()
         if word_kinds and mode!='semantic':
             word_args={**local_args,'mode':'auto' if mode=='hybrid' else mode}
+            if first_only and mode=='auto' and offset+count<2**62 and not args.get('_identities') and not exact_first(term) and not (match and match['rows']):
+                # No other list joins the word matches, so their order is the order of the reply.
+                word_args['_window']=max(FIRST_MATCHES,offset+count)
             lexical,hits,lexical_state,word_rules=word_matches(db,alias,word_args,mode=='hybrid' and len(term.split())>=3)
             if lexical_state.get('index_cause'):
                 causes.append(lexical_state['index_cause'])
@@ -2222,6 +2232,21 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                         raise
                     skip('name-order-incomplete','the time limit ended the comparison of the request with the names and the texts of the records')
                 db.set_progress_handler(lambda:int(source_stopped()),1000)
+            if hits is not None and hits.total>len(hits.rows) and named:
+                # The record that the request names comes first, and it can stand after the first matches.
+                shown={row[0] for row in lexical}
+                for level in sorted({level for level,_ in named.values()},reverse=True):
+                    keys={key for key,(own,_) in named.items() if own==level}
+                    if keys&shown: break
+                    found,state=search_recovery.word_index(db).match_keys(db,alias,{
+                        **word_args,'_window':None,'_records':[[kind,str(ident)] for kind,ident,_ in keys]},source_deadline[0],changes=True)
+                    if state.get('index')!='ready': raise sqlite3.OperationalError('interrupted')
+                    row=next((row for row in found.rows if record_key(*row[2:5]) in keys),None)
+                    if row:
+                        key=record_key(*row[2:5])
+                        lexical.append((key,row[5],row));hits.rows.append(row)
+                        hits.rules[row[2:5]]=word_rules[key]=found.rules[row[2:5]]
+                        break
             ranking=rank_source(db,lexical,match,vectors,filters,private,weight if mode in {'semantic','hybrid'} else 1,
                                 exact,answers,first,named,request_share(term))
         if not vector_models and args.get('mode') in {None,'','hybrid'} and re.search(r'[^\W_]',term) and not (
@@ -2242,6 +2267,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 reason=f"None of the first {len(nearest)} records of {semantic_state.get('model')} holds a word of the query."
             if reason:
                 ranking.little=reason,vector_kinds or word_kinds+(['discovery'] if pages_known and wants('discovery') else [])
+        if hits is not None: ranking.beyond=hits.total-len(hits.rows)
         ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip(),rules={})
         if 'role_text' in args:ranking.match['role_text']=args['role_text']
         ranking.word_rules=word_rules
@@ -2286,9 +2312,11 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                     *lexical_state.get('subject_words_omitted',())]))
         if omitted:
             state['subject_words_omitted']=omitted
+        if lexical_state.get('common_words'):
+            state.update(common_words=lexical_state['common_words'],count_is_minimum=True)
         word_counts={}
         for part in (lexical_state,discovery_state or {}):
-            for rule,count in part.get('words',{}).items(): word_counts[rule]=word_counts.get(rule,0)+count
+            for rule,held in part.get('words',{}).items(): word_counts[rule]=word_counts.get(rule,0)+held
         if word_counts:
             state['words']=word_counts
         unknown=sum(part.get('language_unknown',0) for part in (lexical_state,discovery_state or {}))
@@ -2383,7 +2411,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                              ('page_size','offset','link_offset','snapshot','detail','sources','time_limit','reply_bytes','excerpt_size',
                               'related_limit','related_offset','recovery_limit','recovery_offset')}])
             joined=key and _token([key,other_versions(alias)])
-            ranking,state=_known_ranking(key) or _known_ranking(joined) or search_source(db,alias,info)
+            known_order=_known_ranking(key) or _known_ranking(joined)
+            ranking,state=(known_order if known_order and known_order[0].reaches(offset+count) else
+                           search_source(db,alias,info,first_only=not known_order))
             if not args.get('_identities'):
                 with limited([db],source_stopped):
                     ranking.advance(db,min(len(ranking),offset+count))
@@ -2605,6 +2635,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if state.get('subject_words_omitted'):
             action=' '.join(filter(None,(action,'Records that hold only some of the subject words are outside this result. '
                                                 'A call for each word of subject_words_omitted finds them.')))
+        if state.get('common_words'):
+            action=' '.join(filter(None,(action,'The count is a minimum. A record that holds of the subject words only '+' or '.join(
+                f"{row['word']} (in {row['documents']} records)" for row in state['common_words'])+' is outside this result, because '
+                'these words stand in very many records. A call with one of these words alone finds its records.')))
         semantic=state.get('semantic') or {}
         if semantic.get('count',0)<semantic.get('total',0):
             action=' '.join(filter(None,(action,f"The vectors give the {semantic['count']} nearest of {semantic['total']} records. "

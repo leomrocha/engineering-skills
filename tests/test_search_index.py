@@ -4,6 +4,7 @@ import os
 import json
 from pathlib import Path
 import random
+import re
 import sqlite3
 import sys
 import tempfile
@@ -13,6 +14,8 @@ from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'kb'))
+import catalog_search
+import search_index
 from catalog_search import search_kbs
 from mcp_catalog import catalog_dispatch, capabilities, records
 from mcp_catalog import CATALOG_TOOLS
@@ -65,6 +68,110 @@ def make_source(path):
     db.execute("INSERT INTO media_segment(segment_id,media_reference_id,segment_type,language,text) "
                "VALUES('MS-URI','M-URI','caption','en','Figure URI caption')")
     db.commit();db.close()
+
+
+def steps_of(db, call):
+    """The result of a call and the count of the steps of SQLite on one connection."""
+    steps=[0]
+    db.set_progress_handler(lambda:steps.__setitem__(0,steps[0]+1),1)
+    try: return call(),steps[0]
+    finally: db.set_progress_handler(None,0)
+
+
+class ManyMatches(unittest.TestCase):
+    """The first matches, the count and the later pages of words that very many records hold."""
+
+    def setUp(self):
+        work=tempfile.TemporaryDirectory();self.addCleanup(work.cleanup)
+        root=Path(work.name);path=root/'source.sqlite3'
+        make_source(path)
+        with closing(sqlite3.connect(path)) as db,db:
+            db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                           "VALUES(?,'section','definition',?,'test','','active','fixture')",
+                           [(f'T-{number:03}','type '*(number%4+1)+f'of part number {number}'+(' insulin' if number%40==0 else '')) for number in range(200)])
+            db.execute("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                       "VALUES('Z-NAME','section','definition','type','test','','active','fixture')")
+            db.executemany("INSERT INTO kb_fact VALUES(?,'urn:part:seal','urn:hasLabel',?,?)",
+                           [(f'F-{number:03}',f'type of value {number}','fr' if number%2 else None) for number in range(60)])
+        env=patch.dict(os.environ,XDG_CACHE_HOME=str(root/'cache'),PYTHONDONTWRITEBYTECODE='1')
+        env.start();self.addCleanup(env.stop)
+        build_index(path)
+        self.db=sqlite3.connect(path.as_uri()+'?mode=ro',uri=True);self.addCleanup(self.db.close)
+        self.db.row_factory=sqlite3.Row
+
+    def ask(self,**args):
+        catalog={'fixture':{'tools':['statements','statement_source','facts']}}
+        reply=search_kbs({'fixture':self.db},catalog,{'mode':'auto','page_size':10,**args},
+                         catalog_dispatch(catalog,lambda db,name,args:{'result':[]}),records)
+        return [row['id'] for row in reply['matches']],reply
+
+    def test_a_page_of_the_word_search_reads_its_own_rows_and_keeps_the_count(self):
+        complete,_=search_index.match_keys(self.db,'fixture',{'term':'type'})
+        self.assertEqual(len(complete.rows),261)
+        for offset in (0,30,255):
+            with self.subTest(offset=offset),patch.object(search_index,'Hits',wraps=search_index.Hits) as hits:
+                rows,state=search(self.db,'fixture',{'term':'type','page_size':10,'offset':offset})
+                self.assertEqual([(row['kind'],row['id']) for row in rows],[row[2:4] for row in complete.rows[offset:offset+10]])
+                self.assertEqual((state['total'],state['has_more']),(261,offset<251))
+                self.assertLessEqual(max(len(call.args[0]) for call in hits.call_args_list),offset+10 if offset<251 else 261)
+
+    def test_each_page_and_the_count_stay_with_a_part_of_the_matches(self):
+        for asked in ({'term':'type'},{'term':'type','kinds':['fact']},{'term':'type of part'},{'term':'type','language':'fr'},{'term':'part number'}):
+            with patch.object(catalog_search,'FIRST_MATCHES',10_000):
+                expected=[self.ask(**asked,offset=offset) for offset in range(0,280,10)]
+            catalog_search.RANKINGS.clear()
+            with patch.object(catalog_search,'FIRST_MATCHES',5):
+                for offset in (0,10,200,20,250,270):
+                    with self.subTest(asked=asked,offset=offset):
+                        found,reply=self.ask(**asked,offset=offset)
+                        before,complete=expected[offset//10]
+                        self.assertEqual(found,before)
+                        self.assertEqual(reply['page']['total'],complete['page']['total'])
+                        self.assertEqual(reply['sources'][0].get('language_unknown'),complete['sources'][0].get('language_unknown'))
+            catalog_search.RANKINGS.clear()
+
+    def test_the_record_that_the_request_names_comes_first_from_outside_the_first_matches(self):
+        with patch.object(catalog_search,'FIRST_MATCHES',3):
+            found,reply=self.ask(term='type',page_size=3,kinds=['statement'])
+        self.assertEqual(found[0],'Z-NAME')
+        self.assertEqual(reply['page']['total'],201)
+
+    def test_a_common_word_selects_no_record_alone_and_the_reply_says_so(self):
+        question={'term':'insulin type','mode':'question'}
+        complete,state=search_index.match_keys(self.db,'fixture',question)
+        self.assertNotIn('common_words',state)
+        self.assertEqual(len(complete.rows),261)
+        with patch.object(search_index,'COMMON_DOCUMENTS',50):
+            part,state=search_index.match_keys(self.db,'fixture',question)
+        rare={'T-000','T-040','T-080','T-120','T-160'}
+        self.assertEqual({row[3] for row in part.rows},rare)
+        self.assertEqual([row[3] for row in part.rows],[row[3] for row in complete.rows if row[3] in rare])
+        scores={row[3]:row[5] for row in complete.rows}
+        for row in part.rows: self.assertAlmostEqual(row[5],scores[row[3]],places=9)
+        self.assertEqual((state['common_words'],state['count_is_minimum']),([{'word':'type','documents':261}],True))
+
+    def test_words_that_are_all_common_select_their_records(self):
+        with patch.object(search_index,'COMMON_DOCUMENTS',50):
+            for term,count in (('type',261),('type of part',263)):
+                hits,state=search_index.match_keys(self.db,'fixture',{'term':term,'mode':'question'})
+                self.assertEqual((len(hits.rows),state.get('common_words')),(count,None))
+
+    def test_the_reply_names_the_common_words_and_the_call_that_finds_their_records(self):
+        with patch.object(search_index,'COMMON_DOCUMENTS',50):
+            _,reply=self.ask(term='insulin type absentword')
+        source=reply['sources'][0]
+        self.assertEqual((source['common_words'],source['count_is_minimum']),([{'word':'type','documents':261}],True))
+        self.assertIn('type (in 261 records)',source['action'])
+
+    def test_the_names_of_the_entities_of_the_facts_are_read_one_time(self):
+        plan=[]
+        class Read:
+            def execute(_,sql,values=()):
+                if 'FROM kb_fact f' in sql: plan.extend(row[3] for row in self.db.execute('EXPLAIN QUERY PLAN '+sql,values))
+                return self.db.execute(sql,values)
+        texts={row[1]:row for row in search_index._documents(Read(),kinds=('fact',))}
+        self.assertIn('渡りあご工法',str(texts['F-JA']))
+        self.assertEqual(len(re.findall(r'(?:SCAN|SEARCH) (?:kb_lexical_form|lf|f2|l)\b',' ; '.join(plan))),1,plan)
 
 
 class SearchIndexTests(unittest.TestCase):

@@ -108,6 +108,34 @@ def _fts_groups(groups):
                         for group in groups)
 
 
+# A question joins its words with OR. A word in more documents than COMMON_DOCUMENTS, and in COMMON_RATIO times more than the
+# rarest stored word of the question, selects no document alone. It still counts in the score of each match.
+COMMON_DOCUMENTS, COMMON_RATIO = 100_000, 10
+
+
+def _documents_with(index, word, begins):
+    """The count of the documents with a word, or an upper limit for the words that begin with it."""
+    return index.execute('SELECT coalesce(sum(documents),0) FROM search_term WHERE ' + ('term>=? AND term<?' if begins else 'term=?'),
+                         (word, word + '\U0010ffff') if begins else (word,)).fetchone()[0]
+
+
+def common_words(index, groups) -> dict:
+    """The common words of one group of words that any match can satisfy: {(word, begins): count of its documents}."""
+    if len(groups) != 1 or len(groups[0]) < 2:
+        return {}
+    counts = {item: _documents_with(index, *item) for item in groups[0]}
+    least = max(COMMON_DOCUMENTS, COMMON_RATIO * min(filter(None, counts.values()), default=0))
+    return {item: count for item, count in counts.items() if count > least}
+
+
+def _fts_common(group, common):
+    """The match of the documents with a word that is not common. bm25 gives two times the score of the match of all words:
+    each word stands two times in the expression, and bm25 adds the parts of all words of a document."""
+    rare = _fts_groups([[item for item in group if item not in common]])
+    more = _fts_groups([[item for item in common for _ in range(2)]])
+    return f'{rare} AND ({rare} OR {more})'
+
+
 def _cache_path(source: Path) -> Path:
     root = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "engineering-skills" / "kb-search"
     digest = hashlib.sha256(str(source.resolve()).encode()).hexdigest()[:24]
@@ -234,6 +262,7 @@ def _documents(source: sqlite3.Connection, only: dict | None = None, kinds=None)
         fact_columns={row[1] for row in source.execute('PRAGMA table_info(kb_fact)')}
         annotation_column='f.annotations' if 'annotations' in fact_columns else "''"
         parameters=values("fact")
+        # The names of the entities stand in one part of the statement: the subject and the object of a fact read the same rows.
         if not {"kb_meaning", "kb_meaning_form", "kb_lexical_form"} <= tables:
             forms=empty.replace('statement_id','entity_id')
         elif only is None:
@@ -245,15 +274,15 @@ def _documents(source: sqlite3.Connection, only: dict | None = None, kinds=None)
             # and CROSS JOIN keeps the planner from a scan of every written form.
             entities=json.dumps(sorted({entity for row in source.execute(
                 "SELECT subject,object FROM kb_fact"+chosen("fact","fact_id"),parameters) for entity in row if entity}))
-            parameters=(entities,entities,*parameters)
+            parameters=(entities,*parameters)
             forms=("SELECT entity_id,group_concat(written_form,char(31)) AS labels,group_concat(language,',') AS languages "
                    "FROM (SELECT m.entity_id,lf.written_form,lf.language FROM kb_meaning m "
                    "CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form lf USING(form_id) "
                    "WHERE m.entity_id IN (SELECT value FROM json_each(?)) "
                    "ORDER BY m.entity_id,mf.meaning_id,mf.form_id) GROUP BY entity_id")
-        query=("SELECT f.fact_id,f.subject,f.predicate,f.object,f.language,v.labels,v.languages,"
-               "o.labels,o.languages,"+annotation_column+" FROM kb_fact f LEFT JOIN ("+forms+") v ON v.entity_id=f.subject "
-               "LEFT JOIN ("+forms+") o ON o.entity_id=f.object "+
+        query=("WITH named AS MATERIALIZED ("+forms+") SELECT f.fact_id,f.subject,f.predicate,f.object,f.language,v.labels,v.languages,"
+               "o.labels,o.languages,"+annotation_column+" FROM kb_fact f LEFT JOIN named v ON v.entity_id=f.subject "
+               "LEFT JOIN named o ON o.entity_id=f.object "+
                chosen("fact","f.fact_id")+"ORDER BY f.fact_id")
         from annotation_schema import public_annotations
         for ident, subject, predicate, obj, lang, form_labels, form_languages, object_labels, object_languages, raw_annotations in source.execute(query,parameters):
@@ -855,7 +884,8 @@ def read_changes(source):
 class Hits:
     """All matches of one query in one source, in their order. A row is (layer, row number, kind, ID, revision, score)."""
 
-    def __init__(self, rows=(), mode='auto', term='', tokens=(), rules=None):
+    def __init__(self, rows=(), mode='auto', term='', tokens=(), rules=None, total=None):
+        self.total = len(rows) if total is None else total      # all matches. rows can hold the first ones only (_window)
         # rules: the word rule of each match by (kind, ID, revision). tokens: words of the query, for each rule or for all.
         self.rows, self.mode, self.term, self.tokens, self.rules = rows, mode, term, tokens, rules or {}
 
@@ -970,6 +1000,11 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
     """Return every match of a query as Hits, and the state of the source. No count limits the matches.
 
     changes=True also answers from an index that is older than its source, together with the changed records.
+    args['_window'] asks for the first matches only, in the mode auto. The word index then orders and counts the matches, and
+    Hits.total holds their count. The reply holds more rows when the first ones need another way.
+    args['_records'] holds (kind, ID) pairs. The reply then holds the matches among them, in their order.
+
+    The state names common_words when a question also holds a rarer word: a record that holds common words only is no match.
     """
     started=time.monotonic()
     validate_annotation_filters(args.get('annotation_filters',{}))
@@ -1017,6 +1052,15 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
             channel='fts';query=_typo_query([partial(reader,number) for number in layers],term,stopped)
             if query is None: return failed()
         if stopped(): return failed()
+        if kinds:
+            # A condition that each record satisfies costs one comparison for each match.
+            others_held=False
+            for number in layers:
+                with reader(number) as layer:
+                    if layer is None: return failed()
+                    others_held=others_held or any(layer.execute('SELECT 1 FROM search_meta WHERE kind=? LIMIT 1',(kind,)).fetchone()
+                                                   for kind in sorted(KINDS-set(kinds)))
+            if not others_held: kinds=None
         filters,params=_conditions(args,kinds,language,subject)
         annotation_filters=args.get('annotation_filters') or {}
         filter_only=not term.strip()        # without a term, the filters alone select the records
@@ -1089,8 +1133,59 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                 return [row for _,_,row in sorted(((rank,number,row) for number,part in enumerate(found)
                                                    for rank,row in enumerate(part)),key=lambda item:item[:2])]
             return sorted(found[0]+found[1],key=lambda row:(row[2],row[3],type(row[4]) is str,row[4] or 0))
-        rows=answer(sql,values,ranked,scan)
+        def first_matches(size):
+            """The first matches of the rules that need each word: (rows, rules, counts, tokens, True for more records with some
+            of the words). None when the usual way has to read them."""
+            whole=[step for step in steps if step[0] not in (ANY,ANY_BEGINNING)]
+            if changed is not None or any(len(groups)>FIRST_WORDS or any(_unspaced(word) for group in groups for word,_ in group)
+                                          for _,groups in steps):
+                return None
+            held=' JOIN search_meta m ON m.rowid=search_fts.rowid' if filters else ''
+            where=' WHERE search_fts MATCH ?'+''.join(' AND '+item for item in filters)
+            if min(sum(_documents_with(index,*item) for item in group) for group in whole[-1][1])<=size: return None
+            # Each rule accepts the matches of the rule before it, so the difference of two counts gives its own matches.
+            totals,rows,rules=[],[],{}
+            for rule,groups in whole:
+                if len(rows)>=size:
+                    totals.append(index.execute('SELECT count(*) FROM search_fts'+held+where,(_fts_groups(groups),*params)).fetchone()[0])
+                    continue
+                # The score decides first, so only the matches up to the last score of the page need their identity.
+                total=0
+                for *row,total in index.execute(
+                        'WITH hits AS MATERIALIZED (SELECT search_fts.rowid AS id,bm25(search_fts,8.0,5.0,1.0,6.0,4.0) AS score '
+                        'FROM search_fts'+held+where+') SELECT m.rowid,m.kind,m.ident,m.revision,hits.score,(SELECT count(*) FROM hits) '
+                        'FROM hits CROSS JOIN search_meta m ON m.rowid=hits.id WHERE hits.score<=(SELECT max(score) FROM '
+                        '(SELECT score FROM hits ORDER BY score LIMIT ?)) '
+                        "ORDER BY hits.score,m.kind,m.ident,typeof(m.revision)='text',coalesce(m.revision,0) LIMIT ?",
+                        (_fts_groups(groups),*params,size,size)).fetchall():
+                    if tuple(row[1:4]) not in rules and len(rows)<size:
+                        rules[tuple(row[1:4])]=rule
+                        rows.append((0,*row))
+                totals.append(total)
+            if totals[-1]<=size: return None
+            more=any(index.execute('SELECT 1 FROM search_fts'+held+where+' LIMIT 1',
+                                   (f'({_fts_groups(groups)}) NOT ({_fts_groups(whole[-1][1])})',*params)).fetchone()
+                     for rule,groups in steps if rule in (ANY,ANY_BEGINNING))
+            return (rows,rules,{rule:total-before for (rule,_),total,before in zip(whole,totals,[0,*totals])},
+                    {rule:[word for group in groups for word,_ in group] for rule,groups in whole},more)
+        chosen=None
+        if '_records' in args:
+            chosen=[row[0] for row in index.execute('SELECT m.rowid FROM json_each(?) j CROSS JOIN search_meta m '
+                    "ON m.kind=j.value->>0 AND m.ident=j.value->>1",(json.dumps(sorted(args['_records'])),))]
+            steps=[step for step in steps if step[0] not in (ANY,ANY_BEGINNING)]
+            filters.append('m.rowid IN (SELECT value FROM json_each(?))');params.append(json.dumps(chosen))
+        if args.get('_window') and steps and channel=='fts' and not filter_only:
+            found=first_matches(args['_window'])
+            if found:
+                rows,rules,counts,tokens,more=found
+                total=sum(counts.values())
+                return Hits(rows,mode,term,tokens,rules,total),dict(
+                    kb=alias,index='ready',count=total,has_more=False,elapsed_ms=(time.monotonic()-started)*1000,words=counts,
+                    **({'subject_words_omitted':[word for word,_ in dict(steps)[ANY][0]]} if more else {}))
+        # The loop over the word rules reads the matches of a question.
+        rows=[] if (mode=='question' or chosen is not None) and channel=='fts' else answer(sql,values,ranked,scan)
         if rows is None: return failed()
+        common={}
         rules={};counts={};omitted=[];tokens={}        # rules: the first rule of each match
         def add(rule,new):
             """Append the matches that no earlier rule gave."""
@@ -1112,10 +1207,18 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                             return True
             return False
         def words(groups):
+            # The row numbers find a match without the score of each other match.
+            if chosen is not None and not index.execute('SELECT 1 FROM search_fts WHERE search_fts MATCH ? AND rowid IN '
+                                                        '(SELECT value FROM json_each(?)) LIMIT 1',(_fts_groups(groups),json.dumps(chosen))).fetchone():
+                return []
             match=' WHERE '+' AND '.join(filters) if filters else ''
-            return answer('WITH hits AS (SELECT rowid,bm25(search_fts,8.0,5.0,1.0,6.0,4.0) AS score FROM search_fts '
-                          'WHERE search_fts MATCH ?) SELECT m.rowid,m.kind,m.ident,m.revision,hits.score '
-                          'FROM hits JOIN search_meta m ON m.rowid=hits.rowid'+match,(_fts_groups(groups),*params),True)
+            often=common_words(index,groups)
+            common.update((word,count) for (word,_),count in often.items())
+            query=_fts_common(groups[0],often) if often else _fts_groups(groups)
+            return answer(f'WITH hits AS (SELECT rowid,bm25(search_fts,8.0,5.0,1.0,6.0,4.0){"/2" if often else ""} AS score FROM search_fts '
+                          'WHERE search_fts MATCH ?'+(' AND +rowid IN (SELECT value FROM json_each(?))' if chosen is not None else '')+
+                          ') SELECT m.rowid,m.kind,m.ident,m.revision,hits.score FROM hits JOIN search_meta m ON m.rowid=hits.rowid'+match,
+                          (query,*([json.dumps(chosen)] if chosen is not None else []),*params),True)
         def runs(groups):
             """The matches inside a run of a script without spaces. The word index keeps such a run as one word."""
             several=len(groups)==1 and len(groups[0])>1
@@ -1146,7 +1249,7 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                     if stopped(): return failed()
                     counts[rule]=0
                     continue
-                new=words(groups) if number else first
+                new=words(groups) if number or mode=='question' or chosen is not None else first
                 inside=None if new is None else runs(groups)
                 if inside is None: return failed()
                 add(rule,new);add(rule,inside)
@@ -1158,6 +1261,8 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
                     elapsed_ms=(time.monotonic()-started)*1000)
         if counts: result['words']=counts
         if omitted: result['subject_words_omitted']=omitted
+        if common:
+            result.update(common_words=[dict(word=word,documents=count) for word,count in sorted(common.items())],count_is_minimum=True)
         if changed is not None:
             result.update(outcome='complete',index_cause='stale',changed_records=changed.count,
                           changes_exact=changed.exact)
@@ -1195,7 +1300,7 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
     limit=args.get('page_size',20);offset=args.get('offset',0)
     if type(limit) is not int or limit<1: raise ValueError('page_size must be a positive integer')
     if type(offset) is not int or not 0<=offset<2**63: raise ValueError('offset must be nonnegative')
-    hits,state=match_keys(source,alias,args,deadline)
+    hits,state=match_keys(source,alias,{'_window':offset+limit,**args},deadline)
     page=hits.rows[offset:offset+limit]
     texts=hits.fields(source,page) if page else {}
     output=[]
@@ -1203,7 +1308,7 @@ def search(source: sqlite3.Connection, alias: str, args: dict, deadline: float |
         fields,matched=texts.get((kind,ident,revision),(dict.fromkeys(FIELDS[1:],''),[]))
         output.append(dict(kind=kind,id=ident,revision=revision,score=float(score),matches=matched,fields=fields))
     if state['index']=='ready':
-        state.update(count=len(output),total=len(hits.rows),has_more=len(hits.rows)>offset+len(output))
+        state.update(count=len(output),total=hits.total,has_more=hits.total>offset+len(output))
     return output,state
 
 

@@ -8,12 +8,14 @@ stored_path names a file of the user cache that keeps a checked or a derived val
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 import hashlib
 import os
 from pathlib import Path
 import threading
 
 MAX_ENTRIES = 320       # one file needs about 10 values; a changed file replaces its values under the same keys
+LIST_ENTRIES = 4_000    # kept totals and places of the lists of one file; a list without an entry reads its keys again
 _VALUES: dict = {}
 _LOCK = threading.Lock()
 
@@ -95,3 +97,63 @@ def file_value(db, name, make):
                 del _VALUES[next(iter(_VALUES))]
             _VALUES[path, name] = stamp, value
     return value
+
+
+def _list_entries(db):
+    """The totals and the places of the lists of one state of the file."""
+    return file_value(db, 'lists', lambda _: OrderedDict())
+
+
+def _keep_entry(entries, name, value):
+    with _LOCK:
+        entries[name] = value
+        entries.move_to_end(name)
+        while len(entries) > LIST_ENTRIES:
+            entries.popitem(last=False)
+
+
+def _all_rows(db):
+    return lambda sql, values: db.execute(sql, values).fetchall()
+
+
+def list_total(db, sql, values, read=None):
+    """The number that a count query gives. read(sql, values) returns its rows, and no row when a time limit ends the read."""
+    entries, name = _list_entries(db), (sql, *values)
+    if name not in entries:
+        rows = (read or _all_rows(db))(sql, values)
+        if not rows:
+            return None
+        _keep_entry(entries, name, rows[0][0])
+    return entries[name]
+
+
+def list_rows(db, select, source, key, where='', values=(), limit=-1, offset=0, *, first='', first_values=(), place=None, read=None):
+    """The rows of one page of a list in the order of its key: from offset, at most limit, -1 for each row.
+
+    A page starts after the last key of the page before it. The process keeps this key, so the next page reads its own rows
+    only. For another offset the call reads the keys of the rows before the page, and not their joined tables.
+    select gives the columns and all tables. source names the one table that holds the key and the columns of where. No other
+    table adds or removes a row. key holds the columns of a unique key, first a WITH part and first_values its values.
+    place(row) returns the key of a row, and read(sql, values) the rows of a query up to a time limit."""
+    read, columns = read or _all_rows(db), ','.join(key)
+    place = place or (lambda row: tuple(row[name.rpartition('.')[2]] for name in key))
+    entries, name = _list_entries(db), (first, select, columns, where, *first_values, *values)
+    order = f' ORDER BY {columns}'
+    after = None
+    if offset:
+        after = entries.get((name, offset))
+        if after is None:
+            # With LIMIT 1 beside the order, SQLite sorts the complete table and reads no index in its order.
+            before = read(f'{first}SELECT * FROM (SELECT {columns}{source}{where}{order} LIMIT 1000 OFFSET ?) LIMIT 1',
+                          (*first_values, *values, offset - 1))
+            if not before:
+                return []
+            after = tuple(before[0])
+        if None in after:       # no comparison finds the rows after a key without a value
+            return read(first + select + where + order + ' LIMIT ? OFFSET ?', (*first_values, *values, limit, offset))
+        marks = ','.join('?' * len(key))
+        where += (' AND ' if where else ' WHERE ') + (f'({columns})>({marks})' if len(key) > 1 else f'{columns}>?')
+    rows = read(first + select + where + order + ' LIMIT ?', (*first_values, *values, *(after or ()), limit))
+    if rows and len(rows) == limit:
+        _keep_entry(entries, (name, offset + limit), tuple(place(rows[-1])))
+    return rows

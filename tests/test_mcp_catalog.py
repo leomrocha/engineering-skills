@@ -693,6 +693,78 @@ TOOL_REQUIRED = {
 }
 
 
+class ListSteps(unittest.TestCase):
+    """The lists of a file read the records of the request, and not each written form."""
+
+    def setUp(self):
+        import search_index
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.path = Path(work.name).resolve() / 'forms.sqlite3'
+        self.count = 400
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executescript((KB / 'schema.sql').read_text())
+            db.executescript((KB / 'ontology.sql').read_text())
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc','Publisher','Guide')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('ed','doc','3','test','https://example.test/guide')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec','ed','5.2')")
+            db.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
+                           "VALUES(?,'sec','definition',?,'test','','active','fixture')", [(f's-{n}', f'text {n}') for n in range(20)])
+            db.executemany("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator,summary,statement_id) VALUES(?,'sec',?,?,'text',?)",
+                           [(f'p-{n}', n + 1, f'page {n}', f's-{n}') for n in range(20)])
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('d','joinery')")
+            for n in range(self.count):
+                db.execute("INSERT INTO kb_entity(entity_id,kind) VALUES(?,'concept')", (f'e-{n:04}',))
+                db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) VALUES(?,?,'d',?,'domain_passage',?)",
+                           (f'm-{n:04}', f'e-{n:04}', f'text {n}', f'p-{n % 20}'))
+                db.execute('INSERT INTO kb_lexical_form(form_id,written_form,language,normalized) VALUES(?,?,?,?)', (f'f-{n:04}', f'Joint {n}', 'en', f'joint {n}'))
+                db.execute("INSERT INTO kb_meaning_form(meaning_id,form_id,form_type,passage_id) VALUES(?,?,'canonical',?)", (f'm-{n:04}', f'f-{n:04}', f'p-{n % 20}'))
+                db.execute("INSERT INTO kb_fact(fact_id,subject,predicate,object,object_kind,origin,passage_id) VALUES(?,?,'uses',?,'entity','asserted',?)",
+                           (f'x-{n:04}', f'e-{n:04}', f'e-{(n + 1) % self.count:04}', f'p-{n % 20}'))
+        env = patch.dict(os.environ, XDG_CACHE_HOME=str(self.path.parent / 'cache'))
+        env.start()
+        self.addCleanup(env.stop)
+        self.build = lambda: search_index.build_index(self.path)
+
+    def read(self, name, **args):
+        """The records of a call, its SQL statements and the count of its steps."""
+        statements, steps = [], [0]
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.set_trace_callback(statements.append)
+            db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 1)
+            rows = mcp_catalog.meanings(db, args) if name == 'meanings' else records(db, name, args)
+        return rows, statements, steps[0]
+
+    def test_a_term_reads_its_meanings_and_gives_the_answer_of_the_complete_read(self):
+        asked = [dict(term='joint 7'), dict(term='JOINT  7'), dict(term='m-0007'), dict(term='joint'), dict(term='7'), dict(term='-'),
+                 dict(term='joint 7', language='en'), dict(term='joint 7', language='fr')]
+        complete = [self.read('meanings', **args) for args in asked]
+        self.assertEqual([len(rows) for rows, *_ in complete][:3], [1, len(complete[1][0]), 1])
+        self.assertEqual(complete[0][0][0]['source_title'], 'Guide')
+        self.build()
+        for args, (rows, _, steps) in zip(asked, complete):
+            with self.subTest(args=args):
+                found = self.read('meanings', **args)
+                self.assertEqual(found[0], rows)
+        self.assertLess(self.read('meanings', term='joint 7')[2], complete[0][2] / 2)
+
+    def test_the_subject_and_the_object_of_a_fact_share_one_read_of_the_written_forms(self):
+        rows, statements, _ = self.read('facts', term='joint 77')
+        self.assertEqual([row['fact_id'] for row in rows], ['x-0076', 'x-0077'])
+        listing = next(text for text in statements if 'kb_fact' in text and 'normalized(' in text and 'kb_lexical_form' in text)
+        self.assertEqual(listing.count('kb_lexical_form'), 1)
+
+    def test_a_page_of_definitions_reads_the_meanings_one_time(self):
+        rows, statements, _ = self.read('statements')
+        self.assertEqual(len(rows), 20)
+        self.assertEqual([[meaning['meaning_id'] for meaning in row['ontology_meanings']] for row in rows],
+                         [['m-' + row['statement_id'][2:].zfill(4)] for row in rows])
+        self.assertEqual(rows[3]['ontology_meanings'][0]['forms'][0]['form_type'], 'canonical')
+        self.assertEqual(sum('m.definition' in text for text in statements), 1)
+
+
 def statement_source(path, statements):
     with closing(sqlite3.connect(path)) as db:
         db.executescript((KB/'schema.sql').read_text())

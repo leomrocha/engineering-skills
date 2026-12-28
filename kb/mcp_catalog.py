@@ -19,7 +19,7 @@ from external_sources import registered_sources
 from fact_attestations import OCCURRENCE_PREFIX, add_attestations
 from annotation_schema import (PUBLIC_COMMON_ANNOTATION_KEYS, PUBLIC_LEGACY_ANNOTATION_KEYS,
                                 public_annotations, validate_annotation_fields)
-from file_cache import file_value, same_file, store, stored_path
+from file_cache import file_value, list_rows, list_total, same_file, store, stored_path
 from provider_live import ENDPOINT, SharedQuota, authorize, dbpedia_resource, query as query_live, read_policy
 import settings
 from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, DamagedFile, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
@@ -27,7 +27,7 @@ from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHE
 from resource_store import BASE_TABLES, public_only, read_json, verify_common
 from knowledge_contract import IMPACT_DIRECTION, IMPACT_FRONTIER_FIELDS
 import rule_search
-from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
+from search_index import LANGUAGE_TAG, _normalize, language_condition, name_rows, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
 from one_database import project_graph_path
 
@@ -54,21 +54,16 @@ FACTS_WITH_ANNOTATIONS = """
 SELECT fact_id, subject, predicate, object, object_kind, datatype, language, origin,
        passage_id, run_id, valid_from, valid_until, annotations FROM kb_fact"""
 
-FACT_SUBJECT_FORM = """
-subject IN (
-    SELECT m.entity_id FROM kb_meaning m
-    JOIN kb_meaning_form mf USING(meaning_id)
-    JOIN kb_lexical_form lf USING(form_id)
-    WHERE instr(normalized(lf.written_form),?)>0
+# The entities with a written form that holds a text. The subject and the object of a fact read one result.
+NAMED_ENTITIES = """
+WITH named_form(form_id) AS MATERIALIZED (
+    SELECT form_id FROM kb_lexical_form WHERE instr(normalized(written_form),?)>0
+), named_entity(entity_id) AS MATERIALIZED (
+    SELECT m.entity_id FROM kb_meaning_form mf CROSS JOIN kb_meaning m USING(meaning_id)
+    WHERE mf.form_id IN (SELECT form_id FROM named_form)
 )"""
-
-FACT_OBJECT_FORM = """
-object_kind='entity' AND object IN (
-    SELECT m.entity_id FROM kb_meaning m
-    JOIN kb_meaning_form mf USING(meaning_id)
-    JOIN kb_lexical_form lf USING(form_id)
-    WHERE instr(normalized(lf.written_form),?)>0
-)"""
+FACT_SUBJECT_FORM = 'subject IN (SELECT entity_id FROM named_entity)'
+FACT_OBJECT_FORM = "object_kind='entity' AND object IN (SELECT entity_id FROM named_entity)"
 
 SUBJECT_FORM_COLUMNS = {
     'kb_meaning': {'meaning_id', 'entity_id'},
@@ -83,6 +78,8 @@ SEARCH = {
     'passages': (PASSAGES, 'p.passage_id', ('p.passage_id', 'p.summary', 'p.locator')),
     'facts': (FACTS, 'fact_id', ('fact_id', 'subject', 'predicate', 'object')),
 }
+# The table of each list. The other tables of its projection add no row and remove no row.
+LIST_TABLES = {'statements': ' FROM source_statement t', 'passages': ' FROM src_source_passage p', 'facts': ' FROM kb_fact'}
 SOURCES = {'statement_source': 'statements', 'passage_source': 'passages'}
 SEARCH_DESCRIPTIONS = {
     'statements': ('Return the source statements of the selected KB whose ID or text contains term or whose term '
@@ -105,7 +102,8 @@ CATALOG_TOOLS = {
                    'source state. words of a source state gives each word rule that ran with its count of records: all typed words, '
                    'all subject words, word beginnings, any subject word, beginning of any subject word, and the rules of the pages. '
                    'subject_words_omitted names the words to search one by one when records with only some of '
-                   'them exist. A language also takes its regions (en finds en-US); language_unknown counts the matches '
+                   'them exist. common_words names the words that select no record alone, because very many records hold them, and '
+                   'count_is_minimum then marks the count. A language also takes its regions (en finds en-US); language_unknown counts the matches '
                    'without a recorded language, which the language und selects. kinds ["rule"] gives every active text rule in the reading order for term; '
                    'rules in a source state counts the rules that another search leaves out. A page match (kind discovery) gives source_id, title, page_number, locator, excerpt and '
                    'the passage_id of a stored page passage. Mode auto also searches the other forms of the entity of '
@@ -536,16 +534,22 @@ def fact_object_forms(db, entity_ids):
 def statements_with_meanings(db, rows):
     if not {'kb_meaning', 'kb_entity', 'src_source_passage'} <= table_names(db):
         return rows
-    for row in rows:
-        if row['statement_kind'] != 'definition':
-            continue
-        meanings=db.execute("""
+    texts=sorted({row['statement_text'] for row in rows if row['statement_kind'] == 'definition'})
+    if not texts:
+        return rows
+    # No index holds the definition of a meaning, so one read of the table serves every statement of the page.
+    known={}
+    for meaning in db.execute("""
             SELECT m.meaning_id,e.entity_id,e.iri,e.kind,m.domain_id,m.authority,
-                   m.passage_id,m.definition,m.definitions,m.examples,m.valid_from,m.valid_until
-            FROM kb_meaning m JOIN kb_entity e USING(entity_id)
-            JOIN src_source_passage p ON p.passage_id=m.passage_id
-            WHERE p.statement_id=? AND m.definition=? ORDER BY m.meaning_id
-        """,(row['statement_id'],row['statement_text'])).fetchall()
+                   m.passage_id,m.definition,m.definitions,m.examples,m.valid_from,m.valid_until,p.statement_id
+            FROM kb_meaning m CROSS JOIN kb_entity e USING(entity_id)
+            CROSS JOIN src_source_passage p ON p.passage_id=m.passage_id
+            WHERE m.definition IN (SELECT value FROM json_each(?)) ORDER BY m.meaning_id
+        """,(json.dumps(texts),)):
+        meaning=dict(meaning)
+        known.setdefault((meaning.pop('statement_id'),meaning['definition']),[]).append(meaning)
+    for row in rows:
+        meanings=row['statement_kind'] == 'definition' and known.get((row['statement_id'],row['statement_text']))
         if meanings:
             row['ontology_meanings']=[]
             for meaning in meanings:
@@ -639,8 +643,8 @@ class ListTime:
 
     def counted(self, count):
         """The count of all rows, or 0 with ended when the time ended the count."""
-        rows = self.fetch(*count())
-        return rows[0][0] if rows and not self.ended else 0
+        db, sql, params = count()
+        return list_total(db, sql, params, lambda *query: self.fetch(db, *query)) or 0
 
 
 def following_call(tool, args, page, **more):
@@ -675,32 +679,52 @@ def meanings(db, args, *, probe=False, count=False, clock=None):
         if condition:
             filters.append(condition)
             params.extend(dates)
+    # The word index holds the meanings of the words of each written form. An equal form has equal words, so the comparison
+    # of the texts reads these meanings only. Without the index, or for a text without a word, it reads every written form.
+    from discovery import _words
+    words = _words(term)
+    held = name_rows(db, 'form_meanings', [words]) if words and not probe else None
+    tables = """kb_lexical_form f JOIN kb_meaning_form mf USING(form_id)
+        JOIN kb_meaning m USING(meaning_id)"""
+    if held is not None:
+        tables = """kb_meaning m CROSS JOIN kb_meaning_form mf USING(meaning_id)
+        CROSS JOIN kb_lexical_form f USING(form_id)"""
+        filters.append('m.meaning_id IN (SELECT value FROM json_each(?))')
+        params.append(json.dumps(sorted({meaning for _, meaning in held if meaning} | ({term} if exact else set()))))
     query = """
         SELECT DISTINCT m.meaning_id, m.entity_id, m.domain_id, d.label AS domain,
                COALESCE(json_extract(m.definitions,'$[0]."@value"'), m.definition) AS definition,
                m.definitions, m.definition_kind, m.authority, m.valid_from, m.valid_until,
-               m.passage_id, c.edition_id, COALESCE(c.title,m.reference_title) AS source_title,
-               COALESCE(c.url,m.reference_uri) AS source_uri,
-               COALESCE(c.revision,m.reference_edition) AS source_edition,
-               COALESCE(c.passage_locator,m.reference_locator) AS source_locator
-        FROM kb_lexical_form f JOIN kb_meaning_form mf USING(form_id)
-        JOIN kb_meaning m USING(meaning_id) JOIN kb_domain d USING(domain_id)
-        LEFT JOIN passage_citation c ON c.passage_id=m.passage_id
+               m.passage_id, NULL AS edition_id, m.reference_title AS source_title, m.reference_uri AS source_uri,
+               m.reference_edition AS source_edition, m.reference_locator AS source_locator
+        FROM """ + tables + """ JOIN kb_domain d USING(domain_id)
         WHERE """ + ' AND '.join(filters) + ' ORDER BY m.meaning_id LIMIT ? OFFSET ?'
+    # In a join, SQLite computes the complete view before it looks for the passages of the meanings.
+    citation = 'SELECT edition_id,title,url,revision,passage_locator FROM passage_citation WHERE passage_id=?'
     forms = """SELECT f.written_form,f.language,mf.form_type FROM kb_meaning_form mf
                JOIN kb_lexical_form f USING(form_id) WHERE mf.meaning_id=?
                ORDER BY f.language,f.written_form,mf.form_type"""
     if count:
         counting = db, 'SELECT count(*) FROM (' + query + ')', (*params, -1, 0)
-        return counting if clock else db.execute(*counting[1:]).fetchone()[0]
+        return counting if clock else list_total(*counting)
     if probe:
         db.execute(query, (*params, 0, 0))
         db.execute(forms + ' LIMIT 0', ('',))
+        db.execute(citation + ' LIMIT 0', ('',))
         return
 
     def detailed(rows):
-        return [dict(row, definitions=json.loads(row['definitions']), forms=[dict(form) for form in db.execute(forms, (row['meaning_id'],))])
-                for row in rows]
+        result = []
+        for row in rows:
+            row = dict(row)
+            cited = db.execute(citation, (row['passage_id'],)).fetchone() if row['passage_id'] else None
+            if cited:
+                row['edition_id'] = cited['edition_id']
+                for name, column in (('source_title', 'title'), ('source_uri', 'url'), ('source_edition', 'revision'), ('source_locator', 'passage_locator')):
+                    row[name] = row[name] if cited[column] is None else cited[column]
+            result.append(dict(row, definitions=json.loads(row['definitions']),
+                               forms=[dict(form) for form in db.execute(forms, (row['meaning_id'],))]))
+        return result
     if clock is None:
         return detailed(db.execute(query, (*params, limit, offset)))
     rows = clock.fetch(db, query, (*params, limit, offset))
@@ -738,7 +762,7 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         return rule_search.name_replaced(db, statements_with_meanings(db, [result]))[0]
     limits = list_range(args, CASE_LIMIT if clock else None)
     term, plain = args.get('term', ''), sql
-    params, filters = [], []
+    params, filters, first, first_params = [], [], '', []
     if exact_id is not None:
         filters.append(key + '=?')
         params.append(exact_id)
@@ -748,13 +772,13 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         if search == 'facts' and has_subject_forms(db):
             matches.append(FACT_SUBJECT_FORM)
             matches.append(FACT_OBJECT_FORM)
+            first, first_params = NAMED_ENTITIES, [_normalize(term)]
         if search == 'statements' and 'term_alias' in table_names(db):
             matches.append('EXISTS (SELECT 1 FROM term_alias a WHERE a.statement_id=t.statement_id '
                            'AND normalized(a.label)=?)')
         filters.append('(' + ' OR '.join(matches) + ')')
-        params.extend([_normalize(term)] * len(matches))
-    if filters:
-        sql += ' WHERE ' + ' AND '.join(filters)
+        params.extend([_normalize(term)] * sum(match.count('?') for match in matches))
+    where = ' WHERE ' + ' AND '.join(filters) if filters else ''
     def detailed_facts(result):
         """The facts with their public annotations, object forms, attestations, proof and conflicts."""
         from scoped_union import add_scoped_union_evidence
@@ -781,14 +805,20 @@ def records(db, name, args, *, alias=None, exact_id=None, annotation_extensions=
         return rule_search.name_replaced(db, add_scoped_union_evidence(db, add_attestations(db, result, alias), alias))
 
     if count:
-        counting = db, 'SELECT count(*) FROM (' + sql + ')', params
-        return counting if clock else db.execute(*counting[1:]).fetchone()[0]
-    order = ' ORDER BY ' + key
+        counting = db, first + 'SELECT count(*)' + LIST_TABLES[search] + where, (*first_params, *params)
+        return counting if clock else list_total(*counting)
+    read = (lambda *query: clock.fetch(db, *query)) if clock else None
+    page = lambda where, values, limit, offset: [] if clock and clock.ended or not limit else list_rows(
+        db, sql, LIST_TABLES[search], (key,), where, values, limit, offset, first=first, first_values=first_params, read=read)
     named = clock and term and db.execute('SELECT 1 FROM kb_fact WHERE fact_id=?', (term,)).fetchone()
     if named:       # the fact with this ID comes first, and then each fact with a text that holds the ID
-        order, params = f' ORDER BY {key}=? DESC,{key}', [*params, term]
-    listing = sql + order + ' LIMIT ? OFFSET ?', (*params, *limits)
-    rows = clock.fetch(db, *listing) if clock else db.execute(*listing)
+        limit, offset = limits
+        rows = [] if offset or not limit else clock.fetch(db, sql + f' WHERE {key}=?', (term,))
+        rows += page(f'{where} AND {key}<>?', [*params, term], limit if limit < 0 else limit - len(rows), max(0, offset - 1))
+        clock.fetched = None if clock.ended else len(rows)
+        clock.by_key = clock.ended and len(rows) == 1 and not offset
+    else:
+        rows = page(where, params, *limits)
     if named and clock.ended and not rows and not limits[1]:
         clock.by_key, rows = True, db.execute(plain + f' WHERE {key}=?', (term,)).fetchall()
     result = [dict(row) for row in rows]
@@ -1442,15 +1472,17 @@ def launch_paths(config, data_root):
     return config or (settings.path('MCP_CATALOG', setting) if setting else None), data_root or settings.ROOT
 
 
-PRIVATE_TERM = ' FROM private_record WHERE instr(normalized(record_id),?)>0 OR instr(normalized(content),?)>0 '
+PRIVATE_TABLE = ' FROM private_record'
+PRIVATE_WHERE = ' WHERE (instr(normalized(record_id),?)>0 OR instr(normalized(content),?)>0) '
+PRIVATE_TERM = PRIVATE_TABLE + PRIVATE_WHERE
 
 
 def private_records(db, args):
     """The private records that hold the term, with their stored references."""
     term = _normalize(args.get('term', ''))
     register_normalized(db)
-    rows = db.execute('SELECT record_id,revision,access_scope,kind,content' + PRIVATE_TERM +
-                      'ORDER BY record_id,revision LIMIT ? OFFSET ?', (term, term, *list_range(args)))
+    rows = list_rows(db, 'SELECT record_id,revision,access_scope,kind,content' + PRIVATE_TABLE, PRIVATE_TABLE, ('record_id', 'revision'),
+                     PRIVATE_WHERE, (term, term), *list_range(args))
     results = []
     for row in rows:
         result = dict(row)

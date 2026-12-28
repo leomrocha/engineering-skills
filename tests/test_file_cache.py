@@ -34,6 +34,52 @@ class FileCase(unittest.TestCase):
             db.execute('INSERT INTO item VALUES(?)', (name,))
 
 
+class ListRows(FileCase):
+    """The pages of a list continue after the key of the row before them."""
+
+    def setUp(self):
+        super().setUp()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('CREATE TABLE part(key TEXT,number INTEGER,name TEXT,UNIQUE(key,number))')
+            db.executemany('INSERT INTO part VALUES(?,?,?)', [(f'k{number // 3:05}', number % 3, 'odd' if number % 2 else 'even') for number in range(3000)])
+        self.db = sqlite3.connect(self.path)
+        self.db.row_factory = sqlite3.Row
+        self.addCleanup(self.db.close)
+
+    def page(self, limit, offset, where='', values=(), key=('key', 'number')):
+        steps = [0]
+        self.db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1), 1)
+        rows = file_cache.list_rows(self.db, 'SELECT * FROM part', ' FROM part', key, where, values, limit, offset)
+        self.db.set_progress_handler(None, 0)
+        return [tuple(row) for row in rows], steps[0]
+
+    def test_each_page_equals_the_page_of_the_complete_list(self):
+        for where, values in (('', ()), (' WHERE name=?', ('odd',))):
+            whole = [tuple(row) for row in self.db.execute('SELECT * FROM part' + where + ' ORDER BY key,number', values)]
+            for limit, offset in ((10, 0), (10, 10), (10, 20), (7, 1003), (7, 1010), (10, len(whole) - 5), (10, len(whole)), (10, len(whole) + 9), (-1, 5), (-1, 0)):
+                with self.subTest(where=where, limit=limit, offset=offset):
+                    self.assertEqual(self.page(limit, offset, where, values)[0], whole[offset:] if limit < 0 else whole[offset:offset + limit])
+
+    def test_the_next_page_takes_the_steps_of_the_first_page(self):
+        first = self.page(10, 0)[1]
+        self.page(10, 2000)
+        self.assertLess(self.page(10, 2010)[1], first * 3)
+
+    def test_a_key_without_a_value_loses_no_row(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.executemany('INSERT INTO part VALUES(NULL,?,?)', [(number, 'none') for number in range(4)])
+        whole = [tuple(row) for row in self.db.execute('SELECT * FROM part ORDER BY key,number')]
+        for offset in range(0, 12, 2):
+            self.assertEqual(self.page(2, offset)[0], whole[offset:offset + 2])
+
+    def test_a_changed_file_gets_new_places(self):
+        self.page(10, 0)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("INSERT INTO part VALUES('a',0,'new')")
+        whole = [tuple(row) for row in self.db.execute('SELECT * FROM part ORDER BY key,number')]
+        self.assertEqual(self.page(10, 10)[0], whole[10:20])
+
+
 class FileValue(FileCase):
     def setUp(self):
         super().setUp()
