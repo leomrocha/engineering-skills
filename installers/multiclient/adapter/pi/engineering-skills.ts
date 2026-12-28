@@ -385,6 +385,9 @@ export default function (pi: any) {
         note("context_unavailable", { reason: "the prompt hook did not supply context" });
         tell(ctx, "context_unavailable", `context unavailable: ${reasonOf(error)}`);
       }
+    } else {
+      note("context_unavailable", { reason: "the Engineering Skills action service is unavailable" });
+      tell(ctx, "context_unavailable", "context unavailable: the Engineering Skills action service is unavailable");
     }
     const idle = ctx.isIdle();
     note("queued", { ...prompt, state: idle ? "idle" : "busy" });
@@ -429,10 +432,18 @@ export default function (pi: any) {
       ...measure(JSON.stringify(event.payload)), tools });
   });
   pi.on("after_provider_response", (event: any) => note("response", { status: event.status }));
+  pi.on("tool_execution_end", (event: any) => note("tool_completed", {
+    toolCallId: event.toolCallId ?? null,
+    toolName: event.toolName ?? null,
+    parentToolCallId: event.parentToolCallId ?? null,
+    isError: Boolean(event.isError),
+    durationMs: typeof event.durationMs === "number" ? event.durationMs : null,
+  }));
   // Pi gives no event for the requests of a compaction. A compaction that fails leaves no other entry.
   pi.on("session_before_compact", () => note("compaction"));
   pi.on("agent_end", (event: any) => note("run_completed", {
     stopReason: event.messages.filter((message: any) => message.role === "assistant").pop()?.stopReason ?? null }));
+  pi.on("agent_settled", (event: any) => note("agent_settled", { aborted: event.aborted === true }));
   pi.on("session_shutdown", (_event: any, ctx: any) => {
     const idle = ctx.isIdle(), waiting = ctx.hasPendingMessages();
     try {

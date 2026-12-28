@@ -88,9 +88,9 @@ class View:
 
     def start(self, prompt, queued):
         self.settled = False
-        self.runs.append(dict(run=len(self.runs) + 1, queued=queued, completed=False, stop=None, error=None, prompt=prompt,
-                              instructions=[], models=[], calls=[], engineering=[], cost=None, answers=[], requests=[],
-                              begun=False, journal_scope=self.journal_scope))
+        self.runs.append(dict(run=len(self.runs) + 1, queued=queued, completed=False, settled=False, settled_aborted=None,
+                              stop=None, error=None, prompt=prompt, instructions=[], models=[], calls=[], engineering=[],
+                              cost=None, answers=[], requests=[], usage=[], begun=False, journal_scope=self.journal_scope))
         return self.runs[-1]
 
     def current(self):
@@ -134,8 +134,17 @@ class View:
             same = [run for run in reversed(self.runs) if table(run["prompt"]).get("digest") == data.get("prompt")]
             run = next((run for run in same if run["begun"] and not run["instructions"]), None) or next(iter(same), None)
             (run or self.current())["instructions"].append(self.instructions(data))
+        elif event == "agent_settled":
+            run = self.current()
+            run["settled"] = True
+            run["settled_aborted"] = data.get("aborted") is True
         elif event == "session_settled":
             self.settled = True
+
+    def usage(self, row):
+        usage = table(row.get("usage"))
+        if usage and isinstance(row.get("provider"), str) and isinstance(row.get("model"), str):
+            self.current()["usage"].append(row)
 
     def user(self, message):
         """Join a user message to its queued prompt. A skill or a template of Pi changes the text of the prompt."""
@@ -185,18 +194,21 @@ class View:
             elif kind in self.summaries:
                 self.summaries[kind] += not row.get("fromHook")
                 self.foreign += kind == "compaction" and bool(row.get("fromHook"))
+            elif kind == "usage":
+                self.usage(row)
             elif kind == "message" and message.get("role") in ("user", "assistant", "toolResult"):
                 {"user": self.user, "assistant": self.answer, "toolResult": self.result}[message["role"]](message)
 
     def finish(self, run, engineering):
         """Turn the collected rows of one run into its reply."""
-        answers, requests = run.pop("answers"), run.pop("requests")
+        answers, requests, usage = run.pop("answers"), run.pop("requests"), run.pop("usage")
         del run["begun"]
         if answers:
             run["stop"] = answers[-1].get("stopReason")
             run["completed"] = run["stop"] == "stop"
             run["error"] = self.private(answers[-1].get("errorMessage"))
         requests = requests or [(message.get("provider"), message.get("model"), None) for message in answers]
+        requests.extend((row["provider"], row["model"], None) for row in usage)
         run["models"] = [dict(provider=provider, model=model, endpoint=endpoint, requests=requests.count((provider, model, endpoint)))
                          for provider, model, endpoint in dict.fromkeys(requests)]
         idents = dict.fromkeys(call["request_id"] for call in run["calls"] if call["purpose"] is not None and call["request_id"])
@@ -206,7 +218,7 @@ class View:
         for call in run["calls"]:
             call["request_id"] = shown.get(call["request_id"], call["request_id"])
             call["tool"] = self.stated("tool", call["tool"], call["tool"] in self.offered)
-        run["cost"] = self.cost(run["run"], answers)
+        run["cost"] = self.cost(run["run"], answers, usage)
 
     def summary_gaps(self):
         """Name the summaries of Pi. Their model requests leave no record of a model, a count or a usage."""
@@ -216,10 +228,11 @@ class View:
                 self.gaps.append(f"Pi started a {name} {counts[kind]} time{'s' * (counts[kind] > 1)}. The session holds no count and no usage "
                                  "of the model requests for it, and models and cost leave them out")
 
-    def cost(self, number, answers):
-        """Return the sums of the usage records. Pi writes zeros for an answer without a record of the provider."""
+    def cost(self, number, answers, extra=()):
+        """Return the sums of Pi response and external usage records."""
         used = [usage for message in answers if (usage := table(message.get("usage")))
                 and any(usage.get(key) for key in ("input", "output", "cacheRead", "cacheWrite", "totalTokens"))]
+        used.extend(table(row.get("usage")) for row in extra)
         if len(used) < len(answers):
             self.gaps.append(f"run {number}: {len(answers) - len(used)} of {len(answers)} answers have no usage record, and the cost leaves them out")
 
