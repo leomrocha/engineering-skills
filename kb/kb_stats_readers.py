@@ -264,15 +264,25 @@ metric('marked_meanings', 'quality', 'Meanings with a mark of an incomplete defi
        '{kb_meaning} m', "m.definition_mark IS NOT NULL OR m.meaning_id IN (SELECT record_id FROM {kb_vocabulary_gap} "
        "WHERE record_table='kb_meaning')", 'meaning_id')
 SURPLUS = 'coalesce(sum(copies-1),0)'
-metric('duplicate_passages', 'quality', 'Surplus passages: for each text digest, the passages after the first one.',
-       '(SELECT count(*) AS copies FROM {src_source_passage} WHERE span_sha256 IS NOT NULL GROUP BY span_sha256 '
-       'HAVING count(*)>1)', key='span_sha256', value=SURPLUS)
-metric('duplicate_statements', 'quality', 'Surplus statements: for each exact text, the statements after the first one.',
-       '(SELECT count(*) AS copies FROM {source_statement} GROUP BY statement_text HAVING count(*)>1)',
-       key='statement_text', value=SURPLUS)
-metric('duplicate_documents', 'quality', 'Surplus documents: for each pair of issuer and title without letter case, the '
-       'documents after the first one.', '(SELECT count(*) AS copies FROM {source_document} GROUP BY lower(trim(issuer)),'
-       'lower(trim(title)) HAVING count(*)>1)', key='issuer, title', value=SURPLUS)
+# Counted table, key, equal value and filter of each count of duplicates. kb/duplicate_content.py reads the examples with them.
+DUPLICATES = {
+    'duplicate_passages': ('{src_source_passage}', 'passage_id', 'span_sha256', 'span_sha256 IS NOT NULL'),
+    'duplicate_statements': ('{source_statement}', 'statement_id', 'statement_text', ''),
+    'duplicate_documents': ('{source_document}', 'document_id', 'lower(trim(issuer)),lower(trim(title))', ''),
+}
+
+
+def duplicate_metric(id, definition, key):
+    """The records after the first one for each equal value."""
+    table, _, group, where = DUPLICATES[id]
+    metric(id, 'quality', definition, f'(SELECT count(*) AS copies FROM {table}' + (f' WHERE {where}' if where else '') +
+           f' GROUP BY {group} HAVING count(*)>1)', key=key, value=SURPLUS)
+
+
+duplicate_metric('duplicate_passages', 'Surplus passages: for each text digest, the passages after the first one.', 'span_sha256')
+duplicate_metric('duplicate_statements', 'Surplus statements: for each exact text, the statements after the first one.', 'statement_text')
+duplicate_metric('duplicate_documents', 'Surplus documents: for each pair of issuer and title without letter case, the documents after '
+                 'the first one.', 'issuer, title')
 metric('originals_of_several_editions', 'quality', 'Source digests that two or more editions share.',
        '(SELECT sha256 FROM {originals} GROUP BY sha256 HAVING count(DISTINCT edition_id)>1)', key='sha256')
 metric('orphan_references', 'quality', 'Rows whose foreign key names an absent row, for each table. SQLite finds them '

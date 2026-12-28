@@ -52,6 +52,32 @@ A knowledge base has one database file. `--copies` finds each file that breaks t
 
 Exit codes: 0 with and without copies, 2 for a usage error.
 
+## Repeated content of a database
+
+```sh
+uv run --offline --no-sync python -B kb/duplicate_content.py FILE.sqlite3
+uv run --offline --no-sync python -B kb/duplicate_content.py FILE.sqlite3 --examples all --json
+```
+
+The command reads one file. It merges and deletes no record. The first part names each table and index with its rows and bytes, from one read of the pages. An entry of an index counts as a row of the index.
+
+The second part counts the second copies of eight kinds. A second copy holds the same content for the same subject. The same text of another language, of another entity or of another edition does not count. `PARTS` in `kb/duplicate_content.py` holds the statement of each count.
+
+- `label_facts`: label facts that also stand in `kb_meaning_form`.
+- `definition_facts` and `definition_columns`: definitions in `kb_fact`, `kb_meaning.definition` and `kb_meaning.definitions`.
+- `type_facts`: type facts that repeat `kb_entity.kind`. A type such as `owl:TransitiveProperty` states more than the kind and does not count.
+- `passages_of_one_place`: passages with the edition and the locator of another passage, without a text of their own. `texts_of_one_place` counts the different texts of one place. These passages are no second copy.
+- `section_texts`: passages that repeat the text of `section_id`.
+- `meanings_without_content`: meanings without a definition and without an example.
+- `earlier_tables`: tables of an earlier ontology layer beside the present ones. For each one: rows, bytes, repeated rows, and rows with other content.
+- `files_of_one_edition`, `digests_of_one_edition` and `facts_of_two_files`: source files of one edition. The files can state different facts, and `facts_of_two_files` counts the equal ones.
+
+`text_bytes` counts the bytes of the repeated text in its table. `row_bytes_calculated` multiplies the rows by the mean bytes of a row with its index entries: it is a calculated value. The third part, `shared`, holds `duplicate_passages`, `duplicate_statements` and `duplicate_documents` with the values of exact mode.
+
+Each count gives 100 examples, `--examples N` gives another number, and `--examples all` gives each one. An example holds the identifier `record`, and `also` with the other places. `examples_total` gives the number of all examples. A count whose table is absent has no value and the reason `no_relation`, and the other counts continue.
+
+Exit codes: 0 with and without repeated content, 2 for a usage error, 3 for a file that the command cannot read completely.
+
 ## Scope
 
 The command takes the first scope that exists: the options, the bound project launcher, the `.engineering-skills/data.json` of the current folder, the checkout. The scope holds the canonical names of `kb/mcp-catalog.json`, the names of the configured catalog, the stores that the project discovery finds, and the registered external editions. The command searches no other folder.
