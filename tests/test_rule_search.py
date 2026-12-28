@@ -527,12 +527,15 @@ class RelatedRules(unittest.TestCase):
             self.assertEqual(rule_search.stored_general_rules(db), computed)
             self.assertEqual(made.call_count, 0)
             self.assertTrue(computed['links'] and computed['terms'] is not None and computed['pairs'])
-            # After a restart, the unchanged file has another device number and another change time.
+            # After a restart, the unchanged file has another device number. Another change time can hide another content.
             path, rows = rule_search.file_stamp(db)
-            restarted = path, tuple(row and (row[0] + 1, *row[1:-1], row[-1] + 1) for row in rows)
-            with mock.patch.object(rule_search, 'file_stamp', return_value=restarted):
-                self.assertEqual(rule_search.stored_general_rules(db), computed)
-            self.assertEqual(made.call_count, 0)
+            for device, change, count in ((1, 0, 0), (0, 1, 1), (1, 1, 1)):
+                other = path, tuple(row and (row[0] + device, *row[1:-1], row[-1] + change) for row in rows)
+                with self.subTest(device=device, change=change), mock.patch.object(rule_search, 'file_stamp', return_value=other):
+                    made.reset_mock()
+                    self.assertEqual(rule_search.stored_general_rules(db), computed)
+                    self.assertEqual(made.call_count, count)
+            made.reset_mock()
             with mock.patch.object(rule_search, 'GENERAL_RULES_VERSION', 0):
                 rule_search.stored_general_rules(db)
             good = file.read_bytes()
@@ -547,7 +550,18 @@ class RelatedRules(unittest.TestCase):
         self.assertNotEqual(changed, computed)
         self.assertIn('A pump stops.', [row.get('text') for row in changed['rows']])
 
-    def test_a_damaged_file_with_stored_rules_gets_its_check_beside_the_rules(self):
+    def test_a_changed_rule_with_an_earlier_modification_time_gives_the_present_rule(self):
+        self.assertTrue(mcp_catalog.store_file_check(self.path))
+        before = self.path.stat()
+        self.write("UPDATE source_statement SET statement_text=replace(statement_text,'90 %','80 %') WHERE statement_id='valve'")
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = self.path.stat()
+        self.assertEqual((after.st_ino, after.st_size, after.st_mtime_ns), (before.st_ino, before.st_size, before.st_mtime_ns))
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db:
+            texts = {row['id']: row.get('text') for row in rule_search.stored_general_rules(db)['rows']}
+        self.assertEqual(texts['valve'], 'Each outlet valve closes at 80 % of its nominal pressure.')
+
+    def test_a_damaged_file_with_stored_rules_computes_them_and_gets_its_check(self):
         self.assertTrue(mcp_catalog.store_file_check(self.path))
         self.assertTrue(stored_path(self.path, '.rules').exists())
         before, raw = self.path.stat(), bytearray(self.path.read_bytes())
@@ -558,9 +572,9 @@ class RelatedRules(unittest.TestCase):
         with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db, \
                 mock.patch.object(mcp_catalog, 'CHECKED_FILES', {}), mock.patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
                 mock.patch.object(mcp_catalog, 'capabilities', return_value=(['ontology'], ['find_rules'])), \
-                mock.patch.object(rule_search, 'general_rules', side_effect=AssertionError('the stored rules serve the first call')):
+                mock.patch.object(rule_search, 'general_rules', return_value='computed') as made:
             mcp_catalog.checked_capabilities(db, self.path)
-            self.assertTrue(rule_search.stored_general_rules(db)['rows'])
+            self.assertEqual((rule_search.stored_general_rules(db), made.call_count), ('computed', 1))
             mcp_catalog.FILE_CHECKS.wait([self.path])
             with self.assertRaisesRegex(ValueError, 'integrity|malformed'):
                 mcp_catalog.checked_capabilities(db, self.path)
