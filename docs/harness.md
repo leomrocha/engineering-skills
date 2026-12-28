@@ -239,7 +239,7 @@ The hook reads the kind of work and the permissions from the English and French 
 
 The hook shows only the stated permissions. When the texts do not fit within the host reply capacity, the hook first removes the texts of the general obligations, then the copied words of the request, then the texts of the conditions. It keeps the kinds, the states and the IDs. An owner rule, a conflict, an exclusion of an earlier task and one reference of each named object come before the texts. `more` then gives the `eng_sk recall` command for the texts. A route always gives each ID in `obligation_ids`. In a reply without a route, the IDs give way only to an owner rule, a conflict or the recall command; `obligation_total` then gives their number.
 
-Each item of a list is a part of the request. The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
+An explicit request to execute a physical modeling increment or create a physical model names an edit; the actual permission still belongs to the owner, and named exclusions continue to apply. Each item of a list is a part of the request. The words decide, not the meaning. A request with other words gets no kind, and `gaps` of `eng_sk recall` states this. Read the request itself.
 
 ### Read operation and worker return versions
 

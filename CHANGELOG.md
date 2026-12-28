@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recognize explicit physical modeling increments and physical model creation in delegation permission checks.
+
 - Carry explicitly requested project-document, helper and procedure candidates in delegated assignments.
 
 ### 0.6.029
