@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from harness import operations, session_start
-from harness.state import Store
+from harness.state import Store, digest
 import test_phase1_recall
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,9 +50,9 @@ class Recovery(test_phase1_recall.RecallProject):
 
     def recall(self, *arguments):
         self.write(self.state)
-        before = self.journal.read_bytes()
+        before = digest(self.journal.read_bytes())
         page = self.cli("recall", *arguments)
-        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertEqual(digest(self.journal.read_bytes()), before)
         return page
 
     def context(self, name=SUBJECTS[0], *options):
@@ -251,6 +251,25 @@ class CounterexampleTests(Recovery):
                          [("an overlap has no shim", "new", True, False, "NONE"), ("a closed gap", "old", False, True, "NONE")])
         self.assertEqual(shlex.split(found["items"][0]["read"])[:4], ["eng_sk_procedure", "show", "audit", "--revision"])
 
+    def test_an_unreadable_counterexample_keeps_its_neighbours_and_recovers(self):
+        self.add("open", "PENDING")
+        first = dict(input={"gap": -1}, reason="overlap")
+        last = dict(input={"gap": 0}, reason="no allowance")
+        for broken in (None, {"reason": "missing input"}, {"input": {}}, "invalid"):
+            with self.subTest(broken=broken):
+                self.procedure("m", first, broken, last)
+                page = self.recall()
+                self.assertEqual(page["diagnostics"], ["malformed counterexample record of the procedure audit"])
+                self.assertEqual([row["reason"] for row in page["context"]["counterexamples"]["items"]],
+                                 ["overlap", "no allowance"])
+                start = operations.session_records(self.store, self.store.snapshot())
+                self.assertEqual(start["unreadable_records"], 1)
+                self.assertEqual([row["reason"] for row in start["counterexamples"]], ["overlap", "no allowance"])
+                self.assertEqual([row["task"] for row in start["unfinished"]], ["open"])
+        self.procedure("m", first, dict(input={"gap": 8}, reason="beyond travel"), last)
+        self.assertEqual(self.recall()["context"]["counterexamples"]["total"], 3)
+        self.assertNotIn("unreadable_records", operations.session_records(self.store, self.store.snapshot()))
+
     def test_a_rejected_result_and_an_old_field_are_counterexamples(self):
         self.add("rejected", "VERIFIED", engineering_verdict="FAIL")
         self.add("old", "VERIFIED", counterexample="the joint has two loads")
@@ -410,9 +429,17 @@ class HookTests(Recovery):
     def test_two_causes_of_one_task_give_two_rows_and_one_reference(self):
         self.add("one", gap="second", failed_attempts=self.attempts("first", "second"))
         self.write(self.state)
-        reply = self.ask(f"Audit the {SUBJECTS[0]}.")
+        reply = self.ask(f"Audit the {SUBJECTS[0]}.", host_capabilities={"context_bytes": 8192})
         self.assertEqual([row.get("cause") for row in reply["recall"]][:2], ["second", "first"])
         self.assertEqual((reply["recall_total"], reply["more_references"]), (2, False))
+
+        compact = self.ask(f"Audit the {SUBJECTS[0]}.", host_capabilities={"context_bytes": 4096})
+        self.assertEqual(compact["recall_total"], 2)
+        next_command = shlex.split(compact["recall_next"])[1:]
+        actual = self.cli(*next_command)
+        self.assertEqual({row["cause"] for row in actual["context"]["failures"]["groups"]["items"]}, {"first", "second"})
+        self.assertEqual({row["task"] for row in actual["context"]["failures"]["items"]}, {"one"})
+
 
     def test_a_counterexample_comes_after_the_causes(self):
         self.procedure("m", dict(input={}, reason="a wet joint"))
@@ -449,7 +476,6 @@ class SessionStartTests(Recovery):
     def block(self, **env):
         text = self.start(**env)
         self.assertTrue(text.startswith(self.router))
-        self.assertLessEqual(len(text), session_start.SESSION_TEXT)
         lead, _, rest = text[len(self.router):].partition(session_start.RECORDED)
         self.assertEqual(lead, "\n")
         record, _, rule = rest.partition("\n")
@@ -466,17 +492,20 @@ class SessionStartTests(Recovery):
         self.add("open", "INTERRUPTED", "the process ended", publication=dict(status="PREPARED", target="shim.json"))
         self.add("far", gap="hidden cause", session="one")
         self.write(self.state)
-        before = self.journal.read_bytes()
+        before = digest(self.journal.read_bytes())
         self.assertEqual(len({self.start(source) for source in ("startup", "resume", "clear", "compact", "fork")}), 1)
         found = self.block()
         self.assertEqual((found["total"], found["next"]), (2, "eng_sk recall"))
         self.assertEqual(found["unfinished"], [dict(task="open", object=SUBJECTS[0], status="INTERRUPTED", effect=dict(state="unknown"),
-                                                    target="shim.json")])
-        self.assertEqual({row["cause"] for row in found["failures"]}, {RARE, "the process ended"})
+                                                    target="shim.json", open_task="eng_sk status open")])
+        self.assertEqual(len(found["failures"]) + found.get("failures_omitted", 0), 2)
+        full = self.cli("recall", "--limit", "all")["context"]
+        self.assertEqual({row["cause"] for row in full["failures"]["items"]}, {RARE, "the process ended"})
+        self.assertEqual([row["task"] for row in full["unfinished"]["items"]], ["open"])
         self.assertEqual(found["counterexamples"], [dict(operation="audit", reason="a wet joint")])
         self.assertEqual(found["other_sessions_next"][0]["command"], "eng_sk --session one recall")
         self.assertNotIn("hidden cause", json.dumps(found))
-        self.assertEqual(self.journal.read_bytes(), before)
+        self.assertEqual(digest(self.journal.read_bytes()), before)
 
     def test_a_private_object_is_withheld_and_counted(self):
         for number, name in enumerate(("/Users/somebody/model.step", "password=hunter2", "C:\\parts\\a.step")):
@@ -488,9 +517,13 @@ class SessionStartTests(Recovery):
         for text in ("somebody", "hunter2", "parts"):
             self.assertNotIn(text, json.dumps(found))
         self.assertEqual(found["withheld_objects"], 3)
-        self.assertEqual([(row["task"], row["object"]) for row in found["unfinished"]], [(f"open-{number}", None) for number in range(3)])
-        objects = {row["cause"]: row["object"] for row in found["failures"]}
-        self.assertEqual(objects, {"cause 0": None, "cause 1": None, "cause 2": None, RARE: SUBJECTS[0], None: SUBJECTS[1]})
+        self.assertTrue(all(row["object"] is None for row in found["unfinished"]))
+        self.assertEqual(len(found["unfinished"]) + found.get("unfinished_omitted", 0), 3)
+        self.assertEqual(len(found["failures"]) + found.get("failures_omitted", 0), 5)
+        full = self.cli("recall", "--limit", "all")["context"]
+        self.assertEqual({row["task"] for row in full["unfinished"]["items"]}, {f"open-{n}" for n in range(3)})
+        self.assertEqual({row["cause"] for row in full["failures"]["items"]},
+                         {"cause 0", "cause 1", "cause 2", RARE, None})
         self.assertEqual([row["failure_codes"] for row in found["failures"] if row["cause"] is None], [["valueerror"]])
 
     def test_a_long_list_leaves_room_for_a_rare_cause(self):

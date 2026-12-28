@@ -1,5 +1,6 @@
 """Exact quantities, sound marks and joined ranks in the search of knowledge. Every row is invented."""
 from fractions import Fraction
+import gc
 import json
 from pathlib import Path
 import sqlite3
@@ -153,8 +154,7 @@ class ExactOrder(Case):
     def test_the_index_match_finds_each_written_number(self):
         texts = ('1250 kg', '1 250 kg', '1,250 kg', '1.25e3 kg', '1250kg', '1,250kg', '1.25e+3 kg', '1250.0 kg')
         self.fill('one', [(str(number), text) for number, text in enumerate(texts)] + [('other', '7 kg')])
-        with sqlite3.connect(self.paths['one']) as source:
-            found = search_index.records_with(source, catalog_search.quantity_match(asked('1250 kg'), '1250 kg'))
+        found = search_index.records_with(self.databases['one'], catalog_search.quantity_match(asked('1250 kg'), '1250 kg'))
         self.assertEqual({ident for _, ident, _ in found}, {str(number) for number in range(len(texts))})
 
     def test_sign_decimal_and_range(self):
@@ -185,6 +185,20 @@ class ExactOrder(Case):
         self.assertEqual({row[2] for row in rows[:4]}, {'one-09', 'one-19', 'one-29', 'one-39'})
         self.assertEqual(rows, self.union('5 kV', page_size=100))
         self.assertEqual(len(self.warned('5 kV')), 51)
+
+    def test_replacing_cached_indexes_keeps_active_readers_and_closes_unused_connections(self):
+        for readers in (0, 1, 3):
+            with self.subTest(readers=readers):
+                memory = sqlite3.connect(':memory:', check_same_thread=False)
+                changes = search_index.Changes(memory, frozenset(), 0, True)
+                pending = [changes.reader() for _ in range(readers)]
+                del changes
+                while pending:
+                    with pending.pop() as db:
+                        self.assertEqual(db.execute('SELECT 1').fetchone(), (1,))
+                gc.collect()
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    memory.execute('SELECT 1')
 
     def test_an_older_index_and_an_absent_source(self):
         self.fill('one', [('a', 'Value 7 mΩ')])

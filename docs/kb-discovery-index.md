@@ -2,13 +2,17 @@
 
 [Engineering Skills](../README.md) › [Memory and knowledge](../DOCUMENTATION.md#memory-and-knowledge)
 
+[Index code declarations and preserve evidence across independent PDF selections](knowledge-source-intake.md)
+
 Observation date: 2026-12-17. Implementation model: `gpt-6-luna`.
 
 `kb/discovery.py` prepares external source evidence and imports it into the same SQLite file as the canonical knowledge base. It creates `discovery_source`, `discovery_record` and in-file FTS5 tables. It does not create ontology facts. The catalog MCP and HTTP servers open that SQLite file read-only; only these explicit offline commands write discovery rows.
 
 ## Preparing a bounded source selection
 
-Prepare at most 100 sources from an existing source list by default. `--limit` accepts 1–1000, `--offset` selects the starting row, and `--resume` continues an existing selection whose input rows have not changed.
+For UTF-8 reStructuredText (`.rst`), preparation uses the existing heading reader. The locator includes the section ordinal, part number and heading path. The evidence gives the complete passage digest and the source digest. Directives remain source text. Preparation does not execute them. For an older metadata-only batch, prepare a fresh selection of the affected files and import it to add the missing passages. Resume skips previously prepared entries.
+
+Prepare at most 100 sources from an existing source list by default. `--limit` accepts 1–1000, `--offset` skips eligible sources after filtering by kind (zero starts with the first match), and `--resume` continues an existing selection whose input rows have not changed. For image selection, start with `--source-kind image --offset 0`. The classifier uses the registered asset type, media type, recognized file format and filename suffix in that order. GIF and SVG count as images. For an extensionless image, declare the type or format. For a base64 inline image, register the HTML file in `path`, its digest in `file_sha256`, the exact embedded data URI in `download_url` and the decoded image digest in `sha256`. Preparation checks the parent, locates the URI and validates the decoded bytes. The batch records the parent digest and URI byte offset without indexing the encoded payload. Selection does not verify its pixels or perform OCR.
 
 ```sh
 uv run --offline --no-sync python -B kb/discovery.py prepare-many \
@@ -31,6 +35,8 @@ uv run --offline --no-sync python -B kb/discovery.py prepare-many \
 ```
 
 The producer's page `language` remains `language_candidate`. The source-list `language` remains `language_declared`. Only a review row matching the source ID, source digest, physical page and raw extraction digest sets `language_reviewed` and the filterable `language`. A reviewed `mul` page can therefore retain its original `fr` heuristic candidate.
+
+When HTML conversion fails, discovery reads the saved UTF-8 page with the local HTML parser. It retains the conversion failure, source digest, normalized text digest and per-part digest. The HTML language attribute is a candidate. The register supplies the declared language. Static body text excludes scripts, styles, templates and hidden elements. The result remains partial because the parser does not run scripts or render CSS. A missing body or invalid encoding requires review of the original file.
 
 Image sources retain source metadata and an OCR-pending state; this command does not run OCR. Page inventory statuses describe extraction coverage and do not certify text fidelity. A prepared `native_text_verified` row requires explicit review evidence.
 
@@ -56,7 +62,9 @@ uv run --offline --no-sync python -B kb/discovery.py import-many \
   --limit 100
 ```
 
-`import-many` installs or validates the schema once per command, obtains the same `<database>.source-batch.lock` used by the source-batch writer, imports each source in its own transaction and records each outcome in the selection file. A later invocation resumes sources without an `imported` outcome. Each batch must match its manifest record count, canonical JSONL SHA-256, source ID, edition ID and source digest. A failed batch does not prevent later selected batches from importing.
+`import-many` installs or validates the schema once per command, obtains the same `<database>.source-batch.lock` used by the source-batch writer, imports each source in its own transaction and records each outcome in the selection file. A later invocation resumes sources without an `imported` outcome. After import, repeat the search in the same session. The catalog checks the requested local database and its write-ahead log before reusing a reader. A change triggers a fresh capability check, so the first discovery import needs no manual `list_kbs` call.
+
+Both import commands split JSON Lines records at LF and preserve Unicode separators such as U+2028 inside strings. Each batch must match its manifest record count, canonical JSONL SHA-256, source ID, edition ID and source digest. A failed batch does not prevent later selected batches from importing.
 
 When the target database contains ontology views that call `as_of_date()`, place `checks.json` beside the database and set its `as_of` field to the KB date in ISO `YYYY-MM-DD` form, for example `{"as_of":"2026-12-23"}`. The import commands register that date on their SQLite connection before schema validation. If the file or date is missing or invalid, correct `checks.json` and rerun the same `import-batch` command or `import-many` selection; `import-many` resumes sources that do not have an `imported` outcome. A database without ontology views that call `as_of_date()` does not require `checks.json` for discovery imports.
 
@@ -92,3 +100,7 @@ The knowledge-base owner may recover the same incident only when inspection prov
 6. After commit, release the writer lock and open a separate read-only catalog connection. Repeat same-alias search and exact-record retrieval probes there, then verify the exact schema and integrity checks again. Report any post-commit mismatch and stop further writes; do not make a second unreviewed schema change.
 
 SQLite may validate ontology views such as `current_meaning` during `ALTER TABLE`. Registering the bound as-of date with `ontology.use_as_of()` lets the registered `as_of_date()` function resolve those views during schema validation. The generic writer fix prevents the four-column condition from recurring.
+
+### Preview exact discovery edition removal
+
+Use `remove-source --db DB --source-id SOURCE --edition-id EDITION` to preview one discovery edition. The preview lists the selected source and record counts, affected index, record kinds, passage identifiers and locators, written terms and their reviewed aliases, and counts of dependent rows declared by other tables. An unreadable alias record leaves its alias detail unavailable. A matching dependent row outside discovery blocks removal while independent editions remain readable. Pass `--confirm PREVIEW_SHA256` for the same database, source and edition to remove those records. The writer holds the source-batch lock and checks foreign keys and the full-text index before committing. A change to the selected source or its dependent records invalidates the preview. An exact repeated removal reports that the edition is already absent. Use the existing retained selection with `import-many --restore-missing` when an authorized recovery needs to restore that edition.

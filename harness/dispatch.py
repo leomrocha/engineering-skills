@@ -254,8 +254,12 @@ def reserve(store, request, resume=False):
             text(model["rate_version"])
         if old:
             require(old["deployment"] == model["id"], "resume would change deployment")
+        goal_revisions = {goal["goal_id"]: goal["revision"]
+                          for goal in operations.eligible_receipt_goals(store, state, requested_job(state, request))}
         row = dict(
             status="CLAIMED",
+            **operations.operation_goal_fields(store, state, request["request_id"]),
+            **(dict(claim_goal_revisions=goal_revisions) if goal_revisions else {}),
             attempt_id=attempt_id,
             request_id=request["request_id"],
             session=store.session,
@@ -316,9 +320,15 @@ def requested_job(state, request):
                 request=dict(input=scope, conditions=request.get("conditions") or {}), stage_ref=request.get("stage_ref") or {})
 
 
-def require_level(store, state, request):
-    if blockers := operations.effect_blockers(store, state, requested_job(state, request)):
+def require_level(store, state, request, attempt=None):
+    job = requested_job(state, request)
+    if blockers := operations.effect_blockers(store, state, job):
         raise LevelHold(blockers)
+    if attempt is not None:
+        try:
+            operations.require_original_goal_consumer(store, state, job, attempt.get("claim_goal_revisions"), "claim")
+        except ValueError as error:
+            raise LevelHold([dict(reason=str(error))]) from error
 
 
 def dispatch(store, request, resume=False, notify=disclose):
@@ -351,7 +361,7 @@ def _dispatch(store, request, resume, notify):
                 active.update(status="HELD", reservation=0)
                 return active
             require(policy["harness"], "harness off")
-            require_level(store, state, request)
+            require_level(store, state, request, active)
             components.require_skills(store, state, components.ROUTER)
             route = select(state, policy, dict(request, deployment=row["deployment"]))
             require(
@@ -374,8 +384,16 @@ def _dispatch(store, request, resume, notify):
 
     def cancelled():
         with store.transaction() as state:
-            return state["attempts"][key].get("cancel_requested", False)
+            active = state["attempts"][key]
+            if active.get("cancel_requested"):
+                return True
+            try:
+                require_level(store, state, request, active)
+            except LevelHold:
+                return True
+            return False
 
+    sent = None
     try:
         payload = dict(
             task=row["task"],
@@ -385,7 +403,12 @@ def _dispatch(store, request, resume, notify):
             revision=row["revision"],
             max_output_tokens=route["model"]["max_output_tokens"],
         )
-        reply = providers.invoke(route, payload, cancelled)
+        sent = time.monotonic()
+        try:
+            reply = providers.invoke(route, payload, cancelled)
+        finally:
+            # Synchronous provider time is part of elapsed effort, never an extra charge.
+            provider_wait_s = time.monotonic() - sent
         require(
             type(reply) is dict and reply.get("result") is not None,
             "incomplete response",
@@ -425,19 +448,22 @@ def _dispatch(store, request, resume, notify):
         active = state["attempts"][key]
         if active["status"] == "SENT":
             try:
+                require_level(store, state, request, active)
                 dispatch_stage(store, state, resolve(store, state), request)
                 require(
                     not active.get("cancel_requested") or not active.get("stage_ref"),
                     "model result arrived after withdrawal",
                 )
             except (ValueError, KeyError, TypeError, OSError) as exc:
-                state["quarantine"].append(
-                    dict(attempt_id=key, result=changes.get("result"), reason=str(exc))
-                )
+                state["quarantine"].append(dict(attempt_id=key, result=changes.get("result"), reason=str(exc),
+                                                goal_revisions=active.get("claim_goal_revisions", {})))
                 changes.pop("result", None)
                 changes.update(status="QUARANTINED", error=str(exc))
-                state["jobs"][request["request_id"]]["status"] = "QUARANTINED"
+                if active.get("stage_ref"):
+                    state["jobs"][request["request_id"]]["status"] = "QUARANTINED"
             active.update(changes, elapsed_s=time.monotonic() - start)
+            if sent is not None:
+                active["provider_wait_s"] = provider_wait_s
             stopped = active.get("cancel_requested") and active.get("error") == "TimeoutError" and not codex
             if active["status"] == "UNKNOWN" and stopped:
                 active.update(cancelled=True, notice=(
@@ -475,6 +501,9 @@ def reconcile_stage_result(store, state, row, evidence):
             and job["policy_revision"] == operations.operation_policy(policy),
             "stale model job policy",
         )
+        if blockers := operations.effect_blockers(store, state, job):
+            raise LevelHold(blockers)
+        operations.require_original_goal_consumer(store, state, job, row.get("claim_goal_revisions"), "claim")
         operations.stage_eligibility(
             store,
             state,
@@ -488,7 +517,8 @@ def reconcile_stage_result(store, state, row, evidence):
     except (ValueError, KeyError, TypeError, OSError) as exc:
         state["quarantine"].append(
             dict(
-                attempt_id=row["attempt_id"], result=row.pop("result"), reason=str(exc)
+                attempt_id=row["attempt_id"], result=row.pop("result"), reason=str(exc),
+                goal_revisions=row.get("claim_goal_revisions", {})
             )
         )
         row.update(status="QUARANTINED", error=str(exc))

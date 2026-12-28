@@ -502,6 +502,9 @@ import settings
 import triage
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from harness import commit_service
 
 STEPS = ('start', 'measure', 'findings', 'select', 'builder-change', 'content-change', 'measure-after', 'close',
          'report')
@@ -1446,9 +1449,7 @@ def step_start(context):
             if existing.stdout.strip() != commit:
                 raise ValueError(f'tag {tag} exists on commit {existing.stdout.strip()}; HEAD is commit {commit}')
         else:
-            made = git(root, 'tag', tag, commit)
-            if made.returncode != 0:
-                raise ValueError(f'git tag {tag}: {made.stderr.strip()}')
+            commit_service.create_tag(root, tag, commit)
     round_info = context.get('round') or {}
     line = dict(iteration=iteration, kb=entry['kb'], tag=tag, commit=commit, start=now(), end=None,
                 input=json.dumps(entry['input'], ensure_ascii=False, sort_keys=True),
@@ -3311,7 +3312,14 @@ def run_tests(tree, ids, output, required=()):
     if context['sandbox'] or os.environ.get('IMPROVEMENT_LOOP_PRESERVE_HISTORY') == '1':
         try:
             with running_record(['sandboxed tests', *ids], os.getpid(), 'trial', output):
-                result = loop_sandbox.run(tree, ids, timeout=context['limits'].get('trial'))
+                timeout = context['limits'].get('trial')
+                deadline = context.get('trial_deadline')
+                if deadline is not None:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise loop_sandbox.SandboxTimeout('DreamOn elapsed budget reached before the sandbox test', '')
+                    timeout = left if timeout is None else min(timeout, left)
+                result = loop_sandbox.run(tree, ids, timeout=timeout)
         except loop_sandbox.SandboxTimeout as error:
             Path(output).write_text(error.args[1], encoding='utf-8')
             return dict(ids=ids, returncode=None, ran=0, passed=False, output=str(output),
@@ -3356,10 +3364,13 @@ def test_items(keys):
             and isinstance(key.get('item'), str)]
 
 
-def trial(root, patch, files, tests, folder, required=(), part=None):
+def trial(root, patch, files, tests, folder, required=(), part=None, *, precheck=True):
     """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
     (copy_tracked), then run the tests of the change (change_tests) and the tests required of its finding (run_tests)
-    there. part: the files of the patch that the command applies; it then runs the tests tests only. The copy leaves the working tree of root unchanged; the command removes the copy after the tests. Result: check (true or false), check_output, test_result (null when the check fails)."""
+    there. part: the files of the patch that the command applies; it then runs the named tests only. A partial
+    application always checks the whole patch first. With precheck=False, the full application validates the
+    patch as it applies it. The copy leaves the working tree of root unchanged. The command removes the copy
+    after the trial. Result: check (true or false), check_output, test_result (null when the patch fails)."""
     try:
         folder = loop_custody.local_path(root, folder)
         tree = loop_custody.local_path(root, folder / 'tree')
@@ -3372,7 +3383,7 @@ def trial(root, patch, files, tests, folder, required=(), part=None):
     folder.mkdir(parents=True, exist_ok=True)
     try:
         copy_tracked(root, tree)
-        commands = [['--check']]
+        commands = [['--check']] if precheck or part is not None else []
         if part is None or part:
             commands.append([f'--include={name}' for name in part or ()])
         for options in commands:
@@ -3380,7 +3391,10 @@ def trial(root, patch, files, tests, folder, required=(), part=None):
             if made.returncode != 0:
                 return dict(check=False, check_output=made.stderr.strip(), test_result=None)
         ids = change_tests(tree, files, tests) if part is None else list(tests)
-        return dict(check=True, check_output='', test_result=run_tests(tree, ids, folder / 'tests.txt', required))
+        start = time.monotonic()
+        result = run_tests(tree, ids, folder / 'tests.txt', required)
+        result['elapsed_s'] = time.monotonic() - start
+        return dict(check=True, check_output='', test_result=result)
     finally:
         if tree.exists():
             shutil.rmtree(tree)
@@ -3399,12 +3413,12 @@ def replay(root, patch, files, tests, folder):
     None when a named test fails before the change and each named test passes after it, else the absent proof."""
     part = [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
     runs, cause = [], None
-    for number, options in enumerate((dict(part=part), {})):
+    for number, options in enumerate((dict(part=part), dict(precheck=False))):
         tried = trial(root, patch, files, tests, Path(folder) / ('before', 'after')[number], **options)
         result = tried['test_result'] or {}
         runs.append(result)
         if not tried['check']:
-            cause = f'git apply --check on a copy: {tried["check_output"]}'
+            cause = f'git apply on a copy: {tried["check_output"]}'
         elif result.get('outcomes') is None:
             cause = result['reason']
         if cause:
@@ -3422,20 +3436,12 @@ def replay(root, patch, files, tests, folder):
 
 
 def commit_change(root, files, message):
-    """Stage the explicit paths files and commit only these paths (git commit --only) with the message, under
-    COMMIT_LOCK. Result: the commit. ValueError for a path of path_errors or a failed git command."""
+    """Commit the explicit approved paths through the shared Git service."""
     errors = path_errors(files)
     if errors:
         raise ValueError('; '.join(errors))
     with COMMIT_LOCK:
-        added = git(root, '--literal-pathspecs', 'add', '--', *files)
-        if added.returncode != 0:
-            raise ValueError(f'git add: {added.stderr.strip()}')
-        made = git(root, '--literal-pathspecs', 'commit', '-q', '--only', '-m', message, '--', *files)
-        if made.returncode != 0:
-            raise ValueError(f'git commit: {made.stderr.strip() or made.stdout.strip()}')
-        return git(root, 'rev-parse', 'HEAD').stdout.strip()
-
+        return commit_service.commit_paths(root, files, message)
 
 def dirty_error(root, files):
     """The refusal text when the working tree or the index of root holds uncommitted changes of the files, else
@@ -3460,7 +3466,7 @@ def revert_patch(root, patch, files):
     return '; '.join(errors) or None
 
 
-def apply_to_repo(root, patch, files, message):
+def apply_to_repo(root, patch, files, message, *, before_effect=None):
     """Under COMMIT_LOCK: refuse a file of the patch with uncommitted changes (dirty_error), check the patch with git
     apply --check, apply it to the working tree of root and commit the files (commit_change). Result: the commit.
     ValueError with the cause; a failed check applies nothing; a failed commit reverses the patch (revert_patch)."""
@@ -3471,6 +3477,8 @@ def apply_to_repo(root, patch, files, message):
         check = git(root, 'apply', '--check', str(Path(patch).resolve()))
         if check.returncode != 0:
             raise ValueError(f'git apply --check: {check.stderr.strip()}')
+        if before_effect is not None:
+            before_effect()
         made = git(root, 'apply', str(Path(patch).resolve()))
         if made.returncode != 0:
             raise ValueError(f'git apply: {made.stderr.strip()}')
@@ -3514,10 +3522,35 @@ def commit_message(iteration, files, reason, round_number=None):
     return f'fix({scope}): {origin}, {title}'
 
 
+def _public_change_fields(reverting):
+    return dict(effect='Restore the previously committed file content.' if reverting else '',
+                verification='' if reverting else 'The selected change passed its scoped test before application.')
+
+
+def public_change_message(*, reverting=False, files=None):
+    """Describe approved components. The no-file compatibility form is for recovery only."""
+    if files is None:
+        return legacy_public_change_message(reverting=reverting)
+    return commit_service.file_change_message(
+        'revert' if reverting else 'fix', files, 'restore' if reverting else 'correct',
+        **_public_change_fields(reverting))
+
+
+def legacy_public_change_message(*, reverting=False, files=None):
+    """Reconstruct earlier receipt messages for exact recovery only."""
+    if files is None:
+        return ('revert(kb): withdraw an improvement after verification' if reverting else
+                'fix(kb): apply a verified improvement')
+    return commit_service.legacy_file_change_message(
+        'revert' if reverting else 'fix', files, 'restore' if reverting else 'correct',
+        **_public_change_fields(reverting))
+
+
 def commit_of_patch(root, patch, files, subject, tag, excluded=()):
     """The commit of the range TAG..HEAD (HEAD without tag) that holds the change of the file patch, else None: its
     subject equals subject, its files equal files, no other record names it (excluded), and the patch on the tree of its
     parent gives the tree of the commit. A later commit of another writer and an equal subject change no result."""
+    subject = subject.splitlines()[0]
     log = git(root, 'log', '--format=%H %s', f'{tag}..HEAD' if tag else 'HEAD')
     if log.returncode != 0:
         raise ValueError(f'git log: {log.stderr.strip()}')
@@ -3764,12 +3797,13 @@ def process_change(context, number, finding, target_files):
     errors = path_errors(files) or loop_custody.patch_file_errors(root, patch, files)
     if errors:
         return failed('; '.join(errors))
-    message = commit_message(iteration, files, change['reason'])
+    message = public_change_message(files=files)
     if earlier and earlier.get('status') == 'applying':
         others = {(stored_value(path) or {}).get('commit') for path in result_file.parent.glob('*.result.json')
                   if path != result_file}
         tag = (context['outputs'].get('start') or {}).get('tag')
-        commit = commit_of_patch(root, patch, files, message, tag, others)
+        earlier_subject = earlier.get('message') or commit_message(iteration, files, change['reason'])
+        commit = commit_of_patch(root, patch, files, earlier_subject, tag, others)
         if commit:
             result.update(earlier, status='applied', commit=commit)
             write_json(result_file, result)
@@ -3915,7 +3949,7 @@ def step_builder_change(context):
                 failed=sum(1 for change in changes if change['status'] == 'failed'))
 
 
-def apply_proposal(root, path, findings=()):
+def apply_proposal(root, path, findings=(), *, before_effect=None):
     """Command apply (module text): result (exit code, result dict). findings: the findings files of the option
     --findings. The command writes the result into P-K.apply.json beside the proposal file."""
     try:
@@ -3946,6 +3980,9 @@ def apply_proposal(root, path, findings=()):
         errors.append('the key finding_keys holds an object without check')
     elif error := one_issue_error([key.get('item') for key in keys if key['check'] == LOG_CHECK]):
         errors.append(error)
+    if before_effect is None and isinstance(keys, list) and (proposal.get('journal_links') or any(
+            re.fullmatch('journal-[0-9a-f]{64}', str(key.get('item'))) for key in keys if isinstance(key, dict))):
+        errors.append('journal corrections require the guarded DreamOn handler')
     findings_files = [Path(name).resolve() for name in findings]
     errors += [f'no findings file {name}' for name in findings_files if not name.is_file()]
     if errors:
@@ -3969,19 +4006,24 @@ def apply_proposal(root, path, findings=()):
     scope = scope_check(root, files, keys, findings_files)
     folder = path.parent / f'{path.stem}.apply'
     result_file = path.parent / f'{path.stem}.apply.json'
-    message = commit_message(proposal['iteration'], files, proposal['reason'], proposal.get('round'))
+    message = public_change_message(files=files)
     result = dict(proposal=str(path), patch=str(patch), files=files, status=None, commit=None, at=now(),
                   scope=scope['scope'], kb=scope['kb'], targets=scope['targets'], occurrences=scope['occurrences'],
                   findings=[str(name) for name in findings_files], absent_findings_files=absent,
                   evidence=scope['lines'])
     earlier = stored_value(result_file) if result_file.is_file() else None
     if isinstance(earlier, dict) and earlier.get('status') == 'applying':  # a stop during the apply
-        commit = commit_of_patch(root, patch, files, message, None)
-        if commit:
-            earlier.update(status='applied', commit=commit)
-            write_json(result_file, earlier)
-            return 0, earlier
-        undo_interrupted_apply(root, patch, files)
+        if before_effect is None:
+            earlier_subject = earlier.get('message') or commit_message(
+                proposal['iteration'], files, proposal['reason'], proposal.get('round'))
+            commit = commit_of_patch(root, patch, files, earlier_subject, None)
+            if commit:
+                earlier.update(status='applied', commit=commit)
+                write_json(result_file, earlier)
+                return 0, earlier
+            undo_interrupted_apply(root, patch, files)
+        elif dirty_error(root, files):
+            raise Refusal(['DreamOn cannot reconcile uncommitted changes from the previous proposal receipt'])
     check = git(root, 'apply', '--check', str(patch))
     dirty = dirty_error(root, files)
     logged = any(key['check'] == LOG_CHECK for key in keys)
@@ -3997,7 +4039,7 @@ def apply_proposal(root, path, findings=()):
         result.update(status='refused', cause='the key replay holds no test result of this patch before and after the '
                       'change; kb/engine_loop.py propose writes it')
     else:
-        if logged:
+        if logged or before_effect is not None:
             again = replay(root, patch, files, proposal['tests'], folder)
             result.update(test_result=again['test_result'], replay={key: again[key] for key in ('before', 'after')})
             cause = again['cause']
@@ -4009,9 +4051,14 @@ def apply_proposal(root, path, findings=()):
         if cause:
             result.update(status='refused', cause=cause)
         else:
+            result['message'] = message
             write_json(result_file, dict(result, status='applying'))
             try:
-                result.update(status='applied', commit=apply_to_repo(root, patch, files, message))
+                if before_effect is None:
+                    commit = apply_to_repo(root, patch, files, message)
+                else:
+                    commit = apply_to_repo(root, patch, files, message, before_effect=lambda: before_effect(result))
+                result.update(status='applied', commit=commit)
             except ValueError as error:
                 result.update(status='refused', cause=str(error))
     write_json(result_file, result)
@@ -4265,15 +4312,21 @@ def revert_change(context, change, folder):
     start) whose subject equals the message of the revert (commit_with_subject) and applies no second reverse diff.
     Result: the change with the status proposal, the keys proposal, revert_commit and the reason in kept_as_proposal."""
     root, iteration, number = context['root'], context['iteration'], change['number']
-    files, message = change['files'], revert_message(iteration, change)
-    revert = commit_with_subject(root, message, (context['outputs'].get('start') or {}).get('tag'))
-    if revert is None:
-        diff = git(root, 'diff', '--binary', change['commit'], f'{change["commit"]}^', '--', *files)
-        if diff.returncode != 0 or not diff.stdout:
-            raise ValueError(f'git diff of commit {change["commit"]}: {diff.stderr.strip() or "no difference"}')
-        patch = Path(folder) / f'revert-{number}.patch'
-        patch.parent.mkdir(parents=True, exist_ok=True)
-        patch.write_text(diff.stdout, encoding='utf-8')
+    files = change['files']
+    message = public_change_message(reverting=True, files=files)
+    diff = git(root, 'diff', '--binary', change['commit'], f'{change["commit"]}^', '--', *files)
+    if diff.returncode != 0 or not diff.stdout:
+        raise ValueError('read the reverse diff of the approved change')
+    patch = Path(folder) / f'revert-{number}.patch'
+    patch.parent.mkdir(parents=True, exist_ok=True)
+    patch.write_text(diff.stdout, encoding='utf-8')
+    tag = (context['outputs'].get('start') or {}).get('tag')
+    revert = (commit_of_patch(root, patch, files, message, tag)
+              or commit_of_patch(root, patch, files, legacy_public_change_message(reverting=True, files=files), tag)
+              or commit_of_patch(root, patch, files, legacy_public_change_message(reverting=True), tag))
+    if not revert:
+        revert = commit_of_patch(root, patch, files, revert_message(iteration, change), tag)
+    if not revert:
         revert = apply_to_repo(root, patch, files, message)
     record = read_stored(change['change'])
     patch_file = loop_custody.sibling_patch(root, paths.local(change['change']), record['patch'])
@@ -5885,8 +5938,7 @@ def revert_generic_change(root, rdir, state, change, check_number):
     the test modules of its files in the key tests, the scope keys).
     Result: the change with the keys reverted, revert_commit and proposal."""
     number, commit, files = state['round'], change['commit'], change['files']
-    scope, title = message_parts(files, change['subject'])
-    message = f'revert({scope}): round {number}, {GENERALIZATION_REASON}, {title}'
+    message = public_change_message(reverting=True, files=files)
     forward = git(root, 'diff', '--binary', f'{commit}^', commit, '--', *files)
     reverse = git(root, 'diff', '--binary', commit, f'{commit}^', '--', *files)
     if reverse.returncode != 0 or not reverse.stdout or forward.returncode != 0:

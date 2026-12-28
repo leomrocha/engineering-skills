@@ -53,5 +53,17 @@ def main(argv):
         print(f'{len(changed)} files of the bound runtime {rel} differ from the installed package. The command runs with the present files. Changed files: '+', '.join(changed),file=sys.stderr)
     env=dict(os.environ,ENGINEERING_SKILLS_RUNTIME=str(runtime),ENGINEERING_SKILLS_BINDING=str(BINDING),
              ENGINEERING_SKILLS_RUNTIME_STATE=state,ENGINEERING_SKILLS_RUNTIME_CHANGED=json.dumps(changed))
-    return subprocess.run([sys.executable,'-B',str(target),*argv[1:]],env=env).returncode
+    import stat
+    key = "ENGINEERING_SKILLS_DREAMON_FD"
+    raw = env.pop(key, "")
+    descriptors = ()
+    if relcmd == Path("scripts/eng_sk.py") and os.name == "posix" and raw.isdecimal() and len(raw) <= 9:
+        fd = int(raw)
+        try:
+            if fd >= 3 and stat.S_ISSOCK(os.fstat(fd).st_mode):
+                descriptors = (fd,)
+                env[key] = raw
+        except OSError:
+            pass
+    return subprocess.run([sys.executable,'-B',str(target),*argv[1:]],env=env,pass_fds=descriptors).returncode
 if __name__=='__main__': raise SystemExit(main(sys.argv[1:]))

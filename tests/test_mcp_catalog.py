@@ -824,6 +824,11 @@ class ChangedPackage(unittest.TestCase):
         self.assertEqual(replies(), off)
         raw = events.read_text()
         rows = [json.loads(line[len('ENGSK-INCIDENT v1 '):-len(' END')]) for line in raw.splitlines() if line]
+        failures = [row for row in rows if row['kind'] == 'failure.observation']
+        self.assertEqual(len(failures), int(off[1][0]))
+        if failures:
+            self.assertEqual(failures[0]['operation'], 'statement_source')
+        rows = [row for row in rows if row['kind'] == 'use']
         self.assertEqual([(row['kind'], row['family'], row['name']) for row in rows],
                          [('use', 'search', 'search_kbs'), ('use', 'record', 'statement_source')])
         self.assertEqual((rows[1]['input_refs'], rows[1]['outcome']), (['absent'], 'refused' if off[1][0] else 'no match'))

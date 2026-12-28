@@ -500,6 +500,28 @@ class DelegationLimits(test_phase1_recall.RecallProject):
             assignment_digest=reply["assignment"]["digest"], read=reply["receipt"]["files"], written=list(written), retained=list(retained),
             obligations=[dict(id=row["id"], state="used", evidence=rows) for row in reply["assignment"]["work"]["obligations"]])))
 
+    def test_delegate_return_respects_the_assignment_protocol(self):
+        reply = self.delegate("Review the parser.", "Review the parser.")
+        assignment = reply["assignment"]
+        self.assertEqual(assignment["return_protocol"], {"versions": [1], "encoding": "json", "version_field": "return_version"})
+        unversioned = dict(assignment_digest=assignment["digest"], read=reply["receipt"]["files"],
+                           obligations=[], written=[], retained=[])
+        current = delegation.check_delegation(self.store, dict(receipt=reply["receipt"], result=unversioned))
+        versioned = dict(unversioned, return_version=1)
+        self.assertEqual(delegation.check_delegation(self.store, dict(receipt=reply["receipt"], result=versioned)), current)
+        for unsupported in (2, True, "1"):
+            with self.subTest(version=unsupported), self.assertRaisesRegex(ValueError, "return version"):
+                delegation.check_delegation(
+                    self.store, dict(receipt=reply["receipt"], result=dict(unversioned, return_version=unsupported)))
+        old_assignment = {key: value for key, value in assignment.items() if key not in {"return_protocol", "digest"}}
+        old_assignment["digest"] = digest(old_assignment)
+        old_receipt = dict(reply["receipt"], assignment=old_assignment)
+        old_result = dict(unversioned, assignment_digest=old_assignment["digest"])
+        self.assertEqual(delegation.check_delegation(self.store, dict(receipt=old_receipt, result=old_result))["result"],
+                         current["result"])
+        with self.assertRaisesRegex(ValueError, "unadvertised"):
+            delegation.check_delegation(self.store, dict(receipt=old_receipt, result=dict(old_result, return_version=1)))
+
     def test_a_restriction_protects_the_files_of_its_object(self):
         for limit, output in (("Do not change docs/.", "docs/a.md"), ("Do not change the docs folder.", "docs/a.md"),
                               ("Do not change the tests.", "tests/test_a.py"), ("Do not change tests/*.py.", "tests/test_a.py"),
@@ -535,6 +557,20 @@ class DelegationLimits(test_phase1_recall.RecallProject):
         for written in (["docs/new.md"], ["docs/new.md", "docs/a.md"]):
             found = self.check(reply, written)
             self.assertEqual((found["result"], [row["path"] for row in found["effects"] if row["state"] == "refused"]), ("FAIL", ["docs/a.md"]))
+
+    def test_return_skips_replaced_output_paths_and_checks_independent_files(self):
+        for folder, place, target in (("first", "first", "docs"), ("second", "second/src", "."),
+                                      ("third", "third", "absent"), ("fourth", "fourth", "parser.py")):
+            with self.subTest(place):
+                reply = self.delegate("Fix the parser.", "Fix the parser.", "parser.py", place)
+                (self.project / folder).symlink_to(self.project / target)
+                self.put("parser.py", folder)
+                with patch.object(delegation.os, "walk", wraps=delegation.os.walk) as walk:
+                    found = self.check(reply, ["parser.py"])
+                self.assertNotIn((self.project / place,), [call.args for call in walk.call_args_list])
+                self.assertEqual(found["result"], "UNKNOWN")
+                self.assertIn(place, [row["id"] for row in found["missing"] if row["field"] == "outputs"])
+                self.assertEqual([row["path"] for row in found["effects"]], ["parser.py"])
 
     def test_a_folder_output_of_a_permitted_edit(self):
         reply = self.delegate("Fix the docs. Do not create any file.", "Fix the docs.", "docs")

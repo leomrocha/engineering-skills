@@ -1,16 +1,23 @@
 """Operator entry point for the engineering harness."""
 
 import argparse
+from .boundary import Boundary, read_input
+from contextvars import ContextVar
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
-from .state import Store, require, text, unique_object
+from .state import Store, digest, require, text, unique_object
+
+
+_PROMPT_REFRESH_STOP = ContextVar("prompt_refresh_stop", default=None)
 
 
 def reference_count(value):
@@ -129,15 +136,61 @@ def apply_command(store, state, command, record):
     raise ValueError("missing command handler")
 
 
+def dreamon_command(store, command, *, manual=False, deliver=None, host=None):
+    """Dispatch project DreamOn controls without changing the legacy area controls."""
+    from . import dreamon_run
+
+    options = {}
+    if host is not None and command.action in ("run", "propose", "implement", "fix") and not dreamon_loop(command):
+        options["host"] = host
+    if command.action in ("authorize", "memory-decision") and sys.stdin.isatty() and sys.stderr.isatty():
+        def review(grant):
+            print(json.dumps(grant, indent=2, ensure_ascii=False), file=sys.stderr)
+            return confirm_dreamon(command, file=sys.stderr)
+        options["confirm"] = review
+    return dreamon_run.command(store, list(command.dreamon_args), manual=manual, deliver=deliver, **options)
+
+
+def dreamon_loop(command):
+    return command.action == "run" and any(word in {"--iterations", "--until-idle"} for word in command.dreamon_args)
+
+
+def confirm_dreamon(command, *, file):
+    """Ask the current operator to confirm the displayed command at the local terminal."""
+    confirmation = "apply " + secrets.token_hex(4)
+    args = list(command.dreamon_args)
+    if len(args) == 2 and args[0] in ("on", "off", "run") and args[1] in catalogue.AREAS:
+        args.insert(1, "--area")
+    print("DreamOn command: " + shlex.join([catalogue.DREAMON_SLASH, *args]), file=file)
+    print(f"Type {confirmation} to confirm: ", end="", file=file, flush=True)
+    try:
+        return input() == confirmation
+    except EOFError:
+        return False
+
+
+def deliver_dreamon_iteration(report):
+    print(json.dumps({"dreamon_iteration": report}, ensure_ascii=False, allow_nan=False),
+          file=sys.stderr, flush=True)
+
+
 def control(store, command, record=None, *, preview_revision=None):
     command = catalogue.parse(command)
     require(record is None or command.accepts_record, "this command accepts no registration record")
+    if command.dreamon_args is not None:
+        return dreamon_command(store, command)
     if command.host:
         from installers.native.component_controls import preview
 
         return preview(store, command)
     if command.handler == "help":
         return catalogue.help_result(command.argument)
+    if command.handler == "knowledge":
+        from . import acquisition
+        return acquisition.run(store, command.action, record)
+    if command.handler == "memory":
+        from . import memory_report
+        return memory_report.read(store, detail=command.action == "report")
     if command.handler == "system_status":
         return system_status(store, store.snapshot())
     if command.handler == "component" and command.effect == "read":
@@ -169,7 +222,14 @@ def control(store, command, record=None, *, preview_revision=None):
 
 def menu_state(name, status, state):
     if name == "dreamon":
-        return ", ".join(area for area, row in dreamon.settings(state).items() if row["on"]) or "off"
+        from .dreamon_run import options
+
+        stages = ", ".join(a for a in catalogue.AREAS if options(state, a)["enabled"]) or "off"
+        legacy = ", ".join(a for a, row in dreamon.settings(state).items() if row["on"]) or "off"
+        from .dreamon_assistance import settings
+        methods = [a + " " + ", ".join(k + "=" + v["mode"] for k, v in settings(state, a).items())
+                   for a in catalogue.AREAS]
+        return f"stage settings {stages}, legacy areas {legacy}, agent assistance " + " / ".join(methods)
     if name in status["effective"]:
         return str(status["effective"][name]).lower()
     if name in local_models.OPTIONS:
@@ -234,6 +294,8 @@ def handoff_receipt(command, scope, value, *, outcome=None):
         effective = "UNKNOWN" if outcome == "CANCELLED" else effective
     session_hook = family == "hook" and command.argument == components.SESSION_HOOK
     selection = "hook session" if session_hook else family
+    if family == "dreamon" and command.dreamon_args is None:
+        selection = "dreamon export" if action == "stats" else "dreamon area"
     recovery = "/eng_sk_hook session status" if session_hook else catalogue.FAMILIES[family]["recovery"]
     return dict(action=f"{selection} {action}", scope=scope, outcome=status, requested=requested,
                 effective=effective, policy_reason=reason, recovery=recovery)
@@ -363,13 +425,33 @@ def menu(store):
                 conflict_menu_action(store, state)
                 continue
             require(not re.search(r"[;&|`$<>\\]", line), "paste a command without shell syntax")
+            if line.startswith("/eng_sk_dreamon confirm "):
+                from .dreamon_assistance import confirm
+                def confirm_assistance(request):
+                    challenge = "apply " + secrets.token_hex(4)
+                    print(json.dumps(request))
+                    return input(f"Current agent, local references only, no additional charge. Type {challenge}: ") == challenge
+                print(json.dumps(confirm(store, line.split(" ", 2)[2], confirm_assistance)))
+                continue
             if line.startswith("rollback "):
                 from installers.native import component_controls as host
 
                 approval = line.removeprefix("rollback ")
                 confirm_host(host.rollback_preview(store, approval), lambda key: host.rollback(store, key))
                 continue
+            # Accept the exact terminal spelling shown in the menu without invoking a shell.
+            if line.split(maxsplit=2)[:2] in (["eng_sk", catalogue.DREAMON_SLASH], ["eng_sk", "/eng_sk_memory"], ["eng_sk", "/eng_sk_knowledge"]):
+                line = line.removeprefix("eng_sk ")
             command = catalogue.parse(line)
+            if command.dreamon_args is not None:
+                if command.effect == "write" and command.action not in ("authorize", "memory-decision") and not confirm_dreamon(command, file=sys.stdout):
+                    print(json.dumps(dict(status="CANCELLED")))
+                    continue
+                manual = dreamon_loop(command)
+                value = dreamon_command(store, command, manual=manual,
+                                        deliver=deliver_dreamon_iteration if manual else None)
+                print(json.dumps(value, ensure_ascii=False, allow_nan=False))
+                continue
             if command.host:
                 from installers.native import component_controls as host
 
@@ -422,17 +504,18 @@ def menu(store):
 
 
 def read():
-    value = json.load(sys.stdin)
+    value = json.loads(read_input(sys.stdin))
     require(type(value) is dict, "supply one JSON object")
     return value
 
 
-def read_exact():
+def read_exact(raw=None):
     """Read one JSON object and refuse a duplicate field and a number that JSON does not permit."""
     from .session_start import invalid_constant
 
     try:
-        value = json.loads(sys.stdin.read(), object_pairs_hook=unique_object, parse_constant=invalid_constant)
+        value = json.loads(read_input(sys.stdin) if raw is None else raw,
+                           object_pairs_hook=unique_object, parse_constant=invalid_constant)
     except RecursionError:
         raise ValueError("the object holds a depth that the command cannot read") from None
     require(type(value) is dict, "supply one JSON object")
@@ -454,9 +537,20 @@ def plan_request(store, value):
     require_planning(store, state)
     if type(value) is dict and "question" in value:
         from .decisions import answer
+        from .experiments import for_question
 
-        require(set(value) == {"question"}, "a question request holds only the field question")
-        return answer(value["question"])
+        require(set(value) == {"question"} and type(value["question"]) is dict,
+                "a question request holds only the field question")
+        question = value["question"]
+        return answer(question, protocols=for_question(store, state, question))
+    if type(value) is dict and set(value) == {"investigation"}:
+        from .investigations import prepare
+
+        return prepare(value["investigation"], store=store)
+    if type(value) is dict and set(value) == {"experiment"}:
+        from .experiments import view
+
+        return view(store, state, value["experiment"])
     return plan(case_request(store.project, value), store=store, state=state)
 
 
@@ -558,7 +652,10 @@ def prompt_hook(store, event):
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
-    if prompt.startswith("/eng_sk_") or catalogue.malformed_natural_family(prompt) or catalogue.similar_control(prompt):
+    if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
+        return prompt_reply(store, event)
+    if (prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt)
+            or catalogue.malformed_natural_family(prompt) or catalogue.similar_control(prompt)):
         return prompt_reply(store, event)
     try:
         catalogue.parse(prompt)
@@ -579,7 +676,7 @@ def prompt_hook(store, event):
         if plain.get("decision") != "block":
             return plain
         reply = hook_reply(dict(json.loads(plain["reason"]), vpn=sentence))
-        if operations.hook_size(reply) > operations.MAX_HOOK_BYTES:
+        if operations.hook_size(reply) > operations.delivery_limits()[0]:
             return plain
     if record:
         try:
@@ -614,6 +711,8 @@ def prompt_reply(store, event):
                         ),
                     )
                 )
+            if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
+                return hook_reply(dict(status="PREVIEW", reason="synthetic prompt does not run the planning case"))
             result = plan_request(store, argument)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             result = dict(status="BLOCKED", reason=str(exc))
@@ -621,11 +720,14 @@ def prompt_reply(store, event):
     try:
         command = catalogue.parse(prompt)
     except ValueError:
-        if prompt.startswith("/eng_sk_") or catalogue.malformed_natural_family(prompt):
+        if prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt) or catalogue.malformed_natural_family(prompt):
             return dict(decision="block", reason=f"unknown control or invalid arguments. {catalogue.recovery(prompt)}")
         try:
             context = event.get("task_context")
             selected = operations.classify_prompt(prompt, context)
+            if selected and _PROMPT_REFRESH_STOP.get() is False and (
+                    selected["intent"] == "stop" or any(map(operations.stop_request, selected["constraints"]))):
+                _PROMPT_REFRESH_STOP.set(True)
             similar = catalogue.similar_control(prompt)
             if selected is None or similar:
                 reply = operations.prompt_route(store, prompt, context, _selection=selected)
@@ -633,10 +735,19 @@ def prompt_reply(store, event):
             state = store.snapshot()
             if not components.effective(store, state, "hook", components.HOOK):
                 return {}
+            selected = operations.apply_hook_goal_stops(store, selected, event)
+            if selected.get("stopped_goals"):
+                state = store.snapshot()
             return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             return hook_reply(dict(status="BLOCKED", reason=str(exc)))
-    if command.family == "vpn" and command.effect == "write":
+    if command.dreamon_args is not None:
+        if dreamon_loop(command):
+            return hook_reply(dict(status="BLOCKED", reason="Confirm a DreamOn loop in the trusted local terminal."))
+        if command.effect == "read":
+            return hook_reply(dict(status="BLOCKED", reason="Run this DreamOn reader in the local terminal."))
+    if (command.family == "vpn" and command.effect == "write"
+            and not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))):
         # The user gives this command in the live discussion, so it takes effect without the terminal.
         return hook_reply(handoff_receipt(command, "project", control(store, prompt)))
     if command.host or command.effect == "write":
@@ -652,7 +763,7 @@ def prompt_reply(store, event):
         return hook_reply(dict(policy={command.family: effective[command.family]}))
     if command.handler == "dreamon" and command.action == "status":
         return hook_reply(dreamon.short_status(store))
-    if command.handler in {"registry", "routing", "usage", "dreamon"}:
+    if command.handler in {"registry", "routing", "usage", "dreamon", "memory", "knowledge"}:
         return hook_reply(dict(status="BLOCKED", reason="Use the local terminal to read this control."))
     return hook_reply(control(store, prompt))
 
@@ -671,36 +782,136 @@ def confirm_owner(record):
                 from .decisions import choice_preview
 
                 print("\n".join(choice_preview(record)), file=terminal_out)
+            elif str(record.get("action", "")).startswith("experiment_"):
+                print(json.dumps({key: record[key] for key in ("protocol", "observation", "reason", "previous_digest")
+                                  if key in record}, ensure_ascii=False), file=terminal_out)
+            if record.get("action") in ("discussion_consent", "discussion_withdraw"):
+                print(json.dumps({key: record[key] for key in ("discussion_id", "spec", "reason")
+                                  if key in record}, ensure_ascii=False), file=terminal_out)
+            if record.get("action") in ("handoff_issue", "handoff_withdraw"):
+                if record["action"] == "handoff_issue":
+                    receipt = record.get("receipt")
+                    require(type(receipt) is dict and type(receipt.get("assignment")) is dict,
+                            "owner issue needs an assignment receipt")
+                    assignment = receipt["assignment"]
+                    preview = {key: assignment.get(key) for key in ("request", "task", "inputs", "outputs", "handoff", "digest")}
+                    preview["receipt_digest"] = digest(receipt)
+                else:
+                    preview = {key: record.get(key) for key in ("assignment_id", "revision")}
+                print(json.dumps(preview, ensure_ascii=False), file=terminal_out)
+            if record.get("action") == "project_graph_scope":
+                print(json.dumps(dict(include=["."], exclude=record.get("exclude", "preserve current exclusions"),
+                                      expected_scope_digest=record.get("expected_scope_digest"),
+                                      private_sources="preserve existing exact grants"), ensure_ascii=False), file=terminal_out)
+            if record.get("action") == "goal":
+                goal = record.get("goal")
+                if isinstance(goal, dict) and "advisory_ref" in goal:
+                    print(json.dumps({key: goal.get(key) for key in ("advisory_ref", "object_ref", "artifact_revision",
+                                                                    "targets", "completion_checks", "permitted_operations")},
+                                     ensure_ascii=False), file=terminal_out)
+            elif record.get("action") == "goal_advice_withdraw":
+                print(json.dumps(record.get("advisory_ref"), ensure_ascii=False), file=terminal_out)
             print(f"Type {confirmation} to record this local owner decision: ", end="", file=terminal_out, flush=True)
             require(terminal_in.readline().strip() == confirmation, "owner decision confirmation failed")
     except OSError as error:
         raise ValueError("owner decision requires an interactive local terminal") from error
 
 
+def _hook_session(store, event):
+    """Bind the host session only on a live callback within the selected project."""
+    from .incidents import _identifier
+
+    session = event.get("session_id")
+    if (store.session is not None or not _identifier(session)
+            or event.get("hook_event_name") not in ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop")
+            or any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))):
+        return store
+    try:
+        directory = Path(event.get("cwd", Path.cwd()))
+        if directory.is_absolute() and directory.resolve(strict=True).is_relative_to(store.project) and directory.is_dir():
+            return Store(store.project, session=session)
+    except (OSError, ValueError, TypeError):
+        pass
+    return store
+
+
 def invoke(store, args):
     """Read standard input for one command, ask for a confirmation and call the operation."""
     action = args.action
     if action == "hook":
-        event = read()
-        from . import incidents
+        event = args.hook_event if hasattr(args, "hook_event") else read()
+        from . import disclosure, incidents
 
-        captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size)
-        return captured if captured is not None else prompt_hook(store, event)
+        if incidents.capture_host_result(store, event):
+            return {}
+        valid_prompt = (isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit"
+                        and isinstance(event.get("prompt"), str))
+        live = valid_prompt and not any(event.get(flag) is True for flag in ("replay", "inspection", "simulation"))
+        automatic = live and (store.base / "project-graph-policy.json").is_file()
+        token = _PROMPT_REFRESH_STOP.set(False if automatic else None)
+        try:
+            capabilities = event.get("host_capabilities") if live else None
+            with disclosure.prompt_delivery(live=live, capabilities=capabilities, defer=True):
+                if live:
+                    disclosure.invalidate(store)
+                captured = incidents.capture_hook(store, event, prompt_hook, operations.hook_size) if live else None
+                reply = captured if captured is not None else prompt_hook(store, event)
+                if (_PROMPT_REFRESH_STOP.get() is False and isinstance(reply, dict)
+                        and reply.get("decision") != "block"):
+                    from . import project_inventory
+
+                    project_inventory.refresh_from_prompt_hook(store)
+                budget, _ = disclosure.hook_limits()
+                if operations.hook_size(reply) <= budget:
+                    try:
+                        return disclosure.publish_rendered(store, reply)
+                    except (OSError, ValueError):
+                        pass
+                fallback = hook_reply(dict(status="UNAVAILABLE", reason="scoped context could not be delivered"))
+                try:
+                    disclosure.publish_rendered(store, fallback)
+                except (OSError, ValueError):
+                    pass
+                return fallback if operations.hook_size(fallback) <= budget else {}
+        finally:
+            _PROMPT_REFRESH_STOP.reset(token)
     given = {name: value for name, value in vars(args).items() if name not in ("action", "session")}
     if action == "control":
         given["data"] = read() if given.get("record") else None
     elif action == "plan":
         given["data"] = read() if given.get("case") is None else None
     elif action == "recall":
-        given["text"] = sys.stdin.read() if given.get("text") == "-" else given.get("text")
+        continuation = any(given.get(field) is not None
+                           for field in ("continuation", "operation_version", "group", "record", "records", "detail"))
+        if continuation and not given.get("source"):
+            given.pop("source", None)
+        if given.get("text") == "-" and not continuation:
+            given["text"] = read_input(sys.stdin)
     elif action == "capture":
-        given["reply"] = sys.stdin.read() if given["mode"] == "check" else None
+        given["reply"] = read_input(sys.stdin) if given["mode"] == "check" else None
     elif action == "record":
         given["data"] = read_exact()
     elif any(item["name"] == "data" for item in interface.offered(interface.find(action), "terminal")):
         given["data"] = read()
     if action == "decide" and "action" in given["data"]:
         confirm_owner(given["data"])
+        if given["data"]["action"] in ("discussion_consent", "discussion_withdraw"):
+            from .delegation import record_discussion
+
+            return record_discussion(store, given["data"])
+        if given["data"]["action"] == "project_graph_scope":
+            from .project_graph import configure_all_tracked
+
+            decision = given["data"]
+            fields = {"action", "event_id", "expected_scope_digest"}
+            require(fields <= decision.keys() <= fields | {"exclude"}, "invalid project graph scope decision")
+            text(decision["event_id"], strict=True)
+            result = configure_all_tracked(store, expected=decision["expected_scope_digest"], exclude=decision.get("exclude"))
+            return dict(project_graph_scope=result, event_id=decision["event_id"], selection="manual refresh required")
+        if given["data"]["action"] in ("handoff_issue", "handoff_withdraw"):
+            from .delegation import record_handoff
+
+            return record_handoff(store, given["data"])
         return operations.record_conflict_decision(store, given["data"], origin="operator")
     return interface.call(store, action, given, side="terminal")
 
@@ -709,6 +920,10 @@ def slash_arguments(argv):
     """Read the form `eng_sk /eng_sk_status` from each start point, as the installed program does."""
     start = 2 if argv[:1] == ["--session"] else 0
     head, rest = argv[:start], argv[start:]
+    if rest[:1] == ["/eng_sk_knowledge"] and rest[-1:] == ["--record"]:
+        return [*head, "control", " ".join(rest[:-1]), "--record"]
+    if rest[:1] in ([catalogue.DREAMON_SLASH], ["/dreamon"]):
+        return [*head, "control", shlex.join(rest)]
     if not rest or not rest[0].startswith("/eng_sk_"):
         return argv
     return [*head, "plan", *rest[1:]] if rest[0] == "/eng_sk_plan" else [*head, "control", " ".join(rest)]
@@ -751,7 +966,9 @@ def command_parser():
         terminal = interface.form(row, "terminal")
         if not terminal.get("command", "").startswith("eng_sk "):
             continue
-        command = commands.add_parser(name, help=row.get("summary", "").replace("%", "%%"))
+        version_help = interface.version_help(row, "terminal")
+        command = commands.add_parser(name, help=row.get("summary", "").replace("%", "%%"),
+                                      **({"epilog": version_help} if version_help else {}))
         if terminal.get("parser") == "own":
             continue
         needed, exclusive = interface.required(row, "terminal"), {}
@@ -765,8 +982,24 @@ def command_parser():
     return parser
 
 
-def main(argv=None):
-    argv = slash_arguments(sys.argv[1:] if argv is None else list(argv))
+def main(argv=None, *, dreamon_host=None):
+    process_entry = argv is None
+    tool_use_id = os.environ.pop("ENGINEERING_SKILLS_TOOL_USE_ID", None) if process_entry else None
+    raw_args = sys.argv[1:] if process_entry else list(argv)
+    first = 2 if raw_args[:1] == ["--session"] else 0
+    direct_dreamon = raw_args[first:first + 1] == [catalogue.DREAMON_SLASH]
+    if direct_dreamon and raw_args[first + 1:first + 3] == ["run", "--wave-11"]:
+        from .wave_closure import command
+
+        try:
+            receiver = raw_args[1] if first else None
+            receipt = command(Store(session=receiver), raw_args[first + 3:], host=dreamon_host)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            print(json.dumps(dict(status="BLOCKED", reason=str(error))))
+            return 1
+        print(json.dumps(receipt, ensure_ascii=False))
+        return 0
+    argv = slash_arguments(raw_args)
     if argv[:1] == ["benchmark"]:
         from .benchmark.commands import main as benchmark
 
@@ -776,15 +1009,51 @@ def main(argv=None):
 
         return kb_stats(argv[1:])
     args = command_parser().parse_args(argv)
+    span = token = wire = store = None
+    failed = observed = False
     try:
         # The contract belongs to the package. It needs no project and no journal.
         store = None if args.action == "contract" else Store(session=args.session)
+        if args.action == "record" and dreamon_host is not None:
+            store.dreamon_host = dreamon_host
         if args.action == "menu":
             return menu(store)
         if args.action == "mcp":
             action_mcp.serve(store)
             return 0
-        value = invoke(store, args)
+        command = catalogue.parse(args.command) if direct_dreamon else None
+        inspection = (command and command.effect == "read" or args.action == "capture"
+                      and args.mode in ("status", "todo") or args.action == "control" and not command)
+        if store is not None and not inspection:
+            incoming = hook_error = None
+            if args.action == "hook" and store.session is None:
+                # The registered launcher has no --session. Read once before the start receipt.
+                try:
+                    incoming = sys.stdin.read()
+                    args.hook_event = read_exact(incoming)
+                    store = _hook_session(store, args.hook_event)
+                except (OSError, ValueError) as error:
+                    hook_error = error
+            span = Boundary(store, "hook" if args.action == "hook" else "cli",
+                            "dreamon" if direct_dreamon else args.action, incoming=incoming, single_process=process_entry)
+            if args.session and span.channel == "cli":
+                span.tool_use_id = tool_use_id
+            span.metric("argument_bytes", sum(len(arg.encode("utf-8", "surrogatepass")) for arg in raw_args), "bytes")
+            span.pin_request(getattr(args, "request_id", None))
+            token = span.bind()
+            if hook_error is not None:
+                raise hook_error
+        if command and command.dreamon_args is not None:
+            manual = False
+            if (dreamon_loop(command) and process_entry and sys.stdin.isatty() and sys.stderr.isatty()):
+                if not confirm_dreamon(command, file=sys.stderr):
+                    print(json.dumps(dict(status="CANCELLED")))
+                    return 1
+                manual = True
+            value = dreamon_command(store, command, manual=manual, host=dreamon_host,
+                                    deliver=deliver_dreamon_iteration if manual else None)
+        else:
+            value = invoke(store, args)
         value = operations.expose_conflict_notice(value)
         if args.action == "report" and args.view == "markdown":
             from .reporting import emit_markdown
@@ -796,8 +1065,10 @@ def main(argv=None):
         if isinstance(value, dict):
             for child in value.get("conflict_notices", []):
                 print(child.get("notice", "Conflict " + str(child.get("id", "unknown"))), file=sys.stderr, flush=True)
-        print(json.dumps(value, ensure_ascii=False, allow_nan=False))
-        return exit_code(args.action, value)
+        wire = json.dumps(value, ensure_ascii=False, allow_nan=False) + "\n"
+        print(wire, end="")
+        failed = exit_code(args.action, value)
+        return failed
     except (
         ValueError,
         KeyError,
@@ -812,8 +1083,20 @@ def main(argv=None):
             request_id=getattr(args, "request_id", None),
             source="stdin" if args.action in {"prepare", "execute"} else None,
         )
-        print(json.dumps(diagnostic), file=sys.stderr)
+        from .flags import refusal
+
+        diagnostic.update(refusal(exc, input_source="stdin" if span is not None and
+                                  "request_wire_bytes" in span.metrics else None,
+                                  store=store, request_id=getattr(args, "request_id", None)))
+        failed = True
+        observed = getattr(exc, "_engsk_observed", False)
+        wire = json.dumps(diagnostic) + "\n"
+        print(wire, file=sys.stderr, end="")
         return 2
+    finally:
+        if span is not None:
+            span.finish(wire, failed or sys.exc_info()[0] is not None, token=token,
+                        observed=observed, request_id=getattr(args, "request_id", None))
 
 
 if __name__ == "__main__":

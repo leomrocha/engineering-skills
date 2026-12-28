@@ -1262,6 +1262,113 @@ def _ensure_projection_passages(records, projected):
             passages.append(row)
 
 
+def _check_source_wording(out, source, records, review, spans, projected=(), manual=None):
+    """Check cited extracted text before sealing or importing a reviewed batch."""
+    normalized = None
+    originals = {}
+    for item in projected:
+        text = item['summary']
+        if item['locator'].startswith('JSON Pointer '):
+            encoded = text.removeprefix('JSON value: ')
+            value = json.loads(encoded)
+            text = value if isinstance(value, str) else encoded
+        originals[item['passage_id']] = text
+    for field in ('forms', 'meanings', 'facts'):
+        for index, row in enumerate(records.get(field, ())):
+            if not isinstance(row, dict):
+                continue
+            pid = row.get('passage_id')
+            values = _wording_values(field, row)
+            if not values:
+                continue
+            drawing = False
+            if isinstance(pid, str) and pid in originals:
+                text = originals[pid]
+            elif isinstance(pid, str) and pid in (manual or {}):
+                _, _, _, locator, text, pinned = manual[pid]
+                if (not text or not re.fullmatch(r'PDF physical page [1-9][0-9]*', locator)
+                        or hashlib.sha256(text.encode()).hexdigest() != pinned):
+                    raise ValueError(f'source wording needs a pinned manual page summary for {pid}')
+                drawing = True
+            elif isinstance(pid, str) and pid in spans:
+                if normalized is None:
+                    entry = next(item for item in source_texts(out) if item['source'] == source)
+                    digest, _, _, _, normalized = cut_text(entry['path'])
+                    if digest != entry['text_sha256']:
+                        raise ValueError('source wording extraction digest differs from the manifest')
+                span = spans[pid]
+                text = normalized[span['start']:span['end']]
+                if hashlib.sha256(text.encode()).hexdigest() != span['span_sha256']:
+                    raise ValueError(f'source wording span digest differs for {pid}')
+            else:
+                raise ValueError(f'source wording requires an extracted or projected passage for {field}[{index}]: {pid}')
+            if not drawing:
+                if field == 'forms' and _exact_label(text, values[0]):
+                    continue
+                if field == 'meanings' and all(value in text for value in values):
+                    continue
+                if field == 'facts' and _whole_claim(text, values[0]):
+                    continue
+            key = _digest(field, row)
+            decision = review.get('wording_reviews', {}).get(key)
+            if isinstance(decision, dict):
+                quote, reason = decision.get('quote'), decision.get('reason')
+                if (isinstance(quote, str) and quote.strip() and _whole_claim(text, quote)
+                        and isinstance(reason, str) and reason.strip()
+                        and (field != 'forms' or _exact_label(quote, values[0]))
+                        and (field != 'facts' or drawing or _claim_match(quote, values[0], whole=False))):
+                    continue
+            raise ValueError(f'source wording needs review for {field}[{index}] at {pid} ({key}). '
+                             'Check the label or complete claim against the cited text.')
+
+
+def _wording_values(field, row):
+    if field == 'forms' and row.get('form_type') in ('canonical', 'variant'):
+        values = [row.get('written_form')]
+    elif field == 'meanings' and row.get('authority') == 'domain_passage':
+        try:
+            _, definitions, _ = ontology.meaning_definitions(row)
+        except (ValueError, KeyError, TypeError):
+            return []  # The ontology loader reports malformed records individually.
+        values = [item['@value'] for item in json.loads(definitions)]
+    elif (field == 'facts' and row.get('object_kind') == 'literal'
+          and (row.get('datatype') == 'rdf:langString' or row.get('language') and not row.get('datatype'))
+          and isinstance(row.get('triple'), list) and len(row['triple']) == 3):
+        values = [row['triple'][2]]
+    else:
+        return []
+    return [value for value in values if isinstance(value, str) and value.strip()]
+
+
+def _exact_label(text, value):
+    if passages.JAPANESE_RUN.search(value):
+        return value in text
+    return re.search(r'(?<!\w)' + re.escape(value) + r'(?!\w)', text) is not None
+
+
+def _whole_claim(text, value):
+    """Match complete sentences and lines without splitting decimal numbers."""
+    return _claim_match(text, value, whole=True)
+
+
+def _claim_match(text, value, *, whole):
+    for match in re.finditer(re.escape(value), text):
+        start, end = match.span()
+        if (start and value[0].isdigit() and (text[start - 1].isdigit()
+                or start >= 2 and text[start - 1] in '.,' and text[start - 2].isdigit())
+                or end < len(text) and text[end].isdigit() and (value[-1].isdigit() or value.endswith(('.', ',')))
+                or end + 1 < len(text) and value[-1].isdigit() and text[end] in '.,' and text[end + 1].isdigit()):
+            continue
+        if not whole:
+            return True
+        before = text[:start].rstrip(' \t')
+        after = text[end:].lstrip(' \t')
+        if (not before or before[-1] in '\n。！？.!?') and (
+                not after or after[0] == '\n' or value[-1] in '。！？.!?'):
+            return True
+    return False
+
+
 def _annotation_warnings(records):
     import annotation_schema
     warnings = []
@@ -1345,7 +1452,8 @@ def _mark_batch_ready(root, media_root):
     review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
     if not isinstance(records, dict) or not isinstance(review, dict):
         raise ValueError('records and review artifacts must contain JSON objects')
-    if (set(review) - {'language_tags', 'evidence_gaps', 'conflicts', 'pdf_coverage'} or
+    if (set(review) - {'language_tags', 'evidence_gaps', 'conflicts', 'pdf_coverage', 'wording_reviews'} or
+            not isinstance(review.get('wording_reviews', {}), dict) or
             not isinstance(review.get('language_tags', {}), dict) or
             not isinstance(review.get('evidence_gaps', []), list) or
             not isinstance(review.get('conflicts', []), list)):
@@ -1402,6 +1510,9 @@ def _mark_batch_ready(root, media_root):
     span_rows = _batch_span_rows(out, manifest['source_id'])
     manual_passages = _validate_manual_passages(usable, manifest['source_id'], span_rows, coverage)
     available_passages = set(span_rows) | set(manual_passages)
+    local = _without(records, _record_defects(records, manifest['source_id'], available_passages))
+    _check_source_wording(out, manifest['source_id'], local, review, span_rows, projected,
+                          manual_passages if coverage else None)
     media_rows = _read_media_rows(root / manifest['media'])
     catalog_checks = _validate_batch_media(media_rows, manifest['source_id'],
                                            allowed_passages=available_passages, media_root=media_root)
@@ -1703,6 +1814,8 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
         manifest['phase'] = state.get('phase', 'prepared')
         manifest['status'] = state.get('status', 'ready')
         review = json.loads((root / manifest['review']).read_text(encoding='utf-8'))
+        span_rows = _batch_span_rows(out, entries[0]['id'])
+        usable = _without(records, _record_defects(records, entries[0]['id']))
         provenance = _review_records(manifest, review, entries[0])
         ontology_records = {key: value for key, value in records.items() if key != 'source_projection'}
         ontology_records.update(provenance)
@@ -1720,7 +1833,6 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                     raise ValueError('target_missing: initialize the destination before restoring this batch')
                 extracted = next(item for item in read_manifest(out)['files'] if item['id'] == entries[0]['id'])
                 coverage = pdf_coverage(out, entries[0]['id']) if extracted.get('pdf') else None
-                span_rows = _batch_span_rows(out, entries[0]['id'])
                 media_rows = _read_media_rows(root / manifest['media'])
                 section = records.get('source_projection') or any(
                     text['source'] == entries[0]['id'] for text in source_texts(out))
@@ -1739,10 +1851,11 @@ def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_miss
                           or 'loaded_records' in state and _digests(records) - set(state['loaded_records'])):
                         # Each record that the destination does not hold gets an attempt. The loaded records stay equal.
                         manifest.update(phase='source-loaded', status='importing')
-                usable = _without(records, _record_defects(records, entries[0]['id']))
                 manual_passages = _validate_manual_passages(usable, entries[0]['id'], span_rows, coverage, db)
                 planned_passages = set(span_rows) | set(manual_passages)
                 defects = _batch_record_defects(records, db, entries[0]['id'], planned_passages)
+                _check_source_wording(out, entries[0]['id'], _without(records, defects), review,
+                                      span_rows, projected, manual_passages if coverage else None)
                 _validate_batch_media(media_rows, entries[0]['id'], planned_passages, media_root, db)
                 preflight_batch_source(db, out, entries)
                 if manifest['phase'] == 'prepared':
@@ -1873,6 +1986,22 @@ def cut_text(path):
     return acquire.sha256_file(path), 'docling', None, out, text
 
 
+def _selected_pdf_span_key(item, original_sha256, anchors, repetitions, selection):
+    """Use physical provenance and exact text to identify new spans across selection workspaces."""
+    locator = item.get('physical_locator') or [item['locator'], selection]
+    coordinate = anchors.get(item['anchor'])
+    signed = [original_sha256, locator, coordinate, item['span_sha256']]
+    physical_key = hashlib.sha256(json.dumps(signed, sort_keys=True).encode()).hexdigest()
+    occurrence = repetitions.get(physical_key, 0) + 1
+    repetitions[physical_key] = occurrence
+    return hashlib.sha256(f'{physical_key}:{occurrence}'.encode()).hexdigest()
+
+
+def _selected_pdf_ordinal(key):
+    # Reserve a disjoint range from old page-local ordinals and retain a signed SQLite integer.
+    return (1 << 61) + (int(key[:16], 16) >> 3)
+
+
 def write_spans(out, preserve_pdf_spans=False):
     """Step spans. Returns the map index (source ID -> summary), which the step writes to OUT/spans/maps/_index.json
     (MAP_INDEX) in the format of kb/ontology.py gate."""
@@ -1896,22 +2025,24 @@ def write_spans(out, preserve_pdf_spans=False):
                     item['page_review'] = 'no page provenance'
         page_scoped = bool(source.get('pdf_page_selection'))
         preserve_previous = page_scoped or (pdf_source and preserve_pdf_spans)
-        selection_key = None
-        selection_first_page = None
-        if page_scoped and any(item.get('page') is None for item in cut):
+        anchors = {}
+        if page_scoped:
+            extraction = json.loads(entry['path'].read_text(encoding='utf-8'))
+            for row in extraction.get('texts', []):
+                if row.get('prov'):
+                    anchors[row.get('self_ref')] = [(p.get('page_no'), p.get('bbox')) for p in row['prov']]
+        selection = None
+        if page_scoped and any(not item.get('physical_locator') for item in cut):
             import extract
             plan_path = extract.pdf_folder(out, entry['source']) / 'plan.json'
             if plan_path.is_symlink() or not plan_path.is_file():
                 raise ValueError(f'{plan_path}: selected PDF has no page-range plan')
-            page_ranges = extract.read_json(plan_path).get('page_ranges')
-            if (not isinstance(page_ranges, list) or not page_ranges or any(
-                    not isinstance(page_range, list) or len(page_range) != 2 or
-                    any(type(page) is not int or page < 1 for page in page_range) or
-                    page_range[1] < page_range[0] for page_range in page_ranges)):
+            selection = extract.read_json(plan_path).get('page_ranges')
+            if (not isinstance(selection, list) or not selection or any(
+                    not isinstance(bounds, list) or len(bounds) != 2 or any(
+                        type(page) is not int or page < 1 for page in bounds) or bounds[1] < bounds[0]
+                    for bounds in selection)):
                 raise ValueError(f'{plan_path}: selected PDF needs valid inclusive page ranges')
-            selection_key = 'pdf-selection-' + '-and-'.join(
-                f'{first:04d}-{last:04d}' for first, last in page_ranges)
-            selection_first_page = page_ranges[0][0]
         span_path = spans_dir / f"{entry['text']}.spans.json"
         prior_record = json.loads(span_path.read_text(encoding='utf-8')) \
             if preserve_previous and span_path.is_file() else None
@@ -1935,7 +2066,11 @@ def write_spans(out, preserve_pdf_spans=False):
                 if type(old.get('ordinal')) is not int or old['ordinal'] < 0:
                     raise ValueError(f'{span_path}: prior PDF span has an invalid ordinal')
                 page = old.get('page')
-                if page is not None and page_scoped:
+                stable_pdf = re.fullmatch(r'psg:' + re.escape(entry['source']) + r':pdf-span-([0-9a-f]{64})',
+                                          passage_id_value) if page_scoped else None
+                if stable_pdf and old['ordinal'] != _selected_pdf_ordinal(stable_pdf.group(1)):
+                    raise ValueError(f'{span_path}: prior PDF passage has an inconsistent stable ordinal')
+                if page is not None and page_scoped and not stable_pdf:
                     match = re.fullmatch(r'psg:' + re.escape(entry['source']) +
                                          r':pdf-page-([0-9]{4,}):([0-9]{4,})', passage_id_value)
                     if (type(page) is not int or page < 1 or old.get('locator') != f'PDF physical page {page}' or
@@ -1953,17 +2088,10 @@ def write_spans(out, preserve_pdf_spans=False):
         for item in prior:
             if item.get('span_sha256'):
                 prior_by_content.setdefault((item.get('page'), item['span_sha256']), []).append(item)
-        page_ordinals = {}
+        repetitions = {}
         known_ids = {item['passage_id'] for item in prior if item.get('passage_id')}
-        known_section_ordinals = {(item['ordinal'], item['locator']) for item in prior
-                                  if type(item.get('ordinal')) is int and isinstance(item.get('locator'), str)}
-        new_section_ordinals = set()
-        for item in prior:
-            match = re.fullmatch(r'psg:' + re.escape(entry['source']) + r':pdf-page-([0-9]{4,}):([0-9]{4,})',
-                                 item.get('passage_id', ''))
-            if match:
-                page = int(match.group(1))
-                page_ordinals[page] = max(page_ordinals.get(page, 0), int(match.group(2)))
+        known_locations = {(item['ordinal'], item['locator']) for item in prior
+                           if type(item.get('ordinal')) is int and isinstance(item.get('locator'), str)}
         merged = []
         current_mapping = {}
         matched_prior_ids = set()
@@ -1972,10 +2100,17 @@ def write_spans(out, preserve_pdf_spans=False):
                 page = item.get('page')
                 if page_scoped and type(page) is int:
                     item['locator'] = f"PDF physical page {page}"
+                stable_id = None
+                if page_scoped:
+                    stable_key = _selected_pdf_span_key(item, source.get('source_sha256'), anchors, repetitions, selection)
+                    stable_id = f"psg:{entry['source']}:pdf-span-{stable_key}"
                 matches = prior_by_content.get((page, item['span_sha256']), [])
-                old = next((candidate for candidate in matches if candidate.get('key') == item.get('key')), None)
-                if old is None and matches:
-                    old = matches[0]
+                old = next((candidate for candidate in matches if candidate['passage_id'] == stable_id), None)
+                if old is None:
+                    legacy = [candidate for candidate in matches if ':pdf-span-' not in candidate['passage_id']]
+                    old = next((candidate for candidate in legacy if candidate.get('key') == item.get('key')), None)
+                    if old is None and legacy:
+                        old = legacy[0]
                 if old is not None:
                     matches.remove(old)
                 if old is not None:
@@ -1984,40 +2119,13 @@ def write_spans(out, preserve_pdf_spans=False):
                     item['ordinal'] = old['ordinal']
                     matched_prior_ids.add(old['passage_id'])
                 else:
-                    if page_scoped and type(page) is int:
-                        page_ordinals[page] = page_ordinals.get(page, 0) + 1
-                        within_page = page_ordinals[page]
-                        item['ordinal'] = page * 1_000_000 + within_page
-                        item['passage_id'] = passage_id(entry['source'], f"pdf-page-{page:04d}", within_page - 1)
-                    elif page_scoped and selection_first_page == 1:
-                        local_ordinal = item['ordinal']
-                        while True:
-                            item_id = passage_id(entry['source'], item['key'], local_ordinal)
-                            ordinal_key = (local_ordinal, item['locator'])
-                            if item_id not in known_ids and ordinal_key not in known_section_ordinals \
-                                    and ordinal_key not in new_section_ordinals:
-                                break
-                            local_ordinal += 1
-                        item['ordinal'] = local_ordinal
-                        item['passage_id'] = item_id
-                        new_section_ordinals.add(ordinal_key)
-                    elif page_scoped:
-                        local_ordinal = item['ordinal']
-                        while True:
-                            if local_ordinal >= 1_000_000:
-                                raise ValueError(f'{span_path}: selected PDF has too many page-less spans')
-                            scoped_ordinal = (1 << 50) + selection_first_page * 1_000_000 + local_ordinal
-                            if scoped_ordinal > 9_223_372_036_854_775_807:
-                                raise ValueError(f'{span_path}: selected PDF passage ordinal exceeds SQLite INTEGER')
-                            item_id = passage_id(entry['source'], selection_key, local_ordinal)
-                            ordinal_key = (scoped_ordinal, item['locator'])
-                            if item_id not in known_ids and ordinal_key not in known_section_ordinals \
-                                    and ordinal_key not in new_section_ordinals:
-                                break
-                            local_ordinal += 1
-                        item['ordinal'] = scoped_ordinal
-                        item['passage_id'] = item_id
-                        new_section_ordinals.add(ordinal_key)
+                    if page_scoped:
+                        item['ordinal'] = _selected_pdf_ordinal(stable_key)
+                        item['passage_id'] = stable_id
+                        coordinate = (item['ordinal'], item['locator'])
+                        if coordinate in known_locations:
+                            raise ValueError(f'{span_path}: stable PDF passage ordinal collides with existing evidence')
+                        known_locations.add(coordinate)
                     else:
                         item_ordinal = item['ordinal']
                         item_id = passage_id(entry['source'], entry['key'], item_ordinal)

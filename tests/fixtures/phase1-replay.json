@@ -80,9 +80,9 @@
         {"category": "visible_fact_fields", "id": "bibliography.original", "pointer": "/markdown", "contains": "Fixture Author (2020). Fixture Manual."},
         {"category": "visible_fact_fields", "id": "count.pages", "pointer": "/markdown", "contains": "4 pages of 5 source pages"},
         {"category": "visible_fact_fields", "id": "count.cache", "pointer": "/markdown", "contains": "1 entries of 2 cache entries"},
-        {"category": "obligations", "id": "scope.by-unit", "pointer": "/sections/1/outstanding", "equals": [{"operation": "Extract", "unit": "files", "count": 1, "items": ["two"], "locator": "sections[1].data.steps[0].population"}, {"operation": "Read", "unit": "pages", "count": 1, "items": ["page-5"], "locator": "sections[1].data.steps[1].population"}, {"operation": "Index", "unit": "records", "count": 2, "items": ["r2", "r3"], "locator": "sections[1].data.steps[2].population"}, {"operation": "Cache", "unit": "entries", "count": 1, "items": ["e2"], "locator": "sections[1].data.steps[3].population"}]},
-        {"category": "obligations", "id": "stage.order", "pointer": "/sections/1/markdown", "contains": "| Extract | fixture | 1 files of 2 source files · Outstanding: two | 1 / 2 | 50.0% |\n| Read | fixture | 4 pages of 5 source pages · Outstanding: page-5 | 4 / 5 | 80.0% |\n| Index | fixture | 1 records of 3 source records · Outstanding: r2, r3 | 1 / 3 | 33.3% |\n| Cache | fixture | 1 entries of 2 cache entries · Outstanding: e2 | 1 / 2 | 50.0% |"},
-        {"category": "visible_fact_fields", "id": "stages.ordered", "pointer": "/sections/1/markdown", "contains": "| Extract | fixture | 1 files of 2 source files · Outstanding: two | 1 / 2 | 50.0% |\n| Read | fixture | 4 pages of 5 source pages · Outstanding: page-5 | 4 / 5 | 80.0% |\n| Index | fixture | 1 records of 3 source records · Outstanding: r2, r3 | 1 / 3 | 33.3% |\n| Cache | fixture | 1 entries of 2 cache entries · Outstanding: e2 | 1 / 2 | 50.0% |"}
+        {"category": "obligations", "id": "scope.by-unit", "pointer": "/sections/1/pending", "equals": [{"operation": "Extract", "unit": "files", "count": 1, "items": ["two"], "locator": "sections[1].data.steps[0].population"}, {"operation": "Read", "unit": "pages", "count": 1, "items": ["page-5"], "locator": "sections[1].data.steps[1].population"}, {"operation": "Index", "unit": "records", "count": 2, "items": ["r2", "r3"], "locator": "sections[1].data.steps[2].population"}, {"operation": "Cache", "unit": "entries", "count": 1, "items": ["e2"], "locator": "sections[1].data.steps[3].population"}]},
+        {"category": "obligations", "id": "stage.order", "pointer": "/sections/1/markdown", "contains": "| Extract | fixture | 1 files of 2 source files · Pending: two | 1 / 2 | 50.0% |\n| Read | fixture | 4 pages of 5 source pages · Pending: page-5 | 4 / 5 | 80.0% |\n| Index | fixture | 1 records of 3 source records · Pending: r2, r3 | 1 / 3 | 33.3% |\n| Cache | fixture | 1 entries of 2 cache entries · Pending: e2 | 1 / 2 | 50.0% |"},
+        {"category": "visible_fact_fields", "id": "stages.ordered", "pointer": "/sections/1/markdown", "contains": "| Extract | fixture | 1 files of 2 source files · Pending: two | 1 / 2 | 50.0% |\n| Read | fixture | 4 pages of 5 source pages · Pending: page-5 | 4 / 5 | 80.0% |\n| Index | fixture | 1 records of 3 source records · Pending: r2, r3 | 1 / 3 | 33.3% |\n| Cache | fixture | 1 entries of 2 cache entries · Pending: e2 | 1 / 2 | 50.0% |"}
       ],
       "input": {
         "request_id": "G01",
@@ -132,7 +132,7 @@
       "adapter": "report",
       "checks": [
         {"category": "visible_fact_fields", "id": "interpretations.count15", "pointer": "/sections/0/open_checks", "equals": {"original drawing review": ["complete sheet and detail coverage"], "mast-foot support": ["hidden extent and section evidence"], "post shape comparison": ["recorded branch decision"], "brace end joints": ["joint end and receiver cuts"], "reference plate comparison": ["applicable page locator"], "bounded absence claim": ["complete source coverage"], "procedure selection": ["registered procedure and receipt"], "joint validation": ["physical validation receipt"], "roof and floor completion": ["element-level completion checks"], "coordination report": ["source command receipt"], "requested endpoint": ["each endpoint check"], "blocked-stage isolation": ["stage dependency map"], "interpretation decision": ["linked drawing marks"], "authority classification": ["explicit decision record"], "correction review": ["evidence locator for finding"]}},
-        {"category": "visible_fact_fields", "id": "endpoint", "pointer": "/sections/0/outstanding/10", "contains": "requested endpoint requires each endpoint check (record missing)"},
+        {"category": "visible_fact_fields", "id": "endpoint", "pointer": "/sections/0/pending/10", "contains": "requested endpoint requires each endpoint check (record missing)"},
         {"category": "visible_fact_fields", "id": "evidence.reader", "pointer": "/markdown", "contains": "| drawing reader | drawing expert | sheet S1 | read linked marks |"},
         {"category": "obligations", "id": "interpretation.coverage", "pointer": "/sections/0/missing_outputs", "equals": []},
         {"category": "obligations", "id": "tool.before-action", "pointer": "/sections/2/decisions/0/uses/0/order", "equals": "before the action"},
@@ -159,9 +159,9 @@
       "coverage": {"sources": {"requested": 2, "unit": "documents", "observation": {"pointer": "/sections/0/markdown", "pipeline_row": 1}}, "records": {"requested": 2, "unit": "renditions", "observation": {"pointer": "/sections/0/markdown", "pipeline_row": 0}}},
       "checks": [
         {"category": "obligations", "id": "coverage.partial", "pointer": "/sections/0/markdown", "contains": "1 / 2"},
-        {"category": "visible_fact_fields", "id": "rendition.missing", "pointer": "/markdown", "contains": "1 renditions of 2 renditions · Outstanding: alternate"},
-        {"category": "visible_fact_fields", "id": "images.missing", "pointer": "/markdown", "contains": "1 images of 2 images · Outstanding: image-2"},
-        {"category": "visible_fact_fields", "id": "volumes.missing", "pointer": "/markdown", "contains": "1 volumes of 2 volumes · Outstanding: volume-2"},
+        {"category": "visible_fact_fields", "id": "rendition.missing", "pointer": "/markdown", "contains": "1 renditions of 2 renditions · Pending: alternate"},
+        {"category": "visible_fact_fields", "id": "images.missing", "pointer": "/markdown", "contains": "1 images of 2 images · Pending: image-2"},
+        {"category": "visible_fact_fields", "id": "volumes.missing", "pointer": "/markdown", "contains": "1 volumes of 2 volumes · Pending: volume-2"},
         {"category": "visible_fact_fields", "id": "recovery.pages48", "pointer": "/markdown", "contains": "| Recover pages | fixture | 48 pages"},
         {"category": "visible_fact_fields", "id": "host.restriction", "pointer": "/markdown", "contains": "The host refuses the alternate rendition with status 403. (receipt A-1)"}
       ],
@@ -246,7 +246,7 @@
         {"category": "visible_fact_fields", "id": "pages.checked100", "pointer": "/markdown", "contains": "100 pages of 109 pages"},
         {"category": "visible_fact_fields", "id": "pages.requested109", "pointer": "/markdown", "contains": "100 / 109"},
         {"category": "obligations", "id": "coverage.partial", "pointer": "/sections/0/markdown", "contains": "100 / 109"},
-        {"category": "visible_fact_fields", "id": "locators.missing48", "pointer": "/sections/2/outstanding/0/count", "equals": 48},
+        {"category": "visible_fact_fields", "id": "locators.missing48", "pointer": "/sections/2/pending/0/count", "equals": 48},
         {"category": "visible_fact_fields", "id": "metadata.pages812", "pointer": "/markdown", "contains": "| Read metadata | fixture | 812 pages"},
         {"category": "visible_fact_fields", "id": "review.short_text_review.empty", "pointer": "/markdown", "contains": "short_text_review (record missing)"},
         {"category": "visible_fact_fields", "id": "review.decode_review.empty", "pointer": "/markdown", "contains": "decode_review (record missing)"},

@@ -2,7 +2,7 @@
 
 [Engineering Skills](README.md) › [Sources, validation and direction](DOCUMENTATION.md#sources-validation-and-direction)
 
-Keep the repository's MIT LICENSE and copyright notice with the software. The seed gives exact public URLs, editions, locators and original paraphrases for every record. Third-party publications, illustrations, original PDFs, purchased standards and private project records are excluded. The MIT license does not grant rights to those publications.
+Keep the repository's [MIT + No Capture License (MITNC-1.1)](LICENSE) and copyright notice with the first-party software. The license text comes from [The Shop's MITNC-1.1 license](https://github.com/the-shop/mitnc/blob/8dea197056e82416279401cd7223d6ff8ad0f198/LICENSE). The seed gives exact public URLs, editions, locators and original paraphrases for every record. Third-party publications, illustrations, original PDFs, purchased standards and private project records are excluded. Follow the source-specific terms and attribution below.
 
 | Source | Material shipped and limit |
 |---|---|

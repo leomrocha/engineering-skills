@@ -402,6 +402,16 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
    affects the 3D view, and a full output volume pauses writes while
    completed results remain readable.
 
+
+7. Account for every eligible input in queries, retrieval, traversal, intake,
+   project graphs and reporting. Apply the current owner's explicit scope and
+   access exclusions first. A fixed source-size or item-count limit must never
+   silently remove eligible work. When an actual host or resource limit pauses
+   work, report the covered portion, the limit and an exact continuation. If
+   continuation is unavailable, state the cause and how to recover. Keep
+   admission, extraction, evidence checks and runtime use separate. A selected
+   subset supports a claim only for its checked population.
+
 ## Git and workspace preservation
 
 
@@ -436,6 +446,8 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 
 ## Engineering Skills repository scope
 
+Read the [Engineering Skills project direction](engineering-skills-direction.md) before planning or changing Engineering Skills. Follow the owner’s current priorities. Historical proposals do not authorize work.
+
 
 1. Own generic engineering personas, discipline procedures, skill selection, evidence handoffs and independent review here. Read the [profile catalogue](profiles/README.md) before changing profile content. Reuse the [listed sibling skills](README.md) for CAD operations and catalogue access. Store project-specific designs, calculations and decisions in the owning project.
 
@@ -452,7 +464,7 @@ For every change follow the [documentation procedure](docs/architecture/agent-gu
 5. Define each executable skill by trigger, inputs, dependencies, outputs, check and failure behavior. Use checks that exercise the normal entry point. Preserve evidence and expected results when changing a reusable procedure. Record implementation status from actual checks. Use relative paths and keep private source collections, project records and local configuration outside distributed skill packages.
 
 
-6. Agents use the shared uv environment through `uv run` and never install a library. Agents never run `pip`, `uv pip`, `uv add` or `uv run --with`, and never create a virtual environment. Agents report a missing library.
+6. Use the shared project environment through `uv run`. Use `uv` for every dependency installation and every lock update. When an import fails or dependencies change, first check the interpreter and the relevant extras using the [environment procedure](docs/architecture/agent-guide.md#check-the-project-python-environment). Install missing project dependencies with `uv sync --locked --inexact` and the required extras. Update `uv.lock` with `uv lock` when an authorized dependency change requires it. Review the dependency and lock changes together. Preserve unrelated packages and the existing environment. Never use bare `pip`, create a second environment or switch interpreters to work around an import error.
 
 
 7. Nothing gets discarded because it is incomplete. Code and agents write each incomplete record into the knowledge base, so a query can find it and a later step can complete it. A fix step tries to find the missing part in the sources. It never forces a value and never deletes the record. A result that depends on an incomplete record carries a mark that names the missing part.

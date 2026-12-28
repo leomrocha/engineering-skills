@@ -189,6 +189,27 @@ class Phase1Retrieval(unittest.TestCase):
                 results.append((data, len(wire(envelope))))
         return results
 
+    def test_open_catalog_finds_new_discovery_layer_without_listing_again(self):
+        path = self.database("fixture")
+        self.catalog({"fixture": path})
+        with self.coordinator() as call:
+            self.assertTrue(call("search_kbs", sources=["fixture"], term="needle", kinds=["statement"])["matches"])
+            with closing(sqlite3.connect(path)) as writer:
+                writer.executescript((ROOT / "kb/discovery.sql").read_text())
+                writer.executescript("""
+                    INSERT INTO discovery_source(source_id,edition_id,source_sha256,source_kind,title,
+                        discovery_status,text_status,ocr_status,updated_at)
+                    VALUES('source','edition',hex(zeroblob(32)),'text','Guide','ready','extracted_text','not_applicable','t');
+                    INSERT INTO discovery_record(discovery_id,source_id,edition_id,source_sha256,source_kind,
+                        locator,source_title,content,discovery_status,text_status,ocr_status,created_at)
+                    VALUES('late','source','edition',hex(zeroblob(32)),'text','Appendix','Guide','sprocket',
+                           'ready','extracted_text','not_applicable','t');
+                """)
+            args = dict(sources=["fixture"], term="sprocket", kinds=["discovery"])
+            result = call("search_kbs", **args)
+            self.assertEqual([m["record"]["locator"] for m in result["matches"]], ["Appendix"])
+            self.assertTrue(call("search_kbs", detail="references", **args)["matches"])
+
     def test_public_schemas_tools_caps_and_legacy_results(self):
         self.catalog({"fixture": self.database("fixture", 25, body="fixture needle " + "文" * 800)})
         init = {"jsonrpc": "2.0", "id": 0, "method": "initialize",
@@ -475,18 +496,22 @@ class Phase1Retrieval(unittest.TestCase):
 
     def search_pages(self, call, arguments):
         result = []
+        seen = set()
         offset = 0
         args = arguments
         while True:
             page = call("search_kbs", **args)
             current = page["page"]
             self.assertEqual(current["offset"], offset)
+            for identity in identities(page["matches"]):
+                self.assertNotIn(identity, seen)
+                seen.add(identity)
             result.extend(page["matches"])
-            if current["next_offset"] is None:
+            if not current["has_more"]:
                 return result, page
             self.assertTrue(current["snapshot"])
-            offset += len(page["matches"])
-            self.assertEqual(current["next_offset"], offset)
+            self.assertGreater(current["next_offset"], offset)
+            offset = current["next_offset"]
             args = dict(arguments, snapshot=current["snapshot"], offset=offset)
 
     def test_multibyte_cut_order_parity_partial_and_source_pin_recovery(self):
@@ -522,6 +547,7 @@ class Phase1Retrieval(unittest.TestCase):
             self.assertEqual(partial["outcome"], "incomplete")
             self.assertIsNone(partial["page"]["snapshot"])
             self.assertEqual(partial["page"]["next_offset"], len(partial["matches"]))
+            self.assertEqual(partial["page"]["continuation"], "unavailable")
             rest = call("search_kbs", **(dict(args, detail="references") | {
                 "sources": ["fixture", "lost"], "offset": partial["page"]["next_offset"]}))
             self.assertEqual(rest["page"]["order"], "not checked")
@@ -628,9 +654,54 @@ class Phase1Retrieval(unittest.TestCase):
             self.assertEqual(identities(preceding["matches"][1:]), identities(last["matches"][:-1]))
             matches, final = self.search_pages(call, args)
             self.assertEqual(len(set(identities(matches))), 432)
+            expected = {("many", "statement", f"item-{n:03}", None) for n in range(432)}
+            self.assertEqual(set(identities(matches)), expected)
+            larger, _ = self.search_pages(call, dict(args, page_size=100))
+            self.assertEqual(identities(larger), identities(matches))
             self.assertFalse(final["page"]["has_more"])
             with self.assertRaisesRegex(ValueError, "offset"):
                 call("search_kbs", **dict(args, offset=-1, snapshot=snapshot))
+
+    def test_record_read_gap_does_not_repeat_ranked_results(self):
+        from catalog_search import resolve
+
+        self.catalog({"fixture": self.database("fixture", count=6)})
+        args = dict(detail="references", sources=["fixture"], term="needle", kinds=["statement"], page_size=3)
+
+        def selective_read(key, *rest):
+            if key[2] == "item-001":
+                raise ValueError("fixture record read gap")
+            return resolve(key, *rest)
+
+        with self.coordinator() as call:
+            with patch("catalog_search.resolve", side_effect=selective_read):
+                first = call("search_kbs", **args)
+                self.assertEqual(first["outcome"], "incomplete")
+                self.assertEqual([row["id"] for row in first["matches"]], ["item-000", "item-002"])
+                self.assertEqual([(row["id"], row["offset"]) for row in first["gaps"]], [("item-001", 1)])
+                page = first["page"]
+                self.assertEqual(page["next_offset"], 3)
+                second = call("search_kbs", **dict(args, offset=page["next_offset"], snapshot=page["snapshot"]))
+                self.assertEqual([row["id"] for row in second["matches"]], ["item-003", "item-004", "item-005"])
+                self.assertFalse(second["page"]["has_more"])
+                pointer = second["matches"][-1]["expand"]
+                self.assertEqual(call(pointer["tool"], **pointer["arguments"])["result"]["statement_id"], "item-005")
+            recovered = call("search_kbs", **args)
+            self.assertEqual([row["id"] for row in recovered["matches"]], ["item-000", "item-001", "item-002"])
+
+    def test_wire_budget_with_no_exact_lookup_cannot_skip_a_rank(self):
+        base = dict(outcome="complete", page=dict(offset=400, snapshot="pin", has_more=True, next_offset=402))
+        rows = [
+            dict(kb="fixture", kind="statement", id="a", expand=dict(
+                tool="statement_source", arguments=dict(kb="fixture", id="a", source_revision="x" * 64))),
+            dict(kb="fixture", kind="statement", id="b"),
+        ]
+        reply = compact_page(base, rows, "matches", wire_limit=1, diagnostic_tool="search_kbs")
+        self.assertEqual(reply["outcome"], "incomplete")
+        self.assertEqual(reply["page"]["continuation"], "unavailable")
+        self.assertTrue(reply["page"]["has_more"])
+        self.assertIsNone(reply["page"]["next_offset"])
+        self.assertEqual(reply["next_lookup"]["action"], "retry the same page with a larger reply_bytes")
 
     def test_compact_impact_keeps_paths_order_and_snapshot(self):
         fixture = self.database("fixture", count=26, body="fixture needle " + "棚" * 350)
@@ -937,6 +1008,36 @@ class Phase1Retrieval(unittest.TestCase):
         row, calls = self.phase_lookup({"exact": {"A": 10}, "phrase": {"B": 25}})
         self.assertEqual((row["status"], calls, [item["claim"] for item in row["provisions"]]), ("CONFLICT", ["exact", "phrase"], [10, 25]))
         self.assertEqual(row["contradiction_coverage"], "COMPLETE")
+
+    def test_named_investigation_only_skips_word_search_for_the_requested_record(self):
+        synonym = dict(term="project name", pin=dict(id="register", revision=2, locator="section 1"))
+        for key, route, fallback in (
+                ("A", dict(exact_aliases=["alternate"]), "exact"),
+                ("B", dict(synonym=synonym), "exact"),
+                ("C", dict(related_terms=["near term"]), "related")):
+            with self.subTest(record_id=key, route=route):
+                spec = dict(record_id=key, discovery_leads=True, **route)
+                answers = {"exact": {key: 10}, "related": {key: 10}, "phrase": {"other": 25}}
+                row, calls = self.phase_lookup(answers, spec=spec)
+                self.assertEqual(row["status"], "PASS")
+                self.assertEqual(calls, ["exact"] if fallback == "related" else ["exact", "exact"])
+                missing = dict(spec, record_id="absent")
+                row, calls = self.phase_lookup(answers, spec=missing)
+                self.assertEqual((row["status"], calls), ("CONFLICT", ["exact", fallback, "phrase"]))
+                row, calls = self.phase_lookup(dict(answers, phrase=OSError("missing")), spec=missing)
+                self.assertEqual((row["status"], row["contradiction_coverage"]), ("UNKNOWN", "OPEN"))
+                self.assertEqual([p["pin"]["id"] for p in row["provisions"]], [key])
+
+    def test_named_investigation_keeps_bibliography_and_contradictions(self):
+        answers = {"exact": {"A": 10, "source": 25}, "phrase": {}}
+        for required in (False, True):
+            with self.subTest(required=required):
+                spec = dict(record_id="A", discovery_leads=True, bibliography=["source"],
+                            require_bibliography=required)
+                row, calls = self.phase_lookup(answers, spec=spec)
+                self.assertEqual(calls, ["exact", "phrase", "exact"] if required else ["exact", "exact"])
+                self.assertEqual(row["status"], "CONFLICT")
+                self.assertEqual([p["pin"]["id"] for p in row["provisions"]], ["A", "source"])
 
     def test_a_phase_that_did_not_run_has_a_name_and_a_reason(self):
         row, calls = self.phase_lookup({"exact": {"A": 10}}, spec=dict(related_terms=["near term"]))

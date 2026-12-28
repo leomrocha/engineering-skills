@@ -1,5 +1,5 @@
 ---
-name: eng_sk_harness
+name: eng-sk-harness
 description: "Terminal: 0 model requests. Turn the harness on or off, or show status."
 ---
 

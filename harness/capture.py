@@ -1,11 +1,13 @@
 """Owner setting of the event capture, and the step that turns events into entries of the project log."""
 
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 import importlib.util
 import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -124,7 +126,118 @@ def _log_state(setting):
         return book.load(fd).state
 
 
+_REQUEST = "ENGINEERING_SKILLS_COLLECTOR_ID"
+_WORKER_TICKET = "ENGINEERING_SKILLS_COLLECTOR_WORKER_TICKET"
+_FAULTS = (OSError, sqlite3.Error, TypeError, KeyError, ValueError, RuntimeError)
+
+
+@contextmanager
+def _receipts(store, write=False):
+    """Keep local collection metadata out of the evidence stream that it measures."""
+    from .state import private, require
+
+    path = store.base / "collector.sqlite3"
+    require(path.resolve() == path, "invalid collection receipt path")
+    if not write and not path.exists():
+        yield None
+        return
+    if write:
+        private(store.base)
+        try:
+            _file(path, b"")
+        except FileExistsError:
+            pass
+    owner = store.base.stat()
+    require(owner.st_uid == os.getuid() and not owner.st_mode & 0o077, "collector state must be owner-private")
+    incidents._private_info(path.lstat())
+    with closing(sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"),
+                                 uri=True, timeout=.1)) as db, db:
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS receipts (
+                id TEXT PRIMARY KEY, project TEXT, trigger TEXT, submission TEXT,
+                requested TEXT, finished TEXT, state TEXT, reply TEXT,
+                collected INTEGER, waiting INTEGER, truncated INTEGER, error TEXT, linguistic_detector TEXT)""")
+            if "linguistic_detector" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+                db.execute("ALTER TABLE receipts ADD COLUMN linguistic_detector TEXT")
+            if "detector_checks" not in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+                db.execute("ALTER TABLE receipts ADD COLUMN detector_checks TEXT")
+        db.row_factory = sqlite3.Row
+        yield db
+
+
+def collector_status(store):
+    """Read one project's launch and completion counts. A missing receipt may still arrive."""
+    result = dict(requested=0, completed=0, failed=0, missing_receipts=0, unreadable=0,
+                  reply_checks={}, linguistic_detectors={}, triggers={}, last=None)
+    try:
+        with _receipts(store) as db:
+            if db is None:
+                return result
+            for row in db.execute("""SELECT state, trigger, reply, count(*) AS n FROM receipts
+                                     WHERE project=? GROUP BY state, trigger, reply""", (store.key,)):
+                result["requested"] += row["n"]
+                result[row["state"]] += row["n"]
+                for key, field in (("reply_checks", "reply"), ("triggers", "trigger")):
+                    if row[field]:
+                        counts = result[key]
+                        counts[row[field]] = counts.get(row[field], 0) + row["n"]
+            detector = "NULL"
+            if "linguistic_detector" in {row[1] for row in db.execute("PRAGMA table_info(receipts)")}:
+                detector = "linguistic_detector"
+                result["linguistic_detectors"] = dict(db.execute(
+                    "SELECT linguistic_detector, count(*) FROM receipts WHERE project=? "
+                    "AND linguistic_detector IS NOT NULL GROUP BY linguistic_detector", (store.key,)))
+            checks = "detector_checks" if "detector_checks" in {r[1] for r in db.execute("PRAGMA table_info(receipts)")} else "NULL"
+            last = db.execute(f"""SELECT id, trigger, submission, requested, finished, state, reply,
+                                        {checks} AS detector_checks,
+                                        collected, waiting, truncated, error, {detector} AS linguistic_detector FROM receipts
+                                 WHERE project=? ORDER BY rowid DESC LIMIT 1""", (store.key,)).fetchone()
+            if last:
+                result["last"] = dict(last)
+                if last["detector_checks"]:
+                    result["last"]["detector_checks"] = json.loads(last["detector_checks"])
+    except _FAULTS:
+        return dict.fromkeys(result) | dict(unreadable=1)
+    return result
+
+
+def _request(store, trigger, submission=None):
+    token = secrets.token_hex(16)
+    try:
+        with _receipts(store, True) as db:
+            db.execute("""INSERT INTO receipts (id, project, trigger, submission, requested, state)
+                          VALUES (?,?,?,?,?,'missing_receipts')""",
+                       (token, store.key, trigger, submission, datetime.now(timezone.utc).isoformat()))
+        return token
+    except _FAULTS as exc:
+        print(f"incident capture gap: collector request ({type(exc).__name__})", file=sys.stderr, flush=True)
+
+
+def _finish(store, token, result=None, error=None):
+    if not token:
+        return
+    result = result or {}
+    if error is None and (result.get("status") == "PARTIAL" or result.get("conflicts")
+                          or result.get("dreamon", {}).get("status") == "PARTIAL"):
+        error = "partial_collection"
+    try:
+        with _receipts(store, True) as db:
+            db.execute("""UPDATE receipts SET finished=?, state=?, reply=?, collected=?, waiting=?, truncated=?, error=?, linguistic_detector=?, detector_checks=?
+                          WHERE id=? AND project=? AND state='missing_receipts'""",
+                       (datetime.now(timezone.utc).isoformat(), "failed" if error else "completed",
+                        result.get("reply_status", "no_transcript"), result.get("collected"), result.get("waiting"),
+                        result.get("truncated"), error, result.get("linguistic_detector"),
+                        json.dumps(result["detector_checks"]) if result.get("detector_checks") else None, token, store.key))
+    except _FAULTS as exc:
+        print(f"incident capture gap: collector receipt ({type(exc).__name__})", file=sys.stderr, flush=True)
+
+
 def status(store):
+    return dict(_status(store), collector=collector_status(store))
+
+
+def _status(store):
     """Return the setting, the count of events, the events that no log entry step has read, and the last submission."""
     empty = dict(capture="not configured", events=None, log=None, waiting=None, last_submission=None)
     try:
@@ -165,12 +278,21 @@ def _age(event):
 
 
 def entries(rows, project, message_text=False):
+    """Order materialized entries by the last event needed to support each one."""
+    return iter(sorted(_materialized(rows, project, message_text),
+                       key=lambda item: (item[1], item[0] is not None and item[0]["kind"] == "correction")))
+
+
+def _materialized(rows, project, message_text=False):
     """Yield the log entry of each event that needs one, with the end position of its event.
 
     `rows` holds each event of the capture file with its end position. None in place of an entry marks an open submission.
     """
-    seen, signals, messages, routed, failures = set(), {}, {}, set(), {}
+    from .failure_observation import FAILURES, occurrence, same_scope
+
+    seen, signals, messages, routed, failures, observations = set(), {}, {}, set(), {}, {}
     kept = []
+    first, primary = {}, {}
     for event, end in rows:
         if event["event_id"] in seen:
             continue
@@ -184,7 +306,12 @@ def entries(rows, project, message_text=False):
         elif kind == "submission":
             messages[event["event_id"]] = event.get("message")
         elif kind == "operation" and event.get("status") in incidents.FAILURES:
-            failures[event["event_id"]] = failures.get(event.get("retry_of"), event["event_id"])
+            previous = failures.get(event.get("retry_of"))
+            consistent = previous and same_scope(previous[0], event)
+            failures[event["event_id"]] = (event, end, previous[2] if consistent else event["event_id"])
+        elif kind == "failure.observation" and event.get("outcome") in FAILURES:
+            observations[event["event_id"]] = (event, end)
+            primary[event["event_id"]] = occurrence(event, first)
     started = set()
     for event, end in kept:
         kind = event.get("kind")
@@ -204,61 +331,116 @@ def entries(rows, project, message_text=False):
                 text += f" Words of the message: {messages[ident]}"
             yield dict(base, kind="interaction", component="user message", event_id=ident, signal=signal, repair="open",
                        refs=dict(request=ident), outcome="not confirmed", text=text), end
+        elif kind == "failure.observation":
+            outcome = event.get("outcome")
+            ident = event["event_id"]
+            channel = str(event.get("channel") or "unknown channel")
+            name = str(event.get("operation") or channel)
+            code = event.get("code")
+            description = f"The {channel} observer for {name} reports {outcome}."
+            if code:
+                description += f" Outcome code: {code}."
+            description += f" Evidence event: {ident}."
+            previous, prior_end = observations.get(event.get("retry_of"), (None, 0))
+            consistent = same_scope(previous, event)
+            if outcome in FAILURES and primary[ident] == ident:
+                yield dict(base, kind="failure", component=name, event_id=ident, case=event.get("case") or ident,
+                           outcome="not fixed", text=description), end
+            elif outcome == "CONFLICT":
+                yield dict(base, kind="conflict", component=name, event_id=ident, outcome="not confirmed",
+                           text=f"{description} Earlier evidence: {event.get('conflicts_with')}."), end
+            elif outcome == "VERIFIED" and consistent:
+                yield dict(base, kind="correction", component=name, event_id=ident,
+                           case=previous.get("case") or primary[previous["event_id"]], outcome="fixed",
+                           text=f"{description} Prior failure: {previous['event_id']}."), max(end, prior_end)
+        elif (kind == "work.reported" and event.get("status") == "REPORTED"
+              and type(event.get("failures")) is int and event["failures"] > 0):
+            yield dict(base, kind="finding", component="reported work", event_id=event["event_id"],
+                       outcome="not confirmed", text=f"The writer reported {event['failures']} failures. "
+                       f"Check the journal before assigning a cause. Event: {event['event_id']}."), end
         elif kind == "operation" and event["event_id"] in failures:
             name, code = event.get("operation") or "without a name", event.get("failure_code")
-            entry = dict(base, kind="failure", component=str(name), event_id=event["event_id"], case=failures[event["event_id"]],
+            entry = dict(base, kind="failure", component=str(name), event_id=event["event_id"], case=failures[event["event_id"]][2],
                          outcome="not fixed", text=f"The operation {name} gives the status {event['status']}. "
                          + (f"Reason code: {code}. " if code else "The event holds no reason code. ") + f"Event: {event['event_id']}.")
-            if code:
+            if code and not event.get("channel"):
                 entry["cause"] = f"{name}: {code}"
             yield entry, end
         elif kind == "operation" and event.get("status") == "VERIFIED" and event.get("retry_of") in failures:
-            name, case = event.get("operation") or "without a name", failures[event["retry_of"]]
+            previous, prior_end, case = failures[event["retry_of"]]
+            typed = previous.get("channel") or event.get("channel")
+            if not same_scope(previous, event):
+                continue
+            if typed and (event.get("reported_status") or event.get("expected") is None or event.get("actual") is None):
+                continue
+            name = event.get("operation") or "without a name"
             yield dict(base, kind="correction", component=str(name), event_id=event["event_id"], case=case, outcome="fixed",
-                       text=f"The operation {name} gives the status VERIFIED after a retry of the event {case}."), end
+                       text=f"The operation {name} gives the status VERIFIED after a retry of the event {case}."), max(end, prior_end)
         elif kind == "reply.finding" and event.get("rule") in CAUSES:
             text = (f"{CAUSES[event['rule']]}. Places in the reply: {event.get('count')}, the first one at the characters {event.get('start')} to "
                     f"{event.get('end')}. Rules: {event.get('revision')}. Event: {event['event_id']}.")
             if event.get("order_ref"):
                 text += f" Entry of the order: {event['order_ref']}."
-            if message_text and event.get("message"):
+            if event.get("spans"):
+                text += " Character ranges [start, end) " + ", ".join(
+                    f"{span['start']}–{span['end']} ({span['id']})" for span in event["spans"])
+            if message_text and event.get("excerpt_json"):
+                text += f" Reply excerpts {event['excerpt_json']}"
+            elif message_text and event.get("message"):
                 text += f" Words of the reply: {event['message']}"
             yield dict(base, kind="failure", component="agent reply", event_id=event["event_id"], cause=CAUSES[event["rule"]],
                        outcome="not confirmed" if event["rule"] == "settled-point" else "not fixed", text=text), end
 
 
-def collect(store):
+def collect(store, *, dispatch=True, accounting=None, before_write=None):
     """Append one log entry for each new signal, failure, recovery and finding. A repeated call adds none."""
     setting = incidents.settings(store)
     if not setting["log"]:
         raise ValueError("the capture setting names no project log. eng_sk capture on --log FOLDER sets it")
+    from .failure_observation import recover
+
+    recovery = recover(store)
     raw = incidents.read_capture(store)
     # The capture appends complete lines. A line without its end waits for the next call.
     raw = raw[:raw.rfind(b"\n") + 1]
     book, place = logbook(), setting["path"].name
     rows = [(event, end) for event, _, end in incidents.frames(raw) if event and event.get("project") == store.key]
-    start = _position(_log_state(setting), setting, len(raw))
+    def position(state):
+        end = _position(state, setting, len(raw))
+        cursor = state.get("collected") or {}
+        slot = cursor.get("slot", float("inf")) if cursor.get("bytes") == end else float("inf")
+        return end, slot
+
+    start, start_slot = position(_log_state(setting))
     added, conflicts, reached, due = {}, [], len(raw), False
+    delivered = []
 
     def open_log(work):
         with book.directory(setting["log"]) as fd:
+            if before_write is not None:
+                before_write()
             log = book.load(fd)
             log.inspect()
             log.recover()
+            if before_write is not None:
+                before_write()
             return work(log)
 
+    last_end, slot = None, 0
     for entry, end in entries(rows, Path(store.project).name, setting["message_text"]):
-        if end <= start:
+        slot = slot + 1 if last_end == end else 0
+        last_end = end
+        if (end, slot) <= (start, start_slot):
             continue
         if entry is None:
             reached = max((event_end for _, event_end in rows if event_end < end), default=start)
             break
 
         def add(log):
-            if _position(log.state, setting, len(raw)) >= end:
+            if position(log.state) >= (end, slot):
                 return None, False      # Another call has added it.
             log.finish_boundary()
-            receipt = log.append(entry, book.tokenizer(log.state["reader"]), dict(path=place, bytes=end))
+            receipt = log.append(entry, book.tokenizer(log.state["reader"]), dict(path=place, bytes=end, slot=slot))
             return receipt["ref"], book.compaction_due(log)
 
         try:
@@ -270,6 +452,8 @@ def collect(store):
             continue
         due = due or due_now
         if ref:
+            if accounting is not None:
+                delivered.append((ref, entry))
             added[entry["kind"]] = added.get(entry["kind"], 0) + 1
 
     def store_position(log):
@@ -282,7 +466,21 @@ def collect(store):
                   waiting=sum(end > reached for _, end in rows))
     if conflicts:
         result["conflicts"] = conflicts
-    if due:
+    if recovery["delivered"] or recovery["pending"]:
+        result["failure_recovery"] = recovery
+    if accounting is not None:
+        from .state import digest, encode
+
+        received = [event for event, end in rows if start < end <= reached]
+        ids = [event["event_id"] for event in received]
+        accounting.update(inputs=len(ids), received=len(ids) + result["waiting"], examined=len(ids),
+                          outputs=len(delivered), unique=len(set(ids)), duplicates=len(ids)-len(set(ids)),
+                          pending=result["waiting"], failed=len(conflicts), revision=digest(raw[start:reached]),
+                          output_revision=digest(delivered), evidence=[ref for ref, _ in delivered],
+                          bytes_read=reached-start, bytes_written=sum(len(encode(row)) for _, row in delivered))
+    if due and dispatch:
+        if before_write is not None:
+            before_write()
         result["compaction"] = book.dispatch(setting["log"], "compact")
     return result
 
@@ -300,71 +498,200 @@ def check_reply(store, text, *, source=None):
     """Check one reply of the assistant and log each finding when the capture is on."""
     problem, setting = None, None
     try:
-        setting = incidents.settings(store)
+        setting = incidents.settings(store, validate_destination=False)
         settled = orders(setting)
     except (OSError, ValueError, KeyError, TypeError) as error:
         settled, problem = [], str(error) if isinstance(error, ValueError) else type(error).__name__
+    from .reply_linguistics import passive_findings
+    from .state import digest
+
     found = reply_findings(text, settled)
+    linguistic, detector = passive_findings(text)
+    ran = detector == "spacy-en-dependency"
+    checks = dict(deterministic=dict(ran=True, revision=RULE, languages=["en", "fr"]),
+                  linguistic=dict(ran=ran, language="en", status=detector,
+                                  version=getattr(sys.modules.get("spacy"), "__version__", None) if ran else None))
+    deterministic = list(found)
+    for row in linguistic:
+        if not any(other["rule"] == row["rule"] and row["start"] < other["end"] and other["start"] < row["end"]
+                   for other in deterministic):
+            found.append(row)
+    found.sort(key=lambda row: (row["start"], row["end"], row["rule"]))
     groups = {}
     for row in found:
         groups.setdefault((row["rule"], row.get("order")), []).append(row)
     logged = 0
+    pending, unavailable, conflicts, queued = [], [], [], {}
     for (rule, order), rows in groups.items():
         first = rows[0]
         fields = dict(rule=rule, revision=RULE, count=len(rows), start=first["start"], end=first["end"])
+        fields["detector"] = first.get("detector", "deterministic")
         if order:
             fields["order_ref"] = order
         if source:
-            fields.update(source_event_id=source, ordinal=sorted(map(str, groups)).index(str((rule, order))))
+            fields["source_event_id"] = source
         if setting and setting["message_text"]:
-            fields["message"] = " ".join(text[first["start"]:first["end"]].split())
-        logged += incidents.emit(store, "reply.finding", **fields) is not None
-    result = dict(total=len(found), findings=[dict(row, cause=CAUSES[row["rule"]], words=text[row["start"]:row["end"]]) for row in found],
+            fields["excerpt_json"] = json.dumps([text[row["start"]:row["end"]] for row in rows])
+        ident = incidents._event_id(store, "reply.finding", fields)
+        if source and setting and setting["enabled"]:
+            from .failure_observation import queue_reply_finding
+
+            ident = digest([store.key, store.session, "reply.finding", source, rule, order])[:32]
+        fields["spans"] = [dict(start=row["start"], end=row["end"], detector=row.get("detector", "deterministic"),
+                                id=digest([ident, row["start"], row["end"]])[:32]) for row in rows]
+        if source and setting and setting["enabled"]:
+            state, identity = queue_reply_finding(store, ident, fields)
+            if state in {"PENDING", "CONFLICT"}:
+                queued[identity] = state
+            elif state == "UNAVAILABLE":
+                if incidents.emit(store, "reply.finding", event_id=ident, **fields):
+                    logged += 1
+                else:
+                    unavailable.append(ident)
+            continue
+        if incidents.emit(store, "reply.finding", event_id=ident, **fields):
+            logged += 1
+        elif setting and setting["enabled"]:
+            from .failure_observation import retain
+
+            if retain(store, "reply.finding", ident, fields):
+                pending.append(ident)
+    if queued:
+        from .failure_observation import recover
+
+        try:
+            recovery = recover(store)
+        except _FAULTS:
+            pending.extend(sorted(queued))
+        else:
+            for ident in recovery["delivered"]:
+                if queued.get(ident) == "PENDING":
+                    logged += 1
+                elif queued.get(ident) == "CONFLICT":
+                    conflicts.append(ident)
+            pending.extend(ident for ident in recovery["pending"] if ident in queued)
+    result = dict(total=len(found), linguistic_detector=detector, detector_checks=checks,
+                  findings=[dict(row, cause=CAUSES[row["rule"]], words=text[row["start"]:row["end"]]) for row in found],
                   orders_read=len(settled), logged=logged)
+    if pending:
+        result["pending"] = pending
+    if conflicts:
+        result["conflicts"] = conflicts
+    if unavailable:
+        result["unavailable"] = unavailable
     return dict(result, text=f"No owner order stands in the comparison: {problem}.") if problem else result
 
 
-def last_reply(path, before=None):
-    """Return the ID and the text of the last reply in a client transcript, or None. `before` leaves out later replies."""
+def host_transcript(store, path):
+    """Accept an owner-owned JSONL transcript from the project or a host transcript directory."""
+    if not isinstance(path, str):
+        return None
+    try:
+        candidate = Path(path)
+        root = Path.home()
+        allowed = (store.project, root / ".codex" / "sessions", root / ".claude" / "projects")
+        if candidate.suffix == ".jsonl" and candidate.is_absolute() and candidate.resolve(strict=True) == candidate:
+            if any(candidate.is_relative_to(directory) for directory in allowed) and candidate.stat().st_uid == os.getuid():
+                return path
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def last_reply(path, before=None, *, diagnostics=None):
+    """Read a bounded tail. Ignore earlier fragments and intermediate assistant commentary."""
+    info_out = diagnostics if diagnostics is not None else {}
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
             raise ValueError("the transcript is no regular file of this user")
-        stream.seek(max(0, info.st_size - 8_000_000))
-        lines = stream.read().splitlines()
+        offset = max(0, info.st_size - 8_000_000)
+        info_out.update(truncated=bool(offset), reply_status="empty")
+        stream.seek(max(0, offset - 1))
+        previous = stream.read(1) if offset else b""
+        data = stream.read(info.st_size - offset)
+        if previous and previous != b"\n":
+            data = data.partition(b"\n")[2]
+            info_out["reply_status"] = "truncated"
     limit = datetime.fromisoformat(before) if before else None
-    for line in reversed(lines):
+    for line in reversed(data.splitlines()):
         try:
             row = json.loads(line)
-            if row.get("type") != "assistant":
-                continue
             if limit and datetime.fromisoformat(row["timestamp"]) > limit:
+                info_out["reply_status"] = "outside_window"
                 continue
-            content = row["message"]["content"]
-            text = content if isinstance(content, str) else "\n\n".join(part["text"] for part in content if part.get("type") == "text")
-        except (ValueError, KeyError, TypeError, AttributeError):
-            continue
-        if text.strip():
-            ident = row.get("uuid")
-            return (ident if isinstance(ident, str) and incidents._identifier(ident) else None), text
+            if (row.get("type") == "user" or
+                    row.get("type") == "response_item" and row["payload"].get("role") == "user" or
+                    row.get("type") == "event_msg" and row["payload"].get("type") in ("user_message", "task_started")):
+                info_out["reply_status"] = "no_current_reply"
+                return None
+            if row.get("type") == "assistant":
+                message = row["message"]
+            elif row.get("type") == "response_item" and row["payload"].get("role") == "assistant":
+                message = row["payload"]
+                if message.get("type") != "message" or message.get("phase") not in (None, "final_answer"):
+                    continue
+            else:
+                info_out["reply_status"] = "unsupported"
+                continue
+            content = message["content"]
+            text = content if isinstance(content, str) else "\n\n".join(
+                part["text"] for part in content if part.get("type") in ("text", "output_text"))
+            if text.strip():
+                from .state import digest
+
+                ident = row.get("uuid") or message.get("id")
+                info_out["reply_status"] = "checked"
+                if not isinstance(ident, str) or not incidents._identifier(ident):
+                    ident = digest([os.fspath(path), row.get("timestamp"), message])
+                return ident, text
+            info_out["reply_status"] = "unsupported"
+            return None
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            info_out["reply_status"] = "unsupported"
     return None
 
 
-def start_collect(store, transcript=None, before=None, compact=False):
+_DIRECT_REPLY = "ENGINEERING_SKILLS_DIRECT_REPLY"
+
+
+def start_collect(store, transcript=None, before=None, compact=False, *, submission=None, trigger=None, direct=None):
     """Start the collection as a detached process. The hook waits for no result."""
+    if not incidents.enabled(store):
+        return
+    token = _request(store, trigger or ("UserPromptSubmit" if before else "SessionStart"), submission)
+    worker_ticket = ""
+    if compact:
+        from .dreamon_run import worker_ticket as ticket
+
+        worker_ticket = json.dumps(ticket(store)) if store.snapshot().get("dreamon_stages", {}).get("enabled") else ""
     command = [sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py")]
     if store.session:
         command += ["--session", str(store.session)]
     command += ["capture", "collect"]
     if transcript:
-        command += ["--transcript", transcript, "--before", before]
+        command += ["--transcript", transcript]
+        if before:
+            command += ["--before", before]
     if compact:
         command.append("--compact")
     try:
-        subprocess.Popen(command, cwd=store.project, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         close_fds=True, start_new_session=True)
-    except OSError as error:
+        worker = subprocess.Popen(command, cwd=store.project, stdin=subprocess.PIPE if direct else subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                  close_fds=True, start_new_session=True,
+                                  env={**os.environ, _REQUEST: token or "", _WORKER_TICKET: worker_ticket,
+                                       _DIRECT_REPLY: "1" if direct else ""})
+        if direct:
+            # Close the private pipe before the detached collector starts checking the text.
+            with worker.stdin as stream:
+                stream.write(json.dumps(direct).encode("ascii"))
+    except _FAULTS as error:
+        from .failure_observation import observe
+
+        _finish(store, token, error=type(error).__name__)
+        observe(store, "worker", "FAILED", source_event_id=token, operation="capture.collect",
+                code=type(error).__name__, dispatch=False)
         print(f"incident capture gap: collection start failed ({type(error).__name__})", file=sys.stderr, flush=True)
 
 
@@ -376,25 +703,120 @@ def run(store, mode, *, log=None, reply=None, transcript=None, before=None, comp
         raise ValueError("--transcript belongs to eng_sk capture collect")
     if compact and mode != "collect":
         raise ValueError("--compact belongs to eng_sk capture collect")
-    if mode == "on":
-        return turn_on(store, log)
-    if mode == "off":
-        return turn_off(store)
+    if mode in ("on", "off"):
+        result = turn_on(store, log) if mode == "on" else turn_off(store)
+        if store.snapshot().get("dreamon_stages"):
+            with store.transaction() as state:
+                controls = state["dreamon_stages"]
+                controls.pop("owns_capture", None)
+                if mode == "off":
+                    controls["enabled"] = False
+        return result
     if mode == "status":
         return status(store)
+    if mode == "todo":
+        from .failure_observation import todo
+
+        return todo(store)
     if mode == "check":
         if not (reply or "").strip():
             raise ValueError("supply the text of the reply on standard input")
-        return check_reply(store, reply)
-    checked = None
-    if transcript is not None:
+        token = _request(store, "capture check") if incidents.enabled(store) else None
         try:
-            found = last_reply(transcript, before)
-            checked = check_reply(store, found[1], source=found[0])["logged"] if found else 0
+            result = check_reply(store, reply)
+        except Exception as exc:
+            _finish(store, token, error=type(exc).__name__)
+            raise
+        _finish(store, token, dict(reply_status="checked", linguistic_detector=result["linguistic_detector"],
+                                   detector_checks=result["detector_checks"]))
+        return result
+    token = os.environ.pop(_REQUEST, None)
+    launched = token
+    worker_ticket = os.environ.pop(_WORKER_TICKET, None)
+    if token is None and transcript is not None and incidents.enabled(store):
+        token = _request(store, "capture collect")
+    try:
+        if token is not None and not incidents.enabled(store):
+            _finish(store, token, error="capture_off_or_unavailable")
+            return dict(status="SKIPPED", reason="capture_off_or_unavailable")
+        direct = None
+        if os.environ.pop(_DIRECT_REPLY, "") == "1" and launched is not None:
+            identity, message = json.load(sys.stdin)
+            if not incidents._identifier(identity) or not isinstance(message, str) or not message.strip():
+                raise ValueError("invalid final reply")
+            direct = identity, message
+        result = _collect_reply(store, transcript, before, compact, worker_ticket=worker_ticket,
+                                launched=launched, direct=direct)
+    except Exception as exc:
+        _finish(store, token, error=type(exc).__name__)
+        raise
+    _finish(store, token, result)
+    return result
+
+
+def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, launched=None, direct=None):
+    if worker_ticket:
+        from . import dreamon_run
+
+        ticket = json.loads(worker_ticket)
+        current = dreamon_run.worker_ticket(store)
+        if current["capture"] != ticket.get("capture") or current["policy"] != ticket.get("policy"):
+            return dict(status="SKIPPED", reason="worker_superseded")
+    else:
+        ticket = None
+    diagnostics = dict(reply_status="no_transcript")
+    checked = None
+    if transcript is not None or direct:
+        try:
+            found = None
+            if transcript is not None:
+                try:
+                    found = last_reply(transcript, before, diagnostics=diagnostics)
+                except (OSError, ValueError):
+                    if not direct:
+                        raise
+            if direct:
+                # A matching transcript supplies the same ID on the next prompt.
+                if not found or found[1] != direct[1]:
+                    found = direct
+                diagnostics["reply_status"] = "checked"
+            analysis = check_reply(store, found[1], source=found[0]) if found else None
+            if analysis is not None:
+                diagnostics["linguistic_detector"] = analysis["linguistic_detector"]
+                diagnostics["detector_checks"] = analysis["detector_checks"]
+            checked = analysis["logged"] if analysis is not None else 0
         except (OSError, ValueError) as error:
+            diagnostics["reply_status"] = "unavailable"
+            from .failure_observation import observe
+
+            if launched:
+                observe(store, "reply", "UNAVAILABLE", source_event_id=launched,
+                        operation="transcript.read", code=type(error).__name__, dispatch=False)
             checked = f"The transcript gives no reply: {type(error).__name__}."
-    result = collect(store)
-    if compact:
+    if compact and (ticket is not None or worker_ticket is None and
+                    store.snapshot().get("dreamon_stages", {}).get("enabled")):
+        from . import dreamon_run
+
+        if ticket is None:
+            ticket = dreamon_run.worker_ticket(store)
+
+        def verify_capture():
+            current = dreamon_run.worker_ticket(store)
+            if (current["capture"] is None or current["capture"] != ticket["capture"]
+                    or current["policy"] != ticket["policy"]):
+                raise ValueError("collection permission changed")
+
+        result = dict(status="PARTIAL", reason="capture unavailable")
+        try:
+            with dreamon_run.dreamon.only_run(store, "project"):
+                verify_capture()
+                result, measurement = dreamon_run.collect_once(store, before_write=verify_capture)
+            result["dreamon"] = dreamon_run.background(store, measurement, ticket=ticket)
+        except dreamon_run.FAULTS as exc:
+            result["dreamon"] = dict(status="PARTIAL", reason=type(exc).__name__)
+        return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)
+    result = collect(store, dispatch=not compact)
+    if compact and incidents.enabled(store):
         done = logbook().compact(incidents.settings(store)["log"])
         result["compaction"] = dict(state=done["state"], read=done["read"], damaged=done.get("damaged", []))
-    return result if transcript is None else dict(result, reply_findings=checked)
+    return result if transcript is None and not direct else dict(result, reply_findings=checked, **diagnostics)

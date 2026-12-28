@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from harness.commit_service import ACTOR, identity
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,7 +89,7 @@ class ShareTests(unittest.TestCase):
         return self.call('patch', package, change_file, self.work / 'review.json', text_file, self.out, *options, code=code)
 
     def git(self, *args, folder=None):
-        done = subprocess.run(['git', *map(str, args)], cwd=folder or self.clone, env=dict(self.env, **share.ANONYMOUS), capture_output=True, text=True)
+        done = subprocess.run(['git', *map(str, args)], cwd=folder or self.clone, env=identity(self.env), capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 
@@ -299,7 +301,8 @@ class ShareTests(unittest.TestCase):
                          ('PREPARED', 'https://github.com/sample-org/sample-tools/compare/main...state-units?expand=1'))
         self.assertEqual(sorted(reply['files']), ['patch', 'text'])
         self.assertEqual(self.git('show', f'state-units:{PAGE}') + '\n', NEW)
-        self.assertEqual(self.git('log', '-1', '--format=%an|%ae|%cn|%ce|%s', 'state-units'), f'Anonymous||Anonymous||{TITLE}')
+        self.assertEqual(self.git('log', '-1', '--format=%an|%ae|%cn|%ce|%s', 'state-units'),
+                         f"{ACTOR}||{ACTOR}||fix(docs): export corrections for pump guidance")
         self.assertEqual(self.git('rev-parse', 'state-units^'), self.git('rev-parse', 'origin/main'))
         self.assertEqual((self.git('branch', '--show-current'), (self.clone / PAGE).read_text()), ('main', 'unfinished work\n'))
         self.assertEqual(self.git('branch', '--list', folder=self.remote), '* main')
@@ -385,7 +388,7 @@ class ShareTests(unittest.TestCase):
         self.repository()
         self.write()
         self.git('branch', 'state-units', 'origin/main')
-        self.assertIn('exists with other content', self.approved(code=1)['reason'])
+        self.assertIn('branch exists with another base', self.approved(code=1)['reason'])
         self.program_gh()
         self.git('branch', 'state-units', 'main', folder=self.remote)
         self.git('branch', '-D', 'state-units')

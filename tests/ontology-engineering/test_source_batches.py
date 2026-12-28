@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -41,7 +42,7 @@ class SourceBatchTest(unittest.TestCase):
         for source_id, title in (('alpha', 'Alpha source'), ('beta', 'Beta source')):
             path = self.sources / f'{source_id}.txt'
             claim = 'yes' if source_id == 'alpha' else 'no'
-            path.write_text(f'Fixture claim: state is {claim}.\n', encoding='utf-8')
+            path.write_text(f'Fixture claim: state is {claim}.\n{claim}\n', encoding='utf-8')
             self.source_bytes[source_id] = path.read_bytes()
             entries.append(dict(id=source_id, path=f'sources/{source_id}.txt', title=title,
                                 publisher='Test publisher', edition='edition-1', language='en'))
@@ -122,6 +123,58 @@ class SourceBatchTest(unittest.TestCase):
             triple=['ex:FixtureState', 'ex:reportedValue', value], object_kind='literal', language='en',
             passage_id=f'psg:{source_id}:0001')]}), encoding='utf-8')
 
+    def test_wording_checks_each_language_and_preserves_decimal_and_label_case(self):
+        pid = 'psg:alpha:0001'
+        projected = [dict(passage_id=pid, summary='3.5 mm\nMW\nFull definition.', locator='line')]
+        meaning = dict(authority='domain_passage', passage_id=pid)
+        values = [{'@value': 'Full definition.', '@language': 'en'}, {'@value': 'Unsupported', '@language': 'fr'}]
+        for field, row in (
+                ('meanings', dict(meaning, definition='Unsupported')),
+                ('meanings', dict(meaning, definitions=values)),
+                ('meanings', dict(meaning, definition='Full definition.', definitions=values)),
+                ('forms', dict(passage_id=pid, form_type='canonical', written_form='mW')),
+                ('forms', dict(passage_id=pid, form_type='variant', written_form='invented label')),
+                *(('facts', dict(passage_id=pid, object_kind='literal', language='en',
+                                triple=['ex:A', 'ex:B', value])) for value in ('3.', '5 mm'))):
+            with self.subTest(row=row):
+                review = {}
+                if field == 'forms':
+                    review['wording_reviews'] = {load_sources._digest(field, row):
+                                                 dict(quote='Full definition.', reason='Unrelated quotation')}
+                with self.assertRaisesRegex(ValueError, 'source wording'):
+                    load_sources._check_source_wording(None, 'alpha', {field: [row]}, review, {}, projected)
+        for value in ('3.', '5 mm'):
+            self.assertFalse(load_sources._whole_claim('3.5 mm', value))
+            self.assertFalse(load_sources._claim_match('3.5 mm', value, whole=False))
+
+    def test_cited_wording_before_source_import(self):
+        batch = self.prepare('alpha')
+        pid = 'psg:alpha:0001'
+        form = dict(meaning_id='m:state', written_form='proposed state', language='en',
+                    form_type='canonical', passage_id=pid)
+        fact = dict(triple=['ex:Item', 'ex:claim', 'state is'], object_kind='literal',
+                    datatype='rdf:langString', language='en', passage_id=pid)
+        path = batch / 'records.json'
+        for record, field in ((form, 'forms'), (fact, 'facts')):
+            with self.subTest(field=field):
+                path.write_text(json.dumps({field: [record]}))
+                with self.assertRaisesRegex(ValueError, 'source wording.*alpha:0001'):
+                    load_sources.mark_batch_ready(batch)
+        fact['triple'][2] = 'state'
+        decision = dict(quote='Fixture claim: state is yes.', reason='The predicate requests the attribute name.')
+        review_path = batch / 'review.json'
+        review = json.loads(review_path.read_text())
+        review['wording_reviews'] = {load_sources._digest('facts', fact): decision}
+        review_path.write_text(json.dumps(review))
+        changed = dict(fact, triple=['ex:Item', 'ex:other', 'state'])
+        path.write_text(json.dumps(dict(facts=[changed])))
+        with self.assertRaisesRegex(ValueError, 'source wording'):
+            load_sources.mark_batch_ready(batch)
+        complete = dict(fact, triple=['ex:Item', 'ex:text', decision['quote']])
+        path.write_text(json.dumps(dict(facts=[fact, complete])))
+        self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
+        self.assertEqual(self.import_batch(batch)['status'], 'complete')
+
     def test_exact_json_pointer_projection_preserves_distinct_paths_and_retries(self):
         source_id = 'pointer-fixture'
         payload = {'@graph': [{'label': '樽', 'description': ['同じ文', '同じ文', '別の文'],
@@ -170,7 +223,7 @@ class SourceBatchTest(unittest.TestCase):
         first_snapshot = self.snapshot()
         load_sources.import_batch(batch, self.db, 'revision-42')
         self.assertEqual(self.snapshot(), first_snapshot)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             saved = db.execute('SELECT passage_id,locator,summary FROM src_source_passage '
                                'WHERE section_id=? ORDER BY locator', ('sec:' + source_id,)).fetchall()
             facts_saved = db.execute('SELECT object,passage_id FROM kb_fact WHERE subject LIKE ? '
@@ -226,10 +279,10 @@ class SourceBatchTest(unittest.TestCase):
 
     def test_annotation_schema_warnings_preserve_incomplete_and_private_fact_data(self):
         batch = self.prepare('alpha')
-        fact = dict(triple=['ex:AnnotationFixture', 'ex:reportedValue', 'source literal'],
+        fact = dict(triple=['ex:AnnotationFixture', 'ex:reportedValue', 'Fixture claim: state is yes.'],
                     object_kind='literal', language='en', passage_id='psg:alpha:0001',
                     annotations={'unit': 4, 'producer_private': {'retained': True}})
-        private_fact = dict(triple=['ex:PrivateAnnotationFixture', 'ex:reportedValue', 'independent literal'],
+        private_fact = dict(triple=['ex:PrivateAnnotationFixture', 'ex:reportedValue', 'yes'],
                             object_kind='literal', language='en', passage_id='psg:alpha:0001',
                             annotations={'producer_private': {'retained': True}})
         (batch / 'records.json').write_text(json.dumps({'facts': [fact, private_fact]}), encoding='utf-8')
@@ -241,12 +294,12 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(retained[0]['annotations'], fact['annotations'])
         self.assertEqual(retained[1]['annotations'], private_fact['annotations'])
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             stored = db.execute('SELECT object,annotations FROM kb_fact WHERE subject=?',
                                 ('ex:AnnotationFixture',)).fetchone()
             private_stored = db.execute('SELECT annotations FROM kb_fact WHERE subject=?',
                                         ('ex:PrivateAnnotationFixture',)).fetchone()
-        self.assertEqual(stored[0], 'source literal')
+        self.assertEqual(stored[0], 'Fixture claim: state is yes.')
         self.assertEqual(json.loads(stored[1]), fact['annotations'])
         self.assertEqual(json.loads(private_stored[0]), private_fact['annotations'])
 
@@ -343,7 +396,7 @@ class SourceBatchTest(unittest.TestCase):
         batch = self.prepare('alpha')
         self.ready(batch)
         self.import_batch(batch)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("UPDATE source_document SET title='Changed' WHERE document_id='doc:alpha'")
         with self.assertRaisesRegex(ValueError, 'conflicts with stored metadata'):
             self.import_batch(batch)
@@ -359,7 +412,7 @@ class SourceBatchTest(unittest.TestCase):
         load_sources.prepare_batch(register, 'alpha', second, 'revision-42')
         self.ready(second)
         done = load_sources.import_batch(second, self.db, 'revision-42')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             [(title,)] = db.execute("SELECT title FROM source_document WHERE document_id='doc:alpha'")
         self.assertNotIn(title, ('unknown', 'alpha'))
         self.assertEqual((done['status'], done['not_stated'], done['kept']),
@@ -402,14 +455,14 @@ class SourceBatchTest(unittest.TestCase):
         load_sources.prepare_batch(register, 'alpha', second, 'revision-42')
         load_sources.mark_batch_ready(second)
         spans = load_sources._batch_span_rows(second / 'out', 'alpha')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             # The first passage of the new file has the text of the stored passage. The second one is new.
             db.execute('UPDATE src_source_passage SET span_sha256=?,locator=?,ordinal=?',
                        [spans['psg:alpha:0001'][k] for k in ('span_sha256', 'locator', 'ordinal')])
         with self.assertRaisesRegex(ValueError, f'file SHA-256 {old}. .*file SHA-256 {acquire.sha256_file(path)}'):
             self.import_batch(second)
         self.assertEqual(self.snapshot()['editions'], before['editions'])
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute('SELECT count(*) FROM src_source_passage').fetchone(), (1,))
 
     def test_a_batch_after_a_load_of_its_source_list_keeps_the_stored_evidence(self):
@@ -449,7 +502,7 @@ class SourceBatchTest(unittest.TestCase):
         batch = self.prepare('alpha')
         self.ready(batch)
         self.assertEqual(self.import_batch(batch)['not_stated'], dict(title=['alpha']))
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute('SELECT title FROM source_document').fetchall(), [('unknown',)])
             # A database of an earlier version holds the source ID as the title.
             db.execute("UPDATE source_document SET title='alpha'")
@@ -486,7 +539,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
         self.assertEqual(self.counts()['source_document'], 0)
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             row = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
                              ('fixture-image',)).fetchone()
             segment = db.execute('SELECT segment_type,text FROM media_segment').fetchone()
@@ -497,7 +550,7 @@ class SourceBatchTest(unittest.TestCase):
         for value in ('entity', 'literal', None):
             batch = self.root / 'batches' / f'relation-{value or "default"}'
             load_sources.prepare_batch(self.register, 'alpha', batch, 'revision-42')
-            fact = dict(triple=['ex:RelationFixture', 'ex:value', 'source value'],
+            fact = dict(triple=['ex:RelationFixture', 'ex:value', 'yes'],
                         language='en', passage_id='psg:alpha:0001')
             if value is not None:
                 fact['object_kind'] = value
@@ -533,7 +586,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual((done['status'], done['next_action']), ('complete_with_refusals', 'mark-batch-ready'))
         self.assertIn("object_kind must be 'entity' or 'literal'", done['records_error'])
         self.assertEqual(self.counts()['source_document'], 1)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE origin='asserted'").fetchone(), (0,))
 
     def test_media_canonical_passage_dependencies_allow_extension_and_block_missing_ids(self):
@@ -558,13 +611,13 @@ class SourceBatchTest(unittest.TestCase):
         declared_import = self.run_batch_cli('import-batch', '--batch', declared, '--db', self.db,
                                              '--kb-revision', 'revision-42')
         self.assertEqual(declared_import.returncode, 0, declared_import.stdout + declared_import.stderr)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             declared_link = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
                                        ('fixture-image-declared',)).fetchone()
         self.assertEqual(declared_link[0], declared_id)
 
         canonical_only = 'psg:alpha:canonical-extension-page'
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute('INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator,summary) '
                        'VALUES(?,?,?,?,?)', (canonical_only, 'sec:alpha', 900001,
                                             'fixture canonical extension page', 'Previously imported page.'))
@@ -583,7 +636,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(json.loads(imported.stdout)['status'], 'complete')
         self.assertEqual(load_sources.inspect_batch(extension)['catalog_preflight'], {
             'status': 'verified', 'passage_ids': [canonical_only], 'source_statement_ids': []})
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             linked = db.execute('SELECT passage_id FROM media_reference WHERE record_id=?',
                                 ('fixture-image',)).fetchone()
         self.assertEqual(linked[0], canonical_only)
@@ -606,7 +659,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(self.counts(), before)
         self.assertEqual(load_sources.inspect_batch(missing)['catalog_preflight']['status'],
                          'required_before_import')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertIsNone(db.execute('SELECT 1 FROM media_reference WHERE record_id=?',
                                          ('fixture-image-missing',)).fetchone())
 
@@ -625,7 +678,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(before_retry['source_document'], 1)
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
         self.assertEqual(self.counts(), before_retry)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute('SELECT count(*) FROM media_reference').fetchone()[0], 1)
             self.assertEqual(db.execute('SELECT count(*) FROM media_segment').fetchone()[0], 1)
         self.assertEqual(media_reference.add_reference, original)
@@ -734,9 +787,16 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(json.loads((batch / 'batch.json').read_text())['status'], 'prepared')
         records = {'passages': [passage], 'facts': [dict(
             triple=['ex:ManualFigure', 'ex:describes', 'Figure 7 lower-right mortise detail'],
-            object_kind='literal', language='en',
+            object_kind='literal', language='en', datatype='rdf:langString',
             passage_id=manual_id)]}
+        key = load_sources._digest('facts', records['facts'][0])
+        review_path = batch / 'review.json'
+        review = json.loads(review_path.read_text())
         (batch / 'records.json').write_text(json.dumps(records), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'source wording needs review'):
+            load_sources.mark_batch_ready(batch)
+        review['wording_reviews'] = {key: dict(quote=summary, reason='The reviewer checked the figure on page 36.')}
+        review_path.write_text(json.dumps(review))
         media = self.add_fixture_media(batch, manual_id, page_number=36)
         media['segments'][0].update(
             source_locator='Printed p. 22, Figure 7, lower-right mortise detail',
@@ -744,7 +804,7 @@ class SourceBatchTest(unittest.TestCase):
         (batch / 'media.jsonl').write_text(json.dumps(media) + '\n', encoding='utf-8')
         self.assertEqual(load_sources.mark_batch_ready(batch)['status'], 'ready')
         self.assertEqual(load_sources.import_batch(batch, self.db, 'revision-42')['status'], 'complete')
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             saved = db.execute('SELECT section_id,locator,summary,span_sha256 FROM src_source_passage '
                                'WHERE passage_id=?', (manual_id,)).fetchone()
             fact = db.execute('SELECT passage_id FROM kb_fact WHERE subject=?', ('ex:ManualFigure',)).fetchone()
@@ -831,6 +891,33 @@ class SourceBatchTest(unittest.TestCase):
         for page in (3, 4):
             self.assertEqual(after[page], stable[page])
         self.assertEqual({item['page'] for item in expanded['spans']}, {1, 2, 3, 4, 5})
+
+    def test_independent_pdf_selections_import_distinct_spans_on_the_same_page(self):
+        def prepare(name, title, body, top):
+            batch, state = self.prepare_pdf('2-2', batch_name=name)
+            texts = [test_extract.text_item(title, 2, 'section_header', top=top),
+                     test_extract.text_item(body, 2, top=top + 20)]
+            window, = state['pdf_windows']
+            test_extract.write_output(window, texts, {'page': 2, 'text': body}, sequence_end=True)
+            self.assertEqual(load_sources.advance_batch_pdf(batch)['status'], 'prepared')
+            self.ready(batch)
+            spans = load_sources._batch_span_rows(batch / 'out', 'pdf-fixture')
+            return batch, next(row for row in spans.values() if row['page'] == 2)
+
+        first, left = prepare('first-selection', 'First heading', 'First evidence.', 20)
+        second, right = prepare('second-selection', 'Second heading', 'Second evidence.', 150)
+        repeated, exact = prepare('repeat-selection', 'First heading', 'First evidence.', 20)
+        self.assertNotEqual(left['passage_id'], right['passage_id'])
+        self.assertNotEqual(left['ordinal'], right['ordinal'])
+        self.assertEqual(left['locator'], right['locator'])
+        self.assertEqual(left['passage_id'], exact['passage_id'])
+        self.assertEqual(left['ordinal'], exact['ordinal'])
+        for batch in (first, second, repeated):
+            self.assertEqual(self.import_batch(batch)['status'], 'complete')
+        with closing(sqlite3.connect(self.db)) as db, db:
+            rows = db.execute('SELECT passage_id,ordinal,locator FROM src_source_passage').fetchall()
+            self.assertEqual(set(rows), {(item['passage_id'], item['ordinal'], item['locator']) for item in (left, right)})
+            self.assertFalse(db.execute('PRAGMA foreign_key_check').fetchall())
 
     def test_selected_pdf_span_change_appends_a_new_identity_and_retains_prior_evidence(self):
         batch, state = self.prepare_pdf('2-3')
@@ -962,7 +1049,7 @@ class SourceBatchTest(unittest.TestCase):
                             item['span_sha256'] == prior['span_sha256'] for item in all_spans))
         revised = [item for item in all_spans if item.get('page') == 2 and item['passage_id'] != prior['passage_id']]
         self.assertTrue(revised)
-        old_fact = dict(triple=['ex:Boundary', 'ex:reportedValue', 'retained citation'], object_kind='literal',
+        old_fact = dict(triple=['ex:Boundary', 'ex:reportedValue', 'Page two body.'], object_kind='literal',
                         language='en', passage_id=prior['passage_id'])
         (batch / 'records.json').write_text(json.dumps({'facts': [old_fact]}), encoding='utf-8')
         load_sources.mark_batch_ready(batch)
@@ -970,7 +1057,7 @@ class SourceBatchTest(unittest.TestCase):
         first_snapshot = self.snapshot()
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
         self.assertEqual(self.snapshot(), first_snapshot)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertTrue(db.execute('SELECT 1 FROM src_source_passage WHERE passage_id=?',
                                        (prior['passage_id'],)).fetchone())
             self.assertTrue(db.execute('SELECT 1 FROM kb_fact WHERE subject=? AND passage_id=?',
@@ -1107,7 +1194,7 @@ class SourceBatchTest(unittest.TestCase):
         (batch / 'records.json').write_text(json.dumps(records))
 
     def entities(self):
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             return dict(db.execute("SELECT entity_id,kind FROM kb_entity WHERE entity_id LIKE 'ex:%'"))
 
     def gap_batch(self):
@@ -1117,7 +1204,7 @@ class SourceBatchTest(unittest.TestCase):
         records = json.loads((batch / 'records.json').read_text())
         records['entities'] = [dict(entity_id='ex:Good', kind='class'), dict(entity_id='ex:Bare')]
         records['domains'] = [dict(domain_id='fixture', label='Fixture')]
-        records['meanings'] = [dict(meaning_id='mng:bare', entity_id='ex:Bare', domain_id='fixture', definition='d', authority='domain_passage',
+        records['meanings'] = [dict(meaning_id='mng:bare', entity_id='ex:Bare', domain_id='fixture', definition='Fixture claim: state is yes.', authority='domain_passage',
                                     passage_id='psg:alpha:0001')]
         self.write_records(batch, records)
         return batch, records
@@ -1239,7 +1326,7 @@ class SourceBatchTest(unittest.TestCase):
                 [refused] = done['refused_records']
                 self.assertEqual((refused['list'], refused['index'], refused['waiting']), ('media', 1, True))
                 self.assertIn('media.jsonl[1] two: passage_id psg:alpha:0002 is not stored', done['records_error'])
-                with sqlite3.connect(self.db) as db:
+                with closing(sqlite3.connect(self.db)) as db, db:
                     self.assertEqual(db.execute('SELECT title FROM media_reference').fetchall(), [('one',)])
 
     def refused_batch(self):
@@ -1275,7 +1362,7 @@ class SourceBatchTest(unittest.TestCase):
         for _ in range(2):
             self.assertEqual(self.import_batch(batch)['status'], 'complete')
             self.assertEqual(self.snapshot(), loaded)
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             self.assertEqual(db.execute('SELECT count(*) FROM src_edition_evidence').fetchone(), (1,))
 
     def test_a_receipt_of_an_earlier_version_with_a_refusal_stays_readable(self):
@@ -1296,9 +1383,14 @@ class SourceBatchTest(unittest.TestCase):
         records['entities'][1]['kind'] = 'class'
         records['facts'][0]['triple'][2] = 'no'
         self.write_records(batch, records)
+        with self.assertRaisesRegex(ValueError, 'source wording'):
+            load_sources.mark_batch_ready(batch)
+        corrected = 'Fixture claim: state is yes.'
+        records['facts'][0]['triple'][2] = corrected
+        self.write_records(batch, records)
         load_sources.mark_batch_ready(batch)
         self.assertEqual(self.import_batch(batch)['status'], 'complete')
-        self.assertEqual([row[2] for row in self.snapshot()['facts']], ['no'])
+        self.assertEqual([row[2] for row in self.snapshot()['facts']], [corrected])
 
     def test_a_correction_changes_the_records_only(self):
         batch, corrected = self.refused_batch()
@@ -1399,7 +1491,7 @@ class SourceBatchTest(unittest.TestCase):
         self.assertEqual(self.counts()['source_document'], 1)
 
     def counts(self):
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             return {table: db.execute(f'SELECT count(*) FROM {table}').fetchone()[0]
                     for table in ('source_document', 'document_edition', 'document_section', 'src_source_passage')}
 

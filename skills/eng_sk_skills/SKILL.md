@@ -1,5 +1,5 @@
 ---
-name: eng_sk_skills
+name: eng-sk-skills
 description: "Terminal: 0 model requests. List and inspect skills, or change skill preferences."
 ---
 

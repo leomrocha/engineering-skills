@@ -107,11 +107,143 @@ class PackageDocumentTests(unittest.TestCase):
         self.assertEqual(set(shown) - set(read), {'APPLY_CHANGES', 'AGENT_COMMAND'})
 
     def test_one_version_in_the_manifest_the_project_and_the_lock(self):
-        version = json.loads((ROOT / 'engineering-package.json').read_text())['version']
-        project = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']
-        locked, = [row for row in tomllib.loads((ROOT / 'uv.lock').read_text())['package']
-                   if row['name'] == project['name']]
-        self.assertEqual((project['version'], locked['version']), (version, version))
+        from harness.release_checks import numeric_version, version_metadata
+
+        manifest = json.loads((ROOT / 'engineering-package.json').read_text())
+        result = version_metadata(ROOT, manifest)
+        self.assertEqual(result['display_version'], result['python_version'])
+        self.assertEqual(numeric_version(result['display_version']), numeric_version(result['lock_version']))
+        self.assertNotEqual(numeric_version('0.6.023'), numeric_version('0.6.24'))
+
+    def test_release_gate_checks_notes_lock_routes_links_and_optional_binding(self):
+        from installers.multiclient.adapter.bind_runtime import HELPER, bind
+
+        package = runpy.run_path(str(ROOT / 'scripts/package.py'))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            version = '0.6.023'
+            project = root / 'pyproject.toml'
+            project.write_text('[project]\nname = "engineering-skills"\nversion = "0.6.023"\n')
+            lock = root / 'uv.lock'
+            lock.write_text('[[package]]\nname = "engineering-skills"\nversion = "0.6.23"\n')
+            (root / 'README.md').write_text('# Owner opening\n')
+            original_readme = (root / 'README.md').read_bytes()
+            components = []
+            for key in ('engineering-writing', 'engineering-controlled-language', 'engineering-discussion',
+                        'software-engineering', 'knowledge-search'):
+                name = f'skills/{key}/SKILL.md'
+                path = root / name
+                path.parent.mkdir(parents=True)
+                text = '# ' + key + '\n'
+                if key == 'software-engineering':
+                    text += ''.join(f'\n## {part.replace("-", " ")}\nProcedure.\n'
+                                    for part in package['SOFTWARE_ARCHITECTURE_SECTIONS'])
+                path.write_text(text)
+                component = dict(id=key, kind='skill', owner='engineering-skills', path=name)
+                if key == 'engineering-writing':
+                    component['on_request'] = ['engineering-controlled-language']
+                components.append(component)
+            section_path = 'contracts/route-sections.json'
+            routes = root / section_path
+            routes.parent.mkdir()
+            helper = root / HELPER
+            helper.parent.mkdir(parents=True)
+            helper.write_bytes(b'# Fixture runtime helper\n')
+            code_name = 'harness/fixture.py'
+            code = root / code_name
+            code.parent.mkdir()
+            code.write_bytes(b'# Candidate code\n')
+            manifest = dict(id='engineering-skills', version=version, components=components,
+                            profile_procedure='skills/engineering-discussion/SKILL.md',
+                            files=['README.md', 'CHANGELOG.md', 'engineering-package.json',
+                                   section_path, HELPER, code_name, *[row['path'] for row in components]])
+            routes.write_bytes(package['route_index_bytes'](package['generate_route_sections'](manifest, root)))
+            manifest['route_sections'] = dict(path=section_path, sha256=hashlib.sha256(routes.read_bytes()).hexdigest())
+            generated = routes.read_bytes()
+
+            def candidate(notes, *, heading=version, more=''):
+                (root / 'CHANGELOG.md').write_text(f'# Changelog\n\n## Unreleased\n\n## {heading}\n\n{notes}\n{more}')
+
+            check = package['check_release']
+            ordinary = '- Keep current dependent reads consistent across pages.'
+            candidate(ordinary)
+            verified = check(manifest, version, ordinary, root=root)
+            self.assertEqual(verified['status'], 'PASS')
+            self.assertEqual(verified, check(manifest, version, ordinary, root=root))
+            self.assertEqual((root / 'README.md').read_bytes(), original_readme)
+            omitted = dict(manifest, files=[name for name in manifest['files'] if name != 'CHANGELOG.md'])
+            with self.assertRaisesRegex(ValueError, 'omits the changelog'):
+                check(omitted, version, ordinary, root=root)
+            with self.assertRaisesRegex(ValueError, 'differs from the approved release notes'):
+                check(manifest, version, '- Different approval.', root=root)
+            with self.assertRaisesRegex(ValueError, 'public package version'):
+                check(manifest, '0.6.24', ordinary, root=root)
+            with self.assertRaisesRegex(ValueError, 'reader upgrade action'):
+                check(manifest, version, ordinary, breaking=True, root=root)
+            upgrade = '### Upgrade\n\n- Send direction with the versioned request.\n\n### Breaking changes\n\n- Direction is required.'
+            candidate(upgrade)
+            self.assertEqual(check(manifest, version, upgrade, breaking=True, root=root)['status'], 'PASS')
+            docs_only = '- Update installation instructions for approved clients.'
+            candidate(docs_only)
+            self.assertEqual(check(manifest, version, docs_only, root=root)['status'], 'PASS')
+            private = '- Add an internal release note at tmp/owner-release.md.'
+            candidate(private)
+            with self.assertRaisesRegex(ValueError, 'disclosure'):
+                check(manifest, version, private, root=root)
+            candidate(ordinary, more='\n## 0.6.23\n\n- Duplicate.\n')
+            with self.assertRaisesRegex(ValueError, 'repeats a release version'):
+                check(manifest, version, ordinary, root=root)
+            candidate(ordinary, heading='0.6.22')
+            with self.assertRaisesRegex(ValueError, 'no entry'):
+                check(manifest, version, ordinary, root=root)
+            candidate(ordinary)
+            lock.write_text(lock.read_text().replace('0.6.23', '0.6.24'))
+            with self.assertRaisesRegex(ValueError, 'lock has a different release version'):
+                check(manifest, version, ordinary, root=root)
+            lock.write_text(lock.read_text().replace('0.6.24', '0.6.23'))
+            routes.write_bytes(generated + b'\n')
+            with self.assertRaisesRegex(ValueError, 'section map differs'):
+                check(manifest, version, ordinary, root=root)
+            routes.write_bytes(generated)
+            (root / 'README.md').write_text('# Owner opening\n\n[Guide](omitted.md)\n')
+            with self.assertRaisesRegex(ValueError, 'broken relative links'):
+                check(manifest, version, ordinary, root=root)
+            (root / 'README.md').write_bytes(original_readme)
+            manifest_path = root / 'engineering-package.json'
+            manifest_raw = json.dumps(manifest).encode()
+            manifest_path.write_bytes(manifest_raw)
+            binding = root / '.engineering-skills' / 'binding.json'
+            installed = bind(root, root)
+            runtime = root / installed['runtime_path']
+            original_binding = binding.read_bytes()
+            record = json.loads(original_binding)
+            self.assertEqual(check(manifest, version, ordinary, binding=binding, root=root)['bound_runtime'], 'verified')
+            binding.write_text(json.dumps(dict(record, package_version='0.6.22')))
+            with self.assertRaisesRegex(ValueError, 'bound runtime release version differs'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            binding.write_text(json.dumps(dict(record, code_binding_version=True)))
+            with self.assertRaisesRegex(ValueError, 'expected project code binding version 1'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            incomplete = {name: pin for name, pin in record['code_sha256'].items() if name != code_name}
+            binding.write_text(json.dumps(dict(record, code_sha256=incomplete)))
+            with self.assertRaisesRegex(ValueError, 'bound runtime code coverage differs'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            binding.write_bytes(original_binding)
+
+            manifest_path.write_bytes(manifest_raw + b'\n')
+            with self.assertRaisesRegex(ValueError, 'bound manifest digest differs'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            manifest_path.write_bytes(manifest_raw)
+            candidate_code = code.read_bytes()
+            code.write_bytes(b'# Revised candidate code at the same release version\n')
+            with self.assertRaisesRegex(ValueError, 'bound code digest differs.*harness/fixture.py'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            code.write_bytes(candidate_code)
+            (runtime / code_name).write_bytes(b'# Changed bound code\n')
+            with self.assertRaisesRegex(ValueError, 'bound code bytes differ.*harness/fixture.py'):
+                check(manifest, version, ordinary, binding=binding, root=root)
+            (runtime / code_name).write_bytes(candidate_code)
+            self.assertEqual(check(manifest, version, ordinary, binding=binding, root=root)['bound_runtime'], 'verified')
 
     def test_installation_documents_name_no_fixed_release(self):
         for name in ('MANUAL-VALIDATION.md', 'installers/multiclient/README.md'):
@@ -162,6 +294,47 @@ class PackageTests(unittest.TestCase):
                 self.assertFalse({'_local','.git','__pycache__'}.intersection(Path(name).parts))
                 self.assertNotIn(str(ROOT.parent).encode(), archive.read(name))
             archive.extractall(self.install)
+
+    def test_license_bytes_from_checkout_archive_and_relocated_builder(self):
+        accepted = (ROOT / 'LICENSE').read_bytes()
+        self.assertIn('LICENSE', self.manifest['files'])
+        with ZipFile(self.archive) as source:
+            self.assertEqual(source.read('LICENSE'), accepted)
+        self.assertEqual((self.install / 'LICENSE').read_bytes(), accepted)
+        relocated = self.work / 'relocated.zip'
+        rebuilt = invoke(self.install, self.work, 'build', relocated)
+        self.assertEqual(rebuilt['broken_links'], {'count': 0, 'items': []})
+        with ZipFile(relocated) as candidate:
+            self.assertEqual(candidate.read('LICENSE'), accepted)
+
+    def test_candidate_receipt_refuses_archive_with_replaced_license_bytes(self):
+        revised = self.archive.with_suffix('.revised.zip')
+        with ZipFile(self.archive) as source, ZipFile(revised, 'w') as destination:
+            for name in source.namelist():
+                payload = source.read(name)
+                destination.writestr(name, payload + b'\nDifferent fixture license terms.\n' if name == 'LICENSE' else payload)
+        with ZipFile(self.archive) as source, ZipFile(revised) as destination:
+            self.assertEqual([name for name in source.namelist() if source.read(name) != destination.read(name)], ['LICENSE'])
+        revised.replace(self.archive)
+        checked = subprocess.run(['sha256sum', '-c', self.archive.name + '.sha256'],
+                                 cwd=self.work, capture_output=True, text=True)
+        self.assertNotEqual(checked.returncode, 0)
+        self.assertIn(self.archive.name + ': FAILED', checked.stdout)
+
+    def test_missing_manifest_license_copy_refuses_archive_and_receipt(self):
+        modified = dict(self.manifest, files=[name for name in self.manifest['files'] if name != 'LICENSE'])
+        save(self.install / 'engineering-package.json', modified)
+        output = self.work / 'omitted-license.zip'
+        invoke(self.install, self.work, 'build', output, error='LICENSE: absent from files of engineering-package.json')
+        self.assertFalse(output.exists())
+        self.assertFalse((self.work / 'omitted-license.zip.sha256').exists())
+
+    def test_missing_listed_license_source_refuses_archive_and_receipt(self):
+        (self.install / 'LICENSE').unlink()
+        output = self.work / 'missing-license.zip'
+        invoke(self.install, self.work, 'build', output, error='controlled-language-grammars.json: LICENSE: absent.')
+        self.assertFalse(output.exists())
+        self.assertFalse((self.work / 'missing-license.zip.sha256').exists())
 
     def test_build_writes_a_receipt_and_leaves_no_local_settings_and_no_broken_link(self):
         receipt = self.work / 'release.zip.sha256'

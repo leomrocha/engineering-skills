@@ -1,5 +1,5 @@
 ---
-name: eng_sk_plan
+name: eng-sk-plan
 description: "Terminal: 0 model requests. Compare local engineering procedure routes."
 ---
 

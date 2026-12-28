@@ -504,6 +504,7 @@ class ProtectedFile(Project):
 
     def test_local_write_to_another_spelling(self):
         self.procedure("beam-load")
+        (self.project / "OUT").mkdir(exist_ok=True)
         for number, name in enumerate(("out/plate.json", "out/Plate.json", "OUT/plate.json")):
             with self.subTest(name):
                 present = (self.project / name).exists()

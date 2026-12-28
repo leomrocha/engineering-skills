@@ -32,6 +32,7 @@ class PinnedRuleResources(unittest.TestCase):
             r=dict(id=rid,rev=1,source=rule['citation'],kind='reasoning_check',scope='event',title=rid,goal='review dates',
                    rule={'id':rule['id'],'version':rule['version']})
             if rule['id']=='bridge-dates':
+                r['dates']=dict(applicable_from='2015-01-01')
                 r['links']=[dict(relation='depends_on',target='bridge-start-v1',rev=1)]
             resources.append(r)
         source=work/'resources'
@@ -134,8 +135,23 @@ class PinnedRuleResources(unittest.TestCase):
                     rows={row['source']:row for row in found['validity']}
                     self.assertEqual((found['outcome'],rows['rule bridge-start version 1']['validity']),('PASS',word))
                     self.assertEqual(rows['rule bridge-dates version 1']['validity'],'NO_DATE_IN_SOURCE')
+                    if day:
+                        expected='outside' if word in ('EXPIRED','NOT_YET_VALID') else 'unknown'
+                        self.assertEqual(found['date_applicability'],expected)
+                    else:
+                        self.assertNotIn('date_applicability',found)
                     for part in (word,'2015-01-01','last valid day 2020-12-31'):
                         self.assertIn(part,found['text'])
+
+            selected=call('select',kind='reasoning_check',scope='event',goal='review dates',
+                          facts=case['facts'],as_of='2021-01-01')
+            target=next(row for row in selected if row['id']==case['id'])
+            self.assertEqual((target['outcome'],target['date_applicability']),('PASS','outside'))
+            with contextlib.closing(sqlite3.connect(Path(folder)/'dates.sqlite3')) as db:
+                db.execute("INSERT INTO kb_inference_rule VALUES('bridge-dates',1,'case','active','2015-01-01',NULL,'psg:two')")
+                db.commit()
+            self.assertEqual(call('evaluate',**case,as_of='2020-12-31')['date_applicability'],'inside')
+            self.assertEqual(call('evaluate',**case,as_of='2021-01-01')['date_applicability'],'outside')
 
     def test_a_citation_that_a_withdrawn_statement_supersedes_is_named(self):
         with tempfile.TemporaryDirectory() as folder:

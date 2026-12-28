@@ -3,6 +3,8 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 import sys
+import os
+from unittest.mock import patch
 import tempfile
 import unittest
 
@@ -185,8 +187,84 @@ class ImpactTests(unittest.TestCase):
         return impact(self.databases, self.catalog, self.dispatch, records,
                       {'kb':'fixture','kind':'statement','id':'A',**args}, **options)
 
+    def test_private_frontier_limits_forward_reverse_and_selected_paths(self):
+        from harness.state import Store
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        home = Path(temporary.name)
+        env = patch.dict(os.environ, XDG_STATE_HOME=str(home / 'state'))
+        self.addCleanup(env.stop)
+        env.start()
+        self.db.execute('PRAGMA query_only=OFF')
+        self.db.executemany(
+            "INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition)"
+            " VALUES(?,'S','definition','fixture','fixture','','active','fixture')",
+            [(f'Z{index:03d}',) for index in range(518)])
+        expected = ['B', 'U', *[f'Z{index:03d}' for index in range(518)]]
+        self.db.executemany("INSERT INTO statement_relationship VALUES(?,'uses','A','fixture',NULL,NULL)",
+                            [(ident,) for ident in expected if ident != 'U'])
+        self.db.executemany("INSERT INTO statement_relationship VALUES(?,'uses',?,'fixture',NULL,NULL)",
+                            [('C', 'B'), ('C', 'U'), ('A', 'C')])
+        self.db.commit()
+        self.db.execute('PRAGMA query_only=ON')
+        self.changes = self.db.total_changes
+        store = Store(home, session='knowledge-graph')
+        base = dict(kb='fixture', kind='statement', id='A', relations=['uses'], frontier=True,
+                    direction='reverse', depth=1, work=1100, reply_bytes=2_000_000, milliseconds=8_000)
+
+        def search(args):
+            args = {key: value for key, value in args.items() if key != 'operation_version'}
+            return impact(self.databases, self.catalog, self.dispatch, records, args, cursor_store=store)
+
+        for field, reason, bounds in (('nodes', 'node-page', (199, 200, 201)),
+                                      ('limit', 'edge-page', (499, 500, 501))):
+            for bound in bounds:
+                with self.subTest(budget=field, boundary=bound):
+                    query = dict(base, limit=521)
+                    query[field] = bound
+                    seen = []
+                    while query:
+                        page = search(query)
+                        if not seen:
+                            self.assertEqual((page['limit_reason'], len(page['edges'])), (reason, bound))
+                        seen.extend(edge['source'][2] for edge in page['edges'])
+                        query = page.get('next', {}).get('arguments')
+                    self.assertEqual(seen, expected)
+        forward = search(dict(base, direction='forward', limit=4))
+        self.assertEqual([(edge['source'][2], edge['target'][2]) for edge in forward['edges']], [('A', 'C')])
+        query = dict(base, depth=3, limit=525, path_targets=['C'], path_work=2, work=2_000)
+        by_path = {}
+        for _ in range(15):
+            page = search(query)
+            for segment in page['paths']:
+                chain = by_path.setdefault(segment['id'], [])
+                self.assertEqual(segment['edge_offset'], len(chain))
+                chain.extend(segment['edges'])
+            query = page.get('next', {}).get('arguments')
+            if not query:
+                break
+        self.assertFalse(query)
+        self.assertEqual({tuple(edge['source'][2] for edge in chain) for chain in by_path.values()},
+                         {('B', 'C'), ('U', 'C')})
+
     def ids(self, result):
         return [(row['id'], row['depth']) for row in result['dependents']]
+
+    def test_private_forward_fact_links_continue_across_proof_kinds(self):
+        from harness.state import Store
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_STATE_HOME=folder):
+            store = Store(Path(folder), session='forward-proof')
+            query = dict(kb='fixture', kind='fact', id='G', direction='forward', frontier=True,
+                         relations=['proof-premise-N', 'asserted-passage'], limit=1)
+            links = []
+            while query:
+                args = {key: value for key, value in query.items() if key != 'operation_version'}
+                result = impact(self.databases, self.catalog, self.dispatch, records, args, cursor_store=store)
+                links.extend((row['source'][2], row['relation'], row['target'][2]) for row in result['edges'])
+                query = result.get('next', {}).get('arguments')
+            self.assertEqual(links, [('G', 'proof-premise-1', 'F'), ('F', 'asserted-passage', 'P')])
 
     def test_depth_one_gives_b_and_reports_the_depth_limit(self):
         result = self.impact(relations=['depends_on'], depth=1)
@@ -266,7 +344,7 @@ class ImpactTests(unittest.TestCase):
 
         def count(cursor, row):
             nonlocal reads
-            if len(row) == 2 and row[1] == 'uses':
+            if tuple(column[0] for column in cursor.description) == ('ident', 'revision', 'variant') and row[2] == 'uses':
                 reads += 1
             return sqlite3.Row(cursor, row)
         self.db.row_factory = count
@@ -556,6 +634,24 @@ class ImpactResourceTests(unittest.TestCase):
                              [(('fixture', 'resource', ident, 3), relation, ('fixture', 'resource', 'T', 2))])
         self.assertEqual(rows['DEP']['valid_until_passed'], '2000-01-01')
         self.assertNotIn('valid_until_passed', rows['USE'])
+
+    def test_private_forward_resource_links_continue_to_exact_revision(self):
+        from harness.state import Store
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, XDG_STATE_HOME=folder):
+            query = dict(kb='fixture', kind='resource', id='DEP', rev=3, frontier=True, direction='forward',
+                         depth=1, limit=1)
+            store = Store(Path(folder), session='forward-resource')
+            observed = []
+            for _ in range(5):
+                args = {key: value for key, value in query.items() if key != 'operation_version'}
+                result = impact(self.databases, self.catalog, self.dispatch, records, args, cursor_store=store)
+                observed.extend((row['relation'], row['target'][2], row['target'][3]) for row in result['edges'])
+                query = result.get('next', {}).get('arguments')
+                if not query:
+                    break
+            self.assertEqual(observed, [('source-statement', 'ST', None), ('depends_on', 'T', 2)])
+            self.assertFalse(query)
 
     def test_resource_includes_last_day(self):
         for day, expired in [('1999-12-31',False), ('2000-01-01',False), ('2000-01-02',True)]:

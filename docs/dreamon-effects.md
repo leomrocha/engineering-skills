@@ -1,0 +1,118 @@
+# Authorize one DreamOn correction
+
+`/eng_sk_dreamon implement` and `/eng_sk_dreamon fix` use the same implementation path. A full run may reach that path once per iteration. The runner checks that the current investigation identifies a local repair with `status=REVIEW`, `action=REPAIR` and `implementation_candidate=true`. Research, procedure proposals, reuse and transfer each need a separate decision. A local repair grant authorizes none of those actions. The implementation path takes an existing proposal from the area's `iteration-N/proposals/P-K.json` folder. The proposal stage prepares a review record. It creates no authorization.
+
+The runner pins interrupted work separately from newer findings. Keep the reservation revision and the later correction checkpoint separate. A resume checks the original grant, patch, commit parent, content and ancestry. When delivery fails after the receiver might have accepted a result, check the delivery ID at that receiver before retrying. An unknown acknowledgment leaves delivery pending. Never repeat an effect to regenerate a report. A refused implementation receipt supersedes an earlier proposal readiness warning. The report shows the refusal without the private diagnostic. Inspect the saved receipt for the cause.
+
+## Trace a direct report to a scoped correction
+
+Use `eng_sk /eng_sk_dreamon capture`, then `eng_sk /eng_sk_dreamon consolidate engine`. Inspect the original record with `eng_sk /eng_sk_dreamon review engine`. Follow [observation review](harness.md#review-a-previous-correction) for each unresolved cause. Supply the tracked component path, requirement, full Git input revision and conditions in the observation scope. Include every constraint that applies. A reviewer’s `PASS` entry alone cannot establish that a check ran.
+
+Consolidate again after the investigation changes. The [observation reader](../harness/dreamon_observations.py) checks the project, actor, session, event, journal revision, log reference and observation index. It looks up the component in the engine map or an existing project target map. Each match carries the finding item, `check` value `log.issue`, explicit `kb` value `null` and the original links. The reader keeps unmatched observations under the parent. Inspect `mapping_gap` or `observation_gaps` to identify a missing input. The reader never treats a reference in a findings file as proof of ownership.
+
+For example, two different direct reports can identify the same failing comparison in the same component, revision and operating conditions. Each can also report a separate defect. DreamOn counts the distinct reports for that comparison, keeps the other defects open and refuses to count a repeated submission twice. The single-target generic rule requires at least two occurrences. A later recurrence can reference a prior commit when the private receipt confirms the earlier scope and checks. A correction claim alone supplies no independent check.
+
+Complete the scoped finding’s investigation with its own `finding_revision`. Include the risk in `investigation.remedy.risk` along with costs, expected gain, counterexample, protected behavior, independent check and recovery. Use the same observation scope. Run `consolidate`, `analyse`, then `propose` for the relevant area. The review record gives the first evidenced cause and compares the remedy with leaving the behavior unchanged. An open proposal cannot reach the Git effect.
+
+Create or identify the authorized correction checkpoint before verifying the proposed patch. Run the [engine proposal procedure](../kb/IMPROVEMENT-LOOP.md#issues-of-the-project-log) through `propose` for this single finding. The patch can change only the named component. The checkpoint must preserve the input tree. All four test sources must already exist and stay outside the patch. Inspect the proposal and obtain a grant for that exact checkpoint. Only `/eng_sk_dreamon implement` or its guarded equivalent can apply or reconcile this journal correction. The lower-level apply commands refuse it. After a successful replay the private receipt identifies the project, observation links, scope, checkpoint, test methods, isolation mechanism, outcomes, reservation where applicable and result commit. DreamOn closes only the corresponding finding.
+
+## Prepare and authorize a scoped correction
+
+Keep the original receiver session. After the ordinary manual run records the selected finding and applicable helper return, use `eng_sk /eng_sk_dreamon prepare ITERATION PATCH failure=TEST`. Use a project-relative patch path and a unittest method that reproduces the failure through the ordinary entry point. Add `unaffected=TEST`, `counterexample=TEST` or `caller=TEST` when the proposed change needs that evidence. The draft identifies the finding revision, current Git checkpoint, affected files and test roles. For a project finding without a knowledge base, the draft records `kb` as `null`. Authorization rejects a draft that names a different knowledge base. Keep the affected paths clean at the checkpoint. Git must ignore the proposal directory. If preparation reports that Git does not ignore the folder, check the reported path with `git check-ignore -v -- PATH` before retrying the same iteration. An existing protected test must stay outside the patch. A new failure test can accompany the correction when the sandbox can run that test against the old code.
+
+Open the trusted local `eng_sk menu` and enter `/eng_sk_dreamon authorize PROPOSAL` using the draft's project-relative proposal path. The menu shows the exact scope, hashes and current policy before the owner confirms the grant. An existing identical grant resumes without another confirmation. This command stores a private grant for the original iteration. It never gives automatic permission. A change to the scope, input, patch, checkpoint or applicable policy requires current authorization.
+
+Run `eng_sk /eng_sk_dreamon run` in the same receiver session. DreamOn checks the authorized scope, runs the checks in the existing sandbox against the old and patched code, rechecks authority and commits the exact affected files. A sandbox or authority failure keeps the draft available. A matching receipt lets DreamOn recover a commit after interruption without repeating the effect.
+
+## Record the owner's grant
+
+The owner places `dreamon-authority.json` in the private Engineering Skills state directory for the project. This directory also contains `dreamon.sqlite3`. Use a regular file owned by the current user with mode `0600`. Store a single JSON object with these fields.
+
+| Field | Value |
+|---|---|
+| `version` | `1` |
+| `area` | `engine`, `project`, or `knowledge` |
+| `item` | The exact finding item |
+| `revision` | The current finding revision from `/eng_sk_dreamon review` |
+| `head` | The full current Git commit ID |
+| `policy` | The SHA-256 from `harness.dreamon_effect.policy_digest(store)` for the current project and session |
+| `expires_at` | The last time before which the grant may authorize a correction, as an ISO 8601 UTC timestamp |
+| `automatic` | `true` only when the owner authorizes automatic implementation of this correction |
+| `proposal` | Repository-relative path to the saved `P-K.json` |
+| `proposal_sha256` | SHA-256 of the proposal JSON file bytes |
+| `patch_sha256` | SHA-256 of the sibling `P-K.patch` file bytes |
+| `checks` | An object naming four distinct unittest methods from the proposal's test list |
+
+The `checks` object names `failure`, `unaffected`, `counterexample` and `caller`. The `failure` method reproduces the failure before the correction. The `unaffected` and `counterexample` methods protect behavior and must pass before and after the correction. Their sources must exist before implementation and the patch cannot change them. The `caller` method exercises the actual caller of the proposed change. Review the test body to verify that it calls the normal entry point. For example, a controller test calls the controller and checks the resulting stop signal at the limit. The method name alone cannot establish that coverage. DreamOn rejects a class name or an alias of another check such as two references to one test with and without the `tests.` prefix. DreamOn runs all four methods after the correction in the existing sandbox against a disposable copy.
+
+An automatic invocation requires permission for both automatic full runs and automatic implementation in the selected area. A manual invocation can reach the same grant check with continuous operation off. The grant covers one finding revision and one proposal. Updating configuration alone does not grant a Git effect. The bridge supports existing engine and project log issue application and the knowledge proposal application path. A memory finding remains available for review.
+
+## Apply and recover
+
+DreamOn holds the project lock. It verifies the grant, the patch and the scope, runs the existing proposal verification, and checks the grant, policy, Git HEAD and file hashes again before applying the patch. It records the authorized verification in a private receipt under `dreamon-effects/` before invoking the Git effect. The existing apply path commits the authorized file changes and records its result. A reported commit does not record owner acceptance or permission to publish.
+
+The runner checks for a private receipt before it selects new work. Receipt presence only signals a possible interruption. DreamOn compares the project, finding revision, scope, reservation, sandbox and check results with the stored record. For a completed receipt it also checks that the correction commit follows the exact checkpoint and belongs to the current Git history. Later commits can change the component. The earlier receipt establishes the historical correction only.
+
+When a call stops before the commit, retry `/eng_sk_dreamon implement` for the same area with current authority. The owner can renew the expiry, policy and permission for automatic use. DreamOn checks those fields again and refuses a different proposal, patch, checkpoint or set of test methods. An early receipt without sandbox proof permits a fresh verification from the unchanged checkpoint only.
+
+When a call stops after the commit, the next call can verify the exact commit against the original receipt and patch. The bridge can report the earlier commit even after the grant expires. It never repeats that commit. If a receipt lacks valid evidence, preserve the files and compare the private receipt, original proposal and Git history before retrying. Independent review remains available. If the current Git HEAD or changed files cannot establish the previous effect, DreamOn reports the condition for review. The bridge does not reverse an ambiguous working-tree change. If the sandbox is unavailable, the bridge stops before applying the patch.
+
+Run the bound project command through its validated project Python environment. The test launcher checks that the project binding pins the loaded runtime and accepts packages only from the approved environment or Python base runtime. The sandbox mounts the runtime and installed packages without exposing the owning project. If runtime validation fails, restore the project binding or environment before retrying the same correction.
+
+DreamOn uses one elapsed-time budget for both sandbox runs. Each test run uses the remaining time or the existing sandbox test limit, whichever is smaller. DreamOn checks the caller's current budget again before writing the effect receipt and applying the patch. Receipt reconciliation can report an earlier commit after the budget runs out.
+
+### Challenge an assisted fix
+
+Set `requires_agent_review` on the remedy to request a counterexample from the current agent. The response must match the reviewed counterexample and the authorized check. DreamOn replays that check before committing. Setting `independent_agent_required` also requires review. The original host must record dispatch and completed execution for the same assignment, receipt and worker before DreamOn uses the independent return. The assigned check must still match and pass the authorized replay. Neither assistance nor a reply grants permission to apply a fix.
+
+## Review an investigation assignment
+
+The ordinary run saves `pending_assignments` before it releases the project lock. Each entry identifies the original iteration, assignment, stage, finding revision, gap revision, scoped question, permitted evidence references and receipt. The original receiver uses its authorized host capability, with the assigned ID as the stable reconnect key. In the original project and session, use `eng_sk /eng_sk_dreamon review --assignment ID` with the full assignment ID to read the current question, context and return fields without advancing the iteration. A host with lookup permission alone can recover a previously reserved assignment. It cannot reserve a new launch.
+
+Use `eng_sk record` with the `dreamon_advice` JSON envelope for each host observation. Copy `assignment` and `receipt` from the saved packet. Record `event: "dispatching"` before a new launch. Record `event: "dispatched"` with the observed `worker` handle when the host accepts the assignment. Record `event: "executed"` with that same handle when the host confirms completion. If dispatch becomes uncertain, reconnect at the host using the same stable key before retrying. Record `event: "unavailable"` if the host cannot supply the response. Another independent finding can still advance.
+
+For the worker return, copy `assignment_version`, `assignment`, `revision` and `receipt` into the envelope. Add `outcome` with one of `answer`, `partial`, `discovered_source` or `missing_source`. Put the result in `text`. Use `references` for the supplied locator digests that support claims, and `source` for a discovered project-relative locator. A partial return or missing-source reason can carry no references. The receiver checks the current authorization, finding revision and exact receipt. A duplicate return reads the original receipt.
+
+When a manual run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. It grants no write permission. When authorized, save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`.
+
+On resumption, a manual run with proposal assistance on can prepare the draft when the finding still needs evidence. DreamOn checks recorded worker execution, reopens the source, compares the patch digest and checkpoint, then uses the same scoped preparation procedure as `prepare`. Inspect the iteration’s `correction` for the draft path or refusal. Review and authorize the exact proposal through the existing menu. No worker return authorizes application.
+
+After a lost response, repeat `eng_sk /eng_sk_dreamon run` in the original session with the same trusted helper integration. DreamOn processes independent eligible work first. When no other candidate remains, it checks the saved assignment against the current finding and permission, then asks the host for the original result by assignment ID. If several helpers have pending results, DreamOn first selects an eligible iteration with the fewest ordinary reconnect selections. It saves that count before contacting the host. For example, when a lookup for A returns nothing, a second ordinary run can retrieve B while A remains pending. The selection count measures scheduling decisions. Only the host can confirm worker execution. Use `--finding FINDING_ID` to select a specific finding. Without an adapter, an idle result can still leave open questions in `review`.
+
+Run the ordinary command again in the original session. DreamOn resumes the same iteration, reopens applicable sources and records which stage reads the contribution. Source availability establishes only that the reader reopened its bytes. Evidence of the claim and effect still needs the applicable check. The original receiver acknowledges the returned result by recording `event: "received_result"` with matching `iteration`, `delivery_id` and `delivery_digest` in the same envelope. Read the iteration's `report` for the durable delivery ID if the acknowledgment goes missing. Repeating the acknowledgment does not repeat the correction.
+
+```mermaid
+flowchart LR
+    A["Ordinary manual DreamOn run"] --> B["Save current assignment and release lock"]
+    B --> C["Original receiver uses its authorized host"]
+    C --> H["Select the least retried eligible iteration and look up its original assignment"]
+    H --> D
+    C --> D["Host records execution and typed return"]
+    D --> E["Runner resumes the original iteration"]
+    E --> F["Reopen evidence and check scoped correction"]
+    F --> I["Prepare a checked worker patch as a draft when supplied"]
+    I --> J["Owner reviews the exact proposal before verification and application"]
+    J --> G["Original receiver acknowledges durable result"]
+    F --> G
+```
+
+
+## Record a memory proposal decision
+
+Use `/eng_sk_dreamon memory-decision ITERATION accept` or `reject` in the trusted terminal after the original manual memory iteration has reached review. The terminal checks the original receiver, current proposal revision, decision and authority. The approved operation records the decision in the existing proposal journal. It does not activate a memory rule. A repeated request returns the same record. A different existing decision remains in the journal and blocks the write.
+
+## Stop and reconcile an iteration
+
+The original receiver can record `event: "stop_iteration"` and `iteration` in the `dreamon_advice` envelope. DreamOn blocks further launches and effects for that finding revision and returns any pending host worker handles to the original receiver. The receiver uses its host to cancel those workers when the host supports cancellation. Use `event: "recover_stop"` with the same iteration to inspect the saved effect state. This readback can report an existing verified commit or memory decision, a missing effect receipt, or an interrupted effect that needs reconciliation. It never repeats an effect. Independent findings can continue.
+
+The runner reads local results before building the proposal. When a helper names a source, DreamOn reopens it before rebuilding the proposal and records the source digest. A readable source alone does not establish a causal check.
+
+An embedding client can pass its trusted adapter to `harness.cli.main(["/eng_sk_dreamon", "run"], dreamon_host=adapter)`. The client supplies the adapter in memory. A prompt or project file cannot select a worker executable. Single manual stages can use this adapter. Status, review, reservation and automatic rounds never use it. A standalone command without an adapter still returns a handoff.
+
+On Linux the invoking client can pass one end of an unnamed, connected Unix stream socket pair to the installed launcher. Set `ENGINEERING_SKILLS_DREAMON_FD` to that inherited descriptor (3 or higher). The launcher passes it only to `scripts/eng_sk.py`. The command checks the peer user ID and removes the variable before starting work. If the OS blocks peer inspection, the command falls back to the saved handoff.
+
+Exchange one newline-terminated UTF-8 JSON object per request and reply. Each request carries `version` 1, `project` (project key), `assignment` and `method`. Launch adds `packet`, cancel adds `worker`, and lookup uses the assignment alone. Echo version, assignment and method with a single `result` containing the observation or cancellation boolean. Reply within 10 seconds and 1 MiB. Return a dispatch observation promptly for long work. After a lost launch reply, use the same assignment for lookup.
+
+When a controlled milestone needs assistance, the runner saves the pending assignment and releases the project lock. The milestone remains in `started`. Use the original receiver and the same reservation for explicit recovery. A lost launch response requires a lookup by assignment ID. Recovery checks the original finding revision and resumes the same runner after the return. A partial return supplies evidence only. Verify it independently before accepting a conclusion.
+
+An authorized host integration can supply a callable adapter to the manual run or isolated assistance stage. The adapter exposes `launch(packet)`, `lookup(assignment)` and, when supported, `cancel(assignment, worker)`. DreamOn releases its project lock before invoking the host. A launch or lookup returns an unavailable, dispatched or executed observation. An executed observation may include the typed return. An uncertain launch keeps the same assignment and requires reconnect before another launch. A stop prevents a new launch. When the host has reserved dispatch and lacks a worker handle, the stop handler can look up the assignment. DreamOn asks the host to cancel a pending worker by its exact handle when the host supports cancellation. If the worker already finished, DreamOn records execution and keeps the stop in force. The installed command can return the saved handoff to the current host when no callable adapter is available.

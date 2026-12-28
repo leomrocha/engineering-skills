@@ -1,7 +1,7 @@
 """Install a local launcher, optional Codex project hook and verified skill deltas."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -79,9 +79,13 @@ def skill_hash(files):
 
 
 def launcher():
-    interpreter = ROOT / ".venv/bin/python"
+    return _native_launcher(ROOT)
+
+
+def _native_launcher(root):
+    interpreter = root / ".venv/bin/python"
     require(interpreter.is_absolute() and interpreter.is_file(), "shared project Python is unavailable")
-    return [str(interpreter), "-B", str(ROOT / "installers/native/launch.py"), "harness"]
+    return [str(interpreter), "-B", str(root / "installers/native/launch.py"), "harness"]
 
 
 def legacy_launcher():
@@ -91,7 +95,18 @@ def legacy_launcher():
             "python", "-B", str(ROOT / "installers/native/launch.py"), "harness"]
 
 
-def hook_ownership(project, command, *, allow_legacy=False):
+LIFECYCLE_EVENTS = {
+    "codex": ("PostToolUse", "Stop"),
+    "claude": ("PostToolUse", "PostToolUseFailure", "Stop"),
+}
+
+
+def hook_events(record):
+    """Return the event names owned by a verified prompt registration receipt."""
+    return (record["event"], *record.get("observation_events", ()))
+
+
+def hook_ownership(project, command, *, allow_legacy=False, lifecycle=False):
     handler = {"type": "command", "command": f"cd {shlex.quote(str(project))} && {command} hook"}
     argv = shlex.split(command)
     if argv == launcher():
@@ -100,9 +115,18 @@ def hook_ownership(project, command, *, allow_legacy=False):
         launch_path = Path(argv[9])
     else:
         require(False, "unrecognized native prompt launcher")
-    return dict(schema=1, owner="engineering-skills native installer", project=str(project),
-                user=os.getuid(), event="UserPromptSubmit", handler=handler,
-                launcher_sha256=digest(launch_path.read_bytes()))
+    return _hook_receipt(project, handler, launch_path, lifecycle)
+
+
+def _hook_receipt(project, handler, launch_path, lifecycle):
+    require(launch_path.is_absolute() and launch_path.resolve() == launch_path and launch_path.is_file(),
+            "invalid project launcher file")
+    receipt = dict(schema=2 if lifecycle else 1, owner="engineering-skills native installer", project=str(project),
+                   user=os.getuid(), event="UserPromptSubmit", handler=handler,
+                   launcher_sha256=digest(launch_path.read_bytes()))
+    if lifecycle:
+        receipt["observation_events"] = list(LIFECYCLE_EVENTS["codex"])
+    return receipt
 
 
 def verify_hook_ownership(project, record, *, allow_legacy=False):
@@ -110,10 +134,26 @@ def verify_hook_ownership(project, record, *, allow_legacy=False):
     prefix = argv[3:-1]
     require(argv[:3] == ["cd", str(project), "&&"] and argv[-1] == "hook",
             "invalid project hook command")
-    expected = hook_ownership(project, shlex.join(prefix), allow_legacy=allow_legacy)
-    launch_path = ROOT / "installers/native/launch.py"
-    require(launch_path.is_absolute() and launch_path.resolve() == launch_path and launch_path.is_file()
-            and record == expected, "project hook ownership differs from its launcher")
+    lifecycle = record.get("schema") == 2
+    try:
+        expected = hook_ownership(project, shlex.join(prefix), allow_legacy=allow_legacy, lifecycle=lifecycle)
+    except (OSError, ValueError):
+        # The installed copy has no checkout virtual environment. Only the exact
+        # owning project's verified runtime may examine the checkout's launcher.
+        from harness.state import project_binding, project_root
+
+        binding = project_binding(project)
+        if binding is None or binding.parent.parent != project or not ROOT.is_relative_to(binding.parent):
+            raise
+        require(project_root() == project, "project prompt launcher requires a verified project binding")
+        data = json.loads(binding.read_bytes())
+        require((project / data["runtime_path"]).resolve(strict=True) == ROOT,
+                "project prompt launcher requires the loaded bound runtime")
+        command = _native_launcher(project)
+        require(prefix == command, "unrecognized project prompt launcher")
+        handler = {"type": "command", "command": f"cd {shlex.quote(str(project))} && {shlex.join(command)} hook"}
+        expected = _hook_receipt(project, handler, Path(command[2]), lifecycle)
+    require(record == expected, "project hook ownership differs from its launcher")
 
 
 def session_handler(root, owner, pins, *, interpreter=None):
@@ -180,7 +220,7 @@ def session_changes(project, prior, mode, owner_raw, owner_mode):
     return after, mode if mode is not None else 0o600, owner_data
 
 
-def changes(home, project, source, stamp, session_project=None):
+def launcher_change(home):
     command = shlex.join(launcher())
     binary = home / ".local/bin/eng_sk"
     before, _ = direct(binary)
@@ -191,7 +231,7 @@ def changes(home, project, source, stamp, session_project=None):
         '    /eng_sk_*) set -- control "$*" ;;\n'
         "esac\n"
     )
-    script = (
+    prior_session_script = (
         'session_selected=false\n'
         'if [ "${1-}" = --session ]; then\n'
         '    case "${2-}" in ""|-*|/eng_sk_*) printf "%s\\n" "supply a session ID" >&2; exit 2 ;; esac\n'
@@ -205,22 +245,34 @@ def changes(home, project, source, stamp, session_project=None):
         "esac\n"
         'if [ "$session_selected" = true ]; then set -- --session "$session_id" "$@"; fi\n'
     )
+    script = prior_session_script.replace(
+        '    /eng_sk_*)', f'    {slash("dreamon")}) ;;\n    /eng_sk_*)'
+    )
+
     def managed_scripts(command):
         launch = "exec " + command + ' "$@"\n'
         return tuple(MARK + (body + launch).encode()
-                     for body in (old_script, prior_script, script))
+                     for body in (old_script, prior_script, prior_session_script, script))
 
     current_versions = managed_scripts(command)
     if before is not None and before not in current_versions:
         legacy = managed_scripts(shlex.join(legacy_launcher()))
         require(before in legacy, "unmanaged eng_sk executable")
-    yield binary, current_versions[-1], 0o700
+    return binary, current_versions[-1], 0o700
+
+
+def changes(home, project, source, stamp, session_project=None, *, project_only=False):
+    if not project_only:
+        yield launcher_change(home)
+    else:
+        require(source is None and len({project, session_project} - {None}) == 1,
+                "project-only activation requires hook options for one project and no skills")
     if project:
         require(
             project.is_dir() and project.resolve() == project, "choose a direct project"
         )
         target = project / ".codex/hooks.json"
-        ownership = hook_ownership(project, command)
+        ownership = hook_ownership(project, shlex.join(launcher()), lifecycle=True)
         owner_path = project / HOOK_OWNER
         owner_data = (json.dumps(ownership, indent=2) + "\n").encode()
         prior_owner, prior_owner_mode = direct(owner_path)
@@ -229,20 +281,17 @@ def changes(home, project, source, stamp, session_project=None):
             require(prior_owner_mode == 0o600, "invalid native hook ownership mode")
             prior_record = json.loads(prior_owner, object_pairs_hook=unique_object)
             verify_hook_ownership(project, prior_record, allow_legacy=True)
-        config = {"hooks": {ownership["event"]: [{"hooks": [ownership["handler"]]}]}}
+        events = hook_events(ownership)
+        config = {"hooks": {event: [{"hooks": [ownership["handler"]]}] for event in events}}
         prior, _ = direct(target)
         data = (json.dumps(config, indent=2) + "\n").encode()
         prompt_update = None
-        if prior is not None and prior != data:
+        if prior is not None:
             from installers.native.component_controls import add_hook, handler_positions, hook_groups
 
             config = json.loads(prior, object_pairs_hook=unique_object)
-            if prior_owner is not None:
-                previous_handler = prior_record["handler"]
-                require(len(handler_positions(config, previous_handler)) == 1,
-                        "use the host controls menu to recover the managed prompt hook")
-                prompt_update = add_hook(prior, ownership["event"], ownership["handler"], previous_handler), direct(target)[1]
-            else:
+            previous_events = hook_events(prior_record) if prior_record else ()
+            if prior_record is None:
                 startup_raw, startup_mode = direct(project / SESSION_OWNER)
                 require(startup_raw is not None and startup_mode == 0o600
                         and not hook_groups(config, ownership["event"]),
@@ -251,7 +300,18 @@ def changes(home, project, source, stamp, session_project=None):
                 verify_session_ownership(project, startup)
                 require(len(handler_positions(config, startup["handler"], startup["event"])) == 1,
                         "existing hooks.json requires manual integration")
-                prompt_update = add_hook(prior, ownership["event"], ownership["handler"]), direct(target)[1]
+            candidate = prior
+            for event in events:
+                previous = prior_record["handler"] if event in previous_events else None
+                if previous:
+                    require(len(handler_positions(config, previous, event)) == 1,
+                            f"use the host controls menu to recover the managed {event} hook")
+                else:
+                    require(not handler_positions(config, ownership["handler"], event),
+                            f"review existing {event} ownership before activation")
+                candidate = add_hook(candidate, event, ownership["handler"], previous)
+            if candidate != prior:
+                prompt_update = candidate, direct(target)[1]
         elif prior is None:
             require(prior_owner is None, "use the host controls menu to recover the managed prompt hook")
             prompt_update = data, 0o600
@@ -319,7 +379,69 @@ def changes(home, project, source, stamp, session_project=None):
         )
 
 
-def preview(stage, *, project=None, source=None, session_project=None):
+def check_scope(stage, project):
+    from installers.native.component_controls import profile_config
+
+    require(project and project.is_dir() and project.resolve() == project and project != Path.home()
+            and project / ".codex" != profile_config().parent and project.parent != project,
+            "choose a direct project distinct from the user profile")
+    require(stage.is_relative_to(project) and stage != project and stage.resolve() == stage,
+            "choose a direct stage inside the project")
+
+
+def automation_guard(project):
+    """Fingerprint settings only. New activity is not a change of authorization."""
+    from harness.state import Store
+
+    store = Store(project)
+    state = store.snapshot()
+    return digest([str(store.base), state.get("dreamon"), state.get("dreamon_stages"),
+                   current(project / ".engineering-skills/capture.json")])
+
+
+def prompt_inputs(project):
+    """Check all prompt registration layers without adopting an unowned handler."""
+    from installers.native import component_controls as controls
+    from harness.state import project_binding
+
+    profile = controls.profile_config()
+    configs = [config for _, config in controls.codex_layers(project)]
+    # Require explicit enablement and a discoverable version for each active plugin.
+    list(controls.enabled_plugin_manifests(profile.parent, configs))
+    markets = controls.enabled_engineering_marketplaces(configs)
+    configs.append(controls.optional_json(profile.with_name("hooks.json"))[2])
+    project_hooks = controls.optional_json(project / ".codex/hooks.json")[2]
+    for event in (controls.HOOK_EVENT, *LIFECYCLE_EVENTS["codex"]):
+        for market in markets:
+            require(not controls.plugin_hook_possible(profile.parent, market, event),
+                    f"review plugin {event} ownership before project activation")
+        for config in configs:
+            require(not any(all(word in entry.get("command", "") for word in ("launch.py", "harness", "hook"))
+                            for group in controls.hook_groups(config, event) for entry in group["hooks"]),
+                    f"another Codex {event} hook owns this operation")
+        native = [entry for group in controls.hook_groups(project_hooks, event) for entry in group["hooks"]
+                  if all(word in entry.get("command", "") for word in ("launch.py", "harness", "hook"))]
+        require(len(native) <= 1, f"duplicate native {event} owners")
+    binding = project / ".engineering-skills/binding.json"
+    require(project_binding(project) in (None, binding), "parent project owns the runtime")
+    paths = [profile, profile.with_name("hooks.json"), project / ".codex/config.toml",
+             binding, binding.with_name("run.py")]
+    if binding.exists():
+        from harness.session_start import HELPER, ROUTER, pins, verified_runtime
+
+        version, router, helper = pins(ROOT)
+        runtime = verified_runtime(binding, version, helper)
+        router_info = current(runtime / ROUTER)
+        require(router_info and router_info[0] == router, "review the project runtime upgrade")
+        paths.extend([runtime / HELPER, runtime / ROUTER, runtime / "engineering-package.json"])
+    return {str(path): current(path) for path in paths}
+
+
+def preview(stage, *, project=None, source=None, session_project=None, project_only=False):
+    if project_only:
+        check_scope(stage, project or session_project)
+        require(source is None and len({project, session_project} - {None}) == 1,
+                "project-only activation requires hook options for one project and no skills")
     stage.mkdir(mode=0o700)
     private(stage)
     plan = dict(
@@ -349,9 +471,25 @@ def preview(stage, *, project=None, source=None, session_project=None):
                  session_project / ".codex/config.toml")
         plan["session_guards"] = {str(path): current(path) for path in paths}
         plan["session_project"] = str(session_project)
-    for target, new, mode in changes(Path.home(), project, source, plan["stamp"], session_project):
+    if project_only:
+        for name in ("installers/native/activate_local.py", "installers/native/component_controls.py",
+                     "contracts/engineering-commands.json"):
+            plan["guards"][str(ROOT / name)] = digest((ROOT / name).read_bytes())
+        plan["project_only"] = str(project or session_project)
+        plan["automation_guard"] = automation_guard(project or session_project)
+        if project:
+            plan["prompt_guards"] = prompt_inputs(project)
+            require(direct(project / HOOK_OWNER)[0] is not None
+                    or direct(project / ".codex/hooks.json")[0] is None
+                    or direct(project / SESSION_OWNER)[0] is not None,
+                    "existing hooks.json requires manual integration")
+        plan["unchanged"] = {}
+    for target, new, mode in changes(Path.home(), project, source, plan["stamp"], session_project,
+                                     project_only=project_only):
         old, prior_mode = direct(target)
         if old == new and prior_mode == mode:
+            if project_only:
+                plan["unchanged"][str(target)] = [digest(old), mode]
             continue
         item = dict(path=str(target))
         for key, data, permissions in (
@@ -414,7 +552,27 @@ def replace(path, info, stage, expected):
 
 
 @contextmanager
-def activation_guard():
+def project_guard(project):
+    """Serialize project hook writers without creating state in the user profile."""
+    fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def activation_guard(*projects):
+    with ExitStack() as stack:
+        for project in sorted(set(projects)):
+            stack.enter_context(project_guard(project))
+        with shared_guard():
+            yield
+
+
+@contextmanager
+def shared_guard():
     lock = private(Path.home() / ".local/state/engineering-skills-activation") / "activation.lock"
     with os.fdopen(os.open(lock, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600), "r+") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
@@ -430,7 +588,27 @@ def install(stage, approval, rollback=False):
     )
     source, target = ("after", "before") if rollback else ("before", "after")
     mode = "rollback" if rollback else "apply"
-    with activation_guard():
+    projects = {Path(item["path"]).parents[1] for item in plan["files"]
+                if Path(item["path"]).parts[-2:] in ((".codex", "hooks.json"), Path(HOOK_OWNER).parts,
+                                                     Path(SESSION_OWNER).parts)}
+    if "project_only" in plan:
+        project = Path(plan["project_only"])
+        check_scope(stage, project)
+        allowed = {project / ".codex/hooks.json", project / HOOK_OWNER, project / SESSION_OWNER}
+        require(all(Path(item["path"]) in allowed for item in plan["files"]),
+                "project-only plan contains a shared target")
+        guard = project_guard(project)
+    else:
+        guard = activation_guard(*projects)
+    with guard:
+        if "project_only" in plan:
+            for path, state in plan["unchanged"].items():
+                require(current(Path(path)) == state, f"project input changed: {path}")
+            if not rollback:
+                require(automation_guard(project) == plan["automation_guard"],
+                        "DreamOn settings changed since preview")
+            if not rollback and "prompt_guards" in plan:
+                require(prompt_inputs(project) == plan["prompt_guards"], "prompt inputs changed")
         if not rollback:
             for path, sha in plan["guards"].items():
                 require(
@@ -475,7 +653,7 @@ def install(stage, approval, rollback=False):
             receipt = dict(action=mode, approval=approval, changed=len(pending), verified=len(plan["files"]))
             save(receipt_path, json.dumps(receipt).encode())
         except Exception:
-            if "session_project" in plan:
+            if "session_project" in plan or "project_only" in plan:
                 for item in reversed(attempted):
                     path = Path(item["path"])
                     if current(path) == item[target]:
@@ -493,7 +671,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
     cmd = subs.add_parser("preview")
-    cmd.add_argument("--hook-project", type=Path)
+    cmd.add_argument("--hook-project", type=Path,
+                     help="register project-owned prompt, tool result and stop callbacks")
+    cmd.add_argument("--project-only", action="store_true",
+                     help="limit hook activation and receipts to one project and omit the shared launcher")
     cmd.add_argument("--session-hook-project", type=Path)
     cmd.add_argument("--skills", type=Path)
     for action in ("apply", "rollback"):
@@ -506,6 +687,7 @@ def main():
         if args.action == "preview":
             result = preview(
                 stage,
+                project_only=args.project_only,
                 project=args.hook_project.absolute() if args.hook_project else None,
                 source=args.skills.absolute() if args.skills else None,
                 session_project=args.session_hook_project.absolute() if args.session_hook_project else None,

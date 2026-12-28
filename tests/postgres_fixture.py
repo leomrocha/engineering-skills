@@ -172,12 +172,12 @@ class Relay:
         self.target, self.accepted, self.lines = target, 0, []
         self.listener = socket.create_server(('127.0.0.1', 0))
         self.port = self.listener.getsockname()[1]
-        threading.Thread(target=self.serve, daemon=True).start()
+        threading.Thread(target=self.serve, args=(self.listener,), daemon=True).start()
 
-    def serve(self):
+    def serve(self, listener):
         while True:
             try:
-                line, _ = self.listener.accept()
+                line, _ = listener.accept()
             except OSError:
                 return
             self.accepted += 1
@@ -200,8 +200,13 @@ class Relay:
                 pass
 
     def close(self):
-        self.listener.close()
-        for line in self.lines:
+        # Wake blocked accept() and recv() calls before close. Otherwise PostgreSQL can
+        # keep the previous session and its advisory lock while the client retries.
+        for line in (self.listener, *self.lines):
+            try:
+                line.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass  # The peer or an earlier close already ended this socket.
             line.close()
 
 
@@ -266,7 +271,7 @@ class Door(Relay):
     def open(self):
         self.lines = []
         self.listener = socket.create_server(('127.0.0.1', self.port))
-        threading.Thread(target=self.serve, daemon=True).start()
+        threading.Thread(target=self.serve, args=(self.listener,), daemon=True).start()
 
 
 def server_reason():

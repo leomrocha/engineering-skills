@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import cli, operations, registry
+from harness import cli, disclosure, operations, registry
 from harness.planning import plan
 from harness.state import PassageMatch, RelatedObjects, Store, digest, object_match, reference_identity, store_reference
 import test_phase1_retrieval as retrieval
@@ -81,7 +81,96 @@ class RecallProject(unittest.TestCase):
         return {row["reference"]["id"]: row for row in task["references"] if row["reference"]["kind"] == kind}
 
 
+class ShortRequestTests(RecallProject):
+    def test_exact_unit_precedes_newer_case_alternative(self):
+        for asked, other, full, wrong in (
+            ("coil 5 mohm", "coil 5 Mohm", "milliohm", "megaohm"),
+            ("bus 7 MW", "bus 7 mW", "megawatt", "milliwatt"),
+            ("Fuse 5mA", "Fuse 5MA", "milliampere", "megaampere"),
+            ("抵抗 mΩ", "抵抗 MΩ", "milliohm", "megaohm"),
+        ):
+            with self.subTest(asked=asked):
+                state = self.store.snapshot()
+                for clock, name in enumerate((asked, other), 1):
+                    ident = f"sample-{clock}"
+                    state["jobs"][ident] = self.job(ident, scope={"object": name}, clock=clock)
+                related = operations.related_recall(self.store, state, asked)
+                exact, alternative = [row for row in related["references"] if row["reference"]["kind"] == "case-memory"]
+                self.assertEqual(exact["scope"]["object"], asked)
+                self.assertIn(full, exact["match"]["reason"])
+                for word in (full, wrong, "Possible unit interpretation"):
+                    self.assertIn(word, alternative["match"]["reason"])
+                for command in related["commands"][:-1]:
+                    self.assertIn(asked, command)
+
+    def test_aliases_retain_original_names_and_units(self):
+        for name, alias in (("5 mohm", "5 mΩ"), ("7 MΩ", "7 Mohm"), ("45 μA", "45 uA")):
+            with self.subTest(name=name):
+                self.assertEqual(object_match(name, alias)["rank"], 0)
+                self.assertIn("Unit interpretation", object_match(name, alias)["reason"])
+        self.assertIsNone(object_match("5 mΩ", "7 mohm"))
+        self.assertIsNone(object_match("7 Mohm", "7 mV"))
+        self.assertGreaterEqual(object_match("5 mA", "6 mA")["rank"], 2)
+
+    def test_unit_case_alone_cannot_activate_a_rule(self):
+        from harness.policy import rule_applicability
+        for request, stored in (("mohm", "Mohm"), ("1 Pa", "1 pA"), ("8 MB", "8 Mb"), ("6 pa", "6 Pa")):
+            with self.subTest(request=request):
+                given = dict(project="project", domain="circuit", operation="audit", purpose="review")
+                rule = dict(given, conditions=dict(object=stored), exclusions=[])
+                matches = RelatedObjects([request])
+                self.assertGreaterEqual(matches[stored]["rank"], 2)
+                self.assertTrue(rule_applicability(rule, given, {}, objects=matches, now=0))
+                self.assertEqual(rule_applicability(rule, given, {}, objects=RelatedObjects([stored]), now=0), [])
+
+    def test_project_pins_precede_recency_without_losing_changed_records(self):
+        for change in ("input", "method", "artifact", "unavailable", "revision", "purpose", "stage"):
+            with self.subTest(change=change):
+                state = dict(self.store.snapshot(), **self.seeded())
+                recent = state["jobs"]["independent"]
+                recent["completed"] = 20
+                if change == "input":
+                    recent["request"]["input"] = {"value": 2}
+                elif change == "method":
+                    recent["revision"] = "B"
+                elif change == "artifact":
+                    recent["output_digest"] = digest(b"other")
+                elif change == "unavailable":
+                    recent["request"]["output_path"] = "absent"
+                else:
+                    recent["request"]["conditions"] = dict(SCOPE, **{"input_revision" if change == "revision" else change: "other"})
+                related = operations.related_recall(self.store, state, "fixture", task="original")
+                first, second = [row for row in related["references"] if row["reference"]["kind"] == "case-memory"]
+                self.assertEqual((first["reference"]["id"], first["eligibility"]), ("original", "ELIGIBLE"))
+                self.assertNotEqual(second["eligibility"], "ELIGIBLE")
+                self.assertEqual(second["authority"], "NONE")
+
+    def test_empty_or_unrelated_requests_disclose_no_history(self):
+        state = dict(self.store.snapshot(), **self.seeded())
+        for request in ("", "valve DP-76", "トルク", "réservoir"):
+            with self.subTest(request=request):
+                self.assertFalse(operations.related_recall(self.store, state, request)["references"])
+
+
 class RecallTests(RecallProject):
+    def test_scoped_goals_share_exact_artifact_reads_without_merging_goal_revisions(self):
+        state = self.store.snapshot()
+        state["active"]["audit"] = "method-A"
+        state["jobs"]["valve"] = self.job("valve", scope=dict(SCOPE, object="Inlet valve"))
+        state["jobs"]["anchor"] = self.job("anchor", scope=dict(SCOPE, object="Wall anchor A-12"))
+        requests = (("Read inlet valve", "g1"), ("Review the inlet valve again", "g2"), ("Check wall anchor A-12", "g3"))
+        routes = [(text, dict(mode="discussion", operation="audit", subject=text), {}) for text, _ in requests]
+        goals = [dict(goal_id=ident, revision=digest(ident)) for _, ident in requests]
+        with patch.object(operations, "project_file", wraps=operations.project_file) as read:
+            evidence, gaps = operations.scoped_goal_evidence(self.store, state, goals, routes, None)
+            observed = {row["reference"]["id"]: row for row in evidence
+                        if row["reference"]["kind"] == "case-memory"}
+        self.assertEqual(gaps, {})
+        self.assertEqual({name: set(row["goals"]) for name, row in observed.items()}, {"valve": {"g1", "g2"}, "anchor": {"g3"}})
+        self.assertEqual(observed["valve"]["goals"]["g2"]["revision"], digest("g2"))
+        self.assertEqual(observed["valve"]["memory"], "episodic")
+        self.assertEqual(sorted(call.args[1] for call in read.call_args_list), ["anchor.json", "valve.json"])
+
     def test_task_control_reports_recorded_recovery_without_retry(self):
         blocked = self.job("blocked", status="BLOCKED")
         blocked["gap"] = "required source receipt unavailable"
@@ -214,7 +303,7 @@ class RecallTests(RecallProject):
             request_id="prepared", input_digest=digest(request["input"]), request=request,
             revision="method-A", route="local-route",
         )
-        snapshot = {"host": "host-A", "contract": {"role": "audit", "cad_reader": False}}
+        snapshot = {"host": "host-A", "contract": {"role": "audit", "cad_reader": False, "conditions": {}}}
         observations = {}
         state = {"active": {"audit": "method-A"}}
         with patch.object(operations, "check_identity"), \
@@ -414,7 +503,8 @@ class RecallTests(RecallProject):
 
         def hook(selector):
             event = dict(hook_event_name="UserPromptSubmit", prompt=prompt,
-                         task_context={"current_task": selector})
+                         task_context={"current_task": selector},
+                         host_capabilities={"context_bytes": operations.MAX_HOOK_BYTES})
             reply = self.cli("hook", event=event)
             self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
             self.assertNotIn(SECRET, json.dumps(reply))
@@ -662,8 +752,9 @@ class RelatedWorkTests(RecallProject):
         return state
 
     def ask(self, prompt, **event):
+        event.setdefault("host_capabilities", {"context_bytes": operations.MAX_HOOK_BYTES})
         reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt, **event))
-        self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
+        self.assertLessEqual(operations.hook_size(reply), event["host_capabilities"]["context_bytes"])
         self.assertNotIn(SECRET, json.dumps(reply))
         text = reply.get("hookSpecificOutput", {}).get("additionalContext", "")
         for lead in ("Earlier work: ", "Routing decision: "):
@@ -830,8 +921,9 @@ class RelatedWorkTests(RecallProject):
         state = self.store.snapshot()
         for length in range(1400, 2400, 25):
             prompt = "Review the drawing of wall anchor A-12 with note " + "x" * length
-            reply = operations.prompt_route(self.store, prompt, state=state)
-            other = operations.prompt_route(self.store, prompt.replace("anchor A-12", "bracket"), state=state)
+            with disclosure.prompt_delivery(live=True, capabilities={"context_bytes": operations.MAX_HOOK_BYTES}):
+                reply = operations.prompt_route(self.store, prompt, state=state)
+                other = operations.prompt_route(self.store, prompt.replace("anchor A-12", "bracket"), state=state)
             self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
             self.assertEqual("decision" in reply, "decision" in other, length)
             if "decision" not in reply:
@@ -911,7 +1003,16 @@ class RelatedWorkTests(RecallProject):
         }.items():
             for prompt in prompts:
                 with self.subTest(prompt=prompt):
-                    self.assertEqual(self.found(prompt), {f"task-{number}" for number in expected})
+                    declared = self.ask(prompt)
+                    desired = {f"task-{number}" for number in expected}
+                    shown = {row.get("task", row["reference"]["id"]) for row in declared["recall"]}
+                    self.assertLessEqual(shown, desired)
+                    if shown != desired:
+                        self.assertTrue(declared["more_references"])
+                        complete = self.pages(declared["recall_next"])
+                        self.assertEqual({row.get("task", row["reference"]["id"]) for row in complete}, desired)
+                    inline = self.ask(prompt, host_capabilities={"context_bytes": 8192})
+                    self.assertEqual({row.get("task", row["reference"]["id"]) for row in inline["recall"]}, desired)
                     page = self.cli("recall", prompt)
                     self.assertEqual(page["total"], 2 * len(expected))
         self.open("Fan 2")
@@ -959,7 +1060,7 @@ class RelatedWorkTests(RecallProject):
         prompt = "Fan 1 again, please."
         reply = self.ask(prompt)
         self.assertNotIn("recall_input", reply)
-        with patch.object(operations.RelatedObjects, "short_text", return_value=""):
+        with patch.object(operations.RelatedObjects, "short_text", return_value=""), disclosure.prompt_delivery(live=True):
             reply = operations.prompt_route(self.store, "Fan 1 again.\nIt is loud.")
         payload = json.loads(reply["hookSpecificOutput"]["additionalContext"].split("Earlier work: ", 1)[1])
         self.assertEqual((payload["recall_next"], payload["recall_input"]), ("eng_sk recall -", operations.RECALL_INPUT))

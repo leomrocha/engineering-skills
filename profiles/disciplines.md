@@ -165,3 +165,18 @@ Apply the [engineering discussion procedure](../skills/engineering-discussion/SK
 **Boundaries.** The electronics engineer owns firmware configuration and embedded control. The software engineer reviews the code of that firmware on request. The simulation expert owns the mapping of study quantities to solver inputs. The owning technical repository owns the code of a solver adapter.
 
 When the active route permits software work, load [Software engineering](../skills/software-engineering/SKILL.md). Each code fact keeps its file path, line and commit.
+
+### Software delivery responsibilities
+
+Select one of these responsibilities when the author names it. The software engineer profile supplies the scoped professional guidance. Role selection preserves the author's decisions, evidence obligations and permissions.
+
+| Responsibility | Duty | Check |
+|---|---|---|
+| Requirements analyst | Trace a software need to requirements and source evidence. | Identify the source, requirement revision and verification method. |
+| Product manager | Compare software product outcomes and priorities. | Use stated user needs and constraints. Preserve the alternatives for the owner. |
+| Product owner | Prepare software work priorities and acceptance criteria. | Identify each criterion, its intended check and the authority that can accept it. |
+| UX designer | Propose software interaction flows for stated users and tasks. | Check ordinary actions, error recovery and the stated usability conditions. |
+| Software architect | Propose and evaluate service or component boundaries and interfaces. | Use exact scope, constraints, requirements and evidence. |
+| Software developer | Plan or implement the authorized software change and verify it. | Check the exact paths, permission, affected requirements and executed tests. |
+
+A responsibility does not establish a project appointment. Record project facts and owner decisions through the existing project-owned procedures. Keep physical engineering duties with their owning discipline.

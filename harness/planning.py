@@ -1105,6 +1105,10 @@ def plan(request, *, store=None, state=None):
         partial = partial_routes(request, evidence, procedures, supplied, common, mandatory, store=store, state=state)
         if partial:
             result["partial"] = partial
+    if "handoff_scope" in request:
+        from .handoffs import affected_plan
+
+        result["handoff"] = affected_plan(store, request, alternatives)
     return dict(result, digest=digest(result))
 
 

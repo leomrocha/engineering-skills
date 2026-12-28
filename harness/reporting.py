@@ -10,6 +10,7 @@ import json
 import math
 import re
 import runpy
+from functools import lru_cache
 
 from . import flags, operations  # operations puts kb/ on the import path
 from .decision_memory import summary as decision_summary, warning_text
@@ -112,7 +113,7 @@ def dictionary(data):
 def pipeline(data, *, structured=False, locator="pipeline.data"):
     """Count distinct supported items per stage against the corresponding population."""
     rows = []
-    outstanding_by_operation = {row["operation"]: row for row in pipeline_outstanding(data)}
+    pending_by_operation = {row["operation"]: row for row in pipeline_pending(data)}
     for index, step in enumerate(entries(data["steps"])):
         operation, location, unit = labels(step, "operation location unit")
         done = set(names(step["done"]))
@@ -131,9 +132,9 @@ def pipeline(data, *, structured=False, locator="pipeline.data"):
             ratio = f"{count(len(done))} / {count(total)}"
             if total:
                 percent = percentage(len(done), total)
-        pending = outstanding_by_operation.get(operation)
+        pending = pending_by_operation.get(operation)
         if pending:
-            value += " · Outstanding: " + ", ".join(pending["items"])
+            value += " · Pending: " + ", ".join(pending["items"])
             pending["locator"] = f"{locator}.steps[{index}].population"
         rows.append([operation, location, value, ratio, percent])
     rendered = table(
@@ -146,26 +147,26 @@ def pipeline(data, *, structured=False, locator="pipeline.data"):
         ],
         rows,
     )
-    outstanding = list(outstanding_by_operation.values())
-    result = dict(markdown=rendered, outstanding=outstanding)
+    pending = list(pending_by_operation.values())
+    result = dict(markdown=rendered, pending=pending)
     return result if structured else rendered
 
 
-def pipeline_outstanding(data):
+def pipeline_pending(data):
     """Return exact population differences in supplied order."""
-    outstanding = []
+    pending = []
     for step in entries(data["steps"]):
         population = step["population"]
         if population is None:
             continue
         completed = set(names(step["done"]))
         population_ids = list(dict.fromkeys(names(population)))
-        pending = [ident for ident in population_ids if ident not in completed]
-        if pending:
-            outstanding.append(dict(operation=text(step["operation"]), unit=text(step["unit"]),
-                                    count=len(pending), items=pending,
-                                    locator="steps.population"))
-    return outstanding
+        pending_items = [ident for ident in population_ids if ident not in completed]
+        if pending_items:
+            pending.append(dict(operation=text(step["operation"]), unit=text(step["unit"]),
+                                count=len(pending_items), items=pending_items,
+                                locator="steps.population"))
+    return pending
 
 
 # Keys describe what this report measures. Each output location comes from the current input.
@@ -775,7 +776,7 @@ def investigation_summary(investigation, *, reader=False):
             require(type(pin) is dict, "investigation source pin is malformed")
             locator = pin.get("locator")
             if isinstance(locator, str) and locator.strip() and printable(locator):
-                blocks.append(f"Evidence source: {locator}.")
+                blocks.append(f"Evidence source: {_claim_place(pin)}.")
     for missing in missing_groups:
         require(type(missing) is dict, "investigation missing group is malformed")
         if not reader:
@@ -786,7 +787,7 @@ def investigation_summary(investigation, *, reader=False):
             require(type(pin) is dict, "partial investigation source pin is malformed")
             locator = pin.get("locator")
             if isinstance(locator, str) and locator.strip() and printable(locator):
-                blocks.append(f"Partial evidence source: {locator}.")
+                blocks.append(f"Partial evidence source: {_claim_place(pin)}.")
         lookup = missing.get("next_lookup")
         tool = lookup.get("tool") if type(lookup) is dict else None
         blocks.append(f"Missing evidence group {text(missing.get('id'))}: {text(missing.get('reason'))}. "
@@ -798,7 +799,8 @@ def investigation_summary(investigation, *, reader=False):
         require(type(basis) is dict, "investigation typed value applicability is malformed")
         blocks.append(f"Typed claim {text(claim.get('id'))}: {claim.get('quantity')} = "
                       f"{quantity_text(claim, skip=('scope', 'conditions'))}; scope {text(basis.get('scope'))}; "
-                      f"conditions {text(basis.get('conditions'))}.")
+                      f"conditions {text(basis.get('conditions'))}. "
+                      f"Source: {_claim_place(claim.get('source'))}.")
     typed_ids = {row.get("id") for row in investigation.get("typed_values", []) if type(row) is dict}
     for claim in investigation.get("claims", []):
         require(type(claim) is dict, "investigation claim is malformed")
@@ -857,6 +859,15 @@ def _claim_place(pin):
         place = "locator withheld" if PRIVATE_PATH.search(locator) else text(locator)
     named = [f"{label}{pin[key]}" for key, label in (("title", ""), ("edition_id", "edition "))
              if isinstance(pin.get(key), str) and printable(pin[key]) and not PRIVATE_PATH.search(pin[key])]
+    if not named:
+        ident = pin.get("id")
+        if isinstance(ident, str) and printable(ident) and not PRIVATE_PATH.search(ident):
+            named.append(ident)
+    revision = pin.get("revision")
+    if not pin.get("edition_id") and type(revision) in (str, int):
+        revision = str(revision)
+        if printable(revision) and not PRIVATE_PATH.search(revision):
+            named.append(f"revision {revision}")
     return ", ".join([*named, place])
 
 
@@ -1065,7 +1076,7 @@ def completion(data):
         markdown=markdown,
         open_checks=missing,
         missing_outputs=absent,
-        outstanding=explanations,
+        pending=explanations,
         complete=not (endpoint.intersection(missing) or absent),
     )
 
@@ -1681,11 +1692,59 @@ def context_label(value):
     return ", ".join(f"{key} = {item}" for key, item in value.items()) if type(value) is dict else value
 
 
+@lru_cache(maxsize=1)
+def _language_checks():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    return runpy.run_path(str(root / "skills/engineering-controlled-language/check.py"))
+
+
+def _available_language():
+    try:
+        return _language_checks()
+    except (OSError, ImportError, SyntaxError):
+        return None
+
+
+def _editable_matches(value, pattern, kept=()):
+    language = _available_language()
+    if language is None:
+        return []
+    protected = language["quotation_spans"](value, kept) if kept else []
+    inventory = language["inventory"](dict(text=value, protected=protected))
+    writable = bytearray(len(value.encode()))
+    for region in inventory["regions"]:
+        for (start, end), fixed in zip(region["mapping"], region["immutable"]):
+            if not fixed:
+                writable[start:end] = b"\x01" * (end - start)
+    # Blockquote lines also retain their exact wording, including unquoted Markdown.
+    for quote in re.finditer(r"(?m)^[ \t]*>.*$", value):
+        start, end = (len(value[:offset].encode()) for offset in quote.span())
+        writable[start:end] = b"\x00" * (end - start)
+    offsets = [0]
+    for character in value:
+        offsets.append(offsets[-1] + len(character.encode()))
+    return [match for match in pattern.finditer(value) if all(writable[offsets[match.start()]:offsets[match.end()]])]
+
+
+def _replace_matches(value, matches, render):
+    parts, start = [], 0
+    for match in matches:
+        parts.extend((value[start:match.start()], render(match)))
+        start = match.end()
+    return "".join([*parts, value[start:]])
+
+
+def _vocabulary_pattern(vocabulary):
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(key) for key in vocabulary) + r")(?!\w)")
+
+
 def fixed_prose(value, vocabulary):
     if not vocabulary:
         return value
-    pattern = r"(?<!\w)(?:" + "|".join(re.escape(key) for key in vocabulary) + r")(?!\w)"
-    return re.sub(pattern, lambda match: vocabulary[match[0]], value)
+    matches = _editable_matches(value, _vocabulary_pattern(vocabulary))
+    return _replace_matches(value, matches, lambda match: vocabulary[match[0]])
 
 
 # The prose of a section without a view. Each other field holds a term, a quotation, a locator, a name, a value or a unit.
@@ -1711,12 +1770,13 @@ def replace_prose(kind, data, vocabulary):
     if type(data) is not dict or prose == "answer" and data.get("kind") == "passage":
         prose = None
 
-    def words(value):
-        return [word for word in vocabulary if fixed_prose(value, {word: ""}) != value]
+    if not vocabulary:
+        return data, dict(applied=[], kept=[])
+    pattern = _vocabulary_pattern(vocabulary)
 
     def literal(value, field):
         if isinstance(value, str):
-            kept.extend(dict(field=field, word=word) for word in words(value))
+            kept.extend(dict(field=field, word=match[0]) for match in pattern.finditer(value))
         elif isinstance(value, dict):
             for key, item in value.items():
                 if field == "terms":
@@ -1727,13 +1787,15 @@ def replace_prose(kind, data, vocabulary):
                 literal(item, f"{field}[{number}]")
 
     if prose and isinstance(data.get(prose), str):
-        parts = re.split(f"({QUOTATION})", data[prose], flags=re.M)  # each odd part is a quotation
+        value = data[prose]
+        matches = _editable_matches(value, pattern)
+        positions = {match.start() for match in matches}
         applied = [dict(field=prose, **{"from": word, "to": vocabulary[word]})
-                   for word in dict.fromkeys(word for part in parts[::2] for word in words(part))]
-        for part in parts[1::2]:
-            literal(part, prose)
+                   for word in dict.fromkeys(match[0] for match in matches)]
+        kept.extend(dict(field=prose, word=match[0]) for match in pattern.finditer(value)
+                    if match.start() not in positions)
         literal({key: item for key, item in data.items() if key != prose}, "")
-        data = dict(data, **{prose: "".join(part if number % 2 else fixed_prose(part, vocabulary) for number, part in enumerate(parts))})
+        data = dict(data, **{prose: _replace_matches(value, matches, lambda match: vocabulary[match[0]])})
     else:
         literal(data, "")
     return data, dict(applied=applied, kept=[row for number, row in enumerate(kept) if row not in kept[:number]])
@@ -2775,7 +2837,6 @@ def _record_data(section, store):
 
 
 PROVISIONAL = re.compile(r"\b(is|are|remains?|stays?)\s+provisional\b", re.I)
-QUOTATION = r"“[^”]*”|«[^»]*»|\"[^\"\n]*\"|`[^`]*`|^> .*$"
 
 
 def plain_wording(markdown, kept=()):
@@ -2783,20 +2844,32 @@ def plain_wording(markdown, kept=()):
 
     Return the text and one gap for each sentence.
     """
-    own = sorted({value for value in kept if isinstance(value, str) and PROVISIONAL.search(value)}, key=len, reverse=True)
-    quoted = re.compile("(" + "|".join([*map(re.escape, own), QUOTATION]) + ")", re.M)
-
-    def plain(part):
-        return PROVISIONAL.sub(lambda found: ("are" if found[1].casefold() in {"are", "remain", "stay"} else "is") + " still open", part)
-
-    found = [sentence.strip() for line in markdown.splitlines() for sentence in re.split(r"(?<=[.!?])\s+", line)
-             if PROVISIONAL.search(quoted.sub("", sentence))]
-    if not found:
+    if not PROVISIONAL.search(markdown):
         return markdown, []
-    parts = quoted.split(markdown)  # each odd part is a quotation
-    return ("".join(part if index % 2 else plain(part) for index, part in enumerate(parts)),
-            [dict(section="wording", kind="unsupported qualification", sentence=sentence,
-                  reason=f"The record states an open item: {plain(sentence)}") for sentence in dict.fromkeys(found)])
+    matches = _editable_matches(markdown, PROVISIONAL, tuple(value for value in kept if isinstance(value, str)))
+
+    def plain(match):
+        return "need confirmation" if match[1].casefold() in {"are", "remain", "stay"} else "needs confirmation"
+
+    gaps = []
+    found = set()
+    for match in matches:
+        line_start = markdown.rfind("\n", 0, match.start()) + 1
+        line_end = markdown.find("\n", match.end())
+        if line_end == -1:
+            line_end = len(markdown)
+        line = markdown[line_start:line_end]
+        cuts = [line_start, *(line_start + item.end() for item in re.finditer(r"(?<=[.!?])\s+", line)), line_end]
+        for start, end in zip(cuts, cuts[1:]):
+            if start <= match.start() < end and (start, end) not in found:
+                found.add((start, end))
+                local = [item for item in matches if start <= item.start() < end]
+                reason = "The source does not confirm this conclusion. " + _replace_matches(
+                    markdown[:end], local, plain)[start:].strip()
+                gaps.append(dict(section="wording", kind="unsupported qualification",
+                                 sentence=markdown[start:end].strip(), reason=reason))
+                break
+    return _replace_matches(markdown, matches, plain), gaps
 
 
 def gap_label(gap):
@@ -2918,7 +2991,10 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     kinds = [s.get("kind") if isinstance(s, dict) else None for s in sections]
     output = []
     errors = [dict(section="request", kind="request", reason=f"The request states no {_listed(absent)}")] if absent else []
-    if not sections and questions is None and investigation_result is None and delivery is None:
+    review = request.get("engineering_review")
+    if review is None and stored_job is not None and stored_job.get("status") == "VERIFIED":
+        review = (stored_job.get("evidence") or {}).get("engineering_review")
+    if not sections and questions is None and investigation_result is None and delivery is None and review is None:
         errors.append(dict(section="content", kind="content",
                            reason="The request holds no report section, question, investigation or delivery record"))
     if delivery is not None:
@@ -3081,26 +3157,48 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
         decided = decision_summary(store, state, request_id, operations.PRIVATE_TEXT)
         note = [f"Recorded decisions: {decided['total']}. The complete chain to each source: `{decided['command']}`."]
         markdown = "\n\n".join(filter(None, (markdown, *note, *map(warning_text, decided["warnings"]))))
+    assessed, bibliography = None, ""
+    if review is not None:
+        from . import engineering_review
+        try:
+            require(isinstance(review, dict), "engineering_review needs a record")
+            review_text, assessed = engineering_review.assess(review, project=store, layers=layers)
+            body, split, works = review_text.rpartition("\n## Bibliography\n")
+            if split:
+                bibliography = split + works
+            markdown = "\n\n".join(filter(None, (body if split else review_text, markdown)))
+            errors.extend(dict(section="engineering review", kind="evidence", reason=reason)
+                          for reason in assessed["gaps"])
+        except engineering_review.ERRORS as exc:
+            errors.append(dict(section="engineering review", kind="evidence",
+                               reason="Review input unavailable. Check inventory and method records. " + type(exc).__name__))
     markdown, wording = plain_wording(markdown, (
         original_request, *(row.get("question") for row in (questions if isinstance(questions, list) else ()) if isinstance(row, dict))))
     errors += wording
+    language = _available_language() if markdown and not absent else None
+    if markdown and not absent and language is None:
+        errors.append(dict(section="wording", kind="language review",
+                           reason="Restore the controlled language checker and review the original text."))
+    if language is not None:
+        review_inventory = language["inventory"](dict(text=markdown))
+        for gap in review_inventory["gaps"]:
+            if gap["reason"] in {"unmatched_math_delimiter", "unmatched_code_delimiter", "unclosed_code_fence"}:
+                errors.append(dict(section="wording", kind="literal coverage",
+                                   reason=f"{gap['path']} — {gap['reason'].replace('_', ' ')}. "
+                                          "Review the delimiter and keep the affected text."))
     draft = None
     if absent:
         errors[0]["reason"] += ". The language review did not run"
-    markdown = "\n\n".join(filter(None, (markdown, _open_points(errors, fields_left))))
+    rendered_gaps = (assessed or {}).get("coverage", {}).get("gaps", [])
+    additional = [g for g in errors if g["section"] != "engineering review" or g["reason"] not in rendered_gaps]
+    markdown = "\n\n".join(filter(None, (markdown, _open_points(additional, fields_left))))
     if delivery is not None:
         supplements = project_fields(request, {"sources"}, layers, set(), set()).get("sources", [])
         markdown += "\n\n" + _bibliography(delivery["selected_occurrences"], supplements,
                                                markdown_only=presentation.get("markdown_only") is True)
-    if markdown and re.search(r"\bremains\s+provisional\b", markdown, re.I):
-        errors.append(dict(section="wording", kind="unsupported qualification",
-                           reason="Name the missing evidence, affected decision and next check."))
-        markdown = "\n\n".join(block for block in markdown.split("\n\n")
-                                if not re.search(r"\bremains\s+provisional\b", block, re.I))
-    if markdown and not absent:
-        language = runpy.run_path(
-            str(operations.ROOT / "skills/engineering-controlled-language/check.py")
-        )
+    if bibliography:
+        markdown += "\n" + bibliography
+    if language is not None:
         draft = language["review"](
             dict(
                 text=markdown,
@@ -3113,7 +3211,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
     return dict(
         # A gap of the wording, of a figure, of a linked image or of an absent request field leaves each result of the report in place.
         status="BLOCKED"
-        if any(gap["section"] not in ("wording", "figure", "request") and gap["kind"] != "image" for gap in errors)
+        if any(gap["section"] not in ("wording", "figure", "request", "engineering review") and gap["kind"] != "image" for gap in errors)
         else "REVIEW"
         if errors or fields_left or unresolved or any(o.get("complete") is False for o in output)
         or (investigation_result is not None
@@ -3121,6 +3219,7 @@ def report(request, *, settings=None, store=None, state=None, writer=None, cache
         or (delivery is not None and (delivery["gaps"] or delivery["conflicts"] or delivery["open_items"]))
         else "RENDERED",
         route=digests,
+        **({"engineering_review": assessed} if assessed is not None else {}),
         sections=output,
         question_results=question_results,
         investigation=investigation_result,

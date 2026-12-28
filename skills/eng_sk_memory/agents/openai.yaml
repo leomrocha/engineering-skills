@@ -1,0 +1,5 @@
+interface:
+  display_name: "eng_sk_memory"
+  short_description: "Terminal: 0 model requests. Measure journal coverage and memory use."
+policy:
+  allow_implicit_invocation: false

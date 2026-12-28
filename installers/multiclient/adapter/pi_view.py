@@ -10,6 +10,7 @@ from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -61,6 +62,9 @@ class View:
     def __init__(self, with_text):
         self.with_text, self.gaps, self.withheld = with_text, [], [] if with_text else list(PRIVATE)
         self.runs, self.controls, self.calls, self.settled, self.own = [], [], {}, False, False
+        self.seen_receipts = {}
+        self.journal_scope = None
+        self.scoped_host, self.conflicting_scope = False, False
         self.summaries = dict(compaction=0, branch_summary=0)
         self.compactions, self.foreign = 0, 0  # Started compactions, and those with a summary of another extension.
         self.purposes = {tool: interface.form(interface.find(name), "action_service").get("summary") or interface.find(name).get("summary")
@@ -85,7 +89,8 @@ class View:
     def start(self, prompt, queued):
         self.settled = False
         self.runs.append(dict(run=len(self.runs) + 1, queued=queued, completed=False, stop=None, error=None, prompt=prompt,
-                              instructions=[], models=[], calls=[], engineering=[], cost=None, answers=[], requests=[], begun=False))
+                              instructions=[], models=[], calls=[], engineering=[], cost=None, answers=[], requests=[],
+                              begun=False, journal_scope=self.journal_scope))
         return self.runs[-1]
 
     def current(self):
@@ -100,13 +105,28 @@ class View:
     def note(self, data):
         """Read one entry of the extension."""
         self.own, event = True, data.get("event")
-        if event == "queued":
+        receipt = data.get("receipt")
+        if isinstance(receipt, str) and receipt:
+            if receipt in self.seen_receipts:
+                if self.seen_receipts[receipt] != data:
+                    self.gaps.append("two different host entries claim the same receipt")
+                    if "session_started" in (event, self.seen_receipts[receipt].get("event")):
+                        self.conflicting_scope = True
+                return
+            self.seen_receipts[receipt] = data
+        if event == "session_started" and "journal_scope" in data:
+            self.scoped_host = True
+            scope, session = data["journal_scope"], data.get("journal_session")
+            self.journal_scope = (scope, session) if scope in ("session", "project") else ("unknown", None)
+        elif event == "queued":
             self.start({key: data.get(key) for key in ("digest", "characters")}, True)
         elif event == "control":
             self.controls.append({key: data.get(key) for key in ("digest", "characters")})
         elif event == "request":
             self.current()["requests"].append(tuple(data.get(key) for key in ("provider", "model", "endpoint")))
             self.offered.update(name for name in data.get("tools") or () if type(name) is str)
+        elif event == "context_unavailable":
+            self.gaps.append("the host could not deliver project context for a prompt")
         elif event == "compaction":
             self.compactions += 1
         elif event == "instructions":
@@ -212,11 +232,16 @@ class View:
             charge=total(table(usage.get("cost")).get("total") for usage in used)) if used else None
 
 
-def journal(header):
+def journal(header, scope):
     """Return a function that reads the present state of one request in the journal of the project."""
     store, problem = None, None
     try:
-        store = Store()
+        kind, session = scope
+        require((kind in ("legacy", "project") and session is None)
+                or (kind == "session" and session == header["id"]),
+                "the run does not have the current host journal scope")
+        require(session is None or re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", session), "invalid host session identity")
+        store = Store(session=session)
         # Each request of the view reads the same revision of the journal, and one time only.
         store.read_state = lru_cache(maxsize=None)(store.read_state)
         folder = Path(header["cwd"]).resolve()
@@ -249,9 +274,15 @@ def view(path, with_text=False):
     if not found.own:
         found.gaps.append("the session holds no entry of the extension, so the settled state, the instructions and the endpoints are unknown")
     found.summary_gaps()
-    engineering = journal(header)
+    default = ("unknown" if found.scoped_host else "legacy", None)
+    readers = {}
     for run in found.runs:
-        found.finish(run, engineering)
+        scope = run.pop("journal_scope") or default
+        if found.conflicting_scope or not isinstance(scope[1], (str, type(None))):
+            scope = ("unknown", None)
+        if scope not in readers:
+            readers[scope] = journal(header, scope)
+        found.finish(run, readers[scope])
     result = dict(status="FOUND", host="pi", session=dict(id=header["id"], settled=found.settled if found.own else None), runs=found.runs,
                   controls=found.controls)
     return dict(result, withheld=dict(fields=found.withheld, command=COMMAND), gaps=found.gaps)

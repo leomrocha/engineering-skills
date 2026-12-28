@@ -29,7 +29,7 @@ RUN_CONFIG = Path("tools/improvement-loop/run-config.json")
 SOURCE_LOOPS, PROJECT_LOOPS = Path("tmp/improvement-loop/loops"), Path("_local/improvement-loop")
 LOCK, RUNNING = "dreamon.lock", "dreamon-run.json"
 ISSUES, GROUPS = 500, 50
-COMMAND = "eng_sk /eng_sk_dreamon"
+COMMAND = "eng_sk /eng_sk_dreamon area"
 ENDED = {"fixed", "obsolete", "closed"}
 # The arguments of share.py: the positions, the options, and the arguments that the user can leave out.
 SHARE_ARGUMENTS = {
@@ -59,7 +59,8 @@ def settings(state):
 
 
 def automatic(state):
-    return any(row["on"] and row["auto"] for row in settings(state).values())
+    return (state.get("dreamon_stages", {}).get("enabled") is True
+            or any(row["on"] and row["auto"] for row in settings(state).values()))
 
 
 def change(store, action, area):
@@ -80,6 +81,8 @@ def change(store, action, area):
             rows[area]["auto"] = action == "auto_on"
         kept = {name: {key: True for key, value in row.items() if value} for name, row in rows.items() if row["on"]}
         if kept or "dreamon" in state:
+            if "agent_assistance" in state.get("dreamon", {}):
+                kept["agent_assistance"] = state["dreamon"]["agent_assistance"]
             state["dreamon"] = kept
     return dict(status="RECORDED", area=area, areas=rows)
 
@@ -274,6 +277,10 @@ def project_targets(store, folder):
     return path
 
 
+def journal_issue(row):
+    return bool(row.get("journal_links") or re.fullmatch(r"journal-[0-9a-f]{64}", str(row.get("item"))))
+
+
 def run_issues(area):
     def start(store, folder, held):
         if area == "engine":
@@ -285,13 +292,18 @@ def run_issues(area):
         out = relative(store, folder)
         before = last_iteration(folder)
         reply = call(program_words(store, ENGINE, "findings", "--out", out, "--area", area, "--log", relative(store, log_folder(store)),
-                                   "--targets", targets, "--limit", ISSUES), store, held)
+                                   "--targets", targets, "--limit", ISSUES, "--if-needed"), store, held)
         after = last_iteration(folder)
+        if not reply["total"] and (not after or after.get("end")):
+            return dict(status="IDLE", iteration=None, issues=[], total=0, next=[],
+                        without_target=reply["without_target_total"], damaged=reply["damaged"])
         steps = [shown_command(store, ENGINE, "end", "--out", out)]
         if reply["findings"]:
             steps = [shown_command(store, ENGINE, "brief", "--out", out, "--item", reply["findings"][0]["item"]),
                      shown_command(store, ENGINE, "propose", "--out", out, "--change", "CHANGE_FILE"),
                      shown_command(store, ENGINE, "apply", "--out", out, "--proposal", "PROPOSAL_FILE"), *steps]
+        if any(journal_issue(row) for row in reply["findings"]):
+            steps = ["/eng_sk_dreamon review " + area]
         result = dict(status="CONTINUED" if before and not before.get("end") else "STARTED", iteration=after["iteration"],
                       issues=reply["findings"], total=reply["total"], next=steps, without_target=reply["without_target_total"])
         if reply["total"] > len(reply["findings"]):
@@ -335,13 +347,14 @@ def run_memory(store, folder, held):
         missing.append(dict(source="project log", reason="the project has no project log. eng_sk capture on creates it"))
     state = operations.readable_journal(store, store.snapshot())
     found = workflow_usage.proposals(store, state)
+    coverage = workflow_usage.decision_coverage(store, state)
     rows = found["proposals"]
     records = sum(isinstance(job, dict) and operations.own_job(store, job) for job in state["jobs"].values())
     values = dict(repeated_causes=(sum(row["kind"] == "rule" for row in rows), "causes"),
                   proposals_without_answer=(sum(row["decided"] is None for row in rows), "proposals"))
     number, end = line["iteration"], clock()
     report = dict(identity=dict(area="memory", iteration=number, start=line["start"], end=end, commit=line["commit"]),
-                  collected=collected, compaction=compaction, records=records, missing=missing, **found,
+                  collected=collected, compaction=compaction, records=records, missing=missing, decision_coverage=coverage, **found,
                   statistics=dict(iteration=dict(area="memory", target=folder.name, number=number, commit=line["commit"], start=line["start"],
                                                  end=end),
                                   measure=[measure(name, value, unit, records) for name, (value, unit) in values.items()], issue=[], change=[]))
@@ -352,6 +365,13 @@ def run_memory(store, folder, held):
             *(f"- `{name}`: {value} {unit}" for name, (value, unit) in values.items()),
             *(f"- Missing: {row['source']}. {row['reason']}" for row in missing), "", "## Proposals", "",
             *([f"- `{row['id']}`, {row['kind']}, {row['count']} times: {row['text']}" for row in rows] or ["None."])]
+    text += ["", "## Decision evidence", "",
+             f"Stored results match {coverage['matching_job']} of {coverage['declared']} declared checks and targets.",
+             f"The journal contains {len(coverage['reported'])} reports with duty fields and "
+             f"{coverage['without_duties']} without them and {coverage['unreadable']} unreadable records or collections. "
+             "This comparison cannot establish current engineering validity.",
+             *(f"- Goal `{row['goal']}`, request `{row['request_id']}` — {row['status']}" for row in coverage["gaps"]),
+             *(f"- `{work['task']}`, {row['field']} — {row['finding']}" for work in coverage["reported"] for row in work["checks"])]
     save(place / "report.md", ("\n".join(text) + "\n").encode())
     line["end"] = end
     write_lines(path, lines)
@@ -585,7 +605,10 @@ def file_proposals(store, area, folder, missing):
         lines = [known[key_of(key)] for key in proposal.get("finding_keys") or [] if isinstance(key, dict) and key_of(key) in known]
         if any(line.get("commit") and line.get("proposal") == name for line in lines):
             continue
-        if area == "knowledge":
+        keys = [key for key in proposal.get("finding_keys") or [] if isinstance(key, dict)]
+        if journal_issue(proposal) or any(journal_issue(row) for row in lines + keys):
+            command = "/eng_sk_dreamon review " + area
+        elif area == "knowledge":
             command = shown_command(store, KNOWLEDGE, "apply", "--proposal", name, "--findings", relative(store, folder / "findings.jsonl"))
         else:
             command = shown_command(store, ENGINE, "apply", "--out", relative(store, folder), "--proposal", name)
@@ -651,7 +674,7 @@ def share(store, action, record=None):
     required, words = [*positions, *options], action.replace("_", " ")
     if record is None:
         return dict(form=[*required, *optional], required=required, lists=sorted(SHARE_LISTS & set(optional)),
-                    command=f"eng_sk control --record '/eng_sk_dreamon {words}'")
+                    command=f"eng_sk control --record '/eng_sk_dreamon area {words}'")
     require(policy.resolve(store, store.snapshot())["harness"], "harness off")
     unknown, absent = sorted(set(record) - {*required, *optional}), [name for name in required if name not in record]
     require(not unknown, f"unknown fields: {', '.join(unknown)}")

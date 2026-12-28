@@ -108,7 +108,7 @@ def write_conflicts(store, state, job, goal_id=None, *, effect=None):
     action = job.get("operation") or "write"
     conflicts = []
     for goal in state.get("decision_goals", {}).values():
-        if (goal.get("goal_id") == goal_id or goal.get("status") != "ACTIVE"
+        if (goal.get("goal_id") == goal_id or goal.get("status") not in {"ACTIVE", "STOPPED", "SUSPENDED"}
                 or goal.get("project") != store.key or goal.get("actor") != store.actor
                 or goal.get("session") != store.session):
             continue

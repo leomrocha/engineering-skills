@@ -13,6 +13,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+import weakref
 from fnmatch import fnmatchcase
 from functools import partial
 
@@ -730,6 +731,8 @@ class Changes:
 
     def __init__(self, memory, gone, count, exact):
         self.memory, self.gone, self.count, self.exact, self.lock = memory, gone, count, exact, threading.Lock()
+        # An active reader keeps this object alive even if the cache replaces its entry.
+        weakref.finalize(self, memory.close)
 
     @contextmanager
     def reader(self, stopped=None):
@@ -803,13 +806,17 @@ def _read_changes(source, index, token):
     if count > CHANGED_RECORDS:
         return None
     memory = sqlite3.connect(':memory:', check_same_thread=False)
-    _schema(memory)
-    # The trigrams cost most of the build time. A query for a part of a word scans these few records instead.
-    _index_rows(memory, _documents(source, only), trigrams=False)
-    memory.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
-    memory.commit()
-    gone = (indexed - current) | {key for key in indexed if key[1] in only[key[0]]}
-    return Changes(memory, frozenset(gone), count, rows)
+    try:
+        _schema(memory)
+        # The trigrams cost most of the build time. A query for a part of a word scans these few records instead.
+        _index_rows(memory, _documents(source, only), trigrams=False)
+        memory.execute('INSERT INTO search_term SELECT term,doc FROM search_vocab')
+        memory.commit()
+        gone = (indexed - current) | {key for key in indexed if key[1] in only[key[0]]}
+        return Changes(memory, frozenset(gone), count, rows)
+    except BaseException:
+        memory.close()
+        raise
 
 
 def _open_layers(source):

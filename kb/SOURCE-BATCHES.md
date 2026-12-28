@@ -108,6 +108,16 @@
 
    Readiness pins `records.json`, `media.jsonl`, `review.json`, the extraction manifest, Docling output, span files and span maps. `import-batch` checks the pinned hashes and source identity after taking the source-batch writer lock and before opening the canonical writer. A changed artifact fails before the first source commit. The importer repeats these checks on retries.
 
+### Check wording before import
+
+`mark-batch-ready` and `import-batch` check canonical and variant forms, each `domain_passage` definition in both `definition` and `definitions`, and language literals with either `rdf:langString` or an implicit datatype against their cited extracted or reviewed projected passage. Check the actual text at the passage ID. A heading can support a label while the definition appears in another passage. Keep the complete source sentence for a claim, including conditions and exceptions.
+
+If a predicate takes a shorter value, or a definition needs interpretation, review the complete source sentence. Copy the record key from the wording error into the optional `wording_reviews` object in `review.json`. Give that key an object with `quote` containing the full sentence or line and `reason` explaining how it supports the record. A literal value must occur in the quote. Changing the record changes its key. A label must match the source spelling and case even after review. Correct an unsupported label or citation before proceeding.
+
+For an observation from a drawing, use the selected physical PDF page and the manual passage procedure above. Set `span_sha256` to the SHA-256 digest of the UTF-8 summary. Quote the summary in the review and explain which feature supports the observation. The summary records the reviewer’s reading of the drawing. It does not establish that the text was printed on the page.
+
+The check verifies text and sentence boundaries. The reviewer determines whether the source defines the term and whether the predicate preserves the full claim. Other datatypes still require source review.
+
 ## Interrupted preparation
 
 `inspect-batch` refuses a batch with phase `preparing`. Run `prepare-batch` again with the same source list, source ID, KB revision and batch directory. The batch manifest keeps the `--pdf-pages` value.

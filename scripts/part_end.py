@@ -32,6 +32,9 @@ import tempfile
 import time
 
 PACKAGE = Path(__file__).resolve().parents[1]
+if str(PACKAGE) not in sys.path:
+    sys.path.insert(0, str(PACKAGE))
+from harness import commit_service
 LOGBOOK = PACKAGE / 'skills/verified-improvement/logbook.py'
 AUTHOR = 'scripts/part_end.py'
 STEPS = ('copy', 'digests', 'held-out', 'suite', 'repeat', 'tag', 'log', 'plan')
@@ -45,7 +48,7 @@ MODULE_PASSED = re.compile(r'^(/.+\.py): (\d+) tests, 0 problems, (\d+) skips, \
 FAILED = '{failed}'
 SHA256 = re.compile(r'[0-9a-f]{64}')
 KEYS = {'part', 'commit', 'checkpoint', 'paths', 'heldout', 'suite', 'repeat', 'tag', 'log', 'plan'}
-ANONYMOUS = {f'GIT_{role}_{field}': value for role in ('AUTHOR', 'COMMITTER') for field, value in (('NAME', 'Anonymous'), ('EMAIL', ''))}
+ANONYMOUS = {'GIT_COMMITTER_NAME': 'Anonymous', 'GIT_COMMITTER_EMAIL': ''}
 
 
 class Wrong(Exception):
@@ -303,20 +306,31 @@ class Run:
     def tag(self):
         spec, name = self.spec, self.spec['tag']['name']
         proof = digest([read(self.out / 'steps' / f'{step}.json')['proof_sha256'] for step in ('held-out', 'suite', 'repeat')])
-        message = '\n\n'.join(filter(None, [
-            spec['tag']['subject'].strip(), f'Checkpoint {spec["checkpoint"]}. Result {spec["commit"]}.', spec['tag']['text'].strip(),
-            f'Digest of the proofs {proof}.']))
+        message = '\n\n'.join(filter(None, [spec['tag']['subject'].strip(), spec['tag']['text'].strip()]))
+        legacy = '\n\n'.join(filter(None, [
+            spec['tag']['subject'].strip(), f'Checkpoint {spec["checkpoint"]}. Result {spec["commit"]}.',
+            spec['tag']['text'].strip(), f'Digest of the proofs {proof}.']))
+        intent_path = self.out / 'tag-intent.json'
+        intent = dict(run=self.key, tag=name, target=spec['commit'], proof_digest=proof, message_digest=digest(message.encode()))
         if git(self.root, 'show-ref', '--verify', '--quiet', 'refs/tags/' + name).returncode:
-            made = git(self.root, 'tag', '--no-sign', '--cleanup=verbatim', '-a', name, spec['commit'], '-m', message, env=ANONYMOUS)
-            if made.returncode:
-                raise Stop('git tag: ' + made.stderr.strip())
+            write(intent_path, json.dumps(intent, indent=1) + '\n')
+            try:
+                commit_service.create_tag(self.root, name, spec['commit'], message=message, actor=ANONYMOUS)
+            except commit_service.Refused as error:
+                raise Stop(str(error)) from error
         target = git(self.root, 'rev-parse', f'refs/tags/{name}^{{commit}}').stdout.strip()
         if target != spec['commit']:
             raise Stop(f'the tag {name} exists on another commit: {target}')
         body = git(self.root, 'cat-file', 'tag', 'refs/tags/' + name).stdout.partition('\n\n')[2]
-        if body.strip() != message:
+        if body.strip() not in (message, legacy):
             raise Stop(f'the tag {name} exists with another text')
-        return dict(tag=name, object=git(self.root, 'rev-parse', 'refs/tags/' + name).stdout.strip(), commit=target)
+        object_id = git(self.root, 'rev-parse', 'refs/tags/' + name).stdout.strip()
+        if body.strip() == message:
+            recorded = read(intent_path)
+            if recorded not in (intent, dict(intent, object=object_id)):
+                raise Stop(f'the tag {name} exists with another private proof')
+            write(intent_path, json.dumps(dict(intent, object=object_id), indent=1) + '\n')
+        return dict(tag=name, object=object_id, commit=target, proof_digest=proof)
 
     def log(self):
         """Append the state fixed for each case. The entry takes the context of the last entry of the case."""

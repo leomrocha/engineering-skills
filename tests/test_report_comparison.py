@@ -44,6 +44,42 @@ class ReportComparison(unittest.TestCase):
     def compare(self, **options):
         return comparison.compare_reports(assessed_case(), self.current, self.ordinary, revision="R2", **options)
 
+    def test_direct_writers_are_two_request_scoped_attempts(self):
+        from harness import capture, incidents, workflow_usage
+        from harness.state import Store
+
+        root = self.current.parent.resolve()
+        with patch.dict("os.environ", {"XDG_STATE_HOME": str(root / "state")}), patch(
+                "harness.state.project_root", return_value=root):
+            store = Store()
+            capture.turn_on(store)
+            receipt = self.compare()
+            usage = workflow_usage.report(store, store.snapshot(), request_id="roof-R2")
+            self.assertEqual(usage["operations"]["attempts"], 2)
+            self.assertEqual(usage["operations"]["transitions"], 4)
+            self.assertEqual(usage["operations"]["statuses"], {"STARTED": 2, "RETURNED": 2})
+            rows, errors = incidents.events(store)
+            self.assertFalse(errors)
+            for name in ("current", "pipeline"):
+                branch = receipt[name]
+                pair = [r for r in rows if r.get("attempt_id") == branch["attempt_id"]]
+                self.assertEqual([r["event_id"] for r in pair], branch["event_ids"])
+                self.assertEqual(pair[-1]["operation"], "report." + name)
+                self.assertEqual(pair[-1]["output_digest"], branch["sha256"])
+                self.assertNotIn("clearance", json.dumps(pair))
+            self.assertEqual(workflow_usage.report(store, store.snapshot(), request_id="other")["operations"]["attempts"], 0)
+            named = Store(root, session="review")
+            with patch.object(capture, "start_collect"):
+                refused = self.compare(store=named)
+            self.assertIn("error", refused["current"])
+            self.assertNotEqual(refused["current"]["attempt_id"], receipt["current"]["attempt_id"])
+            retry = workflow_usage.report(named, named.snapshot(), request_id="roof-R2")
+            self.assertEqual(retry["operations"]["attempts"], 2)
+            self.assertGreaterEqual(retry["operations"]["statuses"]["FAILED"], 1)
+            self.assertEqual(workflow_usage.report(store, store.snapshot())["operations"]["attempts"], 2)
+            capture.turn_off(store)
+            self.assertNotIn("attempt_id", self.compare()["current"])
+
     def test_compare_from_saved_records_and_detect_edits(self):
         ready = Event()
         render = reporting.report
@@ -715,6 +751,39 @@ class IndependentScope(unittest.TestCase):
                                  [dict(id=name, missing="unique required heading", heading=name)])
                 for branch in ("current","pipeline"):
                     self.assertTrue(comparison.verify_document(result[branch]))
+
+    def test_shared_omission_geometry_and_delivery_identity_have_independent_witnesses(self):
+        from copy import deepcopy
+        profile = {"height_mm": 18, "datum": "bearing"}
+        duty = dict(id="support", target="foot A", finding_id="support", criterion="Check bearing",
+                    region="visible", scope_source="drawing 7", permitted_operations=["inspect"],
+                    evidence_digest=comparison.digest(profile), finding_evidence_digest=comparison.digest(profile))
+        baseline = dict(request_id="job", work_revision="R", source_revision="drawing 7", expected_checks=[duty])
+        expected = comparison._scope_inputs(dict(request_id="job", expected_checks=[]), baseline, "R")
+        check = dict(duty, verdict="PASS", revision="R", evidence=profile)
+        del check["evidence_digest"]
+        finding = dict(duty, identity="foot A", evidence=profile, verdict="PASS")
+        for change in ("none", "alias", "renamed", "missing", "geometry", "omitted"):
+            with self.subTest(change=change):
+                row, result = deepcopy(finding), deepcopy(check)
+                criteria = deepcopy(expected)
+                if change in ("alias", "renamed"):
+                    row["identity"] = "support A"
+                    row["identity_aliases"] = ["support A"]
+                    if change == "alias":
+                        criteria[0]["identity_aliases"] = ["support A"]
+                if change == "missing":
+                    del row["identity"]
+                if change == "geometry":
+                    row["evidence"]["height_mm"] = result["evidence"]["height_mm"] = 22
+                findings = dict(delivery=[row], check_results=[result]) if change != "omitted" else {}
+                gaps, _ = comparison._check_scope(criteria, findings, "R")
+                self.assertEqual(bool(gaps), change not in ("none", "alias"))
+                if change in ("renamed", "missing"):
+                    self.assertIn("identity", gaps[0]["missing"])
+                    _, isolated = comparison._reconcile_inventory(criteria, findings)
+                    self.assertEqual(len(isolated), 1)
+                    self.assertFalse(findings["delivery"])
 
     def test_reverse_scope_keeps_independent_work(self):
         for name in ("seal", "accounting import", "oscillator"):

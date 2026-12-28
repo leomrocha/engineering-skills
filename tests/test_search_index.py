@@ -234,7 +234,7 @@ class SearchIndexTests(unittest.TestCase):
         self.assertFalse(any('FROM media_reference m LEFT JOIN media_segment s' in sql for sql in statements),statements)
 
     def test_typo_pages_reach_every_match(self):
-        with sqlite3.connect(self.db_path) as writer:
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
             writer.executemany("INSERT INTO source_statement(statement_id,section_id,statement_kind,statement_text,scope,limits,status,acquisition) "
                                "VALUES(?,'section','definition','bearing','test','','active','fixture')",
                                [(f'TYPO-{n:04d}',) for n in range(510)])
@@ -286,7 +286,7 @@ class SearchIndexTests(unittest.TestCase):
 
         self.db.close()
         self.db_path=self.root/'discovery-canonical.sqlite3'
-        with sqlite3.connect(self.db_path) as writer:
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
             writer.executescript((ROOT/'kb/schema.sql').read_text())
             writer.executescript((ROOT/'kb/ontology.sql').read_text())
             writer.commit()
@@ -320,7 +320,7 @@ class SearchIndexTests(unittest.TestCase):
             source_kind='image',text_status='metadata_only',ocr_status='pending')
         discovery.import_batch(self.db_path,metadata_batch)
 
-        with sqlite3.connect(self.db_path) as writer:
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
             writer.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('fact-doc','Fixture','Fact source')")
             writer.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
                            "VALUES('fact-ed','fact-doc','1','fixture','https://fixture.test/fact')")
@@ -417,7 +417,7 @@ class SearchIndexTests(unittest.TestCase):
         annotations=json.dumps({'schema_version':1,
             'quantities':[{'name':'width','value':30,'unit':'mm','status':'measured'}],
             'unit':'mm'})
-        with sqlite3.connect(self.db_path) as writer:
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
             for name,definition in (('object_kind','TEXT'),('datatype','TEXT'),('origin','TEXT'),
                                     ('passage_id','TEXT'),('run_id','TEXT'),('valid_from','TEXT'),
                                     ('valid_until','TEXT'),('annotations','TEXT')):
@@ -537,7 +537,7 @@ class SearchIndexTests(unittest.TestCase):
         for value,expected in ((False,[]),(True,['F-1'])):
             rows,_=search(self.db,'fixture',{'term':'','page_size':10,'annotation_filters':{'unresolved':value}})
             self.assertEqual([row['id'] for row in rows],expected)
-        with sqlite3.connect(self.db_path) as writer:
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
             writer.execute("UPDATE kb_fact SET annotations=? WHERE fact_id='F-JA'",
                            (json.dumps({'schema_version':1,'verification_status':'verified'}),))
         build_index(self.db_path)
@@ -572,7 +572,7 @@ class SearchIndexTests(unittest.TestCase):
             'annotation_filters':{'verification_status':'verified'}})
         self.assertEqual(rows,[])
         sidecar=_cache_path(self.db_path)
-        with sqlite3.connect(sidecar) as index:
+        with closing(sqlite3.connect(sidecar)) as index, index:
             index.execute('DROP TABLE search_quantity')
             index.execute('DROP TABLE search_annotation_facet')
             index.execute('ALTER TABLE search_meta DROP COLUMN annotations')
@@ -584,7 +584,7 @@ class SearchIndexTests(unittest.TestCase):
             'annotation_filters':{'quantity_name':'width','unit':'mm','minimum':25,'maximum':40}})
         self.assertEqual(state['index'],'ready',state)
         self.assertEqual([row['id'] for row in rows],['F-1'])
-        with sqlite3.connect(self.db_path) as writer:
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
             writer.execute("DELETE FROM source_statement WHERE statement_id='S-3'")
         self.assertEqual(search(self.db,'fixture',{'term':'steel','page_size':10})[1]['index'],'stale')
         build_index(self.db_path)
@@ -636,7 +636,7 @@ class SearchIndexTests(unittest.TestCase):
         validate_arguments('search_autocomplete',{'term':'be','limit':5},CATALOG_TOOLS)
 
     def test_stale_index_requires_explicit_incremental_refresh(self):
-        with sqlite3.connect(self.db_path) as writer:
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
             writer.execute("UPDATE source_statement SET statement_text='copper bearing housing' WHERE statement_id='S-3'")
         rows,state=search(self.db,'fixture',dict(term='copper',page_size=10))
         self.assertEqual(state['index'],'stale')
@@ -656,7 +656,7 @@ class SearchIndexTests(unittest.TestCase):
 
     def test_private_records_use_authorized_bounded_candidates_and_page_hydration(self):
         path=self.root/'private.sqlite3'
-        with sqlite3.connect(path) as writer:
+        with closing(sqlite3.connect(path)) as writer, writer:
             writer.executescript('CREATE TABLE private_record(record_id TEXT,revision INTEGER,access_scope TEXT,kind TEXT,content TEXT);'
                                  'CREATE TABLE private_reference(record_id TEXT,revision INTEGER,resource_id TEXT,resource_revision INTEGER,snapshot TEXT);')
             writer.executemany('INSERT INTO private_record VALUES(?,?,?,?,?)',[

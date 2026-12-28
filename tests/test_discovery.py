@@ -122,11 +122,14 @@ class DiscoveryIndexTests(TestCase):
                                          "AND name='discovery_record'").fetchone())
 
     def test_import_batch_without_an_as_of_date_stores_the_records(self):
-        batch, checks = self._batch(), self._ontology_view_target()
+        phrase = 'bearing\u2028軸受\u2029limits\u0085verified'
+        batch, checks = self._batch(content=phrase), self._ontology_view_target()
+        self.assertIn(phrase.encode(), (batch / 'discovery-records.jsonl').read_bytes())
         checks.unlink()
         discovery.import_batch(self.db_path, batch)
         with sqlite3.connect(self.db_path) as db:
-            self.assertGreater(db.execute('SELECT count(*) FROM discovery_record').fetchone()[0], 0)
+            self.assertEqual(db.execute('SELECT count(*) FROM discovery_record WHERE content=?',
+                                        (phrase,)).fetchone()[0], 1)
 
     def test_import_failed_http_metadata_retains_attempt_evidence_and_replay_has_no_duplicates(self):
         with sqlite3.connect(self.db_path) as db:
@@ -376,6 +379,18 @@ class DiscoveryIndexTests(TestCase):
                 self.assertFalse([row for row in rows if row['locator'] != 'source metadata'])
                 self.assertIn('table_import.py', json.dumps(manifest))
 
+    def test_rst_discovery_preserves_note_and_repeated_heading_locations(self):
+        note = '.. note::\n\n   Late middleware caveat.'
+        _, rows = self._prepared('note.rst', note)
+        self.assertIn(note, [row['content'] for row in rows])
+        text = 'API\n===\n\nfirst\n\nAPI\n===\n\nsecond middleware caveat'
+        manifest, rows = self._prepared('guide.rst', text)
+        pages = [row for row in rows if row['locator'] != 'source metadata']
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(len({row['locator'] for row in pages}), 2)
+        self.assertEqual({row['source_sha256'] for row in pages}, {hashlib.sha256(text.encode()).hexdigest()})
+        self.assertEqual({row['evidence']['heading'] for row in pages}, {'API', 'API #2'})
+
     def test_reading_text_is_no_table_and_a_long_text_gives_pages_without_loss(self):
         lines = [f'The joint {n} holds' + ' a post and a beam' * (n % 7 + 1) + '.' for n in range(2000)]
         text = '\n'.join(lines) + '\n' + 'x' * (discovery.PAGE_TEXT * 2 + 5) + '\n'
@@ -474,7 +489,7 @@ class DiscoveryIndexTests(TestCase):
                                            ['short_text_review'])
 
     def test_import_many_uses_one_schema_install_and_resumes_with_digest_checks(self):
-        first = self._batch('rev A', 'first source page')
+        first = self._batch('rev A', 'first\u2028source page')
         second = self._batch('rev B', 'second source page')
         selection_path = self.root / 'discovery-selection.json'
         entries = []

@@ -12,6 +12,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import signal
@@ -322,26 +323,67 @@ def available():
     return args
 
 
+def environment_root():
+    """Find the checkout or the project that pins this exact runtime directory."""
+    if ROOT.parent.name != "runtime" or ROOT.parent.parent.name != ".engineering-skills":
+        return ROOT
+    state = ROOT.parent.parent
+    project = state.parent
+    binding = state / "binding.json"
+    try:
+        if binding.resolve(strict=True) != binding or not binding.is_file():
+            raise ValueError("binding must be a direct file")
+        data = json.loads(binding.read_text())
+        if (data.get("code_binding_version") != 1
+                or not isinstance(data.get("package_version"), str)
+                or data.get("scope") != "project"
+                or data.get("runtime_path") != ROOT.relative_to(project).as_posix()
+                or json.loads((ROOT / "engineering-package.json").read_text()).get("version")
+                != data.get("package_version")):
+            raise ValueError("binding does not pin the loaded project runtime")
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        raise SandboxUnavailable(f"project runtime binding unavailable: {error}") from error
+    return project
+
+
+def project_uv_runtime(base, project=None):
+    """Recognize only the running checkout's uv CPython installation, never an arbitrary home directory."""
+    root = Path.home() / '.local/share/uv/python'
+    if base.parent != root or not re.fullmatch(r'cpython-3\.\d+\.\d+-linux-[a-zA-Z0-9_]+-(gnu|musl)', base.name):
+        return False
+    try:
+        environment = ((environment_root() if project is None else project) / '.venv').resolve(strict=True)
+        exe = Path(sys._base_executable).resolve(strict=True)
+        return (Path(sys.prefix).resolve(strict=True) == environment
+                and (environment / 'bin/python').resolve(strict=True) == exe
+                and exe.parent == base / 'bin' and exe.is_file()
+                and all(part.is_dir() and part.resolve(strict=True) == part for part in (base / 'bin', base / 'lib')))
+    except (OSError, RuntimeError):
+        return False
+
+
 def command(args, tree, ids, verbose, *, scratch=None, masks=(), token='outcomes'):
     """Return the test command under the sandbox of args, the result of available(). On macOS, scratch is the temporary
     folder of the test process and masks are the private paths of tree. On Linux, run() adds the masks as mounts. token
     starts the outcome line (OUTCOME_RUNNER)."""
     seatbelt = args[0] == str(SEATBELT)
     tree = Path(tree)
-    if tree != tree.resolve() or not tree.is_dir() or tree == ROOT or ROOT.is_relative_to(tree):
+    project = environment_root()
+    if (tree != tree.resolve() or not tree.is_dir() or tree in (ROOT, project)
+            or ROOT.is_relative_to(tree) or project.is_relative_to(tree)):
         raise SandboxUnavailable('expected a disposable test tree')
     for name in ids:
         validate_test_id(tree, name)
     base = Path(sys.base_prefix).resolve()
     # Linux mounts the runtime, so it limits the source. The macOS profile names the two runtime folders where they are.
-    if not seatbelt and not any(base.is_relative_to(p) for p in (Path('/usr'), Path('/opt'))):
-        raise SandboxUnavailable('Python base runtime lies outside supported system directories')
+    if not seatbelt and not any(base.is_relative_to(p) for p in (Path('/usr'), Path('/opt'))) and not project_uv_runtime(base, project):
+        raise SandboxUnavailable('Python base runtime lies outside supported system directories and the project uv runtime')
     exe = Path(sys._base_executable).resolve()
     if not exe.is_relative_to(base):
         raise SandboxUnavailable('Python executable lies outside its base runtime')
     packages = Path(sysconfig.get_path('purelib')).resolve()
     # The environment folder of a checkout can be a link, for example in a second git worktree.
-    if not packages.is_relative_to(base) and not packages.is_relative_to((ROOT / '.venv').resolve()):
+    if not packages.is_relative_to(base) and not packages.is_relative_to((project / '.venv').resolve()):
         raise SandboxUnavailable('project dependencies would require mounting an unrelated workspace')
     if seatbelt:
         if scratch is None:

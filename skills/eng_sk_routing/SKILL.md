@@ -1,5 +1,5 @@
 ---
-name: eng_sk_routing
+name: eng-sk-routing
 description: "Terminal: 0 model requests. Show model route eligibility and exclusions."
 ---
 

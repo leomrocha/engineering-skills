@@ -221,7 +221,7 @@ class ReportProjectionTests(unittest.TestCase):
                     rejected = reporting.report(dict(task, delivery=[dict(record, notes="Fit remains provisional.")]))
                     self.assertEqual(rejected["status"], "REVIEW")
                     self.assertNotIn("provisional", rejected["markdown"])
-                    self.assertIn("Fit is still open.", rejected["markdown"])
+                    self.assertIn("Fit needs confirmation.", rejected["markdown"])
                     self.assertIn(effect, rejected["markdown"])
                     self.assertEqual(rejected["delivery"]["occurrences"][0]["notes"], "Fit remains provisional.")
                 wrong = reporting.report(dict(task, survey=dict(images={figure:"not a digest"})))

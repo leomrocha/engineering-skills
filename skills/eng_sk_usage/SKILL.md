@@ -1,5 +1,5 @@
 ---
-name: eng_sk_usage
+name: eng-sk-usage
 description: "Terminal: 0 model requests. Show recorded model usage."
 ---
 

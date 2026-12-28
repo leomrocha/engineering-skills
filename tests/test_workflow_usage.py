@@ -66,6 +66,23 @@ class WorkflowUsageTests(unittest.TestCase):
         self.assertEqual(result["submissions"], 1)
         self.assertNotIn("other", json.dumps(result))
 
+    def test_operation_outcomes_count_attempts_and_keep_unknowns(self):
+        for attempt, status, seconds in [
+                ("a", "STARTED", None), ("a", "RETURNED", 0), ("b", "FAILED", 1.25),
+                ("c", "VERIFIED", 2), ("d", "STARTED", None), ("e", "UNKNOWN", None),
+                ("f", "VERIFIED", None), ("f", "FAILED", None)]:
+            incidents.emit(self.store, "operation", request_id="job", operation="workflow-usage",
+                           attempt_id=attempt, status=status, elapsed_s=seconds)
+        result = self.run_cli("--request-id", "job")["operations"]
+        row = result["by_operation"]["workflow-usage"]
+        self.assertEqual(row["attempts"], 6)
+        self.assertEqual(row["transitions"], 8)
+        self.assertEqual(row["outcomes"], {"RETURNED": 1, "FAILED": 1, "VERIFIED": 1,
+                                           "UNCLOSED": 1, "UNKNOWN": 1, "CONFLICT": 1})
+        self.assertEqual((row["timed"], row["observed_s"], row["elapsed_s"]), (3, 3.25, "UNKNOWN"))
+        self.assertIn("workflow", row["purpose"])
+        self.assertEqual(self.run_cli("--request-id", "other")["operations"]["by_operation"], {})
+
     def test_uses_count_each_family_and_need_a_later_event_that_names_an_id(self):
         use = lambda name, outcome, refs=(), given=(): incidents.emit(self.store, "use", family=name, name=name, outcome=outcome, total=len(refs),
                                                                     elapsed_s=.1, refs=list(refs), input_refs=list(given))
@@ -80,6 +97,36 @@ class WorkflowUsageTests(unittest.TestCase):
             "rule": dict(calls=1, outcomes={"found": 1}, used_later=1, not_observed=0),
             "record": dict(calls=1, outcomes={"found": 1}, used_later=0, not_observed=1)})
         self.assertEqual((after["operations"], after["routes"], after["submissions"]), (before["operations"], before["routes"], before["submissions"]))
+
+    def test_read_only_window_and_independent_durations(self):
+        for family, duration in (("search", 1.25), ("procedure", 2), ("recall", 0)):
+            incidents.emit(self.store, "use", family=family, elapsed_s=duration)
+            report = self.run_cli()
+            self.assertNotEqual(report["observed_window"], "UNKNOWN")
+            self.assertEqual(report["read_timing"]["by_family"][family]["elapsed_s"], duration)
+        self.assertEqual(report["read_timing"]["elapsed_s"], 3.25)
+        self.assertEqual(report["operations"]["elapsed_s"], "UNKNOWN")
+
+    def test_missing_and_invalid_read_times_keep_other_evidence(self):
+        incidents.emit(self.store, "use", family="search", elapsed_s=.5)
+        for family, fields in (("procedure", {}), ("rule", {"elapsed_s": -1}),
+                               ("recall", {"elapsed_s": "1"}), ("record", {"elapsed_s": False})):
+            incidents.emit(self.store, "use", family=family, **fields)
+            with self.subTest(family=family):
+                timing = self.run_cli()["read_timing"]
+                self.assertEqual(timing["by_family"][family]["timed"], 0)
+                self.assertEqual((timing["elapsed_s"], timing["observed_s"]), ("UNKNOWN", .5))
+                self.assertEqual(timing["by_family"]["search"]["elapsed_s"], .5)
+
+    def test_read_timing_scopes_and_deduplication(self):
+        for ident, request in (("one", "r"), ("one", "r"), ("two", "r"), ("other", "s")):
+            incidents.emit(self.store, "use", family="search", request_id=request, event_id=ident, elapsed_s=1)
+        self.assertEqual(self.run_cli("--request-id", "r")["read_timing"]["elapsed_s"], 2)
+        self.assertEqual(self.run_cli("--request-id", "missing")["read_timing"]["elapsed_s"], "UNKNOWN")
+        incidents.emit(self.store, "use", family="search", event_id="two", request_id="r", elapsed_s=5)
+        report = self.run_cli("--request-id", "r")
+        self.assertEqual(report["conflicts"], ["two"])
+        self.assertEqual(report["read_timing"]["observed_s"], 1)
 
     def test_malformed_frame_surfaces_coverage_without_raw_content(self):
         incidents.emit(self.store, "submission", request_id="r1", goal_id="g1")
@@ -382,12 +429,11 @@ class ProposalTests(test_reported_work.Reported):
         self.assertEqual(self.proposals("--request-id", "reported:b"), [again])
         self.assertEqual(self.proposals("--request-id", "reported:none"), [])
 
-    def test_a_task_of_the_launcher_counts_beside_a_record(self):
+    def test_a_record_without_the_launchers_method_cannot_confirm_its_cause(self):
         self.add("run-1", "FAILED", "the exporter uses inches")
         self.write(self.state)
         self.record(id="b", object="Gear", failures=[dict(cause="The exporter uses inches")])
-        rule, = self.proposals()
-        self.assertEqual(set(rule["tasks"]), {"run-1", "reported:b"})
+        self.assertEqual(self.proposals(), [])
 
     def test_an_answered_proposal_gives_the_decision_and_stands_last(self):
         for number in range(3):
@@ -439,3 +485,59 @@ class SharedOwnerCoverage(unittest.TestCase):
                 self.assertEqual(result["recoveries"], 1)
                 self.assertEqual(result["failures_without_direct_recovery"], [])
                 self.assertEqual(result["without_host_request"], [])
+
+
+class GoalAccountingIntegration(unittest.TestCase):
+    def setUp(self):
+        from harness import capture
+        import test_goal_execution
+        self.fixture = test_goal_execution.GoalExecutionTests()
+        self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
+        self.store = self.fixture.store
+        capture.turn_on(self.store)
+
+    def test_confirmed_result_mismatch_and_scoped_read(self):
+        from harness import operations
+        for request, expected in (("first", 2), ("second", 9), ("third", 2)):
+            ref, _ = self.fixture.request_ref(request)
+            self.fixture.goal("goal-" + request, [ref], expected=expected)
+            operations.continue_goal(self.store, request)
+            report = workflow_usage.report(self.store, self.store.snapshot(), goal_id="goal-" + request)
+            goal = report["goal_accounting"]["goals"][0]
+            self.assertEqual(goal.get("verified"), True if expected == 2 else None, goal)
+            self.assertEqual(goal["checks_expected"], 2)
+            self.assertEqual(goal["checks_passed"], 2 if expected == 2 else 1)
+        result = workflow_usage.report(self.store, self.store.snapshot())["goal_accounting"]["comparison"]
+        self.assertEqual((result["verified_goals"], result["eligible_goals"]), (2, 3))
+        self.assertIsNone(result["success_rate"])
+
+
+class ProviderAccountingIntegration(unittest.TestCase):
+    def test_wait_and_ownership_survive_replay_and_provider_errors(self):
+        from harness import dispatch, operations, providers
+        import test_harness
+        work = test_harness.Work()
+        self.addCleanup(work.doCleanups)
+        work.setUp()
+        model, _ = work.provider()
+        valid = dict(actual_model=model["name"], result="done", billing=model["billing"], charge=1)
+        responses = [valid, dict(valid, charge=0), dict(valid, charge=None),
+                     TimeoutError(), dict(valid, billing="invalid"), {}]
+        with patch.object(operations, "operation_goal_fields", return_value={"goal_id": "g", "goal_revision": 2}), \
+                patch.object(providers, "invoke", side_effect=responses) as invoke:
+            for index in range(len(responses)):
+                if index > 3:
+                    test_harness.control(work.store, "/eng_sk_models enable one")
+                request = work.request(f"trial-{index}")
+                result = dispatch.dispatch(work.store, request, notify=lambda _: None)
+                self.assertEqual(result["status"], "RESULT" if index < 3 else "UNKNOWN")
+                if index == 0:
+                    self.assertEqual(result, dispatch.dispatch(work.store, request, notify=lambda _: None))
+        self.assertEqual(invoke.call_count, len(responses))
+        attempts = work.store.snapshot()["attempts"]
+        self.assertEqual(len(attempts), len(responses))
+        for row in attempts.values():
+            self.assertEqual((row["goal_id"], row["goal_revision"]), ("g", 2))
+            self.assertGreaterEqual(row["provider_wait_s"], 0)
+            self.assertLessEqual(row["provider_wait_s"], row["elapsed_s"])

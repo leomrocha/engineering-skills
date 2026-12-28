@@ -17,6 +17,11 @@ Pass source references and mandatory obligation IDs when delegating. `eng_sk del
 
 Use the project-scoped read-only catalog for installed retrieval. The owner designates the checkout in `.engineering-skills/data.json` as described in the runtime's `kb/RESOURCES.md`. Call `list_kbs` and select an available alias before querying. Use `engineering` for `kb/engineering/engineering.sqlite3`, `ontology-engineering` for `kb/ontology-engineering/ontology.sqlite3`, `software-engineering` when the project exposes that alias for software architecture, testing, debugging, troubleshooting, reliability, data and experiment methods, and `controlled-language` for that domain. A question on a method, for example how to find the cause of a fault or how to compare designs, can have its source in `engineering` or in `software-engineering`: query each available, permitted alias before reporting a gap. Name any missing coverage. On these aliases use `facts`, `passages` and `passage_source`, or `statements` and `statement_source`. The `engineering` alias also provides reviewed procedures, checklists and evaluations. Pass the same alias for the query and the source lookup. Report an unavailable alias and its reason. Local retrieval does not authorize a build, migration or alternate file.
 
+For a DreamOn investigation, use exact source IDs and the returned source revision before relying on a record. Retain the source state, page snapshot, next offset and the reason for incomplete coverage. A candidate can guide the next read. An engineering conclusion requires applicable source evidence or a rule proof with its premises, versions and exceptions. If the classifier or vectors cannot answer, continue with exact or lexical retrieval. Keep the written unit and report any case warning.
+
+Procedure lookup can return reviewed private source evidence in its `knowledge` field after a complete miss. The reader matches the project's exact method question, conditions and catalogue revision. Keep a denied source, a missing index and competing evidence separate. The source evidence can support a method review. Running or changing a procedure requires its own authority.
+
+
 **Database of the resource schema.** `RESOURCE_DB` is the path of a database of the resource schema that the caller selects for a single-file CLI command. The installed catalog tools accept the corresponding arguments plus `kb`.
 
 ## Discover project knowledge bases
@@ -36,6 +41,10 @@ Owner-only private files inside an authorized project directory can offer `priva
 ### Read which copy answers
 
 A project can hold `.engineering-skills/storage.json`. Each reply then holds `copy`: the complete file, the sample file, the PostgreSQL collection or the offline copy, with its revision and the reason. Name the copy in the answer when it is a sample or an offline copy: an empty result of a sample tells nothing about the complete collection. For an offline copy, state its `revision` and `age_hours`, and name `pending_writes` and an `age_state` of `older`. `returned` tells that the server answers again. A `copy` with a null `name` means that the collection did not answer. Report its `cause`. Read another collection in its place only when the answer names this change. `kb/resources.py storage show` lists the choice of each alias.
+
+### Select the knowledge operation version
+
+Read `tools/list` for the supported operation version and required fields. Use the [version and continuation contract](../../docs/kb-search-interface.md#select-a-catalogue-operation-version) for versioned searches, exact reads and impact. Follow the returned cursor on the same permitted reader. If an older reader exposes only `next_offset` and `snapshot`, keep that pair and report an incomplete result if either is unusable. A missing KB publication leaves the [bundled terminology](../../docs/terminology.md) available within its own scope.
 
 ### Use compact inventory and search references
 
@@ -167,13 +176,13 @@ For browser exploration, start the loopback interface with `uv run --offline --n
 
 ## Find the rules for a task
 
-Before an engineering decision, call `find_rules` for each knowledge base that `list_kbs` shows with this tool. Give the whole request of the user in `task`, in the words and the language of the user.
+Before an engineering decision, identify the duty and use `list_kbs` to identify the permitted sources that can answer it. Give the original question in `find_rules.task`. Supply the date when validity matters.
 
-1. Read each condition of `entries` and judge it against the task. Continue with `page.next_offset` and `page.snapshot`. The position is no evidence.
-2. Call `find_rules` again with `answers`, `show: ["applies", "open"]` and `order: "special"`. An answer `true` or `false` needs the fact of the task as `evidence`. The answer `unknown` needs a `question`.
-3. Cite each rule that you use with `passage_source` and its `passage_id`. Ask the owner the entries of `questions`. The owner decides.
+1. Use [scoped rule review](../../docs/scoped-knowledge-retrieval.md#review-and-apply-rules) when the task has declared scope and mandatory rule revisions. Follow each page with `page.next_offset` and `page.snapshot`. Keep rules with missing scope or conditions visible. A time limit leaves remaining rules unexamined.
+2. Judge each distinct original condition once per matching scope. Record the observed fact and source for each true or false judgment. When a missing fact affects the decision, record the question and the affected duty. A ranked result supplies a candidate and its locator.
+3. Cite applicable rules through `passage_source` using the exact `passage_id`. For an encoded conclusion, use `consult_case` or `answer_goal` and keep the premises, rule versions, proof and exceptions. The owner decides.
 
-When `vectors` is not `on`, the order used words only, and a rule in another language gets a late position. Report this limit.
+Use `deterministic: true` for an indexed rule review without model assistance. Report language and coverage limits. Retain each applicable rule revision, including one on a later page.
 
 ## Follow an encoded procedure
 

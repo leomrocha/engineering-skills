@@ -5,6 +5,9 @@
 The [operator launcher](harness.md) looks up a project operation when a request arrives. The procedure command reads the same project and session. It compares input types, units, frames and conditions, lists matching requests and searches local Python filenames, functions and dictionary keys without importing the project. Its candidates require review. The command uses no language model or network service.
 
 
+For consecutive links to different sections of one Markdown file, the project reader reuses the most recent successful parse within the lookup. It checks each path, file identity, size, change time, modification time and section boundary. A missing section leaves other sections available. The next lookup reads the source again.
+
+
 1. **Inspect an operation**
 
    Run the operator from the project directory. Set `ROOT` to the runtime directory. A project with a binding can prefix each script path with `.engineering-skills/run.py`. The example uses an existing EnergyPlus arithmetic record. The [source](https://raw.githubusercontent.com/NatLabRockies/EnergyPlus/v24.1.0/doc/input-output-reference/src/overview/group-simulation-parameters.tex) gives six zone timesteps per hour as ten minutes per step. This exercise checks the duration calculation only.
@@ -62,7 +65,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
       "counterexamples":[{"input":{"gap":{"value":-1,"unit":"mm"}},"reason":"a gap is not negative"}],
       "interface":{"revision":1,"supports":[1]}}}
    ```
-   For a contract with `calculation`, name `purpose` in `inputs` when the result depends on the purpose of the request. Without this name, and when no file of the procedure names `purpose`, the launcher gives the program no purpose, and one result serves each purpose: see [the harness reference](harness.md).
+   For a contract with `calculation`, name `purpose` in `inputs` when the result depends on the purpose of the request. Check the staging result. Only `purpose: "shared"` allows reuse across decisions. The launcher keeps the purpose as an input when the procedure reads it or a case requires it. See [the harness reference](harness.md).
 
    `name` is a dot path in the input or in the result. `type` is `number`, `text`, `boolean`, `object` or `list`. Only a number has a `unit`. An input is required when `required` is absent, and `show` gives the input as the owner stated it. A text stays on one line, in any script, and holds no control character. `supports` lists the interface revisions that a caller can use, with the own revision. A step can also have `entry`, `inputs`, `needs` and `outputs`: see "Run a procedure in steps".
 
@@ -139,6 +142,14 @@ The [operator launcher](harness.md) looks up a project operation when a request 
    `find` stores the request and its result in the private journal of the session. `search` is its ID. `choose` records the selection of the owner for this search. It activates nothing and permits no run. `searches` gives each stored search with its selection. `alternatives` lists the other usable candidates, and `runs` lists the jobs of the selected revision since the choice. A new candidate never replaces the selection. When the selected revision no longer fits, `usable` is `false` and `problem` names the cause.
 
    `searches` compares each search with the present catalogue. `CHANGED` names the matched candidates that are new, gone or in another state. `eng_sk stage`, `activate` and `rollback` give the same rows in `affected_searches`. An earlier search without a match is then in the list with its new candidate. Run the command in `repeat` to store the new result. `history` keeps the earlier result and the earlier selection. When `affected_searches` has the status `UNKNOWN`, the change is stored and the read of the searches failed: run `eng_sk_procedure searches`.
+
+   For an active local method with `definition.prerequisites` or `definition.selection`, include the ID of the chosen search in `procedure_search` on the request to `prepare` or `execute`. For example, the synthetic shim fixture in [the protocol tests](../tests/test_discipline_isolation.py) uses `eng_sk_procedure find -` with the goal `shim-sizing`, the joint type, the gap and inspection evidence. After the owner chooses the method, the request has this form.
+
+   ```json
+   {"request_id":"shim-1","procedure_search":"0123456789abcdef","conditions":{"joint":"flange"},"input":{"gap":{"value":4,"unit":"mm"}}}
+   ```
+
+   Use the actual search ID. The fixture returns `2 mm` only with matching conditions, input, active revision and positive evidence for the prerequisite. A changed input needs a new search and choice. An unknown observation holds the dependent calculation. A declared limit alone does not impose a protocol on direct execution. Name mandatory checks in the prerequisites or selection conditions. The launcher checks what the caller supplies. It cannot certify an inspection or the elapsed physical test period.
 
    Recovery after a refusal:
 
@@ -238,7 +249,7 @@ The [operator launcher](harness.md) looks up a project operation when a request 
 | `held-out` | The exit code, the output and the digests of the frozen files before and after | A frozen file is absent or changed, or the command fails |
 | `suite` | The exit code, the output, the count of tests and `not_passed`: the modules that did not pass | The command fails and its report names no such module, or no test ran, or each test was skipped |
 | `repeat` | The same for each group, and a pass of each module of `not_passed`. An empty list needs `repeat_reason` | One group fails, or no group shows a pass of a module of `not_passed` |
-| `tag` | The annotated tag on the commit, without a personal name | The tag exists on another commit or with another text |
+| `tag` | The public-safe annotated tag on the commit, without a personal name. Keep the checkpoint reference and proof digest in the private step receipt. | The tag exists on another commit or with another text |
 | `log` | The reference of the entry with the state `fixed` for each case | The log holds no earlier entry of a case in the project, or the program cannot read or write the log |
 | `plan` | The file and the line | The line `old` does not occur exactly one time |
 
@@ -247,3 +258,9 @@ A test that needs a database or Git does not pass in the clean copy. `scripts/ru
 The program reads the names of `cases` before the first step. A case without an entry of the project gives the exit code 2, and no step runs. An empty list `cases` appends nothing.
 
 Each step writes `DIR/steps/NAME.json`. After a correction, the same command keeps the valid proofs and continues at the first absent one. Another commit or another specification starts at the first step. Exit code 0: each step has its proof. Exit code 1: stopped, with `stopped_at` and `reason`. Exit code 2: wrong specification. The program pushes nothing and copies no database.
+
+## Use an owner-published resource as method evidence
+
+The procedure reader can offer a reviewed protocol or checklist from an owner-approved catalogue for the exact question, supplied conditions and base catalogue revision. The reader reopens the exact indexed candidate and the sealed resource in that catalogue. It keeps the resource’s original scope, cited premise, reviewed conditions and exclusions, and stored protocol or checklist steps. Request conditions establish whether the method applies. If a necessary fact is absent or differs, or an exclusion applies, that method cannot supply evidence for the current question. Other permitted procedures and direct reads remain available. [Method publication procedure](memory-and-knowledge.md#publish-and-reselect-a-reviewed-method)
+
+A selected resource method provides evidence for the original question. Use the existing owner decision or procedure activation path for a separate decision or executable revision. A read-only verification search can report a private index result without selecting a method from the catalogue.

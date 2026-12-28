@@ -38,28 +38,28 @@ def invalid_constant(_):
     raise ValueError("invalid JSON value")
 
 
-# The client documentation gives this number of characters for the text of one hook.
-SESSION_TEXT = 10_000
 RECORDED = "Recorded work of this project: "
 NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel a task only when the user asks for it "
                  "in this session.")
 
 
-def recorded_work(directory, limit=SESSION_TEXT):
-    """Return the recorded work of a project for a new or a compacted context, in at most `limit` characters, or an empty text.
+def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
+    """Summarize current session records by kind and provide scoped ordinary readers.
 
-    The text names open tasks, each different cause of a failure, the counterexamples and the REPORTED records. It gives no permission. The function
-    writes nothing.
+    Apply a byte limit only when the caller provides one. The summary gives no permission.
     """
     try:
-        from . import operations
+        from . import goal_events, operations
 
-        binding = project_binding(directory)
-        store = Store(binding.parent.parent if binding else directory)
-        state = store.snapshot()
+        if caller is None:
+            binding = project_binding(directory)
+            caller = Store(binding.parent.parent if binding else directory)
+        store = caller
+        state = store.snapshot() if snapshot is None else snapshot
         if not permission(store, state):
             return ""
         found = operations.session_records(store, state)
+        deliveries = goal_events.pending(store, state)
     except Exception as error:
         # A session starts with each kind of journal, also with an unreadable one.
         try:
@@ -68,30 +68,47 @@ def recorded_work(directory, limit=SESSION_TEXT):
             reason = "A required registered component is unavailable."
         return f"{RECORDED}unavailable: {reason}"
     lists = {name: found.pop(name) for name in ("unfinished", "failures", "counterexamples", "reported", "other_sessions_next")}
-    if not (found["total"] or found.get("unreadable_records") or lists["other_sessions_next"]):
+    if deliveries:
+        lists["goal_deliveries"] = deliveries
+    if not (found["total"] or found.get("unreadable_records") or lists["other_sessions_next"] or deliveries):
         return ""
     shown = {name: [] for name in lists}
 
     def written():
-        value = dict(found, next="eng_sk recall", **{name: rows for name, rows in shown.items() if rows}, **{
+        value = dict(found, next=operations.recall_command(store, None), **{name: rows for name, rows in shown.items() if rows}, **{
             f"{name}_omitted": len(rows) - len(shown[name]) for name, rows in lists.items() if len(shown[name]) < len(rows)})
         return f"{RECORDED}{json.dumps(value, ensure_ascii=False)}\n{NO_PERMISSION}"
 
-    # One row of each list in turn: a long list of one kind leaves room for a rare record of another kind.
-    waiting = {name: iter(rows) for name, rows in lists.items()}
-    while waiting:
-        for name in list(waiting):
-            row = next(waiting[name], None)
-            if row is None:
-                del waiting[name]
-                continue
-            shown[name].append({key: operations.shortened(value) if isinstance(value, str) and key != "command" else value
-                                for key, value in row.items()})
-            if len(written()) > limit:
+    def shape(name, row):
+        if name == "unfinished":
+            return row.get("status"), row.get("effect", {}).get("state")
+        if name == "failures":
+            return row.get("operation"), bool(row.get("cause")), tuple(row.get("failure_codes") or ())
+        if name == "counterexamples":
+            return row.get("operation"), row.get("status")
+        if name == "reported":
+            return row.get("object"), bool(row.get("replaced_by"))
+        return ()
+
+    for name, rows in lists.items():
+        seen = set()
+        for row in rows:
+            key = digest(shape(name, row))
+            if name not in {"goal_deliveries", "other_sessions_next"}:
+                if key in seen:
+                    continue
+                seen.add(key)
+            exact = {"task", "id", "command", "read", "search", "next", "open_task"}
+            visible = {key: operations.shortened(value) if isinstance(value, str) and key not in exact else value
+                       for key, value in row.items()}
+            if name in {"unfinished", "reported"} and isinstance(row.get("task"), str):
+                visible["open_task"] = operations.task_status_command(store, row["task"])
+            shown[name].append(visible)
+            if limit is not None and len(written().encode("utf-8")) > limit:
                 shown[name].pop()
-                del waiting[name]
+
     text = written()
-    return text if len(text) <= limit else ""
+    return text if limit is None or len(text.encode("utf-8")) <= limit else ""
 
 
 def parse_event(raw):
@@ -191,12 +208,26 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     if not router_host_enabled(store.project, (root / ROUTER, runtime / ROUTER), directory,
                                root if owner == "plugin" else None):
         return None
-    if "dreamon" in state:
-        from . import capture, dreamon
-
-        if dreamon.automatic(state):
-            capture.start_collect(store, compact=True)
     router = (version, components.ROUTER, "full", router_sha)
     marker = f"[Engineering Router {version} sha256={router_sha}]"
     body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)
+    if state.get("jobs") or state.get("reported_work"):
+        recovery = recorded_work(directory, caller=store, snapshot=state)
+        if recovery:
+            body += "\n" + recovery
+    observe_session_start(store, state, raw, session)
     return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": body}}
+
+
+def observe_session_start(store, state, raw, session):
+    """Keep router delivery available when a minimal plugin lacks capture modules."""
+    try:
+        from . import capture, dreamon, incidents
+    except ImportError:
+        return
+    event = json.loads(raw)
+    source = event.get("event_id")
+    incidents.emit(store, "session.start", source_event_id=source if incidents._identifier(source) else None,
+                   host_session=session, operation=EVENT, outcome="routed")
+    automatic = ("dreamon" in state or "dreamon_stages" in state) and dreamon.automatic(state)
+    capture.start_collect(store, compact=automatic)

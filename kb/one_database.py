@@ -42,6 +42,22 @@ USED_ROWS_TABLE = 'used_rule'       # a run file with this table holds the used 
 SIDE_FILES = ('-journal', '-wal', '-shm')
 
 
+def project_graph_path(path):
+    """Reserved graph members and state use dedicated owner-scoped readers."""
+    def reserved(candidate):
+        return "project-graph" in candidate.parts or any(
+            candidate.name == name or candidate.name.startswith(name + "-")
+            for name in ("project-inventory.sqlite3", "project-roadmap.sqlite3"))
+
+    direct = Path(path).absolute()
+    if reserved(direct):
+        return True
+    try:
+        return reserved(direct.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
 # One transaction
 
 class OneConnection(sqlite3.Connection):
@@ -132,6 +148,8 @@ def open_whole(path, *attached, foreign_keys=False):
     connection reads. A second writer waits, and a file whose writer is a server gives an error."""
     from collection_store import require_writer
     from ontology import LOCK_WAIT
+    if any(project_graph_path(value) for value in (path, *(file for _, file in attached))):
+        raise sqlite3.OperationalError("project graph members require their dedicated operation")
     require_writer(path)
     db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=rw', uri=True, factory=OneConnection, timeout=LOCK_WAIT)
     try:
@@ -366,6 +384,8 @@ def readable_database(src):
     keeps the index in memory, writes no row (query_only) and leaves the log as it is when it closes. This read needs
     the right to write src, because SQLite asks for it for the lock: without the right, sqlite3.Error states this."""
     src = Path(src).absolute()
+    if project_graph_path(src):
+        raise sqlite3.OperationalError("project graph members require their dedicated reader")
     if log_file(src) is None:
         mode = "?mode=ro&immutable=1"
     else:
@@ -418,6 +438,8 @@ def require_only(path, source=None, command=None):
     """Stop before the first byte of a second knowledge base file at path. source: the one file that the command may write.
     command: the call that writes into the existing file, with {found} in the place of its path."""
     path = Path(path)
+    if project_graph_path(path) or source is not None and project_graph_path(source):
+        raise ValueError("project graph members require their dedicated writer")
     if source is not None:
         if path.exists() and os.path.samefile(path, source) and not path.is_symlink() or path.absolute() == Path(source).absolute():
             return

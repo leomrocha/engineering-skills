@@ -118,3 +118,5 @@ Save the record separately and run `uv run --offline --no-sync python -B "$SKILL
 ```
 
 This fixture selects size from the `5.0 mm` opening and calculates `+0.3 mm` male-minus-opening. The checker reports `WITHIN` and `INTERFERENCE` because the fixture rule's signed range contains `+0.3 mm`. Changing a selector field, removing source identity, or adding a second matching rule returns `OPEN` with exit status 1. A multi-metre member length needs its own `characteristic`, `feature`, `purpose`, `scale`, size interval, and sourced rule. A joinery-fit rule cannot assess member length.
+
+Before comparison match the subject, quantity, unit, reference frame and conditions to the duty. State the conversion source or withhold the affected conclusion. Keep contrary evidence visible within its access scope.

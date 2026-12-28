@@ -2,6 +2,8 @@
 
 The ontology layer extends the statement layer (`schema.sql`). Schema: `ontology.sql`. Code: `ontology.py` (records, queries, export), `reasoning.py` (forward-chaining engine), `rule_evaluation.py` (evaluation of the rules), `owl2rl.py` (OWL 2 RL rules). Commands run from the package root. The commands of `ontology.py` except `check-owl` use the Python standard library only.
 
+The six OWL maximum cardinality rules require the literal datatype `xsd:nonNegativeInteger`. The proof reader returns the premise datatype at each step. The rule version identifies the condition that the engine applied. See [source evidence and datatype checks](../docs/knowledge-source-intake.md).
+
 ## Python environment
 
 1. Run `uv sync` once in the package root. `uv sync` reads `pyproject.toml` and `uv.lock` and creates the one environment of the package, with `docling` (`extract.py`, `passages.py` format `docling`), `rdflib` (`rdfimport.py`, `extract.py`) and `owlrl` (`check-owl`).

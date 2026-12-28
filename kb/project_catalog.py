@@ -8,7 +8,7 @@ import sqlite3
 import stat
 from tempfile import NamedTemporaryFile
 
-from one_database import readable_database
+from one_database import project_graph_path, readable_database
 from resource_store import read_json
 
 SQLITE = b'SQLite format 3\0'
@@ -53,12 +53,13 @@ def paths_under(directory, group, *, inspect_headers=True):
     errors = []
     for folder, subdirs, files in os.walk(directory, followlinks=False, onerror=failed):
         base = Path(folder)
-        subdirs[:] = sorted(child for child in subdirs if not (base/child).is_symlink())
+        subdirs[:] = sorted(child for child in subdirs
+                            if not (base/child).is_symlink() and not project_graph_path(base/child))
         if not inspect_headers:     # only the name selects such a file, so the other names need no look at the disk
             files = [label for label in files if label.casefold().endswith(NAMED_SUFFIXES)]
         for label in sorted(files):
             path = base/label
-            if path.is_symlink():
+            if path.is_symlink() or project_graph_path(path):
                 continue
             if not inspect_headers:
                 suffix = path.suffix.casefold()
@@ -87,6 +88,8 @@ def discovery(project, data, *, inspect_headers=True):
     """Yield contained direct paths and explicit failures in a deterministic order."""
     for path,group,explicit in roots(project,data):
         path = path.absolute()
+        if project_graph_path(path):
+            continue
         if path.is_symlink() or path.resolve() != path:
             if explicit or path.exists():
                 yield path,group,'use a direct file or directory without symbolic links or ..'
@@ -146,6 +149,8 @@ def project_targets(project):
 
     def add(name, path):
         real = path.resolve()
+        if project_graph_path(real):
+            return None
         if not real.is_relative_to(project):
             return leave(name,'another project owns the file: it lies outside this project')
         if real in shipped:
@@ -209,6 +214,8 @@ def project_targets(project):
 
 def authorized_private(project, path):
     if project is None or not path.is_relative_to(project) or path.is_symlink() or path.resolve() != path:
+        return False
+    if project_graph_path(path):
         return False
     st = path.stat()
     binding = project_binding(project)

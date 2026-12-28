@@ -62,6 +62,7 @@ def canonical(record):
 
 
 def prompt_event(prompt, **extra):
+    extra.setdefault("host_capabilities", dict(context_bytes=WIRE_CAP, references=REFERENCE_CAP))
     return dict(hook_event_name="UserPromptSubmit", prompt=prompt, **extra)
 
 
@@ -575,6 +576,28 @@ class Phase1Context(unittest.TestCase):
         self.assertEqual(self.read_route(reply)["reason"], "compact-reference-limit")
         self.assertIn("--detail full", self.read_route(reply)["fallback"])
 
+    def test_host_without_a_declared_limit_keeps_the_complete_subject(self):
+        for phrase in ("棚" * 2000, "résumé" * 1300, "frame" * 2400):
+            prompt = "Review software architecture using only this supplied description: " + phrase
+            reply = self.hook(prompt, host_capabilities={})
+            self.assertGreater(operations.hook_size(reply), WIRE_CAP)
+            self.assertIn(phrase, self.read_route(reply)["subject"])
+
+    def test_ordinary_oversized_context_retains_the_exact_subject_and_required_obligations(self):
+        subject = "棚" * 2000
+        prompt = "Review software architecture using only this supplied description: " + subject
+        wire = self.cli("eng_sk", "hook", data=prompt_event(prompt)).stdout
+        self.assertLessEqual(len(wire), WIRE_CAP)
+        route = self.read_route(json.loads(wire))
+        self.assertTrue(route["required_before_dependent_action"])
+        args = route["expand"]["arguments"]
+        fixed = ("recall", "--continuation", args["continuation"], "--operation-version", args["operation_version"])
+        exact = json.loads(self.cli("eng_sk", *fixed, "--group", "subject").stdout)
+        self.assertEqual(exact["status"], "FOUND")
+        self.assertIn(subject, exact["records"][0]["value"])
+        duties = json.loads(self.cli("eng_sk", *fixed, "--group", "obligation_ids").stdout)
+        self.assertEqual([row["value"] for row in duties["records"]], route["obligation_ids"])
+
     def test_exact_controls_and_disabled_components_recover(self):
         prompts = ("/eng_sk_help harness", "/eng_sk_status", "/eng_sk_plan compare fixtures",
                    "/eng_sk_llm on", "/eng_sk_status extra")
@@ -668,8 +691,8 @@ class Phase1Context(unittest.TestCase):
                 )
         source = (ROOT / "docs/harness.md").read_text()
         self.assertIn("--detail compact", source)
-        self.assertIn("4,096", source)
-        self.assertIn("eight skill references", source)
+        self.assertIn("context_bytes", source)
+        self.assertIn("references", source)
 
     def test_installed_plugin_and_status_instructions_keep_exact_sources(self):
         fragment = (ROOT / "installers/multiclient/adapter/AGENTS.fragment.md").read_text()

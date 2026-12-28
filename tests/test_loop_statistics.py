@@ -168,14 +168,28 @@ class ComparisonTest(StatisticsCase):
                 self.write(report(1, dict(first, moment='before'), second))
                 self.call('build')
                 item = self.pairs()['seal_leaks', 'before-after']
-                self.assertEqual(item['result'], result)
+                self.assertEqual(item['assessment'], 'UNKNOWN')
+                self.assertEqual(item['result'], 'changed' if result in ('improvement', 'regression') else result)
+                if result != 'not measured':
+                    self.assertEqual(item['historical'], dict(version=1, direction_only=result))
                 if result == 'not measured':
                     self.assertIn('no sensor', item['reason'])
+
+    def test_single_sample_supports_a_change_only(self):
+        self.write(report(1, measure("cpu", moment="before", value=10.870, unit="ms", cases=1),
+                             measure("cpu", value=17.385, unit="ms", cases=1)))
+        self.call("build")
+        item = self.pairs()["cpu", "before-after"]
+        self.assertAlmostEqual(item["change"], 6.515)
+        self.assertEqual(item["assessment"], "UNKNOWN")
+        self.assertEqual(item["result"], "changed")
+        self.assertEqual(item["historical"]["direction_only"], "regression")
+        self.assertTrue(item["from"]["source_sha256"])
 
     def test_higher_is_better_turns_the_direction(self):
         self.write(report(1, measure(moment='before', value=0.4, better='higher'), measure(value=0.6, better='higher')))
         self.call('build')
-        self.assertEqual(self.pairs()['seal_leaks', 'before-after']['result'], 'improvement')
+        self.assertEqual(self.pairs()['seal_leaks', 'before-after']['historical']['direction_only'], 'improvement')
 
     def test_one_different_or_unknown_field_gives_no_difference_and_both_values(self):
         for key, value in (('definition_version', 2), ('unit', 'drops'), ('cases', 21), ('conditions', dict(pressure='7 bar')),
@@ -189,7 +203,7 @@ class ComparisonTest(StatisticsCase):
                                  ('not comparable', None, [key], 5, 3))
 
     def test_two_unknown_values_are_not_equal_and_an_empty_object_is_known(self):
-        for conditions, result in ((None, 'not comparable'), ({}, 'improvement')):
+        for conditions, result in ((None, 'not comparable'), ({}, 'changed')):
             self.write(report(1, measure(value=5, conditions=conditions)))
             self.write(report(2, measure(value=3, conditions=conditions)))
             self.call('build')
@@ -203,7 +217,7 @@ class ComparisonTest(StatisticsCase):
         self.call('build')
         found = [item for item in self.call('show')['comparisons'] if item['pair'] == 'iterations']
         self.assertEqual([(Path(item['from']['iteration']).name, Path(item['to']['iteration']).name, item['result']) for item in found],
-                         [('iteration-2', 'iteration-9', 'not measured'), ('iteration-2', 'iteration-10', 'improvement')])
+                         [('iteration-2', 'iteration-9', 'not measured'), ('iteration-2', 'iteration-10', 'changed')])
 
     def test_filters_limit_and_returned_issues(self):
         value = report(1, measure('a'), measure('b'))
@@ -239,8 +253,72 @@ class PageTest(StatisticsCase):
         self.assertEqual({item for item in found if isinstance(item, tuple)} | ({'script', 'link', 'img', 'b'} & set(
             item for item in found if isinstance(item, str))), set())
         self.assertEqual(len(ids), len(set(ids)))
-        for part in ('regression', '&lt;script&gt;', 'not available', '77', '<svg'):
+        for part in ('Change', 'Assessment', '&lt;script&gt;', 'not available', '77', '<svg'):
             self.assertIn(part, text)
+
+
+class DreamOnStatisticsTest(StatisticsCase):
+    def projection(self, *runs):
+        from kb.dreamon_report import render
+        return render(self.root, list(runs), persist=True)['stats']
+
+    def test_build_reads_summary_only_and_show_keeps_filters_on_loop_rows(self):
+        self.write(report(1, measure()))
+        expected = self.projection(dict(id='sample-run', stages=[dict(stage='analyse', seconds=2)]))
+        result = self.call('build')
+        stored = self.call('show')['dreamon']
+        self.assertEqual(stored['summary'], expected['summary'])
+        self.assertEqual(stored['source_sha256'], result['dreamon']['source_sha256'])
+        self.assertNotIn('iterations', stored)
+        self.assertNotIn('dreamon', self.call('show', '--area', 'engine'))
+        self.assertEqual(len(self.rows('iteration')), 1)
+
+    def test_rebuild_updates_projection_and_retains_it_when_source_disappears(self):
+        self.projection(dict(id='first', stages=[]))
+        first = self.call('build')['dreamon']['source_sha256']
+        expected = self.projection(dict(id='first', stages=[]), dict(id='second', stages=[]))
+        current = self.call('build')['dreamon']['source_sha256']
+        self.assertNotEqual(first, current)
+        (self.root / statistics.DREAMON).unlink()
+        self.assertTrue(self.call('build')['dreamon']['retained'])
+        self.assertEqual(self.call('show')['dreamon']['summary'], expected['summary'])
+
+    def test_show_and_build_support_legacy_statistics_files(self):
+        self.write(report(1, measure()))
+        self.call('build')
+        with closing(sqlite3.connect(self.root / statistics.FILE)) as db:
+            db.execute('DROP TABLE dreamon_summary')
+        self.assertNotIn('dreamon', self.call('show'))
+        self.projection()
+        self.call('build')
+        self.assertEqual(self.call('show')['dreamon']['summary']['iterations'], 0)
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_invalid_projection_keeps_last_valid_snapshot_and_independent_measures(self):
+        self.projection(dict(id='first', stages=[]))
+        baseline = self.call('build')['dreamon']['source_sha256']
+        path = self.root / statistics.DREAMON
+        for damaged in ('{', '{"schema_version":2,"summary":{"iterations":1,"work":{}}}',
+                        '{"schema_version":1,"summary":{"iterations":1,"work":{}}}'):
+            with self.subTest(damaged=damaged):
+                path.write_text(damaged)
+                self.write(report(1, measure(value=8)))
+                reply = self.call('build', code=1)
+                self.assertEqual(reply['unreadable'][0]['path'], str(statistics.DREAMON))
+                self.assertEqual(reply['dreamon']['source_sha256'], baseline)
+                self.assertEqual(self.rows()[0]['value'], 8)
+        self.projection(dict(id='recovered', stages=[]))
+        self.assertNotEqual(self.call('build')['dreamon']['source_sha256'], baseline)
+
+    def test_indirect_projection_is_not_read(self):
+        self.projection(dict(id='first', stages=[]))
+        path = self.root / statistics.DREAMON
+        indirect = path.with_suffix('.copy')
+        path.rename(indirect)
+        path.symlink_to(indirect)
+        reply = self.call('build', code=1)
+        self.assertIn('symbolic link', reply['unreadable'][0]['reason'])
+        self.assertNotIn('dreamon', self.call('show'))
 
 
 if __name__ == '__main__':

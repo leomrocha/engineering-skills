@@ -21,6 +21,7 @@ DIR/iterations.jsonl and runs the cleanup (kb/loop_cleanup.py). The next finding
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+from datetime import datetime
 import fcntl
 import hashlib
 import importlib.util
@@ -190,6 +191,33 @@ def relative(root, path):
     return str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
 
 
+def import_observations(root, out, area, log, targets, findings, *, before_write=None):
+    """Project exact owned observation identities into the existing ignored loop folder."""
+    for name in ('engine.lock', 'engine.json', 'engine.json.part', 'findings.jsonl', 'findings.jsonl.part'):
+        path = loop_custody.local_path(root, out / name)
+        if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+            raise Stopped(f'unsafe observation import path {name}')
+    if before_write is not None:
+        before_write()
+    with locked(out):
+        settings = dict(area=area, log=relative(root, log), targets=relative(root, targets))
+        previous = improve.stored_value(out / 'engine.json')
+        if previous is not None and previous != settings:
+            raise Stopped('existing engine settings differ from the observation source')
+        path = out / 'findings.jsonl'
+        lines = improve.read_findings(path)
+        held = {line['item'] for line in lines if line.get('check') == improve.LOG_CHECK}
+        additions = [line for line in findings if line['item'] not in held]
+        if additions:
+            if previous is None:
+                if before_write is not None:
+                    before_write()
+                improve.write_json(out / 'engine.json', settings)
+            if before_write is not None:
+                before_write()
+            improve.write_jsonl(path, lines + additions)
+
+
 def import_groups(root, out, log, targets):
     """Read all groups of the log into DIR/findings.jsonl, then move the pointer of the area. Result: the counts of the
     reply, the lines and the groups by item."""
@@ -202,6 +230,8 @@ def import_groups(root, out, log, targets):
         if line.get('check') == improve.LOG_CHECK:
             items[line['item']] = line
     for line in items.values():
+        if line.get('journal_links'):
+            continue  # One journal reference can hold several independent defects.
         target = items.get(line.get('joined_into'), line)
         for ref in line.get('refs') or []:
             known[line.get('log', store), ref] = target
@@ -365,7 +395,8 @@ def command_findings(root, out, a):
     with locked(out):
         log, targets = settings_of(root, out, a.log, a.targets, a.area)
         reply, lines, _ = import_groups(root, out, log, targets)
-        start_iteration(root, out, lines)
+        if not getattr(a, 'if_needed', False) or any(row['status'] in improve.OPEN_STATUSES for row in issues(lines)):
+            start_iteration(root, out, lines)
     rows = sorted((line for line in issues(lines) if line['status'] in improve.OPEN_STATUSES), key=rank)
     command = f'findings --out {relative(root, out)}'
     shown, more = page([dict(item=line['item'], status=line['status'], state=state_of(line),
@@ -471,6 +502,14 @@ def command_propose(root, out, a):
         number, folder = iteration_folder(out)
         proposals = folder / 'proposals'
         name = next_number(proposals, r'P-(\d+)\..*')
+        pinned = {}
+        if found[0].get('journal_links'):
+            if files != [found[0]['component']]:
+                raise Stopped('the patch must address only the journal component')
+            head = improve.git(root, 'rev-parse', '--verify', 'HEAD').stdout.strip()
+            if not head or improve.dirty_error(root, files):
+                raise Stopped('the observation proposal needs a clean component and a checkpoint')
+            pinned = dict(checkpoint=head, journal_links=found[0]['journal_links'])
         proof = improve.replay(root, patch, files, change['tests'], folder / 'trials' / str(name))
         reply = dict(status='refused', proposal=None, cause=proof['cause'], before=proof['before'], after=proof['after'])
         if proof['cause']:
@@ -480,8 +519,11 @@ def command_propose(root, out, a):
         proposal = improve.write_proposal(
             proposals, name, number, dict(change, finding=[dict(check=key['check'], item=key['item']) for key in keys]),
             files, text, proof['test_result'], root, targets[0] if len(targets) == 1 else None, keys,
-            replay={key: proof[key] for key in ('before', 'after', 'patch_sha256')}, blocks_apply=scope['errors'],
+            replay={key: proof[key] for key in ('before', 'after', 'patch_sha256')}, blocks_apply=scope['errors'], **pinned,
             **{key: change[key] for key in OPTIONAL_KEYS if change.get(key) is not None})
+        if pinned:
+            return 0, dict(reply, status='proposal', proposal=str(proposal), cause=None, scope=scope['scope'],
+                           blocks_apply=scope['errors'], next='/eng_sk_dreamon review')
         for line in found:
             line['cause_text'] = change['cause']
         improve.write_jsonl(path, lines)
@@ -496,8 +538,12 @@ def applied_commit(root, path, proposal, patch, files):
         return None
     others = {(improve.stored_value(name) or {}).get('commit') for name in path.parent.glob('P-*.apply.json')
               if name != path.with_suffix('.apply.json')}
-    return improve.commit_of_patch(root, patch, files, improve.commit_message(
-        proposal['iteration'], files, proposal['reason'], proposal.get('round')), None, others)
+    receipt = improve.stored_value(path.with_suffix('.apply.json')) or {}
+    current = receipt.get('message') or improve.public_change_message(files=files)
+    legacy = improve.commit_message(proposal['iteration'], files, proposal['reason'], proposal.get('round'))
+    return (improve.commit_of_patch(root, patch, files, current, None, others)
+            or improve.commit_of_patch(root, patch, files, improve.public_change_message(), None, others)
+            or improve.commit_of_patch(root, patch, files, legacy, None, others))
 
 
 def record_fixed(log, line, group, proposal, stored, commit):
@@ -535,7 +581,7 @@ def record_fixed(log, line, group, proposal, stored, commit):
     return refs
 
 
-def command_apply(root, out, a):
+def command_apply(root, out, a, *, before_effect=None):
     with locked(out):
         try:
             path = loop_custody.local_path(root, improve.repo_path(root, a.proposal))
@@ -555,6 +601,14 @@ def command_apply(root, out, a):
             patch = loop_custody.sibling_patch(root, path, proposal['patch'])
         except ValueError as error:
             raise Stopped(str(error)) from None
+        if any(re.fullmatch('journal-[0-9a-f]{64}', str(key.get('item'))) for key in keys):
+            lines = improve.read_findings(out / 'findings.jsonl')
+            if before_effect is None or len(keys) != 1:
+                raise Stopped('journal corrections require the guarded DreamOn handler')
+            line = unfinished_line(lines, keys[0]['item'])
+            if not line.get('journal_links') or line['journal_links'] != proposal.get('journal_links'):
+                raise Stopped('journal links differ from the proposal')
+            return improve.apply_proposal(root, path, before_effect=before_effect)
         log, targets = settings_of(root, out)
         _, lines, groups = import_groups(root, out, log, targets)
         found = []
@@ -566,11 +620,14 @@ def command_apply(root, out, a):
                 found.append(line)
         if error := improve.one_issue_error([line['item'] for line in found]):
             raise Stopped(error)
-        commit = applied_commit(root, path, proposal, patch, improve.parse_patch(patch.read_text(encoding='utf-8'))['files'])
+        # DreamOn checked its private receipt before reaching this path. Only
+        # the standalone command may use the legacy proposal receipt lookup.
+        commit = (applied_commit(root, path, proposal, patch, improve.parse_patch(
+            patch.read_text(encoding='utf-8'))['files']) if before_effect is None else None)
         if commit is None:
             for line in found:
                 unfinished_line(lines, line['item'])
-            code, result = improve.apply_proposal(root, path)
+            code, result = improve.apply_proposal(root, path, before_effect=before_effect)
             if code:
                 return 1, dict(status='refused', commit=None, log_entry=None, cause=result['cause'])
             commit = result['commit']
@@ -630,6 +687,30 @@ def command_report(root, out, a):
                    text='\n'.join(text))
 
 
+def development_measures(start, end, changes, tests):
+    """Keep resource consumption separate from the effect on later use."""
+    import loop_statistics
+    try:
+        left, right = (datetime.fromisoformat(value) for value in (start, end))
+        seconds = (right - left).total_seconds() if left.tzinfo and right.tzinfo and right >= left else None
+    except (ValueError, TypeError, OverflowError):
+        seconds = None
+    scope = dict(basis='iteration including waits', start=start, end=end)
+    measures = [loop_statistics.row('development_elapsed_s', 'after', seconds, 's', 1, scope, None,
+                                    'missing, invalid or reversed iteration times'),
+                loop_statistics.row('applied_proposals', 'after', sum(row['result'] == 'applied' for row in changes),
+                                    'proposals', len(changes), scope, None)]
+    for field, unit in (('ran', 'executions'), ('passed_count', 'test IDs'), ('skipped', 'test IDs'),
+                        ('elapsed_s', 's')):
+        values = [value for record in tests if isinstance(record, dict)
+                  and loop_statistics.number(value := record.get(field)) and value >= 0]
+        total = sum(values) if values and len(values) == len(tests) else None
+        measures.append(loop_statistics.row('candidate_' + field, 'after', total, unit, len(tests),
+                                           dict(scope, recorded=len(values)), None,
+                                           f'{len(values)} of {len(tests)} candidate runs supply {field}'))
+    return measures
+
+
 def engine_report(root, out, number, folder, line, lines, end):
     """The report of one iteration: its issues, its changes and the statistics (kb/loop_statistics.py)."""
     import loop_statistics
@@ -639,22 +720,27 @@ def engine_report(root, out, number, folder, line, lines, end):
     found = {str(item['item']): item for item in issues(lines)}
     rows = [dict(item=item, ref=now['ref'], state=now['state'], count_before=before.get(item, {}).get('count'), count_after=now['count'],
                  returns=now['returns'], targets=found[item]['targets'], component=found[item].get('component'),
+                 log_refs=found[item].get('refs', []), cause=found[item].get('text'),
                  commit=found[item].get('commit')) for item, now in after.items()]
-    changes = []
+    changes, tests = [], []
     for path in sorted((folder / 'proposals').glob('P-*.json')):
         proposal = improve.stored_value(path)
         if proposal is None or path.name.endswith('.apply.json'):
             continue
         name = relative(root, path)
+        tests.append(proposal.get('test_result'))
         commit = next((item.get('commit') for item in found.values() if item.get('proposal') == name), None)
         changes.append(dict(commit=commit, proposal=name, cause=proposal.get('cause'), test=', '.join(proposal.get('tests') or []),
-                            result='applied' if commit else 'proposal'))
+                            result='applied' if commit else 'proposal', files=proposal.get('files'),
+                            reason=proposal.get('reason'), expected_gain=proposal.get('expected_gain'),
+                            blocks_apply=proposal.get('blocks_apply')))
     counted = dict(repeated_issues=lambda item: (item['count'] or 0) >= improve.MIN_OCCURRENCES,
                    returned_issues=lambda item: item['returns'] > 0, findings_not_fixed=lambda item: item['state'] not in logbook.ENDED)
     measures = [loop_statistics.row(name, moment, None if values is None else sum(map(test, values.values())), 'issues', 1,
                                     dict(log=log) if log else None, 'lower', 'the iteration stored no counts at its start')
                 for name, test in counted.items() for moment, values in (('before', stored), ('after', after))]
     commit = improve.git(root, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').stdout.strip() or None
+    measures.extend(development_measures(line.get('start'), end, changes, tests))
     return dict(
         identity=dict(area=area_of(out), iteration=number, commit_at_start=line.get('commit'), commit_at_end=commit, start=line.get('start'),
                       end=end),
@@ -671,17 +757,48 @@ def report_text(report):
     def text(value):
         return 'not measured' if value is None else improve.report_value(value)
 
-    lines = [f'# Report of iteration {report["identity"]["iteration"]} of the area {report["identity"]["area"]}', '', '## 1. Identity', '']
+    identity = report['identity']
+    issues, changes = report['issues'], report['changes']
+    implemented = sum(item['result'] == 'applied' for item in changes)
+    fixed = sum(item['state'] == 'fixed' for item in issues)
+    lines = [f'# DreamOn {identity["area"]} improvement · iteration {identity["iteration"]}', '',
+             'This iteration checks project log issues and proposed corrections. '
+             f'The log marks {fixed} of {len(issues)} issues as fixed. '
+             f'DreamOn applied {implemented} of {len(changes)} proposals.', '',
+             '## 1. Identity', '']
     lines += [f'- `{key}`: {text(value)}' for key, value in report['identity'].items()]
     lines += ['', '## 2. Measures', '']
     lines += [f'- `{item["name"]}`, {item["moment"]}: {text(item["value"])}' + (f' {item["unit"]}' if item['value'] is not None else
               f' ({item["absent_cause"]})') for item in report['statistics']['measure']]
     lines += ['', '## 3. Changes', '']
-    lines += [f'- `{item["proposal"]}`: {item["result"]}, commit {item["commit"] or "absent"}. Cause: {item["cause"]}'
-              for item in report['changes']] or ['None.']
+    for item in changes:
+        result = (f'DreamOn applied the change in `{item["commit"]}`.' if item.get('commit')
+                  else 'DreamOn has no application commit for this proposal.')
+        lines += [f'### {item.get("reason") or item["proposal"]}', '', result, '',
+                  f'- Proposal `{item["proposal"]}`', f'- Cause — {item["cause"]}',
+                  f'- Test — {item["test"]}', f'- Expected effect — {item.get("expected_gain") or "not stated"}']
+        lines.extend(f'- Affected file `{name}`' for name in item.get('files') or [])
+        lines.extend(f'- Application limit — {reason}' for reason in item.get('blocks_apply') or [])
+        lines.append('')
+    if not changes:
+        lines.append('The iteration contains no proposals.')
     lines += ['', '## 4. Issues', '']
-    lines += [f'- `{item["item"]}`: {item["state"]}, {text(item["count_before"])} occurrences before and {text(item["count_after"])} '
-              f'after, returned {item["returns"]} times.' for item in report['issues']] or ['None.']
+    for item in issues:
+        refs = item.get('log_refs') or ([item['ref']] if item.get('ref') else [])
+        lines += [f'- `{item.get("component") or item["item"]}` — {item.get("cause") or item["item"]}',
+                  f'  The log reports **{item["state"]}** for `{item["item"]}`. '
+                  f'Occurrence count before and after — {text(item["count_before"])} → {text(item["count_after"])}. '
+                  f'Return count — {item["returns"]}.']
+        if refs:
+            lines.append('  Project log entries — ' + ', '.join(f'`{ref}`' for ref in refs))
+    if not issues:
+        lines.append('The iteration contains no issues.')
+    lines += ['', '## 5. Measurement coverage', '',
+              'Development time includes waits. Candidate counts cover proposal tests only. '
+              'An execution count can exceed the number of distinct test IDs. '
+              'The report counts changes through DreamOn separately from direct development. '
+              'A passing test or a smaller issue count alone cannot show a saving or establish engineering validity. '
+              'This report lacks attributed host model calls, tokens, cost, CPU time, peak memory and later exposure.']
     return '\n'.join(lines) + '\n'
 
 
@@ -718,6 +835,7 @@ def main(argv=None):
         sub = commands.add_parser(name)
         sub.add_argument('--out', required=True, metavar='DIR')
         if name == 'findings':
+            sub.add_argument('--if-needed', action='store_true', help='start only for an open finding')
             sub.add_argument('--area', choices=tuple(READERS), help='what the loop improves (default: the area of DIR, else engine)')
             sub.add_argument('--log', metavar='DIR', help='project log (default _local/project-log)')
             sub.add_argument('--targets', metavar='FILE', help='default tools/improvement-loop/targets.json')

@@ -1,0 +1,36 @@
+# Changelog
+
+## Unreleased
+
+### 0.6.025
+
+- Use hyphens in [Pi command skill names](docs/harness.md#project-discovery-and-recovery) and retain underscores in Engineering Skills control commands.
+- Register the [Engineering Skills knowledge server](kb/RESOURCES.md#query-several-knowledge-bases-through-one-mcp-server) in Pi for this checkout.
+- Preserve sibling goals during follow-up questions and verify the [source passages used by reviewers](docs/architecture/agent-guide.md#consume-routed-goals-and-paginated-evidence).
+- Resume [manual DreamOn work](docs/dreamon-effects.md) under the original assignment and check worker corrections before preparation.
+- Distinguish attempts, transport sessions and partial usage in [operation measurements](docs/wave-events.md).
+- Resolve branch-local imports and host callbacks in the [project graph](docs/project-graph.md).
+- Index technical text, check dates across rule proofs and identify affected passages in [source removal previews](docs/kb-discovery-index.md#preview-exact-discovery-edition-removal).
+
+### 0.6.024
+
+- Verify replacements before retiring old [project runtimes](installers/multiclient/README.md) and check the [local Codex plugin cache](installers/native/README.md) after installation. Keep one previous project runtime in the upgrade stage for rollback.
+- Resume [DreamOn host dispatch and checked advice](docs/dreamon-effects.md) under the original assignment. Recover missing [attempt measurements](docs/wave-events.md) by receipt and preview [scoped source impact](docs/kb-discovery-index.md#preview-exact-discovery-edition-removal) before removal.
+
+- Resume a [DreamOn helper assignment](docs/dreamon-effects.md) in the original iteration. Record a memory proposal decision, stop an iteration and inspect the effect without repeating it.
+- Rebuild [attempt statistics](docs/wave-events.md) from event receipts. Keep late observations separate from the original measurement.
+- Read [goal summaries](docs/harness.md) and expand each goal by reference. Keep available roadmap records when cursor storage fails.
+- Preserve [source passages](docs/knowledge-source-intake.md), quotations and equations. Match each [reported quantity](docs/report-evidence-and-wording.md) to its evidence.
+- Check the complete [generated commit message](docs/local-generated-commits.md) when recovering a correction.
+
+- Apply the [MIT + No Capture License (MITNC-1.1)](LICENSE) to Engineering Skills first-party software and documentation.
+
+- Preserve route obligations and earlier work when the prompt hook uses a scoped continuation. Reopen the exact interpretation before an affected action. See [launcher guidance](docs/harness.md).
+- Follow verified project impact and paired graph links across resumable pages. Request the complete supporting paths for a selected record and restart against current sources when a cursor becomes stale. See [project graph reads](docs/project-graph.md).
+- Use a version 1 frontier for forward or reverse Knowledge impact. Scoped rule reviews carry examined rules across pages and report unresolved mandatory conditions separately. See [Knowledge query guidance](docs/kb-search-interface.md).
+- Verify the original scoped receipt when returning a DreamOn investigation assignment. A retry preserves the earlier receipt and reports whether it still applies. See [DreamOn assignment receipts](docs/dreamon-effects.md#review-an-investigation-assignment).
+- Validate an approved changelog entry and the package, route and lock versions before a release. See [package release checks](contracts/package.md).
+- Keep a stop scoped to the affected work. Recheck the authorized worker binding at dispatch and completion while independent work remains available. See [harness guidance](docs/harness.md#read-goal-transitions-and-delivery-state).
+- Opt in to complete tracked-source inventory in the trusted terminal. If a project has a limited selection, approve the new scope and refresh its inventory. See [project graph setup](docs/project-graph.md).
+- Preserve original outcomes at the measurement cutoff and show late evidence separately. Full cost per verified task requires an independent census and comparable measured charges, including failed work and remediation. See [reporting guidance](docs/reporting.md).
+- Use Conventional Commit subjects with the shared local commit service. The enabled repository hook checks the staged candidate and final message and requires fresh terminal confirmation for protected README edits. See [local Git guidance](docs/architecture/agent-guide.md#review-and-write-an-authorized-local-commit).

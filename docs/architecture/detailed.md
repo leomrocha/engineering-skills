@@ -67,7 +67,7 @@ flowchart TB
     core -->|optional permitted dispatch| service["Model service"]
 ```
 
-A subject library names its members, their digests, rights and sources in one manifest. The package, a project and an archive use the same form. An archive holds one library, or the members that its owner selects, without the engine. An import is an inactive candidate. A library gives no permission. [Subject libraries](https://github.com/leomrocha/engineering-skills/blob/master/docs/libraries.md)
+A subject library names its members, their digests, rights and sources in one manifest. The package, a project and an archive use the same form. An archive holds one library, or the members that its owner selects, without the engine. An import is an inactive candidate. A library gives no permission. [Subject libraries](../libraries.md)
 
 A profile identifies the discipline. A skill supplies the procedure. A project binding selects the local runtime. The Model Context Protocol (MCP) gives a compatible client a way to query enabled knowledge collections. [Project setup and runtime](https://leomrocha.github.io/engineering-skills/architecture/overview.html)
 
@@ -203,7 +203,7 @@ erDiagram
     }
 ```
 
-The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. A knowledge base has one database file: each program writes into it in one transaction. A server collection has one offline copy, and an export and a refresh write into this file. One store takes the changes of a collection. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. During an outage a verified offline copy answers, and each reply names its revision and age. [Knowledge interfaces](https://github.com/leomrocha/engineering-skills/blob/master/kb/RESOURCES.md) · [Source tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/schema.sql) · [Resource tables](https://github.com/leomrocha/engineering-skills/blob/master/kb/resources.sql) · [Ontology](https://github.com/leomrocha/engineering-skills/blob/master/kb/ontology.sql) · [Discovery index](https://github.com/leomrocha/engineering-skills/blob/master/kb/discovery.sql)
+The ontology schema records entities, meanings, facts and rules. The discovery index helps a reader find candidate records. A separate owner-controlled SQLite store can hold private notes, observations, rules, decisions and improvements. Each private record has an ID, revision, access scope, kind and content. It can point to a common resource by ID, revision and snapshot. A project can select a PostgreSQL collection for a knowledge base, and each reply then names the copy that answered. A knowledge base has one database file: each program writes into it in one transaction. A server collection has one offline copy, and an export and a refresh write into this file. One store takes the changes of a collection. A change of the writer raises its generation, and each store refuses the writes of an earlier generation. During an outage a verified offline copy answers, and each reply names its revision and age. [Knowledge interfaces](../../kb/RESOURCES.md) · [Source tables](../../kb/schema.sql) · [Resource tables](../../kb/resources.sql) · [Ontology](../../kb/ontology.sql) · [Discovery index](../../kb/discovery.sql)
 
 ```mermaid
 flowchart LR
@@ -217,7 +217,7 @@ flowchart LR
     server -->|answers| reader
 ```
 
-A project can publish selected records to a shared collection. The user reads the exact release first, and one transaction then writes the records, the rights and the receipt. A published rule answers in a project after its activation there. A refresh compares the original shared record, the present one and the local one. [Publish selected records](https://github.com/leomrocha/engineering-skills/blob/master/kb/RESOURCES.md#choose-the-storage-of-a-project)
+A project can publish selected records to a shared collection. The user reads the exact release first, and one transaction then writes the records, the rights and the receipt. A published rule answers in a project after its activation there. A refresh compares the original shared record, the present one and the local one. [Publish selected records](../../kb/RESOURCES.md#choose-the-storage-of-a-project)
 
 ```mermaid
 flowchart LR
@@ -300,17 +300,48 @@ flowchart LR
     proposal -->|decision of the user| memory
 ```
 
-The command `/eng_sk_dreamon` starts these loops. The private task state holds the setting of each area, and an absent setting means off. One lock for each project permits one run at a time. The automatic mode is a separate setting: the hooks then collect events and compact the project log, and they start no iteration. [DreamOn](../harness.md#improve-an-area-with-dreamon)
+The [DreamOn stage controller](../harness.md#improve-an-area-with-dreamon) admits one improvement iteration per launch by default. Only the operator can confirm repetition for a current manual launch. Each iteration ends with a local report before another can start. Separate stage commands consume saved inputs. Hooks admit fresh evidence only. With automatic full runs off, background work stops after at most one analysis. The four readers inspect evidence without starting a stage.
 
 ```mermaid
 flowchart LR
-    user["User at the terminal"] -->|on, off, auto| settings[("Setting of each area")]
-    user -->|run AREA| lock["One run for each project"]
+    Hook["Prompt or session"] --> Capture["Capture once"]
+    Capture --> Log[("Original project events")]
+    Log --> Compact["Consolidate evidence"]
+    User["/eng_sk_dreamon run"] --> Compact
+    Reader["status, review, stats or report"] -->|Read only| View["Existing evidence"]
+    Compact --> Resolve["Match event, journal revision and failure index"]
+    Journal[("Owned project journal")] --> Resolve
+    Resolve --> Work[("Private SQLite progress and evidence")]
+    Review["Revision-specific investigation"] --> Work
+    Work --> Analyse["Analyse one cause"]
+    Analyse --> Continue{"Manual run or automatic full permission?"}
+    Continue -->|No| Report
+    Continue -->|Yes| Propose["Investigate and compare remedies"]
+    Propose --> Judgment{"Does the decision need judgment?"}
+    Judgment -->|Yes| Packet["Save assignment and release lock"]
+    Packet --> Host["Original host records dispatch and typed return"]
+    Host --> Propose
+    Judgment -->|No| Ready{"Does evidence support review?"}
+    Ready -->|No| Report["Report and return"]
+    Ready -->|Yes| Gate{"Current grant and sandbox proof?"}
+    Gate -->|Yes| Apply["Apply once and reconcile receipt"]
+    Gate -->|No| Report
+    Apply --> Report
+    Report --> Files[("Local Markdown and JSON")]
+    Files --> Ack["Original receiver acknowledges the saved delivery"]
+```
+
+The legacy command `/eng_sk_dreamon area run AREA` starts these loops. The private task state holds the setting of each area, and an absent setting means off. One lock for each project permits one run at a time. The automatic mode is a separate setting: the hooks then collect events and compact the project log, and they start no iteration. [DreamOn](../harness.md#improve-an-area-with-dreamon)
+
+```mermaid
+flowchart LR
+    user["User at the terminal"] -->|area on, area off, area auto| settings[("Setting of each area")]
+    user -->|area run AREA| lock["One run for each project"]
     settings -->|area is on| lock
     lock -->|engine, project| issues["kb/engine_loop.py findings"]
     lock -->|memory| records["Collect, compact, proposals, report, cleanup"]
     lock -->|knowledge| base["kb/improve.py"]
-    issues --> review["review: evidence, test, gain, case against"]
+    issues --> review["area review shows evidence, test, expected gain and counterexample"]
     records --> review
     base --> review
     review -->|decision of the user| apply["apply, record or share"]
@@ -332,7 +363,7 @@ flowchart LR
 
 The Verified Improvement patch checker exercises specific routing cases against a clean package. The review can add replay cases for another program of the package. A successful replay records a local result. Submission remains a separate choice.
 
-`skills/verified-improvement/share.py` does the steps after this choice. The action `patch` runs the privacy test and the patch checker, and writes the patch file and its text. The action `pr` shows the exact text and diff. After the approval of the user it makes a commit and a branch in a local clone. It opens the pull request with the program `gh`, or gives the address of the web form. The program never pushes. The privacy test finds no private name that nobody gave. [Verified Improvement procedure](https://github.com/leomrocha/engineering-skills/blob/master/skills/verified-improvement/SKILL.md)
+`skills/verified-improvement/share.py` does the steps after this choice. The action `patch` runs the privacy test and the patch checker, and writes the patch file and its text. The action `pr` shows the exact text and diff. After the approval of the user it makes a commit and a branch in a local clone. It opens the pull request with the program `gh`, or gives the address of the web form. The program never pushes. The privacy test finds no private name that nobody gave. [Verified Improvement procedure](../../skills/verified-improvement/SKILL.md)
 
 ## 7. Design sources and inspirations
 

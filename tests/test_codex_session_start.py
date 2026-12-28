@@ -71,6 +71,130 @@ class SessionStartTests(unittest.TestCase):
         self.bound = project, nested, runtime, identity
 
 
+    def test_project_only_activation_keeps_existing_hooks_and_shared_launcher_mode(self):
+        project, _, _, _ = self.bound
+        target = project / ".codex/hooks.json"
+        before = activate_local.current(target)
+        binary = Path.home() / ".local/bin/eng_sk"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(activate_local.launcher_change(Path.home())[1])
+        binary.chmod(0o600)
+        launcher_before = activate_local.current(binary)
+        stage = project / "hook-stage"
+        approval = activate_local.preview(stage, project=project, session_project=project,
+                                          project_only=True)["approval"]
+        activate_local.install(stage, approval)
+        self.assertEqual(set(json.loads(target.read_text())["hooks"]), {"SessionStart", "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]})
+        self.assertTrue(call(self.bound).stdout)
+        activate_local.install(stage, approval, rollback=True)
+        self.assertEqual(activate_local.current(target), before)
+        self.assertEqual(activate_local.current(binary), launcher_before)
+        self.assertFalse((Path.home() / ".local/state/engineering-skills-activation").exists())
+
+    def test_project_only_startup_keeps_unrelated_hook_and_rechecks_binding(self):
+        project, _, _, _ = self.bound
+        (project / activate_local.SESSION_OWNER).unlink()
+        target = project / ".codex/hooks.json"
+        target.write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [
+            {"type": "command", "command": "echo independent"}]}]}}))
+        original = activate_local.current(target)
+        stage = project / "hook-stage"
+        approval = activate_local.preview(stage, session_project=project, project_only=True)["approval"]
+        binding = project / ".engineering-skills/binding.json"
+        prior = binding.read_text()
+        binding.write_text(prior + " ")
+        with self.assertRaisesRegex(ValueError, "startup input changed"):
+            activate_local.install(stage, approval)
+        self.assertEqual(activate_local.current(target), original)
+        binding.write_text(prior)
+        activate_local.install(stage, approval)
+        self.assertEqual(set(json.loads(target.read_text())["hooks"]), {"SessionStart", "PreToolUse"})
+        self.assertTrue(call(self.bound).stdout)
+        activate_local.install(stage, approval, rollback=True)
+        self.assertEqual(activate_local.current(target), original)
+        self.assertFalse((Path.home() / ".local").exists())
+
+    def test_recover_matching_session_work_without_authority(self):
+        from harness import session_start
+
+        store = Store(self.bound[0], SESSION)
+        with store.transaction() as state:
+            for n in range(120):
+                ident = f"proposal-{n}"
+                state["jobs"][ident] = dict(request_id=ident, operation="audit", status="INTERRUPTED",
+                    actor=store.actor, project=store.key, session=SESSION, revision="method-A", completed=n,
+                    request=dict(conditions=dict(object="pump"), input={"value": 1}, conversation="never disclose"))
+            state["jobs"]["other"] = dict(state["jobs"][ident], request_id="other", session="another",
+                                           request=dict(conditions=dict(object="unrelated secret")))
+        long_id = "long-task-" + "x" * 320
+        with store.transaction() as state:
+            state["jobs"][long_id] = dict(state["jobs"]["proposal-119"], request_id=long_id, completed=120)
+        for event in ("startup", "resume", "compact"):
+            result = call(self.bound, event)
+            context = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn(f"eng_sk --session {SESSION} status {long_id}", context)
+            summary, _ = json.JSONDecoder().raw_decode(context.split(session_start.RECORDED, 1)[1])
+            self.assertEqual(summary["unfinished"][0]["task"], long_id)
+            self.assertIn("unfinished_omitted", context)
+            self.assertIn(session_start.NO_PERMISSION, context)
+            self.assertNotIn("never disclose", context)
+            self.assertNotIn("unrelated secret", context)
+        clean = {key: value for key, value in os.environ.items()
+                 if key not in {"ENGINEERING_SKILLS_RUNTIME", "ENGINEERING_SKILLS_BINDING"}}
+        def invoke(command, *extra):
+            done = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), *shlex.split(command)[1:], *extra],
+                cwd=store.project, env=clean, text=True, capture_output=True,
+            )
+            self.assertIn(done.returncode, (0, 1), done.stderr)
+            return json.loads(done.stdout)
+
+        task = invoke(summary["unfinished"][0]["open_task"])
+        self.assertEqual(task["status"], "INTERRUPTED")
+        self.assertIn(long_id, json.dumps(task))
+        self.assertEqual(invoke(summary["next"], "--limit", "all")["context"]["unfinished"]["total"], 121)
+        cli.control(store, "/eng_sk_hook session off")
+        self.assertFalse(call(self.bound, "resume").stdout)
+
+    def test_recover_direct_reports_and_only_pointers_to_another_session(self):
+        from harness import operations, session_start
+
+        project = self.bound[0]
+        operations.record_work(Store(project), dict(id="external", object="confidential sheet", result="unshared"))
+        for source in ("startup", "resume", "compact"):
+            context = json.loads(call(self.bound, source).stdout)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("other_sessions_next", context)
+            self.assertIn("eng_sk recall", context)
+            self.assertNotIn("confidential sheet", context)
+            self.assertNotIn("unshared", context)
+        store = Store(project, SESSION)
+        operations.record_work(store, dict(id="mine", object="sensor", result="See /private/trace.log"))
+        self.assertFalse(store.snapshot()["jobs"])
+        context = json.loads(call(self.bound, "resume").stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("reported:mine", context)
+        self.assertIn("REPORTED", context)
+        self.assertNotIn("/private/trace.log", context)
+        self.assertIn(session_start.NO_PERMISSION, context)
+
+    def test_damaged_router_starts_no_collector(self):
+        from harness import capture, session_start
+
+        project, nested, runtime, pins_ = self.bound
+        with Store(project, SESSION).transaction() as state:
+            state["dreamon_stages"] = dict(enabled=True)
+        raw = json.dumps(dict(hook_event_name=EVENT, session_id=SESSION, source="resume", cwd=str(nested))).encode()
+        with patch.object(capture, "start_collect") as start:
+            prior = Path.cwd()
+            self.addCleanup(os.chdir, prior)
+            os.chdir(nested)
+            (runtime / ROUTER).write_text("wrong")
+            with self.assertRaises(ValueError):
+                session_start.context(ROOT, raw, "project", *pins_)
+            start.assert_not_called()
+            (runtime / ROUTER).write_bytes((ROOT / ROUTER).read_bytes())
+            self.assertTrue(session_start.context(ROOT, raw, "project", *pins_))
+            start.assert_called_once()
+
     def test_full_router_for_every_valid_source(self):
         for event in [*sorted(SOURCES), "compact"]:
             with self.subTest(event=event):
@@ -209,7 +333,7 @@ class SessionStartTests(unittest.TestCase):
         build.build(plugin, "codex", prompt_hook=True, session_hook=True)
         installed = plugin / "plugins/engineering-skills"
         hooks = json.loads((installed / "hooks/hooks.json").read_bytes())["hooks"]
-        assert list(hooks) == [EVENT, "UserPromptSubmit"]
+        assert list(hooks) == [EVENT, "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]]
         assert '"${PLUGIN_ROOT:?}/installers/native/codex_session_start.py"' in hooks[EVENT][0]["hooks"][0]["command"]
         assert (installed / ROUTER).read_bytes() == (ROOT / ROUTER).read_bytes()
         project, _, runtime, pin = bound
@@ -413,7 +537,7 @@ class SessionStartTests(unittest.TestCase):
                     prompt = activate_local.preview(prompt_stage, project=project)["approval"]
                     activate_local.install(prompt_stage, prompt)
                 after = json.loads(hook_path.read_bytes())
-                self.assertEqual(set(after["hooks"]), {"SessionStart", "UserPromptSubmit"})
+                self.assertEqual(set(after["hooks"]), {"SessionStart", "UserPromptSubmit", *activate_local.LIFECYCLE_EVENTS["codex"]})
                 runtime = project / json.loads(binding.read_bytes())["runtime_path"]
                 self.assertTrue(call((project, project, runtime, self.bound[3])).stdout)
                 if prompt_first:

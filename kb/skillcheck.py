@@ -8,7 +8,8 @@ What the code reads from a SKILL.md (text between backticks and each line of a f
   command  a path 'NAME.py' below kb/, scripts/, tools/, skills/, benchmarks/, installers/ or SKILL_DIR/ (the folder of
            a skill), also after a variable for a root folder such as "$PROJECT_ROOT/.agents/", with
            the words after it up to the next path or the next shell command. The finding 'module' names a path with no
-           file under the repository root. The finding 'command' names a first word in lower case that the file of the
+           file under the repository root. The finding 'owner' names a SKILL_DIR reference without a direct owning skill.
+           The finding 'command' names a first word in lower case that the file of the
            module does not hold between quotes.
   option   a token '--NAME' of a command. The finding 'option' names a token that is no option of the main parser and
            none of the subcommand that the command names. The code reads the options from the argparse calls of the file
@@ -22,6 +23,7 @@ helper of a file adds gives a finding only when the file holds no such token. Th
 each command with a path below another folder, as not checked.
 """
 import ast
+import hashlib
 from pathlib import Path
 import re
 import sys
@@ -127,15 +129,29 @@ def parser_words(source):
     return named, loose, unread
 
 
-def module_path(module, root):
-    """The file of a path of a command. SKILL_DIR stands for the folder of a skill that holds the path."""
+def skill_owner(skill_file, root):
+    """Select the direct skill file supplied by the caller."""
+    if skill_file is None:
+        return None
+    skill = Path(skill_file).absolute()
+    if (skill.name != 'SKILL.md' or skill.resolve() != skill or not skill.is_file()
+            or skill.parent.parent != root / 'skills'):
+        return None
+    return skill.parent
+
+
+def module_path(module, root, owner):
+    """Resolve SKILL_DIR under its supplied owner. Explicit skill paths resolve from the root."""
     head, tail = module.split('/', 1)
-    if 'SKILL_DIR' not in head:
-        return root / module
-    return next(iter(sorted((root / 'skills').glob(f'*/{tail}'))), root / module)
+    if 'SKILL_DIR' in head and owner is None:
+        return None
+    base = owner if 'SKILL_DIR' in head else root
+    path = base / (tail if 'SKILL_DIR' in head else module)
+    resolved = path.resolve()
+    return resolved if resolved == path and path.is_relative_to(base) else None
 
 
-def check_span(span, root, sources, commands):
+def check_span(span, root, sources, commands, owner):
     """Findings (kind, name) of one span that names commands and options. commands gets each command and True when the
     code checked it."""
     paths = {match.start(): match for match in MODULE.finditer(span)}
@@ -150,15 +166,17 @@ def check_span(span, root, sources, commands):
         if match.start() not in paths:
             commands[name] = False
             continue
-        path = module_path(module, root)
-        if not path.is_file():
+        path = module_path(module, root, owner)
+        if path is None or not path.is_file():
             commands[name] = True
-            out.append(('module', module))
+            out.append(('owner' if path is None and 'SKILL_DIR' in module.split('/', 1)[0] else 'module', module))
             continue
-        if module not in sources:
-            source = path.read_text(encoding='utf-8')
-            sources[module] = source, parser_words(source)
-        source, parser = sources[module]
+        raw = path.read_bytes()
+        key = owner, path, hashlib.sha256(raw).digest()
+        if key not in sources:
+            source = raw.decode('utf-8')
+            sources[key] = source, parser_words(source)
+        source, parser = sources[key]
         checked = True
         words = rest.split()
         if words and re.fullmatch(r'[a-z][a-z0-9-]*', words[0]) and \
@@ -180,19 +198,21 @@ def check_span(span, root, sources, commands):
     return out
 
 
-def check_text(text, root=ROOT, commands=None):
+def check_text(text, root=ROOT, commands=None, *, skill_file=None):
     """The findings of one SKILL.md text: a sorted list of (kind, name), each once. commands is an optional dict that
     gets each command of the text and True when the code checked it."""
+    root = Path(root).resolve()
+    owner = skill_owner(skill_file, root)
     words, sources, found = sql_words(root), {}, set()
     commands = {} if commands is None else commands
     blocks = [block for _, block in FENCE.findall(text)]
     for block in blocks:
         for line in re.sub(r'\\\n', ' ', block).splitlines():
-            found.update(check_span(line, root, sources, commands))
+            found.update(check_span(line, root, sources, commands, owner))
     for sentence in SENTENCE.split(FENCE.sub('', text)):
         spans = SPAN.findall(sentence)
         for span in spans:
-            found.update(check_span(span, root, sources, commands))
+            found.update(check_span(span, root, sources, commands, owner))
         if TABLE_WORD.search(sentence):
             for span in spans:
                 if IDENT.fullmatch(span) and span not in words:
@@ -204,7 +224,8 @@ def main(argv):
     status = 0
     for name in argv:
         commands = {}
-        findings = check_text(Path(name).read_text(encoding='utf-8'), commands=commands)
+        path = Path(name)
+        findings = check_text(path.read_text(encoding='utf-8'), commands=commands, skill_file=path)
         print(f'# {name}')
         for kind, item in findings:
             print(f'{kind}\t{item}')

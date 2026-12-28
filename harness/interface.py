@@ -7,11 +7,14 @@ service (harness/action_mcp.py) are adapters of these rows, and a Python program
 from difflib import get_close_matches
 from functools import lru_cache
 import json
+import os
+from pathlib import Path
 import subprocess
 
 from . import commands, incidents, operations, policy
-from .state import require, unique_object
+from .state import digest, project_binding, project_root, require, unique_object
 
+ROOT = Path(__file__).resolve().parents[1]
 SIDES = ("terminal", "action_service", "library")
 FIELDS = ("summary", "effect", "authorization", "inputs", "reply", "refusals", "reads")
 TYPES = {
@@ -41,10 +44,11 @@ OTHER_CATALOGUES = {
 REFUSALS = (ValueError, KeyError, TypeError, OSError, ImportError, subprocess.SubprocessError)
 
 
-def load(path=commands.PATH):
+def load(path=commands.PATH, *, source=None):
     """Return the rows by name. A row can leave out each field except its name."""
     rows = {}
-    for number, row in enumerate(json.loads(path.read_bytes(), object_pairs_hook=unique_object).get("operations", ()), 1):
+    raw = path.read_bytes() if source is None else source
+    for number, row in enumerate(json.loads(raw, object_pairs_hook=unique_object).get("operations", ()), 1):
         name = row.get("name")
         require(type(name) is str and name, f"operation row {number}: expected a name")
         require(name not in rows, f"operation {name}: the name occurs two times")
@@ -59,9 +63,22 @@ def load(path=commands.PATH):
 
 
 @lru_cache(maxsize=None)
+def _catalogue_source():
+    return commands.PATH.read_bytes()
+
+
+@lru_cache(maxsize=None)
 def known():
-    """Return the rows of this package."""
-    return load()
+    """Return the rows that this process loaded."""
+    return load(source=_catalogue_source())
+
+
+def current_contract():
+    """Check that the loaded contract source is still current before an effect."""
+    try:
+        return commands.PATH.read_bytes() == _catalogue_source()
+    except OSError:
+        return False
 
 
 def shown(value):
@@ -89,7 +106,60 @@ def form(row, side):
 def offered(row, side):
     """Return the inputs that one interface accepts, in the order of the row."""
     names = form(row, side).get("inputs")
-    return [item for item in row.get("inputs", ()) if names is None or item["name"] in names]
+    items = [item for item in row.get("inputs", ()) if names is None or item["name"] in names]
+    versions = row.get("versioning", {}).get("versions", {})
+    return [dict(item, choices=list(versions)) if item["name"] == "operation_version" and versions else item
+            for item in items]
+
+
+def version_metadata(row):
+    versioning = row.get("versioning")
+    if versioning is None:
+        return {}
+    versions = versioning["versions"]
+    return dict(capability_id=versioning["capability_id"], **{
+        f"{access}_versions": [name for name, spec in versions.items() if spec["access"] == access]
+        for access in ("read", "write", "dispatch")
+    })
+
+
+def version_help(row, side):
+    metadata = version_metadata(row)
+    if not metadata:
+        return ""
+    items = {item["name"]: item for item in offered(row, side)}
+    label = lambda name: items[name].get("option", name) if side == "terminal" else name
+    versions = row["versioning"]["versions"]
+    required = [
+        f"{label('operation_version')} {name} requires " + ", ".join(map(label, spec["required"])) + "."
+        for name, spec in versions.items() if spec["required"]
+    ]
+    selectors = ", ".join(f"{access} {', '.join(metadata[f'{access}_versions']) or 'none'}"
+                          for access in ("read", "write", "dispatch"))
+    default = row["versioning"].get("default")
+    omission = (f"Omitting {label('operation_version')} selects version {default}." if default else
+                f"Omit {label('operation_version')} for legacy behavior.")
+    return " ".join([f"Capability {metadata['capability_id']}. Supported versions: {selectors}.",
+                     *required, omission])
+
+
+def _version_inputs(row, given):
+    versioning = row.get("versioning")
+    if versioning is None:
+        return []
+    versions = versioning["versions"]
+    version = given.get("operation_version", versioning.get("default"))
+    if version is not None:
+        if not isinstance(version, str) or version not in versions:
+            return []  # The ordinary type and choice validators supply this error.
+        spec = versions[version]
+        allowed = {"operation_version", *spec["required"], *spec["optional"]}
+        return ([f"operation_version {version}: missing input {key}" for key in spec["required"] if key not in given]
+                + [f"operation_version {version}: input {key} is unavailable"
+                   for key in sorted(given.keys() - allowed)])
+    keys = {key for spec in versions.values() for key in (*spec["required"], *spec["optional"])}
+    legacy = {item["name"] for item in row["inputs"] if item.get("legacy", True)}
+    return [f"input {key} requires operation_version" for key in sorted(given.keys() & (keys - legacy))]
 
 
 def groups(row, side):
@@ -143,8 +213,13 @@ def inputs(name, given, side="library"):
         if key in accepted and "exclusive" in accepted[key]:
             exclusive.setdefault(accepted[key]["exclusive"], []).append(key)
     problems += [f"give only one of {', '.join(keys)}" for keys in exclusive.values() if len(keys) > 1]
+    problems += _version_inputs(row, given)
     require(not problems, "; ".join(problems))
-    return {key: item["default"] for key, item in accepted.items() if "default" in item} | given
+    defaults = {key: item["default"] for key, item in accepted.items() if "default" in item}
+    versioning = row.get("versioning", {})
+    if "operation_version" in accepted and versioning.get("default") is not None:
+        defaults["operation_version"] = versioning["default"]
+    return defaults | given
 
 
 def tool_schema(name):
@@ -156,19 +231,61 @@ def tool_schema(name):
             entry.update(minItems=item["nargs"], maxItems=item["nargs"])
         if "choices" in item:
             entry.get("items", entry)["enum"] = item["choices"]
-    return dict(type="object", properties=properties, required=required(row, "action_service"), additionalProperties=False)
+    schema = dict(type="object", properties=properties, required=required(row, "action_service"),
+                  additionalProperties=False)
+    if versioning := row.get("versioning"):
+        default = versioning.get("default")
+        if default is not None:
+            properties["operation_version"]["default"] = default
+        version_only = [item["name"] for item in offered(row, "action_service") if not item.get("legacy", True)]
+        clauses = []
+        if version_only and default is None:
+            clauses.append({"if": {"not": {"required": ["operation_version"]}},
+                            "then": {"not": {"anyOf": [{"required": [key]} for key in version_only]}}})
+        exclusive_groups = {}
+        for item in offered(row, "action_service"):
+            if group := item.get("exclusive"):
+                exclusive_groups.setdefault(group, []).append(item["name"])
+        for keys in exclusive_groups.values():
+            clauses.extend({"not": {"required": [left, right]}}
+                           for index, left in enumerate(keys) for right in keys[index + 1:])
+        for version, spec in versioning["versions"].items():
+            allowed = {"operation_version", *spec["required"], *spec["optional"]}
+            then = {"required": spec["required"]}
+            if excluded := [key for key in properties if key not in allowed]:
+                then["not"] = {"anyOf": [{"required": [key]} for key in excluded]}
+            selector = {"properties": {"operation_version": {"const": version}}}
+            if version != default:
+                selector["required"] = ["operation_version"]
+            clauses.append({"if": selector, "then": then})
+        schema["allOf"] = clauses
+    return schema
 
 
-def tool_list():
+def tool_list(*, store=None):
     """Return the tools of the action service. The form of a tool can state its own summary, effect and authorization."""
     result = []
     for tool, name in tools().items():
-        stated = dict(find(name), **form(find(name), "action_service"))
+        contract = find(name)
+        stated = dict(contract, **form(contract, "action_service"))
+        if stated.get("requires_project_graph"):
+            from . import project_graph
+
+            if store is None:
+                continue
+            try:
+                project_graph.owner_scope(store)
+            except (OSError, ValueError):
+                continue
         texts = [lead + stated[key][:1].upper() + stated[key][1:].rstrip(".") + "."
                  for key, lead in (("summary", ""), ("authorization", "Authorization: ")) if stated.get(key)]
-        result.append(dict(name=tool, description=" ".join(texts),
-                           inputSchema=tool_schema(name),
-                           annotations=dict(readOnlyHint=stated.get("effect") == "read", openWorldHint=False)))
+        if description := version_help(contract, "action_service"):
+            texts.append(description)
+        entry = dict(name=tool, description=" ".join(texts), inputSchema=tool_schema(name),
+                     annotations=dict(readOnlyHint=stated.get("effect") == "read", openWorldHint=False))
+        if metadata := version_metadata(stated):
+            entry["_meta"] = metadata
+        result.append(entry)
     return result
 
 
@@ -209,10 +326,55 @@ def statement(row, capabilities):
         result["inputs"] = [dict(item, type=item.get("type", "text"), required=bool(item.get("required"))) for item in row["inputs"]]
     if found := capabilities.get(row["name"]):
         result["capabilities"] = found
+    # Describe the callable boundary. Availability and consent still come from the project.
+    result["compatibility"] = version_metadata(row) or dict(read_versions=[], write_versions=[], dispatch_versions=[])
+    result["compatibility"]["legacy"] = True
+    result["contract_sources"] = dict(schema="contracts/engineering-commands.json",
+                                      vocabulary="contracts/vocabulary.json",
+                                      transport="harness/interface.py",
+                                      effect_policy="harness/policy.py")
     return result
 
 
-def contract(name=None):
+
+def contract_binding(store):
+    """Return the selected command contract's binding state and an internal binding pin."""
+    try:
+        if store is not None:
+            binding = project_binding(store.project)
+        elif os.environ.get("ENGINEERING_SKILLS_BINDING"):
+            binding = project_binding(project_root())
+        else:
+            binding = None
+        if binding is None:
+            return "unbound", None
+        raw = binding.read_bytes()
+        declared = json.loads(raw, object_pairs_hook=unique_object)
+        relative = Path(declared["runtime_path"])
+        require(relative.is_relative_to(Path(".engineering-skills", "runtime")) and ".." not in relative.parts,
+                "unsupported project runtime location")
+        runtime = binding.parent.parent / relative
+        manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
+        if runtime.resolve(strict=True) == ROOT and (
+                declared["code_sha256"]["contracts/engineering-commands.json"] == digest(_catalogue_source())
+                and declared["package_version"] == manifest["version"]):
+            return "contract_pinned", digest(raw)
+        return "different_runtime", None
+    except (OSError, KeyError, TypeError, ValueError):
+        return "unavailable", None
+
+
+def runtime_contract(store=None, *, binding_state=None):
+    """Identify the serving package and loaded contract without exposing local paths."""
+    if binding_state is None:
+        binding_state, _ = contract_binding(store)
+    contract = _catalogue_source()
+    manifest = json.loads((ROOT / "engineering-package.json").read_bytes())
+    return dict(package_version=manifest["version"], contract_version=1, contract_digest=digest(contract),
+                project_binding=binding_state, contract_current=current_contract(), encoding="json")
+
+
+def contract(name=None, *, store=None):
     """Return the contract of one operation or of each operation. It reads no journal and changes nothing."""
     from .capabilities import load as registered
 
@@ -224,7 +386,7 @@ def contract(name=None):
             capabilities.setdefault(operation, []).append(
                 {"id": ident, **{key: entry[key] for key in ("revision", "operation", "entry_point", "evidence", "inputs", "outputs")}})
     # A caller can change its reply without an effect on the next one.
-    return json.loads(json.dumps(dict(status="FOUND", version=1, total=len(rows),
+    return json.loads(json.dumps(dict(status="FOUND", version=1, total=len(rows), runtime=runtime_contract(store),
                                       operations=[statement(row, capabilities) for row in rows], other_catalogues=OTHER_CATALOGUES)))
 
 
@@ -235,6 +397,8 @@ def failed(name, value):
         return False  # Each reply reaches the goal of the command, also the reply on a blocked request.
     if name == "evaluate":
         return not value.get("applicable")
+    if name == "recall" and "operation_version" in value:
+        return status == "UNAVAILABLE"
     if name == "delegate":
         return status != "READY" and value.get("result") != "PASS"
     if name == "recover" and status == "INTERRUPTED":
@@ -406,7 +570,15 @@ def _workflow_usage(store, given, side):
 
     state = store.snapshot()
     require(policy.resolve(store, state)["harness"], "harness off")
-    return workflow_usage.report(store, state, request_id=given.get("request_id"), goal_id=given.get("goal_id"))
+    return workflow_usage.report(store, state, request_id=given.get("request_id"), goal_id=given.get("goal_id"),
+                                 cohort=given.get("cohort"), cohort_digest=given.get("cohort_digest"))
+
+
+def _workflow_feedback(store, given, side):
+    from . import workflow_feedback
+
+    return workflow_feedback.run(store, given["goal_id"], given["request_id"], notice_id=given.get("notice_id"),
+                                 stage=given.get("stage"), evidence_id=given.get("evidence_id"))
 
 
 def _capture(store, given, side):
@@ -416,9 +588,67 @@ def _capture(store, given, side):
 
 
 def _recall(store, given, side):
+    if version := given.get("operation_version"):
+        from . import disclosure
+
+        contract = find("recall")["versioning"]
+        reply = disclosure.recall(store, store.snapshot(), operation_version=version,
+                                  continuation=given["continuation"], group=given.get("group"),
+                                  record=given.get("record"), records=given.get("records"),
+                                  detail=given.get("detail"), after=given.get("after"))
+        return dict(reply, capability_id=contract["capability_id"],
+                    encoding=contract["versions"][version]["encoding"])
     return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
                                   after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"),
                                   tool=form(find("recall"), side).get("tool"))
+
+
+def _project_inventory(store, given, side):
+    from . import project_inventory
+
+    given.pop("operation_version", None)
+    return project_inventory.read(store, ident=given.pop("id", None), **given)
+
+
+def _project_impact(store, given, side):
+    from . import project_inventory
+
+    given.pop("operation_version", None)
+    return project_inventory.impact(store, ident=given.pop("id"), **given)
+
+
+def _project_inventory_refresh(store, given, side):
+    from . import project_inventory
+
+    return project_inventory.refresh(store, given["update_id"])
+
+
+def _project_graph_trace(store, given, side):
+    from . import project_graph_trace
+
+    given.pop("operation_version", None)
+    root = given.pop("data" if side == "terminal" else "root")
+    return project_graph_trace.trace(store, root=root, **given)
+
+
+def _project_hook_evidence(store, given, side):
+    from . import project_hooks
+
+    given.pop("operation_version", None)
+    return project_hooks.read(store, given["event"])
+
+
+def _project_roadmap(store, given, side):
+    from . import project_roadmap
+
+    given.pop("operation_version", None)
+    return project_roadmap.read(store, ident=given.pop("id", None), **given)
+
+
+def _project_roadmap_refresh(store, given, side):
+    from . import project_roadmap
+
+    return project_roadmap.refresh(store, given["assertion_digest"])
 
 
 def _delegate(store, given, side):
@@ -446,6 +676,7 @@ def _procedure(name, *places):
 
 RUN = {
     "workflow-usage": _workflow_usage,
+    "workflow-feedback": _workflow_feedback,
     "capture": _capture,
     "control": _control,
     "budget": _budget,
@@ -468,13 +699,20 @@ RUN = {
     "execute": _execute,
     "status": _status,
     "recall": _recall,
+    "project-inventory": _project_inventory,
+    "project-impact": _project_impact,
+    "project-inventory-refresh": _project_inventory_refresh,
+    "project-graph-trace": _project_graph_trace,
+    "project-hook-evidence": _project_hook_evidence,
+    "project-roadmap": _project_roadmap,
+    "project-roadmap-refresh": _project_roadmap_refresh,
     "record": lambda store, given, side: operations.record_work(store, given["data"]),
     "delegate": _delegate,
     "cancel": lambda store, given, side: operations.job_action(store, "cancel", given["request_id"]),
     "resume": _resume,
     "recover": lambda store, given, side: operations.job_action(store, "recover", given["request_id"], force=given.get("force", False)),
     "summary": _summary,
-    "contract": lambda store, given, side: contract(given.get("name")),
+    "contract": lambda store, given, side: contract(given.get("name"), store=store),
     "procedure.inspect": _procedure("inspect", "request_id"),
     "procedure.stage": _procedure("stage", "request_id", "data"),
     "procedure.catalogue": _procedure("catalogue"),

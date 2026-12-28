@@ -201,12 +201,96 @@ class TestSandbox(unittest.TestCase):
                 sandbox.run(self.tree, [self.test_id])
         invoke.assert_not_called()
 
+    def test_only_the_project_uv_runtime_can_supply_the_two_mounts(self):
+        home, env = self.root / 'user', self.root / '.venv'
+        (env / 'bin').mkdir(parents=True)
+        link = env / 'bin/python'
+        with mock.patch.object(Path, 'home', return_value=home), mock.patch.object(sandbox, 'ROOT', self.root), \
+                mock.patch.object(sys, 'prefix', str(env)):
+            for name in ('cpython-3.11.14-linux-x86_64-gnu', 'cpython-3.13.10-linux-aarch64-musl',
+                         'cpython-3.14.1-linux-riscv64-gnu'):
+                base = home / '.local/share/uv/python' / name
+                (base / 'bin').mkdir(parents=True)
+                exe = base / 'bin/python'
+                exe.touch()
+                link.symlink_to(exe)
+                with mock.patch.object(sys, '_base_executable', str(exe)):
+                    self.assertFalse(sandbox.project_uv_runtime(base))  # no library
+                    (base / 'lib').symlink_to(home)
+                    self.assertFalse(sandbox.project_uv_runtime(base))  # unrelated mount
+                    (base / 'lib').unlink()
+                    (base / 'lib').mkdir()
+                    self.assertTrue(sandbox.project_uv_runtime(base))
+                    with mock.patch.object(sys, 'prefix', str(home)):
+                        self.assertFalse(sandbox.project_uv_runtime(base))
+                    link.unlink()
+                    self.assertFalse(sandbox.project_uv_runtime(base))
+                    self.assertFalse(sandbox.project_uv_runtime(home / name))
+
+    def bound_runtime(self):
+        project = self.root / "project"
+        state = project / ".engineering-skills"
+        runtime = state / "runtime" / "test-version"
+        (runtime / "kb").mkdir(parents=True)
+        binding = dict(code_binding_version=1, scope="project", package_version="test",
+                       runtime_path=runtime.relative_to(project).as_posix())
+        (runtime / "engineering-package.json").write_text(json.dumps({"version": "test"}))
+        path = state / "binding.json"
+        path.write_text(json.dumps(binding))
+        return project, runtime, path, binding
+
+    def test_bound_runtime_checks_project_and_runtime_identity(self):
+        project, runtime, path, binding = self.bound_runtime()
+        with mock.patch.object(sandbox, "ROOT", runtime):
+            self.assertEqual(sandbox.environment_root(), project)
+            for fields in ({"scope": "user"}, {"runtime_path": runtime.with_name("other").relative_to(project).as_posix()},
+                           {"package_version": "other"}, {"code_binding_version": 2}):
+                with self.subTest(fields=fields):
+                    path.write_text(json.dumps(binding | fields))
+                    with self.assertRaisesRegex(sandbox.SandboxUnavailable, "does not pin"):
+                        sandbox.environment_root()
+            path.unlink()
+            target = project / "other.json"
+            target.write_text(json.dumps(binding))
+            path.symlink_to(target)
+            with self.assertRaisesRegex(sandbox.SandboxUnavailable, "direct file"):
+                sandbox.environment_root()
+
+    def test_bound_launcher_runs_test_with_project_environment_only(self):
+        self.host_runtime()
+        (self.tree / "tests/test_sample.py").write_text(
+            "from pathlib import Path\nimport unittest\n"
+            "class Marker(unittest.TestCase):\n"
+            "    def test_example(self):\n"
+            "        with self.assertRaises(OSError):\n"
+            f"            Path({str(self.marker)!r}).write_text('escaped')\n"
+        )
+        project, runtime, path, _ = self.bound_runtime()
+        (project / ".venv").symlink_to(Path(sys.prefix).resolve(), target_is_directory=True)
+        adapter = KB.parent / "installers/multiclient/adapter/run.py"
+        (path.parent / "run.py").write_bytes(adapter.read_bytes())
+        for name in ("loop_sandbox.py", "loop_custody.py", "paths.py"):
+            (runtime / "kb" / name).write_bytes((KB / name).read_bytes())
+        (runtime / "kb/probe.py").write_text(
+            "import sys, loop_sandbox\n"
+            "result = loop_sandbox.run(sys.argv[1], [sys.argv[2]])\n"
+            "print(result.isolation, result.outcomes, result.stderr)\n"
+            "raise SystemExit(result.returncode)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", str(path.parent / "run.py"), "kb/probe.py", str(self.tree), self.test_id],
+            cwd=project, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn("passed", result.stdout)
+        self.assertFalse(self.marker.exists())
+
     def host_runtime(self):
         try:
             backend = sandbox.available()[0]
         except sandbox.SandboxUnavailable as error:
             self.skipTest(str(error))
-        if backend == str(sandbox.BWRAP) and not any(
+        if backend == str(sandbox.BWRAP) and not sandbox.project_uv_runtime(Path(sys.base_prefix).resolve()) and not any(
                 Path(sys.base_prefix).resolve().is_relative_to(root) for root in ('/usr', '/opt')):
             # Exercise the real refusal before testing the supported system interpreter fixture.
             with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'outside supported system directories'):

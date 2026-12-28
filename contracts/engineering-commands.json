@@ -414,26 +414,159 @@
       "id": "dreamon",
       "slash": "/eng_sk_dreamon",
       "handler": "dreamon",
-      "description": "Turn the improvement of an area on or off, start an iteration, and show its state, its proposals and its statistics.",
+      "description": "Run or inspect DreamOn stages. Use area controls for earlier workflows and export for HTML.",
       "menu_choices": "DreamOn: improve the engine, the project, the memory or the knowledge bases.",
       "scopes": ["project"],
-      "result_fields": ["areas", "running", "log", "missing"],
+      "result_fields": ["status", "saved", "effective", "automatic_full", "legacy", "source", "readers", "missing", "remaining", "current", "resources", "last_stop", "stages", "assistance", "assistance_saved", "assistance_channel", "assistance_usage"],
       "recovery": "/eng_sk_dreamon status",
       "host_routes": ["terminal", "prompt-hook", "menu"],
       "model_use": "The local command handler requests zero model calls.",
       "chat_model_use": "UNKNOWN",
-      "authority": "The operator uses the local CLI for writes. The prompt hook returns a preview.",
+      "authority": "The operator launches writes in the local terminal. Only a current interactive terminal confirmation permits a DreamOn loop. The prompt hook returns a preview for writes.",
       "routes": [
-        {"action": "status", "suffix": "status", "summary": "Show for each area: on or off, the last iteration, the issues with the highest count and the change of the last iteration. Show the waiting entries of each reader of the project log. The command writes nothing."},
-        {"action": "on", "suffix": "on", "argument": "area", "example": "engine", "effect": "write", "summary": "Turn the improvement of one area on: engine, project, memory or knowledge. The command starts no iteration. Each area is off until this command."},
-        {"action": "off", "suffix": "off", "argument": "area", "example": "engine", "effect": "write", "summary": "Turn the improvement of one area and its automatic mode off. Each file stays, and a running iteration goes on to its end."},
-        {"action": "run", "suffix": "run", "argument": "area", "example": "engine", "effect": "write", "summary": "Start one iteration of an area that is on, or continue its unfinished iteration. The command starts no agent. The reply gives the next command."},
-        {"action": "auto_on", "suffix": "auto on", "argument": "area", "example": "engine", "effect": "write", "summary": "Let the prompt hook and the session hook collect the events and compact the project log. Both steps are programs and send no model request. The command needs an area that is on and the event capture."},
-        {"action": "auto_off", "suffix": "auto off", "argument": "area", "example": "engine", "effect": "write", "summary": "End the automatic mode of one area. The area stays on."},
-        {"action": "review", "suffix": "review", "summary": "Show each proposal with its evidence, its test, its expected gain and one case against it. The field missing names each absent part. The command writes nothing."},
-        {"action": "stats", "suffix": "stats", "effect": "write", "summary": "Show the measures of the iterations, the improvements and the regressions, and write one local HTML page."},
-        {"action": "share_patch", "suffix": "share patch", "effect": "write", "record": true, "summary": "Show the fields of the record. With the record, write a patch file from a reviewed COMMON change after a privacy test."},
-        {"action": "share_pr", "suffix": "share pr", "effect": "write", "record": true, "summary": "Show the fields of the record. With the record, show the exact text and diff, and open or prepare the pull request after the approval of the user. The command pushes nothing."}
+        {"action": "prepare", "suffix": "prepare", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef correction.patch failure=test_issue.Case.test_retry", "effect": "write", "summary": "Prepare one correction for a manual iteration and name its checks.", "mode": "stage"},
+        {"action": "memory-decision", "suffix": "memory-decision", "argument": "dreamon_options", "example": "0123456789abcdef0123456789abcdef reject", "effect": "write", "summary": "Record an explicit decision on one memory proposal in the original session.", "mode": "stage"},
+        {"action": "authorize", "suffix": "authorize", "argument": "dreamon_options", "example": "proposal.json", "effect": "write", "summary": "Review the exact correction and grant its scope through the local terminal.", "mode": "stage"},
+        {"action": "run", "effect": "write", "summary": "Run or resume one iteration and return its report.", "mode": "stage"},
+        {"action": "run", "suffix": "run", "effect": "write", "summary": "Run or resume one iteration and return its report.", "mode": "stage"},
+        {"action": "run", "suffix": "run --iterations", "argument": "dreamon_options", "example": "2", "effect": "write", "summary": "Run at most the specified number of iterations after interactive user confirmation.", "mode": "stage"},
+        {"action": "run", "suffix": "run --until-idle", "effect": "write", "summary": "Run distinct eligible iterations until idle or another stop condition after interactive user confirmation.", "mode": "stage"},
+        {"action": "run", "suffix": "run", "argument": "dreamon_options", "example": "--area engine", "extra_examples": ["--finding 0123456789abcdef0123456789abcdef"], "effect": "write", "summary": "Run or resume one iteration for an area or one exact finding.", "mode": "stage"},
+        {"action": "on", "suffix": "on", "effect": "write", "summary": "Enable continuous operation without starting an iteration.", "mode": "stage"},
+        {"action": "on", "suffix": "on", "argument": "dreamon_options", "example": "analyse engine", "effect": "write", "summary": "Enable continuous operation for an area or enable a stage for the project or area.", "mode": "stage", "extra_examples": ["--area memory", "agents", "assist-investigate", "assist-propose", "assist-fix", "ask-assist-fix"]},
+        {"action": "off", "suffix": "off", "effect": "write", "summary": "Stop automatic triggers and preserve recoverable progress.", "mode": "stage"},
+        {"action": "off", "suffix": "off", "argument": "dreamon_options", "example": "propose engine", "effect": "write", "summary": "Stop automatic operation for an area or disable a stage for the project or area.", "mode": "stage", "extra_examples": ["--area memory", "agents", "assist-investigate", "assist-propose", "assist-fix"]},
+        {"action": "capture", "suffix": "capture", "argument": "dreamon_options", "example": "engine", "effect": "write", "summary": "Capture available activity and pending events once.", "mode": "stage"},
+        {"action": "consolidate", "suffix": "consolidate", "argument": "dreamon_options", "example": "engine", "effect": "write", "summary": "Consolidate existing records once.", "mode": "stage"},
+        {"action": "analyse", "suffix": "analyse", "argument": "dreamon_options", "example": "engine", "effect": "write", "summary": "Analyse existing consolidated evidence once.", "mode": "stage"},
+        {"action": "propose", "suffix": "propose", "argument": "dreamon_options", "example": "engine", "effect": "write", "summary": "Investigate findings and prepare proposals once.", "mode": "stage"},
+        {"action": "implement", "suffix": "implement", "argument": "dreamon_options", "example": "engine", "effect": "write", "summary": "Apply eligible proposals and verify their effects once.", "mode": "stage"},
+        {"action": "fix", "suffix": "fix", "argument": "dreamon_options", "example": "engine", "effect": "write", "summary": "Use the same implementation path and checks as implement.", "mode": "stage"},
+        {"action": "status", "suffix": "status", "argument": "dreamon_options", "example": "engine", "summary": "Show saved and effective settings, sources, stage, remaining resources, reader positions, unresolved work and stop reasons.", "mode": "stage"},
+        {"action": "review", "suffix": "review", "argument": "dreamon_options", "example": "engine", "summary": "Inspect private observations, remedies, missing evidence and decisions. Use --assignment ID to read one current task and its return fields.", "mode": "stage"},
+        {"action": "stats", "suffix": "stats", "argument": "dreamon_options", "example": "engine", "summary": "Read measurements, coverage, expenditure and changes without exporting a file.", "mode": "stage"},
+        {"action": "report", "suffix": "report", "summary": "Render cumulative evidence in Markdown and JSON.", "mode": "stage"},
+        {"action": "report", "suffix": "report", "argument": "dreamon_options", "example": "engine", "extra_examples": ["analyse engine", "0123456789abcdef0123456789abcdef"], "summary": "Render existing evidence for an area, named stage or recorded iteration ID in Markdown and JSON.", "mode": "stage"},
+        {"action": "status", "suffix": "area status", "summary": "Show for each area: on or off, the last iteration, the issues with the highest count and the change of the last iteration. Show the waiting entries of each reader of the project log. The command writes nothing.", "mode": "area"},
+        {"action": "on", "suffix": "area on", "argument": "area", "example": "engine", "effect": "write", "summary": "Turn the improvement of one area on: engine, project, memory or knowledge. The command starts no iteration. Each area is off until this command.", "mode": "area"},
+        {"action": "off", "suffix": "area off", "argument": "area", "example": "engine", "effect": "write", "summary": "Turn the improvement of one area and its automatic mode off. Each file stays, and a running iteration goes on to its end.", "mode": "area"},
+        {"action": "run", "suffix": "area run", "argument": "area", "example": "engine", "effect": "write", "summary": "Start one iteration of an area that is on, or continue its unfinished iteration. The command starts no agent. The reply gives the next command.", "mode": "area"},
+        {"action": "auto_on", "suffix": "area auto on", "argument": "area", "example": "engine", "effect": "write", "summary": "Let the prompt hook and the session hook collect the events and compact the project log. Both steps are programs and send no model request. The command needs an area that is on and the event capture.", "mode": "area"},
+        {"action": "auto_off", "suffix": "area auto off", "argument": "area", "example": "engine", "effect": "write", "summary": "End the automatic mode of one area. The area stays on.", "mode": "area"},
+        {"action": "review", "suffix": "area review", "summary": "Show each proposal with its evidence, its test, its expected gain and one case against it. The field missing names each absent part. The command writes nothing.", "mode": "area"},
+        {"action": "stats", "suffix": "export stats", "effect": "write", "summary": "Export legacy iteration statistics to one local HTML page.", "mode": "area"},
+        {"action": "share_patch", "suffix": "area share patch", "effect": "write", "record": true, "summary": "Show the fields of the record. With the record, write a patch file from a reviewed COMMON change after a privacy test.", "mode": "area"},
+        {"action": "share_pr", "suffix": "area share pr", "effect": "write", "record": true, "summary": "Show the fields of the record. With the record, show the exact text and diff, and open or prepare the pull request after the approval of the user. The command pushes nothing.", "mode": "area"}
+      ]
+    },
+    {
+      "id": "memory",
+      "slash": "/eng_sk_memory",
+      "handler": "memory",
+      "description": "Measure journal coverage and memory use.",
+      "menu_choices": "Measure journal coverage and memory use.",
+      "scopes": [
+        "project"
+      ],
+      "result_fields": [
+        "direct",
+        "managed",
+        "collector", "scope", "read_timing", "later_references", "capture_diagnostics", "gaps"
+      ],
+      "recovery": "/eng_sk_help memory",
+      "host_routes": [
+        "terminal",
+        "menu"
+      ],
+      "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
+      "authority": "Use the local terminal. The prompt hook cannot deliver private records.",
+      "routes": [
+        {
+          "action": "stats",
+          "suffix": "stats",
+          "summary": "Count journal records and memory opportunities."
+        },
+        {
+          "action": "report",
+          "suffix": "report",
+          "summary": "Trace missing evidence and decisions in this session."
+        }
+      ]
+    },
+    {
+      "id": "knowledge",
+      "slash": "/eng_sk_knowledge",
+      "handler": "knowledge",
+      "description": "Diagnose gaps and control knowledge acquisition.",
+      "menu_choices": "Diagnose gaps and control knowledge acquisition.",
+      "scopes": [
+        "project"
+      ],
+      "result_fields": [
+        "status",
+        "counts",
+        "gaps",
+        "settings"
+      ],
+      "recovery": "/eng_sk_help knowledge",
+      "host_routes": [
+        "terminal",
+        "menu"
+      ],
+      "model_use": "The local command handler requests zero model calls.",
+      "chat_model_use": "UNKNOWN",
+      "authority": "Use the local terminal. The prompt hook cannot deliver private records.",
+      "routes": [
+        {
+          "action": "gaps",
+          "suffix": "gaps",
+          "summary": "List evidence gaps without launching research."
+        },
+        {
+          "action": "investigate",
+          "suffix": "investigate",
+          "summary": "Check a requirement and propose research without external search.",
+          "effect": "write",
+          "record": true
+        },
+        {
+          "action": "search",
+          "suffix": "search",
+          "summary": "Request one authorized search page without integration.",
+          "effect": "write",
+          "record": true
+        },
+        {
+          "action": "improve",
+          "suffix": "improve",
+          "summary": "Process one authorized knowledge request once.",
+          "effect": "write",
+          "record": true
+        },
+        {
+          "action": "integrate",
+          "suffix": "integrate",
+          "summary": "Apply the exact reviewed candidate to private knowledge.",
+          "effect": "write",
+          "record": true
+        },
+        {
+          "action": "verify",
+          "suffix": "verify",
+          "summary": "Check local retrieval against the original question.",
+          "record": true
+        },
+        {
+          "action": "stats",
+          "suffix": "stats",
+          "summary": "Count saved requests and attempts."
+        },
+        {
+          "action": "report",
+          "suffix": "report",
+          "summary": "Read coverage, continuation and unresolved needs."
+        }
       ]
     }
   ],
@@ -459,11 +592,15 @@
       "authorization": "The local user who owns the project state. The harness must be on.",
       "inputs": [
         {"name": "request_id", "type": "text", "required": false, "option": "--request-id", "exclusive": "filter", "found_by": ["recall"]},
-        {"name": "goal_id", "type": "text", "required": false, "option": "--goal-id", "exclusive": "filter"}
+        {"name": "goal_id", "type": "text", "required": false, "option": "--goal-id", "exclusive": "filter"},
+        {"name": "cohort", "type": "text", "required": false, "option": "--cohort", "exclusive": "filter"},
+        {"name": "cohort_digest", "type": "text", "required": false, "option": "--cohort-digest"}
       ],
-      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "uses", "proposals", "missing_coverage"]},
+      "reply": {"fields": ["scope", "submissions", "routes", "operations", "dispatch_usage", "uses", "read_timing", "decision_coverage", "reported_revisions", "proposals", "missing_coverage"], "varies": "a pinned cohort adds declared_comparison"},
       "refusals": [
-        {"when": "the harness is off", "reason": "harness off"}
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the cohort ID or SHA-256 is missing", "reason": "comparison requires cohort ID and SHA-256"},
+        {"when": "the pinned declaration changed", "reason": "declared comparison digest changed"}
       ],
       "reads": ["journal", "policy", "project files"],
       "interfaces": {
@@ -473,26 +610,51 @@
       }
     },
     {
+      "name": "workflow-feedback",
+      "summary": "offer one scoped recovery read or record the receiver's advice acknowledgment",
+      "effect": "write",
+      "authorization": "The local user who owns the current project, goal, request and session. The harness must be on.",
+      "inputs": [
+        {"name": "goal_id", "type": "text", "required": true, "option": "--goal-id"},
+        {"name": "request_id", "type": "text", "required": true, "option": "--request-id"},
+        {"name": "notice_id", "type": "text", "required": false, "option": "--notice-id"},
+        {"name": "stage", "type": "text", "required": false, "option": "--stage", "choices": ["shown", "understood", "used", "rejected", "corrected", "verified"]},
+        {"name": "evidence_id", "type": "text", "required": false, "option": "--evidence-id"}
+      ],
+      "reply": {"fields": ["status"], "varies": "an actionable notice or a scoped acknowledgment receipt"},
+      "refusals": [
+        {"when": "the harness is off", "reason": "harness off"},
+        {"when": "the notice belongs to another caller", "reason": "feedback notice does not belong to this caller"}
+      ],
+      "reads": ["journal", "policy"],
+      "writes": ["local journal notice and receipts"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk workflow-feedback"},
+        "action_service": {"absent": "It records an acknowledgment from the owner of the current session."},
+        "library": {}
+      }
+    },
+    {
       "name": "capture",
       "summary": "turn the event capture on or off, show it, and turn events into entries of the project log",
       "effect": "write",
-      "authorization": "The local user who owns the project state. It writes below _local and .engineering-skills of the project only.",
+      "authorization": "The local user who owns the project state. Project capture writes local event and log files. The detached collector also writes private receipts in project state.",
       "inputs": [
-        {"name": "mode", "type": "text", "required": true, "argument": true, "choices": ["on", "off", "status", "collect", "check"], "help": "on creates the absent files; off keeps each file; collect adds the new events to the project log; check reads a reply of the assistant from standard input"},
+        {"name": "mode", "type": "text", "required": true, "argument": true, "choices": ["on", "off", "status", "collect", "check", "todo"], "help": "on creates the absent files; off keeps each file; collect adds the new events to the project log; check reads an assistant reply from standard input. todo shows the current failure list"},
         {"name": "log", "type": "text", "required": false, "option": "--log", "help": "with on: folder of the project log below _local. The default is _local/project-log"},
         {"name": "transcript", "type": "text", "required": false, "option": "--transcript", "help": "with collect: client transcript whose last reply the command checks"},
         {"name": "before", "type": "text", "required": false, "option": "--before", "help": "with --transcript: time that leaves out each later reply"},
         {"name": "compact", "type": "flag", "required": false, "option": "--compact", "help": "with collect: compact the project log after the collection"},
         {"name": "reply", "type": "text", "required": false, "stdin": true, "note": "with check: the text of the reply"}
       ],
-      "reply": {"fields": ["capture", "events", "path", "log", "waiting", "last_submission"], "varies": "collect gives collected, kinds, log and waiting. collect --compact adds compaction. check gives total, findings, orders_read and logged"},
+      "reply": {"fields": ["capture", "events", "path", "log", "waiting", "last_submission", "collector"], "varies": "collect gives collected, kinds, log and waiting. collect --compact adds compaction. check gives total, findings, orders_read and logged"},
       "refusals": [
         {"when": "the folder stands outside _local", "reason": "project log must stay under _local"},
         {"when": "collect runs and the setting names no project log", "reason": "the capture setting names no project log. eng_sk capture on --log FOLDER sets it"}
       ],
-      "reads": ["capture setting", "capture file", "project log", "client transcript"],
+      "reads": ["capture setting", "capture file", "project log", "client transcript", "private collector receipts"],
       "interfaces": {
-        "terminal": {"command": "eng_sk capture on|off|status|collect|check"},
+        "terminal": {"command": "eng_sk capture on|off|status|collect|check|todo"},
         "action_service": {"absent": "The owner sets the capture at the trusted terminal."},
         "library": {}
       }
@@ -662,7 +824,7 @@
       "effect": "write",
       "authorization": "The local user who owns the project state. A record with the field action needs a typed confirmation at an interactive terminal.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the decision with event_id, and with disposition or action"}
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the decision with event_id, and with disposition or action. handoff_issue takes a scoped preparation receipt. handoff_withdraw takes its current assignment_id and revision. project_graph_scope selects all eligible tracked files, either with an empty prior policy or its exact current digest"}
       ],
       "refusals": [
         {"when": "the project policy names no stage operator", "reason": "project stage control unavailable"},
@@ -721,7 +883,7 @@
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the report request"},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the report request, optionally including engineering_review with inventory, items, purpose and evidence"},
         {"name": "view", "type": "text", "required": false, "option": "--view", "choices": ["json", "markdown"], "default": "json"}
       ],
       "reply": {"fields": ["status"]},
@@ -738,6 +900,12 @@
     },
     {
       "name": "plan",
+      "navigation": {
+        "skill": "skills/engineering-discussion/SKILL.md",
+        "code": "harness/planning.py",
+        "test": "tests/test_planning.py",
+        "instruction": "docs/harness.md#compare-engineering-procedures"
+      },
       "summary": "compare decision routes from JSON on stdin",
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on.",
@@ -920,7 +1088,7 @@
       "authorization": "The local user who owns the project state. The harness must be on.",
       "inputs": [
         {"name": "operation", "type": "text", "required": true, "argument": true, "found_by": ["procedure.find", "recall"]},
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the request: request_id and input, with conditions, output_path, previous_digest, stage_ref, recheck and questions when they apply"}
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "the request: request_id and input, with conditions, procedure_search, output_path, previous_digest, stage_ref, recheck and questions when they apply"}
       ],
       "reply": {"fields": ["status"], "varies": "a job record holds further fields for its state"},
       "refusals": [
@@ -942,7 +1110,7 @@
       "authorization": "The local user who owns the project state. The harness must be on. The active procedure, its components, the policy and each goal are checked again before the run. The reply gives a stored verified result without a run, also with the harness off.",
       "inputs": [
         {"name": "operation", "type": "text", "required": false, "argument": true, "found_by": ["procedure.find", "recall"]},
-        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the request: request_id and input, with conditions, output_path, previous_digest, stage_ref, recheck and questions when they apply"},
+        {"name": "data", "type": "object", "required": false, "stdin": true, "note": "the request: request_id and input, with conditions, procedure_search, output_path, previous_digest, stage_ref, recheck and questions when they apply"},
         {"name": "request_id", "type": "text", "required": false, "found_by": ["recall"], "note": "the ID of a prepared request"},
         {"name": "response_mode", "type": "text", "required": false, "choices": ["compact", "full"], "default": "full", "note": "compact gives the reply of the operation summary"}
       ],
@@ -989,8 +1157,24 @@
     },
     {
       "name": "recall",
-      "summary": "find earlier work on the object that a request names, with its context",
+      "summary": "find earlier work on the object that a request names, with its context, or expand a pinned hook interpretation",
       "effect": "read",
+      "versioning": {
+        "capability_id": "scoped-recall",
+        "versions": {
+          "1": {
+            "access": "read",
+            "encoding": "json",
+            "required": ["continuation"],
+            "optional": ["group", "record", "records", "detail", "after"],
+            "reply": {
+              "fields": ["status", "capability_id", "operation_version", "encoding", "task_revision", "records", "total", "has_more", "selection", "delivered_ids"],
+              "optional": ["next", "omitted_excerpts"],
+              "unavailable": ["status", "capability_id", "operation_version", "encoding", "reason"]
+            }
+          }
+        }
+      },
       "authorization": "The local user who owns the project state. The harness must be on. A match gives no permission.",
       "inputs": [
         {"name": "text", "type": "text", "required": false, "argument": true, "help": "request text, or - for standard input. Without it, the reply gives each task"},
@@ -998,7 +1182,13 @@
         {"name": "operation", "type": "text", "required": false, "option": "--operation", "help": "operation of the request, for the owner rules"},
         {"name": "task", "type": "text", "required": false, "option": "--task", "help": "request ID of the current task"},
         {"name": "limit", "type": "count", "required": false, "option": "--limit", "help": "number of references of one page, or all. The default is 40 for the documents, 40 for the helpers and 200 for the other sources"},
-        {"name": "after", "type": "text", "required": false, "option": "--after", "help": "cursor of the previous page"}
+        {"name": "after", "type": "text", "required": false, "option": "--after", "help": "cursor of the previous page"},
+        {"name": "operation_version", "type": "text", "required": false, "option": "--operation-version", "help": "select the contract version explicitly"},
+        {"name": "continuation", "type": "text", "legacy": false, "required": false, "option": "--continuation", "help": "opaque handle returned by the prompt hook"},
+        {"name": "group", "type": "text", "legacy": false, "required": false, "option": "--group", "exclusive": "continuation-view", "help": "expand a named group of the pinned result"},
+        {"name": "record", "type": "text", "legacy": false, "required": false, "option": "--record", "exclusive": "continuation-view", "help": "open one exact record from the pinned result"},
+        {"name": "records", "type": "list", "legacy": false, "required": false, "option": "--records", "exclusive": "continuation-view", "repeat": true, "help": "open a selected batch by exact record IDs"},
+        {"name": "detail", "type": "text", "legacy": false, "required": false, "option": "--detail", "choices": ["titles", "full"], "help": "choose titles only or full pinned records"}
       ],
       "reply": {"fields": ["status", "total", "offset", "references", "sources", "required", "context", "next"]},
       "refusals": [
@@ -1011,6 +1201,259 @@
         "terminal": {"command": "eng_sk recall TEXT"},
         "action_service": {"tool": "eng_sk_recall"},
         "library": {}
+      }
+    },
+    {
+      "name": "project-inventory",
+      "summary": "read project coverage, coherence, pinned records or exact source",
+      "effect": "read",
+      "versioning": {"capability_id": "project-inventory", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["mode", "id", "path", "kind", "limit", "after", "command", "expected_revision", "expected_digest"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]}}}},
+      "authorization": "Use the current owner-private project graph scope",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {"name": "mode", "type": "text", "option": "--mode", "required": false, "choices": ["coverage", "records", "record", "edge", "source", "coherence"]},
+        {"name": "id", "type": "text", "option": "--id", "required": false},
+        {"name": "path", "type": "text", "option": "--path", "required": false},
+        {"name": "kind", "type": "text", "option": "--kind", "required": false},
+        {"name": "command", "type": "text", "option": "--command", "required": false, "help": "exact command operation for coherence mode"},
+        {"name": "expected_revision", "type": "text", "option": "--expected-revision", "required": false, "help": "saved source record revision"},
+        {"name": "expected_digest", "type": "text", "option": "--expected-digest", "required": false, "help": "saved source bytes SHA-256"},
+        {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "positive requested record count per page; byte or time limits can return fewer with a continuation"},
+        {"name": "after", "type": "text", "option": "--after", "required": false, "help": "opaque continuation returned by the producer"}
+      ],
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]},
+      "refusals": [],
+      "reads": ["owner-private project inventory", "permitted project sources"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-inventory"},
+        "action_service": {"tool": "eng_sk_project_inventory"},
+        "library": {}
+      }
+    },
+    {
+      "name": "project-impact",
+      "summary": "trace current project inventory evidence forward or reverse",
+      "effect": "read",
+      "versioning": {"capability_id": "project-impact", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["id", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]}}}},
+      "authorization": "Use the current owner-private project graph scope",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {"name": "id", "type": "text", "argument": true, "required": true},
+        {"name": "direction", "type": "text", "option": "--direction", "required": false, "choices": ["forward", "reverse"]},
+        {"name": "depth", "type": "integer", "option": "--depth", "required": false},
+        {"name": "work", "type": "integer", "option": "--work", "required": false},
+        {"name": "relations", "type": "list", "option": "--relations", "required": false, "repeat": true},
+        {"name": "candidates", "type": "flag", "option": "--candidates", "required": false},
+        {"name": "limit", "type": "integer", "option": "--limit", "required": false, "help": "maximum edges returned by this traversal page"},
+        {"name": "nodes", "type": "integer", "option": "--nodes", "required": false},
+        {"name": "examined", "type": "integer", "option": "--examined", "required": false},
+        {"name": "reply_bytes", "type": "integer", "option": "--reply-bytes", "required": false},
+        {"name": "milliseconds", "type": "integer", "option": "--milliseconds", "required": false},
+        {"name": "path_targets", "type": "list", "option": "--path-targets", "required": false, "repeat": true},
+        {"name": "path_work", "type": "integer", "option": "--path-work", "required": false},
+        {"name": "database_work", "type": "integer", "option": "--database-work", "required": false},
+        {"name": "after", "type": "text", "option": "--after", "required": false, "help": "opaque continuation returned by the producer"}
+      ],
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "scope_current", "has_more"]},
+      "refusals": [],
+      "reads": ["owner-private project inventory"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-impact ID"},
+        "action_service": {"tool": "eng_sk_project_impact"},
+        "library": {}
+      }
+    },
+    {
+      "name": "project-inventory-refresh",
+      "summary": "publish a checked inventory refresh from authorized project sources",
+      "effect": "write",
+      "authorization": "Local owner with an existing private project graph scope and an authorized update ID",
+      "inputs": [
+        {"name": "update_id", "type": "text", "argument": true, "required": true}
+      ],
+      "reply": {"fields": ["status", "member", "generation", "digest"]},
+      "refusals": [],
+      "reads": ["owner-private scope", "project sources", "approved optional code snapshot"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-inventory-refresh UPDATE_ID"},
+        "action_service": {"absent": "The local operator publishes project inventory snapshots through the terminal."},
+        "library": {"absent": "Call the project graph owner publication coordinator directly."}
+      }
+    },
+    {
+      "name": "project-graph-trace",
+      "summary": "trace exact authorized relationships across compatible inventory, roadmap and original journal records",
+      "effect": "read",
+      "versioning": {"capability_id": "project-graph-trace", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["data", "root", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more"]}}}},
+      "authorization": "Use a current private project graph scope and an exact typed root",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "root reference with project, owner, kind, id, revision and digest"},
+        {"name": "root", "type": "object", "required": true, "note": "root reference with project, owner, kind, id, revision and digest"},
+        {"name": "direction", "type": "text", "option": "--direction", "required": false, "choices": ["forward", "reverse"]},
+        {"name": "depth", "type": "integer", "option": "--depth", "required": false},
+        {"name": "work", "type": "integer", "option": "--work", "required": false},
+        {"name": "relations", "type": "list", "option": "--relations", "required": false, "repeat": true},
+        {"name": "candidates", "type": "flag", "option": "--candidates", "required": false},
+        {"name": "limit", "type": "integer", "option": "--limit", "required": false},
+        {"name": "nodes", "type": "integer", "option": "--nodes", "required": false},
+        {"name": "examined", "type": "integer", "option": "--examined", "required": false},
+        {"name": "reply_bytes", "type": "integer", "option": "--reply-bytes", "required": false},
+        {"name": "milliseconds", "type": "integer", "option": "--milliseconds", "required": false},
+        {"name": "path_targets", "type": "list", "option": "--path-targets", "required": false, "repeat": true},
+        {"name": "path_work", "type": "integer", "option": "--path-work", "required": false},
+        {"name": "database_work", "type": "integer", "option": "--database-work", "required": false},
+        {"name": "after", "type": "text", "option": "--after", "required": false}
+      ],
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more"]},
+      "refusals": [],
+      "reads": ["owner-private compatible graph", "permitted journal references"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-graph-trace", "without": [{"name": "root", "reason": "Send the typed root on standard input."}], "inputs": ["data", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"]},
+        "action_service": {"tool": "eng_sk_project_graph_trace", "without": [{"name": "data", "reason": "Pass the typed root as an MCP argument."}], "inputs": ["root", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"]},
+        "library": {"without": [{"name": "data", "reason": "Pass the typed root as a library argument."}], "inputs": ["root", "operation_version", "direction", "depth", "work", "relations", "candidates", "limit", "after", "nodes", "examined", "reply_bytes", "milliseconds", "path_targets", "path_work", "database_work"]}
+      }
+    },
+    {
+      "name": "project-hook-evidence",
+      "summary": "read authorized project hook source, registration and invocation observations",
+      "effect": "read",
+      "versioning": {"capability_id": "project-hook-evidence", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["event"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "event", "stages", "invocation_scope", "invocation_records"]}}}},
+      "authorization": "Use the current private inventory scope and existing host control permissions",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {"name": "event", "type": "text", "argument": true, "required": true, "choices": ["SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"]}
+      ],
+      "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "event", "stages", "invocation_scope", "invocation_records"]},
+      "refusals": [],
+      "reads": ["owner-private inventory", "sanitized local control status", "current session invocation receipts"],
+      "interfaces": {
+        "terminal": {"command": "eng_sk project-hook-evidence EVENT"},
+        "action_service": {"tool": "eng_sk_project_hook_evidence"},
+        "library": {}
+      }
+    },
+    {
+      "name": "project-roadmap",
+      "summary": "read private roadmap revisions, source locators, and typed links",
+      "effect": "read",
+      "versioning": {"capability_id": "project-roadmap", "default": "1", "versions": {"1": {"access": "read", "encoding": "json", "required": [], "optional": ["id", "revision", "kind", "limit", "after", "links", "source", "with_inventory"], "reply": {"fields": ["status", "operation_version", "capability_id", "encoding", "snapshot", "has_more", "after"]}}}},
+      "authorization": "Use the current owner-private project graph scope",
+      "requires_project_graph": true,
+      "inputs": [
+        {"name": "operation_version", "type": "text", "option": "--operation-version", "required": false},
+        {
+          "name": "id",
+          "type": "text",
+          "option": "--id",
+          "required": false
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "option": "--revision",
+          "required": false
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "option": "--kind",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "type": "integer",
+          "option": "--limit",
+          "required": false,
+          "help": "positive requested record count per page; reply byte limits can return fewer with a continuation"
+        },
+        {
+          "name": "after",
+          "type": "text",
+          "option": "--after",
+          "required": false
+        },
+        {
+          "name": "links",
+          "type": "flag",
+          "option": "--links",
+          "required": false
+        },
+        {"name": "source", "type": "flag", "option": "--source", "required": false},
+        {
+          "name": "with_inventory",
+          "type": "flag",
+          "option": "--with-inventory",
+          "required": false
+        }
+      ],
+      "reply": {
+        "fields": [
+          "status",
+          "operation_version",
+          "capability_id",
+          "encoding",
+          "snapshot",
+          "has_more",
+          "after"
+        ]
+      },
+      "refusals": [],
+      "reads": [
+        "owner-private roadmap",
+        "permitted exact source locators",
+        "optional compatible inventory pins"
+      ],
+      "interfaces": {
+        "terminal": {
+          "command": "eng_sk project-roadmap"
+        },
+        "action_service": {
+          "tool": "eng_sk_project_roadmap"
+        },
+        "library": {}
+      }
+    },
+    {
+      "name": "project-roadmap-refresh",
+      "summary": "publish a pinned owner roadmap assertion revision",
+      "effect": "write",
+      "authorization": "Local owner authorized the exact private roadmap assertion file digest",
+      "inputs": [
+        {
+          "name": "assertion_digest",
+          "type": "text",
+          "argument": true,
+          "required": true
+        }
+      ],
+      "reply": {
+        "fields": [
+          "status",
+          "member",
+          "generation",
+          "digest"
+        ]
+      },
+      "refusals": [],
+      "reads": [
+        "owner-private roadmap assertion source",
+        "permitted plan locators"
+      ],
+      "interfaces": {
+        "terminal": {
+          "command": "eng_sk project-roadmap-refresh ASSERTION_DIGEST"
+        },
+        "action_service": {
+          "absent": "The local owner publishes roadmap revisions through the terminal."
+        },
+        "library": {
+          "absent": "Use the owner-private project roadmap publication coordinator."
+        }
       }
     },
     {
@@ -1035,11 +1478,40 @@
     },
     {
       "name": "delegate",
-      "summary": "prepare a part of a request for another agent from JSON on stdin",
+      "worker_return": {
+        "versions": [
+          1
+        ],
+        "encoding": "json",
+        "version_field": "return_version",
+        "fields": {
+          "assignment_digest": {
+            "type": "text",
+            "description": "The field `digest` of this assignment."
+          },
+          "read": {
+            "type": "path-to-sha256 map",
+            "description": "One entry for each path of `instructions` and `inputs`: the path and the SHA-256 that you compute from the bytes that you read."
+          },
+          "obligations": {
+            "type": "obligation evidence list",
+            "description": "One row for each item of `work.obligations`: `id`, `state` (`used` or `could_not_apply`), `evidence` (project file pins or exact received chat byte spans in a plan-bound chat handoff) and `reason`. An unchanged file of `instructions` or `inputs` shows no use."
+          },
+          "written": {
+            "type": "path list",
+            "description": "The project-relative path of each file that you wrote. Give an empty list when you wrote none."
+          },
+          "retained": {
+            "type": "text list",
+            "description": "Each text that you keep in memory after the work. Give an empty list when you keep none."
+          }
+        }
+      },
+      "summary": "prepare or verify a part of a request for another agent from JSON on stdin",
       "effect": "read",
       "authorization": "The local user who owns the project state. The harness must be on. It starts no agent.",
       "inputs": [
-        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task, with inputs and outputs; with check, receipt and result"},
+        {"name": "data", "type": "object", "required": true, "stdin": true, "note": "request and task with optional inputs, outputs, handoff or discussion. The verify object takes receipt, phase, worker, read and effect for before_effect. With --check, pass receipt, result and a bound delivery, worker_checks for issued work and the applicable review"},
         {"name": "check", "type": "flag", "required": false, "option": "--check", "help": "compare the return of the agent with its receipt from JSON on stdin"}
       ],
       "refusals": [
@@ -1147,7 +1619,7 @@
       "inputs": [
         {"name": "name", "type": "text", "required": false, "argument": true, "help": "name of one operation; without it, the reply gives each operation"}
       ],
-      "reply": {"fields": ["status", "version", "total", "operations", "other_catalogues"]},
+      "reply": {"fields": ["status", "version", "total", "operations", "other_catalogues", "runtime"]},
       "refusals": [
         {"when": "no operation has this name", "reason": "unknown operation NAME. Nearest names: NAMES"}
       ],

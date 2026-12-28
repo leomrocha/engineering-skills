@@ -101,7 +101,11 @@ class PartEndTest(unittest.TestCase):
         self.assertEqual(([row['name'] for row in reply['steps']], {row['state'] for row in reply['steps']}, reply['state'], reply['stopped_at']),
                          (STEPS, {'done'}, 'fixed', None))
         tag = self.git('cat-file', 'tag', 'part-1')
-        self.assertTrue(all(word in tag for word in ('The program uses the limit 2', self.checkpoint, self.commit, 'Requirement L-1.', 'Anonymous')))
+        self.assertTrue(all(word in tag for word in ('The program uses the limit 2', self.commit, 'Requirement L-1.', 'Anonymous')))
+        self.assertNotIn(self.checkpoint, tag)
+        self.assertNotIn(self.commit, tag.partition('\n\n')[2])
+        receipt = json.loads((self.out / 'steps' / 'tag.json').read_text())
+        self.assertRegex(receipt['evidence']['proof_digest'], r'^[0-9a-f]{64}$')
         self.assertNotIn('Person', tag)
         self.assertNotIn('person@', tag)
         entry = self.logbook('original', '1:2')

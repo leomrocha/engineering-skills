@@ -22,7 +22,7 @@ import pi_view  # noqa: E402
 import procedure_catalogue as fixture  # noqa: E402
 from pi_host import say  # noqa: E402
 from harness import interface  # noqa: E402
-from harness.state import Store  # noqa: E402
+from harness.state import Store, encode, private, save  # noqa: E402
 
 # Procedure, script, value, result, prompt.
 WORK = ((fixture.SHIM, fixture.HALF, 6, {"shim": 3.0}, "Review the shim-thickness calculation. Do not edit files."),
@@ -84,9 +84,9 @@ class ViewTests(unittest.TestCase):
     def view(self, *rows, with_text=False, **more):
         return pi_view.view(self.write(*rows, **more), with_text)
 
-    def job(self, ident, status):
+    def job(self, ident, status, *, session=None):
         with Store(self.project).transaction() as state:
-            state["jobs"][ident] = dict(request_id=ident, status=status, session=None, operation="invented", request={})
+            state["jobs"][ident] = dict(request_id=ident, status=status, session=session, operation="invented", request={})
 
     def test_a_complete_prompt_gives_each_part(self):
         self.job("r1", "VERIFIED")
@@ -108,6 +108,42 @@ class ViewTests(unittest.TestCase):
         self.assertEqual(run["cost"], dict(input=20, output=10, cache_read=0, cache_write=0, total=30, charge=0.002))
         self.assertEqual((found["session"], found["gaps"]), (dict(id="s1", settled=True), []))
         self.assertEqual(set(interface.find("pi.view")["reply"]["fields"]), found.keys())
+
+    def test_replayed_host_receipt_keeps_one_prompt_and_completion(self):
+        received = custom("queued", digest=sha("a"), characters=1, state="idle", receipt="session-note:1")
+        completed = custom("session_settled", receipt="session-note:2")
+        found = self.view(received, received, message("user", "a"), answer("done"), completed, completed)
+        self.assertEqual(len(found["runs"]), 1)
+        self.assertEqual(found["runs"][0]["completed"], True)
+        self.assertTrue(found["session"]["settled"])
+        self.assertEqual(found["gaps"], [])
+        conflict = custom("queued", digest=sha("b"), characters=1, state="idle", receipt="session-note:1")
+        found = self.view(received, conflict, message("user", "a"), answer("done"))
+        self.assertIn("two different host entries claim the same receipt", found["gaps"])
+
+    def test_current_host_journal_uses_only_the_exact_session(self):
+        self.job("own", "VERIFIED", session="s1")
+        self.job("foreign", "VERIFIED", session="s2")
+        self.job("project", "VERIFIED")
+        calls = [(key, "eng_sk_status", {"request_id": key}) for key in ("own", "foreign", "project")]
+        entries = [message("user", "a"), answer("", *calls, stop="toolUse"), answer("done")]
+        host = custom("session_started", journal_scope="session", journal_session="s1", receipt="host:1")
+        rows = self.view(host, *entries)["runs"][0]["engineering"]
+        self.assertEqual([row["verified"] for row in rows], [True, False, False])
+        conflict = custom("session_started", journal_scope="project", receipt="host:1")
+        rows = self.view(host, conflict, *entries)["runs"][0]["engineering"]
+        self.assertFalse(any(row["verified"] for row in rows))
+
+    def test_fork_does_not_assign_a_child_receipt_to_inherited_work(self):
+        self.job("shared", "VERIFIED", session="s1")
+        parent = custom("session_started", journal_scope="session", journal_session="s0")
+        child = custom("session_started", journal_scope="session", journal_session="s1")
+        def run(ident):
+            return [message("user", "check"), answer("", (ident, "eng_sk_status", {"request_id": "shared"}),
+                                                    stop="toolUse"), answer("done")]
+        found = self.view(parent, *run("old"), child, custom("context_unavailable"), *run("new"))
+        self.assertEqual([run["engineering"][0]["verified"] for run in found["runs"]], [False, True])
+        self.assertIn("the host could not deliver project context for a prompt", found["gaps"])
 
     def test_no_state_comes_from_another_one(self):
         self.job("r1", "PENDING")
@@ -312,12 +348,17 @@ class TaskTests(PiTests):
         for spec, script, value, result, prompt in WORK:
             with self.subTest(spec["operation"]):
                 self.host.install(spec, script)
-                self.host.prepare(spec, spec["operation"], value)
+                session = self.host.rpc()
+                self.addCleanup(session.close)
+                self.assertEqual(self.host.prepare(spec, spec["operation"], value, session=session.session_id())[0], 0)
                 first = len(self.model.seen)
                 self.model.answers = [say("I run the prepared request.", ("eng_sk_execute", dict(request_id=spec["operation"]))), say("The result is there.")]
-                done = self.host.pi(prompt)
-                self.assertFalse(done["calls"][0]["error"], done)
-                self.assertEqual(json.loads(done["calls"][0]["text"])["result"], result)
+                session.send(type="prompt", message=prompt)
+                session.wait("agent_end")
+                session.close()
+                call, = pi_host.results(session.events)
+                self.assertFalse(call["error"], call)
+                self.assertEqual(json.loads(call["text"])["result"], result)
                 context = "\n".join(text for _, text in pi_host.texts(self.model.seen[first]))
                 self.assertIn("leave-named-object-unchanged", context)
                 run = self.run_view()["runs"][0]
@@ -325,7 +366,7 @@ class TaskTests(PiTests):
                 self.assertIn("leave-named-object-unchanged", run["instructions"][0]["obligation_ids"])
                 self.assertEqual(run["models"], [dict(provider="synthetic", model="synthetic-a", endpoint="loopback", requests=2)])
                 # The session file holds the reply one time.
-                self.assertEqual(self.host.files()[-1].read_text().count(json.dumps(done["calls"][0]["text"])), 1)
+                self.assertEqual(self.host.files()[-1].read_text().count(json.dumps(call["text"])), 1)
 
     def test_an_inspection_changes_no_journal(self):
         self.host.install(*WORK[0][:2])
@@ -343,16 +384,24 @@ class TaskTests(PiTests):
 
     def test_a_task_of_a_killed_process_ends_through_pi(self):
         self.host.install(*WORK[0][:2])
-        self.host.prepare(WORK[0][0], "r1", 6)
+        session = self.host.rpc()
+        self.addCleanup(session.close)
+        ident = session.session_id()
+        self.assertEqual(self.host.prepare(WORK[0][0], "r1", 6, session=ident)[0], 0)
         self.host.end_claim("r1")
         self.model.answers = [say("", ("eng_sk_resume", dict(request_id="r1"))), say("The process ended.")]
-        self.assertTrue(self.host.pi("continue")["calls"][0]["error"])
+        session.send(type="prompt", message="continue")
+        session.wait("agent_end")
+        self.assertTrue(pi_host.results(session.events)[0]["error"])
         run = self.run_view()["runs"][0]
         self.assertEqual((run["completed"], run["calls"][0]["result"], run["engineering"][0]["verified"]), (True, "refused", False))
-        self.assertEqual(self.host.launcher("recover", "r1")[1]["status"], "INTERRUPTED")
+        self.assertEqual(self.host.launcher("--session", ident, "recover", "r1")[1]["status"], "INTERRUPTED")
         self.model.answers = [say("", ("eng_sk_resume", dict(request_id="r1"))), say("done")]
-        self.assertEqual(json.loads(self.host.pi("continue")["calls"][0]["text"])["result"], {"shim": 3.0})
-        self.assertTrue(self.run_view()["runs"][0]["engineering"][0]["verified"])
+        session.send(type="prompt", message="continue")
+        session.wait("agent_end", 2)
+        session.close()
+        self.assertEqual(json.loads(pi_host.results(session.events)[-1]["text"])["result"], {"shim": 3.0})
+        self.assertTrue(self.run_view()["runs"][-1]["engineering"][0]["verified"])
 
     def test_refused_calls(self):
         self.host.install(*WORK[0][:2])
@@ -381,10 +430,17 @@ class TaskTests(PiTests):
         folder = self.host.project / ".agents/skills/invented-skill"
         folder.mkdir(parents=True)
         (folder / "SKILL.md").write_text("---\nname: invented-skill\ndescription: Invented skill.\n---\nText.\n")
-        self.host.pi("hello")
-        self.host.pi("--no-extensions", "--no-skills", "hello")
-        self.assertEqual(["invented-skill" in json.dumps(request) for request in self.model.seen], [True, False])
-        self.assertIn("eng_sk_inspect", pi_host.tools(self.model.seen[1]))
+        # Only the disposable project gets one-run trust on hosts that offer it.
+        help_text = subprocess.run([pi_host.PI, "--offline", "--help"], cwd=self.host.project, env=self.host.env,
+                                   capture_output=True, text=True, check=True, timeout=30).stdout
+        trust = ["--approve"] if "--approve" in help_text else []
+        if trust:
+            self.host.pi("--no-approve", "hello")
+        self.host.pi(*trust, "hello")
+        self.host.pi(*trust, "--no-extensions", "--no-skills", "hello")
+        expected = [False, True, False] if trust else [True, False]
+        self.assertEqual(["invented-skill" in json.dumps(request) for request in self.model.seen], expected)
+        self.assertIn("eng_sk_inspect", pi_host.tools(self.model.seen[-1]))
 
     def test_the_view_names_the_model_of_each_request(self):
         for name in ("synthetic-a", "synthetic-b"):
@@ -429,8 +485,35 @@ class TrustTests(PiTests):
             shutil.copy(ROOT / name, runtime / name)
         shutil.copytree(ROOT / "harness", runtime / "harness", ignore=shutil.ignore_patterns("__pycache__", "benchmark"))
         self.host.source = runtime
-        done = self.host.pi("hello")
-        self.assertEqual((self.eng_sk(self.model.seen[-1]), mark.exists()), (list(interface.tools()), True), done["error"])
+        ordinary = {
+            "eng_sk_inspect", "eng_sk_execute", "eng_sk_status", "eng_sk_recall",
+            "eng_sk_cancel", "eng_sk_resume", "eng_sk_summary", "eng_sk_procedure_find",
+        }
+        governed = {
+            "eng_sk_project_inventory", "eng_sk_project_impact", "eng_sk_project_graph_trace",
+            "eng_sk_project_hook_evidence", "eng_sk_project_roadmap",
+        }
+        operator_only = {"eng_sk_project_inventory_refresh", "eng_sk_project_roadmap_refresh"}
+        for graph_grant in (False, True):
+            with self.subTest(graph_grant=graph_grant):
+                mark.unlink(missing_ok=True)
+                if graph_grant:
+                    with patch.dict(os.environ, self.host.env):
+                        state = Store(self.host.project)
+                        private(state.base)
+                        save(state.base / "project-graph-policy.json", encode(dict(version=1, include=["."], exclude=[])))
+                session = self.host.rpc(confirm=False)
+                try:
+                    session.send(type="prompt", message="hello")
+                    session.wait("agent_end")
+                finally:
+                    session.close()
+                tools = set(self.eng_sk(self.model.seen[-1]))
+                self.assertEqual(session.asked, [])
+                self.assertTrue(mark.exists())
+                self.assertTrue(operator_only.isdisjoint(tools), tools)
+                expected = ordinary | (governed if graph_grant else set())
+                self.assertEqual(tools, expected)
 
     def test_the_question_of_a_session_with_a_user(self):
         mark = self.host.bind()
@@ -510,12 +593,16 @@ class TrustTests(PiTests):
 class StateTests(PiTests):
     def test_a_cut_answer_completes_no_run(self):
         self.host.install(*WORK[0][:2])
-        self.host.prepare(WORK[0][0], "r1", 6)
+        session = self.host.rpc()
+        self.addCleanup(session.close)
+        self.assertEqual(self.host.prepare(WORK[0][0], "r1", 6, session=session.session_id())[0], 0)
         self.model.answers = [say("", ("eng_sk_execute", dict(request_id="r1"))), say("half an ans", cut=True)]
-        done = self.host.pi("run it")
+        session.send(type="prompt", message="run it")
+        session.wait("agent_end")
+        session.close()
         found = self.run_view()
         run = found["runs"][0]
-        self.assertEqual((done["code"], run["completed"], run["stop"], found["session"]["settled"], run["engineering"][0]["verified"]),
+        self.assertEqual((session.process.returncode, run["completed"], run["stop"], found["session"]["settled"], run["engineering"][0]["verified"]),
                          (0, False, "error", True, True))
         self.model.answers = [say(status=400)]
         self.host.pi("again")
@@ -538,6 +625,15 @@ class StateTests(PiTests):
         rows = pi_host.texts(self.model.seen[1])
         self.assertEqual(rows[-2][1], WORK[0][4])
         self.assertIn("leave-named-object-unchanged", rows[-1][1])
+        entries = [json.loads(line) for line in self.host.files()[-1].read_text().splitlines()]
+        receipts = {entry["data"]["event"]: entry["data"] for entry in entries
+                    if entry.get("type") == "custom" and entry.get("customType") == "engineering-skills"
+                    and entry["data"]["event"] in {"hook_context_received", "hook_context_selected"}}
+        self.assertEqual(set(receipts), {"hook_context_received", "hook_context_selected"})
+        received, selected = receipts["hook_context_received"], receipts["hook_context_selected"]
+        self.assertEqual(received["digest"], selected["digest"])
+        self.assertEqual(received["utf8Bytes"], selected["utf8Bytes"])
+        self.assertNotIn("content", received)
         found = self.run_view()
         self.assertEqual([(run["completed"], len(run["instructions"])) for run in found["runs"]], [(True, 0), (True, 1)])
         self.assertTrue(found["session"]["settled"])
@@ -599,21 +695,32 @@ class StateTests(PiTests):
     def test_a_stopped_call_reaches_the_journal(self):
         spec, script = WORK[0][:2]
         self.host.install(spec, script + "import time\ntime.sleep(4)\n")
-        self.host.prepare(spec, "r1", 6)
-        self.model.answers = [say("", ("eng_sk_execute", dict(request_id="r1")))]
         session = self.host.rpc()
+        self.addCleanup(session.close)
+        ident = session.session_id()
+        self.assertEqual(self.host.prepare(spec, "r1", 6, session=ident)[0], 0)
+        self.model.answers = [say("", ("eng_sk_execute", dict(request_id="r1")))]
         session.send(type="prompt", message="run it")
         session.wait("tool_execution_start")
+        deadline = time.monotonic() + 30
         while json.loads(self.journal())["jobs"]["r1"]["status"] == "PENDING":
+            self.assertLess(time.monotonic(), deadline)
             time.sleep(0.05)
         session.send(type="abort")
         session.wait("agent_end")
         session.close()
         run = self.run_view()["runs"][0]
+        # Pi can record an abort as an error. Verify its cause and preserve the host's actual stop reason.
+        messages = [json.loads(line).get("message", {}) for line in self.host.files()[-1].read_text().splitlines()]
+        last = next(message for message in reversed(messages) if message.get("role") == "assistant")
+        if last["stopReason"] == "error":
+            self.assertEqual(last["errorMessage"], "This operation was aborted")
+        else:
+            self.assertEqual(last["stopReason"], "aborted")
         self.assertEqual((run["completed"], run["stop"], run["calls"][0]["result"], run["engineering"][0]["verified"]),
-                         (False, "aborted", "interrupted", False))
+                         (False, last["stopReason"], "interrupted", False))
         end = time.monotonic() + 60
-        while self.host.launcher("status", "r1")[1]["status"] != "VERIFIED":
+        while self.host.launcher("--session", ident, "status", "r1")[1]["status"] != "VERIFIED":
             self.assertLess(time.monotonic(), end)
             time.sleep(0.3)
         self.assertTrue(self.run_view()["runs"][0]["engineering"][0]["verified"])
@@ -621,12 +728,11 @@ class StateTests(PiTests):
 
     def test_a_service_that_ends_during_a_call_leaves_the_effect_unknown(self):
         self.host.install(*WORK[0][:2])
-        self.host.prepare(WORK[0][0], "r1", 6)
         # The first service ends at its first tool call. The next one is the real one.
         broken = self.host.place / "broken.py"
         broken.write_text(f"""import os, sys
 mark = {str(self.host.place / 'ended')!r}
-if sys.argv[-1] != "actions" or os.path.exists(mark):
+if sys.argv[-1] not in ("actions", "mcp") or os.path.exists(mark):
     os.execv({sys.executable!r}, [{sys.executable!r}, *sys.argv[1:]])
 import subprocess
 child = subprocess.Popen([{sys.executable!r}, *sys.argv[1:]], stdin=subprocess.PIPE, text=True)
@@ -644,10 +750,16 @@ for line in sys.stdin:
         program.chmod(0o700)
         self.host.env["ENGINEERING_SKILLS_PYTHON"] = str(program)
         self.model.answers = [say("", ("eng_sk_execute", dict(request_id="r1"))), say("", ("eng_sk_status", dict(request_id="r1"))), say("ok")]
-        done = self.host.pi("run it")
-        self.assertEqual([row["error"] for row in done["calls"]], [True, False])
-        self.assertIn("effect of this call is unknown", done["calls"][0]["text"])
-        self.assertEqual(json.loads(done["calls"][1]["text"])["status"], "PENDING")
+        session = self.host.rpc()
+        self.addCleanup(session.close)
+        self.assertEqual(self.host.prepare(WORK[0][0], "r1", 6, session=session.session_id())[0], 0)
+        session.send(type="prompt", message="run it")
+        session.wait("agent_end")
+        session.close()
+        first, second = pi_host.results(session.events)
+        self.assertEqual([first["error"], second["error"]], [True, False])
+        self.assertIn("effect of this call is unknown", first["text"])
+        self.assertEqual(json.loads(second["text"])["status"], "PENDING")
         run = self.run_view()["runs"][0]
         self.assertEqual([call["result"] for call in run["calls"]], ["interrupted", "returned"])
         self.assertEqual(run["engineering"], [dict(request_id="r1", status="PENDING", verified=False)])

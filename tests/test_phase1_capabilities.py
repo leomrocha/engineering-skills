@@ -25,6 +25,7 @@ INTERFACE = dict(type="length", object="fixture-A", version="R1", units="mm",
                  view="front", datum="D1", frame="F1")
 FAMILIES = {
     "status", "installed-inventory", "catalog-search", "catalog-dependency-expansion",
+    "catalog-record-read", "catalog-meaning-read",
     "pinned-compatibility", "cad-ifc-reader", "cad-projection-reader", "cad-fit-reader",
     "planning", "planned-operation", "report-rendering", "part-end",
 }

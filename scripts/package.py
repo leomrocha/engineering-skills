@@ -361,8 +361,21 @@ def indexed_components(m):
 
 def route_section_rows(entry, raw):
     text = raw.decode('utf-8')
-    headings = list(re.finditer(r'^## ([^\r\n]+)', text, re.M))
-    boundaries = list(re.finditer(r'^#{1,2} ', text, re.M))
+    headings, boundaries = [], []
+    offset, fence = 0, None
+    for line in text.splitlines(keepends=True):
+        marker = re.match(r'^ {0,3}(`{3,}|~{3,})([^\r\n]*)', line)
+        if fence is not None:
+            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = None
+        elif marker and (marker[1][0] == '~' or '`' not in marker[2]):
+            fence = marker[1]
+        elif re.match(r'^#{1,2} ', line):
+            boundaries.append(offset)
+            heading = re.match(r'^## ([^\r\n]+)', line)
+            if heading:
+                headings.append((offset, heading[1]))
+        offset += len(line)
 
     def section_row(start, end):
         start_byte = len(text[:start].encode('utf-8'))
@@ -373,22 +386,22 @@ def route_section_rows(entry, raw):
     if not raw:
         raise RouteSectionError(f"{entry['id']}: empty route source")
     if 'heading' in entry:
-        matches = [head for head in headings if head[1].rstrip() == entry['heading']]
+        matches = [start for start, label in headings if label.rstrip() == entry['heading']]
         if len(matches) != 1:
             raise RouteSectionError(f"{entry['id']}: expected a unique profile heading")
-        start = matches[0].start()
-        end = next((h.start() for h in boundaries if h.start() > start), len(text))
+        start = matches[0]
+        end = next((end for end in boundaries if end > start), len(text))
         rows = {'full': section_row(start, end)}
         first = text.find('\n', start, end)
         rows['first-line'] = section_row(start, end if first < 0 else first)
         return rows
     rows = {'full': section_row(0, len(text))}
-    for head in headings:
-        key = re.sub(r'[^\w]+', '-', head[1].casefold()).strip('-')
+    for start, label in headings:
+        key = re.sub(r'[^\w]+', '-', label.casefold()).strip('-')
         if not key or key in rows:
-            raise RouteSectionError(f"{entry['id']}: ambiguous section {head[1]}")
-        end = next((h.start() for h in boundaries if h.start() > head.start()), len(text))
-        rows[key] = section_row(head.start(), end)
+            raise RouteSectionError(f"{entry['id']}: ambiguous section {label}")
+        end = next((end for end in boundaries if end > start), len(text))
+        rows[key] = section_row(start, end)
     return rows
 
 
@@ -655,6 +668,11 @@ def build(m, destination):
         from installers.native.command_skills import verify
 
         verify(ROOT, m)
+    if 'contracts/vocabulary.json' in m['files']:
+        sys.path.insert(0, str(ROOT))
+        from harness import vocabulary
+
+        vocabulary.verify()
     if m.get('libraries'):
         sys.path.insert(0, str(ROOT))
         from harness.library import verify_package
@@ -681,6 +699,33 @@ def build(m, destination):
     links = broken_links(m['files'], lambda name: inside(ROOT, name).read_text(encoding='utf-8'))
     return {'archive': str(destination), **written, 'version': m['version'],
             'files': len(m['files']), 'broken_links': links}
+
+
+def check_release(m, version, notes, *, breaking=False, binding=None, root=ROOT):
+    """Validate an explicit release candidate without publishing or writing package files."""
+    sys.path.insert(0, str(root))
+    from harness import commit_service, release_checks
+
+    if m['version'] != version:
+        raise ValueError('requested release differs from the public package version')
+    versions = release_checks.version_metadata(root, m)
+    if 'CHANGELOG.md' not in m['files']:
+        raise ValueError('package omits the changelog')
+    changelog = inside(root, 'CHANGELOG.md').read_text(encoding='utf-8')
+    entry = release_checks.released_entry(changelog, version, notes, breaking=breaking)
+    try:
+        commit_service.validate_message('Release notes\n\n' + entry, root=root, tag=True)
+    except commit_service.Refused as error:
+        raise ValueError('release notes failed the public disclosure check') from error
+    if 'route_sections' not in m or ROUTE_SECTIONS not in m['files']:
+        raise ValueError('package omits the generated route section contract')
+    verify_route_sections(m, root=root)
+    links = broken_links(m['files'], lambda name: inside(root, name).read_text(encoding='utf-8'))
+    if links['count']:
+        raise ValueError('package has broken relative links')
+    bound = release_checks.binding_version(root, binding, version) if binding else 'not requested'
+    return dict(status='PASS', **versions, changelog='verified', generated_routes='verified',
+                relative_links='verified', bound_runtime=bound, release_effect='NONE')
 
 
 def row_limit(value):
@@ -768,12 +813,20 @@ def main():
     loc.add_argument('group', choices=['projects','collections'])
     loc.add_argument('id')
     commands.add_parser('build').add_argument('archive', type=Path)
+    release = commands.add_parser('check-release', help='Read and verify an exact changelog entry and package version')
+    release.add_argument('--version', required=True)
+    release.add_argument('--notes', required=True, type=Path, help='Approved changelog entry text')
+    release.add_argument('--breaking', action='store_true')
+    release.add_argument('--binding', type=Path, help='Verify selected project code against this package candidate')
     add_library_commands(commands)
     args = parser.parse_args()
     try:
         m = manifest()
         if args.action == 'build':
             result = build(m, args.archive)
+        elif args.action == 'check-release':
+            result = check_release(m, args.version, args.notes.read_text(encoding='utf-8'),
+                                   breaking=args.breaking, binding=args.binding)
         elif args.action == 'library':
             result = library_command(args)
         elif args.action == 'review-case':

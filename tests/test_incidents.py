@@ -229,6 +229,63 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(rows[2]["host_session"], "host-session")
 
 
+    def test_real_submission_capture_supplies_owned_goal_revision_to_dreamon(self):
+        from datetime import datetime
+        from harness import cli, components, dreamon_usage, policy
+        from harness.state import digest
+
+        self.store.actor = "actor-a"
+        job = dict(request_id="request-a", project=self.store.key, session=self.store.session)
+        active = dict(goal_id="goal-a", revision=3, status="ACTIVE", project=self.store.key,
+                      session=self.store.session, actor=self.store.actor,
+                      request_refs=[dict(request_id="request-a")])
+        state = dict(jobs={"request-a": job}, decision_goals={"goal-a": active})
+        self.store.snapshot = lambda: state
+        current = dict(request_id="request-a", project=self.store.key, receipt_digest=digest(job))
+        event = dict(hook_event_name="UserPromptSubmit", prompt="You used the wrong drawing.",
+                     event_id="host-owned-goal", task_context=dict(current_task=current), cwd=str(self.root))
+        with patch.object(cli, "read", return_value=event), \
+                patch.object(policy, "resolve", return_value={"harness": True}), \
+                patch.object(components, "effective", return_value=True), \
+                patch.object(cli, "prompt_hook", return_value={}):
+            cli.invoke(self.store, SimpleNamespace(action="hook"))
+        rows, diagnostics = incidents.events(self.store)
+        self.assertEqual(diagnostics, [])
+        self.assertEqual([(row["kind"], row["goal_revision"]) for row in rows],
+                         [("submission", 3), ("interaction.signal", 3), ("route", 3)])
+        submission_time = datetime.fromisoformat(rows[0]["received_at"]).timestamp()
+        active.update(status="COMPLETED", completed=submission_time + 9)
+        self.assertIsNotNone(incidents.emit(self.store, "goal", goal_id="goal-a", goal_revision=3,
+                                           request_id="request-a", status="complete", remaining_count=0))
+        records = dreamon_usage.observations(self.store, {"goal_id": "goal-a"})
+        outcome = next(row for row in records if row["kind"] == "goal_outcome")
+        self.assertEqual(outcome["verified_at"] - outcome["requested_at"], 9)
+        self.assertIn(rows[0]["event_id"], outcome["evidence"])
+
+    def test_unowned_goal_and_stale_task_receipt_cannot_bind_submission(self):
+        from harness import cli, components, policy
+        from harness.state import digest
+
+        self.store.actor = "actor-a"
+        job = dict(request_id="request-a", project=self.store.key, session=self.store.session)
+        active = dict(goal_id="goal-a", revision=3, status="ACTIVE", project=self.store.key,
+                      session=self.store.session, actor="another-actor",
+                      request_refs=[dict(request_id="request-a")])
+        self.store.snapshot = lambda: dict(jobs={"request-a": job}, decision_goals={"goal-a": active})
+        for owner, receipt in (("another-actor", digest(job)), ("actor-a", "stale-digest")):
+            active["actor"] = owner
+            current = dict(request_id="request-a", project=self.store.key, receipt_digest=receipt)
+            event = dict(hook_event_name="UserPromptSubmit", prompt="Check the result.",
+                         event_id="host-" + owner, task_context=dict(current_task=current), cwd=str(self.root))
+            with patch.object(cli, "read", return_value=event), \
+                    patch.object(policy, "resolve", return_value={"harness": True}), \
+                    patch.object(components, "effective", return_value=True), \
+                    patch.object(cli, "prompt_hook", return_value={}):
+                cli.invoke(self.store, SimpleNamespace(action="hook"))
+        rows, diagnostics = incidents.events(self.store)
+        self.assertEqual(diagnostics, [])
+        self.assertEqual([row.get("goal_revision") for row in rows if row["kind"] == "submission"], [None, None])
+
     def test_real_store_invoke_retry_dedup_empty_route_and_off(self):
         from harness import cli
         from harness.state import Store

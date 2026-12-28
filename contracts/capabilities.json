@@ -120,6 +120,71 @@
       }
     },
     {
+      "id": "catalog-record-read",
+      "operation": "record-read",
+      "trigger": "Expand a revision-pinned local knowledge record",
+      "owner_profile": "research-clerk",
+      "inputs": [
+        "resource-reference"
+      ],
+      "outputs": [
+        "catalog-record"
+      ],
+      "components": [
+        "knowledge-search"
+      ],
+      "evidence": [
+        "resource-pin"
+      ],
+      "prerequisites": [],
+      "entry_point": "catalog exact record",
+      "checks": [
+        "source-identity",
+        "resource-revision"
+      ],
+      "invalidation_keys": [
+        "catalog-snapshot",
+        "resource-revision"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    },
+    {
+      "id": "catalog-meaning-read",
+      "operation": "meaning-read",
+      "trigger": "Read a catalogue meaning or a scoped bundled definition",
+      "owner_profile": "knowledge-base-curator",
+      "inputs": [
+        "meaning-query"
+      ],
+      "outputs": [
+        "catalog-meaning"
+      ],
+      "components": [
+        "knowledge-search"
+      ],
+      "evidence": [
+        "vocabulary-revision"
+      ],
+      "prerequisites": [],
+      "entry_point": "catalog meanings",
+      "checks": [
+        "scope",
+        "vocabulary-revision",
+        "publication"
+      ],
+      "invalidation_keys": [
+        "catalog-snapshot",
+        "vocabulary-revision"
+      ],
+      "revision": 1,
+      "constraints": {
+        "access": "read-only"
+      }
+    },
+    {
       "id": "pinned-compatibility",
       "operation": "compatibility",
       "trigger": "Evaluate a pinned requirement against supplied facts",

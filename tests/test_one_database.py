@@ -142,7 +142,7 @@ class Faults(Folder):
         self.assertEqual(rows(self.live, 'SELECT count(*) FROM resource_revision'), [(1,)])
 
 
-class Overwrite(Folder):
+class OverwriteHistory(Folder):
     def test_each_replaced_row_stays_as_a_row_and_an_equal_row_has_no_second_form(self):
         self.base(self.live, 'one', 'two')
         with closing(sqlite3.connect(self.live)) as db, db:

@@ -41,7 +41,7 @@ With no Engineering Knowledge server, this skill reports the missing server and 
 
 ## Method selection for each specialty
 
-Each procedure of this section selects its method with `discover` and `select` on the alias `engineering`. Check the scope of each record against the project baseline. Evaluate the selected record with `evaluate` and the project observations. Name no method with no record.
+Each procedure of this section selects its reviewed method with `discover` and `select` on the alias `engineering`. Use scoped software engineering source records for domain claims. Keep their edition and locator with the claim and verify applicability before use. The [bundled vocabulary](../../docs/terminology.md) identifies terms and responsibilities. Obtain each method from the selected reviewed resource. Check the scope of each record against the project baseline. Evaluate the selected record with `evaluate` and the project observations. Name no method with no record.
 
 Each row of both tools names in `match` the step that found it. `discover` takes the records with all words of `term` (`all words`), and records with any subject word only when no record holds all words (`any subject word`). `select` takes the records with the given goal and scope (`exact`). When none exists, its rows hold words of both texts: `match` is `words of goal and scope`, `outcome` is `UNDETERMINED`, and the row has no evaluation. `discover` gives rows with this `match` too, when no record has its goal and scope. Read such a row as a candidate to check, and call `evaluate` for the candidate. `search` gives the steps, the total of each step and `next_offset`. Read the next rows with the call in `search.next_call`.
 
@@ -89,6 +89,12 @@ Record the repository, the commit and the state of the working tree: clean, or t
 
 3. **Search for each use**
 
+Before assigning work, check active assignments, existing implementations, tests and prior results. When the project allows graph reads, use `eng_sk project-inventory --mode coverage` and `eng_sk project-inventory --mode records --path PATH` to locate the source and symbol IDs. Record the selected generation and check each source revision against the working tree.
+
+Use `eng_sk project-impact ID --direction forward` for dependencies and `--direction reverse` for callers. Inspect unresolved links separately with `--candidates`. Follow each returned `next` within the same scope. Pass an exact inventory or roadmap reference to `eng_sk project-graph-trace` on standard input to check related decisions and journal evidence. Check the owning record for actual execution and results.
+
+Compare both walks with an independent source search. Record missed callers, stale records, access limits and the next check in the work report. Continue with permitted source inspection when the graph cannot answer. A gap leaves coverage open. Reuse matching work and assign only the remaining change.
+
 Search the repository for each use of the changed name with the tool that the project provides. Record the tool, its query, its scope and the revision of its index.
 
 
@@ -121,3 +127,5 @@ Keep these four kinds of evidence apart and name the kind of each code fact:
 - An observed run, with the command, the tests that ran, the result and the commit.
 
 A name match alone supports no claim of a dependency. A read of the file text or the output of a compiler or a type checker supports the link. An observed run shows the behavior of the tests that ran at that commit only.
+
+Match each affected caller to its independent registered ticket, dependency inventory and execution receipt. A focused retry covers only its own assertions. Report the full suite separately. Preserve unaffected behavior and test recovery.

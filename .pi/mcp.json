@@ -1,0 +1,11 @@
+{
+  "$schema": "https://pi.dev/schemas/mcp.schema.json",
+  "mcpServers": {
+    "engineering-knowledge": {
+      "command": "uv",
+      "args": ["run", "--offline", "--no-sync", "python", "-B", "installers/native/launch.py", "mcp"],
+      "exposure": "codemode",
+      "description": "Search and read the knowledge bases allowed by the Engineering Skills project catalog."
+    }
+  }
+}

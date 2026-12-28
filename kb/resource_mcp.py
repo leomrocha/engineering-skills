@@ -1,8 +1,10 @@
 """MCP tools over newline-delimited JSON-RPC on stdin/stdout."""
 from concurrent.futures import Future
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from datetime import date
 import json
+import hashlib
 from pathlib import Path
 import sqlite3
 import sys
@@ -13,6 +15,7 @@ from collection_store import open_collection
 from resource_store import parse_json, read_json
 
 VERSION='2025-06-18'
+RESULT_PROJECTION = ContextVar('catalog_result_projection', default=None)
 SCHEMAS={
     'discover':('Return the resource rows (ID, revision, kind, goal, scope, title, source statement, edition and locator) '
                 'that match a text, an ID, a kind, a subject, a source or an edition. Call it to find candidate methods. '
@@ -75,7 +78,7 @@ CASE_ROWS = {'answer_goal': ('why', 'why_not', 'facts', 'sources'), 'consult_cas
 CASE_LIMIT = 1000  # the default count of rows in a page; a caller can ask for any count
 
 
-FIELD_TYPES = {'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
+FIELD_TYPES = {'deterministic': ('boolean', bool), 'rev': ('integer', int), 'limit': ('integer', int), 'offset': ('integer', int),
                'reply_bytes': ('integer', int), 'excerpt_size': ('integer', int), 'time_limit': ('number', (int, float)),
                'page': ('integer', int),
                'page_size': ('integer', int), 'facts': ('object', dict), 'history': ('boolean', bool),
@@ -133,7 +136,7 @@ def argument_description(tool, key):
     return TOOL_ARGUMENTS.get(tool, {}).get(key, ARGUMENTS.get(key))
 
 
-def tools_list(schemas=SCHEMAS):
+def tools_list(schemas=SCHEMAS, *, negotiation=None):
     result=[]
     for name,(description,keys,required) in schemas.items():
         props={k:{'type':FIELD_TYPES.get(k, TEXT)[0]} for k in keys.split()}
@@ -148,9 +151,11 @@ def tools_list(schemas=SCHEMAS):
             text=argument_description(name,key)
             if text:
                 prop['description']=text
+        extra, versions = negotiation.describe(name) if negotiation else ({}, {})
+        props.update(extra)
         result.append(dict(name=name,description=description,inputSchema=dict(type='object',properties=props,
                           additionalProperties=False,required=required.split()),
-                          annotations=dict(readOnlyHint=True,openWorldHint=False)))
+                          annotations=dict(readOnlyHint=True,openWorldHint=False), **versions))
     return result
 
 
@@ -166,7 +171,9 @@ def validate_arguments(name, args, schemas):
     if unknown or missing:
         found = (['unknown argument: ' + ', '.join(unknown)] if unknown else []) + (
             ['missing argument: ' + ', '.join(missing)] if missing else [])
-        raise ValueError('missing or unknown query input for ' + name + ': ' + '; '.join(found) + '; ' + accepted)
+        error = ValueError('missing or unknown query input for ' + name + ': ' + '; '.join(found) + '; ' + accepted)
+        error._engsk_missing_fields = tuple(missing)
+        raise error
     for key, value in args.items():
         expected = FIELD_TYPES.get(key, TEXT)[1]
         if type(value) not in (expected if isinstance(expected, tuple) else (expected,)):
@@ -198,8 +205,20 @@ def wire_text(message):
     return text
 
 
+@contextmanager
+def measure_projection(projection):
+    token = RESULT_PROJECTION.set(projection)
+    try:
+        yield
+    finally:
+        RESULT_PROJECTION.reset(token)
+
+
 def result_bytes(data):
     """Measure the result exactly as the JSON-RPC writer serializes both representations."""
+    project = RESULT_PROJECTION.get()
+    if project and isinstance(data, dict):
+        data = project(data)
     return len(wire_text(tool_result(data)).encode('utf-8'))
 
 
@@ -349,37 +368,92 @@ class PackageFiles:
         return f'the file {path.name} {cause}',False
 
 
-def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None):
+
+def refusal_fields(error, **scope):
+    """Extend supported error envelopes when the optional harness is installed."""
+    try:
+        from harness.flags import refusal
+    except ImportError:
+        return {}
+    return refusal(error, **scope)
+
+
+def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,package=None,negotiation=None,boundary=None):
     package=package or PackageFiles()
     inp=instream or sys.stdin
     out=outstream or sys.stdout
     write_lock=Lock()
-
-    def send(message):
-        with write_lock:
-            print(wire_text(message),file=out,flush=True)
-
-    def send_future(future, ident, tool):
+    contract_pin = None
+    if boundary:
         try:
-            response = tool_result(future.result())
+            advertised = tools_list(schemas, negotiation=negotiation)
+            contract_pin = dict(protocol=VERSION, tools_sha256=hashlib.sha256(wire_text(advertised).encode("utf-8")).hexdigest())
+        except (AttributeError, OSError, TypeError, ValueError):
+            contract_pin = None
+
+    def send(message, span, observed, *, tool=None, error=None):
+        with write_lock:
+            wire = wire_text(message) + "\n"
+            print(wire, end="", file=out, flush=True)
+        if span is not None:
+            failed = "error" in message or message.get("result", {}).get("isError")
+            metadata = getattr(span, "record_mcp_failure", None)
+            if failed and error is not None and metadata is not None:
+                metadata(tool, error, message.get("error", {}).get("code", "tool_error"))
+            span.finish(wire, failed, observed=observed)
+
+    def refused_tool(exc, tool, requested):
+        reason = package.reason(exc, tool)
+        if (negotiation and tool in negotiation.CAPABILITIES and isinstance(requested, dict)
+                and 'operation_version' in requested):
+            version = negotiation.VERSION if requested['operation_version'] == negotiation.VERSION else None
+            data = dict(outcome='refused', reason=reason, **negotiation.version_fields(tool, version))
+            data.update(refusal_fields(exc, operation=tool, read_only=True))
+            return dict(tool_result(data), isError=True)
+        return tool_error(reason)
+
+    def send_future(future, ident, tool, span, projection, requested):
+        observed = False
+        failure = None
+        try:
+            data = future.result()
+            response = tool_result(projection(data) if projection else data)
         except Exception as exc:
-            response = tool_error(package.reason(exc, tool))
-        send(dict(jsonrpc='2.0',id=ident,result=response))
+            observed = getattr(exc, "_engsk_observed", False)
+            response = refused_tool(exc, tool, requested)
+            failure = exc
+        send(dict(jsonrpc='2.0',id=ident,result=response), span, observed, tool=tool, error=failure)
 
     initialized=False
     ready=False
     for line in getattr(inp,'buffer',inp):      # the bytes, so that a line without a UTF-8 form gets an error reply
+        span = boundary(line) if boundary else None
+        pin_request = getattr(span, "pin_request", None)
+        if pin_request is not None and contract_pin is not None:
+            pin_request(contract=contract_pin)
+        observed = False
         request=None
         ident=None
+        tool=None
+        failure=None
         try:
             request=parse_json(line if isinstance(line,str) else line.decode('utf-8'))
             if not isinstance(request,dict) or request.get('jsonrpc')!='2.0' or not isinstance(request.get('method'),str):
                 raise ValueError('invalid JSON-RPC request')
             method=request['method']
             params=request.get('params',{})
+            if method == 'tools/call' and isinstance(params, dict):
+                candidate = params.get('name')
+                if isinstance(candidate, str) and candidate in schemas:
+                    tool = candidate
+            protocol = getattr(span, "record_protocol", None)
+            if protocol is not None:
+                protocol(method, 'id' in request, tool)
             if 'id' not in request:
                 if method=='notifications/initialized' and initialized:
                     ready=True
+                if span is not None:
+                    span.finish(None)
                 continue
             ident=request['id']
             if type(ident) not in (str,int):
@@ -398,22 +472,35 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
             elif not ready:
                 raise ValueError('initialize and notify initialized before using tools')
             elif method=='tools/list':
-                response=dict(tools=tools_list(schemas) if enabled is None or enabled() else [])
+                response=dict(tools=tools_list(schemas, negotiation=negotiation) if enabled is None or enabled() else [])
             elif method=='tools/call':
                 name=params.get('name')
                 if name not in schemas:raise ValueError('unknown tool')
+                if span is not None:
+                    span.operation = name
+                requested = params.get('arguments', {})
+                versioned = False
                 try:
                     if enabled is not None and not enabled():
                         raise ValueError('engineering-knowledge MCP is disabled')
-                    args=params.get('arguments',{})
-                    validate_arguments(name,args,schemas)
-                    data=query(db,name,args)
+                    args, versioned = negotiation.start(name, requested) if negotiation else (requested, False)
+                    bundled = negotiation.vocabulary_request(name, args, versioned) if negotiation else None
+                    if bundled is None:
+                        validate_arguments(name, args, schemas)
+                    projection = (lambda data, tool=name: negotiation.finish(tool, data, True)) if versioned else None
+                    with measure_projection(projection):
+                        data = query(db, name, args)
                     if isinstance(data, Future):
-                        data.add_done_callback(lambda finished, ident=ident, name=name: send_future(finished, ident, name))
+                        data.add_done_callback(
+                            lambda finished, ident=ident, name=name, span=span, project=projection, request=requested:
+                            send_future(finished, ident, name, span, project, request)
+                        )
                         continue
-                    response=tool_result(data)
+                    response = tool_result(projection(data) if projection else data)
                 except Exception as exc:
-                    response=tool_error(package.reason(exc,name))
+                    observed = getattr(exc, "_engsk_observed", False)
+                    response = refused_tool(exc, name, requested)
+                    failure = exc
             else:
                 raise LookupError('method not found')
             msg=dict(jsonrpc='2.0',id=ident,result=response)
@@ -422,5 +509,7 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                 -32602 if isinstance(exc,(*REFUSALS,LookupError)) else -32603)
             text=('the request has too many nested lists or objects to be read' if request is None and isinstance(exc,RecursionError)
                   else str(exc) if isinstance(exc,LookupError) else package.reason(exc))
-            msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=text))
-        send(msg)
+            data = refusal_fields(exc)
+            msg=dict(jsonrpc='2.0',id=ident,error=dict(code=code,message=text, **({'data': data} if data else {})))
+            failure = exc
+        send(msg, span, observed, tool=tool, error=failure)

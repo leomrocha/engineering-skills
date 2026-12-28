@@ -2,10 +2,12 @@
 
 Command: uv run python -B kb/loop_statistics.py [--root DIR] build [--loops DIR]... [--file FILE]
 Command: uv run python -B kb/loop_statistics.py [--root DIR] show [--file FILE] [--area A] [--target T] [--measure NAME] [--limit N|all]
+Command: uv run python -B kb/loop_statistics.py [--root DIR] compare --file FILE
+Command: uv run python -B kb/loop_statistics.py [--root DIR] wave [--file FILE] [--cutoff ISO]
 Command: uv run python -B kb/loop_statistics.py [--root DIR] page [--file FILE] [--to DIR]
 
-The file report.json of each iteration is the source, and cleanup.json is the source of the table cleanup. The SQLite file
-_local/improvement-statistics.sqlite3 holds their rows, so build can write it again. An absent value stays null with its cause.
+The files report.json and cleanup.json supply iteration rows. DreamOn supplies a cumulative JSON projection.
+The SQLite file _local/improvement-statistics.sqlite3 holds their rows. An absent value stays null with its cause.
 Each command prints one JSON object. Exit code 0: done. Exit code 1: incomplete, with the cause. Exit code 2: wrong input.
 """
 import argparse
@@ -23,7 +25,10 @@ PACKAGE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(PACKAGE), str(PACKAGE / 'kb')) if entry not in sys.path]
 
 import settings
+from kb.dreamon_report import REPORTS
+from harness import wave_events
 
+DREAMON = REPORTS / "cumulative.json"
 FILE = Path('_local/improvement-statistics.sqlite3')
 PAGE_FOLDER = Path('_local/improvement-statistics')
 REPORT, CLEANUP = 'report.json', 'cleanup.json'
@@ -55,6 +60,12 @@ CREATE TABLE IF NOT EXISTS change(iteration_id TEXT NOT NULL, position INTEGER N
   test TEXT, result TEXT, PRIMARY KEY(iteration_id, position));
 CREATE TABLE IF NOT EXISTS cleanup(iteration_id TEXT NOT NULL, class TEXT NOT NULL, files INTEGER, bytes INTEGER,
   source_file TEXT NOT NULL, source_sha256 TEXT NOT NULL, PRIMARY KEY(iteration_id, class));
+CREATE TABLE IF NOT EXISTS dreamon_summary(
+  source_file TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, schema_version INTEGER NOT NULL, summary TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wave_event(
+  source_path TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, event TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wave_replay(
+  singleton INTEGER PRIMARY KEY CHECK(singleton = 1), diagnostics TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS measure_name ON measure(name, moment);
 CREATE INDEX IF NOT EXISTS issue_ref ON issue(ref);
 """
@@ -287,6 +298,34 @@ def read_cleanup(root, path):
                            hashlib.sha256(data).hexdigest())
 
 
+def read_dreamon(root):
+    """Read the fixed DreamOn projection and retain only its aggregate summary."""
+    path = root / DREAMON
+    if path.resolve() != path:
+        raise ValueError('DreamOn projection uses a symbolic link')
+    if not path.exists():
+        return None
+    if not path.is_file():
+        raise ValueError('expected a regular DreamOn projection file')
+    data = path.read_bytes()
+    projection = read_object(data, DREAMON)
+    version = projection.get('schema_version')
+    summary = projection.get('summary')
+    if type(version) is not int or version != 1 or not isinstance(summary, dict) or not whole(summary.get('iterations')):
+        raise ValueError('unsupported DreamOn summary schema')
+    if not isinstance(summary.get('work'), dict) or set(summary['work']) != {'ordinary', 'improvement'}:
+        raise ValueError('DreamOn summary lacks ordinary or improvement work')
+    serialized = json.dumps(summary, allow_nan=False, ensure_ascii=True, sort_keys=True)
+    return str(DREAMON), hashlib.sha256(data).hexdigest(), version, serialized
+
+
+def stored_dreamon(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dreamon_summary'").fetchone():
+        return None
+    return db.execute('SELECT source_file, source_sha256, schema_version, summary '
+                      'FROM dreamon_summary WHERE source_file = ?', (str(DREAMON),)).fetchone()
+
+
 # The SQLite file
 
 @contextmanager
@@ -339,6 +378,23 @@ def report_files(folders):
     return sorted(set(found), key=lambda path: (str(path.parents[1]), int(path.parent.name[10:])))
 
 
+def stored_wave_events(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wave_event'").fetchone():
+        return []
+    return [dict(path=path, digest=digest, event=json.loads(event)) for path, digest, event in
+            db.execute("SELECT source_path, source_sha256, event FROM wave_event ORDER BY source_path")]
+
+
+def wave_report(root, path, *, cutoff=None, since=None, scopes=None, operation=None, thread=None):
+    with closing(opened(root, path)) as db:
+        records = stored_wave_events(db)
+        has_projection = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wave_replay'").fetchone()
+        replay = db.execute("SELECT diagnostics FROM wave_replay WHERE singleton = 1").fetchone() if has_projection else None
+    report = wave_events.summarize(records, cutoff=cutoff, since=since, scopes=scopes, operation=operation, thread=thread)
+    report.setdefault("events", records)
+    return dict(report, file=relative(root, path), replay=json.loads(replay[0]) if replay else None)
+
+
 def build(root, folders, path):
     """Write the SQLite file again from the reports. The rows of an iteration without a readable report stay."""
     unreadable, tables, counts, kept = [], [], dict.fromkeys(COLUMNS, 0), []
@@ -347,7 +403,16 @@ def build(root, folders, path):
         unreadable.append(dict(path=relative(root, file), reason=f'{type(error).__name__}: {error}'))
 
     path = Path(path)
+    snapshot, retained_dreamon = None, False
+    retained_wave = []
     with writer(path):
+        wave, wave_faults = wave_events.replay(root)
+        unreadable.extend(wave_faults)
+        wave_by_path = {row['path']: row for row in wave}
+        try:
+            snapshot = read_dreamon(Path(root).resolve())
+        except (OSError, ValueError, RecursionError) as error:
+            fault(Path(root) / DREAMON, error)
         for report in report_files(folders):
             try:
                 rows, _ = read_report(root, report)
@@ -373,11 +438,20 @@ def build(root, folders, path):
                             kept.append(name)
                         elif any(item['path'].startswith(name + '/report/') for item in unreadable):
                             next(rows for rows in tables if rows['iteration'][0]['iteration_id'] == name)['cleanup'] = old['cleanup']
-            except sqlite3.DatabaseError as error:
+                    if snapshot is None:
+                        snapshot = stored_dreamon(db)
+                        retained_dreamon = snapshot is not None
+                    for row in stored_wave_events(db):
+                        if row['path'] not in wave_by_path:
+                            retained_wave.append(row['path'])
+                            wave_by_path[row['path']] = row
+            except (sqlite3.DatabaseError, ValueError) as error:
                 fault(path, error)
                 damaged = True
         part = path.with_name(path.name + '.part')
         part.unlink(missing_ok=True)
+        fd = os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
         with closing(sqlite3.connect(part)) as db:
             db.executescript(SCHEMA)
             with db:
@@ -385,10 +459,23 @@ def build(root, folders, path):
                     for table, items in rows.items():
                         insert(db, table, items)
                         counts[table] += len(items)
+                if snapshot is not None:
+                    db.execute('INSERT INTO dreamon_summary VALUES(?, ?, ?, ?)', snapshot)
+                db.executemany('INSERT INTO wave_event VALUES(?, ?, ?)', (
+                    (row['path'], row['digest'], json.dumps(row['event'], ensure_ascii=False))
+                    for row in wave_by_path.values()
+                ))
+                db.execute('INSERT INTO wave_replay VALUES(1, ?)', (
+                    json.dumps(dict(unreadable=wave_faults, retained_without_input=retained_wave), ensure_ascii=False),
+                ))
         if damaged:         # the bytes of an unreadable file stay beside the new one
             os.replace(path, path.with_name(path.name + '.unreadable'))
         os.replace(part, path)
-    return dict(file=relative(root, path), rows=counts, unreadable=unreadable, kept_without_report=kept)
+    result = dict(file=relative(root, path), rows=counts, unreadable=unreadable, kept_without_report=kept)
+    if snapshot is not None:
+        result['dreamon'] = dict(source_file=snapshot[0], source_sha256=snapshot[1], retained=retained_dreamon)
+    result['wave'] = dict(receipts=len(wave_by_path), retained_without_input=retained_wave)
+    return result
 
 
 # The comparison
@@ -399,10 +486,12 @@ def compare(before, after, pair):
     for item in (before, after):
         sides.append(dict(iteration=item['iteration_id'], moment=item['moment'], value=item['value'], unit=item['unit'],
                           cases=item['cases'], conditions=None if item['conditions'] is None else json.loads(item['conditions']),
-                          definition_version=item['definition_version']))
+                          definition_version=item['definition_version'], source_file=item.get('source_file'),
+                          source_sha256=item.get('source_sha256')))
     start, end = sides
     result = dict(measure=after['name'], area=after['area'], target=after['target'], pair=pair, **{'from': start, 'to': end},
-                  result=None, difference=None, different=[], reason=None)
+                  result=None, difference=None, different=[], reason=None, assessment_version=2, change=None,
+                  assessment='UNKNOWN', assessment_reason='A component observation alone cannot establish a goal benefit.')
     absent = [f'{side["iteration"]}, {side["moment"]}: {item["absent_cause"]}'
               for side, item in zip(sides, (before, after)) if side['value'] is None]
     if absent:
@@ -415,7 +504,8 @@ def compare(before, after, pair):
     better = after['better'] if after['better'] == before['better'] else None
     kind = ('equal' if not difference else 'changed' if better is None else
             'improvement' if (difference < 0) == (better == 'lower') else 'regression')
-    return dict(result, result=kind, difference=difference)
+    return dict(result, result='changed' if difference else 'equal', difference=difference, change=difference,
+                historical=dict(version=1, direction_only=kind))
 
 
 def comparisons(measures):
@@ -465,20 +555,26 @@ def show(root, path, area=None, target=None, measure=None, limit=LIMIT):
                     for item in read(db, 'issue', 't.rowid') if (item['returns'] or 0) > 0]
         cleanup = [{'iteration': item['iteration_id'], 'area': item['area'], 'target': item['target'],
                     **{key: item[key] for key in ('class', 'files', 'bytes')}} for item in read(db, 'cleanup', 't.class')]
+        snapshot = stored_dreamon(db) if area is target is measure is None else None
     found = comparisons(measures)
     shown = [rows if limit is None else rows[:limit] for rows in (found, returned, cleanup)]
     options = ''.join(f' --{name} {json.dumps(value)}' for name, value in
                       (('area', area), ('target', target), ('measure', measure)) if value is not None)
     cut = any(len(part) < len(rows) for part, rows in zip(shown, (found, returned, cleanup)))
-    return dict(comparisons=shown[0], returned=shown[1], cleanup=shown[2], total=len(found), shown=len(shown[0]),
-                returned_total=len(returned), cleanup_total=len(cleanup),
-                next=f'show --file {json.dumps(relative(root, path))}{options} --limit all' if cut else None)
+    result = dict(comparisons=shown[0], returned=shown[1], cleanup=shown[2], total=len(found), shown=len(shown[0]),
+                  returned_total=len(returned), cleanup_total=len(cleanup),
+                  next=f'show --file {json.dumps(relative(root, path))}{options} --limit all' if cut else None)
+    if snapshot is not None:
+        source, digest, version, summary = snapshot
+        result['dreamon'] = dict(source_file=source, source_sha256=digest, schema_version=version,
+                                 summary=json.loads(summary))
+    return result
 
 
 # The page
 
 def write_page(root, path, folder):
-    """One local HTML file with each measure over the iterations, the regressions, the returned issues and the removed bytes."""
+    """One local HTML file with each measure over the iterations, the differences, the returned issues and the removed bytes."""
     from harness.benchmark.render import charts, doc
 
     reply = show(root, path, limit=None)
@@ -493,16 +589,12 @@ def write_page(root, path, folder):
     page.table('Iterations', ('iteration', 'area', 'target', 'commit', 'start', 'end'), iterations)
 
     def table(caption, results):
-        page.table(caption, ('measure', 'area', 'target', 'pair', 'from', 'to', 'value from', 'value to', 'unit', 'difference', 'result',
+        page.table(caption, ('measure', 'area', 'target', 'pair', 'from', 'to', 'Before', 'After', 'unit', 'Change', 'result', 'Assessment',
                              'reason'),
                    [[item['measure'], item['area'], item['target'], item['pair'], item['from']['iteration'], item['to']['iteration'],
-                     item['from']['value'], item['to']['value'], item['to']['unit'], item['difference'], item['result'],
-                     item['reason'] or ''] for item in reply['comparisons'] if item['result'] in results])
+                     item['from']['value'], item['to']['value'], item['to']['unit'], item['change'], item['result'], item['assessment'],
+                     item['reason'] or item['assessment_reason']] for item in reply['comparisons'] if item['result'] in results])
 
-    page.heading('Regressions')
-    table('Regressions', ('regression',))
-    page.heading('Improvements')
-    table('Improvements', ('improvement',))
     page.heading('Issues that returned')
     page.table('Issues that returned', ('issue', 'iteration', 'area', 'target', 'count before', 'count after', 'returns', 'state'),
                [[item[key] for key in ('ref', 'iteration', 'area', 'target', 'count_before', 'count_after', 'returns', 'state')]
@@ -527,7 +619,7 @@ def write_page(root, path, folder):
             for (version, unit, cases, conditions), part in panels.items()])
         page.chart(f'{len(drawings)}', title)
     page.heading('Each comparison')
-    table('Each comparison', ('improvement', 'regression', 'equal', 'changed', 'not comparable', 'not measured'))
+    table('Each comparison', ('equal', 'changed', 'not comparable', 'not measured'))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     part = folder / 'index.html.part'
@@ -548,7 +640,16 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--root', type=Path, default=PACKAGE, metavar='DIR', help='repository of the loops')
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('build', 'show', 'page'):
+    native = commands.add_parser('native-usage', help='read native response counters for explicit session turns')
+    native.add_argument('--transcript', required=True, type=Path)
+    native.add_argument('--session', required=True)
+    native.add_argument('--turn', required=True, action='append')
+    native.add_argument('--cutoff', required=True)
+    recover = commands.add_parser('recover-wave', help='retry Wave receipts from an owned saved DreamOn iteration')
+    recover.add_argument('--iteration', required=True)
+    recover.add_argument('--session', help='original session when the iteration has one')
+    commands.add_parser('compare').add_argument('--file', type=Path, required=True, metavar='FILE')
+    for name in ('build', 'show', 'page', 'wave'):
         sub = commands.add_parser(name)
         sub.add_argument('--file', type=Path, default=FILE, metavar='FILE')
         if name == 'build':
@@ -558,6 +659,12 @@ def main(argv=None):
             sub.add_argument('--target')
             sub.add_argument('--measure', metavar='NAME')
             sub.add_argument('--limit', type=count, default=LIMIT, metavar='N|all')
+        if name == 'wave':
+            sub.add_argument('--cutoff', metavar='ISO')
+            sub.add_argument('--since', metavar='ISO')
+            sub.add_argument('--scope', action='append', help='exact recorded scope label, repeat to include more')
+            sub.add_argument('--operation', help='exact scope operation, transport caller or tool')
+            sub.add_argument('--thread', help='exact recorded project thread')
         if name == 'page':
             sub.add_argument('--to', type=Path, default=PAGE_FOLDER, metavar='DIR')
     a = parser.parse_args(argv)
@@ -566,8 +673,22 @@ def main(argv=None):
         if not a.root.is_dir():
             raise Refused(f'--root {a.root}: no folder')
         root = a.root.resolve()
-        file = within(root, a.file)
-        if a.command == 'build':
+        file = within(root, getattr(a, 'file', FILE))
+        if a.command == 'native-usage':
+            reply = wave_events.native_usage(root, a.transcript, a.session, a.turn, a.cutoff)
+        elif a.command == 'recover-wave':
+            from harness.dreamon_run import recover_wave
+            from harness.state import Store
+
+            reply = recover_wave(Store(root, a.session), a.iteration)
+            if reply['status'] == 'PARTIAL':
+                code = 1
+        elif a.command == 'compare':
+            from kb.goal_comparison import assess, markdown
+            source = read_object(file.read_bytes(), str(file))
+            reply = assess(source.get('before'), source.get('after'), source.get('policy'))
+            reply['markdown'] = markdown(reply)
+        elif a.command == 'build':
             folders = [within(root, folder) for folder in a.loops or []]
             absent = [str(folder) for folder in folders if not folder.is_dir()]
             if absent:
@@ -575,6 +696,8 @@ def main(argv=None):
             reply = build(root, folders or loop_folders(root), file)
             if reply['unreadable']:
                 code, reply = 1, dict(reply, cause=f'{len(reply["unreadable"])} files gave no rows; unreadable names them')
+        elif a.command == 'wave':
+            reply = wave_report(root, file, cutoff=a.cutoff, since=a.since, scopes=a.scope, operation=a.operation, thread=a.thread)
         elif a.command == 'show':
             reply = show(root, file, a.area, a.target, a.measure, a.limit)
         else:

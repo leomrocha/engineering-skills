@@ -1,5 +1,5 @@
 ---
-name: eng_sk_mcp
+name: eng-sk-mcp
 description: "Terminal: 0 model requests. List and inspect MCP servers, or change permissions."
 ---
 

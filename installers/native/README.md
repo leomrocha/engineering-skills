@@ -10,6 +10,19 @@ uv run --locked python -B installers/native/build.py HOST DESTINATION
 
 Set `HOST` to `codex` or `claude`. The builder stages the host manifest, router and shared skill instructions, and MCP registration. It writes no client configuration.
 
+### Replace a registered local Codex plugin
+
+Build the candidate outside the checkout with `--marketplace-name NAME` matching the registered local marketplace. Preserve its build options, including `--command-skills` when the installed package provides those commands. The installer requires the candidate to keep the current MCP registration.
+
+```sh
+uv run --offline --no-sync python -B installers/native/build.py install-codex REGISTERED_SOURCE \
+  --staged-marketplace CANDIDATE
+```
+
+The installer verifies the Codex profile's exact local source. Use `--codex-home PROFILE` for a disposable profile. The helper replaces only the Engineering Skills package at the registered source and invokes Codex's local plugin installer. The receipt gives the rolling previous source path for rollback. If installation fails or the receipt cannot be verified, the helper restores the source package. The helper restores the previous cache from its snapshot when validation fails. A cache entry with conflicting bytes is retained for inspection.
+
+Codex may retire the previous cache directory during replacement. If it leaves the verified previous version behind, the helper checks the new receipt and the full installed package digest. It removes a verified duplicate of the saved source or moves the other verified prior caches to private recovery and gives their paths in the receipt. The operation preserves other marketplace entries, products and project runtimes. Unsafe cache entries or a mismatched source require review. Restart Codex after a successful replacement.
+
 A Claude build holds each file of `engineering-package.json`, without the command skills of Codex. Its skills find each script that they name, with the modules of `harness/` and `kb/` that the script imports. The plugin folder is a package root: `scripts/bind_runtime.py` of a skill accepts it as `--runtime`. The package lists no database. The reply of the build gives the relative links without a target in `broken_links`.
 
 Claude builds include `hooks/hooks.json` and `hooks/session_start.py`. The script reads `skills/engineering-router/SKILL.md` and returns it as `SessionStart` additional context. When the project has a recorded task, the open tasks, each different cause of a failure and the counterexamples follow the router. The list gives no permission to resume a task. [Recover the work of an earlier session](../../docs/harness.md#recover-the-work-of-an-earlier-session) The build does not provide a host delivery receipt.
@@ -24,20 +37,39 @@ Use `--no-session-hook` to explicitly omit the plugin-owned hook when the projec
 
 Codex CLI `0.179.0` injected zero router bodies from untrusted project or plugin hooks. The verification records `UNKNOWN` for trusted host delivery and desktop delivery. The project-owned hook is the preferred route for the current Engineering Skills installation. A direct adapter check does not establish host delivery.
 
-The `--prompt-hook` option adds the separate `UserPromptSubmit` handler to either host. That handler routes direct prompt commands. It is also the source of the submission events of the [event capture](../../docs/harness.md#capture-workflow-evidence): without it, `eng_sk capture status` gives no `last_submission`, and no user message becomes an entry of the project log. `SessionStart` supplies router context at session lifecycle events. The options can coexist in one `hooks/hooks.json` file.
+The `--prompt-hook` option adds `UserPromptSubmit`, `PostToolUse` and `Stop` to both host layouts. The Claude layout also adds `PostToolUseFailure`. `UserPromptSubmit` routes direct prompt commands and supplies submission events. The tool and stop callbacks supply evidence when the host delivers them and the project enables capture. Select one owner for each event. Local capability evidence comes from the embedded event schemas in Codex CLI `0.180.0` and the hook event descriptions in Claude Code `2.1.241`. [Observe failures in Engineering Skills](../../docs/failure-observation.md)
+
+For a dedicated session, pass `--session ID` to `installers/native/launch.py mcp` or `installers/native/launch.py actions` at startup. Both services use that Engineering Skills control session for the entire connection. Omit the option for shared registrations. A connection ID in the [transport evidence](../../docs/wave-events.md) identifies a service invocation even without a session.
 
 The MCP registration launches the existing Python environment through `uv run --no-sync --offline --no-cache`. The launch uses no persistent uv cache or network package resolution. The MCP registration runs the current Engineering Skills checkout in place. Its launcher looks for a project runtime binding in the client’s current directory and its ancestors. A project binding selects the same common runtime for either client. Without a project binding, the launcher uses the official databases from the source checkout. Keep the source checkout accessible. Keep database and private edition permissions at their existing paths.
 
 ## Install the project-owned Codex SessionStart hook
 
-The project-owned hook is the preferred route for the current Engineering Skills installation. From the Engineering Skills checkout, stage the hook for the project, inspect the preview and plan, then apply the displayed plan ID:
+Select one owner for each event. Check hook permissions, the active plugin, previous detach receipts and pending automation before registration. Reattach a hook through the [host controls](../../docs/harness.md) if the project already owns a matching detach receipt. The installer cannot grant host trust, change automation settings or confirm delivery.
+
+Use `preview --project-only` for one project. Supply a new stage directory under an existing directory inside that project. For `SessionStart`, first verify the [project runtime binding](../multiclient/README.md), helper and router. To activate the prompt, tool result and stop callbacks, use `--hook-project`. A project with a version 1 prompt ownership receipt gains the supported callbacks during the next approved prompt activation. The stage keeps the older hooks file and ownership receipt for exact rollback. A prompt hook can use the checkout directly when no binding exists. To include SessionStart, supply both options with the same project path.
 
 ```sh
-uv run --locked python -B installers/native/activate_local.py \
-  --stage /path/to/session-hook-stage preview --session-hook-project /path/to/project
-uv run --locked python -B installers/native/activate_local.py \
-  --stage /path/to/session-hook-stage apply --approval APPROVAL_VALUE
+uv run --offline --no-sync python -B installers/native/activate_local.py \
+  --stage /path/to/project/hook-stage preview --project-only --session-hook-project /path/to/project
+uv run --offline --no-sync python -B installers/native/activate_local.py \
+  --stage /path/to/project/hook-stage apply --approval APPROVAL_VALUE
 ```
+
+Check `plan.json` before applying. The project-only plan limits changes to `.codex/hooks.json` and the selected ownership receipts under `.engineering-skills/`. The installer saves approval evidence and recovery data in the stage. It locks the project directory while writing. It leaves the user launcher, its permissions, the shared activation lock and installed skills alone. Without `--project-only`, preview also considers the user launcher. The launcher passes `/eng_sk_dreamon` arguments individually, including the area controls and explicit repetition options.
+
+```mermaid
+flowchart LR
+    A[Project hook preview] --> B{One owner and valid runtime?}
+    B -->|No| C[Keep prior registration]
+    B -->|Yes| D[Inspect project targets and approval]
+    D --> E[Lock project and recheck inputs]
+    E -->|Drift| C
+    E -->|Match| F[Write hooks and receipts]
+    F --> G[Check host delivery after reload]
+```
+
+The installer rechecks ownership, runtime inputs, capture configuration, legacy automation and DreamOn stage settings before it changes the project. The settings check detects drift. Check active and pending workers separately. If another handler owns the event, retain that handler and inspect its registration. If settings change after preview, inspect the new inputs and create a fresh preview. Never remove a target from the plan by hand. If an interruption leaves some targets in their approved state, inspect the stage receipt and resume the same approval only while its inputs still match.
 
 Copy `APPROVAL_VALUE` from the `approval` field in the `preview` output. Use the same stage directory and approval value to roll back. After a runtime upgrade, preview and apply activation again so the hook records the updated router digest. Before rolling back that runtime, roll back activation first. In the project, inspect owner, permission, registration, trust, expected digest and recovery with `python -B .engineering-skills/run.py scripts/eng_sk.py control '/eng_sk_hook session status'`. Open Codex `/hooks` and review and trust the exact hook definition. Review it again after its hash changes. Start a fresh CLI session after registration or trust changes. Restart Codex desktop after changing local plugin files. Record delivery only from a model request containing the expected router text and digest. Current trusted host delivery is `UNKNOWN`.
 
@@ -47,6 +79,6 @@ Plugin format references are the [Codex plugin documentation](https://developers
 
 The project layout copies the command entries under `.agents/skills/` through the reviewed project installer. For an existing code-only binding, stage a project upgrade with `--command-skills`. The ordinary native marketplace carries the engineering procedure skills. Use `--command-skills` on the Codex marketplace builder only when selecting the separate plugin layout. Use `--no-command-skills` on the project upgrade to remove its owned command entries before switching layouts. The installer preserves unrelated skills and lock entries.
 
-The marketplace builder adds the prompt hook only with the explicit `--prompt-hook` option. Select one owner per event. `--session-hook` adds plugin-owned Codex SessionStart; `--prompt-hook` adds UserPromptSubmit. The harness `/eng_sk_hook session on` and `off` controls router injection for either layout. `attach` and `detach` apply only to the project-owned hook. Open a new client session or reload and record the actual prefix and picker observations.
+The marketplace builder adds the prompt and observation callbacks only with the explicit `--prompt-hook` option. `--session-hook` adds plugin-owned Codex SessionStart. The harness `/eng_sk_hook session on` and `off` control router injection for either layout. For the project-owned prompt registration, `attach` and `detach` apply to its verified set of callbacks together. Open a new client session or reload and record the actual prefix and picker observations.
 
 For the ChatGPT workspace files and local terminal handoff, see [ChatGPT command guidance](../../docs/chatgpt-controls.md).

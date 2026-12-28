@@ -1,5 +1,5 @@
 ---
-name: eng_sk_llm
+name: eng-sk-llm
 description: "Terminal: 0 model requests. Set model permission, stop requests, or restrict location."
 ---
 

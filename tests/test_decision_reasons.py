@@ -245,6 +245,49 @@ class Choices(unittest.TestCase):
         return {(row["object"], row["question_id"]): row["event_id"] for row in decisions.choice_states(
             self.store.snapshot()["decision_events"], self.store.actor, diagnostics)}
 
+    def test_short_prompt_preserves_owner_reason_or_pointer_without_permission(self):
+        for index, name in enumerate(("Pin P-7", "Price table import", "Humidity sensor H7")):
+            with self.subTest(name=name):
+                ident = f"choice-{index}"
+                self.choose(ident, name)
+                related = operations.related_recall(self.store, self.store.snapshot(), name)
+                reply = operations.fit_recall({}, related, lambda value: value)
+                item, = reply["recall"]
+                hint = item["decision_context"]
+                self.assertEqual(hint, dict(owner_reason="stated", authority="NONE",
+                                            open=f"eng_sk status {ident} --detail decisions"))
+                self.assertNotIn("rejected", json.dumps(hint))
+
+    def test_missing_private_or_changed_decision_keeps_only_the_pointer(self):
+        self.choose("choice", "pump")
+        for reason in ("password in drawer", "/home/user/local", "x" * operations.MAX_HOOK_BYTES, None, "changed"):
+            with self.subTest(reason=reason):
+                state = self.store.snapshot()
+                event = state["decision_events"]["choice"]
+                event["record"]["reasons"] = [reason]
+                if reason != "changed":
+                    event["fingerprint"] = digest(event["record"])
+                related = operations.related_recall(self.store, state, "pump")
+                item, = operations.fit_recall({}, related, lambda value: value)["recall"]
+                self.assertEqual(item["decision_context"], dict(authority="NONE", open="eng_sk status choice --detail decisions"))
+                if reason == "changed":
+                    self.assertIn("digest", item["reason"])
+        self.assertEqual(operations.related_recall(self.store, self.store.snapshot(), "pump")["decision_hints"]
+                         ["choice"]["owner_reason"], "stated")
+
+    def test_prompt_hook_delivers_current_choice_with_chain_after_supersession(self):
+        self.choose("first", "Pin P-7")
+        self.choose("second", "Pin P-7", "B", previous="first")
+        reply = cli.prompt_reply(self.store, dict(prompt="Review the mechanical design of pin P-7."))
+        self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
+        text = reply["hookSpecificOutput"]["additionalContext"]
+        item, = json.loads(text.rsplit("Routing decision: ", 1)[1])["recall"]
+        self.assertEqual(item["reference"]["id"], "second")
+        self.assertEqual(item["decision_context"]["owner_reason"], "stated")
+        self.assertEqual(item["decision_context"]["authority"], "NONE")
+        chain = decision_memory.chain(self.store, self.store.snapshot(), "second", operations.PRIVATE_TEXT)
+        self.assertEqual([row["id"] for row in chain["decisions"]], ["first", "second"])
+
     def test_one_question_id_of_two_objects_gives_two_current_choices(self):
         self.choose("pump-1", "pump")
         self.choose("valve-1", "valve", "B")

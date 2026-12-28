@@ -197,13 +197,16 @@ def _archive_identity(previous, incoming, manifest):
 
 
 def _merge_source_evidence(previous, incoming, digest):
-    """Retain the unsupported-reader result when the same member gains a line reader."""
+    """Retain prior failed extraction evidence when a fallback recovers the same source."""
     prior = previous.get('extraction', {})
     current = incoming.get('extraction', {})
     if isinstance(current, dict) and isinstance(prior, dict):
+        member = (prior.get('extraction_class') == 'unsupported' and current.get('method') == 'utf8-lines'
+                  and prior.get('source_sha256') == digest)
+        html = (prior.get('reason') == 'source extraction produced no manifest entry'
+                and current.get('method') == 'passages.normalize_html')
         if (digest and prior.get('method') == 'kb/extract.py' and prior.get('status') == 'partial'
-                and prior.get('extraction_class') == 'unsupported' and current.get('method') == 'utf8-lines'
-                and prior.get('source_sha256') == current.get('source_sha256') == digest):
+                and current.get('source_sha256') == digest and (member or html)):
             # Reject conflicting declarations even when changing reader.
             for field in prior.keys() & current.keys() - {'method', 'reason', 'status', 'extraction_class'}:
                 if prior[field] != current[field]:
@@ -280,8 +283,32 @@ def prepare_batch(source_list, source_id, out, *, edition_id=None, page_records=
     if discovery_status not in DISCOVERY_STATES:
         raise ValueError('unsupported discovery status')
     source_path = acquire.entry_path(source_list, entry).resolve(strict=False)
+    kind = source_kind or registered_kind(entry)
+    uri = entry.get('download_url')
+    embedded = kind == 'image' and isinstance(uri, str) and uri.lower().startswith('data:image/')
     if discovery_status == 'failed':
         digest = None
+    elif embedded and entry.get('file_sha256'):
+        import base64
+
+        parent = source_path.read_bytes()
+        parent_digest = hashlib.sha256(parent).hexdigest()
+        if parent_digest != entry['file_sha256']:
+            raise ValueError('inline image parent SHA-256 differs from registered file')
+        offset = parent.find(uri.encode('utf-8'))
+        if offset < 0:
+            raise ValueError('registered inline image absent from parent')
+        header, separator, encoded = uri.partition(',')
+        if not separator or not header.lower().endswith(';base64') or not encoded:
+            raise ValueError('inline image requires a nonempty base64 payload')
+        data = base64.b64decode(encoded, validate=True)
+        digest = hashlib.sha256(data).hexdigest()
+        if entry.get('sha256') != digest:
+            raise ValueError('registered source SHA-256 differs from inline image bytes')
+        if entry.get('bytes') is not None and entry['bytes'] != len(data):
+            raise ValueError('registered inline image byte count differs')
+        evidence = _merge_evidence(evidence or {}, dict(inline_image=dict(
+            parent_sha256=parent_digest, uri_byte_offset=offset, bytes=len(data))))
     else:
         source_path = source_path.resolve(strict=True)
         digest = _source_sha256 or _digest(source_path)
@@ -292,7 +319,8 @@ def prepare_batch(source_list, source_id, out, *, edition_id=None, page_records=
         raise ValueError('edition_id must not be empty')
     metadata = {k: entry[k] for k in ('title', 'publisher', 'edition', 'url', 'download_url', 'licence', 'language')
                 if entry.get(k) is not None}
-    kind = source_kind or _source_kind(source_path)
+    if embedded:
+        metadata.pop('download_url', None)
     if text_status is None:
         text_status = 'metadata_only'
     if ocr_status is None:
@@ -536,8 +564,7 @@ def _register_selection(rows, offset, limit, source_kinds=None):
                               'reason': 'repeated source ID has an edition with no label'})
             continue
         for row in distinct:
-            kind = _source_kind(row['entry']['path'], row['entry'].get('media_type'),
-                                row.get('inventory_status'))
+            kind = registered_kind(row['entry'], row.get('inventory_status'))
             if row.get('inventory_status') == 'existing_curated_source':
                 conflicts.append({'source_id': source_id, 'status': 'skipped',
                                   'reason': 'source already has a curated source identity'})
@@ -895,6 +922,71 @@ def page_parts(text, limit=PAGE_TEXT):
     yield text[start:]
 
 
+CODE_MEMBER_SUFFIXES = {'.py', '.js', '.ts', '.tsx', '.sh', '.bash', '.sql',
+                        '.go', '.rs', '.c', '.cpp', '.h', '.java'}
+
+
+def _code_member_records(path, proof):
+    """Project-extractor output is a discovery observation, with no executable or ontology authority."""
+    from project_extract import extract
+
+    member = proof.get('member_path')
+    if not member or Path(member).suffix.lower() not in CODE_MEMBER_SUFFIXES:
+        return []
+    parts = member.split('/')
+    if any(part in ('', '.', '..') for part in parts) or any(c in member for c in '\\\r\n'):
+        raise ValueError('repository member path must be a relative POSIX path')
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != proof['member_sha256']:
+        raise ValueError('repository member changed during extraction')
+    revision = proof.get('commit')
+    provenance = dict(proof, repository_revision=revision, source_sha256=proof['member_sha256'])
+    rows = []
+
+    def add(kind, observation, *, gap=False):
+        location = observation['location']
+        first, stop = location['start_byte'], location['end_byte']
+        if not 0 <= first <= stop <= len(data):
+            raise ValueError(f'{member}: source-code offset lies outside the pinned member')
+        line = f"{member}:{location['start_line']}-{location['end_line']}"
+        identity = hashlib.sha256(_json([kind, location, observation.get('key'),
+                                        observation.get('reason')]).encode()).hexdigest()
+        if gap:
+            content = observation['reason']
+        else:
+            try:
+                content = data[first:stop].decode('utf-8')
+            except UnicodeDecodeError:
+                add('code-gap', dict(observation, reason='typed span is not UTF-8'), gap=True)
+                return
+        rows.append(dict(locator=f'{line}, {kind} {identity}', row_locator=line, content=content,
+                         text_status='metadata_only' if gap else 'extracted_text',
+                         discovery_status='partial' if gap else 'ready',
+                         evidence=dict(provenance, type=kind, observation=observation)))
+
+    if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?', revision):
+        add('code-gap', dict(reason='typed source-code intake requires a pinned repository commit',
+                             location=dict(path=member, start_line=1, end_line=1, start_byte=0, end_byte=0)), gap=True)
+        return rows
+    result = extract(member, data)
+    provenance.update(language=result['language'], parser=result['parser'], parser_version=result['parser_version'])
+    for row in result['records']:
+        if row['kind'] in {'code-definition', 'python-definition', 'python-import'}:
+            kind = 'code-import' if row['kind'] == 'python-import' else 'code-declaration'
+            add(kind, row)
+            if kind == 'code-import':
+                add('code-gap', dict(row, reason='Python import target has no verified source resolution'), gap=True)
+    for row in result['links']:
+        if row['relation'] == 'imports':
+            add('code-import', row)
+            add('code-gap', dict(row, reason='relative import target has no verified source resolution'), gap=True)
+    for row in result['gaps']:
+        if row['reason'] == 'module import has no local resolved file':
+            add('code-import', row)
+        add('code-gap', row, gap=True)
+    return rows
+
+
 def _extract_records(entry, source_list, batch, source_kind):
     """Reuse the installed extraction pipeline for text and structured sources; images stay metadata-only."""
     if source_kind == 'image':
@@ -903,9 +995,31 @@ def _extract_records(entry, source_list, batch, source_kind):
     one_list = batch / 'input-source.jsonl'
     one_entry = dict(entry)
     source_path = acquire.entry_path(source_list, entry).resolve(strict=True)
+    if source_path.suffix.lower() == '.rst':
+        import text_passages
+        data = source_path.read_bytes()
+        evidence = {'method': 'text_passages.markup_parts', 'source_sha256': hashlib.sha256(data).hexdigest()}
+        try:
+            text = data.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            return [], {**evidence, 'status': 'partial', 'reason': 'RST source is not UTF-8'}
+        if '\x00' in text:
+            return [], {**evidence, 'status': 'partial', 'reason': 'binary data in RST source'}
+        sections = text_passages.numbered(entry['id'], text_passages.markup_parts(text, 'rst'))
+        if not sections:
+            return [], {**evidence, 'status': 'partial', 'reason': 'no RST text passage'}
+        rows = []
+        for section in sections:
+            parts = list(page_parts(section['text']))
+            for n, part in enumerate(parts, 1):
+                rows.append(dict(locator=f"RST {section['ordinal']}, part {n}: {section['locator']}",
+                                 content=part, text_status='extracted_text', ocr_status='not_applicable',
+                                 language=entry.get('language', ''),
+                                 evidence=dict(evidence, heading=section['locator'], part=n, parts=len(parts),
+                                               passage_id=section['passage_id'], span_sha256=section['sha256'])))
+        return rows, evidence
     # Read source-code members as data only. Preserve the archive identity supplied by the register.
-    if source_path.suffix.lower() in {'.py', '.yaml', '.yml', '.example', '.toml', '.ini', '.lock', '.cfg',
-                                      '.go', '.rs', '.c', '.cpp', '.h', '.java', '.js', '.ts', '.sh'} or (
+    if source_path.suffix.lower() in ({'.yaml', '.yml', '.example', '.toml', '.ini', '.lock', '.cfg'} | CODE_MEMBER_SUFFIXES) or (
             not source_path.suffix and any(key in entry for key in ('archive_member', 'archive_path', 'member_path',
                                                                    'archive_sha256', 'archive'))):
         data = source_path.read_bytes()
@@ -943,8 +1057,28 @@ def _extract_records(entry, source_list, batch, source_kind):
         manifest = extract.read_manifest(out)
         extracted = next((item for item in manifest.get('files', []) if item.get('id') == entry['id']), None)
         if extracted is None:
-            return None, {'method': 'kb/extract.py', 'status': 'partial',
-                          'reason': 'source extraction produced no manifest entry'}
+            reason = manifest.get('not_read', {}).get(str(entry['id'])) or 'source extraction produced no manifest entry'
+            evidence = dict(method='kb/extract.py', status='partial', reason=reason)
+            if source_path.suffix.lower() not in {'.html', '.htm'} or not reason.startswith('conversion failed:'):
+                return None, evidence
+            data = source_path.read_bytes()
+            evidence.update(method='passages.normalize_html', source_sha256=hashlib.sha256(data).hexdigest(),
+                            primary='kb/extract.py', parser='html.parser.HTMLParser')
+            try:
+                source = data.decode('utf-8-sig')
+            except UnicodeDecodeError:
+                return None, dict(evidence, recovery='Review source encoding before extracting HTML text.')
+            parser = passages.BodyText()
+            text, _ = passages.normalize_html(source, parser=parser)
+            evidence.update(html_lang=parser.language, text_sha256=hashlib.sha256(text.encode()).hexdigest())
+            if not text.strip():
+                return None, dict(evidence, recovery='Inspect the saved HTML for static body text.')
+            rows = [dict(locator=f'HTML body, part {n}', content=part,
+                         language_candidate=parser.language, discovery_status='partial',
+                         text_status='extracted_text', ocr_status='not_applicable',
+                         evidence=dict(evidence, span_sha256=hashlib.sha256(part.encode()).hexdigest()))
+                    for n, part in enumerate(page_parts(text), 1)]
+            return rows, evidence
         evidence = {'method': 'kb/extract.py', 'extraction_class': extracted.get('class'),
                     'source_sha256': extracted.get('source_sha256')}
         if extracted.get('rows'):
@@ -966,6 +1100,15 @@ def _extract_records(entry, source_list, batch, source_kind):
             docling_path = out / extracted['docling']
             digest, _, _, spans, normalized = cut_text(docling_path)
             evidence['docling_sha256'] = digest
+            if source_path.suffix.lower() in {'.html', '.htm'}:
+                parser = passages.BodyText()
+                with source_path.open(encoding='utf-8-sig', errors='replace') as stream:
+                    while chunk := stream.read(4096):
+                        parser.feed(chunk)
+                        if parser.language or parser.parts:
+                            break
+                evidence.update(parser='Docling', html_lang=parser.language,
+                                text_sha256=hashlib.sha256(normalized.encode()).hexdigest())
             page_rows = []
             for span in spans:
                 page = span.get('page')
@@ -977,7 +1120,7 @@ def _extract_records(entry, source_list, batch, source_kind):
                     place = {'part': number, 'parts': len(parts)} if len(parts) > 1 else {}
                     page_rows.append({'locator': f'{locator}, part {number}' if place else locator,
                                       'page_number': page if type(page) is int else None,
-                                      'content': part, 'language': entry.get('language', ''),
+                                      'content': part, 'language': evidence.get('html_lang', entry.get('language', '')),
                                       'text_status': 'native_text_candidate' if source_kind == 'pdf' else 'extracted_text',
                                       'ocr_status': 'pending' if source_kind == 'pdf' else 'not_applicable',
                                       'evidence': {**evidence, 'span_sha256': span['span_sha256'], **place}})
@@ -1130,9 +1273,15 @@ def prepare_many(source_list, out, *, limit=100, offset=0, source_kinds=None,
                     extraction = _merge_evidence(extraction, proof)
                     for row in page_rows or ():
                         row['evidence'] = _merge_evidence(row.get('evidence', {}), proof)
+                    typed = _code_member_records(source_path, proof)
+                    if typed:
+                        page_rows = [*(page_rows or ()), *typed]
+                        if any(row['discovery_status'] == 'partial' for row in typed):
+                            extraction['status'] = 'partial'
                 generated_evidence.update({'extraction': extraction})
                 status = 'partial' if extraction.get('status') == 'partial' else 'ready'
-                source_text_status = ('extracted_text' if any(r.get('content', '').strip() for r in page_rows or ())
+                source_text_status = ('extracted_text' if any(r.get('text_status') != 'metadata_only' and r.get('content', '').strip()
+                                             for r in page_rows or ())
                                       else 'metadata_only')
                 source_ocr_status = 'pending' if kind in {'image', 'pdf'} else 'not_applicable'
                 if page_rows:
@@ -1184,21 +1333,39 @@ def _atomic_write(path, text):
     os.replace(temp, path)
 
 
-def _source_kind(path, media_type=None, inventory_status=None):
+IMAGE_FORMATS = frozenset({'jpg', 'jpeg', 'png', 'tif', 'tiff', 'bmp', 'webp', 'gif', 'svg'})
+
+
+def registered_kind(entry, inventory_status=None):
+    """Classify the registered asset, including an image embedded in a parent file."""
+    return _source_kind(entry.get('path') or '', entry.get('media_type'),
+                        inventory_status or entry.get('inventory_status'),
+                        asset_type=entry.get('asset_type'), file_format=entry.get('file_format'))
+
+
+def _source_kind(path, media_type=None, inventory_status=None, *, asset_type=None, file_format=None):
     if inventory_status == 'catalogue_reference_only':
         return 'metadata'
-    if isinstance(media_type, str):
-        if media_type.lower().startswith('image/'):
-            return 'image'
-        if media_type.lower() == 'application/pdf':
-            return 'pdf'
+    asset = str(asset_type or '').strip().lower()
+    if asset in {'image', 'pdf'}:
+        return asset
+    mime = str(media_type or '').partition(';')[0].strip().lower()
+    if mime.startswith('image/'):
+        return 'image'
+    if mime == 'application/pdf':
+        return 'pdf'
+    fmt = str(file_format or '').strip().lower().lstrip('.')
+    if fmt in IMAGE_FORMATS:
+        return 'image'
+    if fmt == 'pdf':
+        return 'pdf'
     raw_path = str(path)
     suffix = Path(raw_path).suffix.lower()
     if suffix == '.part':
         suffix = Path(raw_path[:-5]).suffix.lower()
     if suffix == '.pdf':
         return 'pdf'
-    if suffix in {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}:
+    if suffix[1:] in IMAGE_FORMATS:
         return 'image'
     if suffix in {'.csv', '.tsv', '.xlsx', '.xls', '.parquet', '.tabs', '.xml', '.json', '.sqlite', '.sqlite3', '.db'}:
         return 'structured'
@@ -1282,6 +1449,36 @@ def _allow_failed_metadata(db):
     db.execute("INSERT INTO discovery_fts(discovery_fts,rank) VALUES('integrity-check',1)")
 
 
+def _removal_dependencies(db, pair):
+    """Count matching foreign keys outside the discovery tables that the command owns."""
+    def quoted(name):
+        return '"' + name.replace('"', '""') + '"'
+
+    joins = {}
+    primary = {"discovery_source": ("source_id", "edition_id"), "discovery_record": ("discovery_id",)}
+    for table, ident, seq, target, from_col, to_col in db.execute(
+        """SELECT m.name, f.id, f.seq, lower(f."table"), f."from", f."to"
+           FROM sqlite_master AS m JOIN pragma_foreign_key_list(m.name) AS f
+           WHERE m.type='table' AND lower(m.name) NOT IN ('discovery_source', 'discovery_record')
+             AND lower(f."table") IN ('discovery_source', 'discovery_record')
+           ORDER BY m.name, f.id, f.seq"""
+    ):
+        if to_col is None and not 0 <= seq < len(primary[target]):
+            raise ValueError("unsupported dependency key on discovery table")
+        field = to_col or primary[target][seq]
+        joins.setdefault((table, ident, target), []).append(f"parent.{quoted(field)} = +child.{quoted(from_col)}")
+    dependencies = []
+    for (table, ident, target), keys in joins.items():
+        count, = db.execute(
+            f"SELECT count(*) FROM {quoted(table)} AS child WHERE EXISTS "
+            f"(SELECT 1 FROM {quoted(target)} AS parent WHERE parent.source_id=? AND parent.edition_id=? "
+            f"AND {' AND '.join(keys)})", pair
+        ).fetchone()
+        if count:
+            dependencies.append(dict(table=table, foreign_key=ident, target=target, rows=count))
+    return dependencies
+
+
 def remove_source(db_path, source_id, edition_id, *, confirm=None):
     """Preview an exact edition. A writer must present the preview fingerprint."""
     path = Path(db_path).resolve(strict=True)
@@ -1303,18 +1500,52 @@ def remove_source(db_path, source_id, edition_id, *, confirm=None):
         source = db.execute('SELECT * FROM discovery_source ' + where, pair).fetchone()
         digest = hashlib.sha256(_json([str(path), pair, source]).encode())
         count = 0
-        for row in db.execute('SELECT * FROM discovery_record ' + where + ' ORDER BY discovery_id', pair):
+        kinds = Counter()
+        aliases = set()
+        records = []
+        used_terms = set()
+        unreadable_alias_records = 0
+        cursor = db.execute('SELECT * FROM discovery_record ' + where + ' ORDER BY discovery_id', pair)
+        columns = [item[0] for item in cursor.description]
+        for row in cursor:
             digest.update(_json(row).encode())
+            record = dict(zip(columns, row))
+            kinds[record["kind"]] += 1
+            detail = {key: record[key] for key in ("discovery_id", "locator", "page_number", "row_locator")}
+            detail["reviewed_aliases"] = None
+            records.append(detail)
+            try:
+                evidence = json.loads(record["evidence_json"])
+                review = evidence.get("reviewed_aliases", []) if isinstance(evidence, dict) else None
+                if not isinstance(review, list) or not all(isinstance(item, dict)
+                                                           and isinstance(item.get("equivalent"), str) for item in review):
+                    raise ValueError("invalid reviewed aliases")
+                aliases.update(alias["equivalent"] for alias in review)
+                detail["reviewed_aliases"] = review
+                used_terms.update(a["written"] for a in review if isinstance(a.get("written"), str))
+            except (TypeError, ValueError, RecursionError):
+                unreadable_alias_records += 1
             count += 1
+        dependents = _removal_dependencies(db, pair)
+        if dependents:
+            digest.update(_json(dependents).encode())
         result = dict(source_id=source_id, edition_id=edition_id, source_rows=int(source is not None),
-                      record_rows=count, preview=digest.hexdigest(), removed=0)
+                      record_rows=count, preview=digest.hexdigest(), removed=0,
+                      affected_indexes=["discovery_fts"] if count else [],
+                      records=records, used_terms=sorted(used_terms),
+                      record_kinds=dict(kinds), reviewed_search_aliases=sorted(aliases),
+                      unreadable_alias_records=unreadable_alias_records, dependent_tables=dependents)
         if confirm is None:
             return dict(result, outcome='preview')
         if not source and count == 0:
             return dict(result, outcome='already_absent')
         if confirm != result['preview']:
             raise ValueError('removal preview is stale or names another target')
-        db.execute('DELETE FROM discovery_source ' + where, pair)
+        if dependents:
+            raise ValueError('selected edition has dependent rows outside discovery')
+        if db.execute('DELETE FROM discovery_source ' + where, pair).rowcount != 1 or db.execute(
+                'SELECT 1 FROM discovery_source ' + where, pair).fetchone():
+            raise ValueError('selected source row was not removed')
         if db.execute('SELECT 1 FROM discovery_record ' + where, pair).fetchone():
             raise ValueError('dependent discovery records remain')
         if db.execute('PRAGMA foreign_key_check').fetchone():
@@ -1333,7 +1564,7 @@ def _validated_batch(root):
     row_bytes = rows_path.read_bytes()
     if hashlib.sha256(row_bytes).hexdigest() != manifest.get('records_sha256'):
         raise ValueError('discovery record JSONL digest differs from batch manifest')
-    rows = [json.loads(line) for line in row_bytes.decode('utf-8').splitlines() if line.strip()]
+    rows = [json.loads(line) for line in row_bytes.decode('utf-8').split('\n') if line.strip()]
     if len(rows) != manifest.get('record_count'):
         raise ValueError('discovery record count differs from batch manifest')
     if any(row.get('source_id') != manifest['source_id'] or row.get('edition_id') != manifest['edition_id'] or
@@ -2709,7 +2940,7 @@ def main(argv=None):
     many.add_argument('--source-list', required=True)
     many.add_argument('--out', required=True)
     many.add_argument('--limit', type=int, default=100)
-    many.add_argument('--offset', type=int, default=0)
+    many.add_argument('--offset', type=int, default=0, help='skip this many eligible sources after filtering by kind')
     many.add_argument('--source-kind', action='append', choices=('pdf', 'image', 'metadata', 'structured', 'text'))
     many.add_argument('--pdf-pages', help='extract this inclusive physical page range for each selected PDF')
     many.add_argument('--page-statuses', help='JSONL per-source page_states inventory')

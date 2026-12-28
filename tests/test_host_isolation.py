@@ -305,12 +305,22 @@ class EndByTheOperator(Runs):
         other.kill()
 
     def test_an_absent_isolation_starts_nothing_and_the_same_request_runs_later(self):
-        if sys.platform != "darwin":
-            self.skipTest("the case puts the launcher into sandbox-exec of macOS")
+        if sys.platform == "darwin":
+            prefix = (PROGRAM, "-p", "(version 1)(allow default)")
+            cause = "sandbox_apply: Operation not permitted"
+        else:
+            # Let the launcher and its guard run, but deny execution of the inner setpriv.
+            from harness.worker import SYSTEM_LIBRARIES
+            prefix = [PROGRAM, "--no-new-privs", "--landlock-access", "fs:execute"]
+            for program in (sys.executable, "/bin/sh", "/bin/rm", "/usr/bin/env", *SYSTEM_LIBRARIES["linux"]):
+                if not Path(program).exists():
+                    continue
+                prefix.extend(["--landlock-rule", f"path-beneath:execute:{Path(program).resolve()}"])
+            cause = "the program of the sandbox failed"
         self.install()
-        nested = self.execute("nested", prefix=("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)"), act="none")
+        nested = self.execute("nested", prefix=prefix, act="none")
         self.assertEqual((nested["status"], nested["stable_failure"]), ("FAILED", False))
-        for text in ("No line of the procedure ran", "sandbox_apply: Operation not permitted", "eng_sk resume nested"):
+        for text in ("No line of the procedure ran", cause, "eng_sk resume nested"):
             self.assertIn(text, nested["gap"])
         self.assertNotIn("isolation", nested)
         self.assertEqual(self.call("resume", "nested")["status"], "VERIFIED")

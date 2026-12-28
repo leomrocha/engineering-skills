@@ -91,6 +91,78 @@ def runtime_stamp(project, runtime, transition):
     return digest.hexdigest()
 
 
+def cache_identity(project, runtime):
+    """Recognize only complete, unmodified code-only installer trees."""
+    setup.ensure_no_symlink_ancestors(project, runtime)
+    folder = project / runtime
+    if not folder.is_dir():
+        raise ValueError('runtime cache is missing')
+    manifest_info = (folder / 'engineering-package.json').lstat()
+    if not stat.S_ISREG(manifest_info.st_mode) or manifest_info.st_nlink != 1:
+        raise ValueError('runtime cache manifest is not a direct regular file')
+    version, files = setup.read_manifest(folder)
+    directories = {parent for rel in files for parent in rel.parents if parent != Path('.')}
+    actual = set()
+    layout = []
+    for path in sorted(folder.rglob('*')):
+        info = path.lstat()
+        rel = path.relative_to(folder)
+        layout.append([rel.as_posix(), stat.S_IMODE(info.st_mode)])
+        if stat.S_ISDIR(info.st_mode) and rel in directories and not os.path.ismount(path):
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o7000:
+            raise ValueError('runtime cache has an unmanaged filesystem object')
+        actual.add(rel)
+    if actual != set(files) or os.path.ismount(folder):
+        raise ValueError('runtime cache has missing or additional files')
+    digest = setup.digest_files(folder, files)
+    if folder.name != f'{version}-{digest[:12]}':
+        raise ValueError('runtime cache differs from its installation digest')
+    return version, ['directory', digest], layout
+
+
+def cache_references(project, lock=None):
+    if lock is None:
+        lock = (setup.read_skill_lock(project / LOCK) if fingerprint(project, LOCK) is not None
+                else {'skills': {}})
+    references = set()
+    for entry in lock['skills'].values():
+        source = entry.get('source')
+        if not isinstance(source, str):
+            continue
+        resolved = (project / source).resolve()
+        references.add(resolved)
+    return references
+
+
+def cache_referenced(project, runtime, references):
+    location = project / runtime
+    return any(reference == location or reference.is_relative_to(location) for reference in references)
+
+
+def cache_candidates(project, old_runtime, new_runtime, new_version, references):
+    reviewed = []
+    retained = []
+    roots = project / old_runtime.parent
+    for folder in sorted(roots.iterdir()):
+        rel = folder.relative_to(project)
+        if rel in (old_runtime, new_runtime) or not re.fullmatch(r'\d+\.\d+\.\d+-[0-9a-f]{12}', folder.name):
+            continue
+        if cache_referenced(project, rel, references):
+            retained.append({'path': str(rel), 'reason': 'local skill lock reference'})
+            continue
+        try:
+            version, identity, _ = cache_identity(project, rel)
+            if tuple(map(int, version.split('.'))) > tuple(map(int, new_version.split('.'))):
+                raise ValueError('runtime version exceeds the replacement version')
+            stamp = runtime_stamp(project, rel, True)
+        except (OSError, ValueError) as error:
+            retained.append({'path': str(rel), 'reason': str(error)})
+        else:
+            reviewed.append({'path': str(rel), 'fingerprint': identity, 'stamp': stamp})
+    return reviewed, retained
+
+
 def transition_root(raw, retained):
     root = Path(raw)
     if (not root.is_absolute() or root != root.resolve() or STATE.name in root.parts
@@ -99,17 +171,16 @@ def transition_root(raw, retained):
         raise ValueError('select a direct absolute data checkout outside installed runtime directories')
     paths = json.loads((setup.ROOT.parents[1] / 'kb/mcp-catalog.json').read_text())
     status = {}
-    for alias, name in paths.items():
-        name = setup.installed_name(root, name)
+    for alias, relative in paths.items():
+        name = setup.installed_name(root, relative)
         setup.ensure_no_symlink_ancestors(root, Path(name))
         target = root / name
         if target.exists() and not target.is_file():
             raise ValueError(f'canonical target is not a regular file: {alias}')
         if target.is_file() and retained.is_file() and target.samefile(retained):
             raise ValueError(f'canonical target shares the retained legacy file: {alias}')
-        status[alias] = 'present' if target.is_file() else 'missing'
-    if 'present' not in status.values():
-        raise ValueError('designated checkout has none of the canonical KB files')
+        status[alias] = 'missing' if not target.is_file() else 'subset' if name != relative else 'present'
+    # Missing knowledge limits lookup. The code transition retains the previous data independently.
     return status
 
 
@@ -413,6 +484,26 @@ def stage_upgrade(args):
             raise ValueError(f'upgrade changed an unrelated lockfile entry: {name}')
     if runtime_stamp(project, old_runtime, transition) != old_fingerprint:
         raise ValueError('previous runtime changed while preparing the update')
+    cache_plan = {'previous': None, 'stale': [], 'retained': []}
+    if not transition and old_runtime != new_runtime:
+        references = cache_references(project, result_lock)
+        if cache_referenced(project, old_runtime, references):
+            cache_plan['retained'].append({'path': str(old_runtime), 'reason': 'local skill lock reference'})
+        else:
+            try:
+                _, identity, layout = cache_identity(project, old_runtime)
+                if identity != old_fingerprint:
+                    raise ValueError('previous runtime differs from its reviewed bytes')
+            except (OSError, ValueError) as error:
+                cache_plan['retained'].append({'path': str(old_runtime), 'reason': str(error)})
+            else:
+                paths.add(old_runtime)
+                before[str(old_runtime)] = old_fingerprint
+                cache_plan['previous'] = str(old_runtime)
+                cache_plan['previous_layout'] = layout
+        stale, retained = cache_candidates(project, old_runtime, new_runtime, new_version, references)
+        cache_plan['stale'] = stale
+        cache_plan['retained'].extend(retained)
     for rel in sorted(paths):
         current = fingerprint(project, rel)
         if current != before[str(rel)]:
@@ -422,6 +513,7 @@ def stage_upgrade(args):
     plan = {
         'project': str(project), 'clients': sorted(clients),
         'old_runtime': str(old_runtime), 'old_runtime_fingerprint': old_fingerprint,
+        'runtime_cache': cache_plan,
         'code_binding_version': 1, 'old_version': old_version, 'new_version': new_version,
         'new_command_skills': sorted(new_commands), 'command_skill_conflicts': conflicts,
         'paths': [{'path': str(rel), 'before': before[str(rel)], 'after': fingerprint(shadow, rel)}
@@ -430,6 +522,8 @@ def stage_upgrade(args):
     }
     if transition:
         plan['transition'] = {'data_root': args.data_root, 'canonical_files': canonical_status,
+                              'database_errors': {alias: 'missing database and subset, lookup unavailable'
+                                                  for alias, status in canonical_status.items() if status == 'missing'},
                               'retained_path': str(old_runtime / LEGACY_DB),
                               'legacy_data': ('possible owner-only records; retain for separate reconciliation'
                                               if (project / old_runtime / LEGACY_DB).exists()
@@ -471,6 +565,47 @@ def replace_item(project, rel, source, expected, reviewed, scratch):
         prepared.rename(target)
 
 
+def verify_replacement(project, paths, previous):
+    for row in paths:
+        if row['path'] != previous and fingerprint(project, Path(row['path'])) != row['after']:
+            raise ValueError(f"replacement verification failed: {row['path']}")
+
+
+def apply_cache_retirement(project, cache_plan, scratch):
+    """Retire reviewed disposable caches after the replacement is visible."""
+    result = {'retired': [], 'retained': list(cache_plan.get('retained', []))}
+    if not cache_plan.get('stale') and not cache_plan.get('previous'):
+        return result
+    bound = safe_runtime(read_json(project, BINDING)['runtime_path'])
+    references = cache_references(project)
+    for row in cache_plan.get('stale', []):
+        rel = safe_runtime(row['path'])
+        try:
+            if rel == bound or cache_referenced(project, rel, references):
+                raise ValueError('runtime acquired an active binding or local skill lock reference')
+            if runtime_stamp(project, rel, True) != row['stamp']:
+                raise ValueError('runtime cache changed since review')
+            if cache_identity(project, rel)[1] != row['fingerprint']:
+                raise ValueError('runtime cache differs from its reviewed bytes')
+            replace_item(project, rel, scratch, None, row['fingerprint'], scratch)
+        except (OSError, ValueError) as error:
+            result['retained'].append({'path': str(rel), 'reason': str(error)})
+        else:
+            result['retired'].append(str(rel))
+    previous = cache_plan.get('previous')
+    if previous:
+        result['retired'].insert(0, previous)
+    return result
+
+
+def update_order(row, destination):
+    path = row['path']
+    runtime = path.startswith(str(STATE / 'runtime') + '/')
+    if runtime:
+        return 0 if row[destination] is not None else 3
+    return 2 if path == str(BINDING) else 1
+
+
 def execute(args):
     stage = Path(args.stage_dir).resolve()
     plan = json.loads((stage / 'plan.json').read_text())
@@ -483,10 +618,12 @@ def execute(args):
     if stage == project or stage in project.parents or project in stage.parents:
         raise ValueError('update stage escaped its project boundary')
     rows = [row for row in plan['paths'] if row['before'] != row['after']]
-    rows.sort(key=lambda row: (row['path'] == str(BINDING), not row['path'].startswith(str(STATE / 'runtime') + '/')))
     operation = args.command
     destination = 'after' if operation == 'apply' else 'before'
     source_side = 'before' if operation == 'apply' else 'after'
+    cache_plan = plan.get('runtime_cache', {})
+    previous = cache_plan.get('previous')
+    rows.sort(key=lambda row: update_order(row, destination))
     journal_path = project / JOURNAL
     scratch = project / STATE / ('update-' + token)
     descriptor = os.open(project, os.O_RDONLY)
@@ -507,7 +644,8 @@ def execute(args):
             retained = project / safe_runtime(plan['old_runtime']) / LEGACY_DB
             if transition_root(transition['data_root'], retained) != transition['canonical_files']:
                 raise ValueError('designated canonical files changed availability; stage again')
-        if runtime_stamp(project, safe_runtime(plan['old_runtime']), bool(transition)) != plan['old_runtime_fingerprint']:
+        if (previous != plan['old_runtime'] and
+                runtime_stamp(project, safe_runtime(plan['old_runtime']), bool(transition)) != plan['old_runtime_fingerprint']):
             raise ValueError('previous runtime changed; update or rollback stopped')
         reviewed_paths = {}
         for row in plan['paths']:
@@ -522,6 +660,22 @@ def execute(args):
             if (row['before'] != row['after'] and row[destination] is not None
                     and fingerprint(stage / destination, rel) != row[destination]):
                 raise ValueError(f'update snapshot differs: {rel}')
+        lock_base = stage / destination if any(row['path'] == str(LOCK) for row in rows) else project
+        lock = (setup.read_skill_lock(lock_base / LOCK) if fingerprint(lock_base, LOCK) is not None
+                else {'skills': {}})
+        references = cache_references(project, lock)
+        for row in rows:
+            rel = Path(row['path'])
+            if (rel.parent == STATE / 'runtime' and row[destination] is None
+                    and reviewed_paths[row['path']] is not None and cache_referenced(project, rel, references)):
+                raise ValueError(f'runtime still has a local skill lock reference: {rel}')
+        if previous:
+            prior = safe_runtime(previous)
+            reviewed_cache = plan['old_runtime_fingerprint'], cache_plan['previous_layout']
+            if cache_identity(stage / 'before', prior)[1:] != reviewed_cache:
+                raise ValueError('previous runtime backup differs from its reviewed bytes or permissions')
+            if operation == 'apply' and cache_identity(project, prior)[1:] != reviewed_cache:
+                raise ValueError('previous runtime no longer matches the reviewed cache')
         if operation == 'apply' and plan.get('new_command_skills'):
             lock = (setup.read_skill_lock(project / LOCK) if (project / LOCK).is_file()
                     else {'version': setup.LOCK_VERSION, 'skills': {}})
@@ -539,11 +693,26 @@ def execute(args):
             shutil.rmtree(scratch)
         scratch.mkdir(mode=0o700)
         for row in rows:
+            rel = Path(row['path'])
+            removes_runtime = (rel.parent == STATE / 'runtime' and row[destination] is None
+                               and reviewed_paths[row['path']] is not None)
+            if removes_runtime:
+                if (safe_runtime(read_json(project, BINDING)['runtime_path']) == rel
+                        or cache_referenced(project, rel, cache_references(project))):
+                    raise ValueError(f'runtime still has an active binding or local skill lock reference: {rel}')
+            if row['path'] == previous and operation == 'apply':
+                verify_replacement(project, plan['paths'], previous)
+                prior = safe_runtime(previous)
+                if cache_identity(project, prior)[1:] != (row['before'], cache_plan['previous_layout']):
+                    raise ValueError('previous runtime no longer matches the reviewed cache')
             if row['path'] not in active['in_flight']:
                 active['in_flight'].append(row['path'])
                 setup.atomic_write(journal_path, dump(active))
             replace_item(project, Path(row['path']), stage / destination, row[destination],
                          reviewed_paths[row['path']], scratch)
+        if operation == 'apply' and cache_plan.get('stale') and not previous:
+            verify_replacement(project, plan['paths'], previous)
+        cache_result = apply_cache_retirement(project, cache_plan, scratch) if operation == 'apply' and cache_plan else None
         shutil.rmtree(scratch)
         journal_path.unlink()
     finally:
@@ -551,6 +720,8 @@ def execute(args):
     result = {'status': 'APPLIED' if operation == 'apply' else 'ROLLED_BACK', 'project': str(project), 'plan_id': token}
     if operation == 'apply':
         result['capture'] = setup.set_capture(project, plan)
+        if cache_result is not None:
+            result['runtime_cache'] = cache_result
     print(json.dumps(result))
 
 

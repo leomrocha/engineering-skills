@@ -1,5 +1,5 @@
 ---
-name: eng_sk_vpn
+name: eng-sk-vpn
 description: "Terminal: 0 model requests. Set or show the VPN check of the project."
 ---
 

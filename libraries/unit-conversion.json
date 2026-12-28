@@ -27,7 +27,7 @@
     }
   ],
   "files": {
-    "LICENSE": "0fdb775e00e6fdde23984b4f1184cd13c34135caac1e714ad489141c239704bc",
+    "LICENSE": "1986967573c6c7c8443b12ef86649f021a6bd0dd65b089e9af386e39996e8c5c",
     "kb/units.py": "eb9eb1b54b69c80e3045fe8f2a14b9824c6db3d77c41c2afd858226d2303a558",
     "libraries/unit-conversion/cases.json": "7e7e58a4f7f7edb8a5287c8895c6c0c59cc602ad8055afa2653fbd2b6a0db463",
     "libraries/unit-conversion/contract.json": "e7b79380dd9b3201f700e18ffcb5a35d0d5b9e2042f96ea752af3af6ced0ae24",
@@ -35,7 +35,7 @@
   },
   "requires": [],
   "rights": {
-    "license": "MIT",
+    "license": "LicenseRef-MITNC-1.1",
     "path": "LICENSE"
   },
   "sources": [

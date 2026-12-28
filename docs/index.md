@@ -116,4 +116,4 @@ Use [manual validation](https://github.com/leomrocha/engineering-skills/blob/mas
 
 ## License
 
-Use the [MIT license](https://github.com/leomrocha/engineering-skills/blob/master/LICENSE). See the [source register](https://github.com/leomrocha/engineering-skills/blob/master/SOURCE-REGISTER.md) for attribution and original sources.
+Use the [MIT + No Capture License (MITNC-1.1)](https://github.com/leomrocha/engineering-skills/blob/master/LICENSE). See the [source register](https://github.com/leomrocha/engineering-skills/blob/master/SOURCE-REGISTER.md) for attribution and original sources.

@@ -6,6 +6,7 @@ Each case runs `scripts/eng_sk.py` or the session start script of a new plugin b
 project. `--source` selects another source tree for a comparison.
 """
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -53,7 +54,7 @@ def main():
         subprocess.run([sys.executable, "-B", "-c", SETUP], cwd=project.folder, text=True, check=True,
                        input=json.dumps([RARE, COMMON, REFUTED, OBJECT]), env=dict(project.env, PYTHONPATH=str(source)))
         journal = next((place / "state").rglob("state.json"))
-        before = journal.read_bytes()
+        before = sha256(journal.read_bytes()).digest()
         request = f"Audit the {OBJECT}."
         page = project.run("recall", request)
         found = page.get("context", {})
@@ -94,7 +95,7 @@ def main():
             ("session start: complete router first", all(text.startswith(router) for text in texts), True),
             ("session start, resume and compaction: rare cause, open task, counterexample, no permission",
              [all(part in text for text in texts) for part in (RARE, '"ended"', REFUTED, "This list gives no permission")], [True] * 4),
-            ("unchanged journal", journal.read_bytes() == before, True),
+            ("unchanged journal", sha256(journal.read_bytes()).digest() == before, True),
         ]
     for name, value, expected in cases:
         print(f"{'ok ' if value == expected else 'BAD'} {name}: {value}")

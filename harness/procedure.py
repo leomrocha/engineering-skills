@@ -207,6 +207,7 @@ def project_documents(project, retrieval):
                 "project headings must be a list of labels")
     pending = deque((root / text(name, strict=True), None, "") for name in indexes)
     documents, gaps, seen, unread = [], [], set(), []
+    previous = None
     while pending:
         path, origin, fragment = pending.popleft()
         try:
@@ -222,9 +223,15 @@ def project_documents(project, retrieval):
             if ident in seen:
                 continue
             seen.add(ident)
-            raw = path.read_bytes()
-            lines = raw.decode("utf-8").splitlines()
-            headings, slugs, fenced = markdown_sections(lines)
+            info = path.stat()
+            revision = (path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if revision != previous:
+                previous = None
+                raw = path.read_bytes()
+                lines = raw.decode("utf-8").splitlines()
+                headings, slugs, fenced = markdown_sections(lines)
+                source_digest = digest(raw)
+                previous = revision
             first, last = passage_bounds(fragment, lines, headings, slugs)
         except (ValueError, OSError, RuntimeError) as exc:
             gaps.append(
@@ -294,7 +301,7 @@ def project_documents(project, retrieval):
                 path=name,
                 index=origin,
                 fragment=fragment,
-                sha256=digest(raw),
+                sha256=source_digest,
                 passages=passages,
             )
         )
@@ -800,6 +807,11 @@ def describe(store, state, revision, snapshot):
                      stated_in={}, defects=[f"unreadable contract: {error}"])
         found["absent"] = missing_fields(found["fields"])
     problems.extend(found["defects"])
+    conditions = found["fields"]["conditions"]
+    if type(conditions) is not dict:
+        problems.append("procedure conditions are not declared")
+    elif any(value is None for value in conditions.values()):
+        problems.append("open procedure conditions: " + ", ".join(name for name, value in conditions.items() if value is None))
     if snapshot.get("host") != registry.host():
         problems.append("host changed. Stage and check this procedure again")
     own = list(problems)
@@ -958,6 +970,11 @@ def equality(name, value):
     return f"{name} = {json.dumps(value, ensure_ascii=False, sort_keys=True)}"
 
 
+def protocol_conditions(row):
+    """Return each authored prerequisite or selection condition, in declaration order."""
+    return [*(row.get("prerequisites") or ()), *(row.get("selection") or ())]
+
+
 def stated_conditions(row, request):
     """Return {condition: (verdict, evidence)} of one described procedure or capability, and its missing inputs.
 
@@ -982,7 +999,10 @@ def stated_conditions(row, request):
         same = encode(value) == encode(expected) if present else None
         record(equality(label, expected), same, f"the request gives {equality(label, value)}" if present else None)
 
-    own = row["conditions"] if type(row["conditions"]) is dict else {}
+    own = row["conditions"]
+    if type(own) is not dict:
+        record("procedure conditions are declared", None, None)
+        own = {}
     for name, expected in own.items():
         compare(name, expected, name in given, given.get(name))
     needed = row.get("require_input")
@@ -990,11 +1010,11 @@ def stated_conditions(row, request):
         parent, name = registry.locate(data, path)
         value = parent and parent[name]
         compare(f"input {path}", expected, value is not None, value)
-    for name in given if own else ():
+    for name in given if own and row["kind"] != "resource-method" else ():
         if name not in own:
             record(f"{row['id']} holds for {equality(name, given[name])}", None, None)
     limits = row.get("limits")
-    for item in [*(row.get("prerequisites") or ()), *(row.get("selection") or ()),
+    for item in [*protocol_conditions(row),
                  *(limits if type(limits) is list else [] if limits is None else [limits])]:
         item = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False, sort_keys=True)
         if item.strip():
@@ -1121,7 +1141,7 @@ def candidate_base(store, state):
     return result, catalogue_rows(pairs)[1]
 
 
-def candidates(store, state, request, *, strict=False, base=None, known=None):
+def candidates(store, state, request, *, strict=False, base=None, known=None, keep_applicable_answers=False):
     """Assess every stored revision and capability for one request, in the reading order. It writes nothing.
 
     `known` holds the earlier match of each judged candidate, or None. Then the result holds the matched candidates
@@ -1134,7 +1154,10 @@ def candidates(store, state, request, *, strict=False, base=None, known=None):
     find, found = goal_matcher(request["goal"]), []
     for item in base:
         judged = known is not None and item["key"] in known
-        found.append(known[item["key"]] if judged else find(item["row"], item["names"]))
+        if item["row"]["kind"] == "resource-method":
+            found.append(dict(rank=-2, reason="exact owner method binding", terms=[request["goal"]]))
+        else:
+            found.append(known[item["key"]] if judged else find(item["row"], item["names"]))
     order = range(len(base))
     if known is None:
         scores = rule_search.word_scores([dict(condition=item["row"]["goal"] or "", action=" ".join(item["names"]))
@@ -1146,7 +1169,7 @@ def candidates(store, state, request, *, strict=False, base=None, known=None):
     stated = {number: stated_conditions(base[number]["row"], request) for number in order}
     texts = {text for conditions, _ in stated.values() for text in conditions}
     answers = request["answers"]
-    if not strict:
+    if not strict or keep_applicable_answers:
         answers = [row for row in answers if row["condition"] in texts]
     answers = read_answers(answers, texts)
     result = []
@@ -1158,7 +1181,8 @@ def candidates(store, state, request, *, strict=False, base=None, known=None):
             match=match and {name: match[name] for name in ("reason", "terms")},
             applicability=applicability(conditions, answers, matched=bool(match), strict=strict),
             missing_inputs=missing, absent=row["absent"],
-            availability=item["availability"], authority=item["authority"]))
+            availability=item["availability"], authority=item["authority"],
+            **({"method": row["method"]} if row["kind"] == "resource-method" else {})))
     return result
 
 
@@ -1258,6 +1282,39 @@ def stored_search(store, state, search):
     return found[search]
 
 
+def require_protocol(store, state, revision, snapshot, request):
+    """Require the selected method and its protocol evidence before a local run."""
+    contract = snapshot["contract"]
+    definition = registry.definition(contract)
+    needed = protocol_conditions(definition)
+    conditions = contract.get("conditions")
+    require(type(conditions) is dict, "procedure conditions are not declared")
+    open_scope = [name for name, value in conditions.items() if value is None]
+    require(not open_scope, "open procedure conditions: " + ", ".join(open_scope))
+    search = request.get("procedure_search")
+    if "procedure_search" not in request:
+        require(not needed, "open protocol conditions: " + ". ".join(needed) +
+                ". Supply a selected procedure search with evidence in procedure_search.")
+        return
+    require(isinstance(search, str) and re.fullmatch(r"[0-9a-f]{16}", search),
+            "procedure_search: expected a stored search ID")
+    record = stored_search(store, state, search)
+    selection = record.get("selection") or {}
+    require(selection.get("kind") == "procedure" and selection.get("id") == contract["operation"]
+            and selection.get("revision") == revision, "procedure_search: selection differs from the active method revision")
+    require(encode(record["conditions"]) == encode(request.get("conditions", {}))
+            and encode(record["input"]) == encode(request["input"]),
+            "procedure_search: conditions or input differ from the selected search")
+    row = dict(statement(snapshot)["fields"], kind="procedure", id=contract["operation"],
+               require_input=contract.get("require_input"))
+    stated, _ = stated_conditions(row, record)
+    answers = [answer for answer in record["answers"] if answer["condition"] in stated]
+    assessed = applicability(stated, read_answers(answers, stated.keys()), strict=True)
+    require(assessed["state"] == "applies",
+            "protocol evidence does not establish: " + ". ".join(
+                item["condition"] for item in (*assessed["differs"], *assessed["unknown"])))
+
+
 def selection_view(store, state, record, rows):
     """Return the recorded selection with its present problem, the other usable candidates and the runs since then."""
     selected = record["selection"]
@@ -1274,9 +1331,15 @@ def selection_view(store, state, record, rows):
                 alternatives=[reference(row) for row in rows if obstacle(row) is None and reference(row) != own], runs=runs)
 
 
-def record_search(store, search, request, result, scope, rows):
+class MethodVisibilityChanged(ValueError):
+    """The governed resource cannot be recorded in the current search."""
+
+
+def record_search(store, search, request, result, scope, rows, *, current=None):
     """Store the result of a search in the private journal and return its selection."""
     with store.transaction() as state:
+        if current is not None and not current():
+            raise MethodVisibilityChanged("method visibility changed before recording the search")
         record = state.setdefault("procedure_searches", {}).setdefault(
             search, dict(session=store.session, **request, selection=None, history=[]))
         earlier = {name: record.get(name) for name in result}
@@ -1288,21 +1351,45 @@ def record_search(store, search, request, result, scope, rows):
         return selection_view(store, state, record, rows)
 
 
+def governed_method_base(store, base, revision, request):
+    """Add the owner's current resource method to the exact question's candidate catalogue."""
+    from .method_publication import consumer_candidate
+
+    governed = consumer_candidate(store, request["goal"], request["conditions"], revision)
+    if governed is None:
+        return base, revision, None
+    return [*base, governed], digest([revision, reference(governed["row"])]), governed
+
+
 def find(store, goal=None, *, conditions=None, data=None, answers=None, search=None, limit=PAGE, after=None, partial_after=None,
-         record=True):
+         record=True, _include_published_method=True):
     """Search the stored procedures and the capabilities for a goal, and record the result in the private journal.
 
     `record=False` changes no journal. The reply then holds no search ID for a goal without a stored search.
     """
     require(goal is not None or search is not None, "give a goal or --search")
+    original_search = search
     state = store.snapshot()
     if search is None:
         request = search_request(goal, conditions, data, answers)
     else:
         require(goal is None, "give a goal or --search")
         request = {name: stored_search(store, state, search)[name] for name in SEARCH_FIELDS}
-    base, revision = candidate_base(store, state)
-    rows = candidates(store, state, request, strict=search is None, base=base)
+    base, original_revision = candidate_base(store, state)
+    if _include_published_method:
+        base, revision, governed = governed_method_base(store, base, original_revision, request)
+    else:
+        revision, governed = original_revision, None
+
+    def without_method():
+        arguments = (dict(search=original_search) if original_search else
+                     dict(goal=request["goal"], conditions=request["conditions"], data=request["input"],
+                          answers=request["answers"]))
+        return find(store, **arguments, limit=limit, after=after, partial_after=partial_after, record=False,
+                    _include_published_method=False)
+
+    rows = candidates(store, state, request, strict=search is None, base=base,
+                      keep_applicable_answers=not _include_published_method)
     if search is None:
         # Two orders of the same answers are one search.
         request["answers"] = [dict(condition=name, **row) for name, row in sorted(read_answers(
@@ -1319,29 +1406,55 @@ def find(store, goal=None, *, conditions=None, data=None, answers=None, search=N
     result, policy = search_result(rows, revision), resolve(store, state)
     scope = dict(project=store.key, session=store.session, locations=policy["locations"], policy_revision=policy["revision"])
     if record:
-        selection = record_search(store, search, request, result, scope, rows)
+        try:
+            selection = record_search(store, search, request, result, scope, rows,
+                                      current=governed["current"] if governed else None)
+        except MethodVisibilityChanged:
+            return without_method()
     else:
         selection = selection_view(store, state, stored, rows) if stored else None
     questions = {}
     for row in rows:
         for item in row["applicability"]["unknown"] if row["match"] else ():
             questions.setdefault(item["condition"], dict(item, candidates=0))["candidates"] += 1
-    return dict(
+    response = dict(
         status="FOUND" if result["matched"] else "NO_MATCH", search=search, goal=request["goal"], scope=scope,
         catalogue_revision=revision, complete=start == 0 and end == len(rows), total=len(rows), matched=result["matched"],
         states=result["states"], candidates=rows[start:end],
         questions=sorted(questions.values(), key=lambda row: -row["candidates"]),
         usable=[reference(row) for row in rows if obstacle(row) is None],
         **partial, selection=selection, next=following)
+    response["coverage"] = dict(assessed=len(rows), returned=end-start, start=start, end=end,
+                                inventory_revision=original_revision)
+    if governed is not None:
+        if not governed["current"]():
+            # Reopen the ordinary sibling candidates without delivering the withdrawn resource.
+            return without_method()
+        selected = next((row for row in rows if reference(row) == reference(governed["row"])
+                         and obstacle(row) is None), None)
+        if selected is not None:
+            response["selected_method"] = dict(reference=reference(selected), evidence=governed["evidence"],
+                                               use="selected as method evidence for the original question")
+    elif end == len(rows):
+        # This reader assesses the entire revision even when it projects one page.
+        # A lexical match cannot stand in for the owner's exact method binding.
+        from .acquisition import method_gap
+        gap = method_gap(store, request["goal"], request["conditions"], original_revision, allow_acquisition=record)
+        if gap is not None:
+            response["knowledge"] = gap
+            response["method_status"] = "NO_MATCH"
+    return response
 
 
 def search_changes(store, state, searches):
     """Compare stored searches with the present catalogue. Yield (search, record, changes, present candidates)."""
-    base = candidate_base(store, state)[0] if searches else []
+    base, revision = candidate_base(store, state) if searches else ([], None)
     for search, record in sorted(searches.items(), key=lambda pair: (pair[1]["recorded_at"], pair[0])):
         # The digest fixes the text of a candidate, so an earlier match stays valid.
         known = dict.fromkeys(record["unmatched"]) | {digest(row["reference"]): row["match"] for row in record["candidates"]}
-        rows = candidates(store, state, {name: record[name] for name in SEARCH_FIELDS}, base=base, known=known)
+        request = {name: record[name] for name in SEARCH_FIELDS}
+        scoped_base, _, _ = governed_method_base(store, base, revision, request)
+        rows = candidates(store, state, request, base=scoped_base, known=known)
         before, after = ({digest(row["reference"]): row for row in found}
                          for found in (record["candidates"], search_result(rows, None)["candidates"]))
         facts = lambda row: {name: row[name] for name in ("state", "available", "authority")}

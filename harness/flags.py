@@ -106,6 +106,62 @@ def flags(result, missing=(), sources=(), asked=None):
     return dict(result=result, information="INCOMPLETE" if items else "COMPLETE", missing=items, validity=rows)
 
 
+
+def refusal(error, *, input_source=None, store=None, request_id=None, operation=None, read_only=False):
+    """Describe a technical refusal without assigning a verdict to an engineering check."""
+    import json
+
+    missing = getattr(error, "_engsk_missing_fields", ())
+    if not missing and isinstance(error, KeyError):
+        key = error.args[0] if error.args else None
+        known = ("id", "method", "params", "request_id", "operation", "input", "source", "scope", "revision")
+        missing = (key,) if isinstance(key, str) and key in known else ("required request or stored record field",)
+    elif isinstance(error, ImportError):
+        missing = ("required registered component",)
+    elif isinstance(error, FileNotFoundError):
+        missing = ("required local file",)
+    elif isinstance(error, PermissionError):
+        missing = ("required local access",)
+    elif isinstance(error, TimeoutError):
+        missing = ("operation completion receipt",)
+    elif isinstance(error, OSError):
+        missing = ("available local file or service reply",)
+    resume = {"status": "unavailable", "next_action": "Resolve the stated condition before repeating the request."}
+    if isinstance(error, json.JSONDecodeError):
+        resume["next_action"] = ("Correct the JSON on standard input and submit the same command."
+                                 if input_source == "stdin" else "Correct the request JSON and submit the same call.")
+    elif isinstance(error, TypeError):
+        resume["next_action"] = "Correct the shape of the named input before submitting the request again."
+    elif isinstance(error, PermissionError):
+        resume["next_action"] = "Resolve access for the stated operation before submitting the request again."
+    elif isinstance(error, TimeoutError) and not read_only:
+        resume["next_action"] = "Check whether the operation completed before submitting a request again."
+    if read_only and operation:
+        # The operation name comes from the registered tool, never the supplied arguments.
+        resume["operation"] = operation
+    check = None if read_only else _owned_recovery(store, request_id)
+    if check is not None:
+        resume = {"status": "check_required", "next_action": "Read the recorded task before retrying an effect.",
+                  "command": check}
+    items = [dict(field=field, affects="completion of the requested operation") for field in missing]
+    return dict(flags("UNDETERMINED", items), check_scope="technical_refusal", continuation=resume)
+
+
+def _owned_recovery(store, request_id):
+    """Return the existing status command only for an exact currently owned task."""
+    if store is None or not isinstance(request_id, str):
+        return None
+    try:
+        from . import operations
+
+        job = store.snapshot().get("jobs", {}).get(request_id)
+        if isinstance(job, dict) and operations.own_job(store, job):
+            return operations.task_status_command(store, request_id)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return None
+
+
 def stored(word):
     """The flags of an old record that holds one word. The record states nothing about the other two flags."""
     return dict(result=word if word in RESULT else NOT_RECORDED, information=NOT_RECORDED, missing=[], validity=NOT_RECORDED,

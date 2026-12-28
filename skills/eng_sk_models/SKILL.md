@@ -1,5 +1,5 @@
 ---
-name: eng_sk_models
+name: eng-sk-models
 description: "Terminal: 0 model requests. List, add, enable, or disable model deployments."
 ---
 

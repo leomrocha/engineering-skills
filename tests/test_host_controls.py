@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -105,6 +106,7 @@ class HostControls(unittest.TestCase):
         data = json.loads(self.hooks.read_bytes())["hooks"]
         self.assertEqual(data[HOOK], [{"hooks": [sibling]}])
         self.assertEqual(data["SessionStart"], other)
+        self.assertTrue(all(not data[name] for name in local.LIFECYCLE_EVENTS["codex"]))
         self.assertEqual(control(self.store, line)["status"], "NO_CHANGE")
         control(self.store, "/eng_sk_harness off")
         control(self.store, "/eng_sk_mcp disable engineering-actions")
@@ -118,6 +120,93 @@ class HostControls(unittest.TestCase):
         self.assertEqual(self.hooks.read_bytes(), original)
         self.assertEqual(control(self.store, "/eng_sk_hook attach")["status"], "NO_CHANGE")
         self.assertEqual(control(self.store, "/eng_sk_hook status")["entries"][0]["registration"], "attached")
+
+    def test_legacy_prompt_receipt_migrates_and_activation_rollback_restores_both_files(self):
+        legacy = local.hook_ownership(self.project, shlex.join(local.launcher()))
+        self.hooks.parent.mkdir()
+        owner = self.project / local.HOOK_OWNER
+        owner.parent.mkdir()
+        owner.write_text(json.dumps(legacy))
+        owner.chmod(0o600)
+        callback = {"hooks": [{"type": "command", "command": "fixture stop"}]}
+        before = json.dumps({"hooks": {HOOK: [{"hooks": [legacy["handler"]]}], "Stop": [callback]}},
+                            indent=4).encode()
+        self.hooks.write_bytes(before)
+        self.hooks.chmod(0o640)
+        owner_before = owner.read_bytes()
+
+        stage = self.project / "callback upgrade"
+        approval = local.preview(stage, project=self.project, project_only=True)["approval"]
+        local.install(stage, approval)
+        record = json.loads(owner.read_bytes())
+        self.assertEqual(record["schema"], 2)
+        self.assertEqual(local.hook_events(record), (HOOK, "PostToolUse", "Stop"))
+        registered = json.loads(self.hooks.read_bytes())["hooks"]
+        self.assertEqual(registered["Stop"], [callback, {"hooks": [record["handler"]]}])
+        self.assertEqual(host.observed_hook(self.store), "attached")
+
+        local.install(stage, approval, rollback=True)
+        self.assertEqual(self.hooks.read_bytes(), before)
+        self.assertEqual(self.hooks.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(owner.read_bytes(), owner_before)
+        self.assertEqual(host.observed_hook(self.store), "attached")
+
+    def test_installed_project_callback_uses_capture_control_and_keeps_host_reply(self):
+        from harness import capture, incidents
+
+        self.start_hooks()
+        capture.turn_on(self.store)
+        config = json.loads(self.hooks.read_bytes())["hooks"]
+        command = config["PostToolUse"][0]["hooks"][0]["command"]
+        event = dict(hook_event_name="PostToolUse", tool_use_id="tool-use-1", cwd=str(self.project),
+                     session_id="thread-1", tool_name="Bash", tool_response="private tool reply")
+
+        def deliver():
+            return subprocess.run(command, shell=True, cwd=self.project, input=json.dumps(event), text=True,
+                                  capture_output=True, check=True)
+
+        self.assertEqual(json.loads(deliver().stdout), {})
+        raw = incidents.read_capture(self.store)
+        observed, = [row for row, _, _ in incidents.frames(raw) if row]
+        self.assertEqual((observed["kind"], observed["source_event_id"]), ("host.result", "tool-use-1"))
+        self.assertNotIn(b"private tool reply", raw)
+        self.assertNotIn("--session", shlex.split(command))
+        self.assertEqual(observed["session"], "thread-1")
+
+        from harness.state import encode, private, save
+        private(self.store.base)
+        save(self.store.base / "project-graph-policy.json", encode(dict(version=1, include=["harness"], exclude=[])))
+
+        def invocations(session):
+            result = subprocess.run([*local.launcher(), "--session", session, "project-hook-evidence", "PostToolUse"],
+                                    cwd=self.project, text=True, capture_output=True, check=True)
+            return json.loads(result.stdout)["invocation_records"]
+
+        invocation, = invocations("thread-1")
+        self.assertEqual((invocation["event_id"], invocation["operation"]), (observed["event_id"], "Bash"))
+        self.assertEqual(invocations("other"), [])
+
+        explicit = dict(event, tool_use_id="tool-use-2", tool_name="Read")
+        subprocess.run([*local.launcher(), "--session", "explicit", "hook"], cwd=self.project,
+                       input=json.dumps(explicit), text=True, capture_output=True, check=True)
+        self.assertEqual([row["operation"] for row in invocations("explicit")], ["Read"])
+        self.assertEqual(invocations("thread-1"), [invocation])
+        raw = incidents.read_capture(self.store)
+        capture.turn_off(self.store)
+        self.assertEqual(json.loads(deliver().stdout), {})
+        self.assertEqual(incidents.read_capture(self.store), raw)
+
+    def test_partial_lifecycle_registration_blocks_detach_and_attach(self):
+        self.start_hooks()
+        config = json.loads(self.hooks.read_bytes())
+        del config["hooks"]["PostToolUse"]
+        self.hooks.write_text(json.dumps(config))
+        before = self.hooks.read_bytes()
+        self.assertEqual(host.observed_hook(self.store), "UNKNOWN")
+        for action in ("detach", "attach"):
+            with self.assertRaisesRegex(ValueError, "owned hook registrations are incomplete"):
+                control(self.store, f"/eng_sk_hook {action}")
+        self.assertEqual(self.hooks.read_bytes(), before)
 
     def test_unmanaged_and_drifted_hooks_are_refused(self):
         self.hooks.parent.mkdir()

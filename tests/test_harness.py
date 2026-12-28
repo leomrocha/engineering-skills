@@ -1823,10 +1823,24 @@ class ModelCalls(unittest.TestCase):
             control(self.store, f"/eng_sk_{group} enable {record['id']}")
         control(self.store, "/eng_sk_llm on")
 
+    def request(self, key):
+        return dict(request_id=key, deployment="d", input="text", task="review", data_class="public",
+                    purpose="p", output="o")
+
     def call(self, key="a", notify=lambda _: None):
-        return dispatch.dispatch(self.store, dict(
-            request_id=key, deployment="d", input="text", task="review", data_class="public", purpose="p", output="o",
-        ), notify=notify)
+        return dispatch.dispatch(self.store, self.request(key), notify=notify)
+
+    def goal(self, key, ident, *, stale=False):
+        job = dispatch.requested_job(self.store.snapshot(), self.request(key))
+        ref = dict(request_id=key, operation=job["operation"], path="request.json", input_digest=job["input_digest"],
+                   request_digest=digest("earlier request" if stale else job["request"]))
+        return operations.record_goal(self.store, dict(goal_id=ident, project=self.store.key, route_revision="R1",
+                                      artifact_revision="A1", completion_criterion="reviewed scope",
+                                      owner_instruction_ref="owner instruction", targets=[], completion_checks=[],
+                                      permitted_operations=["review"], request_refs=[ref], exceptions=[], preference="to_goal"))
+
+    def stop_goal(self, ident):
+        operations.record_conflict_decision(self.store, dict(event_id="stop-" + ident, action="goal_stop", goal_id=ident))
 
     def stop_after(self, seconds):
         timer = threading.Timer(seconds, control, (self.store, "/eng_sk_llm stop"))
@@ -1860,6 +1874,72 @@ class ModelCalls(unittest.TestCase):
             event_id="late", action="preference", preference="stop", scope=dict(request_id="late"))))
         self.assertEqual((reply["status"], reply["level"], self.calls), ("BLOCKED", "stop", []))
         self.assertEqual([row["status"] for row in self.store.snapshot()["attempts"].values()], ["HELD"])
+
+    def test_model_claim_with_stale_only_reference_has_no_send(self):
+        self.register()
+        self.goal("model", "stale", stale=True)
+        with patch.object(providers, "invoke") as invoke:
+            self.assertEqual(self.call("model")["status"], "BLOCKED")
+        invoke.assert_not_called()
+        self.assertEqual(self.store.snapshot()["attempts"], {})
+        self.assertEqual(self.calls, [])
+
+    def test_new_model_consumer_does_not_inherit_presend_claim(self):
+        self.register()
+        self.goal("model", "original")
+
+        def disclose(_):
+            self.stop_goal("original")
+            self.goal("model", "new")
+
+        with patch.object(providers, "invoke") as invoke:
+            result = self.call("model", notify=disclose)
+            self.assertEqual(result["status"], "BLOCKED")
+            self.assertIn("from its claim", result["gap"])
+            invoke.assert_not_called()
+        pending, = self.store.snapshot()["attempts"].values()
+        self.assertEqual((pending["status"], pending["send_handoffs"], pending["reservation"]), ("HELD", 0, 0))
+        self.assertEqual(pending["claim_goal_revisions"], {"original": 1})
+
+    def test_provider_return_keeps_original_goal_and_charge_on_late_result(self):
+        self.register()
+        self.goal("model", "original")
+        self.goal("model", "stale", stale=True)
+
+        def answer(_, __, cancelled):
+            self.stop_goal("original")
+            self.goal("model", "new")
+            self.assertTrue(cancelled())
+            return dict(result="late", actual_model="m", charge=3, billing="u", provider_request_id="test-receipt")
+
+        with patch.object(providers, "invoke", side_effect=answer) as invoke:
+            result = self.call("model")
+            self.assertEqual(self.call("model"), result)
+            invoke.assert_called_once()
+        self.assertEqual((result["status"], result["charge"], result["confirmed_calls"]), ("QUARANTINED", 3, 1))
+        self.assertNotIn("result", result)
+        prior, = self.store.snapshot()["quarantine"]
+        self.assertEqual((prior["result"], prior["goal_revisions"]), ("late", {"original": 1}))
+        self.assertEqual(self.calls, [])
+
+    def test_provider_return_reaches_a_sibling_eligible_at_claim(self):
+        self.register()
+        self.goal("model", "first")
+        self.goal("model", "second")
+        self.goal("model", "stale", stale=True)
+
+        def answer(_, __, cancelled):
+            self.stop_goal("first")
+            self.assertFalse(cancelled())
+            return dict(result="available", actual_model="m")
+
+        with patch.object(providers, "invoke", side_effect=answer) as invoke:
+            result = self.call("model")
+            invoke.assert_called_once()
+        self.assertEqual((result["status"], result["result"]), ("RESULT", "available"))
+        self.assertEqual(result["claim_goal_revisions"], {"first": 1, "second": 1})
+        self.assertEqual(self.store.snapshot()["quarantine"], [])
+        self.assertEqual(self.calls, [])
 
     def test_attempt_states_the_end_of_the_answer(self):
         self.register()

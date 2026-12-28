@@ -557,6 +557,32 @@ def _document_object(masked, verb):
     return bool(_DOCUMENT.search(rest[:end.start()] if end else rest))
 
 
+_PLAN_ONLY = re.compile(
+    r"(?:(?:please\s+)?(?:change|update|revise|amend|modify)\s+(?:only|just)\s+the\s+"
+    r"(?:implementation\s+)?plan(?:\s+to\s+(?:include|exclude|cover|omit|add|remove)\s+.+)?"
+    r"|(?:modifie[rz]?|r[ée]vise[rz]?|mets? à jour)\s+(?:uniquement|seulement)\s+le\s+plan"
+    r"(?:\s+de mise en (?:œuvre|oeuvre))?(?:\s+pour\s+(?:inclure|exclure|ajouter|retirer)\s+.+)?)",
+    re.I,
+)
+
+
+def plan_only(text):
+    """Match one explicit plan revision, leaving separate actions to the ordinary parser."""
+    text = text.strip().removesuffix(".")
+    return bool(_PLAN_ONLY.fullmatch(text) and not re.search(r"[;!?]|\.\s|\b(?:then|puis)\b", text, re.I)
+                and not any(_asks(text, join.end(), False, True, False) for join in _JOIN.finditer(text)))
+
+
+def direct_question(prompt, found):
+    """Recognize a single question without overriding an explicit action or deliverable."""
+    if found["kinds"] or any(row["requested"] for key, row in found["permissions"].items() if key != "advice"):
+        return False
+    value = prompt.strip()
+    if not (_QUESTION.match(value) or re.match(r"(?:have|est)\b", value, re.I)):
+        return False
+    return bool(re.fullmatch(r"(?:[^?!.;\n]|\.(?=\w))+\?+", value))
+
+
 def work(clauses, limits, stops):
     """Read the kinds and the permissions of a request.
 
@@ -613,6 +639,9 @@ def work(clauses, limits, stops):
             masked, source = masked[:following.start()], source[:following.start()]
         restriction(masked, source)
     for masked, source in clauses:
+        if plan_only(masked):
+            kinds.setdefault("writing", None)
+            continue
         kept, end = [], 0
         for negation in _INLINE_NEGATION.finditer(masked):
             if negation.end() < end or not _NEGATION.match(masked, negation.end()):

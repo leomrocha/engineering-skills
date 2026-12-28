@@ -1,6 +1,6 @@
 """Verify the native package layout and execute its shared MCP registration."""
-import asyncio
 import json
+import shutil
 import sqlite3
 import time
 import os
@@ -16,6 +16,178 @@ BUILD = ROOT / 'installers/native/build.py'
 sys.path[:0] = [str(ROOT), str(ROOT / 'kb')]
 import mcp_catalog  # noqa: E402
 import settings  # noqa: E402
+
+
+class LocalCodexInstall(unittest.TestCase):
+    def setUp(self):
+        from installers.native import build
+        self.build = build
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.profile = self.root / "profile"
+        self.profile.mkdir()
+        self.source = self.market("registered", "0.6.023")
+        self.staged = self.market("staged", "0.6.024")
+        self.selector = "engineering-skills@engineering-local-branch"
+        self.cache = self.profile / "plugins/cache/engineering-local-branch/engineering-skills"
+        self.old = self.cache / "0.6.023"
+        self.new = self.cache / "0.6.024"
+        self.register()
+
+    def market(self, name, version):
+        root = self.root / name
+        self.build.json_file(root / ".agents/plugins/marketplace.json", {
+            "name": "engineering-local-branch", "owner": {"name": "engineering-skills"}, "plugins": [
+                {"name": "engineering-skills", "source": {"source": "local", "path": "./plugins/engineering-skills"}}
+            ],
+        })
+        plugin = root / "plugins/engineering-skills"
+        self.build.json_file(plugin / ".codex-plugin/plugin.json", {"name": "engineering-skills", "version": version})
+        self.build.json_file(plugin / ".mcp.json", {"mcpServers": {}})
+        return root
+
+    def register(self):
+        (self.profile / "config.toml").write_text(
+            f'[marketplaces.engineering-local-branch]\nsource_type = "local"\nsource = "{self.source}"\n'
+        )
+
+    def host(self, *args):
+        return subprocess.run(("codex", "plugin", *args), cwd=self.root,
+                              env=dict(os.environ, CODEX_HOME=str(self.profile)), capture_output=True, text=True, check=True)
+
+    @unittest.skipUnless(shutil.which("codex"), "local Codex unavailable")
+    def test_native_add_retires_previous_version(self):
+        (self.profile / "config.toml").unlink()
+        self.host("marketplace", "add", str(self.source), "--json")
+        self.assertEqual(self.build.install_codex(self.source, self.profile)["prior_cache"], "not_needed")
+        self.assertTrue(self.old.is_dir())
+        result = self.build.replace_codex(self.source, self.staged, self.profile)
+        self.assertEqual(result["prior_cache"], "retired_by_codex")
+        self.assertFalse(self.old.exists())
+        self.assertTrue(self.new.is_dir())
+        self.assertEqual(self.build.plugin_version(Path(result["prior_source"])), "0.6.023")
+        self.assertEqual(self.build.install_codex(self.source, self.profile)["prior_cache"], "not_needed")
+        next_market = self.market("next", "0.6.025")
+        next_result = self.build.replace_codex(self.source, next_market, self.profile)
+        self.assertEqual(next_result["prior_source"], result["prior_source"])
+        self.assertEqual(self.build.plugin_version(Path(next_result["prior_source"])), "0.6.024")
+
+    @unittest.skipUnless(shutil.which("codex"), "local Codex unavailable")
+    def test_direct_command_preserves_version_during_internal_rebuild(self):
+        (self.profile / "config.toml").unlink()
+        self.host("marketplace", "add", str(self.source), "--json")
+        self.build.install_codex(self.source, self.profile)
+        rebuilt = self.market("internal-rebuild", "0.6.023")
+        (rebuilt / "plugins/engineering-skills/internal.txt").write_text("new build")
+        command = subprocess.run(
+            [sys.executable, "-B", str(BUILD), "install-codex", str(self.source),
+             "--staged-marketplace", str(rebuilt), "--codex-home", str(self.profile)],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(command.returncode, 0, command.stderr)
+        result = json.loads(command.stdout)
+        self.assertEqual(result["version"], "0.6.023")
+        self.assertEqual((self.old / "internal.txt").read_text(), "new build")
+        self.assertFalse((Path(result["prior_source"]) / "internal.txt").exists())
+
+    def test_fallback_only_moves_previous_engineering_version(self):
+        old_manifest = self.source / "plugins/engineering-skills/.codex-plugin/plugin.json"
+        shutil.copytree(old_manifest.parent.parent, self.old)
+        earlier = self.cache / "0.6.022"
+        self.build.json_file(earlier / ".codex-plugin/plugin.json", {
+            "name": "engineering-skills", "version": "0.6.022",
+        })
+        sibling = self.cache.parent / "another-product/0.1.0"
+        sibling.mkdir(parents=True)
+        other_market = self.cache.parent.parent / "another-market/engineering-skills/0.6.023"
+        other_market.mkdir(parents=True)
+        def host(*args, **kwargs):
+            shutil.copytree(old_manifest.parent.parent, self.new)
+            return subprocess.CompletedProcess(args, 0, json.dumps({
+                "pluginId": self.selector, "name": "engineering-skills", "marketplaceName": "engineering-local-branch",
+                "version": self.new.name, "installedPath": str(self.new),
+            }), "")
+        with patch.object(self.build.subprocess, "run", side_effect=host):
+            result = self.build.replace_codex(self.source, self.staged, self.profile)
+        self.assertEqual(result["prior_cache"], "retired")
+        self.assertEqual([self.build.plugin_version(Path(path)) for path in result["retired_paths"]], ["0.6.022"])
+        self.assertEqual(self.build.plugin_version(Path(result["prior_source"])), "0.6.023")
+        self.assertFalse(self.old.exists())
+        self.assertFalse(earlier.exists())
+        self.assertTrue(sibling.is_dir())
+        self.assertTrue(other_market.is_dir())
+
+    def test_failed_or_unverified_add_restores_source(self):
+        for result, message in (
+            (subprocess.CompletedProcess([], 1, "", "host rejected"), "installation failed"),
+            (subprocess.CompletedProcess([], 0, "{}", ""), "receipt differs"),
+        ):
+            with self.subTest(message=message), patch.object(self.build.subprocess, "run", return_value=result):
+                with self.assertRaisesRegex(ValueError, message):
+                    self.build.replace_codex(self.source, self.staged, self.profile)
+                self.assertEqual(self.build.plugin_version(self.source / "plugins/engineering-skills"), "0.6.023")
+
+    def test_rejected_receipt_restores_cache_removed_by_host(self):
+        old_plugin = self.source / "plugins/engineering-skills"
+        shutil.copytree(old_plugin, self.old)
+        before = self.build.installed_tree(self.old)
+
+        def host(*args, **kwargs):
+            shutil.rmtree(self.old)
+            shutil.copytree(old_plugin, self.new)
+            return subprocess.CompletedProcess(args, 0, "{}", "")
+
+        with patch.object(self.build.subprocess, "run", side_effect=host):
+            with self.assertRaisesRegex(ValueError, "receipt differs"):
+                self.build.replace_codex(self.source, self.staged, self.profile)
+        self.assertEqual(self.build.installed_tree(self.old), before)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(self.build.plugin_version(old_plugin), "0.6.023")
+
+    def test_interrupted_add_restores_prior_source_and_cache(self):
+        old_plugin = self.source / "plugins/engineering-skills"
+        shutil.copytree(old_plugin, self.old)
+        before = self.build.installed_tree(self.old)
+
+        def host(*args, **kwargs):
+            shutil.rmtree(self.old)
+            shutil.copytree(old_plugin, self.new)
+            raise KeyboardInterrupt
+
+        with patch.object(self.build.subprocess, "run", side_effect=host):
+            with self.assertRaises(KeyboardInterrupt):
+                self.build.replace_codex(self.source, self.staged, self.profile)
+        self.assertEqual(self.build.installed_tree(old_plugin), before)
+        self.assertEqual(self.build.installed_tree(self.old), before)
+        self.assertFalse(self.new.exists())
+
+    def test_concurrent_source_change_preserves_backup_and_current(self):
+        old_plugin = self.source / "plugins/engineering-skills"
+        original = self.build.installed_tree(old_plugin)
+
+        def host(*args, **kwargs):
+            (old_plugin / "concurrent.txt").write_text("another writer")
+            raise KeyboardInterrupt
+
+        with patch.object(self.build.subprocess, "run", side_effect=host):
+            with self.assertRaisesRegex(ValueError, "source rollback is retained"):
+                self.build.replace_codex(self.source, self.staged, self.profile)
+        self.assertEqual((old_plugin / "concurrent.txt").read_text(), "another writer")
+        snapshots = list((self.source / ".engineering-skills-recovery").glob("update-*/previous"))
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual(self.build.installed_tree(snapshots[0]), original)
+
+    def test_preflight_rejects_source_cache_and_mcp_conflicts(self):
+        with patch.object(self.build.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "different registered source"):
+                self.build.install_codex(self.staged, self.profile)
+            self.old.mkdir(parents=True)
+            self.new.mkdir()
+            with self.assertRaisesRegex(ValueError, "expected a direct file"):
+                self.build.install_codex(self.source, self.profile)
+            self.build.json_file(self.staged / "plugins/engineering-skills/.mcp.json", {"mcpServers": {"extra": {}}})
+            with self.assertRaisesRegex(ValueError, "changes MCP registration"):
+                self.build.replace_codex(self.source, self.staged, self.profile)
+            run.assert_not_called()
 
 
 class NativeMarketplace(unittest.TestCase):
@@ -64,6 +236,24 @@ class NativeMarketplace(unittest.TestCase):
                     for relative, data in verify(ROOT, manifest).items():
                         self.assertEqual((plugin / relative).read_bytes(), data)
         self.assertEqual(len(commands.FAMILIES), len(manifest['command_skills']))
+
+    def test_prompt_opt_in_packages_only_the_selected_hosts_lifecycle_callbacks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            expected = {
+                "codex": {"UserPromptSubmit", "PostToolUse", "Stop"},
+                "claude": {"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"},
+            }
+            for host, names in expected.items():
+                with self.subTest(host=host):
+                    dest = root / host
+                    subprocess.run([sys.executable, "-B", BUILD, host, dest, "--prompt-hook"], check=True,
+                                   capture_output=True)
+                    hooks = json.loads((dest / "plugins/engineering-skills/hooks/hooks.json").read_bytes())["hooks"]
+                    self.assertEqual(set(hooks), names)
+                    for name in names - {"SessionStart"}:
+                        handler, = hooks[name][0]["hooks"]
+                        self.assertTrue(handler["command"].endswith(" harness hook"))
 
     def assert_catalog(self, rows, expected):
         self.assertCountEqual([row['kb'] for row in rows], expected)
@@ -199,37 +389,27 @@ class NativeMarketplace(unittest.TestCase):
                     else:
                         self.assertTrue(mcp_catalog.store_file_check(path))
 
-            async def launch(cwd):
-                start = time.monotonic()
-                process = await asyncio.create_subprocess_exec(
-                    spec['command'], *spec['args'], cwd=cwd, env=env, stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE)
-                try:
-                    process.stdin.write(('\n'.join(map(json.dumps, requests))+'\n').encode())
-                    await process.stdin.drain()
-                    process.stdin.close()
-                    replies = {}
-                    for _ in range(3):
-                        line = await process.stdout.readline()
-                        self.assertTrue(line, 'launcher stopped before a reply')
-                        reply = json.loads(line)
-                        self.assertIn('result', reply, reply)
-                        replies[reply['id']] = reply['result']
-                        if reply['id'] == 2:
-                            self.assertFalse(reply['result']['isError'], reply)
-                            elapsed = time.monotonic() - start
-                    self.assertEqual(await process.wait(), 0)
-                    return replies[2], replies[3], elapsed
-                finally:
-                    if process.returncode is None:
-                        process.kill()
-                        await process.wait()
-
             def verify(cwd, expected):
-                inventory, resource, elapsed = asyncio.run(asyncio.wait_for(launch(cwd), timeout))
+                start = time.monotonic()
+                process = subprocess.run(
+                    [spec['command'], *spec['args']], cwd=cwd, env=env, timeout=timeout,
+                    input=('\n'.join(map(json.dumps, requests))+'\n').encode(), capture_output=True)
+                elapsed = time.monotonic() - start
+                self.assertEqual(process.returncode, 0, process.stderr)
+                self.assertNotIn(b'boundary attribution unavailable', process.stderr)
+                replies = {}
+                for line in process.stdout.splitlines():
+                    reply = json.loads(line)
+                    self.assertIn('result', reply, reply)
+                    self.assertNotIn(reply['id'], replies)
+                    replies[reply['id']] = reply['result']
+                self.assertEqual(set(replies), {1, 2, 3})
+                inventory, resource = replies[2], replies[3]
+                self.assertFalse(inventory['isError'], inventory)
+                self.assertFalse(resource['isError'], resource)
                 result = inventory['structuredContent']['result']
                 self.assert_catalog(result, expected)
-                print(f'list_kbs cwd={cwd.name} aliases={len(expected)} elapsed_s={elapsed:.3f} timeout_s={timeout}',
+                print(f'catalog_session cwd={cwd.name} aliases={len(expected)} elapsed_s={elapsed:.3f} timeout_s={timeout}',
                       file=sys.stderr, flush=True)
                 detail = resource['structuredContent']['result']['result']
                 self.assertEqual((detail['id'], detail['rev'], detail['source']),

@@ -10,6 +10,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'kb'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from harness import commit_service
 from loop_custody import patch_file_errors
 import loop_sandbox
 
@@ -202,8 +204,10 @@ def custody(root, folder, slot, verb):
     git(root, 'apply', '--index', '--', str(patch))
     if set(paths(root, 'diff', '--cached', '--name-only', '--no-renames')) != set(added):
         raise ValueError('the staged paths differ from the reviewed paths')
-    git(root, 'commit', '-m', f'fix(kb): improvement round {folder.parent.name}, change {slot}')
-    return {'committed': True, 'no_change': False, 'hash': git(root, 'rev-parse', 'HEAD').decode().strip()}
+    candidate = commit_service.review_index(root, allowed=added)
+    message = commit_service.file_change_message('fix', added, 'correct',
+                                                 verification='The exact staged change passed the approved test run.')
+    return {'committed': True, 'no_change': False, 'hash': commit_service.commit_staged(root, candidate, message)}
 
 
 def run(root, verb, number, launch, value):
@@ -213,7 +217,7 @@ def run(root, verb, number, launch, value):
     if verb == 'tag':
         if value:
             raise ValueError('tag takes no operand')
-        git(root, 'tag', f'round-start/improvement-loop-{number}-L{launch}')
+        commit_service.create_tag(root, f'round-start/improvement-loop-{number}-L{launch}', 'HEAD')
         return {'ok': True, 'hash': git(root, 'rev-parse', 'HEAD').decode().strip()}
     if verb in {'snapshot', 'review', 'inspect', 'commit'} and value in set('1234567'):
         return custody(root, folder, value, verb)
@@ -225,8 +229,15 @@ def run(root, verb, number, launch, value):
         if git(root, 'diff', '--cached', '--name-only') or git(root, 'diff', '--name-only'):
             raise ValueError('revert requires a clean index and tracked working tree')
         git(root, 'merge-base', '--is-ancestor', value, 'HEAD')
-        git(root, 'revert', '--no-edit', value)
-        return {'committed': True, 'hash': git(root, 'rev-parse', 'HEAD').decode().strip()}
+        changed = commit_service.git(root, 'diff-tree', '--no-commit-id', '--no-renames',
+                                     '--name-only', '-r', '-z', value)
+        approved = [os.fsdecode(name) for name in changed.split(b'\0') if name]
+        git(root, 'revert', '--no-commit', value)
+        candidate = commit_service.review_index(root, allowed=approved)
+        message = commit_service.file_change_message('revert', approved, 'restore',
+                                                     cause='The operator authorized withdrawal of the stopped change.',
+                                                     effect='Restore the previous content at the reviewed paths.')
+        return {'committed': True, 'hash': commit_service.commit_staged(root, candidate, message)}
     raise ValueError('invalid verb or operand')
 
 

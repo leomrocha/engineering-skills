@@ -39,7 +39,7 @@ def decision(db,resource,args):
     """The evaluation of one resource with its three flags (harness/flags.py). A date changes no outcome. A withdrawn rule or source,
     and a cited statement that a withdrawn one supersedes, give no PASS: the outcome is UNKNOWN, and
     result_with_withdrawn_records keeps the computed one."""
-    from harness.flags import QUESTION_DATE, flags, missing_text, sentence
+    from harness.flags import QUESTION_DATE, flags, missing_text, sentence, unread_date
     proof=None
     rule=resource.get('rule')
     if rule:
@@ -76,8 +76,11 @@ def decision(db,resource,args):
     # The sentence of the flags names the state, and the notes name each missing item one time.
     answer.update(as_of=asked,information=state['information'],missing=state['missing'],validity=state['validity'],
                   withdrawn_records=withdrawn,text=' '.join([sentence(dict(state,missing=[])),*notes]))
-    if asked and state['validity'][0]['validity'] in DATE_APPLICABILITY:
-        answer['date_applicability']=DATE_APPLICABILITY[state['validity'][0]['validity']]
+    if asked and not unread_date(asked):
+        # Applicability requires the resource and every pinned rule on its proof path.
+        dates={DATE_APPLICABILITY.get(row['validity'],'unknown') if not row.get('unread') else 'unknown'
+               for row in state['validity']}
+        answer['date_applicability']='outside' if 'outside' in dates else 'inside' if dates=={'inside'} else 'unknown'
     open_dates=any(row['validity'] not in ('VALID','NO_DATE_IN_SOURCE') for row in state['validity'])
     if withdrawn or doubted or computed=='PASS' and (notes or open_dates):
         branch=answer['next_action'] if computed!='PASS' else resource.get('branches',{}).get(answer['outcome'])
@@ -203,6 +206,113 @@ def build(source,dest,input_path,review_path,source_seed=None):
     return dict(result,database=str(source))
 
 
+def _method_view(resource):
+    from harness.method_publication import method_requirements
+
+    def entries(name):
+        keys = ("id", "action", "input", "criterion", "condition")
+        if name == "checklist":
+            keys += ("step",)
+        return [{key: item.get(key) for key in keys} for item in resource.get(name, ())]
+
+    steps = entries("steps")
+    for original, step in zip(resource.get("steps", ()), steps):
+        step["fields"] = sorted(set(original.get("fields", ())))
+    return dict(scope=resource["scope"], goal=resource["goal"], source=resource["source"],
+                applicability=method_requirements(resource), steps=steps, checklist=entries("checklist"),
+                checks=resource.get("checks", []), branches=resource.get("branches", {}))
+
+
+def _method_receipt(db, spec):
+    from resource_store import canonical, digest
+
+    resource, review = spec["resource"], spec["review"]
+    row = db.execute("""SELECT s.input_sha256,s.review_sha256,r.content_sha256,r.statement_id
+                       FROM resource_snapshot s JOIN snapshot_member m USING(snapshot_id)
+                       JOIN resource_revision r USING(resource_id,revision)
+                       JOIN snapshot_export_seal e USING(snapshot_id)
+                       WHERE s.snapshot_id=? AND r.resource_id=? AND r.revision=?""",
+                     (review["snapshot"], resource["id"], resource["rev"])).fetchone()
+    if row is None:
+        return None
+    content = canonical(resource)
+    require(tuple(row[:3]) == (digest(content + b"\n"), digest(canonical(review)), digest(content)),
+            "owner method receipt differs from the approved publication")
+    edition, locator, source, scope, limits, status = _method_source(db, row[3])
+    from harness.state import digest as reference_digest
+
+    require(reference_digest([edition, locator, source, scope, limits]) == spec["source_revision"],
+            "published method source revision or scope changed")
+    require(status != "withdrawn", "published method source was withdrawn")
+    require(db.execute("SELECT max(revision) FROM resource_revision WHERE resource_id=?",
+                       (resource["id"],)).fetchone()[0] == resource["rev"], "published method revision is no longer current")
+    reopened = get(db, resource["id"], rev=resource["rev"], snapshot=review["snapshot"])
+    method = _method_view(reopened)
+    require(method == _method_view(resource) and reopened["kind"] == resource["kind"]
+            and method["scope"] == scope and method["applicability"]["premise"] in source,
+            "reopened method applicability or content differs")
+    method.update(source_scope=scope, source_limits=limits)
+    dates = {key: reopened["dates"][key] for key in ("applicable_from", "applicable_until")}
+    require(all(dates[key] == resource.get("dates", {}).get(key) for key in dates), "reopened method validity differs")
+    return dict(publication=spec["identity"], snapshot=review["snapshot"], id=resource["id"], revision=resource["rev"],
+                method_digest=row[2], source_revision=spec["source_revision"], edition=edition, locator=locator,
+                dates=dates, method=method)
+
+
+def _method_source(db, statement):
+    rows = db.execute("""SELECT DISTINCT edition_id,locator,statement_text,scope,limits,status FROM citation_path
+                         WHERE statement_id=?""", (statement,)).fetchall()
+    require(len(rows) == 1, "reviewed method source is absent or ambiguous")
+    return rows[0]
+
+
+def method_publication_receipt(path, spec):
+    """Read the exact receipt carried by the owning resource snapshot."""
+    with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        return _method_receipt(db, spec)
+
+
+def publish_method(path, spec, candidate, permit):
+    """Import one reviewed method in place and seal its stable owner receipt in one transaction."""
+    import one_database
+    from resource_store import canonical
+    from settings import engineering_layout
+    from harness.method_publication import require_applicable
+    from harness.state import digest as reference_digest
+
+    require_applicable(spec, candidate)
+    mode = spec["writer"]
+    layout = engineering_layout(path)
+    require(layout != "retired" and not path.name.startswith("mini-")
+            and ((layout == "unified" and mode == "engineering-in-place")
+                 or (layout != "unified" and mode == "reviewed-resource")), "unsupported method writer target")
+    require(permit(), "method publication permission changed")
+    resource, review = spec["resource"], spec["review"]
+    require(resource["kind"] in {"protocol", "checklist"}, "method publication requires a reviewed protocol or checklist")
+    with contextlib.closing(one_database.open_whole(path, foreign_keys=True)) as db:
+        db.row_factory = sqlite3.Row
+        before = _method_receipt(db, spec)
+        if before is not None:
+            require(permit(), "method publication permission changed")
+            return before
+        verify_common(db)
+        edition, locator, source, scope, limits, status = _method_source(db, resource["source"])
+        require(candidate["edition"] == edition and candidate["locator"] == locator and candidate["claim"] in source
+                and status != "withdrawn" and reference_digest([edition, locator, source, scope, limits]) == spec["source_revision"],
+                "reviewed method source revision or scope does not match the acquired evidence")
+        require(permit(), "method publication permission changed")
+        import_reviewed(db, canonical(resource) + b"\n", review, one_database.file_sha256(db, path))
+        receipt = _method_receipt(db, spec)
+        require(receipt is not None, "method publication receipt is missing")
+        require(db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+                and not db.execute("PRAGMA foreign_key_check").fetchall(), "method publication integrity check failed")
+        require(permit(), "method publication permission changed")
+        db.end_whole()
+    return receipt
+
+
 def command_parser(argv):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db',type=Path,required=argv[:1] not in (['mcp'],['add-source'],['storage']))
@@ -216,7 +326,9 @@ def command_parser(argv):
     for name in ('private-init','private-add','private-list','private-impact'):
         sub.add_parser(name).add_argument('private_file',type=Path)
     for name in ('discover','get','evaluate','select','source'):sub.add_parser(name)
-    sub.add_parser('impact',help='list the records that depend on one record (JSON on stdin), read-only')
+    impact = sub.add_parser('impact',help='list the records that depend on one record (JSON on stdin), read-only')
+    impact.description = ('Read catalog-dependency-expansion. Omit operation_version for the legacy JSON response. '
+                          'Use operation_version "1" for reverse direction, coverage and a checked page cursor.')
     add=sub.add_parser('add-source',help='register a project KB file or directory without copying it')
     add.add_argument('path',type=Path)
     storage=sub.add_parser('storage',help='show, check or change the storage choice of the project (.engineering-skills/storage.json)')
@@ -251,11 +363,15 @@ def impact_command(db, path, args):
     require(isinstance(args,dict),'expected a JSON object')
     from resource_mcp import validate_arguments
     from mcp_catalog import CATALOG_TOOLS
+    from knowledge_contract import start, finish
+
+    args, versioned = start('impact', args)
     alias=args.get('kb', path.stem)
     validate_arguments('impact',dict(args,kb=alias),CATALOG_TOOLS)
     _,tools=capabilities(db)
     catalog={alias:dict(kb=alias,tools=tools)}
-    return impact({alias:db},catalog,catalog_dispatch(catalog,query),records,dict(args,kb=alias))
+    result = impact({alias:db},catalog,catalog_dispatch(catalog,query),records,dict(args,kb=alias))
+    return finish('impact', result, versioned)
 
 
 def current_project():

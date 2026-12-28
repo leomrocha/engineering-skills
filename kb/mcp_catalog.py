@@ -25,9 +25,11 @@ import settings
 from resource_mcp import (ARGUMENTS, ARRAY_SHAPES, CASE_TOOLS, FIELD_TYPES, SCHEMAS, DamagedFile, PackageFiles, TOOL_ARGUMENTS, CASE_LIMIT, case_query, case_tables, serve,
                           validate_arguments)
 from resource_store import BASE_TABLES, public_only, read_json, verify_common
+from knowledge_contract import IMPACT_DIRECTION, IMPACT_FRONTIER_FIELDS
 import rule_search
 from search_index import LANGUAGE_TAG, _normalize, language_condition, register_normalized
 from project_catalog import authorized_private, discovery, locator, project_binding, read_project_data, source_name
+from one_database import project_graph_path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 CANONICAL_FILE = PACKAGE / 'kb/mcp-catalog.json'
@@ -98,7 +100,8 @@ CATALOG_TOOLS = {
     'search_kbs': ('Return ranked matches from the selected local aliases, one state per source in sources before '
                    'matches, the linked records and the outcome. Call it for a question with no known record ID. '
                    'A reply holds 1000 matches by default; page_size sets another count, and 0 gives every match. page.total '
-                   'counts all matches, and page.next_offset with page.snapshot leads to every one of them. Read index, reason and action of each '
+                   'counts matches in the reported coverage. Use the returned page.next_offset with page.snapshot. If '
+                   'page.continuation is unavailable, inspect the gaps and restart the original query. Read index, reason and action of each '
                    'source state. words of a source state gives each word rule that ran with its count of records: all typed words, '
                    'all subject words, word beginnings, any subject word, beginning of any subject word, and the rules of the pages. '
                    'subject_words_omitted names the words to search one by one when records with only some of '
@@ -170,11 +173,17 @@ CATALOG_TOOLS = {
                'depth limits the levels. Continue with page.next_offset and page.snapshot until has_more is false; '
                'total counts all dependents. Call it after a change of a record. Call '
                'search_kbs to find the record ID first.',
-               'kb kind id rev relations depth limit offset snapshot detail reply_bytes as_of', 'kb kind id'),
+               'kb kind id rev relations depth limit offset snapshot detail reply_bytes as_of direction frontier after nodes work '
+               'examined milliseconds database_work path_work path_targets', 'kb kind id'),
 }
 # The impact tool takes a list of link names and an integer depth.
 FIELD_TYPES.setdefault('relations', ('array', list))
 FIELD_TYPES.setdefault('depth', ('integer', int))
+FIELD_TYPES['frontier'] = ('boolean', bool)
+for field in ('nodes', 'work', 'examined', 'milliseconds', 'database_work', 'path_work'):
+    FIELD_TYPES[field] = ('integer', int)
+FIELD_TYPES['path_targets'] = ('array', list)
+ARRAY_SHAPES['path_targets'] = {'items': {'type': 'string'}}
 FIELD_TYPES.setdefault('answers', ('array', list))
 FIELD_TYPES.setdefault('show', ('array', list))
 ARRAY_SHAPES.update(rule_search.SHAPES)
@@ -312,6 +321,8 @@ TOOL_ARGUMENTS.update({
                                            'gives all. Example: 500000.',
                          'record_limit': 'Count of records per page. Default 1000; 0 gives all. Example: 20.'},
     'impact': {
+        'direction': IMPACT_DIRECTION['description'],
+        **{key: spec['description'] for key, spec in IMPACT_FRONTIER_FIELDS.items()},
         'kind': 'Record kind: statement, passage, fact, resource or media. Example: "resource".',
         'id': 'Record ID. Example: "R-SEH-CHANGE-IMPACT".',
         'rev': 'Resource revision. Example: 1.',
@@ -901,6 +912,7 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False, sto
     complete = [data_root / rel for rel in canonical.values()] if data_root else []
     paths = {name: installed_file(data_root / rel) if data_root else None for name, rel in canonical.items()}
     unused = {mini_file(path) for path in complete if installed_file(path) == path}
+    extra = {name: rel for name, rel in extra.items() if not project_graph_path(config.parent / rel)}
     paths.update({name: config.parent / rel for name, rel in extra.items()})
     discoveries = {}
     settings_record = {}
@@ -918,6 +930,12 @@ def catalog_metadata(config, data_root=None, *, project=None, compact=False, sto
     if storage:
         storage.plan([*canonical, *extra], paths, discoveries,
                      {name: data_root / rel for name, rel in canonical.items()} if data_root else {})
+        for alias, route in list(storage.routes.items()):
+            places = (paths.get(alias), route.file, route.offline_copy)
+            if any(path is not None and project_graph_path(path) for path in places):
+                storage.routes.pop(alias)
+                paths.pop(alias, None)
+                discoveries.pop(alias, None)
     return canonical, paths, extensions, discoveries, settings_record
 
 
@@ -1119,6 +1137,8 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
     for alias, path in paths.items():
         if selected is not None and alias not in selected:
             continue
+        if path is not None and project_graph_path(path):
+            continue
         info = catalog[alias] = {'kb': alias}
         if alias in extensions:
             info['_annotation_extensions'] = extensions[alias]
@@ -1138,6 +1158,9 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                 if copy.fault is not None:
                     raise copy.fault
                 path = copy.path
+            if path is not None and project_graph_path(path):
+                catalog.pop(alias, None)
+                continue
             if alias in discoveries:
                 _,group,error = discoveries[alias]
                 info.update(group=group,locations=[locator(project,path)])
@@ -1436,7 +1459,7 @@ def exact_record(tool, args, result):
     return (kinds[tool], args['id'], args.get('revision')) if tool in kinds else None
 
 
-def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None):
+def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None, *, cursor_store=None):
     def read_records(db, name, args, *, alias=None, **kwargs):
         allowed = catalog.get(alias, {}).get('_annotation_extensions', {})
         return records(db, name, args, alias=alias, annotation_extensions=allowed, **kwargs)
@@ -1578,7 +1601,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 raise ValueError(alias + ' does not support impact')
             from catalog_search import impact
             wrap = lambda value: {'kb': alias, 'result': value, **published_copy(info, databases)}
-            return wrap(impact(databases, catalog, dispatch, read_records, args, observe, wrap=wrap))
+            return wrap(impact(databases, catalog, dispatch, read_records, args, observe, wrap=wrap, cursor_store=cursor_store))
         exact_fact = name == 'fact_record' and 'facts' in info['tools']
         if name not in info['tools'] and not exact_fact and not (
             name in {'private_candidates','private_record_exact'} and 'private_records' in info['tools']
@@ -1687,7 +1710,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
 
 
 @contextmanager
-def coordinator(config, resource_query, data_root=None, *, project=None, session_id=None, enforce_mcp=False):
+def coordinator(config, resource_query, data_root=None, *, project=None, session_id=None, enforce_mcp=False, warm_models=True):
     """Keep the catalog and its SQLite readers on one owning thread."""
     launch_paths(config, data_root)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -1708,10 +1731,12 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
 
     with ExitStack() as workspace, ThreadPoolExecutor(max_workers=2) as outbound:
         session = workspace.enter_context(ExitStack())
+        opened_stamps = {}
         def refresh(configured, official):
             """Close every reader and read the catalogue again. No file is open after this call."""
             nonlocal session
             session.close()
+            opened_stamps.clear()
             plan = Storage(project)
             return {}, {}, {}, catalog_metadata(configured, official, project=project, storage=plan), plan, set()
         catalog, connections, access, metadata, storage, tried = None, None, None, None, None, None
@@ -1728,6 +1753,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 wanted = with_same_file({alias: paths[alias] for alias in wanted}, aliases)
             running = {}
             if wanted:
+                before = {alias: catalog_file_stamp(paths[alias]) for alias in wanted}
                 entries, readers = open_until(until, session, launch_paths(config, data_root)[1], project=project, access=access,
                                               selected=set(wanted), metadata=metadata, storage=storage, opened=catalog)
                 running = {alias: row for alias, row in entries.items() if '_checking' in row}
@@ -1735,6 +1761,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                 catalog = {alias: known[alias] for alias in paths if alias in known and alias not in running}
                 connections.update(readers)
                 tried.update(set(wanted) - set(running))
+                opened_stamps.update((alias, before[alias]) for alias in wanted if alias not in running)
             # A private record can name a resource of each other file.
             if aliases is not None and any('private_records' in catalog.get(alias, {}).get('tools', ()) for alias in aliases):
                 running |= open_files(None, until)
@@ -1753,7 +1780,11 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             collections itself and closes them. until is the last time for the wait for a file check (None: no limit).
             attempt is the run of the call."""
             nonlocal catalog, connections, access, metadata, storage, tried
-            if catalog is None or again or Storage(project).text != storage.text:
+            # A writer can add a layer after the first query. Reuse readers only while
+            # the requested local files and their write-ahead logs retain their stamps.
+            if (catalog is None or again or Storage(project).text != storage.text
+                    or any(catalog_file_stamp(metadata[1][alias]) != opened_stamps[alias]
+                           for alias in (opened_stamps if aliases is None else aliases) if alias in opened_stamps)):
                 configured, official = launch_paths(config, data_root)
                 catalog = connections = access = metadata = storage = tried = None      # refresh closes the readers, also when it fails
                 catalog, connections, access, metadata, storage, tried = refresh(configured, official)
@@ -1786,13 +1817,14 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             plan = Storage(project)
             files = catalog_metadata(*launch_paths(config, data_root), project=project, compact=True, storage=plan)[1]
             return [path for alias, path in files.items() if not plan or plan.routes[alias].local]
-        local_models.warm(local_files)
+        if warm_models and os.environ.get("ENGINEERING_SKILLS_EVIDENCE_READ") != "1":
+            local_models.warm(local_files)
 
         def word_files(paths, plan):
             """The configured local files whose word index can say that a word has a correct spelling. The search opens none of them."""
             return {alias: path for alias, path in paths.items() if path is not None and (not plan or plan.routes[alias].local)}
 
-        def compact_dispatch(name, args, observe, started, until, attempt):
+        def compact_dispatch(name, args, observe, started, until, attempt, *, publication_probe=False):
             from catalog_search import compact_search_sources, compact_search_scope_gap
 
             validate_arguments(name, args, CATALOG_TOOLS)
@@ -1802,7 +1834,11 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             plan.attempt = attempt
             metadata = catalog_metadata(configured, official, project=project, compact=True, storage=plan)
             asked = called_aliases(name, args)
-            if plan.needs_list(asked, metadata[1]):
+            if publication_probe:
+                route = plan.routes.get(args['kb'])
+                if route is not None and not route.local:
+                    raise ValueError('bundled vocabulary publication requires a local SQLite catalogue')
+            elif plan.needs_list(asked, metadata[1]):
                 plan.list_all(metadata[1])
             if name == 'search_kbs' and compact_search_sources(args) is None:
                 return compact_search_scope_gap(args, metadata[1])
@@ -1867,7 +1903,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                         if alias not in scoped_catalog:
                             scoped_catalog[alias] = dict(kb=alias, _availability='absent',
                                                          error='unknown KB alias', tools=[])
-                operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe)
+                operation = catalog_dispatch(scoped_catalog, resource_query, scoped_access, observe=observe, cursor_store=store)
                 given = waited(name, args, started, until, attempt)
                 result = operation(scoped_readers, name, dict(given, _files=word_files(paths, plan)) if name == 'search_kbs' else given)
                 if 'kb' in args and isinstance(result, dict):
@@ -1914,6 +1950,9 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
         def one_run(name, args, observe, started, attempt):
             until = last_wait(name, args, started)
             compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
+            if name == 'meanings' and args.get('_publication_probe') is True:
+                given = {key: value for key, value in args.items() if key != '_publication_probe'}
+                return compact_dispatch(name, given, observe, started, until, attempt, publication_probe=True)
             if compact or 'source_revision' in args:
                 return compact_dispatch(name, args, observe, started, until, attempt)
             with current(called_aliases(name, args), again=name == 'list_kbs', until=until, attempt=attempt) as (entries, readers, permitted):
@@ -1927,7 +1966,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
 
         def full_dispatch(catalog, connections, access, name, args, observe, attempt):
             providers = registered_sources(project, read_project_data(project_binding(project)).get('providers', {}))
-            operation = catalog_dispatch(catalog, resource_query, access, providers, observe)
+            operation = catalog_dispatch(catalog, resource_query, access, providers, observe, cursor_store=store)
             if name in LOCAL_VIEWS:
                 for alias in [args['kb']] if 'kb' in args else args.get('sources') or []:
                     if '_server' in catalog.get(alias, {}):
@@ -2049,11 +2088,37 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
 
         def dispatch(db, name, args):
             nonlocal handler
+            if name == 'meanings' and args.get('definition_source') == 'contract':
+                from harness import policy
+                from vocabulary_projection import lookup
+
+                def permitted():
+                    return policy.resolve(store, store.snapshot())
+                before = permitted()
+                if 'local' not in before['locations']:
+                    raise ValueError('local catalogue access is disallowed by current policy')
+                if handler is None:
+                    handler = reader.enter_context(open_dispatch(store.project))
+                result = lookup(args, lambda request: handler(db, 'meanings', dict(request, _publication_probe=True)))
+                if permitted() != before or not enabled():
+                    raise ValueError('catalog permissions changed during vocabulary lookup')
+                return result
             if handler is None:
                 handler = reader.enter_context(open_dispatch(store.project))
             return incidents.observed(store, name, lambda: handler(db, name, args), args)
 
-        serve(None, dispatch, schemas=schemas, enabled=enabled, package=package)
+        import knowledge_contract
+
+        negotiation = knowledge_contract if schemas is CATALOG_TOOLS else None
+        try:
+            from harness.boundary import Boundary
+        except ImportError:
+            boundary = None
+            print("Knowledge MCP cannot record transport measurements. Check the runtime package.", file=sys.stderr)
+        else:
+            boundary = Boundary.mcp_connection(store, "knowledge")
+        serve(None, dispatch, schemas=schemas, enabled=enabled, package=package, negotiation=negotiation,
+              boundary=boundary)
 
 
 # A search builds some 100,000 tuples and dicts that live until its reply. With the default thresholds the collector of Python

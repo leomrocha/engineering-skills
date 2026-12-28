@@ -1,0 +1,1894 @@
+{
+  "forms": {
+    "en": {
+      "activity": {
+        "architecture design": [
+          {
+            "id": "activity.architecture_design",
+            "label": "architecture design",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "audit": [
+          {
+            "id": "activity.audit",
+            "label": "audit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "audit engineering input": [
+          {
+            "id": "activity.audit",
+            "label": "audit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "compare": [
+          {
+            "id": "activity.comparison",
+            "label": "comparison",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "comparison": [
+          {
+            "id": "activity.comparison",
+            "label": "comparison",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "design": [
+          {
+            "id": "activity.detailed_design",
+            "label": "detailed design",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "design architecture": [
+          {
+            "id": "activity.architecture_design",
+            "label": "architecture design",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "detailed design": [
+          {
+            "id": "activity.detailed_design",
+            "label": "detailed design",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "diagnose": [
+          {
+            "id": "activity.diagnosis",
+            "label": "diagnosis",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "diagnosis": [
+          {
+            "id": "activity.diagnosis",
+            "label": "diagnosis",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "empirical research": [
+          {
+            "id": "activity.empirical_research",
+            "label": "empirical research",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "exploration": [
+          {
+            "id": "activity.exploration",
+            "label": "exploration",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "implement": [
+          {
+            "id": "activity.implementation",
+            "label": "implementation",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "implementation": [
+          {
+            "id": "activity.implementation",
+            "label": "implementation",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "improve": [
+          {
+            "id": "activity.improvement",
+            "label": "improvement",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "improvement": [
+          {
+            "id": "activity.improvement",
+            "label": "improvement",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "investigate": [
+          {
+            "id": "activity.investigation",
+            "label": "investigation",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "investigation": [
+          {
+            "id": "activity.investigation",
+            "label": "investigation",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "measure": [
+          {
+            "id": "activity.measurement",
+            "label": "measurement",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "measurement": [
+          {
+            "id": "activity.measurement",
+            "label": "measurement",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "plan": [
+          {
+            "id": "activity.planning",
+            "label": "planning",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "planning": [
+          {
+            "id": "activity.planning",
+            "label": "planning",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "report": [
+          {
+            "id": "activity.reporting",
+            "label": "reporting",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "reporting": [
+          {
+            "id": "activity.reporting",
+            "label": "reporting",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "requirements analysis": [
+          {
+            "id": "activity.requirements_analysis",
+            "label": "requirements analysis",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "research": [
+          {
+            "id": "activity.empirical_research",
+            "label": "empirical research",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          },
+          {
+            "id": "activity.source_research",
+            "label": "source research",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "review": [
+          {
+            "id": "activity.review",
+            "label": "review",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "review engineering input": [
+          {
+            "id": "activity.review",
+            "label": "review",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "source research": [
+          {
+            "id": "activity.source_research",
+            "label": "source research",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "trade-offs": [
+          {
+            "id": "activity.comparison",
+            "label": "comparison",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "validate": [
+          {
+            "id": "activity.validation",
+            "label": "validation",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "validation": [
+          {
+            "id": "activity.validation",
+            "label": "validation",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "verification": [
+          {
+            "id": "activity.verification",
+            "label": "verification",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "verify": [
+          {
+            "id": "activity.verification",
+            "label": "verification",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ]
+      },
+      "artifact": {
+        "building plan": [
+          {
+            "id": "artifact.building_plan",
+            "label": "building plan",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ],
+        "floor plan": [
+          {
+            "id": "artifact.building_plan",
+            "label": "building plan",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ],
+        "implementation plan": [
+          {
+            "id": "artifact.work_plan",
+            "label": "work plan",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ],
+        "plan": [
+          {
+            "id": "artifact.building_plan",
+            "label": "building plan",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          },
+          {
+            "id": "artifact.work_plan",
+            "label": "work plan",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ],
+        "work plan": [
+          {
+            "id": "artifact.work_plan",
+            "label": "work plan",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ]
+      },
+      "check-information": {
+        "complete": [
+          {
+            "id": "check.information.complete",
+            "label": "COMPLETE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-information",
+            "status": "active"
+          }
+        ],
+        "incomplete": [
+          {
+            "id": "check.information.incomplete",
+            "label": "INCOMPLETE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-information",
+            "status": "active"
+          }
+        ]
+      },
+      "check-result": {
+        "conflict": [
+          {
+            "id": "check.result.conflict",
+            "label": "CONFLICT",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "fail": [
+          {
+            "id": "check.result.fail",
+            "label": "FAIL",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "inconclusive": [
+          {
+            "id": "check.result.inconclusive",
+            "label": "INCONCLUSIVE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "not_applicable": [
+          {
+            "id": "check.result.not_applicable",
+            "label": "NOT_APPLICABLE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "pass": [
+          {
+            "id": "check.result.pass",
+            "label": "PASS",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "undetermined": [
+          {
+            "id": "check.result.undetermined",
+            "label": "UNDETERMINED",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "unknown": [
+          {
+            "id": "check.result.unknown",
+            "label": "UNKNOWN",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ]
+      },
+      "check-validity": {
+        "expired": [
+          {
+            "id": "check.validity.expired",
+            "label": "EXPIRED",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ],
+        "no_date_in_question": [
+          {
+            "id": "check.validity.no_date_in_question",
+            "label": "NO_DATE_IN_QUESTION",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ],
+        "no_date_in_source": [
+          {
+            "id": "check.validity.no_date_in_source",
+            "label": "NO_DATE_IN_SOURCE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ],
+        "not_yet_valid": [
+          {
+            "id": "check.validity.not_yet_valid",
+            "label": "NOT_YET_VALID",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ],
+        "valid": [
+          {
+            "id": "check.validity.valid",
+            "label": "VALID",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ]
+      },
+      "dimension": {
+        "activity": [
+          {
+            "id": "dimension.activity",
+            "label": "activity",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "authority": [
+          {
+            "id": "dimension.authority",
+            "label": "authority",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "discipline": [
+          {
+            "id": "dimension.discipline",
+            "label": "discipline",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "evidence requirements": [
+          {
+            "id": "dimension.evidence_requirements",
+            "label": "evidence requirements",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "intended outcome": [
+          {
+            "id": "dimension.intended_outcome",
+            "label": "intended outcome",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "interaction": [
+          {
+            "id": "dimension.interaction",
+            "label": "interaction",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "project context": [
+          {
+            "id": "dimension.project_context",
+            "label": "project context",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "resource constraints": [
+          {
+            "id": "dimension.resource_constraints",
+            "label": "resource constraints",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "responsibility": [
+          {
+            "id": "dimension.responsibility",
+            "label": "responsibility",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "specialty": [
+          {
+            "id": "dimension.specialty",
+            "label": "specialty",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ]
+      },
+      "discipline": {
+        "software engineering": [
+          {
+            "id": "discipline.software_engineering",
+            "label": "software engineering",
+            "replacement": null,
+            "revision": 1,
+            "scope": "discipline",
+            "status": "active"
+          }
+        ]
+      },
+      "interaction": {
+        "discuss": [
+          {
+            "id": "interaction.discussion",
+            "label": "discussion",
+            "replacement": null,
+            "revision": 1,
+            "scope": "interaction",
+            "status": "active"
+          }
+        ],
+        "discussion": [
+          {
+            "id": "interaction.discussion",
+            "label": "discussion",
+            "replacement": null,
+            "revision": 1,
+            "scope": "interaction",
+            "status": "active"
+          }
+        ]
+      },
+      "profile": {
+        "architect": [
+          {
+            "id": "profile.building_architect",
+            "label": "building architect",
+            "replacement": null,
+            "revision": 1,
+            "scope": "profile",
+            "status": "active"
+          }
+        ],
+        "building architect": [
+          {
+            "id": "profile.building_architect",
+            "label": "building architect",
+            "replacement": null,
+            "revision": 1,
+            "scope": "profile",
+            "status": "active"
+          }
+        ]
+      },
+      "responsibility": {
+        "analyst": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "requirements analyst",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "developer": [
+          {
+            "id": "responsibility.software_developer",
+            "label": "software developer",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "product manager": [
+          {
+            "id": "responsibility.product_manager",
+            "label": "product manager",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "product owner": [
+          {
+            "id": "responsibility.product_owner",
+            "label": "product owner",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "requirements analyst": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "requirements analyst",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "software analyst": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "requirements analyst",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "software architect": [
+          {
+            "id": "responsibility.software_architect",
+            "label": "software architect",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "software developer": [
+          {
+            "id": "responsibility.software_developer",
+            "label": "software developer",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "user experience designer": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "UX designer",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "ux designer": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "UX designer",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ]
+      },
+      "specialty": {
+        "software architecture": [
+          {
+            "id": "specialty.software_architecture",
+            "label": "software architecture",
+            "replacement": null,
+            "revision": 1,
+            "scope": "specialty",
+            "status": "active"
+          }
+        ]
+      },
+      "terminology": {
+        "revision": [
+          {
+            "id": "terminology.revision",
+            "label": "revision",
+            "replacement": null,
+            "revision": 1,
+            "scope": "terminology",
+            "status": "active"
+          }
+        ],
+        "sense": [
+          {
+            "id": "terminology.sense",
+            "label": "sense",
+            "replacement": null,
+            "revision": 1,
+            "scope": "terminology",
+            "status": "active"
+          }
+        ]
+      },
+      "unit": {
+        "Mohm": [
+          {
+            "id": "unit.megaohm",
+            "label": "Mohm",
+            "replacement": null,
+            "revision": 1,
+            "scope": "unit",
+            "status": "active"
+          }
+        ],
+        "megaohm": [
+          {
+            "id": "unit.megaohm",
+            "label": "Mohm",
+            "replacement": null,
+            "revision": 1,
+            "scope": "unit",
+            "status": "active"
+          }
+        ],
+        "milliohm": [
+          {
+            "id": "unit.milliohm",
+            "label": "mohm",
+            "replacement": null,
+            "revision": 1,
+            "scope": "unit",
+            "status": "active"
+          }
+        ],
+        "mohm": [
+          {
+            "id": "unit.milliohm",
+            "label": "mohm",
+            "replacement": null,
+            "revision": 1,
+            "scope": "unit",
+            "status": "active"
+          }
+        ]
+      }
+    },
+    "fr": {
+      "activity": {
+        "amélioration": [
+          {
+            "id": "activity.improvement",
+            "label": "amélioration",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "améliorer": [
+          {
+            "id": "activity.improvement",
+            "label": "amélioration",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "analyse des exigences": [
+          {
+            "id": "activity.requirements_analysis",
+            "label": "analyse des exigences",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "audit": [
+          {
+            "id": "activity.audit",
+            "label": "audit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "auditer": [
+          {
+            "id": "activity.audit",
+            "label": "audit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "comparaison": [
+          {
+            "id": "activity.comparison",
+            "label": "comparaison",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "comparer": [
+          {
+            "id": "activity.comparison",
+            "label": "comparaison",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "compromis": [
+          {
+            "id": "activity.comparison",
+            "label": "comparaison",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "compte rendu": [
+          {
+            "id": "activity.reporting",
+            "label": "compte rendu",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "conception": [
+          {
+            "id": "activity.detailed_design",
+            "label": "conception détaillée",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "conception architecturale": [
+          {
+            "id": "activity.architecture_design",
+            "label": "conception de l’architecture",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "conception de l’architecture": [
+          {
+            "id": "activity.architecture_design",
+            "label": "conception de l’architecture",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "conception détaillée": [
+          {
+            "id": "activity.detailed_design",
+            "label": "conception détaillée",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "diagnostic": [
+          {
+            "id": "activity.diagnosis",
+            "label": "diagnostic",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "diagnostiquer": [
+          {
+            "id": "activity.diagnosis",
+            "label": "diagnostic",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "enquête": [
+          {
+            "id": "activity.investigation",
+            "label": "enquête technique",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "enquête technique": [
+          {
+            "id": "activity.investigation",
+            "label": "enquête technique",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "examiner": [
+          {
+            "id": "activity.review",
+            "label": "revue",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "exploration": [
+          {
+            "id": "activity.exploration",
+            "label": "exploration",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "investigation": [
+          {
+            "id": "activity.investigation",
+            "label": "enquête technique",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "mesure": [
+          {
+            "id": "activity.measurement",
+            "label": "mesure",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "mesurer": [
+          {
+            "id": "activity.measurement",
+            "label": "mesure",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "mettre en œuvre": [
+          {
+            "id": "activity.implementation",
+            "label": "mise en œuvre",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "mise en œuvre": [
+          {
+            "id": "activity.implementation",
+            "label": "mise en œuvre",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "planification": [
+          {
+            "id": "activity.planning",
+            "label": "planification",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "planifier": [
+          {
+            "id": "activity.planning",
+            "label": "planification",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "recherche": [
+          {
+            "id": "activity.empirical_research",
+            "label": "recherche empirique",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          },
+          {
+            "id": "activity.source_research",
+            "label": "recherche documentaire",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "recherche documentaire": [
+          {
+            "id": "activity.source_research",
+            "label": "recherche documentaire",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "recherche empirique": [
+          {
+            "id": "activity.empirical_research",
+            "label": "recherche empirique",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "rendre compte": [
+          {
+            "id": "activity.reporting",
+            "label": "compte rendu",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "revue": [
+          {
+            "id": "activity.review",
+            "label": "revue",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "validation": [
+          {
+            "id": "activity.validation",
+            "label": "validation",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "valider": [
+          {
+            "id": "activity.validation",
+            "label": "validation",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "vérification": [
+          {
+            "id": "activity.verification",
+            "label": "vérification",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ],
+        "vérifier": [
+          {
+            "id": "activity.verification",
+            "label": "vérification",
+            "replacement": null,
+            "revision": 1,
+            "scope": "activity",
+            "status": "active"
+          }
+        ]
+      },
+      "artifact": {
+        "plan": [
+          {
+            "id": "artifact.building_plan",
+            "label": "plan de bâtiment",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          },
+          {
+            "id": "artifact.work_plan",
+            "label": "plan de travail",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ],
+        "plan de bâtiment": [
+          {
+            "id": "artifact.building_plan",
+            "label": "plan de bâtiment",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ],
+        "plan de mise en œuvre": [
+          {
+            "id": "artifact.work_plan",
+            "label": "plan de travail",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ],
+        "plan de travail": [
+          {
+            "id": "artifact.work_plan",
+            "label": "plan de travail",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ],
+        "plan d’étage": [
+          {
+            "id": "artifact.building_plan",
+            "label": "plan de bâtiment",
+            "replacement": null,
+            "revision": 1,
+            "scope": "artifact",
+            "status": "active"
+          }
+        ]
+      },
+      "check-information": {
+        "complet": [
+          {
+            "id": "check.information.complete",
+            "label": "COMPLET",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-information",
+            "status": "active"
+          }
+        ],
+        "incomplet": [
+          {
+            "id": "check.information.incomplete",
+            "label": "INCOMPLET",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-information",
+            "status": "active"
+          }
+        ]
+      },
+      "check-result": {
+        "conflit": [
+          {
+            "id": "check.result.conflict",
+            "label": "CONFLIT",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "inconnu": [
+          {
+            "id": "check.result.unknown",
+            "label": "INCONNU",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "indéterminé": [
+          {
+            "id": "check.result.undetermined",
+            "label": "INDÉTERMINÉ",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "non concluant": [
+          {
+            "id": "check.result.inconclusive",
+            "label": "NON CONCLUANT",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "réussi": [
+          {
+            "id": "check.result.pass",
+            "label": "RÉUSSI",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "sans objet": [
+          {
+            "id": "check.result.not_applicable",
+            "label": "SANS OBJET",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ],
+        "échec": [
+          {
+            "id": "check.result.fail",
+            "label": "ÉCHEC",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-result",
+            "status": "active"
+          }
+        ]
+      },
+      "check-validity": {
+        "expiré": [
+          {
+            "id": "check.validity.expired",
+            "label": "EXPIRÉ",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ],
+        "pas encore valide": [
+          {
+            "id": "check.validity.not_yet_valid",
+            "label": "PAS ENCORE VALIDE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ],
+        "question sans date": [
+          {
+            "id": "check.validity.no_date_in_question",
+            "label": "QUESTION SANS DATE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ],
+        "source sans date": [
+          {
+            "id": "check.validity.no_date_in_source",
+            "label": "SOURCE SANS DATE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ],
+        "valide": [
+          {
+            "id": "check.validity.valid",
+            "label": "VALIDE",
+            "replacement": null,
+            "revision": 1,
+            "scope": "check-validity",
+            "status": "active"
+          }
+        ]
+      },
+      "dimension": {
+        "activité": [
+          {
+            "id": "dimension.activity",
+            "label": "activité",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "autorité": [
+          {
+            "id": "dimension.authority",
+            "label": "autorité",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "contexte du projet": [
+          {
+            "id": "dimension.project_context",
+            "label": "contexte du projet",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "contraintes de ressources": [
+          {
+            "id": "dimension.resource_constraints",
+            "label": "contraintes de ressources",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "discipline": [
+          {
+            "id": "dimension.discipline",
+            "label": "discipline",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "exigences de preuve": [
+          {
+            "id": "dimension.evidence_requirements",
+            "label": "exigences de preuve",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "interaction": [
+          {
+            "id": "dimension.interaction",
+            "label": "interaction",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "responsabilité": [
+          {
+            "id": "dimension.responsibility",
+            "label": "responsabilité",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "résultat attendu": [
+          {
+            "id": "dimension.intended_outcome",
+            "label": "résultat attendu",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ],
+        "spécialité": [
+          {
+            "id": "dimension.specialty",
+            "label": "spécialité",
+            "replacement": null,
+            "revision": 1,
+            "scope": "dimension",
+            "status": "active"
+          }
+        ]
+      },
+      "discipline": {
+        "génie logiciel": [
+          {
+            "id": "discipline.software_engineering",
+            "label": "génie logiciel",
+            "replacement": null,
+            "revision": 1,
+            "scope": "discipline",
+            "status": "active"
+          }
+        ]
+      },
+      "interaction": {
+        "discussion": [
+          {
+            "id": "interaction.discussion",
+            "label": "discussion",
+            "replacement": null,
+            "revision": 1,
+            "scope": "interaction",
+            "status": "active"
+          }
+        ],
+        "discuter": [
+          {
+            "id": "interaction.discussion",
+            "label": "discussion",
+            "replacement": null,
+            "revision": 1,
+            "scope": "interaction",
+            "status": "active"
+          }
+        ]
+      },
+      "profile": {
+        "architecte": [
+          {
+            "id": "profile.building_architect",
+            "label": "architecte du bâtiment",
+            "replacement": null,
+            "revision": 1,
+            "scope": "profile",
+            "status": "active"
+          }
+        ],
+        "architecte du bâtiment": [
+          {
+            "id": "profile.building_architect",
+            "label": "architecte du bâtiment",
+            "replacement": null,
+            "revision": 1,
+            "scope": "profile",
+            "status": "active"
+          }
+        ]
+      },
+      "responsibility": {
+        "analyste": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "analyste des exigences",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "analyste des exigences": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "analyste des exigences",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "analyste logiciel": [
+          {
+            "id": "responsibility.requirements_analyst",
+            "label": "analyste des exigences",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "architecte logiciel": [
+          {
+            "id": "responsibility.software_architect",
+            "label": "architecte logiciel",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "concepteur d’expérience utilisateur": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "designer UX",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "concepteur ux": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "designer UX",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "designer ux": [
+          {
+            "id": "responsibility.ux_designer",
+            "label": "designer UX",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "développeur": [
+          {
+            "id": "responsibility.software_developer",
+            "label": "développeur logiciel",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "développeur logiciel": [
+          {
+            "id": "responsibility.software_developer",
+            "label": "développeur logiciel",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "gestionnaire de produit": [
+          {
+            "id": "responsibility.product_manager",
+            "label": "responsable produit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "propriétaire produit": [
+          {
+            "id": "responsibility.product_owner",
+            "label": "propriétaire produit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "responsable fonctionnel du produit": [
+          {
+            "id": "responsibility.product_owner",
+            "label": "propriétaire produit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ],
+        "responsable produit": [
+          {
+            "id": "responsibility.product_manager",
+            "label": "responsable produit",
+            "replacement": null,
+            "revision": 1,
+            "scope": "responsibility",
+            "status": "active"
+          }
+        ]
+      },
+      "specialty": {
+        "architecture logicielle": [
+          {
+            "id": "specialty.software_architecture",
+            "label": "architecture logicielle",
+            "replacement": null,
+            "revision": 1,
+            "scope": "specialty",
+            "status": "active"
+          }
+        ]
+      },
+      "terminology": {
+        "révision": [
+          {
+            "id": "terminology.revision",
+            "label": "révision",
+            "replacement": null,
+            "revision": 1,
+            "scope": "terminology",
+            "status": "active"
+          }
+        ],
+        "sens": [
+          {
+            "id": "terminology.sense",
+            "label": "sens",
+            "replacement": null,
+            "revision": 1,
+            "scope": "terminology",
+            "status": "active"
+          }
+        ]
+      },
+      "unit": {
+        "Mohm": [
+          {
+            "id": "unit.megaohm",
+            "label": "Mohm",
+            "replacement": null,
+            "revision": 1,
+            "scope": "unit",
+            "status": "active"
+          }
+        ],
+        "milliohm": [
+          {
+            "id": "unit.milliohm",
+            "label": "mohm",
+            "replacement": null,
+            "revision": 1,
+            "scope": "unit",
+            "status": "active"
+          }
+        ],
+        "mohm": [
+          {
+            "id": "unit.milliohm",
+            "label": "mohm",
+            "replacement": null,
+            "revision": 1,
+            "scope": "unit",
+            "status": "active"
+          }
+        ],
+        "mégohm": [
+          {
+            "id": "unit.megaohm",
+            "label": "Mohm",
+            "replacement": null,
+            "revision": 1,
+            "scope": "unit",
+            "status": "active"
+          }
+        ]
+      }
+    }
+  },
+  "latest": {
+    "activity.architecture_design": 1,
+    "activity.audit": 1,
+    "activity.comparison": 1,
+    "activity.detailed_design": 1,
+    "activity.diagnosis": 1,
+    "activity.empirical_research": 1,
+    "activity.exploration": 1,
+    "activity.implementation": 1,
+    "activity.improvement": 1,
+    "activity.investigation": 1,
+    "activity.measurement": 1,
+    "activity.planning": 1,
+    "activity.reporting": 1,
+    "activity.requirements_analysis": 1,
+    "activity.review": 1,
+    "activity.source_research": 1,
+    "activity.validation": 1,
+    "activity.verification": 1,
+    "artifact.building_plan": 1,
+    "artifact.work_plan": 1,
+    "check.information.complete": 1,
+    "check.information.incomplete": 1,
+    "check.result.conflict": 1,
+    "check.result.fail": 1,
+    "check.result.inconclusive": 1,
+    "check.result.not_applicable": 1,
+    "check.result.pass": 1,
+    "check.result.undetermined": 1,
+    "check.result.unknown": 1,
+    "check.validity.expired": 1,
+    "check.validity.no_date_in_question": 1,
+    "check.validity.no_date_in_source": 1,
+    "check.validity.not_yet_valid": 1,
+    "check.validity.valid": 1,
+    "dimension.activity": 1,
+    "dimension.authority": 1,
+    "dimension.discipline": 1,
+    "dimension.evidence_requirements": 1,
+    "dimension.intended_outcome": 1,
+    "dimension.interaction": 1,
+    "dimension.project_context": 1,
+    "dimension.resource_constraints": 1,
+    "dimension.responsibility": 1,
+    "dimension.specialty": 1,
+    "discipline.software_engineering": 1,
+    "interaction.discussion": 1,
+    "profile.building_architect": 1,
+    "responsibility.product_manager": 1,
+    "responsibility.product_owner": 1,
+    "responsibility.requirements_analyst": 1,
+    "responsibility.software_architect": 1,
+    "responsibility.software_developer": 1,
+    "responsibility.ux_designer": 1,
+    "specialty.software_architecture": 1,
+    "terminology.revision": 1,
+    "terminology.sense": 1,
+    "unit.megaohm": 1,
+    "unit.milliohm": 1
+  },
+  "source_sha256": "a896e49f8b9f9a2e92fc874f46d266e6d9efec8c1b90179a3d86ea39a3edc418",
+  "vocabulary_revision": 2
+}

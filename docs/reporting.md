@@ -2,9 +2,54 @@
 
 [Engineering Skills](../README.md) › [Tasks, roles and reports](../DOCUMENTATION.md#tasks-roles-and-reports)
 
+[Preserve technical notation and cite each source](report-evidence-and-wording.md)
+
 The local operator runs `uv run --offline --no-sync python -B scripts/eng_sk.py report --view markdown` in the package checkout to render supplied records as Markdown. The command reads one JSON object from standard input. The default `--view json` returns the full structured report result, including section errors and draft-review checks. The [launcher](harness.md) selects the report role and drafting skills before rendering. The operator supplies source records, or names project records, and the request. The reporter reads project policy and settings, reads no knowledge database, retrieves no source implicitly and grants no action authority.
 
-**On this page** — [Render typed report views](#render-typed-report-views) · [Apply report visibility settings](#apply-report-visibility-settings) · [Supply required lookup evidence](#supply-required-lookup-evidence) · [Report a multi-source investigation](#report-a-multi-source-investigation) · [Deliver accepted occurrence records](#deliver-accepted-occurrence-records) · [Read report results and exit status](#read-report-results-and-exit-status) · [Pipeline example](#pipeline-example) · [Section records](#section-records) · [Result and scope](#result-and-scope) · [Compare two reports from one work revision](#compare-two-reports-from-one-work-revision)
+**On this page** — [Report an engineering decision](#report-an-engineering-decision) · [Render typed report views](#render-typed-report-views) · [Apply report visibility settings](#apply-report-visibility-settings) · [Supply required lookup evidence](#supply-required-lookup-evidence) · [Report a multi-source investigation](#report-a-multi-source-investigation) · [Deliver accepted occurrence records](#deliver-accepted-occurrence-records) · [Read report results and exit status](#read-report-results-and-exit-status) · [Pipeline example](#pipeline-example) · [Section records](#section-records) · [Result and scope](#result-and-scope) · [Compare two reports from one work revision](#compare-two-reports-from-one-work-revision)
+
+## Report an engineering decision
+
+Give each item its subject, intended check and conclusion before its evidence. For a physical check, pin the quantity, units, method, operating conditions, procedure identifier and revision. Give the relevant reference frame, dates and tolerances. Identify each source and its locator. Compare the observation with an independent limit. For software, match the actual caller and full test inventory to owner records. A missing execution leaves the check unknown. The renderer filters restricted children before it prepares JSON, Markdown or drafting input. Inspect the permitted original when the report lacks evidence.
+
+Use `eng_sk report --view markdown < request.json`. Set `request_id`, `original_request` and `engineering_review` in the input. The [reviewer](../harness/engineering_review.py) compares independent obligations with supplied decisions before [the writer](../harness/decision_report.py) renders them. No second writer or provider call supports this path. The operator supplies authorized project knowledge, templates and history. A report never launches research or approves an action.
+
+This example deliberately omits one decision. The report names the transfer controller first, explains the purpose of the check and identifies the evidence gap for gate travel.
+
+```json
+{
+  "request_id": "gate-clearance",
+  "original_request": "Check the stop clearance.",
+  "engineering_review": {
+    "subject": "Transfer controller",
+    "intention": "Check the stop clearance.",
+    "purpose": "audit",
+    "audience": "reviewer",
+    "inventory": [
+      {"id": "r1", "subject": "Gate travel", "discipline": "mechanical",
+       "requirement": "Keep the stop clear.", "required": ["calculation"]}
+    ],
+    "items": []
+  }
+}
+```
+
+Supply one `items` entry for each decision. Keep the same `id`, `subject`, `discipline` and `requirement` as the inventory. Name each obligation in `required`. Restore a missing item from the original evidence before checking the affected decision again. The report keeps independent results. The JSON view gives the first missing item per decision and the rendering coverage in `engineering_review`. A heading can identify a missing decision. Count the method results separately from rendered headings.
+
+| Input | Meaning |
+|---|---|
+| `software` or `physical` | Give [software checks](software-checks.md) and [physical limits](discipline-checks.md) separate entries. A numerical comparison supplies neither physical validation nor owner acceptance. |
+| `evidence` | Give each statement a `kind` and `text`. Distinguish `measurement`, `source-claim`, `observation`, `assumption`, `calculation`, `inference`, `counterevidence`, `decision` and `owner-decision`. Name the `source` of each source claim and the `basis` of each calculation or inference. |
+| `sources` | List source IDs on the item. In the review, give each source an `id`, `name`, `locator` and any `author`, `year`, `edition`, `url` and validity dates. The writer places citations beside evidence and the bibliography last. |
+| `reasoning`, `alternatives`, `conclusion`, `verification` | State the reason, list the alternatives and give the conclusion and check. Add a `proposition` or `keep_reason`. Supply `resolution` for contrary evidence in `counterevidence`. |
+| `calculation` | Supply `inputs`, `method`, `result`, `unit` and any formula, uncertainty and conditions. The report puts calculations in an annex. |
+| `illustrations` | Each relevant picture needs `relevant` equal to `true`, a `role` of `overview`, `location` or `detail`, a caption, a local PNG or JPEG file name in `path` and a lowercase SHA-256 digest in `sha256` or the review’s `images` map. The writer checks the filename and digest format. The caller verifies the file. |
+
+For a delivery check, set `method` to `event-delivery` in the inventory and the item. Give both the same `delivery_scope` with `project`, `revision`, `event` and `consumer`. Give each observation in `receipts` the same four fields, an evidence `locator` and a Boolean `delivered`. No matching acknowledgment leaves delivery unknown. A matching negative acknowledgment establishes failed delivery. An event receipt cannot verify software changes or physical limits.
+
+Use `history` for earlier findings with `subject`, `text` and source IDs in `sources`. Mark unrelated records with `applicable` equal to `false`. A project can supply `templates` with an `id`, `layout` and optional source ID in `source`. Match `project`, `purpose`, `discipline` and `revision` exactly when present. The writer compares `audience` labels without case distinctions. Exclude private and withdrawn material before delivery. A conflict between matching templates leaves the choice open and keeps the evidence available.
+
+The `evidence` layout puts the supporting checks before the recommendation. The `decision` layout gives the reasoning and recommendation first. The `brief` layout keeps the decision under its subject and moves the checks to a separate evidence section. Without a project template, audits and inspections use the evidence layout, owner and management summaries use the brief layout, and other reviews use the decision layout.
 
 ## Render typed report views
 
@@ -184,7 +229,7 @@ This synthetic example counts files once per stage. The input supplies two match
 
 The report shows `2 / 3` and `66.7%`. Use a separate stage for proposed statements and imported facts. Supply `null` for an unknown population. The renderer prints a dash for an unknown ratio and for a percentage with a zero denominator.
 
-When a population is known, the report places the exact outstanding identifiers in population order once in that pipeline row. The JSON result also returns them in each pipeline section's `outstanding` array with the operation, unit, count, identifiers and the JSON locator of the population field. The percentage shows `100.0%` only for a complete count and `0.0%` only for an empty one. Other values that round to these numbers show `>99.9%` and `<0.1%`. A `null` population produces no outstanding list because its membership is unknown. A duplicate completion counts once.
+For each known population, the report lists each identifier absent from `done` once under `Pending`, in population order. For example, `population: [a, b, c]` and `done: [a, b]` produce `Pending: c`. The JSON result also returns them in each pipeline section's `pending` array with the operation, unit, count, identifiers and the JSON locator of the population field. The percentage shows `100.0%` only for a complete count and `0.0%` only for an empty one. Other values that round to these numbers show `>99.9%` and `<0.1%`. A `null` population produces no pending list because its membership is unknown. A duplicate completion counts once.
 
 ## Section records
 
@@ -223,7 +268,7 @@ The JSON view returns `markdown`, individual sections, input gaps and the comple
 
 For a legacy comparison whose compatibility fields differ, the report body names every differing field with left and right values and available source locators. It also names both observed values, units, stages and locators. Structured gaps retain each differing field with its left and right value. The section remains failed, `gaps` retains the section error, and Markdown CLI output also writes the technical error to standard error. Private absolute paths and `file:` locators do not appear in rendered diagnostics. Compatible sections remain visible. Typed inspection views identify each differing unit, scope or condition and suppress the supplied finding when those facts are incompatible.
 
-Completion reports retain `open_checks`, `missing_outputs`, `outstanding` and `complete`. The existing table distinguishes a missing check record from a recorded non-passing value and names endpoint tasks with no task record. Structured completion fields retain the same reasons. Only an explicit `PASS` completes a prerequisite. Pipeline reports leave outstanding work unknown when the population is `null`.
+Completion reports return `open_checks`, `missing_outputs`, `pending` and `complete`. The existing table distinguishes a missing check record from a recorded non-passing value and names endpoint tasks with no task record. Structured completion fields retain the same reasons. Only an explicit `PASS` completes a prerequisite. Pipeline reports leave pending work unknown when the population is `null`.
 
 ## Compare two reports from one work revision
 
@@ -350,7 +395,7 @@ check = dict(id="alarm", target="panel 4", criterion="Trip the alarm at panel 4"
 # The investigation callback returns this record in check_results.
 ```
 
-Set `finding_id` on a criterion that requires a particular finding. Set `recommendation_required=True` when a defect needs a method, action and verification. Pin the applicable occurrence, reference, region, conditions, units, limits and evidence revision as needed. The caller checks each pin against the actual record. A supplied `evidence_digest` must match the canonical JSON digest of the evidence. The caller cannot independently establish whether a producer invented its source data. Keep original observations available for review.
+Set `finding_id` on a criterion that requires a particular finding. When the criterion specifies both `region` and `scope_source`, the delivered `identity` must match the criterion's `target`. Set `finding_identity` to specify a different recipient or to require identity on another criterion. Only the independent criterion can supply `identity_aliases`, a list of alternate names for the same recipient. A finding cannot approve its own alias. Pin the check and finding evidence separately with `evidence_digest` and `finding_evidence_digest` from independent observations. Matching two writer inputs alone cannot establish geometry. Set `recommendation_required=True` when a defect needs a method, action and verification. Pin the applicable occurrence, reference, region, conditions, units, limits and evidence revision as needed. The caller checks each pin against the actual record. A supplied `evidence_digest` must match the canonical JSON digest of the evidence. The caller cannot independently establish whether a producer invented its source data. Keep original observations available for review.
 
 Pass a project procedure as `procedure=contract` to prepare functional questions before the callback. Inspect `task["functional_context"]` and return the actual `required_evidence` rows and provision pins. The caller retains the original duties even if the callback drops a question. The receipt separates `question_groups`, `check_outcomes`, `incomplete_checks` and each writer’s `publication_gaps`. Missing procedure evidence affects the corresponding question. Both writers still receive the other results.
 
@@ -402,8 +447,82 @@ For repeated observations with an identical procedure, select `shared_method=Tru
 
 ### Reconcile the investigation with the project inventory
 
+For direct library comparisons, use the same project and session for publication and `workflow-usage`. Supply the session's `store` for a named session. Without it, the comparison uses the current project and the default session for capture only. With capture enabled, an in-project destination and an identifier in `request_id`, each writer records one attempt with a start and a terminal event. Match `attempt_id`, `event_ids` and the output digest to each branch. A return proves the writer produced bytes. Check publication gaps and the recipient's review separately. A `capture_gap` means a transition was unavailable. The two durations can overlap.
+
 When a caller supplies `scope_baseline`, keep its full investigation before passing the results to the comparison. The comparison records each duty's origin in `duty_sources`. It isolates duplicate identities and records outside the combined inventory. Empty nested placeholders supply no evidence. It also isolates a finding if its region, role, source or permitted operations differ from any bound duty. Both writers receive the remaining rows and a scope warning. The receipt identifies each isolated record by collection, position, digest and reason. Verify the scope change against the project instructions before creating a new revision. A discovered hazard warrants a separate review even when the current request excludes action.
 
 Use separate check IDs for distinct observations. Several checks may identify one shared finding via `finding_id`. Each check must agree with the shared finding. If one duty needs different findings, record distinct checks for each interface under the same source and occurrence. An added finding never expands authority. Without a project baseline the comparison retains the existing partial-list behavior.
 
 The pipeline excludes its own generated coverage warnings when it checks required report text. A warning that names a missing subject cannot replace the finding.
+
+## Read DreamOn iteration and cumulative reports
+
+Use `eng_sk /eng_sk_dreamon report` to read Markdown or JSON statistics from DreamOn's stored stage observations. The command renders the existing ledger without running a stage. After DreamOn runs a stage or iteration, the local results index at `tmp/architecture-results/README.md` links to the DreamOn index, individual iterations and cumulative Markdown and JSON. If writing the report fails, use the read command to recover the view from saved stage observations.
+
+```mermaid
+flowchart LR
+  A[DreamOn stage caller] --> B[(Saved stage observations)]
+  B --> C[DreamOn report renderer]
+  C --> D[Iteration and cumulative Markdown and JSON]
+  D --> E[Local results index]
+```
+
+The report starts with the work area, review purpose, stop condition and pending work. Consolidation can find zero new input revisions while the queue still contains pending work. An older receipt with no usable counter shows unavailable. Each analysed observation can show the evidence status, prior remedy, responsible component availability and the fact needed before the next action. Use the private observation for the component and exact source text when the report refers to it. A disposition gives no implementation authority.
+
+The CLI, Markdown and JSON use the same counters. For example, an older report can show four stage attempts, one partial stage, one readiness stop, zero execution errors and zero verified effects. The old implementation stage entered the readiness check and stopped before the patch path. New runs stop at the readiness check before recording an implementation stage. Compare the selected iteration with `iteration_summary` and the cumulative or selected stage ledger with `summary`.
+
+| Counter | Counted items |
+|---|---|
+| Source observations | Observations in analysed source groups. The report counts a linked journal revision once across attempts. It shows how many source groups supply counts and leaves unavailable counts unknown. |
+| Stage attempts | Distinct recorded stage invocations, including a partial invocation in an older receipt. |
+| Readiness stops | Distinct iteration receipts in which an open proposal stopped implementation. |
+| Execution errors | Distinct stage attempts that recorded an exception or an error status. Reported gaps and readiness diagnostics have their own counters. |
+| Verified effects | Distinct commits that applied implementation receipts identify. Recovering a receipt for the same commit adds no effect. |
+
+The report shows failed and interrupted attempts, outcomes, and measurement coverage. Stage durations sum the recorded attempts and can overlap. Wall coverage merges overlapping intervals only within the same clock. Peak memory reports the highest observed peak in KiB. Input, output and cached token classes have independent coverage. Charges retain currency, rate version and billing or estimate basis. Missing measurements appear as unavailable.
+
+For a caller that supplies observations, pass the ordered run ledger to `kb.dreamon_report.render(root, runs, persist=False)`. Each iteration has an `id`, `area`, `revision`, `stop` and `stages`. Use stable IDs across repeated delivery. Stages accept `seconds`, `cpu_seconds`, `peak_kib`, `inputs`, `outputs`, `records` and optional resource counters. Supply `started_at`, `finished_at` and a shared `clock` only for intervals with the same time basis. Use `kind="measurement"`, `work="ordinary"` and a stable attempt ID for ordinary work recorded inside a DreamOn stage. Use `kind="goal_outcome"`, a stable record ID, `goal_id`, `eligible` and `verified` for independently verified goal outcomes. Add `requested_at`, `verified_at` and `clock` when their time basis agrees.
+
+Pass public-safe IDs, model names and evidence locators. The renderer projects allowlisted fields and keeps record payloads out of Markdown and JSON. It reports conflicting identities and excludes those observations from aggregate values. An absent observation remains unknown. Review affected records in the saved ledger and render again after correction. The renderer does not determine lastingly improved work from technical checks or partial resource records.
+
+During analysis, the normal caller collects linked ordinary-work observations from the current project's authorized incident, journal, operation and managed dispatch records through `harness.dreamon_usage.observations(store, finding)`. Stable attempt references let cumulative reports count repeated observations once. Route duration and response size remain separate from operation duration and stage byte counters. The adapter excludes conflicting event identities. An absent model, counter or charge leaves that measurement unavailable.
+
+### Account for goals in ordinary work
+
+The `workflow-usage` report and DreamOn read the same operation and dispatch evidence. Inspect `goal_accounting.goals` for current project, actor and session goals. Each entry identifies the goal revision, check counts, operation attempts, retries, evidence references and linked dispatch attempts. The reader counts a retry transition and its matching dispatch retry once. Provider wait measures the synchronous call in seconds. It overlaps operation time. Do not add these times together.
+
+The reader counts a verified success only when the saved goal and completion incident agree on the checks and targets for the same revision, every check passes and each completion check tests a value. A presence check alone cannot establish correctness. Earlier records without this evidence leave the outcome unknown. A failed result can have a complete trace. A successful result can lack the request, attempt or output evidence needed to retrace it.
+
+The `goal_accounting.comparison` fields separate the mean time from a unique submission to verified success from the mean duration across all eligible goals, including failures. Missing starts or end times prevent a complete mean. Conflicting incident IDs, invalid retry links and partial request scopes prevent a complete comparison.
+
+Managed cost per verified success divides settled dispatch charges across eligible goals by the number of verified successes. It includes failed attempts and counts a shared dispatch once. Every charge needs a known owner in scope, billing unit and rate version. The reader keeps separate charge groups when the units or rates differ. It leaves the ratio unavailable for mixed groups, incomplete attribution or zero successes. Managed dispatch charges exclude unrecorded host costs.
+
+The host submission hook records the active goal revision when the current request receipt matches the saved request and the current owner goal names that request. A submission shared by several goals does not establish a separate start time for any one goal. The cumulative report reconciles compatible updates to ordinary goals and managed dispatch attempts. A later verified result or settled charge can complete an earlier partial record. Conflicting known results or settled charges remain visible as conflicts and do not enter aggregate totals.
+
+The runner measures logical input and output sizes from canonical JSON payloads in bytes. These values do not measure disk or network traffic. It records process CPU time including completed children and the largest process peak in KiB. Stage durations exclude final report rendering. The budget tracks growth of the private working database. Capture counts project events between reader positions and the log entries it actually appends. Its byte counts cover the consumed source interval and the logical entries. The reader omits unavailable input and byte counters from early capture records. Consolidation counts distinct current records. The ledger reports unavailable counters separately.
+
+For comparable ordinary work, `seconds_to_first_verified_success` measures each successful goal from request through first independent verification. A faster result requires equal cost and success rate. A lower cost per verified success requires equal success rate. A higher success fraction requires equal time or cost per exposure. DreamOn includes failed exposures in effort and cost per verified success. Without any success the denominator vanishes and the measure stays unavailable. An ordinary exposure duration alone cannot establish time to first verified success.
+
+The ordinary-work comparison reports the baseline and later exposure counts, verified success fractions, recurrence after the correction, and comparable time and cost per exposure. Each comparison retains its finding ID and input revision. The projection reports missing evidence and the count of excluded observations. It keeps exposure identifiers, free-text causes, and exclusion details in the original records.
+
+### Compare a declared group of original tasks
+
+Run `eng_sk workflow-usage --cohort NAME --cohort-digest SHA256` for the caller's declared comparison. The input files are `workflow-cohorts/NAME.cohort.json` and optional `workflow-cohorts/NAME.observations.json` inside the project owner's private harness state directory. The reader verifies the declaration's digest and project, actor and session. The files need owner-only permissions and cannot be links. Use a simple ID for each file name. The read returns the existing usage counters and a separate `declared_comparison`; task and goal filters cannot change a declared population.
+
+Use declaration version 2 for verified comparisons. Pin the ID, project, actor, session, declaration time, immutable cutoff, before and after windows, treatment revisions, charge horizons and matching dimensions. Pin the original goal revisions, decision obligations, restrictions, task eligibility and tolerances before the first exposure. The owner-private proof policy names authorized source owners and each independent reviewer's exact cases and observation kinds. The reader retains version 1 observations as legacy reports and leaves their unsupported verification and cost-per-verified values unknown.
+
+Store an exact proof under `workflow-cohorts/NAME.proofs/OWNER/ID.REVISION.json` and the referenced bytes under `workflow-cohorts/NAME.proofs/OWNER/ARTIFACT.artifact`. The proof includes version 1, project, actor, session, cohort digest, owner, ID, revision, full observation with its source pin omitted and the artifact name and SHA-256. The cohort pins tolerance and case declarations from `OWNER/ID.REVISION.declaration.json`. A declaration file has the same project, actor, session, owner, ID and revision fields plus a `declaration` object. Use `kind: "tolerances"` with the exact `tolerances`, or `kind: "eligibility"` with the full `case` omitting its eligibility source pin. The reader checks the declaration and proof bytes and the separate artifact digest before accepting any version 2 proof. A typed source reference or reviewer name alone supplies no independent check.
+
+Record each observation's occurrence, proof availability and recording time and its receipt revision. A separate consumer receipt records actual delivery with its own time and identity when available. Use ISO timestamps with offsets. The reader partitions by the outcome cutoff before resolving repeats and conflicts. The later view distinguishes a duplicate, a conflicting observation at the same revision, a new revision and a distinct event. Later outcome records leave the cutoff outcome intact. The comparison reports separate digests for cutoff evidence, charge evidence and the full observation ledger. Case receipts state the exact treatment revision. An independent effect audit states the covered interval and forbidden effects.
+
+Each original goal needs a qualifying proof. A route can list original goals and map one or more projected goals to them. A split needs separate evidence for both subgoals. A merge retains each original goal's check. For `same`, `split` and `combined`, each mapping supplies `evidence` IDs of qualified goal checks that name the same `projection` and their `projected_goals`. The report lists omitted, superseded and extra goals separately. Only the original goal checks count toward the fixed original denominator. A decision trace retains its reason and evidence IDs. It covers the decision when those observations belong to the same admitted task and cutoff.
+
+Each producer attempt has one identity and multiple exact case, goal, treatment and downstream consumer links. Record usage with its amount, unit, basis and status. Repeated receipts count the attempt once. Conflicting receipts leave that amount unresolved. A complete independent census names the exact attempts and its eligible charge horizon. The rate includes observed failed work and remediation through that horizon, including qualifying costs recorded after the outcome cutoff. Reconcile additive arm allocations to the producer amount. Report peak memory as a high-water level and keep overlap non-additive. The full-cost rate needs the complete applicable census, comparable measured expenditure and a positive verified-task count. The managed and partial amount views keep their own coverage.
+
+The producer keeps monotonic stage-duration sums, the union of Unix stage intervals, CPU sums, the runner's Unix interval, the terminal dispatch duration and the reservation runner-to-completion interval as separate measurements. A missing interval remains unknown. The structured stage counters count encoded inputs and outputs. The capture counters name event-log bytes examined. The memory counter records the maximum reported process or child high-water mark. The report leaves host memory and operating-system disk I/O unknown unless their own instruments supply measurements. Owner acceptance remains a separate record.
+
+### Offer a scoped recovery read
+
+Use `eng_sk workflow-feedback --goal-id GOAL --request-id REQUEST` while a current active goal still owns the pinned request. The command returns an offer only when the stored request has a material functional evidence gap. It identifies the gap and offers the scoped `status REQUEST --detail task` read. It never grants repair authority. One notice is recorded for the same goal revision, request and evidence gaps. A repeated call returns the notice ID without showing the advice again.
+
+The authorized receiver may add `--notice-id NOTICE --stage STAGE --evidence-id EVIDENCE` to acknowledge `shown`, `understood`, `used`, `rejected`, `corrected` or `verified` separately. The command return records an offer, while these receipts record the receiver's own observations. A claim of independent verification stays pending until the relevant proof and reviewer can be established. A late acknowledgment preserves whether its original goal and request were still current. Captured notice content excludes the question, source body and prompt.

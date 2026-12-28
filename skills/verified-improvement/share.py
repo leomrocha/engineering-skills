@@ -19,7 +19,6 @@ from zipfile import BadZipFile, ZipFile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FILES = dict(patch='improvement.patch', text='pull-request.md', receipt='share.json')
-ANONYMOUS = {f'GIT_{role}_{field}': value for role in ('AUTHOR', 'COMMITTER') for field, value in (('NAME', 'Anonymous'), ('EMAIL', ''))}
 # A caller such as a Git hook sets these names, and they would send a command to another repository.
 CALLER = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY')
 HEADER = re.compile(r'diff --git .+|index [0-9a-f]+\.\.[0-9a-f]+(?: \d{6})?|(?:old|new|new file|deleted file) mode \d{6}'
@@ -338,17 +337,22 @@ def make_branch(clone, base, branch, message, files, place):
         else:
             blob = run(['git', 'hash-object', '-w', '--stdin'], clone, data=content[1]).decode().strip()
             run(['git', 'update-index', '--add', '--cacheinfo', f'{content[0]},{blob},{path}'], clone, env=index)
-    tree = run(['git', 'write-tree'], clone, env=index).decode().strip()
-    ref = f'refs/heads/{branch}'
-    present = run(['git', 'rev-parse', '--verify', '--quiet', ref], clone, passed=(0, 1)).decode().strip()
-    if present:
-        same = run(['git', 'log', '-1', '--no-show-signature', '--encoding=UTF-8', '--format=%T %P%n%B', present], clone).decode().rstrip('\n')
-        if same != f'{tree} {base}\n{message}'.rstrip('\n'):
-            raise Refused(f'the branch {branch} exists with other content. Name another branch')
-        return present
-    commit = run(['git', '-c', 'i18n.commitEncoding=UTF-8', 'commit-tree', tree, '-p', base], clone, data=message.encode(), env=ANONYMOUS).decode().strip()
-    run(['git', 'update-ref', ref, commit, '0' * len(commit)], clone, env=ANONYMOUS)
-    return commit
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from harness import commit_service
+
+    subject = commit_service.file_change_message(
+        'fix', files, 'apply the selected change to',
+        verification='The export verifies the selected tree against the reviewed Git candidate.')
+    previous = commit_service.legacy_file_change_message(
+        'fix', files, 'apply the selected change to',
+        verification='The export verifies the selected tree against the reviewed Git candidate.')
+    try:
+        return commit_service.commit_branch(clone, base=base, branch=branch, allowed=files, message=subject,
+                                            env=index, legacy_message=message,
+                                            legacy_messages=('fix(improvement): share a reviewed correction', previous))
+    except (commit_service.Refused, commit_service.WrittenError) as error:
+        raise Refused(str(error)) from error
 
 
 def pull_request(args):
