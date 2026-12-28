@@ -48,7 +48,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
-from file_cache import file_stamp, file_value, store, stored_path  # noqa: E402
+from file_cache import file_stamp, file_value, same_file, store, stored_path  # noqa: E402
 
 # The default page. No evidence supports a smaller one: expected rules stood behind position 5,000 of 10,457.
 PAGE = 1000
@@ -582,12 +582,18 @@ def store_general_rules(db):
 
 
 def stored_general_rules(db):
-    """The stored result of general_rules, or a new one when the file, the version or the store differs."""
+    """The stored result of general_rules, or a new one when the file, the version or the store differs.
+
+    The result stays for a file whose device number or change time differs (file_cache.same_file). For another change time,
+    mcp_catalog.checked_capabilities runs the complete file check beside the answers, and a damaged file gives no next answer.
+    A program that changes rules without damage and then sets the modification time back keeps the stored result."""
     stamp = file_stamp(db)
     if stamp is not None:
         try:
             with open(stored_path(stamp[0], '.rules'), 'rb') as file:
-                if file.readline().rstrip(b'\n') == _rules_header(stamp):
+                header = json.loads(file.readline())
+                # The device number and the change time of the file differ after a restart, and its content does not.
+                if header['version'] == GENERAL_RULES_VERSION and same_file(header['stamp'], stamp[1]):
                     return _unpacked(file.read())
         except (OSError, ValueError, KeyError, TypeError, zlib.error):
             pass

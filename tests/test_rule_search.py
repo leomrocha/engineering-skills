@@ -14,6 +14,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'kb'), str(ROOT / 'tests')]
+import mcp_catalog
 import ontology
 import rule_search
 from file_cache import stored_path
@@ -498,6 +499,12 @@ class RelatedRules(unittest.TestCase):
             self.assertEqual(rule_search.stored_general_rules(db), computed)
             self.assertEqual(made.call_count, 0)
             self.assertTrue(computed['links'] and computed['terms'] is not None and computed['pairs'])
+            # After a restart, the unchanged file has another device number and another change time.
+            path, rows = rule_search.file_stamp(db)
+            restarted = path, tuple(row and (row[0] + 1, *row[1:-1], row[-1] + 1) for row in rows)
+            with mock.patch.object(rule_search, 'file_stamp', return_value=restarted):
+                self.assertEqual(rule_search.stored_general_rules(db), computed)
+            self.assertEqual(made.call_count, 0)
             with mock.patch.object(rule_search, 'GENERAL_RULES_VERSION', 0):
                 rule_search.stored_general_rules(db)
             good = file.read_bytes()
@@ -511,6 +518,24 @@ class RelatedRules(unittest.TestCase):
             changed = rule_search.stored_general_rules(db)
         self.assertNotEqual(changed, computed)
         self.assertIn('A pump stops.', [row.get('text') for row in changed['rows']])
+
+    def test_a_damaged_file_with_stored_rules_gets_its_check_beside_the_rules(self):
+        self.assertTrue(mcp_catalog.store_file_check(self.path))
+        self.assertTrue(stored_path(self.path, '.rules').exists())
+        before, raw = self.path.stat(), bytearray(self.path.read_bytes())
+        raw[4096:4196] = b'\xff' * 100
+        with open(self.path, 'r+b') as file:
+            file.write(raw)
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True)) as db, \
+                mock.patch.object(mcp_catalog, 'CHECKED_FILES', {}), mock.patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
+                mock.patch.object(mcp_catalog, 'capabilities', return_value=(['ontology'], ['find_rules'])), \
+                mock.patch.object(rule_search, 'general_rules', side_effect=AssertionError('the stored rules serve the first call')):
+            mcp_catalog.checked_capabilities(db, self.path)
+            self.assertTrue(rule_search.stored_general_rules(db)['rows'])
+            mcp_catalog.FILE_CHECKS.wait([self.path])
+            with self.assertRaisesRegex(ValueError, 'integrity|malformed'):
+                mcp_catalog.checked_capabilities(db, self.path)
 
     def test_a_small_reply_keeps_the_references_and_states_the_total(self):
         self.write(*(f"INSERT INTO kb_inference_rule(rule_id,version,kind,condition,action,passage_id) VALUES('n{n}',1,'case',"
