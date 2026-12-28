@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.029
+
+- Match natural-language delegation exclusions to whole path components while retaining literal protected targets and global new-file denials; document terminal discovery and the checked return shape.
+
 ### 0.6.028
 
 - Distinguish non-authorizing prepared request fields and retrieved records from the current owner's trusted instruction; scope unchanged-object duties to explicit exclusions.

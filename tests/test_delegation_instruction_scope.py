@@ -65,6 +65,59 @@ class InstructionScopeTests(test_phase1_recall.RecallProject):
                             for row in prepared["conflicts"]))
         self.assertEqual(prepared["authority"], "NONE")
 
+    def test_compound_folder_name_does_not_expand_a_natural_language_exclusion(self):
+        request = "Edit reader report. Do not edit sources or generate geometry."
+        output = "tmp/source-reader-run/return.json"
+        prepared = self.cli("delegate", event=dict(request=request, task="Edit reader report.",
+                                                   outputs=[output]))
+        self.assertEqual(prepared["status"], "READY", prepared["conflicts"])
+        target = self.project / output
+        self.assertFalse(target.parent.exists())
+        missing = dict(assignment_digest=prepared["assignment"]["digest"],
+                       read={name: digest((self.project / name).read_bytes()) for name in prepared["receipt"]["files"]},
+                       obligations=[dict(id=row["id"], state="could_not_apply", reason="output absent")
+                                    for row in prepared["assignment"]["work"]["obligations"]],
+                       written=[], retained=[])
+        checked_missing = self.cli("delegate", "--check", event=dict(receipt=prepared["receipt"], result=missing),
+                                   success=False)
+        self.assertEqual(checked_missing["result"], "UNKNOWN")
+        self.assertTrue(any(row.get("id") == output for row in checked_missing["missing"]))
+        target.parent.mkdir(parents=True)
+        target.write_text("reader result\n", encoding="utf-8")
+        result = dict(assignment_digest=prepared["assignment"]["digest"],
+                      read={name: digest((self.project / name).read_bytes()) for name in prepared["receipt"]["files"]},
+                      obligations=[dict(id=row["id"], state="used", evidence=[
+                          dict(path=output, sha256=digest(target.read_bytes()))])
+                          for row in prepared["assignment"]["work"]["obligations"]],
+                      written=[output], retained=[])
+        checked = self.cli("delegate", "--check", event=dict(receipt=prepared["receipt"], result=result))
+        self.assertEqual((checked["result"], checked["information"]), ("PASS", "COMPLETE"))
+        self.assertTrue(any(row["path"] == output and row["state"] == "allowed" for row in checked["effects"]))
+        forbidden = self.cli("delegate", event=dict(request=request, task="Edit sources.json.",
+                                                     outputs=["sources.json"]), success=False)
+        self.assertEqual(forbidden["status"], "CONFLICT")
+
+    def test_terminal_launcher_help_discovers_checked_delegate(self):
+        help_result = subprocess.run([sys.executable, "-B", str(ROOT / "installers/native/launch.py"), "--help"],
+                                     capture_output=True, text=True, check=True)
+        self.assertIn("eng_sk delegate --check", " ".join(help_result.stdout.split()))
+        self.assertIn("owner authorization", help_result.stdout)
+
+    def test_global_new_file_refusal_and_extra_return_field(self):
+        refused = self.cli("delegate", event=dict(request="Fix parser.py. Do not create any file.",
+                                                    task="Fix parser.py.", outputs=["parser.py", "new/report.json"]), success=False)
+        self.assertEqual(refused["status"], "CONFLICT")
+        self.assertTrue(any(row.get("refused") == "Do not create any file" for row in refused["conflicts"]))
+        prepared = self.cli("delegate", event=dict(request="Fix parser.py.", task="Fix parser.py.",
+                                                     outputs=["parser.py"]))
+        bad = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/eng_sk.py"), "delegate", "--check"],
+                             cwd=self.project, input=json.dumps(dict(receipt=prepared["receipt"], result=dict(
+                                 assignment_digest=prepared["assignment"]["digest"], read={}, obligations=[],
+                                 written=[], retained=[], summary="extra"))), capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+        self.assertIn("result: expected the fields", bad.stderr)
+        self.assertEqual((self.project / "parser.py").read_text(), "value = 1\n")
+
     def test_request_work_keeps_authority_none_and_no_implicit_exclusion(self):
         permitted = operations.request_work("Fix parser.py.")
         self.assertEqual(permitted["permissions"]["edit"]["state"], "requested")

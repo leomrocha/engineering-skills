@@ -784,7 +784,7 @@ uv run --offline --no-sync python -B -m unittest -v tests.test_dreamon.RunTest
 
 ## Delegate a part of a request and check the return
 
-`eng_sk delegate` prepares a part of a request for another agent. `eng_sk delegate --check` compares the return of this agent with the assignment. Both read one JSON object from standard input. They start no agent and write nothing.
+`eng_sk delegate` prepares a part of a request for another agent. `eng_sk delegate --check` compares the return of this agent with the assignment. Both read one JSON object from standard input. They start no agent and write nothing. The `eng_sk --help` launcher epilog names this terminal command; the `/eng_sk_help` family list does not list it. Use `eng_sk delegate --help` to discover its terminal options, including `--check`; if that command is unavailable in a bound runtime, report its binding and loaded revision instead of assuming that the Pi attachment controls the terminal route.
 
 ```sh
 printf '%s' '{"request": "Review the wiring of panel E4. Do not edit any file.", "task": "Review panel E4 and write a report.", "inputs": ["wiring.md"], "outputs": ["report.md"]}' | eng_sk delegate
@@ -796,6 +796,7 @@ printf '%s' '{"request": "Review the wiring of panel E4. Do not edit any file.",
    - `CONFLICT` on `edit`: the task changes an object, and the request asks for no change or refuses it.
    - `CONFLICT` on `edit`, and `outputs` leaves the output out: the output is a refused file, a file of a refused folder, a file whose name holds each word of a refused object, or a new file after `Do not write any file` or `Do not create any file`.
    - `CONFLICT` on `cancellation`: the task continues work that a stop order of the request names.
+   - A protected target still conflicts when an explicit path or whole file or folder name matches a restriction. A hyphenated output folder containing a restricted word does not alone identify the restricted object. A global new-file refusal still blocks every new file, including one beneath a nonexistent output directory.
    - A gap for an output folder with files, when the request does not permit a change of them. The receiver can write new files only.
    - A gap `work.kinds` with the part of the task that starts with a verb of no known kind, such as `polish the terminal block`.
    - A gap for an absent input, for an existing output that the words of the request do not name, and for a task without an output.
@@ -803,7 +804,7 @@ printf '%s' '{"request": "Review the wiring of panel E4. Do not edit any file.",
    `request` and `task` can have several lines. Another control character stops the command, and the error names the field.
 4. **Check the return.** Send `{"receipt": ..., "result": ...}` to `eng_sk delegate --check`.
 
-The return holds `assignment_digest`, `read` (path and SHA-256), `obligations` (`id`, `state`, `evidence`, `reason`), `written` and `retained`. The check gives one of three results:
+The return holds only `assignment_digest`, `read` (an object mapping each assigned input path to its observed SHA-256), `obligations` (one row per assigned ID with `state`, `reason` and `evidence` as a list of `{ "path": "project-relative/path", "sha256": "64-hex-digest" }`), `written` (a list of paths) and `retained` (a list of texts). An advertised `return_version` may also appear. Do not send a `summary`, `checks`, `report` or any other extra field inside `result`; put explanation in a named report file and cite its digest as obligation evidence. Read each input's bytes instead of copying a receipt pin. Write the report before hashing it, then keep it unchanged during the check. A rejected return retains its failed check; correct the return and run the same checker again. The check gives one of three results:
 
 - `PASS` (exit code 0): the receiver read each file, each output exists, each obligation has evidence that agrees with a project file, and the check found no named or pinned effect that the words of the request refuse. An unchanged instruction or input is no evidence.
 - `UNKNOWN` (exit code 1): a needed fact is absent. `missing` names an obligation without a row or evidence, a file that the receiver did not read, an absent output, a changed or new file in `outputs` that `written` does not name, a kept text without an object of the request, or an instruction file or owner rule that changed after the assignment.
