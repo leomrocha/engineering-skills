@@ -1,7 +1,7 @@
 """A collection on a PostgreSQL server gives the search, the records, the rules and the conclusions of its file.
 
 The tests use the invented collections of benchmarks/cases/storage/questions.json and a disposable server (postgres_fixture)."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -22,6 +22,7 @@ from server_search import DRIVER, EL, ME, QUESTIONS, SE, plain, place_of  # noqa
 
 REASON = fixture.server_reason()
 ids = lambda reply: [row['id'] for row in reply['matches']]
+V1 = dict(operation_version='1')
 search = lambda alias, term, **more: ('search_kbs', dict(sources=[alias], term=term, page_size=0, **more))
 
 
@@ -75,18 +76,23 @@ class PlaceCase(unittest.TestCase):
         bodies = [replies[n]['structuredContent'] for n in sorted(replies)]
         return [body['result'] if body.keys() == {'result'} else body for body in bodies]
 
-
-    def both(self, calls):
-        """The replies of the files and of the server for the same calls."""
+    @contextmanager
+    def on_files(self):
+        """The project reads its files in this block, and the server after it."""
         settings = self.place.project.root / '.engineering-skills/storage.json'
         text = settings.read_text()
         settings.unlink()
         for alias, path in self.place.files.items():
             shutil.copy(self.kept / f'{alias}.sqlite3', path) if not path.exists() else None
         try:
-            file, _ = self.place.ask(calls)
+            yield
         finally:
             settings.write_text(text)
+
+    def both(self, calls):
+        """The replies of the files and of the server for the same calls."""
+        with self.on_files():
+            file, _ = self.place.ask(calls)
         return file, self.place.ask(calls)[0]
 
     def assert_equal(self, calls):
@@ -282,6 +288,190 @@ class Larger(PlaceCase):
             self.assertEqual((replies[-1]['outcome'], replies[-1]['page']['total']), ('complete', ask()['page']['total']))
 
 
+def content(reply):
+    """A versioned reply without the values that name the store, its revision or the work of a page."""
+    if isinstance(reply, dict):
+        own = STORE_VALUES | ({'id'} if reply.get('kind') == 'impact-edge' else set())
+        return {key: content(value) for key, value in plain(reply).items() if key not in own}
+    return [content(value) for value in reply] if isinstance(reply, list) else reply
+
+
+STORE_VALUES = {'after', 'cursor', 'digest', 'database_work'}
+
+
+def refusal(reply):
+    """A refused versioned call: its text is an object. It names no result."""
+    reply = json.loads(reply)
+    assert (reply['outcome'], reply['result']) == ('refused', 'UNDETERMINED'), reply
+    return reply
+
+
+def pages(call, name, **args):
+    """Each page of a versioned call, up to the last one. call(name, **args) can start a new process for each page."""
+    found = []
+    while args:
+        reply = call(name, **args)
+        found.append(reply)
+        if len(found) > 200 or not isinstance(reply, dict):
+            raise AssertionError(f'{len(found)} pages without an end: {str(reply)[:600]}')
+        body = reply.get('result', reply)
+        cursor = body['page'].get('cursor')
+        args = body['next']['arguments'] if body.get('next') else dict(args, cursor=cursor) if cursor else None
+    return found
+
+
+@unittest.skipIf(REASON, REASON)
+class Versioned(PlaceCase):
+    """The arguments of read version 1 give the replies of the file, continue to the last page and name each refusal."""
+    moved = (SE, ME, EL, 'engineering')
+    seal = dict(kb=ME, kind='passage', id='psg-seal', **V1)
+
+    @classmethod
+    def before(cls):
+        path = cls.place.project.data / 'kb/engineering/engineering.sqlite3'      # the bundled vocabulary belongs to this alias
+        path.parent.mkdir(parents=True)
+        shutil.copy(cls.place.files[SE], path)
+        cls.place.files['engineering'] = path
+
+    def stores(self, ask):
+        """The results of ask(call) on the files and on the server, each in one process."""
+        with self.on_files(), self.place.project.session(**DRIVER) as call:
+            file = ask(call)
+        with self.place.project.session(**DRIVER) as call:
+            return file, ask(call)
+
+    def test_each_versioned_tool_names_its_operation_and_gives_the_record_of_the_file(self):
+        from knowledge_contract import CAPABILITIES
+        versioned = {'search_kbs', 'impact', 'statement_source', 'passage_source', 'fact_record', 'meanings'}
+
+        def ask(call):
+            found = call('search_kbs', sources=[EL], term='coil', detail='references')['matches']
+            reads = {row['expand']['tool']: row['expand']['arguments'] for row in found}
+            reads |= dict(search_kbs=dict(sources=[EL], term='cable'), meanings=dict(kb=EL, term='bobine'), impact=dict(kb=EL, kind='passage', id='psg-coil'))
+            replies = {name: call(name, **{**args, **V1}) for name, args in reads.items()}
+            replies |= {name: call(name, **V1, **(dict(source_id='x', record_id='x') if name == 'discovery_record' else dict(id='x')), kb=EL, source_revision='0' * 64)
+                        for name in CAPABILITIES.keys() - versioned}
+            return replies
+
+        file, server = self.stores(ask)
+        self.assertEqual(server.keys(), CAPABILITIES.keys())
+        for name, reply in server.items():
+            with self.subTest(tool=name):
+                refused = isinstance(reply, str)
+                reply = refusal(reply) if refused else reply
+                self.assertEqual((reply['capability_id'], reply['operation_version'], reply['encoding']), (CAPABILITIES[name], '1', 'json'))
+                self.assertEqual(refused, name not in versioned, reply)
+                if name in versioned:
+                    self.assertEqual(content(file[name]), content(reply))
+        for name in ('search_kbs', 'impact'):
+            page = server[name].get('result', server[name])['page']
+            self.assertEqual((page['cursor'], page['coverage']), (None, 'complete'), name)
+
+    def test_a_cursor_reaches_the_last_page_in_one_process_and_in_new_processes(self):
+        for name, args, rows in (('search_kbs', dict(sources=[EL], term='cable', page_size=2, **V1), lambda body: [(row['kind'], row['id']) for row in body['matches']]),
+                                 ('impact', dict(self.seal, limit=1), lambda body: [row['id'] for row in body['dependents']])):
+            with self.subTest(tool=name):
+                file, server = self.stores(lambda call: pages(call, name, **args))
+                fresh = pages(lambda tool, **more: self.place.ask([(tool, more)])[0][0], name, **args)
+                self.assertGreater(len(server), 2)
+                self.assertEqual(content(file), content(server))
+                self.assertEqual(content(server), content(fresh))
+                bodies = [reply.get('result', reply) for reply in server]
+                self.assertEqual({body['page']['coverage'] for body in bodies[:-1]}, {'paged'})
+                full = self.place.ask([(name, {key: value for key, value in args.items() if key not in ('limit', 'page_size')})])[0][0]
+                self.assertEqual([row for body in bodies for row in rows(body)], rows(full.get('result', full)))
+
+    def test_the_meanings_of_the_catalogue_and_of_the_contract(self):
+        calls = [('meanings', dict(kb=EL, term='bobine', definition_source='catalog', **V1)),
+                 ('meanings', dict(kb='engineering', term='design architecture', definition_source='contract', **V1)),
+                 ('meanings', dict(kb=EL, term='design architecture', definition_source='contract', **V1)),
+                 ('meanings', dict(kb=EL, term='bobine', scope='x', **V1))]
+        file, server = self.both(calls)
+        self.assertEqual(content(file), content(server))
+        self.assertTrue(server[0]['result'])
+        self.assertIn('design architecture', json.dumps(server[1]).casefold())
+        self.assertIn('projects to the engineering catalogue', refusal(server[2])['reason'])
+        self.assertIn('require definition_source contract', refusal(server[3])['reason'])
+
+    def test_the_lexical_order_of_the_rules_continues_with_its_snapshot(self):
+        ask = dict(kb=SE, task='a lookup on a large table is slow', deterministic=True)
+        def walk(call):
+            full, first = call('find_rules', **ask)['result'], call('find_rules', **ask, limit=1)['result']
+            page = first['page']
+            return [full, first, call('find_rules', **ask, limit=1, offset=page['next_offset'], snapshot=page['snapshot'])['result']]
+        file, server = self.stores(walk)
+        self.assertEqual(content(file), content(server))
+        full, *parts = server
+        self.assertGreaterEqual(len(full['entries']), 2)
+        self.assertEqual([entry['rules'] for part in parts for entry in part['entries']], [entry['rules'] for entry in full['entries'][:2]])
+        self.assertTrue(all(rule['version'] for entry in full['entries'] for rule in entry['rules']))
+
+    def test_the_frontier_gives_the_links_of_the_file_with_each_control(self):
+        links = lambda replies: [(edge['source'], edge['relation'], edge['target']) for reply in replies for edge in reply['result']['edges']]
+        for more in (dict(), dict(limit=1), dict(nodes=1), dict(work=10), dict(examined=2), dict(database_work=20000), dict(path_targets=['st-seal']),
+                     dict(path_work=5), dict(milliseconds=5000), dict(nodes=1, work=10, examined=5, path_work=5)):
+            for root in (dict(self.seal, direction='reverse'), dict(self.seal, direction='forward')):
+                with self.subTest(direction=root['direction'], **more):
+                    file, server = self.stores(lambda call: pages(call, 'impact', frontier=True, **root, **more))
+                    if 'database_work' not in more:         # the count of work decides the end of a page, and it belongs to the store
+                        self.assertEqual(self.steady(file), self.steady(server))
+                    self.assertEqual(sorted(links(file)), sorted(links(server)))
+                    self.assertEqual(len(links(server)), len({json.dumps(link) for link in links(server)}))
+                    self.assertTrue(links(server))
+                    self.assertEqual(server[-1]['result']['outcome'], 'complete')
+                    self.assertEqual({reply['result']['direction'] for reply in server}, {root['direction']})
+
+    def test_a_small_limit_names_itself_and_the_same_handle_continues_with_a_larger_one(self):
+        with self.place.project.session(**DRIVER) as call:
+            full = call('impact', **self.seal, frontier=True)['result']
+            for limit, more, reason in (('database_work', 100_000, 'database-work'), ('milliseconds', 5000, 'time')):
+                with self.subTest(limit=limit):
+                    small = call('impact', **self.seal, frontier=True, **{limit: 1})['result']
+                    self.assertEqual((small['outcome'], small['limit_reason']), ('incomplete', reason))
+                    rest = call('impact', **{**small['next']['arguments'], limit: more})['result']
+                    self.assertEqual((rest['outcome'], len(small['edges'] + rest['edges'])), ('complete', len(full['edges'])))
+
+    @staticmethod
+    def steady(replies):
+        """The pages without the time and the storage of the cursor."""
+        return [{**content(reply), 'result': {**content(reply['result']), 'coverage': {
+            key: value for key, value in content(reply['result']['coverage']).items() if key != 'elapsed_ms'}}} for reply in replies]
+
+    def test_a_refusal_names_its_reason_and_the_next_read_answers(self):
+        db = self.place.server.db
+        with self.place.project.session(**DRIVER) as call:
+            seal = dict(self.seal, frontier=True, limit=1)
+            after = call('impact', **seal)['result']['next']['arguments']
+            query = dict(sources=[ME], term='pump', page_size=1, **V1)
+            cursor = call('search_kbs', **query)['page']['cursor']
+            pinned = call('search_kbs', sources=[ME], term='seal', detail='references', **V1)['matches'][0]['expand']
+            read = lambda: call('statement_source', kb=EL, id='st-coil')['result']['statement_id']
+            self.assertEqual(call(pinned['tool'], **pinned['arguments'])['operation_version'], '1')
+            revision = db.execute('SELECT revision FROM engineering_skills.kb_collection WHERE collection_id=%s', (ME,)).fetchone()[0]
+            change = lambda value: db.execute('UPDATE engineering_skills.kb_collection SET revision=%s WHERE collection_id=%s', (value, ME))
+            for name, args, reason in (
+                    ('search_kbs', dict(query, operation_version='2'), 'supports operation_version 1'),
+                    ('statement_source', dict(kb=ME, id='st-seal', **V1), 'requires source_revision'),
+                    ('statement_source', dict(kb=ME, id='st-seal', source_revision='0' * 64, **V1), 'source revision changed'),
+                    ('search_kbs', dict(query, term='seal', cursor=cursor), 'snapshot mismatch'),
+                    ('impact', dict(seal, after='none'), 'invalid project graph continuation'),
+                    ('impact', dict(self.seal, id='absent', frontier=True), 'unknown source ID')):
+                with self.subTest(reason=reason):
+                    self.assertIn(reason, refusal(call(name, **args))['reason'])
+                    self.assertEqual(read(), 'st-coil')
+            self.assertEqual(call('impact', kb=ME, kind='passage', id='psg-seal', frontier=True), 'versioned controls require operation_version 1')
+            change('test-changed')
+            try:
+                for name, args, reason in (('impact', after, 'continuation expired or scope changed'), ('search_kbs', dict(query, cursor=cursor), 'snapshot mismatch'),
+                                           (pinned['tool'], pinned['arguments'], 'source revision changed')):
+                    with self.subTest(changed=reason):
+                        self.assertIn(reason, refusal(call(name, **args))['reason'])
+                        self.assertEqual(read(), 'st-coil')
+                self.assertTrue(pages(call, 'impact', **seal))       # a new walk of the changed collection
+            finally:
+                change(revision)
+
+
 HIDDEN = dict(source_statement="statement_id='st-coil'", src_source_passage="passage_id='psg-coil'", kb_meaning="entity_id='el:Coil'",
               kb_meaning_form="meaning_id='m-el:Coil'", kb_lexical_form="written_form IN ('relay coil','bobine')",
               kb_fact="passage_id='psg-coil'")
@@ -418,6 +608,28 @@ class Restricted(PlaceCase):
             db.execute("INSERT INTO public.hidden_ids VALUES('st-ferrite')")        # no revision and no rule changes
             self.addCleanup(db.execute, 'DELETE FROM public.hidden_ids')
             self.assertEqual(ids(ask()), [ident for ident in ids(first) if ident != 'st-ferrite'])
+
+    def test_a_versioned_page_and_its_continuation_hold_no_hidden_record(self):
+        root = dict(kb=EL, kind='passage', id='psg-fuse', limit=1, **V1)
+        frontier, levels = dict(root, frontier=True), dict(root)
+        found = dict(sources=[EL], term='fuse', page_size=1, **V1)
+        with self.place.project.session(**DRIVER) as call:
+            full = pages(call, 'impact', **levels)
+            hidden = full[-1]['result']['dependents'][0]['id']
+            self.assertIn(hidden, json.dumps(pages(call, 'impact', **frontier)))
+            after = call('impact', **frontier)['result']['next']['arguments']
+            cursor = call('search_kbs', **found)['page']['cursor']
+            self.restrict(EL, dict(kb_fact=f"fact_id='{hidden}'"))
+            for name, args in (('impact', frontier), ('impact', levels), ('search_kbs', found)):
+                with self.subTest(tool=name, args=args):
+                    less = pages(call, name, **args)
+                    self.assertNotIn(hidden, json.dumps(less))
+                    self.assertGreaterEqual(len(less), 1)
+            self.assertEqual(len(pages(call, 'impact', **levels)), len(full) - 1)
+            for name, args in (('impact', after), ('search_kbs', dict(found, cursor=cursor))):       # the first page came before the rule
+                with self.subTest(continued=name):
+                    self.assertNotIn(hidden, json.dumps(call(name, **args)))
+            self.assertNotIn(hidden, call('fact_record', kb=EL, id=hidden, source_revision='0' * 64, **V1))
 
     def test_a_table_without_a_right_stays_absent_and_the_rest_answers(self):
         db, schema, reader = self.place.server.db, self.place.schema(EL), self.place.reader

@@ -53,6 +53,50 @@ class RunnerTests(unittest.TestCase):
         path.write_text(path.read_text().replace('the macOS sandbox runs on macOS only', 'KB_TEST_DB is unset'))
         self.assertIn('KB_TEST_DB is unset', self.run_suite(code=1))
 
+    def test_the_server_command_selects_the_server_tests_and_counts_each_skip(self):
+        self.module('other', '    def test_a(self): self.fail("server_reason in a text selects no module")\n')
+        first = self.module('first', '    def test_a(self): self.skipTest(server_reason())\n    def test_b(self): pass\n'
+                                     'def server_reason(): return "the macOS sandbox runs on macOS only"\n')
+        second = self.folder / 'test_second.py'
+        second.write_text('from test_first import Case\n')
+        third = self.folder / 'test_third.py'
+        third.write_text('import test_second\n' + HEAD + """    def test_parts(self):
+        for part in range(3):
+            with self.subTest(part=part):
+                self.assertEqual(part, 5)
+    @unittest.expectedFailure
+    def test_expected(self): self.fail()
+    @unittest.expectedFailure
+    def test_unexpected(self): pass
+    def test_part_skipped(self):
+        with self.subTest(part=1):
+            self.skipTest('one part')
+    def test_good(self): pass
+""")
+        self.assertEqual(self.run_suite('--server', '--list', code=0).splitlines(), [str(first), str(second), str(third)])
+        report = self.run_suite('--server', code=1)
+        lines = report.splitlines()
+        place = next(n for n, line in enumerate(lines) if line.startswith('3 modules, 9 tests, '))
+        # Two of the passed tests, and two of the skipped ones, are the class of test_first in two modules.
+        self.assertEqual(lines[place + 1], 'server modules: 3 modules, 6 ran, 4 passed, 2 failed, 3 skipped')
+        self.assertEqual([line for line in lines if line.startswith('NOT PASSED: ')], [f'NOT PASSED: {path}' for path in (first, second, third)])
+        self.assertIn('0 problems, 1 skips', self.run_suite(code=0, paths=[first]))
+        self.assertNotIn('server modules', self.run_suite(code=0, paths=[first]))
+        self.assertIn('1 ran, 1 passed, 0 failed, 1 skipped', self.run_suite('--server', code=1, paths=[first]))
+
+    def test_the_server_command_counts_a_broken_module_and_a_failed_class_as_failed(self):
+        self.module('broken', '    def test_a(self) server_reason\n')
+        self.module('exit', '    def test_a(self): server_reason; os._exit(0)\nserver_reason = None\n')
+        self.module('class', '    @classmethod\n    def setUpClass(cls): server_reason()\n    def test_a(self): pass\n')
+        self.assertIn('server modules: 3 modules, 3 ran, 0 passed, 3 failed, 0 skipped', self.run_suite('--server', code=1))
+
+    def test_a_wrong_use_of_the_server_command_gives_exit_code_2(self):
+        path = self.module('other', '    def test_a(self): pass\n')
+        self.assertIn('--list needs --server', self.run_suite('--list', code=2))
+        self.assertIn('no module with a server test', self.run_suite('--server', code=2))
+        self.assertIn('no test file or folder', self.run_suite('--server', code=2, paths=[self.folder / 'gone.py']))
+        self.assertIn('1 modules, 1 ran, 1 passed, 0 failed, 0 skipped', self.run_suite('--server', code=0, paths=[path]))
+
     def test_a_module_without_a_report_is_a_problem(self):
         self.module('exit', '    def test_a(self): print("last words", flush=True); os._exit(0)\n')
         self.module('broken', '    def test_a(self) pass\n')

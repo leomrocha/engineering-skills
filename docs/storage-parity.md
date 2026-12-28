@@ -16,6 +16,9 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - Failure: `ALIAS: REASON` for an exact call, and the outcome `incomplete` or `unavailable` of one source for a search. The other sources answer. A line without an answer ends at the client limit with the cause `outage`. A line that ends during a call starts the call again, at one revision of one copy. Test: `tests/test_outage_recovery.py`, `Outage`.
 - Offline copy: it answers after an outage, another server or an earlier revision. A refused login, a denied access, a wrong certificate, an absent extension, an invalid query and an empty result open no other copy. Test: `Outage`, `Return`.
 
+- Read version 1 (`operation_version`, `cursor`, `definition_source` and the frontier of `impact`) and `deterministic` of `find_rules`: the server gives the records and the refusals of the file. `database_work` counts the work of one store, so a page of the two stores can end at another link. A complete walk gives the same links. Test: `tests/test_postgres_reasoning.py`, `Versioned`, `Restricted`.
+- Start of the server: the native launcher and the project runtime read a server collection, and they name the cause `driver` without `psycopg`. A hook call opens no line to the server. Test: `tests/test_postgres_package.py`.
+
 ## Tools of the knowledge server
 
 - `list_kbs`: reply with one row for each alias. State: `works`. Test: `tests/test_postgres_routing.py`, `Access`.

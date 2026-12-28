@@ -35,6 +35,16 @@ PROTOCOL = 2
 LIBRARIES = {'classifier': ('spacy',), 'vectors': ('numpy', 'tokenizers', 'safetensors', 'torch', 'transformers')}
 # The socket of the versions before PROTOCOL 2.
 EARLIER_SOCKET = 'models.sock'
+# The import shows more than the metadata: psycopg without a libpq library is installed and does not work.
+DRIVER_TEST = """import json, sys
+result = dict(interpreter=sys.executable)
+try:
+    import psycopg
+    result['driver'] = psycopg.__version__
+except ImportError as error:
+    result['reason'] = 'the import of psycopg fails: ' + str(error).strip()[-500:]
+print(json.dumps(result))
+"""
 MAX_REPLY = 64 * 1024 * 1024
 
 
@@ -512,11 +522,57 @@ def warm_cached_classifier(timeout=30):
     raise ValueError('cached project classifier did not become ready')
 
 
+def driver_state(run=subprocess.run):
+    """The driver of PostgreSQL in the interpreter that the MCP registration starts, which can differ from this one.
+
+    driver is the version of psycopg, or None with the reason. install is the command that adds the driver.
+    The call changes nothing: without an environment in ROOT, uv run would make an empty one, so the call ends before it."""
+    install = ['uv', 'sync', '--locked', '--inexact', '--extra', 'postgresql', '--project', str(ROOT)]
+    result = dict(driver=None, interpreter=None, install=shlex.join(install))
+    environment = ROOT / (os.environ.get('UV_PROJECT_ENVIRONMENT') or '.venv')
+    if not environment.is_dir():
+        return dict(result, reason=f'the environment {environment} is absent')
+    # The start of the registration in installers/native/build.py.
+    command = ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', str(ROOT), 'python', '-B', '-c', DRIVER_TEST]
+    try:
+        done = run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
+        if done.returncode:
+            return dict(result, reason='the interpreter of the registration does not start: ' + (done.stderr or '').strip()[-500:])
+        return dict(result, **json.loads(done.stdout.splitlines()[-1]))
+    except FileNotFoundError:
+        return dict(result, reason='the command uv is absent')
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError) as error:
+        return dict(result, reason=f'the test of the driver failed: {error}')
+
+
+def install_driver(run=subprocess.run):
+    """Install the driver of PostgreSQL for the interpreter of driver_state. Return the installed names."""
+    before = driver_state(run)
+    if before['driver']:
+        return []
+    if not (ROOT / 'uv.lock').is_file():
+        raise ValueError(f'psycopg absent, and {ROOT} holds no uv.lock file')
+    try:
+        done = run(shlex.split(before['install']), cwd=ROOT, capture_output=True, text=True, timeout=900)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f'the installation failed: {error}') from error
+    if done.returncode:
+        raise ValueError('the installation failed: ' + (done.stderr or 'uv sync').strip()[-500:])
+    after = driver_state(run)
+    if not after['driver']:
+        raise ValueError(f"psycopg absent in {after['interpreter'] or ROOT} after uv sync: {after['reason']}")
+    return ['psycopg']
+
+
 def install(option, run=subprocess.run):
-    """Install the libraries of an option with the pinned versions of uv.lock. ValueError gives the reason of a failure."""
+    """Install the libraries of an option with the pinned versions of uv.lock. ValueError gives the reason of a failure.
+
+    postgresql is the driver of the knowledge server. Only a request of the user starts this installation."""
     from importlib import invalidate_caches
     from importlib.util import find_spec
 
+    if option == 'postgresql':
+        return install_driver(run)
     extra = {'classifier': ['--extra', 'nlp'], 'vectors': []}[option]
     absent = [name for name in LIBRARIES[option] if find_spec(name) is None]
     if not absent:

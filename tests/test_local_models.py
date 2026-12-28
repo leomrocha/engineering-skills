@@ -95,6 +95,69 @@ class Settings(Folders):
             with self.assertRaisesRegex(ValueError, 'no_such_library_here absent in .* after uv sync in '):
                 local_models.install('classifier', run=lambda *_, **__: done)
 
+    def test_the_state_and_the_installation_of_the_postgresql_driver_concern_the_registered_interpreter(self):
+        def fake(*answers):
+            calls, left = [], list(answers)
+            def run(command, **_):
+                calls.append(command)
+                answer = left.pop(0)
+                if isinstance(answer, Exception):
+                    raise answer
+                code, text = answer
+                return subprocess.CompletedProcess(command, code, text if not code else '', text if code else '')
+            return calls, run
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('UV_PROJECT_ENVIRONMENT', None)
+        root = str(self.root)
+        change = patch.object(local_models, 'ROOT', self.root)
+        change.start()
+        self.addCleanup(change.stop)
+        calls, run = fake()
+        self.assertIn('.venv is absent', local_models.driver_state(run)['reason'])        # uv run would make an environment
+        self.assertEqual(calls, [])
+        (self.root / '.venv').mkdir()
+        (self.root / 'uv.lock').write_text('')
+        there = 0, json.dumps(dict(driver='3.3.0', interpreter='/env/python'))
+        absent = 0, json.dumps(dict(interpreter='/env/python', reason='the import of psycopg fails: no module'))
+        calls, run = fake(there)
+        state = local_models.driver_state(run)
+        self.assertEqual((state['driver'], state['interpreter']), ('3.3.0', '/env/python'))
+        self.assertNotIn('reason', state)
+        self.assertEqual(calls[0][:8], ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', root, 'python'])
+        self.assertEqual(state['install'], f'uv sync --locked --inexact --extra postgresql --project {local_models.shlex.quote(root)}')
+        for answer, reason in ((absent, 'no module'), ((2, 'no interpreter'), 'no interpreter'), ((0, ''), 'test of the driver failed'),
+                               (FileNotFoundError('uv'), 'the command uv is absent'), (subprocess.TimeoutExpired('uv', 1), 'timed out')):
+            with self.subTest(reason=reason):
+                state = local_models.driver_state(fake(answer)[1])
+                self.assertIsNone(state['driver'])
+                self.assertIn(reason, state['reason'])
+                self.assertIn('--extra postgresql', state['install'])
+
+        calls, run = fake(there)
+        self.assertEqual((local_models.install('postgresql', run), len(calls)), ([], 1))
+        calls, run = fake(absent, (0, ''), there)
+        self.assertEqual(local_models.install('postgresql', run), ['psycopg'])
+        self.assertEqual(calls[1], ['uv', 'sync', '--locked', '--inexact', '--extra', 'postgresql', '--project', root])
+        for answers, reason in (((absent, (1, 'no network')), 'no network'), ((absent, (0, ''), absent), 'psycopg absent in /env/python after uv sync'),
+                                ((absent, FileNotFoundError('uv')), 'installation failed')):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                local_models.install('postgresql', fake(*answers)[1])
+
+    def test_the_driver_test_names_the_interpreter_with_and_without_the_driver(self):
+        folder = self.root / 'no-driver/psycopg'
+        folder.mkdir(parents=True)
+        (folder / '__init__.py').write_text('raise ImportError("no libpq library")\n')
+        def run(command, **_):
+            return subprocess.run([sys.executable, *command[command.index('python') + 1:]], capture_output=True, text=True,
+                                  env={**os.environ, 'PYTHONPATH': str(folder.parent)})
+        (self.root / 'environment').mkdir()
+        with patch.dict(os.environ, UV_PROJECT_ENVIRONMENT=str(self.root / 'environment')):
+            state = local_models.driver_state(run)
+        self.assertEqual((state['driver'], state['interpreter']), (None, sys.executable))
+        self.assertIn('no libpq library', state['reason'])
+
     def test_failed_installation_leaves_the_option_off(self):
         failed = type('Done', (), dict(returncode=1, stderr='no network'))()
         with patch('importlib.util.find_spec', return_value=None):

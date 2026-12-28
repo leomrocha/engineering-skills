@@ -274,14 +274,32 @@ class Door(Relay):
         threading.Thread(target=self.serve, args=(self.listener,), daemon=True).start()
 
 
+def connect(database='postgres'):
+    """A connection of the owner of the test server. An address without an answer ends after 10 seconds."""
+    import psycopg
+    host, _, port = ADDRESS.rpartition(':')
+    return psycopg.connect(host=host, port=int(port), user='postgres', dbname=database, sslmode='disable', autocommit=True, connect_timeout=10,
+                           password=Path(SECRET).read_text().strip())
+
+
 def server_reason():
-    """The reason why the server tests cannot run, or None."""
+    """The reason why the server tests cannot run, or None. The text holds no password and no message of the driver."""
     if not ADDRESS or not SECRET:
         return 'ENG_SK_TEST_POSTGRES and ENG_SK_TEST_POSTGRES_PASSWORD_FILE name no test server'
     try:
-        import psycopg  # noqa: F401
+        import psycopg
     except ImportError:
         return 'psycopg 3 is not on the path'
+    try:
+        connect().close()
+    except ValueError:
+        return 'ENG_SK_TEST_POSTGRES names no HOST:PORT'
+    except psycopg.Error as error:
+        from postgres_store import connection_fault
+        silent = connection_fault('test', error).cause == 'outage'
+        return 'the server of ENG_SK_TEST_POSTGRES ' + ('gives no answer' if silent else 'refuses the login')
+    except OSError:
+        return 'ENG_SK_TEST_POSTGRES_PASSWORD_FILE names no readable file'
     return None
 
 
@@ -291,16 +309,13 @@ class Server:
     prefix = 'pg_01'
 
     def __init__(self):
-        import psycopg
         self.word, self.mark = secrets.token_hex(12), secrets.token_hex(4)
         self.database = f'{self.prefix}_{self.mark}'
         self.host, _, port = ADDRESS.rpartition(':')
         self.port, self.roles = int(port), []
-        self.admin = psycopg.connect(host=self.host, port=self.port, user='postgres', dbname='postgres', sslmode='disable', autocommit=True,
-                                     password=Path(SECRET).read_text().strip())
+        self.admin = connect()
         self.admin.execute(f'CREATE DATABASE {self.database}')
-        self.db = psycopg.connect(host=self.host, port=self.port, user='postgres', dbname=self.database, sslmode='disable', autocommit=True,
-                                  password=Path(SECRET).read_text().strip())
+        self.db = connect(self.database)
         self.db.execute('CREATE SCHEMA engineering_skills; CREATE TABLE engineering_skills.kb_collection(collection_id text PRIMARY KEY, '
                         'schema_name text NOT NULL, revision text NOT NULL, title text)')
 

@@ -112,7 +112,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `sslmode` `disable`, `allow` and `prefer` are valid for a socket path and a loopback address only. The variables `PG*` of the environment have no effect.
 
-   The Python environment of the server needs the package `psycopg[binary]>=3.3,<4`.
+   The Python environment of the server needs the package `psycopg[binary]>=3.3,<4`. In the folder of the MCP registration, `uv sync --locked --inexact --extra postgresql` installs it and keeps the other packages. Without it, a collection on a server gives the cause `driver`, and each collection in a file answers.
 
 
 3. **Read the copy of a reply.**

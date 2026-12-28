@@ -168,7 +168,7 @@ Use the [wave report](../../kb/IMPROVEMENT-LOOP.md#compile-a-wave-from-existing-
 
 ## Check the project Python environment
 
-Run from the source checkout. Use the existing environment and cache. Check the interpreter, lock and required features before repairing an import failure. The following example covers local NLP and UI development. Omit an extra when the work does not use it.
+Run from the source checkout. Use the existing environment and cache. Check the interpreter, lock and required features before repairing an import failure. The following example covers local NLP and UI development. Omit an extra when the work does not use it. Work on the PostgreSQL storage also needs `--extra postgresql`, the driver `psycopg`.
 
 ```sh
 uv run --offline --no-sync python -B -c 'import sys; print(sys.executable, sys.version.split()[0])'
@@ -176,6 +176,20 @@ uv sync --check --locked --offline --inexact --no-python-downloads --no-build --
 ```
 
 A successful check reports no changes. A different interpreter requires correction of the launcher. A cache or permission error leaves the package check incomplete. Keep the existing cache for direct model URLs. Never interpret a failed metadata read as a stale lock or a missing package. When the check identifies missing distributions, run `uv sync --locked --inexact` with the same extras. If an authorized dependency change invalidates the lock, run `uv lock` without a general upgrade, inspect the diff and repeat the check. Verify the affected imports through `uv run --offline --no-sync python -B`. Keep isolation active when the test runner refuses a runtime. Record a failed development operation, its cause and the recovery in the same journal as the resulting correction.
+
+## Run the tests on a PostgreSQL server
+
+The server tests need a disposable PostgreSQL server and the driver `psycopg`. Two variables name the server: `ENG_SK_TEST_POSTGRES` holds `HOST:PORT`, and `ENG_SK_TEST_POSTGRES_PASSWORD_FILE` holds the path of a file with the password of the user `postgres`. Put the password in no command and in no log. The tests create their own databases and roles, and they remove both.
+
+```sh
+export ENG_SK_TEST_POSTGRES=127.0.0.1:5432 ENG_SK_TEST_POSTGRES_PASSWORD_FILE=/absolute/path/password
+uv run --offline --no-sync python -B scripts/run_tests.py --server --list
+uv run --offline --no-sync python -B scripts/run_tests.py --server --jobs 6
+```
+
+The last line of counts names the server tests that ran, passed, failed and skipped. Exit code 0 means that each selected test ran and passed. A skip gives exit code 1, and the report names its reason: absent variables, an absent driver, a server without an answer or a refused login. Report these tests as "did not run". Correct the named cause, and run the same command again. A module joins the selection when it uses `server_reason` of `tests/postgres_fixture.py`, uses `benchmarks/server_search.py` or imports a selected module.
+
+The MCP registration can start another interpreter than your shell. `driver_state` in `harness/local_models.py` gives the version of `psycopg` in the registered interpreter, the reason of an absent driver and the command that installs it. `install('postgresql')` in this module runs that command. Call it only for a user who asks for the installation.
 
 ## Review and write an authorized local commit
 

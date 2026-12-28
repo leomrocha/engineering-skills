@@ -3,14 +3,19 @@
 The exit code is 0 when each module ran, no test failed and each skip has a reason of PLATFORM_SKIPS. Another skip means
 that a check did not run: the exit code is 1, and the report names the test and the reason. --fail-on-skip counts each skip.
 With the exit code 1, one line NOT PASSED: MODULE follows the counts for each module with a problem or a counted skip.
+
+--server runs the test modules that need the PostgreSQL test server. ENG_SK_TEST_POSTGRES (HOST:PORT) and
+ENG_SK_TEST_POSTGRES_PASSWORD_FILE name this server. Each skip then counts as a problem.
 """
 import argparse
+import ast
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -42,6 +47,57 @@ def modules(paths, root=ROOT):
     return list(dict.fromkeys(found))
 
 
+def used_names(path):
+    """The imported modules and names of a file, and each name that its code reads. A text or a comment is no use."""
+    text = path.read_text(encoding='utf-8')
+    try:
+        nodes = list(ast.walk(ast.parse(text)))
+    except SyntaxError:
+        return set(re.findall(r'\w+', text))  # The module stays selected, and its run reports the error.
+    names = {node.id for node in nodes if isinstance(node, ast.Name)} | {
+        node.attr for node in nodes if isinstance(node, ast.Attribute)}
+    for node in nodes:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for name in [getattr(node, 'module', None) or '', *(alias.name for alias in node.names)]:
+                names.update(name.split('.'))
+    return names
+
+
+def server_modules(paths, root=ROOT):
+    """The modules with a server test: they use server_reason or server_search, or import such a module.
+
+    A path of a file selects this file, and a folder selects its modules with a server test."""
+    selected = modules(paths, root)
+    names = {path: used_names(path) for path in dict.fromkeys([*modules([], root), *selected])}
+    wanted, found = {'server_reason', 'server_search'}, set()
+    while new := {path for path in names if path not in found and names[path] & wanted}:
+        found |= new
+        wanted |= {path.stem for path in new}
+    found |= {Path(path).resolve() for path in paths if Path(path).is_file()}
+    return [path for path in selected if path in found]
+
+
+class Result(unittest.TextTestResult):
+    """Count the passed tests, and name each failed and each skipped test one time."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.passed = 0
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.passed += 1
+
+    def addExpectedFailure(self, test, err):
+        super().addExpectedFailure(test, err)
+        self.passed += 1
+
+    def counts(self):
+        name = lambda test: getattr(test, 'test_case', test).id()  # The parts of one test belong to this test.
+        failed = {name(test) for test, _ in self.failures + self.errors} | {name(test) for test in self.unexpectedSuccesses}
+        return dict(passed=self.passed, failed=len(failed), skipped=len({name(test) for test, _ in self.skipped} - failed))
+
+
 def run_module(path, report):
     """Child process: run one module and write its counts, problems and skips to report."""
     top = path.parent
@@ -57,11 +113,11 @@ def run_module(path, report):
         suite = unittest.defaultTestLoader.loadTestsFromModule(module)
     else:
         suite = unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name, top_level_dir=str(top))
-    result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
+    result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2, resultclass=Result).run(suite)
     problems = [dict(kind=kind, test=str(test), text=text) for kind, rows in
                 (('FAIL', result.failures), ('ERROR', result.errors)) for test, text in rows]
     problems += [dict(kind='UNEXPECTED SUCCESS', test=str(test), text='') for test in result.unexpectedSuccesses]
-    report.write_text(json.dumps(dict(ran=result.testsRun, problems=problems, skips=[
+    report.write_text(json.dumps(dict(result.counts(), ran=result.testsRun, problems=problems, skips=[
         dict(test=str(test), reason=reason) for test, reason in result.skipped])))
 
 
@@ -112,7 +168,7 @@ def execute(path, work, timeout):
     if report.is_file():
         row = json.loads(report.read_text())
     else:
-        row = dict(ran=None, skips=[], problems=[problem or dict(
+        row = dict(ran=None, passed=0, failed=1, skipped=0, skips=[], problems=[problem or dict(
             kind='ERROR', test=str(path), text=f'The process ended with code {code} before its report.\n{text}')])
     return dict(row, module=path, seconds=time.monotonic() - started)
 
@@ -141,6 +197,9 @@ def main():
     parser.add_argument('paths', nargs='*', type=Path,
                         help='test files or folders; default: tests/ and each installers/*/tests/')
     parser.add_argument('--fail-on-skip', action='store_true', help='count each skipped test as a problem')
+    parser.add_argument('--server', action='store_true',
+                        help='run the modules with a test on the PostgreSQL test server, and count each skipped test as a problem')
+    parser.add_argument('--list', action='store_true', help='with --server: print the path of each selected module and run nothing')
     parser.add_argument('--timeout', type=float, metavar='SECONDS',
                         help='stop a module after this time and name it; default: no limit')
     parser.add_argument('--jobs', type=int, default=1, help='number of modules that run at one time (default: 1)')
@@ -150,8 +209,15 @@ def main():
     if args.module:
         run_module(args.module, args.report)
         return 0
+    if args.list and not args.server:
+        parser.error('--list needs --server')
     try:
-        selected = modules(args.paths)
+        selected = server_modules(args.paths) if args.server else modules(args.paths)
+        if args.server and not selected:
+            raise ValueError('no module with a server test in the given folders')
+        if args.list:
+            print(*selected, sep='\n')
+            return 0
         source, sentence = database()
         base = temporary_folder()
     except (OSError, ValueError) as error:
@@ -174,12 +240,15 @@ def main():
     for problem in problems:
         print(f"\n{problem['kind']}: {problem['test']}\n{problem['text']}")
     skips = [skip for row in results for skip in row['skips']]
-    counted = [skip for skip in skips if args.fail_on_skip or skip['reason'] not in PLATFORM_SKIPS]
+    counted = [skip for skip in skips if args.fail_on_skip or args.server or skip['reason'] not in PLATFORM_SKIPS]
     for skip in skips:
         print(f"SKIPPED{' (platform)' if skip['reason'] in PLATFORM_SKIPS else ''}: {skip['test']}: {skip['reason']}")
     unknown = [row for row in results if row['ran'] is None]
     print(f"\n{len(results)} modules, {sum(row['ran'] or 0 for row in results)} tests, {len(problems)} problems, "
           f"{len(skips)} skips, {len(unknown)} modules without a count of tests.")
+    if args.server:
+        passed, failed, skipped = (sum(row[key] for row in results) for key in ('passed', 'failed', 'skipped'))
+        print(f'server modules: {len(results)} modules, {passed + failed} ran, {passed} passed, {failed} failed, {skipped} skipped')
     if counted:
         print(f'{len(counted)} skipped tests are checks that did not run. The exit code is 1.')
     failed = [str(row['module']) for row in results if row['problems'] or any(skip in counted for skip in row['skips'])]
