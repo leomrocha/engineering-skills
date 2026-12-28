@@ -1308,8 +1308,13 @@ def create(db, sources=None):
         with db:
             _general_records(db)
         return None
+    new = not has_layer(db)
     upgraded = upgrade(db, sources)
     db.executescript((ROOT / 'ontology.sql').read_text())
+    if new:         # a present database gets these indexes from kb/index_structures.py DB --apply only
+        import index_structures
+        with db:
+            index_structures.add(db)
     if NEW_ENTITY_KIND_CHECK not in _entity_ddl(db):
         with rdf_property_transaction(db):
             migrate_rdf_property_kind(db)
@@ -1692,16 +1697,17 @@ def keep_first_support(db, fact_id):
 
 def change_support(db, fact_id, passage_id, changes, times=None, support_key=None):
     """Write column values of one statement of a passage, then settle_fact. The only passage of a fact keeps its values in
-    kb_fact. support_key None: the first statement of reasoning.fact_supports."""
+    kb_fact. times: the row times of the row of src_fact_passage. A changed row of kb_fact gets the present time, because
+    the search index finds a changed row by its time. support_key None: the first statement of reasoning.fact_supports."""
     if _support_row(db, fact_id, passage_id) is not None:
         if support_key is None:
             support_key = next(s['support_key'] for s in reasoning.fact_supports(db, fact_id) if s['passage_id'] == passage_id)
         add_support_table(db)
         write(db, SUPPORT_TABLE, changes=changes, where='fact_id=? AND passage_id=? AND support_key=?',
               params=(fact_id, passage_id, support_key), times=times)
-        settle_fact(db, fact_id, times)
+        settle_fact(db, fact_id)
     elif not write(db, 'kb_fact', changes=changes, where="fact_id=? AND passage_id=? AND origin='asserted'",
-                   params=(fact_id, passage_id), times=times).rowcount:
+                   params=(fact_id, passage_id)).rowcount:
         raise ValueError(f'{passage_id} is no support of the fact {fact_id}')
 
 
@@ -1712,7 +1718,7 @@ def add_support(db, fact_id, passage_id, valid_from=None, valid_until=None, anno
 
     A statement that the database holds (held_support) keeps its values: an active one takes valid_until and annotations
     when they are null, and a withdrawn one takes nothing. The first call for a fact also writes the row of the passage
-    in kb_fact."""
+    in kb_fact. times: see change_support."""
     held = held_support(db, fact_id, passage_id, valid_from, valid_until, annotations, exact)
     if held:
         changes = {name: value for name, value in (('valid_until', valid_until), ('annotations', annotations))
@@ -1724,7 +1730,7 @@ def add_support(db, fact_id, passage_id, valid_from=None, valid_until=None, anno
     first = _support_row(db, fact_id, passage_id) is None
     write(db, SUPPORT_TABLE, (fact_id, passage_id, status, valid_from, valid_until, annotations, '' if first else identity(
         'sup', fact_id, passage_id, valid_from or '', valid_until or '', annotations or '', status)), times=times)
-    settle_fact(db, fact_id, times)
+    settle_fact(db, fact_id)
     return True
 
 
@@ -2528,7 +2534,7 @@ def _correct_asserted_literal_in_transaction(db, record, as_of):
     dependent = db.execute("""WITH RECURSIVE dependent(fact_id) AS (
           SELECT fact_id FROM kb_fact_premise WHERE premise_fact_id=?
           UNION
-          SELECT p.fact_id FROM kb_fact_premise p JOIN dependent d ON p.premise_fact_id=d.fact_id)
+          SELECT p.fact_id FROM dependent d CROSS JOIN kb_fact_premise p ON p.premise_fact_id=d.fact_id)
         SELECT 1 FROM kb_fact_trace WHERE fact_id=? UNION SELECT 1 FROM dependent LIMIT 1""",
                            (record['fact_id'], record['fact_id'])).fetchone()
     if dependent and not others:
@@ -3418,7 +3424,7 @@ def classes_outside(db, roots):
     marks = ','.join('?' for _ in roots)
     return [list(r) for r in db.execute(f"""WITH RECURSIVE up(class,super) AS (
           SELECT subject,object FROM current_fact WHERE origin='asserted' AND predicate='rdfs:subClassOf' AND object_kind='entity'
-          UNION SELECT up.class,f.object FROM up JOIN current_fact f ON f.subject=up.super AND f.origin='asserted'
+          UNION SELECT up.class,f.object FROM up CROSS JOIN current_fact f ON f.subject=up.super AND f.origin='asserted'
             AND f.predicate='rdfs:subClassOf' AND f.object_kind='entity')
         SELECT e.entity_id FROM current_entity e WHERE e.kind='class' AND e.entity_id NOT IN ({marks})
           AND NOT EXISTS(SELECT 1 FROM up WHERE up.class=e.entity_id AND up.super IN ({marks})) ORDER BY 1""",
@@ -4418,12 +4424,13 @@ def explain_command(args, db):
 
 def keep_file_check(path):
     """Store the passed file check of the written database at path (mcp_catalog.store_file_check), so that the first answer
-    of a server needs no full read. Call it one time at the end of a run, without an open connection. A failed check is one
+    of a server needs no full read. Call it one time at the end of a run, without an open connection. A stored check whose
+    stamp differs in the device number only stays. Another change time gets a new check. A failed check is one
     line on stderr and changes no result. Return True when the store holds a passed check of the present file."""
     try:
         import mcp_catalog
         path = Path(path).resolve()
-        if mcp_catalog.read_passed_check(path) == mcp_catalog.passed_check(mcp_catalog.catalog_file_stamp(path)):
+        if mcp_catalog.check_holds(mcp_catalog.read_passed_check(path), mcp_catalog.catalog_file_stamp(path), inode_time=True):
             return True
         return mcp_catalog.store_file_check(path)
     except Exception as error:

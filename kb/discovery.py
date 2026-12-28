@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
 from collection_store import require_writer  # noqa: E402
-from file_cache import file_value  # noqa: E402
+from file_cache import file_value, list_rows, list_total  # noqa: E402
 from settings import count_limit  # noqa: E402
 
 SCHEMA = Path(__file__).with_name('discovery.sql')
@@ -2865,8 +2865,7 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
     if record_id is not None:
         record_where.append('discovery_id=?')
         record_params.append(record_id)
-    total = db.execute('SELECT count(*) FROM discovery_record WHERE ' + ' AND '.join(record_where),
-                       record_params).fetchone()[0]
+    total = list_total(db, 'SELECT count(*) FROM discovery_record WHERE ' + ' AND '.join(record_where), record_params)
     records = []
 
     def shorten(row, name):
@@ -2880,9 +2879,8 @@ def get_discovery(db, source_id, edition_id=None, page=None, limit=None, offset=
         row.update(fields)
         return fields
 
-    for row in db.execute('SELECT * FROM discovery_record WHERE ' + ' AND '.join(record_where) +
-                           ' ORDER BY page_number,locator,discovery_id LIMIT ? OFFSET ?',
-                          (*record_params, min(record_limit, complete), min(offset, complete))):
+    for row in list_rows(db, 'SELECT * FROM discovery_record', ' FROM discovery_record', ('page_number', 'locator', 'discovery_id'),
+                         ' WHERE ' + ' AND '.join(record_where), record_params, min(record_limit, complete), min(offset, complete)):
         value = dict(row)
         shorten(value, 'evidence')
         value.pop('ngram_text', None)

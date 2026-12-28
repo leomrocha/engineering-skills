@@ -101,6 +101,40 @@ class ProofPlans(unittest.TestCase):
     def test_passages_of_a_proof(self):
         self.check(lambda db: rows(db, reasoning.SUPPORT_PASSAGES, 'c'), [('p:a',), ('p:b',), ('p:rule',)], 1500)
 
+    def test_views_of_one_fact(self):
+        def prepare(db):
+            index_structures.add(db)
+            db.create_function('as_of_date', 0, lambda: None, deterministic=True)
+            db.execute("INSERT INTO kb_entity(entity_id,kind,status) VALUES('ex:part','object_property','active')")
+            db.execute("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id) VALUES('m','ex:part','d','','domain_passage','p:a')")
+            db.execute("INSERT INTO kb_vocabulary_gap(case_id,record_table,record_id,case_text) VALUES('gap','kb_meaning','m','no text')")
+        for view, key, columns, expected in (
+                ('fact_explanation', 'root_id', 'fact_id,passage_id,rule_id,rule_passage_id',
+                 [('a', 'p:a', None, None), ('b', 'p:b', None, None), ('c', None, 'rule', 'p:rule')]),
+                ('fact_source_passage', 'fact_id', 'passage_id', [('p:a',), ('p:b',), ('p:rule',)]),
+                ('derived_fact_mark', 'fact_id', 'premise_fact_id,entity_id,meaning_id,case_id',
+                 [(fact, 'ex:part', 'm', 'gap') for fact in 'abc'])):
+            with self.subTest(view):
+                self.check(lambda db: rows(db, f'SELECT {columns} FROM {view} WHERE {key}=? ORDER BY 1', 'c'), expected, 5000, prepare)
+
+    def test_the_definitions_of_one_entity_read_the_citations_by_key(self):
+        def prepare(db):
+            count = db.execute("SELECT count(*) FROM kb_fact WHERE fact_id LIKE 'x%'").fetchone()[0]
+            index_structures.add(db)
+            db.create_function('as_of_date', 0, lambda: None, deterministic=True)
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('d','i','Book')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) VALUES('e','d','2','book','urn:e')")
+            db.executemany("INSERT INTO document_section(section_id,edition_id,locator) VALUES(?,'e','s')", [(f's{i}',) for i in range(count)])
+            db.executemany("INSERT INTO src_source_passage(passage_id,section_id,ordinal,locator) VALUES(?,?,0,?)",
+                           [(f'p{i}', f's{i}', f'page {i}') for i in range(count)])
+            db.executemany("INSERT INTO kb_entity(entity_id,kind,status) VALUES(?,'class','active')", [(f'e{i}',) for i in range(count)])
+            db.executemany("INSERT INTO kb_meaning(meaning_id,entity_id,domain_id,definition,authority,passage_id,reference_title,reference_uri,reference_edition,reference_locator) "
+                           "VALUES(?,?,'g','text','general_reference',?,'Other','urn:o','1','l')", [(f'm{i}', f'e{i}', f'p{i}' if i % 2 else None) for i in range(count)])
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sqlite_stat1'").fetchone():
+                db.execute('ANALYZE')
+        sql = 'SELECT source_title,source_uri,source_edition,source_locator FROM entity_definition WHERE entity_id=?'
+        self.check(lambda db: rows(db, sql, 'e1') + rows(db, sql, 'e2'), [('Book', 'urn:e', '2', 'page 1'), ('Other', 'urn:o', '1', 'l')], 3000, prepare)
+
     def test_facts_that_use_one_passage(self):
         query = catalog_search._facts_of_proofs({'kb_inference_rule'})
         def indexes(db):

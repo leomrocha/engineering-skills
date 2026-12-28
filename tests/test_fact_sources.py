@@ -635,6 +635,18 @@ class FileCheck(loops.LoopCase):
             self.assertIs(ontology.keep_file_check(self.db_path), True)
             self.assertEqual(store.call_count, 1)
 
+    def test_a_restart_repeats_no_check_and_another_change_time_does(self):
+        self.command('ontology.py', 'load', self.records())
+        target = mcp_catalog.passed_check_file(self.db_path)
+        good = json.loads(target.read_text())
+        for part, checks in ((0, 0), (-1, 1)):      # the device number, and the change time of the inode
+            row = json.loads(json.dumps(good))
+            row['stamp'][0][part] += 1
+            target.write_text(json.dumps(row))
+            with self.subTest(part=part), mock.patch.object(mcp_catalog, 'store_file_check', wraps=mcp_catalog.store_file_check) as store:
+                self.assertIs(ontology.keep_file_check(self.db_path), True)
+                self.assertEqual(store.call_count, checks)
+
     def test_a_refused_record_leaves_the_check_of_the_loaded_records(self):
         reply = self.command('ontology.py', 'load', self.records(fact('no passage')), '--per-record', '--error-log', self.errors, code=1)
         self.assertIs(json.loads(reply.stdout)['file_checked'], True)

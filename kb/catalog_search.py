@@ -1593,6 +1593,7 @@ def named_records(db, term, stopped=lambda: False):
     another name of a fact, and the title of a figure. The names come from the search index, and the texts from the source.
     """
     from discovery import form_entities
+    from search_index import named_keys
     text = _normalize(term.replace('\0', ' ').strip().strip('"'))
     words = WORD.findall(text)
     if words and hasattr(db, 'hold'):
@@ -1610,8 +1611,7 @@ def named_records(db, term, stopped=lambda: False):
                 if layer is None:
                     raise sqlite3.OperationalError('interrupted')
                 gone = changes.gone if changes is not None and not number else ()
-                named.update(row for row in map(tuple, layer.execute(
-                    'SELECT DISTINCT kind,ident,revision FROM search_alias WHERE normalized=?', (text,))) if row not in gone)
+                named.update(row for row in named_keys(layer, db, text) if row not in gone)
                 for row in layer.execute('SELECT m.kind,m.ident,m.revision FROM search_fts JOIN search_meta m ON m.rowid=search_fts.rowid '
                                          'WHERE search_fts MATCH ?', (phrase,)):
                     if tuple(row) not in gone:

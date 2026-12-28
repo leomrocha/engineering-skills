@@ -69,6 +69,21 @@ class Formats(unittest.TestCase):
             self.assertEqual(search_index.build_index(self.path, path)['format'], format)
         self.same()
 
+    def test_the_readers_of_the_names_and_of_the_word_counts_take_both_formats(self):
+        import catalog_search
+        import search_recovery
+        found = []
+        for format in ('full', 'compact'):
+            search_index.build_index(self.path, None, format)
+            with closing(sqlite3.connect(self.path)) as source:
+                name = source.execute('SELECT f.written_form FROM kb_lexical_form f JOIN kb_meaning_form USING(form_id) JOIN kb_meaning m '
+                                      'USING(meaning_id) JOIN kb_fact k ON k.subject=m.entity_id LIMIT 1').fetchone()[0]
+                named = catalog_search.named_records(source, name)
+            found.append((named, list(search_recovery.indexed_records({'kb': self.path}, ['bearing']))))
+        self.assertTrue(any(kind == 'fact' for kind, *_ in found[0][0]))
+        self.assertGreater(found[0][1][0][1][0], 0)
+        self.assertEqual(*found)
+
     def test_a_new_file_has_the_full_format_and_the_argument_changes_it(self):
         def version():
             with closing(sqlite3.connect(self.index)) as db:
