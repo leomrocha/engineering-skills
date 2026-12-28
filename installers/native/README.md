@@ -23,7 +23,13 @@ The installer verifies the Codex profile's exact local source. Use `--codex-home
 
 Codex may retire the previous cache directory during replacement. If it leaves the verified previous version behind, the helper checks the new receipt and the full installed package digest. It removes a verified duplicate of the saved source or moves the other verified prior caches to private recovery and gives their paths in the receipt. The operation preserves other marketplace entries, products and project runtimes. Unsafe cache entries or a mismatched source require review. Restart Codex after a successful replacement.
 
-A Claude build holds each file of `engineering-package.json`, without the command skills of Codex. Its skills find each script that they name, with the modules of `harness/` and `kb/` that the script imports. The plugin folder is a package root: `scripts/bind_runtime.py` of a skill accepts it as `--runtime`. The package lists no database. The reply of the build gives the relative links without a target in `broken_links`.
+A Claude build holds each file of `engineering-package.json`. Its skills find each script that they name, with the modules of `harness/` and `kb/` that the script imports. The plugin folder is a package root: `scripts/bind_runtime.py` of a skill accepts it as `--runtime`. The package lists no database. The reply of the build gives the relative links without a target in `broken_links`.
+
+A Claude build also holds these files:
+
+- `bin/eng_sk`: the same script as the user launcher of `activate_local.py`. Claude Code adds `bin/` of an enabled plugin to the `PATH` of its shell tool.
+- `agents/knowledge-search.md`, `agents/engineering-review.md` and `agents/software-engineering.md`: agent definitions from `installers/native/claude_agents/`. Each one names the skill that it follows, names no model and gives no permission. `knowledge-search` and `engineering-review` have read tools, `Skill` and the `engineering-knowledge` server.
+- the `eng_sk_*` command skills with `disable-model-invocation: true` in the frontmatter. The user starts them as commands. The frontmatter key tells Claude Code to keep them out of the model context.
 
 Claude builds include `hooks/hooks.json` and `hooks/session_start.py`. The script reads `skills/engineering-router/SKILL.md` and returns it as `SessionStart` additional context. When the project has a recorded task, the open tasks, each different cause of a failure and the counterexamples follow the router. The list gives no permission to resume a task. [Recover the work of an earlier session](../../docs/harness.md#recover-the-work-of-an-earlier-session) The build does not provide a host delivery receipt.
 
@@ -37,11 +43,49 @@ Use `--no-session-hook` to explicitly omit the plugin-owned hook when the projec
 
 Codex CLI `0.179.0` injected zero router bodies from untrusted project or plugin hooks. The verification records `UNKNOWN` for trusted host delivery and desktop delivery. The project-owned hook is the preferred route for the current Engineering Skills installation. A direct adapter check does not establish host delivery.
 
-The `--prompt-hook` option adds `UserPromptSubmit`, `PostToolUse` and `Stop` to both host layouts. The Claude layout also adds `PostToolUseFailure`. `UserPromptSubmit` routes direct prompt commands and supplies submission events. The tool and stop callbacks supply evidence when the host delivers them and the project enables capture. Select one owner for each event. Local capability evidence comes from the embedded event schemas in Codex CLI `0.180.0` and the hook event descriptions in Claude Code `2.1.241`. [Observe failures in Engineering Skills](../../docs/failure-observation.md)
+A Claude build registers `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart`. `--no-prompt-hook` leaves these five out. A Codex build registers `UserPromptSubmit`, `PostToolUse` and `Stop` only with `--prompt-hook`.
+
+Each of the five Claude commands is the launcher with the argument `hook`, followed by `|| exit 1`. Exit code 2 of a Claude Code hook blocks the prompt or the stop. With `|| exit 1`, a launcher failure gives a non-blocking hook error. For `SubagentStart` the launcher returns `hookSpecificOutput.additionalContext`, or no output.
+
+Each Claude hook has a `timeout` in seconds. The measurement is the median and the maximum of 5 runs in an empty project, on a macOS computer with a load average of 7.8:
+
+- `SessionStart`: `timeout` 30, median 0.52 s, maximum 0.58 s.
+- `UserPromptSubmit`: `timeout` 30, median 0.81 s, maximum 1.23 s.
+- `PostToolUse`: `timeout` 15, median 0.54 s, maximum 0.58 s.
+- `PostToolUseFailure`: `timeout` 15, median 0.46 s, maximum 0.47 s.
+- `Stop`: `timeout` 30, median 0.59 s, maximum 0.66 s.
+- `SubagentStart`: `timeout` 15, median 0.56 s, maximum 0.75 s.
+
+The `SubagentStart` run measured the launcher before it had a reply for this event.
+
+`UserPromptSubmit` routes direct prompt commands and supplies submission events. The tool and stop callbacks supply evidence when the host delivers them and the project enables capture. Select one owner for each event. Local capability evidence comes from the embedded event schemas in Codex CLI `0.180.0` and the hook event descriptions in Claude Code `2.1.241`. [Observe failures in Engineering Skills](../../docs/failure-observation.md)
 
 For a dedicated session, pass `--session ID` to `installers/native/launch.py mcp` or `installers/native/launch.py actions` at startup. Both services use that Engineering Skills control session for the entire connection. Omit the option for shared registrations. A connection ID in the [transport evidence](../../docs/wave-events.md) identifies a service invocation even without a session.
 
 The MCP registration launches the existing Python environment through `uv run --no-sync --offline --no-cache`. The launch uses no persistent uv cache or network package resolution. The MCP registration runs the current Engineering Skills checkout in place. Its launcher looks for a project runtime binding in the client’s current directory and its ancestors. A project binding selects the same common runtime for either client. Without a project binding, the launcher uses the official databases from the source checkout. Keep the source checkout accessible. Keep database and private edition permissions at their existing paths.
+
+## Install or replace the local Claude Code plugin
+
+Register the marketplace once with `claude plugin marketplace add REGISTERED_SOURCE`. Build the candidate outside the checkout with the same `--marketplace-name`. Then run:
+
+```sh
+uv run --offline --no-sync python -B installers/native/build.py install-claude REGISTERED_SOURCE \
+  --staged-marketplace CANDIDATE
+```
+
+The installer checks that Claude Code registers `REGISTERED_SOURCE` as a directory marketplace and that the candidate keeps the marketplace manifest and the MCP registration. It replaces the package folder with two renames. It runs `claude plugin marketplace update` for this marketplace and then `claude plugin update` in each scope that holds the plugin. Without an installation it installs the plugin in the user scope. A disabled plugin stays disabled.
+
+Claude Code keeps the cache of an unchanged version. For a rebuild with the same version, the installer runs `claude plugin uninstall --keep-data` and `claude plugin install`. It compares the digest of each installed folder with the digest of the source. The installer reads the record files of Claude Code and writes none of them.
+
+The receipt gives `old_version`, `version`, `installations`, `prior_source` and `recovery`. `recovery` is the command that installs the previous source again:
+
+```sh
+uv run --offline --no-sync python -B installers/native/build.py install-claude REGISTERED_SOURCE --restore
+```
+
+If a command fails or the digest differs, the installer restores the source package and the prior installed version. If that restore fails too, the message names the folder that holds the snapshots.
+
+Without `--staged-marketplace`, `install-claude` installs or updates from the registered source as it is. Use `--claude-home PROFILE` for a disposable profile. It sets `CLAUDE_CONFIG_DIR` for each `claude` command. Restart Claude Code after an installation.
 
 ## Install the project-owned Codex SessionStart hook
 
@@ -79,6 +123,6 @@ Plugin format references are the [Codex plugin documentation](https://developers
 
 The project layout copies the command entries under `.agents/skills/` through the reviewed project installer. For an existing code-only binding, stage a project upgrade with `--command-skills`. The ordinary native marketplace carries the engineering procedure skills. Use `--command-skills` on the Codex marketplace builder only when selecting the separate plugin layout. Use `--no-command-skills` on the project upgrade to remove its owned command entries before switching layouts. The installer preserves unrelated skills and lock entries.
 
-The marketplace builder adds the prompt and observation callbacks only with the explicit `--prompt-hook` option. `--session-hook` adds plugin-owned Codex SessionStart. The harness `/eng_sk_hook session on` and `off` control router injection for either layout. For the project-owned prompt registration, `attach` and `detach` apply to its verified set of callbacks together. Open a new client session or reload and record the actual prefix and picker observations.
+The Codex marketplace builder adds the prompt and observation callbacks only with the explicit `--prompt-hook` option. `--session-hook` adds plugin-owned Codex SessionStart. The harness `/eng_sk_hook session on` and `off` control router injection for either layout. For the project-owned prompt registration, `attach` and `detach` apply to its verified set of callbacks together. Open a new client session or reload and record the actual prefix and picker observations.
 
 For the ChatGPT workspace files and local terminal handoff, see [ChatGPT command guidance](../../docs/chatgpt-controls.md).
