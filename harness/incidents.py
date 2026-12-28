@@ -17,6 +17,7 @@ from .state import printable, unique_object
 _PREFIX = "ENGSK-INCIDENT v1 "
 _SUFFIX = " END"
 _CONFIG = ".engineering-skills/capture.json"
+PACKAGE = Path(__file__).resolve().parents[1]
 SIGNAL_LANGUAGES = ("en", "fr")
 FAILURES = {"FAILED", "BLOCKED", "INTERRUPTED", "QUARANTINED", "NO_EFFECT", "UNKNOWN"}
 
@@ -58,8 +59,20 @@ def local_path(value, name="capture path"):
     return path
 
 
+def source_program(root):
+    """True for a program of the source files of a project that has its own installed runtime.
+
+    The installed runtime of the binding and the plugin write the events of a bound project. A test or a script that
+    starts from the source files of the project is no use of the project, so its failures are no events."""
+    if not PACKAGE.is_relative_to(root) or not (root / _CONFIG).with_name("binding.json").is_file():
+        return False
+    return PACKAGE.relative_to(root).parts[:2] != (Path(_CONFIG).parts[0], "runtime")
+
+
 def settings(store, *, validate_destination=True):
-    """Return the checked owner setting: `enabled`, `path`, and the optional `log` and `message_text`."""
+    """Return the checked owner setting: `enabled`, `path`, and the optional `log` and `message_text`.
+
+    `enabled` is False for a program that `source_program` names. The readers keep the paths."""
     root = _project(store)
     fd = _secure_open(root, _CONFIG, os.O_RDONLY)
     try:
@@ -88,7 +101,7 @@ def settings(store, *, validate_destination=True):
             _private_info(os.fstat(fd))
         finally:
             os.close(fd)
-    return dict(enabled=value["enabled"], path=destination, log=log, message_text=value.get("message_text", False))
+    return dict(enabled=value["enabled"] and not source_program(root), path=destination, log=log, message_text=value.get("message_text", False))
 
 
 def _read_config(store, *, validate_destination=True):

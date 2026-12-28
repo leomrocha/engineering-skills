@@ -16,6 +16,7 @@
 - DreamOn accepts a helper answer only from [a source that is older than the assignment](docs/dreamon-effects.md#answer-each-missing-item). It opens the sources of a complete proposal again before a correction, uses no saved answer after `off agents` and withholds the value that follows a protected line. `status` names `on agents` when the setting holds the assignments.
 - A refused correction names each test that fails after the patch.
 - The trial copy of a correction holds [no settings file](kb/IMPROVEMENT-LOOP.md) `.env` or `.env.*`, so a tracked `.env` stops no test of a correction.
+- A test or a script that starts from the source files of a project with an installed runtime writes [no event and no entry](docs/harness.md#capture-workflow-evidence) into the project log.
 - `scripts/package.py sections` renews the route sections and their digest after a change of a skill or a profile.
 - DreamOn consolidate keeps [one bug for each cause](docs/harness.md#one-cause-is-one-bug) with its occurrences. A run leaves out the findings about knowledge base content and the notes of reports, and `review --documented` shows them.
 - Register `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default in a [Claude Code build](installers/native/README.md). `--no-prompt-hook` leaves them out. The build also holds the program `bin/eng_sk`, the `eng_sk_*` command skills and three agent definitions.

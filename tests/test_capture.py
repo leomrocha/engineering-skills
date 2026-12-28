@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,21 @@ class CaptureTests(unittest.TestCase):
         if code is not None:
             self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result
+
+    def test_a_program_of_the_source_files_writes_no_event_into_its_bound_project(self):
+        self.script("scripts/eng_sk.py", "capture", "on")
+        self.config.with_name("binding.json").write_text("{}")
+        program = ("from harness import capture, failure_observation as f; from harness.state import Store; import sys; "
+                   "s = Store(sys.argv[1]); print(f.observe(s, 'mcp', 'FAILED', operation='discover', dispatch=False)['status'])")
+        before = self.events_file.read_bytes()
+        for place, expected in ((self.root, "DISABLED"), (self.root / "tmp/export", "DISABLED"),
+                                (self.config.parent / "runtime/1", "RECORDED")):
+            for name in ("harness", "skills/verified-improvement"):
+                shutil.copytree(PACKAGE / name, place / name, ignore=shutil.ignore_patterns("__pycache__", "benchmark"))
+            result = subprocess.run([sys.executable, "-B", "-c", program, str(self.root)], cwd=place, env=self.env,
+                                    text=True, capture_output=True)
+            self.assertEqual(result.stdout.strip(), expected, result.stderr)
+            self.assertEqual(self.events_file.read_bytes() == before, expected == "DISABLED")
 
     def launcher(self, *arguments, text=None):
         return json.loads(self.script("scripts/eng_sk.py", *arguments, text=text).stdout)

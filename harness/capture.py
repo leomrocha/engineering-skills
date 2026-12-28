@@ -397,6 +397,8 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
     setting = incidents.settings(store)
     if not setting["log"]:
         raise ValueError("the capture setting names no project log. eng_sk capture on --log FOLDER sets it")
+    if incidents.source_program(Path(store.project)):
+        raise ValueError("a program of the source files writes no entry into the project log of this project")
     from .failure_observation import recover
 
     recovery = recover(store)
