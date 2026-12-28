@@ -197,10 +197,14 @@ class StoredCheck(FileCase):
             mcp_catalog.check_file(db)
         return ['statements'], ['statements']
 
+    def open(self):
+        """A connection as the server opens it. The end of a connection with write access and a mapped file moves the change time."""
+        return closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=ro', uri=True))
+
     def new_process(self, **options):
         """The count of the checks of one call in a new process, or the text of its refusal."""
         with patch.object(mcp_catalog, 'CHECKED_FILES', {}), patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
-                patch.object(mcp_catalog, 'check_file', wraps=mcp_catalog.check_file) as check, closing(sqlite3.connect(self.path)) as db:
+                patch.object(mcp_catalog, 'check_file', wraps=mcp_catalog.check_file) as check, self.open() as db:
             try:
                 mcp_catalog.checked_capabilities(db, self.path, **options)
             except (ValueError, sqlite3.Error) as error:
@@ -226,10 +230,43 @@ class StoredCheck(FileCase):
     def test_a_restart_keeps_the_check_of_an_unchanged_file(self):
         self.stored(device=1)
         self.assertEqual(self.new_process(), 0)
-        self.stored(changed=-7)
-        self.assertEqual(self.new_process(), 0)
+        self.stored(device=5)
+        self.assertEqual(self.new_process(wait=False), 0)
+
+    def test_another_change_time_answers_at_once_and_runs_the_check_beside_the_answer(self):
         os.chmod(self.path, 0o600)              # another change time and another mode, and the same content
-        self.assertEqual(self.new_process(), 0)
+        for wait in (True, False):
+            with self.subTest(wait=wait), patch.object(mcp_catalog, 'CHECKED_FILES', {}), \
+                    patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()):
+                go, check, calls = threading.Event(), mcp_catalog.check_file, []
+                self.addCleanup(go.set)
+                with patch.object(mcp_catalog, 'check_file', lambda db, **given: (calls.append(1), go.wait(30), check(db, **given))), \
+                        self.open() as db:
+                    for _ in range(2):
+                        self.assertEqual(mcp_catalog.checked_capabilities(db, self.path, wait=wait), (['statements'], ['statements']))
+                        self.assertTrue(mcp_catalog.FILE_CHECKS.runs(self.path))
+                    go.set()
+                    mcp_catalog.FILE_CHECKS.wait([self.path])
+                    self.assertEqual(mcp_catalog.CHECKED_FILES['passed', str(self.path)], mcp_catalog.catalog_file_stamp(self.path))
+                    mcp_catalog.checked_capabilities(db, self.path, wait=wait)
+                self.assertEqual(len(calls), 1)
+
+    def test_a_damaged_file_with_its_modification_time_set_back_is_refused_after_one_check(self):
+        before = self.path.stat()
+        self.damage()
+        os.utime(self.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        for wait in (True, False):
+            with self.subTest(wait=wait), patch.object(mcp_catalog, 'CHECKED_FILES', {}), \
+                    patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
+                    patch.object(mcp_catalog, 'check_file', wraps=mcp_catalog.check_file) as check, self.open() as db:
+                mcp_catalog.checked_capabilities(db, self.path, wait=wait)
+                mcp_catalog.FILE_CHECKS.wait([self.path])
+                self.assertEqual(check.call_count, 1)
+                with self.assertRaisesRegex(ValueError, 'integrity|malformed'):
+                    mcp_catalog.checked_capabilities(db, self.path, wait=wait)
+                with self.assertRaisesRegex(ValueError, 'first check of this file' if not wait else 'integrity|malformed'):
+                    mcp_catalog.checked_capabilities(db, self.path, wait=wait)
+                mcp_catalog.FILE_CHECKS.wait([self.path])
 
     def test_a_changed_a_replaced_and_a_damaged_file_get_a_check(self):
         good = mcp_catalog.passed_check_file(self.path).read_text()
@@ -273,7 +310,7 @@ class StoredCheck(FileCase):
             go, check = threading.Event(), mcp_catalog.check_file
             self.addCleanup(go.set)
             with patch.object(mcp_catalog, 'check_file', lambda db, **given: (go.wait(30), check(db, **given))), \
-                    closing(sqlite3.connect(self.path)) as db:
+                    self.open() as db:
                 self.assertEqual(mcp_catalog.checked_capabilities(db, self.path, wait=False), (['statements'], ['statements']))
                 self.assertTrue(mcp_catalog.FILE_CHECKS.runs(self.path))
                 go.set()
@@ -284,7 +321,7 @@ class StoredCheck(FileCase):
     def test_a_damaged_file_with_an_earlier_check_is_refused_after_its_check(self):
         self.damage()
         with patch.object(mcp_catalog, 'CHECKED_FILES', {}), patch.object(mcp_catalog, 'FILE_CHECKS', mcp_catalog.FileChecks()), \
-                closing(sqlite3.connect(self.path)) as db:
+                self.open() as db:
             mcp_catalog.checked_capabilities(db, self.path, wait=False)
             mcp_catalog.FILE_CHECKS.wait([self.path])
             for text in ('integrity|malformed', 'first check of this file', 'integrity|malformed'):

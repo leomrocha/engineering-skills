@@ -997,10 +997,12 @@ def passed_check(stamp, version=FILE_CHECK_VERSION):
 
 
 def check_holds(stored, stamp, version=FILE_CHECK_VERSION, *, inode_time=False):
-    """True when a stored passed check belongs to the present content of the file (file_cache.same_file).
+    """True when a stored passed check belongs to the present file (file_cache.same_file).
 
-    check_file finds damage, and a write that damages the file moves its modification time. The seal check finds a change of
-    reviewed content, also from a program that sets the modification time back. So the seal needs inode_time."""
+    With inode_time=True the check proves the present content: only the device number can differ. Without it, the change time
+    can differ too. A new right or a new name moves it, and so does a write whose program sets the modification time back.
+    checked_capabilities then answers and lets FILE_CHECKS run check_file beside the answers. The seal check and a command
+    that states a passed check use inode_time=True."""
     return isinstance(stored, dict) and stored.get('version') == version and same_file(stored.get('stamp'), stamp, inode_time=inode_time)
 
 
@@ -1121,9 +1123,12 @@ def checked_capabilities(db, path, *, wait=True):
     check_file reads the whole file: on a file of 1 GB it takes 5 seconds from the memory cache and up to one minute
     from the disk. The call runs check_file for a file without an earlier passed check. For a changed file with an
     earlier passed check of the same inode, FILE_CHECKS runs it beside the answers. The schema checks run in the call.
-    With wait false, FILE_CHECKS runs the first check too, and the call raises FileCheckRunning until the check passed. A
-    stored passed check of the unchanged file (check_holds) saves the check. A stored passed check of an earlier content of
-    the same file lets a call with wait false answer beside the check of the present content.
+    With wait false, FILE_CHECKS runs the first check too, and the call raises FileCheckRunning until the check passed.
+
+    A stored passed check has three states. Each field except the device number is equal: no check runs. Inode, size and
+    modification time are equal and the change time differs: each call answers, and FILE_CHECKS runs the check beside the
+    answers. Another content of the same inode: a call with wait false answers beside the check. After a failed check, a
+    stored check of the last two states serves the file no more.
     """
     name = str(path)
     if wait and FILE_CHECKS.runs(path) and name not in CHECKED_FILES:
@@ -1141,11 +1146,11 @@ def checked_capabilities(db, path, *, wait=True):
             FILE_CHECKS.start(path, 'resources' not in known[1])
         return list(known[1]), list(known[2])
     stored = read_passed_check(path)
-    if check_holds(stored, stamp):
+    if check_holds(stored, stamp, inode_time=True):
         CHECKED_FILES['passed', name] = stamp
     before = known[0] if known is not None else FILE_CHECKS.earlier.get(name)
     earlier = before is not None and file_identity(before) == file_identity(stamp) is not None or (
-        not wait and name not in FILE_CHECKS.refused and passed_before(stored, stamp))
+        name not in FILE_CHECKS.refused and (check_holds(stored, stamp) or not wait and passed_before(stored, stamp)))
     # A changed file has another stamp, so its reviewed content gets the complete check in this call.
     sealed = dict(sealed=True) if check_holds(_stored_check(passed_seal_file(path)), stamp, SEAL_CHECK_VERSION, inode_time=True) else {}
     passed = earlier or CHECKED_FILES.get(('passed', name)) == stamp

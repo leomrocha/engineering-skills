@@ -41,13 +41,14 @@ def file_stamp(db):
 def same_file(stored, stamp, *, inode_time=False):
     """True when two stamps name one content of one file. A stamp holds a row for the file and a row for its write-ahead log.
 
-    A row starts with device and inode, and ends with size, modification time and change time of the inode. Each write of a
-    byte sets the modification time, and a file in the place of another file has its own inode. So inode, size and
-    modification time decide. The device number is another one after a restart, and the change time also moves for a new
-    name, a new link, a right or an extended attribute, without a change of the content.
+    A row starts with device and inode, and ends with size, modification time and change time of the inode. The device number
+    is another one after a restart, so no comparison uses it. Each write of a byte sets the modification time and the change
+    time, and a file in the place of another file has its own inode.
 
-    A program can set the modification time back after a write, and no program can set the change time. inode_time=True
-    compares each field except the device number, for a check that also has to find such a write."""
+    inode_time=True compares each field except the device number: the content is the same content. Without it, inode, size
+    and modification time decide. The change time also moves for a new name, a new link, a right or an extended attribute,
+    without a change of the content. But a program can write bytes and then set the modification time back. No program can
+    set the change time, so a pair that differs only there needs a new check beside its use."""
     def part(row):
         return row and (tuple(row[1:]) if inode_time else (row[1], row[-3], row[-2]))
     try:
