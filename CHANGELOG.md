@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.6.026
+
+- Route “give an implementation plan” as the planning goal of a compound software architecture request.
+
 ### 0.6.025
 
 - Use hyphens in [Pi command skill names](docs/harness.md#project-discovery-and-recovery) and retain underscores in Engineering Skills control commands.
