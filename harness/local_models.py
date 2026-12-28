@@ -523,20 +523,22 @@ def warm_cached_classifier(timeout=30):
     raise ValueError('cached project classifier did not become ready')
 
 
-def driver_state(run=subprocess.run):
+def driver_state(run=subprocess.run, *, root=None, seconds=1200):
     """The driver of PostgreSQL in the interpreter that the MCP registration starts, which can differ from this one.
 
-    driver is the version of psycopg, or None with the reason. install is the command that adds the driver.
-    The call changes nothing: without an environment in ROOT, uv run would make an empty one, so the call ends before it."""
-    install = ['uv', 'sync', '--locked', '--inexact', '--extra', 'postgresql', '--project', str(ROOT)]
+    driver is the version of psycopg, or None with the reason. install is the command that adds the driver. root is the package
+    that the registration names (default: ROOT). seconds is the time limit of the test, and 0 sets no limit.
+    The call changes nothing: without an environment in root, uv run would make an empty one, so the call ends before it."""
+    root = Path(root or ROOT)
+    install = ['uv', 'sync', '--locked', '--inexact', '--extra', 'postgresql', '--project', str(root)]
     result = dict(driver=None, interpreter=None, install=shlex.join(install))
-    environment = ROOT / (os.environ.get('UV_PROJECT_ENVIRONMENT') or '.venv')
+    environment = root / (os.environ.get('UV_PROJECT_ENVIRONMENT') or '.venv')
     if not environment.is_dir():
         return dict(result, reason=f'the environment {environment} is absent')
     # The start of the registration in installers/native/build.py.
-    command = ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', str(ROOT), 'python', '-B', '-c', DRIVER_TEST]
+    command = ['uv', 'run', '--no-sync', '--offline', '--no-cache', '--project', str(root), 'python', '-B', '-c', DRIVER_TEST]
     try:
-        done = run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
+        done = run(command, cwd=root, capture_output=True, text=True, timeout=seconds or None)
         if done.returncode:
             return dict(result, reason='the interpreter of the registration does not start: ' + (done.stderr or '').strip()[-500:])
         return dict(result, **json.loads(done.stdout.splitlines()[-1]))
@@ -546,34 +548,35 @@ def driver_state(run=subprocess.run):
         return dict(result, reason=f'the test of the driver failed: {error}')
 
 
-def install_driver(run=subprocess.run):
-    """Install the driver of PostgreSQL for the interpreter of driver_state. Return the installed names."""
-    before = driver_state(run)
+def install_driver(run=subprocess.run, *, root=None, seconds=9000):
+    """Install the driver of PostgreSQL for the interpreter of driver_state. Return the installed names. seconds: as in driver_state."""
+    root = Path(root or ROOT)
+    before = driver_state(run, root=root, seconds=seconds)
     if before['driver']:
         return []
-    if not (ROOT / 'uv.lock').is_file():
-        raise ValueError(f'psycopg absent, and {ROOT} holds no uv.lock file')
+    if not (root / 'uv.lock').is_file():
+        raise ValueError(f'psycopg absent, and {root} holds no uv.lock file')
     try:
-        done = run(shlex.split(before['install']), cwd=ROOT, capture_output=True, text=True, timeout=900)
+        done = run(shlex.split(before['install']), cwd=root, capture_output=True, text=True, timeout=seconds or None)
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError(f'the installation failed: {error}') from error
     if done.returncode:
         raise ValueError('the installation failed: ' + (done.stderr or 'uv sync').strip()[-500:])
-    after = driver_state(run)
+    after = driver_state(run, root=root, seconds=seconds)
     if not after['driver']:
-        raise ValueError(f"psycopg absent in {after['interpreter'] or ROOT} after uv sync: {after['reason']}")
+        raise ValueError(f"psycopg absent in {after['interpreter'] or root} after uv sync: {after['reason']}")
     return ['psycopg']
 
 
-def install(option, run=subprocess.run):
+def install(option, run=subprocess.run, *, seconds=9000):
     """Install the libraries of an option with the pinned versions of uv.lock. ValueError gives the reason of a failure.
 
-    postgresql is the driver of the knowledge server. Only a request of the user starts this installation."""
+    postgresql is the driver of the knowledge server. Only a request of the user starts this installation. seconds: as in driver_state."""
     from importlib import invalidate_caches
     from importlib.util import find_spec
 
     if option == 'postgresql':
-        return install_driver(run)
+        return install_driver(run, seconds=seconds)
     extra = {'classifier': ['--extra', 'nlp'], 'vectors': []}[option]
     absent = [name for name in LIBRARIES[option] if find_spec(name) is None]
     if not absent:
@@ -581,7 +584,7 @@ def install(option, run=subprocess.run):
     if not (ROOT / 'uv.lock').is_file():
         raise ValueError(f'{", ".join(absent)} absent, and {ROOT} holds no uv.lock file')
     try:
-        done = run(['uv', 'sync', '--inexact', *extra], cwd=ROOT, capture_output=True, text=True, timeout=900)
+        done = run(['uv', 'sync', '--inexact', *extra], cwd=ROOT, capture_output=True, text=True, timeout=seconds or None)
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError(f'the installation failed: {error}') from error
     if done.returncode:
@@ -593,12 +596,12 @@ def install(option, run=subprocess.run):
     return absent
 
 
-def get_model(name):
+def get_model(name, seconds=18000):
     """Download the absent files of a vector model in a separate process, which compares each file with its digest.
 
-    name is a name of the registry or the path of a definition file."""
+    name is a name of the registry or the path of a definition file. seconds: as in driver_state."""
     done = subprocess.run([sys.executable, '-B', str(ROOT / 'kb/vector_index.py'), 'get-model', str(name)],
-                          capture_output=True, text=True, timeout=1800)
+                          capture_output=True, text=True, timeout=seconds or None)
     if done.returncode:
         raise ValueError('the model download failed: ' + done.stderr.strip()[-500:])
 

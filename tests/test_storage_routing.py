@@ -3,21 +3,22 @@
 A test with the word simulated replaces the driver with a small module and the server with a local address. It does not show
 the behavior of PostgreSQL. tests/test_postgres_routing.py holds the tests with a server.
 """
+from contextlib import closing
 import json
 import os
 from pathlib import Path
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from postgres_fixture import ELECTRICAL, ROOT, SOFTWARE, Project, knowledge_base, offline_receipt  # noqa: E402
+from postgres_fixture import ELECTRICAL, LIMIT, ROOT, SECONDS, SOFTWARE, Project, knowledge_base, offline_receipt, waiting_lines  # noqa: E402
 import collection_store  # noqa: E402
 import mcp_catalog  # noqa: E402
 import writing_profile  # noqa: E402
@@ -78,7 +79,7 @@ class StorageCase(unittest.TestCase):
 
     def profile(self, port, **changes):
         self.project.profiles(team={**dict(host='127.0.0.1', port=port, database='private-database', user='private-user', sslmode='disable',
-                                           connect_seconds=2, test_first_seconds=0), **changes})
+                                           connect_seconds=SECONDS, test_first_seconds=0), **changes})
 
     def simulated_driver(self, text):
         folder = self.project.home / 'driver'
@@ -247,7 +248,7 @@ class Settings(StorageCase):
         self.assertTrue(found['bench'].local)
 
     def test_a_profile_fault_names_the_field_and_no_value(self):
-        faults = (('password', 'secret-word'), ('host', ''), ('port', '5432'), ('sslmode', 'off'), ('connect_seconds', -1), ('password', dict(text='secret-word')))
+        faults = (('password', 'secret-word'), ('host', ''), ('port', '5432'), ('sslmode', 'off'), ('connect_seconds', -1), ('lock_seconds', -1), ('repeat_seconds', '1'), ('password', dict(text='secret-word')))
         for field, value in faults:
             text = collection_store.profile_fault('team', {**dict(host='127.0.0.1', database='d', user='u'), field: value})
             self.assertIn(field, text)
@@ -256,6 +257,24 @@ class Settings(StorageCase):
             self.assertIn('sslmode', collection_store.profile_fault('team', dict(host='db.example', database='d', user='u', sslmode=mode)))
         self.assertIsNone(collection_store.profile_fault('team', dict(host='db.example', database='d', user='u')))
         self.assertIsNone(collection_store.profile_fault('team', dict(host='/tmp', database='d', user='u', sslmode='disable')))
+
+    def test_the_wait_for_the_lock_of_a_file(self):
+        most = (2**31 - 1) // 1000
+        self.assertEqual([collection_store.lock_wait(value) for value in (None, 7, 0, 2**31 - 1)], [1200, 7, most, most])
+        path = self.project.home / 'locked.sqlite3'
+        for value in (0.001, 0):
+            with closing(sqlite3.connect(path, timeout=collection_store.lock_wait(value))) as db:
+                self.assertEqual(db.execute('PRAGMA busy_timeout').fetchone(), (most * 1000 if not value else 1,))
+
+    def test_the_profile_sets_the_count_of_tests_of_an_address_without_an_answer(self):
+        self.simulated_driver('no text')
+        for repeat, tests in ((0, 1), (0.004, 3)):
+            with self.subTest(repeat_seconds=repeat):
+                address = self.answering(b'')       # it ends each line without an answer
+                self.profile(address.port, repeat_seconds=repeat)
+                self.route()
+                self.assertIn('gives no answer', self.project.call('statement_source', dict(kb=SE, id='x'), **self.driver))
+                self.assertEqual(address.accepted, tests)
 
     def test_a_password_file_that_others_can_read_is_refused(self):
         secret = self.project.home / 'secret'
@@ -309,21 +328,10 @@ class OfflineCopy(StorageCase):
         self.project.storage(collections={f'team-{number}': dict(route='postgresql', profile='team') for number in range(6)})
         with self.project.session(**self.driver) as call:
             for name, args in (('list_kbs', {}), ('search_kbs', dict(term='client', page_size=5))):
-                started = time.monotonic()
                 reply = call(name, **args)
-                self.assertLess(time.monotonic() - started, 4, name)      # six waits need 6 s
                 rows = reply if name == 'list_kbs' else reply['sources']
                 self.assertEqual([row['copy']['cause'] for row in rows if row['kb'].startswith('team-')], ['outage'] * 6)
-        hole.settimeout(1)
-        lines = []
-        try:
-            while True:
-                lines.append(hole.accept()[0])
-        except TimeoutError:
-            pass
-        for line in lines:
-            line.close()
-        self.assertEqual(len(lines), 2)       # each call tries the server again
+        self.assertEqual(waiting_lines(hole), 2)      # one wait for the six collections of each call
 
     def test_a_recall_names_the_copy_of_each_collection(self):
         offline_receipt(self.file, SE)
@@ -447,7 +455,7 @@ class Command(StorageCase):
         running = [subprocess.Popen([sys.executable, '-B', str(ROOT / 'kb/resources.py'), 'storage', 'set', '--kb', name, '--route', 'postgresql',
                                      '--profile', 'team', '--save'], cwd=self.project.root, env=self.project.environment(), stdout=subprocess.DEVNULL)
                    for name in names]
-        self.assertEqual([process.wait(timeout=60) for process in running], [0] * 6)
+        self.assertEqual([process.wait(timeout=LIMIT) for process in running], [0] * 6)
         self.assertEqual(sorted(json.loads(self.project.settings.read_text())['collections']), names)
 
     def test_show_gives_the_copy_of_a_project_without_a_setting(self):

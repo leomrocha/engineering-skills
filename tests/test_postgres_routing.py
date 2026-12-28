@@ -9,12 +9,12 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
-import time
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import postgres_fixture as fixture  # noqa: E402
+import postgres_store  # noqa: E402
 import search_index  # noqa: E402
 
 SE = 'software-engineering'
@@ -379,9 +379,17 @@ class Outage(ServerCase):
         """The project reads through a line that forwards nothing after a statement with the mark."""
         relay = fixture.SilentRelay((self.server.host, self.server.port), mark)
         self.addCleanup(relay.close)
-        self.team(port=relay.port, connect_seconds=2, statement_seconds=1, test_first_seconds=0)
+        self.team(port=relay.port, connect_seconds=fixture.SILENCE, statement_seconds=fixture.SILENCE, test_first_seconds=0)
         self.route(**entry)
         return relay
+
+    def waited_once(self, relay, lines):
+        """The call waited for one statement and then for one test of the address, and it opened no further line.
+
+        lines: the logins before the silence, each with a test of the address on a line of its own. The statement with the mark
+        reached the server, so the test of the address is the one message after it beside the ends of the lines."""
+        end = b'X\0\0\0\4'
+        self.assertEqual((relay.accepted, [part for part in relay.unheard if part != end]), (2 * lines + 1, [postgres_store.SSL_REQUEST]))
 
     def test_a_silent_line_at_the_opening_gives_the_offline_copy(self):
         file = self.project.root / 'copy.sqlite3'
@@ -389,34 +397,31 @@ class Outage(ServerCase):
         fixture.offline_receipt(file, SE)
         relay = self.silent(b'kb_collection', route='postgresql-or-offline-copy', offline_copy='copy.sqlite3')
         with self.session() as call:
-            started = time.monotonic()
             reply = call('statement_source', kb=SE, id='st-pool')
-            self.assertLess(time.monotonic() - started, 15)       # 3 s for the statement and 2 s for the address
+            self.waited_once(relay, 1)
             self.assertEqual((reply['copy']['name'], reply['copy']['cause']), ('offline_copy', 'outage'))
-            self.assertIn('gave no answer to a statement within 3 s', reply['copy']['reason'])
+            self.assertIn(f'gave no answer to a statement within {2 * fixture.SILENCE:g} s', reply['copy']['reason'])
             self.assertEqual(call('statement_source', kb='bench', id='st-fuse')['result']['statement_id'], 'st-fuse')
             relay.mark = b'no statement holds this text'
             relay.silent.clear()
             self.assertEqual(call('statement_source', kb=SE, id='st-pool')['copy']['name'], 'postgresql')
 
     def test_a_silent_line_during_a_search_ends_one_source_only(self):
-        self.silent(b'x.text')
+        relay = self.silent(b'x.text')
         with self.session() as call:
-            started = time.monotonic()
             found = call('search_kbs', term='fuse', page_size=5)
-            self.assertLess(time.monotonic() - started, 15)
+        self.waited_once(relay, 1)
         states = {row['kb']: row for row in found['sources']}
         self.assertEqual((states[SE]['outcome'], states[SE]['cause'], states['bench']['outcome']), ('incomplete', 'outage', 'complete_with_results'))
         self.assertIn('bench', {row['kb'] for row in found['matches']})
 
     def test_a_silent_server_costs_one_wait_for_the_open_lines(self):
-        self.silent(b'x.text')
+        relay = self.silent(b'x.text')
         self.project.storage(collections={alias: dict(route='postgresql', profile='team', collection=collection) for alias, collection in (
             (SE, SE), ('units', 'team/units'), ('other', 'plain'))})
         with self.session() as call:
-            started = time.monotonic()
             found = call('search_kbs', term='fuse', sources=[SE, 'units', 'other'], page_size=5)
-            self.assertLess(time.monotonic() - started, 9)        # three waits need 9 s and more
+        self.waited_once(relay, 3)
         self.assertEqual([row['outcome'] for row in found['sources']], ['incomplete'] * 3)
 
     def test_a_long_statement_of_an_answering_server_is_no_outage(self):
@@ -425,7 +430,7 @@ class Outage(ServerCase):
         self.server.db.execute('ALTER TABLE slow.kb_search_text RENAME TO texts; '
                                'CREATE VIEW slow.kb_search_text AS SELECT kind,id,field,text||(pg_sleep(1))::text AS text FROM slow.texts')
         self.server.allow(self.reader, 'slow')
-        self.team(connect_seconds=2, statement_seconds=1)
+        self.team(statement_seconds=1)
         self.route(collection='slow')
         state = self.call('search_kbs', term='pool', sources=[SE], page_size=5)['sources'][0]
         self.assertEqual((state['outcome'], state['cause']), ('incomplete', 'server'))

@@ -143,6 +143,18 @@ class RuleVersions(unittest.TestCase):
         with self.subTest('an end date of the source stays'):
             self.assertEqual(self.answers({1: (None, '2025-06-01', 'active'), 2: ('2026-01-01', None, 'active')}, {1: [], 2: []}, (1,)), {1: '2025-06-01'})
 
+    def test_an_earlier_version_with_its_own_later_end_date_ends_with_the_first_later_version_that_the_project_uses(self):
+        stored = {1: (None, '2026-12-31', 'active'), 2: ('2026-06-01', None, 'active'), 3: ('2026-09-01', None, 'active')}
+        published = {1: [], 2: [], 3: [2]}
+        for active, wanted in (((1,), {1: '2026-12-31'}), ((1, 2), {1: '2026-06-01', 2: None}), ((1, 3), {1: '2026-09-01', 3: None}),
+                               ((1, 2, 3), {1: '2026-06-01', 2: '2026-09-01', 3: None})):
+            with self.subTest(active=active):
+                self.assertEqual(self.answers(stored, published, active), wanted)
+        with self.subTest('version 2 was published before version 1'):
+            self.assertEqual(self.answers({1: (None, None, 'active'), 2: ('2026-06-01', None, 'active')}, {1: [], 2: []}, (1, 2)), {1: '2026-06-01', 2: None})
+        with self.subTest('a withdrawn version answers at no date, so the own end date of the source holds'):
+            self.assertEqual(self.answers({1: (None, '2026-12-31', 'active'), 2: ('2026-06-01', None, 'withdrawn')}, {1: [], 2: []}, (1, 2)), {1: '2026-12-31'})
+
     def test_a_withdrawn_version_ends_an_earlier_one_only_in_a_project_that_used_it(self):
         stored, published = {1: (None, '2026-01-01', 'active'), 2: ('2026-01-01', None, 'withdrawn')}, {1: [], 2: [1]}
         self.assertEqual(self.answers(stored, published, (1,)), {1: None})
@@ -152,12 +164,12 @@ class RuleVersions(unittest.TestCase):
 class Rights(unittest.TestCase):
     def test_a_stated_restriction_and_other_terms(self):
         rows = lambda *rights: dict(src_edition_evidence=[dict(rights_json=json.dumps(value)) for value in rights])
-        for rights in (dict(redistribution=False), dict(status='restricted'), dict(redistribution='not permitted'), dict(licence='Internal use only.'),
+        for rights in (dict(redistribution=False), dict(status='restricted'), dict(redistribution='not permitted'), dict(redistribution='none'), dict(licence='Internal use only.'),
                        dict(rights_notice='This file must not be redistributed.'), dict(rights=dict(terms=['No redistribution without a contract']))):
             with self.subTest(rights):
                 self.assertTrue(publication.restricted(rows(dict(licence='CC0-1.0'), rights)))
         for rights in (dict(status='unknown'), dict(licence='CC-BY-4.0'), dict(redistribution=True), dict(licence='CC0-1.0', note='There is no redistribution restriction.'), dict(licence='Redistribution and use are permitted.'), {},
-                       dict(rights='All rights reserved.')):
+                       dict(rights='All rights reserved.'), dict(redistribution=None), dict(rights=dict(distribution=None, redistributable=[None]), status=None)):
             with self.subTest(rights):
                 self.assertFalse(publication.restricted(rows(rights)))
         self.assertFalse(publication.restricted(rows()))
@@ -248,8 +260,8 @@ class ReleaseTests(PublicationCase):
         self.server_change("UPDATE {}.kb_inference_rule SET action='Wait 99 s.' WHERE version=2")
         self.assertNotIn('Wait 99 s.', self.rules('retry')[0])
 
-    def dated(self, day, project=None):
-        found = self.ask('find_rules', project, task='retry', as_of=day)['result']
+    def dated(self, day, project=None, task='retry'):
+        found = self.ask('find_rules', project, task=task, as_of=day)['result']
         return [row['action'] for entry in found['entries'] for row in entry['rules']]
 
     def version(self, number, start):
@@ -268,6 +280,23 @@ class ReleaseTests(PublicationCase):
         self.assertEqual([self.dated(day) for day in ('2026-01-15', '2026-06-01')], [['Wait 1 s.'], ['Wait 30 s.']])
         self.use(second)
         self.assertEqual([self.dated(day) for day in ('2025-06-01', '2026-01-15', '2026-06-01')], [['Wait 1 s.'], ['Wait 20 s.'], ['Wait 30 s.']])
+
+    def test_a_version_with_its_own_later_end_date_gives_one_version_at_each_date(self):
+        add(self.file, rules=[rule('pool', 1, 'Wait 1 s.', 'pool', valid_until='2026-12-31')])
+        first = self.publish(self.select(rules=[dict(rule_id='rule:pool', version=1)]))['publication_id']
+        add(self.file, rules=[rule('pool', 2, 'Wait 2 s.', 'pool', valid_from='2026-06-01')])
+        seen = self.preview(self.select(rules=[dict(rule_id='rule:pool', version=2)]))
+        self.assertIn('rule:rule:pool:1 ends on 2026-06-01 in each project that uses this version. Its own end date 2026-12-31 stays in the collection',
+                      self.row(seen, 'rule:rule:pool:2')['effects'])
+        second = self.publish(self.select(rules=[dict(rule_id='rule:pool', version=2)]), release=seen['release'])['publication_id']
+        days = ('2026-05-01', '2026-08-01', '2027-02-01')
+        self.use(first)
+        self.assertEqual([self.dated(day, task='pool') for day in days], [['Wait 1 s.'], ['Wait 1 s.'], []])
+        self.use(second)
+        self.assertEqual([self.dated(day, task='pool') for day in days], [['Wait 1 s.'], ['Wait 2 s.'], ['Wait 2 s.']])
+        self.publish(self.select(withdraw=dict(publication=second)))
+        self.assertEqual([self.dated(day, task='pool') for day in days], [['Wait 1 s.'], ['Wait 1 s.'], []])
+        self.assertEqual(self.sql(f"SELECT valid_until FROM {self.schema()}.kb_inference_rule WHERE rule_id='rule:pool' AND version=1"), [('2026-12-31',)])
 
     def test_a_withdrawal_of_a_version_that_a_project_never_used_keeps_its_earlier_version(self):
         self.use(self.first['publication_id'])

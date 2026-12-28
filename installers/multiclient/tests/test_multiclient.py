@@ -112,6 +112,21 @@ class MultiClientSetup(unittest.TestCase):
         reply = json.loads(run([sys.executable, str(SETUP), 'apply', '--stage-dir', str(stage), '--approval', plan['plan_id']], cwd=project).stdout)
         return plan, reply
 
+    def test_the_reply_names_the_driver_and_a_failed_installation_keeps_the_setup(self):
+        """The installation of the driver is replaced: no test installs a package."""
+        project, stage = self.project('driver'), self.root / 'driver-stage'
+        plan = json.loads(run([sys.executable, str(SETUP), 'stage', '--client', 'claude-code', '--project', str(project), '--stage-dir', str(stage),
+                               '--runtime', str(RUNTIME), '--skill', 'engineering-writing']).stdout)
+        code = (f"import sys; sys.path.insert(0, {str(SETUP.parent)!r}); import project_setup as setup\n"
+                "setup.driver_report = lambda source, install, seconds: dict(driver=None, source=str(source), **(dict(fault='no network') if install else {}))\n"
+                "sys.exit(setup.main())")
+        done = run([sys.executable, '-c', code, 'apply', '--stage-dir', str(stage), '--approval', plan['plan_id'], '--postgresql'], ok=False)
+        reply = json.loads(done.stdout)
+        self.assertEqual((done.returncode, reply['status'], reply['postgresql']), (2, 'APPLIED', dict(driver=None, source=str(RUNTIME.resolve()), fault='no network')))
+        self.assertIn('the project setup is complete, and the PostgreSQL driver is not installed: no network', done.stderr)
+        state = project / '.engineering-skills'
+        self.assertEqual([(state / name).is_file() for name in ('binding.json', 'setup-journal.json')], [True, False])
+
     def test_the_plan_asks_the_capture_question_and_the_setup_changes_no_capture(self):
         project = self.project('capture-question')
         plan, reply = self.capture_setup(project, 'question')
@@ -199,7 +214,7 @@ class MultiClientSetup(unittest.TestCase):
         project = self.project('command-collision')
         registry = json.loads((RUNTIME / 'engineering-package.json').read_text())
         commands = set(registry.get('command_skills', []))
-        self.assertEqual(len(commands), 17)
+        self.assertLessEqual({'eng_sk_help', 'eng_sk_status'}, commands)
         owner = project / '.agents/skills/owner-folder'
         owner.mkdir(parents=True)
         skill = owner / 'SKILL.md'

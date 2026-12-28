@@ -106,7 +106,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
      "sslrootcert": "/absolute/path/ca.pem", "password": {"file": "/absolute/path/password"}}}}
    ```
 
-   `password` names a file or a variable (`{"env": "NAME"}`). The password file needs the mode 600. Defaults: `port` 5432, `schema` `engineering_skills`, `sslmode` `verify-full`, `connect_seconds` 10, `statement_seconds` 30. The value 0 sets no limit. `test_first_seconds` 1 and `test_most_seconds` 60 give the waits between two tests of a server without an answer. With `test_first_seconds` 0 each call tests the server.
+   `password` names a file or a variable (`{"env": "NAME"}`). The password file needs the mode 600. Defaults: `port` 5432, `schema` `engineering_skills`, `sslmode` `verify-full`, `connect_seconds` 10, `statement_seconds` 30. `lock_seconds` 1200 limits the wait of a command for another writer of the collection, and for another program that locks its SQLite file. The value 0 sets no limit. `repeat_seconds` 0.4 is the time between the first and the third test of an address without an answer in one call, and 0 gives one test. `test_first_seconds` 1 and `test_most_seconds` 60 give the waits between two tests of a server without an answer. With `test_first_seconds` 0 each call tests the server.
 
    `connect_seconds` limits the address test and the login, about this time together. The server stops a statement after `statement_seconds`, or earlier at the time limit of a search. The client waits `connect_seconds` longer (10 when the value is 0). Then it ends the line, and the cause is `outage`. With `statement_seconds` 0 the client waits without a limit on a line that stays open.
 
@@ -255,7 +255,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/resources.py storage accept --kb software-engineering --save
    ```
 
-   The state stands in the folder `engineering-skills/storage` of `XDG_STATE_HOME` (default `~/.local/state`), with the mode 600. It holds no address and no role. A runtime of an earlier version refuses a `storage.json` with `permitted_age_hours` and a profile with `test_first_seconds` or `test_most_seconds`: remove these keys before a return to it.
+   The state stands in the folder `engineering-skills/storage` of `XDG_STATE_HOME` (default `~/.local/state`), with the mode 600. It holds no address and no role. A runtime of an earlier version refuses a `storage.json` with `permitted_age_hours` and a profile with `test_first_seconds`, `test_most_seconds`, `lock_seconds` or `repeat_seconds`: remove these keys before a return to it.
 
 
 11. **Publish selected records to a shared collection.**
@@ -279,7 +279,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    - `prerequisites`: each thing that a member needs and the release does not hold. The command adds none of them. A private premise below a selected fact holds this fact. A required library that your project holds, and that neither the package nor the collection holds, has the state `not_selected` and holds nothing: publish it too, or the receiver gets a library without it.
    - `private_text`: the place of a private path, address or key. The member is held, and the reply shows no text.
    - `withheld`: a text that stays in the project. The text of a passage goes out when the selection names the passage, and the text of a statement when it names the statement and the passage.
-   - A restricted source: the text of a passage or a statement is held when `rights` states a restriction. Examples: `"redistribution": false`, `"status": "restricted"` or the words `internal use only`. A fact, a rule or a meaning of this source names the restriction in `effects`. The command judges no other licence text: read `rights`.
+   - A restricted source: the text of a passage or a statement is held when `rights` states a restriction. Examples: `"redistribution": false`, `"status": "restricted"` or the words `internal use only`. A fact, a rule or a meaning of this source names the restriction in `effects`. The value null states no restriction. The command judges no other licence text: read `rights`.
    - `sets`: the members that a separate selection can publish. The command never makes a release smaller.
    - `audience`: the check with the identity of each reader. A profile without a connection gives `UNKNOWN`, and a role without a profile `UNDETERMINED`. The check runs again after the write. A reader that cannot read a member gives `FAIL` with `not_visible`, and `flags` then gives `FAIL` too. The publication is complete, and the exit code is 0.
 
@@ -300,6 +300,8 @@ A project reads its collections from SQLite files. A project without `.engineeri
    ```
 
    A published rule is an inactive candidate in each project, and it answers no question. `find_rules` then gives the count `inactive_candidates`. `activate` lets the rules of one publication answer in this project. `.engineering-skills/activations.json` keeps the choice with the SHA-256 of each rule: another text or version is a new candidate. A rule version ends in this project with the first later version that the project uses. An activation gives no right on the server. A rule of `switch`, `stage` or `load` needs no activation. `received --save` writes the shared members of a subject library below `engineering-libraries/imported/`. `collection_load.py export` and `switch --to sqlite` name the rules without an activation in `inactive_candidates`: the file holds them, and they answer in a project that uses the file without its receipt, or after the switch. A runtime of an earlier version shows a published rule as active.
+
+   The earlier version ends at the start of this later version. An earlier end date that the source gives stays. When the own end date of the source is later than this start, the collection keeps it, and it holds again after a withdrawal of the later version.
 
    `received` shows the records that your role can read. The server cannot check the right to a removed record, so the list leaves its withdrawal out.
 

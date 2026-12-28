@@ -3,9 +3,14 @@
 The server tests need ENG_SK_TEST_POSTGRES (HOST:PORT) and ENG_SK_TEST_POSTGRES_PASSWORD_FILE of a disposable server, and
 psycopg 3 on the path. Each run creates its own database and roles, and removes them. Server.load writes rows without the
 product code: it is the independent writer for the tests of the reader.
+
+ENG_SK_TEST_SECONDS sets each time limit of these tests: 30 by default for a connection and for a statement, and 40 times this
+value for a process or a thread. 0 sets no limit. The counts and the replies decide a test, and its elapsed time decides nothing.
 """
+import contextlib
 from contextlib import closing
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -19,6 +24,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT / 'kb'),) if entry not in sys.path]
 ADDRESS = os.environ.get('ENG_SK_TEST_POSTGRES')
 SECRET = os.environ.get('ENG_SK_TEST_POSTGRES_PASSWORD_FILE')
+SECONDS = float(os.environ.get('ENG_SK_TEST_SECONDS') or 30)
+LIMIT = SECONDS * 40 or None            # for a process or a thread
+SILENCE = (SECONDS or 30) / 3           # a test of an address or a line that never answers waits until this limit ends
 TABLES = {'source_document': 'document_id issuer title', 'document_edition': 'edition_id document_id revision publication_type url',
           'document_section': 'section_id edition_id locator',
           'source_statement': 'statement_id section_id statement_kind statement_text scope limits status acquisition',
@@ -84,6 +92,10 @@ class Project:
         self.complete = self.data / 'kb/software-engineering/ontology.sqlite3'
         self.sample = self.complete.with_name('mini-ontology.sqlite3')
         self.settings = self.root / '.engineering-skills/storage.json'
+        # The classifier is on by default. Its process stays for hours after the last request, one for each disposable project.
+        models = self.home / 'config/engineering-skills/local-models.json'
+        models.parent.mkdir(parents=True)
+        models.write_text(json.dumps(dict(classifier=False, vectors=False)))
 
     def storage(self, **settings):
         self.settings.write_text(json.dumps(dict(version=1, **settings)))
@@ -104,7 +116,7 @@ class Project:
 
     def run(self, script, *args, **environment):
         return subprocess.run([sys.executable, '-B', str(ROOT / script), *args], cwd=self.root, env=self.environment(**environment),
-                              text=True, capture_output=True, timeout=120)
+                              text=True, capture_output=True, timeout=LIMIT)
 
     def command(self, *args, **environment):
         """The object that kb/resources.py storage prints."""
@@ -118,7 +130,7 @@ class Project:
         if not (self.root / '.git').exists():
             subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
         done = subprocess.run([sys.executable, '-B', '-c', RECALL, str(ROOT), str(self.catalog), str(self.data), 'recall', text, *options],
-                              cwd=self.root, env=self.environment(**environment), text=True, capture_output=True, timeout=120)
+                              cwd=self.root, env=self.environment(**environment), text=True, capture_output=True, timeout=LIMIT)
         return json.loads(done.stdout)
 
     def statistics(self, **environment):
@@ -162,7 +174,7 @@ class Session:
         return self
 
     def __exit__(self, *_):
-        _, self.errors = self.process.communicate(timeout=60)
+        _, self.errors = self.process.communicate(timeout=LIMIT)
 
 
 class Relay:
@@ -210,17 +222,31 @@ class Relay:
             line.close()
 
 
+def waiting_lines(listener):
+    """The count of the lines that clients opened to a listener that accepted none of them. The call accepts and closes them."""
+    listener.setblocking(False)
+    count = 0
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            listener.accept()[0].close()
+            count += 1
+    return count
+
+
 class SilentRelay(Relay):
     """A relay that forwards nothing more, in both directions, after a client message with the mark. Its lines stay open."""
 
     def __init__(self, target, mark):
         self.mark, self.silent = mark, threading.Event()
+        self.unheard = []       # the client messages after the silence
         super().__init__(target)
 
     def forward(self, source, sink):
         try:
             while part := source.recv(65536):
                 if self.silent.is_set():
+                    if source.getpeername() != self.target:
+                        self.unheard.append(part)
                     continue
                 sink.sendall(part)
                 if self.mark in part:
@@ -275,11 +301,11 @@ class Door(Relay):
 
 
 def connect(database='postgres'):
-    """A connection of the owner of the test server. An address without an answer ends after 10 seconds."""
+    """A connection of the owner of the test server. An address without an answer ends after SECONDS."""
     import psycopg
     host, _, port = ADDRESS.rpartition(':')
-    return psycopg.connect(host=host, port=int(port), user='postgres', dbname=database, sslmode='disable', autocommit=True, connect_timeout=10,
-                           password=Path(SECRET).read_text().strip())
+    return psycopg.connect(host=host, port=int(port), user='postgres', dbname=database, sslmode='disable', autocommit=True,
+                           connect_timeout=math.ceil(SECONDS) or 2**31 - 1, password=Path(SECRET).read_text(encoding='utf-8').strip())
 
 
 def server_reason():
@@ -291,15 +317,25 @@ def server_reason():
     except ImportError:
         return 'psycopg 3 is not on the path'
     try:
-        connect().close()
-    except ValueError:
-        return 'ENG_SK_TEST_POSTGRES names no HOST:PORT'
-    except psycopg.Error as error:
-        from postgres_store import connection_fault
-        silent = connection_fault('test', error).cause == 'outage'
-        return 'the server of ENG_SK_TEST_POSTGRES ' + ('gives no answer' if silent else 'refuses the login')
+        Path(SECRET).read_text(encoding='utf-8')
+    except UnicodeDecodeError:
+        return 'the file of ENG_SK_TEST_POSTGRES_PASSWORD_FILE is no UTF-8 text'
     except OSError:
         return 'ENG_SK_TEST_POSTGRES_PASSWORD_FILE names no readable file'
+    host, _, port = ADDRESS.rpartition(':')
+    if not host or not port.isdecimal() or not 0 < int(port) < 65536:
+        return 'ENG_SK_TEST_POSTGRES names no HOST:PORT'
+    try:
+        socket.getaddrinfo(host, int(port), type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError):
+        return 'this computer finds no address for the host of ENG_SK_TEST_POSTGRES'
+    try:
+        connect().close()
+    except (psycopg.Error, OSError) as error:
+        from postgres_store import connection_fault
+        cause = connection_fault('test', error).cause
+        return 'the server of ENG_SK_TEST_POSTGRES ' + {
+            'outage': 'gives no answer', 'authentication': 'refuses the login'}.get(cause, f'refuses the connection (cause: {cause})')
     return None
 
 
@@ -381,4 +417,4 @@ class Server:
         secret.write_text(self.word + '\n')
         secret.chmod(0o600)
         return {**dict(host=self.host, port=self.port, database=self.database, user=role, sslmode='disable', password=dict(file=str(secret)),
-                       connect_seconds=5), **changes}
+                       connect_seconds=SECONDS, statement_seconds=SECONDS), **changes}

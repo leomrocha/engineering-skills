@@ -5,7 +5,7 @@ import argparse, base64, contextlib, datetime, fcntl, hashlib, json, logging, os
 from pathlib import Path
 
 from bind_runtime import (version_key, read_manifest, stage_runtime, tree_hash, digest_files, sha_file, code_digests,
-                          data_root_state, installed_name)
+                          data_root_state, installed_name, driver_report, add_driver_options)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -492,7 +492,7 @@ def plan_stage(args) -> None:
     shutil.copy2(HERE / 'run.py', stage_dir / 'run.py')
     print(json.dumps(plan, indent=2))
 
-def apply_stage(args) -> None:
+def apply_stage(args) -> int:
     stage = Path(args.stage_dir).resolve()
     plan_path = stage / 'plan.json'
     plan = json.loads(plan_path.read_text())
@@ -643,18 +643,26 @@ def apply_stage(args) -> None:
         raise
     if helper_replaced:
         log_info('runtime helper replaced with the current version')
-    report_applied(project, plan, getattr(args, 'data_project', None))
+    return report_applied(project, plan, getattr(args, 'data_project', None), getattr(args, 'postgresql', False), getattr(args, 'postgresql_seconds', None))
 
-def report_applied(project: Path, plan: dict, data_project=None) -> None:
-    """Print the result. data_project is the project of the owner when project is the preparation folder of an update."""
+def report_applied(project: Path, plan: dict, data_project=None, install_driver=False, seconds=None) -> int:
+    """Print the result, and return the exit code. data_project is the project of the owner when project is the preparation folder of an update.
+
+    A failed installation of the PostgreSQL driver keeps the finished setup and gives the exit code 2."""
     data = data_root_state(Path(data_project or project), project / plan['runtime_relative'])
     capture = set_capture(project, plan)
+    driver = {} if data_project else driver_report(Path(plan['runtime_source']), install_driver, seconds)
     print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
                       'command_skill_conflicts': plan.get('command_skill_conflicts', []),
-                      'instruction': plan['instruction_file'], 'activation': plan['activation_note'], 'data': data, 'capture': capture}, indent=2))
+                      'instruction': plan['instruction_file'], 'activation': plan['activation_note'], 'data': data, 'capture': capture,
+                      **({} if data_project else {'postgresql': driver})}, indent=2))
     log_info(data['message'])
+    if driver.get('fault'):
+        log_info(f"the project setup is complete, and the PostgreSQL driver is not installed: {driver['fault']}")
+        return 2
+    return 0
 
-def apply_or_resume(args) -> None:
+def apply_or_resume(args) -> int:
     """Apply a plan. After a stop in the middle of the same plan, restore the earlier files first."""
     plan = json.loads((Path(args.stage_dir) / 'plan.json').read_text())
     project = Path(plan['project'])
@@ -666,11 +674,10 @@ def apply_or_resume(args) -> None:
     if journal and plan['status'] == 'APPLIED':
         # The stop came after the last managed write.
         (project / JOURNAL).unlink()
-        report_applied(project, plan, getattr(args, 'data_project', None))
-        return
+        return report_applied(project, plan, getattr(args, 'data_project', None), getattr(args, 'postgresql', False), getattr(args, 'postgresql_seconds', None))
     if journal:
         report_recovery(project, journal, roll_back(project, journal))
-    apply_stage(args)
+    return apply_stage(args)
 
 def report_kept(kept: list[dict]) -> None:
     for row in kept:
@@ -860,7 +867,7 @@ def apply_disable(args) -> None:
 def main() -> int:
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest='cmd',required=True)
     p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage);add_command_skill_options(p);add_capture_option(p)
-    p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_or_resume)
+    p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);add_driver_options(p);p.set_defaults(fn=apply_or_resume)
     p=sub.add_parser('stage-disable');p.add_argument('--project',required=True);p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--stage-dir',required=True);p.set_defaults(fn=preview_disable)
     p=sub.add_parser('apply-disable');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_disable)
     p=sub.add_parser('recover',help='Restore the files of a project after a setup that stopped before its end');p.add_argument('--project',required=True);p.set_defaults(fn=recover)
@@ -877,13 +884,13 @@ def main() -> int:
                     raise ValueError('recover the interrupted project update first')
                 if args.cmd == 'apply-disable':
                     refuse_interrupted_setup(project)
-                args.fn(args)
+                code = args.fn(args)
             finally:
                 os.close(descriptor)
         else:
             refuse_interrupted_setup(Path(args.project).resolve())
-            args.fn(args)
+            code = args.fn(args)
     except Exception as e: print(f'project setup failed: {e}',file=sys.stderr); return 2
-    return 0
+    return code or 0
 
 if __name__ == '__main__': raise SystemExit(main())

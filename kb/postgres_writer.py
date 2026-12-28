@@ -19,7 +19,7 @@ import threading
 
 from annotation_schema import public_annotations
 from collection_store import StoreFault
-from postgres_store import Session, driver, probe, statement_fault
+from postgres_store import Session, driver, milliseconds, probe, statement_fault
 from search_index import _normalize
 import sqlite_forms
 from sqlite_forms import lite
@@ -28,7 +28,6 @@ ROOT = Path(__file__).resolve().parent
 SETTING = 'engineering_skills.generation'
 REVISION = 'engineering_skills.revision'
 LATE = 'ES001'
-LOCK_SECONDS = 120
 # The tables of a collection schema that hold no record of the file.
 OWN_TABLES = ('kb_search_text', 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
               'kb_operation', 'kb_publication', 'kb_publication_member')
@@ -344,7 +343,7 @@ class WriteSession(Session):
     opening = 'SET default_transaction_read_only=off'
 
     def __init__(self, profile, collection, schema=None, generation=None):
-        self.collection, self.schema, self.generation, self.broken, self.lock_seconds = collection, schema, generation, None, LOCK_SECONDS
+        self.collection, self.schema, self.generation, self.broken, self.lock_seconds = collection, schema, generation, None, profile['lock_seconds']
         super().__init__(profile)
         self.db.prepare_threshold = 5
         psycopg = driver()
@@ -463,7 +462,7 @@ class WriteSession(Session):
         self.run('BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE')
         try:
             before, self.seconds = self.seconds, None
-            self.run(f"SET LOCAL statement_timeout={max(1, round(self.lock_seconds * 1000))}")
+            self.run(f"SET LOCAL statement_timeout={milliseconds(self.lock_seconds)}")
             self.run('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [f"{self.profile['schema']} {self.collection}"])
             self.run('SET LOCAL statement_timeout TO DEFAULT')
             self.seconds = before

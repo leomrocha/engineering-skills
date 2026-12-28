@@ -191,9 +191,11 @@ uv run --offline --no-sync python -B scripts/run_tests.py --server --list
 uv run --offline --no-sync python -B scripts/run_tests.py --server --jobs 6
 ```
 
-The last line of counts names the server tests that ran, passed, failed and skipped. Exit code 0 means that each selected test ran and passed. A skip gives exit code 1, and the report names its reason: absent variables, an absent driver, a server without an answer or a refused login. Report these tests as "did not run". Correct the named cause, and run the same command again. A module joins the selection when it uses `server_reason` of `tests/postgres_fixture.py`, uses `benchmarks/server_search.py` or imports a selected module.
+The last line of counts names the server tests that ran, passed, failed and skipped. Exit code 0 means that each selected test ran and passed. A skip gives exit code 1, and the report names its reason: absent variables, an absent driver, an address without a port, a host without a network address, an unreadable password file, a server without an answer or a refused login. Report these tests as "did not run". Correct the named cause, and run the same command again. A module joins the selection when it uses `server_reason` of `tests/postgres_fixture.py`, uses `benchmarks/server_search.py` or imports a selected module.
 
-The MCP registration can start another interpreter than your shell. `driver_state` in `harness/local_models.py` gives the version of `psycopg` in the registered interpreter, the reason of an absent driver and the command that installs it. `install('postgresql')` in this module runs that command. Call it only for a user who asks for the installation.
+`ENG_SK_TEST_SECONDS` sets each time limit of these tests: 30 seconds by default for a connection and for a statement, and 40 times this value for a process. Give a larger value for a computer with a high load. 0 sets no limit. A new test counts connections, statements or replies, and it compares no elapsed time with a number.
+
+The MCP registration can start another interpreter than your shell. `driver_state` in `harness/local_models.py` gives the version of `psycopg` in the registered interpreter, the reason of an absent driver and the command that installs it. `install('postgresql')` in this module runs that command, and so does the option `--postgresql` of the [project setup](../../installers/multiclient/README.md#preview-and-apply-project-setup). Use them only for a user who asks for the installation.
 
 ## Review and write an authorized local commit
 

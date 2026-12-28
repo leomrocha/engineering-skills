@@ -244,6 +244,8 @@ def restricted(rows):
             return any(states(part, word(key)) for key, part in value.items())
         if isinstance(value, list):
             return any(states(part, name) for part in value)
+        if value is None:
+            return False        # an absent value states nothing
         return (name in ('redistribution', 'redistributable', 'distribution') and word(value) in DENIED or name == 'status' and word(value) in RESTRICTED_STATUS
                 or isinstance(value, str) and NO_REDISTRIBUTION.search(value) is not None)
     return any(states(json.loads(row['rights_json'])) for row in rows['src_edition_evidence'])
@@ -534,6 +536,10 @@ class Release:
                 rows = db.execute('SELECT version FROM kb_inference_rule WHERE rule_id=? AND version<? AND valid_until IS NULL ORDER BY version', item.key).fetchall()
                 item.closed = [row[0] for row in rows]
                 item.effects += [f"{member_of('rule', (item.key[0], version))} ends on {item.content['valid_from']}" for version in item.closed]
+                rows = db.execute("SELECT version,valid_until FROM kb_inference_rule WHERE rule_id=? AND version<? AND status='active' AND valid_until>? ORDER BY version",
+                                  (*item.key, item.content['valid_from'])).fetchall()
+                item.effects += [f"{member_of('rule', (item.key[0], version))} ends on {item.content['valid_from']} in each project that uses this version. Its own end date "
+                                 f"{end} stays in the collection" for version, end in rows]
         elif kind == 'fact':
             item.content = joined_supports(before, item.content)
         elif kind == 'passage' and 'summary' not in item.content and 'summary' in before:
@@ -1012,7 +1018,7 @@ def project_records(target, destination):
         with closing(store.connect_collection(profile, route.collection)) as server:
             yield server.copy()
         return
-    with closing(sqlite3.connect(target.file().as_uri() + '?mode=ro', uri=True, timeout=120, isolation_level=None)) as db:
+    with closing(sqlite3.connect(target.file().as_uri() + '?mode=ro', uri=True, timeout=store.lock_wait(destination['lock_seconds']), isolation_level=None)) as db:
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         import ontology
@@ -1382,7 +1388,8 @@ def withhold(rows, active, change):
     """Take the rules without an activation out of the data of one reader. Return the withheld [rule ID, version, kind].
 
     rows: [(rule ID, version), closed versions, record] of the published rules, record None for an absent rule. change(sql, values) runs a statement on the copy of the
-    reader. An earlier version that an unused one ended gets the start of the first later version that the project uses, or no end."""
+    reader. An earlier version that an unused one ended gets the start of the first later version that the project uses, or no end. An earlier version
+    whose own end date is after this start gets the start too: one version answers at each date, and the collection keeps the end date of the source."""
     unused = unused_rules(rows, active)
     found = {key: record.get('kind') for key, (_, record) in unused.items() if record.get('status') != 'withdrawn'}
     for (rule, _), (closed, record) in unused.items():
@@ -1392,6 +1399,12 @@ def withhold(rows, active, change):
             change('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version=? AND valid_until=?', (min(starts, default=None), rule, other, record.get('valid_from')))
     for key in found:
         change('DELETE FROM kb_inference_rule WHERE rule_id=? AND version=?', key)
+    for rule in sorted({key[0] for key, _, record in rows if record is not None}):
+        held = change("SELECT version,valid_from,valid_until FROM kb_inference_rule WHERE rule_id=? AND status='active' ORDER BY version", (rule,)).fetchall()
+        for version, _, end in held:
+            start = min((other[1] for other in held if other[0] > version and other[1] is not None), default=None)
+            if start is not None and (end is None or end > start):
+                change('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version=?', (start, rule, version))
     return [[*key, kind] for key, kind in sorted(found.items())]
 
 
@@ -1401,7 +1414,7 @@ def inactive_in_file(target, path, identity=None):
     rows = (read_receipt(path) or {}).get('candidates')
     if not rows:
         return {}
-    with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=120)) as db:
+    with closing(sqlite3.connect(Path(path).as_uri() + '?mode=ro', uri=True, timeout=store.lock_wait(target.lock_seconds()))) as db:
         unused = unused_rules([(tuple(key), closed, record_of(db, 'rule', tuple(key))) for key, closed in rows], active_rules(target.project, target.collection, identity))
     names = [member_of('rule', key) for key, (_, record) in sorted(unused.items()) if record.get('status') != 'withdrawn']
     return dict(inactive_candidates=names, inactive_candidates_reason='the file holds these published rules, and this project did not activate them. They answer in a '
@@ -1639,7 +1652,7 @@ def refresh(target, args):
         if args.save:
             local = ontology.open_db(path, 'load')
         else:
-            local = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=120)
+            local = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=store.lock_wait(target.lock_seconds()))
         with closing(local) as db:
             if args.save:
                 ontology.create(db)

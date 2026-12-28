@@ -44,7 +44,7 @@ class Installed(unittest.TestCase):
         project.settings.with_name('data.json').write_text(json.dumps(dict(data_root=str(project.data), catalog=str(project.catalog))))
         cls.unbound = {name: cls.ask([*LAUNCH, 'mcp'], name) for name in cls.environments}
         bound = subprocess.run([sys.executable, '-B', str(ROOT / 'installers/multiclient/adapter/bind_runtime.py'), '--project', str(project.root),
-                                '--runtime', str(ROOT)], env=cls.environments['driver'], text=True, capture_output=True, timeout=240)
+                                '--runtime', str(ROOT)], env=cls.environments['driver'], text=True, capture_output=True, timeout=fixture.LIMIT)
         if bound.returncode:
             raise RuntimeError(bound.stdout + bound.stderr)
 
@@ -54,7 +54,7 @@ class Installed(unittest.TestCase):
         lines = [dict(jsonrpc='2.0', id=0, method='initialize', params=dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='test', version='1'))),
                  dict(jsonrpc='2.0', method='notifications/initialized'),
                  *(dict(jsonrpc='2.0', id=n, method='tools/call', params=dict(name=name, arguments=args)) for n, (name, args) in enumerate(CALLS, 1))]
-        done = subprocess.run(command, cwd=cls.project.root, env=cls.environments[environment], text=True, capture_output=True, timeout=240,
+        done = subprocess.run(command, cwd=cls.project.root, env=cls.environments[environment], text=True, capture_output=True, timeout=fixture.LIMIT,
                               input=''.join(json.dumps(line) + '\n' for line in lines))
         replies = {row.get('id'): row for row in map(json.loads, done.stdout.splitlines())}
         if done.returncode or replies.keys() != {0, 1, 2}:
@@ -95,7 +95,7 @@ class Installed(unittest.TestCase):
                 with self.subTest(event=event['hook_event_name'], environment=name):
                     event = dict(event, session_id='s1', cwd=str(self.project.root))
                     done = subprocess.run([*LAUNCH, 'harness', 'hook'], cwd=self.project.root, env=environment, input=json.dumps(event), text=True,
-                                          capture_output=True, timeout=60)
+                                          capture_output=True, timeout=fixture.LIMIT)
                     self.assertEqual((done.returncode, done.stderr), (0, ''))
                     json.loads(done.stdout)
         self.assertEqual(self.relay.accepted, before)
@@ -106,8 +106,8 @@ class Reason(unittest.TestCase):
 
     def reason(self, address, secret):
         code = f'import sys; sys.path.insert(0, {str(ROOT / "tests")!r}); import postgres_fixture; print(postgres_fixture.server_reason())'
-        done = subprocess.run([sys.executable, '-B', '-c', code], text=True, capture_output=True, timeout=60,
-                              env={**os.environ, 'ENG_SK_TEST_POSTGRES': address, 'ENG_SK_TEST_POSTGRES_PASSWORD_FILE': secret})
+        done = subprocess.run([sys.executable, '-B', '-c', code], text=True, capture_output=True, timeout=fixture.LIMIT,
+                              env={**os.environ, 'ENG_SK_TEST_POSTGRES': address, 'ENG_SK_TEST_POSTGRES_PASSWORD_FILE': secret, 'ENG_SK_TEST_SECONDS': str(fixture.SILENCE)})
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 
@@ -129,6 +129,12 @@ class Reason(unittest.TestCase):
         self.assertIn('name no test server', self.reason('', str(self.secret)))
         self.assertIn('names no HOST:PORT', self.reason('localhost', str(self.secret)))
         self.assertIn('names no readable file', self.reason(quiet, str(self.secret.with_name('absent'))))
+
+    def test_an_unknown_host_and_a_password_file_that_is_no_text(self):
+        self.assertEqual(self.reason('nohost.invalid:5432', str(self.secret)), 'this computer finds no address for the host of ENG_SK_TEST_POSTGRES')
+        self.assertIn('names no HOST:PORT', self.reason('127.0.0.1:70000', str(self.secret)))
+        self.secret.write_bytes(b'\xff\xfe')
+        self.assertEqual(self.reason('127.0.0.1:1', str(self.secret)), 'the file of ENG_SK_TEST_POSTGRES_PASSWORD_FILE is no UTF-8 text')
 
     @unittest.skipIf(REASON, REASON)
     def test_a_refused_login(self):

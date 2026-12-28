@@ -184,7 +184,7 @@ class Stage(LoadCase):
                 name = hashlib.sha256(mark).hexdigest()[:6]
                 relay = fixture.SilentRelay((self.server.host, self.server.port), mark)
                 self.addCleanup(relay.close)
-                self.team(port=relay.port, connect_seconds=1, statement_seconds=2)
+                self.team(port=relay.port, connect_seconds=fixture.SILENCE, statement_seconds=fixture.SILENCE)
                 fault = self.command('stage', '--collection', name, '--batch-rows', '2', '--save', code=2)
                 self.assertEqual(fault['cause'], 'outage')
                 relay.close()
@@ -401,6 +401,20 @@ class Writer(LoadCase):
         self.assertEqual(self.command('status')['changed_file'], False)
         self.assertEqual(self.switch()['generation'], 1)
 
+    def test_the_profile_sets_the_wait_for_another_writer(self):
+        self.switch()
+        self.team(lock_seconds=1)
+        with closing(fixture.connect(self.server.database)) as other:
+            other.autocommit = False
+            other.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', [f'engineering_skills {self.project.collection}'])
+            fault = self.command('load', self.give(LATER, 'waiting.json'), code=2)
+            self.assertEqual(fault['cause'], 'server')
+            self.assertIn('another writer holds the collection for more than 1 s', json.dumps(fault))
+            self.assertEqual(self.command('status')['writer'], 'postgresql')        # a read waits for no writer
+            other.rollback()
+        self.team(lock_seconds=0)
+        self.assertEqual(self.command('load', self.give(LATER, 'waiting.json'), code=1)['loaded']['facts'], 2)       # LATER holds one wrong record
+
     def test_an_open_write_to_the_file_ends_before_the_switch(self):
         with closing(sqlite3.connect(self.file, isolation_level=None)) as db:
             db.execute('BEGIN IMMEDIATE')
@@ -409,9 +423,9 @@ class Writer(LoadCase):
                 [sys.executable, '-B', str(fixture.ROOT / 'kb/collection_load.py'), 'switch', '--kb', KB, '--profile', 'team', *self.project.places(), '--to',
                  'postgresql', '--save'], cwd=self.project.root, env=self.project.environment(**DRIVER), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             with self.assertRaises(subprocess.TimeoutExpired):
-                running.wait(2)
+                running.wait(2)     # the write is still open, so no load of the computer changes this result
             db.execute('COMMIT')
-        out, error = running.communicate(timeout=60)
+        out, error = running.communicate(timeout=fixture.LIMIT)
         self.assertEqual(json.loads(out)['status'], 'switched', error)
         self.assertEqual(self.sql(f"SELECT scope FROM {self.schema()}.source_statement WHERE statement_id='st-b'"), [('late',)])
 
@@ -751,7 +765,7 @@ class DirectWrites(LoadCase):
                  str(listing), '--error-log', str(work / 'errors.jsonl'), '--once'], cwd=self.project.root, env=self.project.environment(**DRIVER), text=True,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE))
         for process in running:
-            _, error = process.communicate(timeout=100)
+            _, error = process.communicate(timeout=fixture.LIMIT)
             self.assertEqual(process.returncode, 0, error)
         self.assertEqual(self.sql(f"SELECT count(*) FROM {self.schema()}.kb_fact WHERE subject IN ('ex:Gear0','ex:Gear1') AND object='ex:Retry'"), [(2,)])
         self.assertEqual(self.command('compare', '--from', str(self.exported()))['status'], 'equal')
@@ -817,7 +831,7 @@ class NewCollection(LoadCase):
                  '--save'], cwd=project.root, env=project.environment(**DRIVER), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE))
         codes = []
         for process in projects:
-            _, error = process.communicate(timeout=100)
+            _, error = process.communicate(timeout=fixture.LIMIT)
             codes.append(process.returncode)
             if process.returncode:
                 self.assertEqual(json.loads(error)['cause'], 'writer')

@@ -29,8 +29,8 @@ ENTRY_FIELDS = {'route', 'profile', 'collection', 'offline_copy', 'file', 'permi
 USES = ('search', 'record', 'reasoning')
 PERMITTED_AGE_HOURS = 168       # one week, for each use
 PROFILE_DEFAULTS = dict(port=5432, schema='engineering_skills', sslmode='verify-full', connect_seconds=10, statement_seconds=30,
-                        test_first_seconds=1, test_most_seconds=60)
-SECONDS = ('connect_seconds', 'statement_seconds', 'test_first_seconds', 'test_most_seconds')
+                        lock_seconds=1200, repeat_seconds=0.4, test_first_seconds=1, test_most_seconds=60)
+SECONDS = ('connect_seconds', 'statement_seconds', 'lock_seconds', 'repeat_seconds', 'test_first_seconds', 'test_most_seconds')
 PROFILE_FIELDS = {'host', 'database', 'user', 'sslrootcert', 'password', *PROFILE_DEFAULTS}
 TLS_MODES = ('disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full')
 PLAIN_MODES = TLS_MODES[:3]     # the connection can stay without TLS, so the address must be on this computer
@@ -183,7 +183,7 @@ def profile_fault(name, item):
         return f'profile {name}: sslrootcert must be a path'
     for field in SECONDS:
         if not _seconds(row[field]):
-            return f"profile {name}: {field} must be a number of seconds, and 0 sets no {'wait' if field.startswith('test') else 'limit'}"
+            return f"profile {name}: {field} must be a number of seconds, and 0 sets no {'wait' if field.startswith(('test', 'repeat')) else 'limit'}"
     secret = row.get('password')
     if secret is not None and not (isinstance(secret, dict) and len(secret) == 1 and secret.keys() <= {'file', 'env'}
                                    and all(map(_text, secret.values()))):
@@ -638,11 +638,20 @@ def resolve_copy(route, file=None, *, complete=None, samples=(), connect=None, p
                 reason=f'{chosen}, and the server answers.')
 
 
+def lock_wait(seconds=None):
+    """The timeout of sqlite3.connect: the time that a connection waits for the lock of another program on the file.
+
+    None gives the default of lock_seconds. 0 gives the greatest value of SQLite, 24 days, which stands for no limit."""
+    most = (2**31 - 1) // 1000
+    return min((PROFILE_DEFAULTS['lock_seconds'] if seconds is None else seconds) or most, most)
+
+
 def open_collection(source, purpose='answer', *, options='', timeout=None):
     """Open one collection for a read. source is a Copy or the path of a file.
 
     answer: the connection of the catalogue tools. check: the connection of the file checks. case: a connection that can
-    hold temporary tables. statistics: options are the further URI options of kb_stats_readers.Reader. A server copy gives
+    hold temporary tables. statistics: options are the further URI options of kb_stats_readers.Reader, and timeout is the
+    argument of lock_wait. A server copy gives
     its postgres_store.Collection for the purposes answer and statistics.
     """
     if isinstance(source, Copy):
@@ -650,7 +659,7 @@ def open_collection(source, purpose='answer', *, options='', timeout=None):
             return source.server
         source = source.path
     if purpose == 'statistics':
-        return sqlite3.connect(Path(source).resolve().as_uri() + '?mode=ro' + options, uri=True, timeout=timeout or 5.0)
+        return sqlite3.connect(Path(source).resolve().as_uri() + '?mode=ro' + options, uri=True, timeout=lock_wait(timeout))
     if purpose not in ('answer', 'check', 'case'):
         raise ValueError('unknown purpose of a collection')
     db = dbopen(source)

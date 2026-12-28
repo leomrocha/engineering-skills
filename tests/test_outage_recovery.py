@@ -130,10 +130,10 @@ class State(unittest.TestCase):
             row['collections']['b'] = dict(revision='1.0')
         first = threading.Thread(target=one.change, args=(slow,))
         first.start()
-        inside.wait(10)
+        inside.wait(fixture.LIMIT)
         second = threading.Thread(target=lambda: done.append(two.denied('a', 'permission')))
         second.start()
-        [thread.join(10) for thread in (first, second)]
+        [thread.join(fixture.LIMIT) for thread in (first, second)]
         self.assertEqual((len(done), self.state().denial('a')['cause'], self.state().collection('b')['revision']), (1, 'permission', '1.0'))
 
     def test_processes_at_one_time_lose_no_value(self):
@@ -141,7 +141,7 @@ class State(unittest.TestCase):
                 f"  state = storage_state.ProfileState({PROFILE!r})\n  name = sys.argv[1] + str(number)\n"
                 "  state.denied(name, 'permission') if sys.argv[1] == 'a' else state.answered(name, 'one', '1.0')")
         running = [subprocess.Popen([sys.executable, '-B', '-c', code, name]) for name in 'abc']
-        self.assertEqual([process.wait(60) for process in running], [0] * 3)
+        self.assertEqual([process.wait(fixture.LIMIT) for process in running], [0] * 3)
         state = self.state()
         self.assertEqual((len(state.row['collections']), sum(bool(state.denial(f'a{number}')) for number in range(40))), (120, 40))
 
@@ -238,7 +238,7 @@ class OutageCase(loading.LoadCase):
         self.command('load', self.give(FACT, 'first.json'))
 
     def through(self, **changes):
-        self.team(port=self.door.port, connect_seconds=2, **{**self.more, **changes})
+        self.team(port=self.door.port, **{**self.more, **changes})
 
     def refresh(self, *args, code=0):
         return self.command('refresh', '--save', *args, code=code)
@@ -278,7 +278,7 @@ class Refresh(OutageCase):
         """Run a command of kb/collection_load.py after a change of its module."""
         done = subprocess.run([sys.executable, '-B', '-c', f"import os, subprocess, sys\nsys.path.insert(0, {str(fixture.ROOT / 'kb')!r})\nimport collection_load\n"
                                f'{code}\nsys.exit(collection_load.main(sys.argv[1:]))', *args[:1], '--kb', KB, '--profile', 'team', *self.project.places(), *args[1:]],
-                              cwd=self.project.root, env=self.project.environment(**DRIVER), text=True, capture_output=True, timeout=120)
+                              cwd=self.project.root, env=self.project.environment(**DRIVER), text=True, capture_output=True, timeout=fixture.LIMIT)
         return done
 
     def test_a_refresh_brings_the_copy_to_the_present_state(self):
@@ -564,7 +564,7 @@ class Outage(OutageCase):
 
     def as_reader(self):
         """The project reads as a role without the right to write. The profile team stays the owner."""
-        profile = lambda role: self.server.profile(self.project.home, role, port=self.door.port, connect_seconds=2, **self.more)
+        profile = lambda role: self.server.profile(self.project.home, role, port=self.door.port, **self.more)
         self.project.profiles(team=profile(self.writer), readers=profile(self.reader))
         self.entry(profile='readers')
         self.read()
@@ -717,23 +717,26 @@ class Outage(OutageCase):
 
     def test_a_silent_address_costs_one_wait(self):
         self.door.shut()
-        self.more = dict(test_first_seconds=30)
-        with closing(socket.create_server(('127.0.0.1', self.door.port))):
+        self.more = dict(connect_seconds=fixture.SILENCE, test_first_seconds=86400, test_most_seconds=86400)
+        with closing(socket.create_server(('127.0.0.1', self.door.port))) as silent:
             self.through()
             with self.project.session(**DRIVER) as call:
-                times = []
                 for _ in range(4):
-                    started = time.monotonic()
                     self.assertEqual(call('statement_source', kb=KB, id='st-pool')['copy']['name'], 'offline_copy')
-                    times.append(time.monotonic() - started)
-        self.assertLess(sum(times[1:]), 1.5, times)
+            self.assertEqual(fixture.waiting_lines(silent), 1)
 
     def test_a_short_break_is_no_outage(self):
         self.door.shut()
-        threading.Timer(0.15, self.door.open).start()
+        pauses = []
+
+        def pause(seconds):
+            pauses.append(seconds)
+            if len(pauses) == 2:        # the first and the second test found a shut door
+                self.door.open()
         profile = {**collection_store.PROFILE_DEFAULTS, **self.server.profile(self.project.home, self.writer, port=self.door.port), 'name': 'team'}
-        with closing(collection_store.connect_collection(profile, KB)) as server:
-            self.assertEqual(server.revision, '1.1')
+        import postgres_store
+        with patch.object(postgres_store.time, 'sleep', pause), closing(collection_store.connect_collection(profile, KB)) as server:
+            self.assertEqual((server.revision, len(pauses)), ('1.1', 2))
 
 
 class Return(OutageCase):

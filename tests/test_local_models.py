@@ -139,6 +139,15 @@ class Settings(Folders):
 
         calls, run = fake(there)
         self.assertEqual((local_models.install('postgresql', run), len(calls)), ([], 1))
+        limits = []
+        for seconds in (7, 0):
+            local_models.driver_state(lambda command, **more: limits.append(more['timeout']) or fake(there)[1](command), seconds=seconds)
+        self.assertEqual(limits, [7, None])         # 0 sets no limit
+        other = self.root / 'other'
+        (other / '.venv').mkdir(parents=True)
+        calls, run = fake(there)
+        self.assertIn(f'--project {local_models.shlex.quote(str(other))}', local_models.driver_state(run, root=other)['install'])
+        self.assertEqual(calls[0][6], str(other))
         calls, run = fake(absent, (0, ''), there)
         self.assertEqual(local_models.install('postgresql', run), ['psycopg'])
         self.assertEqual(calls[1], ['uv', 'sync', '--locked', '--inexact', '--extra', 'postgresql', '--project', root])

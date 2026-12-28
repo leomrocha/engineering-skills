@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -123,6 +124,42 @@ def data_root_state(project, runtime):
             message += f' These files {text}: ' + ', '.join(f'{files[alias]} ({alias})' for alias in aliases) + '.'
     return dict(state='designated', data_root=str(root), readable=readable, unreadable=sorted(absent + other),
                 message=message)
+
+
+# The package of the runtime states and installs the driver, so the binder needs no module of its own for it.
+DRIVER_CALL = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from harness.local_models import driver_state, install_driver
+fault, options = None, dict(root=sys.argv[1], **({} if sys.argv[3] == '-' else dict(seconds=float(sys.argv[3]))))
+if sys.argv[2] == 'install':
+    try:
+        install_driver(**options)
+    except ValueError as error:
+        fault = str(error)
+print(json.dumps(dict(driver_state(**options), **(dict(fault=fault) if fault else {}))))
+"""
+
+
+def driver_report(source, install=False, seconds=None):
+    """The PostgreSQL driver in the environment of the package at source, whose interpreter runs the project runtime.
+
+    install also adds the extra postgresql there. fault gives the reason of a failed installation. The binding never needs the driver."""
+    if not (source / 'harness/local_models.py').is_file():
+        return dict(driver=None, reason=f'{source} holds no harness/local_models.py', **(dict(fault='the package cannot install the driver') if install else {}))
+    done = subprocess.run([sys.executable, '-B', '-c', DRIVER_CALL, str(source), 'install' if install else 'state', '-' if seconds is None else str(seconds)],
+                          cwd=source, capture_output=True, text=True)
+    try:
+        return json.loads(done.stdout.splitlines()[-1])
+    except (ValueError, IndexError):
+        reason = 'the test of the driver failed: ' + done.stderr.strip()[-500:]
+        return dict(driver=None, reason=reason, **(dict(fault=reason) if install else {}))
+
+
+def add_driver_options(parser):
+    parser.add_argument('--postgresql', action='store_true',
+                        help='also install the extra postgresql into the environment of the package, for a collection on a PostgreSQL server')
+    parser.add_argument('--postgresql-seconds', type=float, metavar='SECONDS',
+                        help='time limit for the test and for the installation of the driver; 0 sets no limit (default: 1200 for a test, 9000 for each command of an installation)')
 
 
 def other_runtime(project, existing, binding, source):
@@ -279,10 +316,15 @@ def main(argv=None):
     parser.add_argument('--runtime', type=Path, required=True,
                         help='local package root that holds engineering-package.json, '
                              'for example the path of a cloned repository')
+    add_driver_options(parser)
     args = parser.parse_args(argv)
     result = bind(args.project, args.runtime)
+    driver = result['postgresql'] = driver_report(args.runtime.resolve(), args.postgresql, args.postgresql_seconds)
     print(json.dumps(result, indent=2))
     print(result['data']['message'], file=sys.stderr)
+    if driver.get('fault'):
+        print(f"The project is bound, and the PostgreSQL driver is not installed: {driver['fault']}", file=sys.stderr)
+        return 2
     return 0
 
 

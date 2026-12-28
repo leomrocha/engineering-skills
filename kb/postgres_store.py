@@ -62,7 +62,6 @@ TEXT_TABLES = {'source_statement', 'term_alias', 'statement_subject', 'subject',
 LINK_COLUMNS = {'kb_fact_premise': {'premise_fact_id'}, 'kb_fact_trace': {'rule_id', 'version'}, 'src_entity_occurrence': {'passage_id', 'meaning_id'},
                 'src_passage_link': {'passage_id', 'target_passage_id', 'target_entity_id', 'target_document_id', 'target_item_id'}}
 # The system asks an idle line for a sign of life. A lost computer then ends a statement without a time limit too.
-REPEAT_SECONDS = 0.1, 0.3       # the pauses before the second and the third test of an address that gives no answer
 KEEPALIVE = dict(keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3)
 
 
@@ -156,10 +155,12 @@ def connect(profile):
 
 
 def login(profile):
-    """Open a connection. An address without an answer gets further tests inside connect_seconds, and each other cause ends at once."""
-    psycopg, started, limit = driver(), time.monotonic(), profile['connect_seconds']
+    """Open a connection. An address without an answer gets further tests inside connect_seconds, and each other cause ends at once.
+
+    repeat_seconds is the sum of the pauses before the second and the third test. 0 gives one test."""
+    psycopg, started, limit, repeat = driver(), time.monotonic(), profile['connect_seconds'], profile['repeat_seconds']
     password = profile_password(profile)
-    for pause in (*REPEAT_SECONDS, None):
+    for pause in (*((repeat / 4, repeat * 3 / 4) if repeat else ()), None):
         left = limit - (time.monotonic() - started) if limit else None
         try:
             return login_once(psycopg, profile, password, left)
@@ -190,7 +191,7 @@ def login_once(psycopg, profile, password, seconds):
 
 
 def milliseconds(seconds):
-    return max(1, math.ceil(seconds * 1000)) if seconds else 0
+    return min(max(1, math.ceil(seconds * 1000)), 2**31 - 1) if seconds else 0      # the greatest value of the server
 
 
 def statement_fault(name, error):

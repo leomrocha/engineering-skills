@@ -23,6 +23,7 @@ from server_search import DRIVER, EL, ME, QUESTIONS, SE, plain, place_of  # noqa
 REASON = fixture.server_reason()
 ids = lambda reply: [row['id'] for row in reply['matches']]
 V1 = dict(operation_version='1')
+HOUR = 3_600_000       # milliseconds: a time limit that no page of a test reaches
 search = lambda alias, term, **more: ('search_kbs', dict(sources=[alias], term=term, page_size=0, **more))
 
 
@@ -70,7 +71,7 @@ class PlaceCase(unittest.TestCase):
                  dict(jsonrpc='2.0', method='notifications/initialized'),
                  *(dict(jsonrpc='2.0', id=n, method='tools/call', params=dict(name=name, arguments=args)) for n, (name, args) in enumerate(calls, 1))]
         done = subprocess.run([sys.executable, '-B', '-c', SLOW, str(ROOT), str(seconds), 'mcp', *project.places()], cwd=project.root, env=project.environment(**DRIVER),
-                              text=True, input=''.join(json.dumps(line) + '\n' for line in lines), capture_output=True, timeout=240)
+                              text=True, input=''.join(json.dumps(line) + '\n' for line in lines), capture_output=True, timeout=fixture.LIMIT)
         replies = {row['id']: row['result'] for row in map(json.loads, done.stdout.splitlines()) if row.get('id')}
         self.assertEqual(len(replies), len(calls), done.stderr[-2000:])
         bodies = [replies[n]['structuredContent'] for n in sorted(replies)]
@@ -409,7 +410,7 @@ class Versioned(PlaceCase):
     def test_the_frontier_gives_the_links_of_the_file_with_each_control(self):
         links = lambda replies: [(edge['source'], edge['relation'], edge['target']) for reply in replies for edge in reply['result']['edges']]
         for more in (dict(), dict(limit=1), dict(nodes=1), dict(work=10), dict(examined=2), dict(database_work=20000), dict(path_targets=['st-seal']),
-                     dict(path_work=5), dict(milliseconds=5000), dict(nodes=1, work=10, examined=5, path_work=5)):
+                     dict(path_work=5), dict(milliseconds=HOUR), dict(nodes=1, work=10, examined=5, path_work=5)):
             for root in (dict(self.seal, direction='reverse'), dict(self.seal, direction='forward')):
                 with self.subTest(direction=root['direction'], **more):
                     file, server = self.stores(lambda call: pages(call, 'impact', frontier=True, **root, **more))
@@ -424,7 +425,7 @@ class Versioned(PlaceCase):
     def test_a_small_limit_names_itself_and_the_same_handle_continues_with_a_larger_one(self):
         with self.place.project.session(**DRIVER) as call:
             full = call('impact', **self.seal, frontier=True)['result']
-            for limit, more, reason in (('database_work', 100_000, 'database-work'), ('milliseconds', 5000, 'time')):
+            for limit, more, reason in (('database_work', 100_000, 'database-work'), ('milliseconds', HOUR, 'time')):
                 with self.subTest(limit=limit):
                     small = call('impact', **self.seal, frontier=True, **{limit: 1})['result']
                     self.assertEqual((small['outcome'], small['limit_reason']), ('incomplete', reason))
@@ -715,7 +716,7 @@ class Vectors(PlaceCase):
                  dict(jsonrpc='2.0', method='notifications/initialized'),
                  dict(jsonrpc='2.0', id=2, method='tools/call', params=dict(name='search_kbs', arguments=dict(dict(sources=[EL], page_size=0), **args)))]
         done = subprocess.run([sys.executable, '-B', '-c', MODEL, str(ROOT), 'mcp', *project.places()], cwd=project.root, env=project.environment(**DRIVER), text=True,
-                              input=''.join(json.dumps(line) + '\n' for line in lines), capture_output=True, timeout=120)
+                              input=''.join(json.dumps(line) + '\n' for line in lines), capture_output=True, timeout=fixture.LIMIT)
         reply = json.loads(done.stdout.splitlines()[-1])['result']
         self.assertIn('structuredContent', reply, [reply, done.stderr[-2000:]])
         body = reply['structuredContent']

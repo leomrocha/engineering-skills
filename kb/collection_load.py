@@ -71,6 +71,13 @@ class Target:
             raise StoreFault('profile', f'no setting names a server for {self.kb}: give --profile NAME')
         return store.server_profile(self.profile_name, self.storage.profiles)
 
+    def lock_seconds(self):
+        """The key lock_seconds of the profile, or None without a valid profile."""
+        try:
+            return self.profile()['lock_seconds']
+        except StoreFault:
+            return None
+
     def file(self, given=None):
         path = Path(given) if given else self.catalogue_file
         if path is None:
@@ -197,9 +204,9 @@ def refused_count(session):
 # Stage
 
 @contextmanager
-def open_source(path):
-    """One read transaction of a file. The connection cannot write."""
-    with closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=120, isolation_level=None)) as db:
+def open_source(path, lock_seconds=None):
+    """One read transaction of a file. The connection cannot write. lock_seconds: see lock_wait of kb/collection_store.py."""
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, timeout=store.lock_wait(lock_seconds), isolation_level=None)) as db:
         db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN')
         names = {row[0] for row in db.execute('SELECT name FROM sqlite_schema')}
@@ -344,7 +351,7 @@ def planned_stage(target, db, tables, left, files):
 
 def stage(target, path, *, batch_rows=BATCH_ROWS, error_log=None, media_root=None, save=False):
     import postgres_writer as writer
-    with open_source(path) as db:
+    with open_source(path, target.lock_seconds()) as db:
         tables, left = read_layout(db)
         origin, files = origin_rows(db, path, tables), attachments(db, tables, path, media_root)
         if not save:
@@ -416,7 +423,7 @@ def compare(target, path, session, copy):
     import postgres_writer as writer
     differences, counts = [], {}
     session.enter(copy['schema_name'])
-    with open_source(path) as db, session.unlimited():
+    with open_source(path, session.profile['lock_seconds']) as db, session.unlimited():
         tables, _ = read_layout(db)
         server = writer.ServerConnection(session)
         held = {row['name'] for row in session.run("SELECT name FROM kb_origin WHERE kind IN ('table','virtual')")}
@@ -573,15 +580,16 @@ def read_receipt(path):
 
 
 @contextmanager
-def held_file(path, marked=False):
-    """Hold the lock of kb/ingest_loop.py and the write lock of SQLite. An open write of another process ends first."""
+def held_file(path, marked=False, lock_seconds=None):
+    """Hold the lock of kb/ingest_loop.py and the write lock of SQLite. An open write of another process ends first, or the
+    call ends after lock_seconds."""
     handle = os.open(str(path) + '.source-batch.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
     try:
         fcntl.flock(handle, fcntl.LOCK_EX)
         if marked:      # the file has no write right during an open change
             yield
             return
-        with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=120, isolation_level=None)) as db:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=store.lock_wait(lock_seconds), isolation_level=None)) as db:
             db.execute('BEGIN IMMEDIATE')
             try:
                 yield
@@ -723,7 +731,7 @@ def switch_to_server(target, args):
             take_back(path, marker)
             marker = store.read_writer(path)
         store.require_writer(path)
-    with held_file(path):
+    with held_file(path, lock_seconds=target.lock_seconds()):
         store.require_writer(path)
         result = stage(target, path, save=True, error_log=args.error_log)
         lost = [row['name'] for row in result['not_copied'] if row['kind'] == 'table']
@@ -741,7 +749,7 @@ def switch_to_server(target, args):
             try:
                 os.chmod(path, mode & ~0o222)
                 session.enter(copy['schema_name'])
-                with open_source(path) as db:
+                with open_source(path, session.profile['lock_seconds']) as db:
                     tables = read_layout(db)[0]
                 session.generation = 'stage-0'
                 with session.unlimited(), session.transaction():
@@ -886,7 +894,7 @@ def write_state(target, session, path, previous, generation):
             replace_json(receipt, receipt_of(target.collection, revision, refreshed_at, 'none'))
         elif held is None:
             record = keep_changed(path, previous, revision)
-        with closing(sqlite3.connect(path.as_uri() + '?mode=rwc', uri=True, timeout=120, isolation_level=None)) as db:
+        with closing(sqlite3.connect(path.as_uri() + '?mode=rwc', uri=True, timeout=store.lock_wait(target.lock_seconds()), isolation_level=None)) as db:
             try:
                 db.execute(f'PRAGMA cache_size=-{CACHE_KIB}')
                 if not new and db.execute('PRAGMA journal_mode=DELETE').fetchone()[0] != 'delete':
@@ -1484,7 +1492,7 @@ def after_loss(target, operation, fault):
         found = None
         try:
             target.storage = target.storage.for_call()
-            found = receipts(target, [ident], lock_seconds=target.profile()['connect_seconds'] or 10)[ident]
+            found = receipts(target, [ident], lock_seconds=target.profile()['connect_seconds'] or None)[ident]
         except StoreFault:
             pass
         if found and found['state'] == 'committed':
@@ -1530,7 +1538,7 @@ def receipts(target, idents, *, lock_seconds=None):
         final = all(any(row['ended'] for row in found) for found in rows.values())
         reason = None
         if not final:
-            session.lock_seconds = lock_seconds or session.lock_seconds
+            session.lock_seconds = session.lock_seconds if lock_seconds is None else lock_seconds
             try:
                 with session.transaction():
                     rows = {ident: operation_rows(session, ident) for ident in idents}
