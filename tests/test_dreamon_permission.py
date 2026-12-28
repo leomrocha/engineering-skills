@@ -80,6 +80,17 @@ class RunPermission(effects.Grants):
         self.patch_answer(again)
         self.assertEqual(len(self.run_again()["fixes"]), 1)
 
+    def test_a_refusal_names_the_other_tests_that_fail_after_the_patch(self):
+        _, packet = self.start()
+        wrong = engine_fixture.CODE.replace(engine_fixture.CODE.splitlines()[-1], "    return True")
+        self.patch_answer(packet, text=engine_fixture.diff("harness/torque.py", engine_fixture.CODE, wrong))
+        reply = self.run_again()
+        self.assertEqual(reply["fixes"], [])
+        again, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertIn(effects.CHECKS["unaffected"].rpartition(".")[2], again["question"])
+        self.assertFalse(list(self.root.rglob("*.scoped-trial")))
+        self.unchanged()
+
     def test_no_fix_number_and_no_event_permits_a_commit(self):
         _, packet = self.start("--fixes", "0")
         self.patch_answer(packet)

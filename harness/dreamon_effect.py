@@ -771,7 +771,12 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                 require(improve.dirty_error(store.project, files) is None, "affected files changed after authorization")
                 proof = improve.replay(store.project, patch, files, list(grant["checks"].values()),
                                        path.with_suffix(".scoped-trial"))
-                require(not proof["cause"], proof["cause"])
+                if proof["cause"]:
+                    # DreamOn deletes the trial folder, so the reason itself names the tests.
+                    outcomes = (proof["test_result"] or {}).get("outcomes") or {}
+                    failed = sorted(name for name, outcome in outcomes.items() if outcome in ("error", "failure"))
+                    cause = proof["cause"].partition(" (exit code")[0] if failed else proof["cause"]
+                    raise ValueError(cause + (f". {len(failed)} tests: " + ", ".join(failed) if failed else ""))
                 subject = improve.public_change_message(files=files)
                 verification = dict(replay={key: proof[key] for key in ("before", "after")},
                                     test_result=proof["test_result"])
