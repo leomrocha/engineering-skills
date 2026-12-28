@@ -1,9 +1,11 @@
 """A new session, a compacted session and another agent receive each cause, counterexample and open task, and no permission."""
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
 import shlex
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -506,6 +508,29 @@ class SessionStartTests(Recovery):
         self.assertEqual(found["other_sessions_next"][0]["command"], "eng_sk --session one recall")
         self.assertNotIn("hidden cause", json.dumps(found))
         self.assertEqual(digest(self.journal.read_bytes()), before)
+
+    def test_waiting_helper_assignments_have_their_own_last_line(self):
+        sentence = ("DreamOn: 2 helper assignments have no answer. "
+                    "The command `/eng_sk_dreamon run` starts the helpers.")
+        self.write(self.state)
+        with closing(sqlite3.connect(self.store.base / "dreamon.sqlite3")) as db, db:
+            db.execute("CREATE TABLE work(area TEXT, position INTEGER, body TEXT)")
+            rows = [dict(assignment=letter * 32, outcome=outcome) for letter, outcome in
+                    (("a", "awaiting_agent"), ("b", "awaiting_agent"), ("c", "answered"))]
+            db.execute("INSERT INTO work VALUES('engine', 3, ?)", (json.dumps(dict(assistance=rows)),))
+        self.assertEqual(self.start(), self.router + "\n" + sentence)
+        self.add("rare", gap=RARE)
+        self.write(self.state)
+        text = self.start()
+        self.assertTrue(text.endswith(session_start.NO_PERMISSION + "\n" + sentence), text[-400:])
+        self.assertIn(RARE, text)
+        self.state["dreamon"] = dict(agent_assistance=dict(master="off"))
+        self.write(self.state)
+        self.assertNotIn("DreamOn:", self.start())
+        self.state["dreamon"] = {}
+        self.write(self.state)
+        (self.store.base / "dreamon.sqlite3").write_text("no database")
+        self.assertEqual([row["cause"] for row in self.block()["failures"]], [RARE])
 
     def test_a_private_object_is_withheld_and_counted(self):
         for number, name in enumerate(("/Users/somebody/model.step", "password=hunter2", "C:\\parts\\a.step")):

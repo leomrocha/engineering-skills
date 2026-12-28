@@ -6,7 +6,7 @@ import re
 from uuid import UUID
 
 from . import components, policy
-from .commands import unique_object
+from .commands import unique_object, waiting_helpers, waiting_helpers_sentence
 from .state import Store, digest, project_binding, require, text
 
 EVENT = "SessionStart"
@@ -52,7 +52,8 @@ NO_PERMISSION = ("This list gives no permission. Run, resume, recover or cancel 
 def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
     """Summarize current session records by kind and provide scoped ordinary readers.
 
-    Apply a byte limit only when the caller provides one. The summary gives no permission.
+    Apply a byte limit only when the caller provides one. The summary gives no permission. A last line names the DreamOn
+    helper assignments without an answer.
     """
     try:
         from . import goal_events, operations
@@ -66,6 +67,7 @@ def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
             return ""
         found = operations.session_records(store, state)
         deliveries = goal_events.pending(store, state)
+        helpers = waiting_helpers_sentence(store)
     except Exception as error:
         # A session starts with each kind of journal, also with an unreadable one.
         try:
@@ -77,13 +79,13 @@ def recorded_work(directory, limit=None, *, caller=None, snapshot=None):
     if deliveries:
         lists["goal_deliveries"] = deliveries
     if not (found["total"] or found.get("unreadable_records") or lists["other_sessions_next"] or deliveries):
-        return ""
+        return helpers if limit is None or len(helpers.encode("utf-8")) <= limit else ""
     shown = {name: [] for name in lists}
 
     def written():
         value = dict(found, next=operations.recall_command(store, None), **{name: rows for name, rows in shown.items() if rows}, **{
             f"{name}_omitted": len(rows) - len(shown[name]) for name, rows in lists.items() if len(shown[name]) < len(rows)})
-        return f"{RECORDED}{json.dumps(value, ensure_ascii=False)}\n{NO_PERMISSION}"
+        return "\n".join(filter(None, (RECORDED + json.dumps(value, ensure_ascii=False), NO_PERMISSION, helpers)))
 
     def shape(name, row):
         if name == "unfinished":
@@ -233,7 +235,7 @@ def context(root, raw, owner, version, router_sha, helper_sha):
     router = (version, components.ROUTER, "full", router_sha)
     marker = f"[Engineering Router {version} sha256={router_sha}]"
     body = render_required((router,), lambda _: direct_bytes(runtime / ROUTER), host_context=marker)
-    if state.get("jobs") or state.get("reported_work"):
+    if state.get("jobs") or state.get("reported_work") or waiting_helpers(store):
         recovery = recorded_work(directory, caller=store, snapshot=state)
         if recovery:
             body += "\n" + recovery
