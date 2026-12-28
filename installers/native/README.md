@@ -71,17 +71,21 @@ uv run --offline --no-sync python -B installers/native/build.py install-claude R
   --staged-marketplace CANDIDATE
 ```
 
-The installer checks that Claude Code registers `REGISTERED_SOURCE` as a directory marketplace and that the candidate keeps the marketplace manifest and the MCP registration. It replaces the package folder with two renames. It runs `claude plugin marketplace update` for this marketplace and then `claude plugin update` in each scope that holds the plugin. Without an installation it installs the plugin in the user scope. A disabled plugin stays disabled.
+The installer checks that Claude Code registers `REGISTERED_SOURCE` as a directory marketplace and that the candidate keeps the marketplace manifest and the MCP registration. It replaces the package folder with two renames. It runs `claude plugin marketplace update` for this marketplace and then `claude plugin update` in each scope that holds the plugin. Without an installation it installs the plugin in the user scope. A disabled plugin stays disabled. A project or local installation whose project folder is absent stays as it is. The receipt lists it in `skipped`.
 
 Claude Code keeps the cache of an unchanged version. For a rebuild with the same version, the installer runs `claude plugin uninstall --keep-data` and `claude plugin install`. It compares the digest of each installed folder with the digest of the source. The installer reads the record files of Claude Code and writes none of them.
 
-The receipt gives `old_version`, `version`, `installations`, `prior_source` and `recovery`. `recovery` is the command that installs the previous source again:
+The receipt gives `old_version`, `version`, `installations`, `skipped`, `user_skill_copies`, `prior_source` and `recovery`. `recovery` is the command that installs the previous source again. A second run with the same candidate keeps `prior_source`. Without a kept source, `prior_source` and `recovery` are empty.
 
 ```sh
 uv run --offline --no-sync python -B installers/native/build.py install-claude REGISTERED_SOURCE --restore
 ```
 
 If a command fails or the digest differs, the installer restores the source package and the prior installed version. If that restore fails too, the message names the folder that holds the snapshots.
+
+On `SIGTERM`, `SIGHUP` and `SIGINT` the installer does the same restore. `SIGKILL` or a power loss stops the installer before the restore. The next replacement then stops and names each source folder in `.engineering-skills-recovery/`. Put the wanted folder at `plugins/engineering-skills`, move the other folders out of `.engineering-skills-recovery/`, and run the command again.
+
+`disable-model-invocation` applies to the plugin copies only. A separate copy of an `eng_sk_*` skill in `~/.claude/skills/` keeps its description in the model context. `user_skill_copies` lists these folders. The installer changes none of them.
 
 Without `--staged-marketplace`, `install-claude` installs or updates from the registered source as it is. Use `--claude-home PROFILE` for a disposable profile. It sets `CLAUDE_CONFIG_DIR` for each `claude` command. Restart Claude Code after an installation.
 

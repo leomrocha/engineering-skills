@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -33,6 +34,8 @@ CLAUDE_HOOK_TIMEOUTS = {'SessionStart': 30, 'UserPromptSubmit': 30, 'PostToolUse
 # Claude Code adds these entries to an installed plugin folder. They are not package bytes.
 CACHE_MARKS = {'.orphaned_at', '.in_use', '__pycache__'}
 CLAUDE_COMMAND_SECONDS = 300
+# The default action of these signals ends the process without the rollback of an installation.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 # Claude Code runs this script at session start and adds its output to the context: the router loads before any other
 # skill of the package, and the recorded work of the project follows it. Format: hooks/hooks.json and
 # hookSpecificOutput.additionalContext of a SessionStart hook.
@@ -226,9 +229,20 @@ def recovery_folder(source):
     return recovery
 
 
+def refuse_unfinished(source):
+    """Stop before a change while an earlier replacement left a source folder outside its place."""
+    recovery = recovery_folder(source)
+    left = sorted(str(path) for pattern in ("update-*/previous", "restore-*/held") for path in recovery.glob(pattern))
+    if left:
+        current = source / "plugins" / PACKAGE
+        raise ValueError(f"an earlier replacement did not finish and kept a source folder: {', '.join(left)}; "
+                         f"put the wanted folder at {current}, move the others out of {recovery}, then run again")
+
+
 def replace_source(source, incoming, extension, install):
     """Replace the registered package folder, call install(previous_hash) and keep the previous folder."""
     current = source / "plugins" / PACKAGE
+    refuse_unfinished(source)
     plugin_version(current, extension)
     plugin_version(incoming, extension)
     if json.loads(direct_file(current / ".mcp.json")) != json.loads(direct_file(incoming / ".mcp.json")):
@@ -260,6 +274,10 @@ def replace_source(source, incoming, extension, install):
             raise ValueError(f"{restore_error}; source rollback is retained at {saved}") from exc
         shutil.rmtree(scratch)
         raise
+    if candidate_hash == previous_hash:
+        # The source did not change. The kept folder stays the source of the last change.
+        shutil.rmtree(scratch)
+        return dict(result, prior_source=str(backup) if backup.exists() else None)
     if backup.exists():
         shutil.rmtree(backup)
     saved.rename(backup)
@@ -280,6 +298,7 @@ def replace_claude(source, staged=None, profile=None):
     """Replace the registered Claude Code package by a staged one, or by the previous one without `staged`."""
     source = source.absolute()
     if staged is None:
+        refuse_unfinished(source)
         recovery = recovery_folder(source)
         incoming = recovery / "previous"
         if installed_tree(incoming) != direct_file(recovery / "previous.sha256").decode():
@@ -291,7 +310,7 @@ def replace_claude(source, staged=None, profile=None):
     command = [sys.executable, "-B", str(Path(__file__).resolve()), "install-claude", str(source), "--restore"]
     if profile is not None:
         command += ["--claude-home", str(profile.absolute())]
-    return dict(result, recovery=shlex.join(command))
+    return dict(result, recovery=shlex.join(command) if result["prior_source"] else None)
 
 
 def cache_tree(root):
@@ -314,7 +333,8 @@ class ClaudeHost:
         self.work = work
         self.env = None if profile is None else dict(os.environ, CLAUDE_CONFIG_DIR=str(profile.absolute()))
         home = profile or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-        self.records = home.absolute() / "plugins"
+        self.home = home.absolute()
+        self.records = self.home / "plugins"
         market = json.loads(direct_file(source / ".claude-plugin/marketplace.json"))
         self.market = market.get("name")
         if not isinstance(self.market, str) or not MARKETPLACE_NAME.fullmatch(self.market):
@@ -342,6 +362,12 @@ class ClaudeHost:
         record = self.records / "installed_plugins.json"
         rows = json.loads(record.read_bytes())["plugins"].get(self.selector, []) if record.is_file() else []
         return {(row["scope"], row.get("projectPath")): row for row in rows}
+
+    def loaded_skill_copies(self, plugin):
+        """Return the profile skills that repeat a command skill of the plugin with its description in the model context."""
+        return [str(copy.parent) for skill in sorted(plugin.glob("skills/eng_sk_*"))
+                if (copy := self.home / "skills" / skill.name / "SKILL.md").is_file()
+                and b"\ndisable-model-invocation: true\n" not in copy.read_bytes()]
 
     def enabled(self, key):
         scope, project = key
@@ -396,7 +422,11 @@ def install_claude(source, profile=None, *, downgrade=False):
     keep_work = False
     try:
         host = ClaudeHost(source, profile, work)
-        before = host.entries()
+        # A `claude plugin` command of a project or local scope starts in the project folder.
+        records = host.entries()
+        before = {key: row for key, row in records.items() if key[1] is None or Path(key[1]).is_dir()}
+        skipped = [dict(scope=key[0], projectPath=key[1], version=row["version"], reason="project folder is absent")
+                   for key, row in records.items() if key not in before]
         if not downgrade and any(version_key(row["version"]) > version_key(version) for row in before.values()):
             raise ValueError("replacement would downgrade the installed plugin")
         targets = {key: host.enabled(key) for key in before} or {("user", None): True}
@@ -425,7 +455,8 @@ def install_claude(source, profile=None, *, downgrade=False):
                  installedPath=after[scope, project]["installPath"]) for scope, project in targets]
     changed = any(before.get(key) != after[key] for key in targets)
     return dict(status="INSTALLED" if changed else "UNCHANGED", pluginId=host.selector, version=version,
-                old_version=rows[0]["old_version"], installations=rows, prior_source=None, recovery=None)
+                old_version=rows[0]["old_version"], installations=rows, skipped=skipped,
+                user_skill_copies=host.loaded_skill_copies(plugin), prior_source=None, recovery=None)
 
 
 def restore_claude(host, source, before, targets, snapshots):
@@ -561,6 +592,16 @@ def install_codex(source, profile, *, prior_source_hash=None):
     return dict(status="INSTALLED", **expected, prior_cache=cleanup, retired_paths=retired)
 
 
+class Stopped(BaseException):
+    """A stop signal. Each installation step undoes its change and raises this again."""
+
+
+def stop(signum, frame):
+    for name in STOP_SIGNALS:
+        signal.signal(name, lambda *_: None)  # a second signal must not stop the rollback
+    raise Stopped(signal.Signals(signum))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('host', choices=('codex', 'claude', 'install-codex', 'install-claude'))
@@ -581,6 +622,10 @@ def main():
                          help="omit Codex SessionStart (default)")
     parser.set_defaults(session_hook=False)
     args = parser.parse_args()
+    if args.host.startswith("install-"):
+        for name in STOP_SIGNALS:
+            if signal.getsignal(name) != signal.SIG_IGN:
+                signal.signal(name, stop)
     try:
         if args.host.startswith("install-") and (
                 args.actions or args.prompt_hook is not None or args.command_skills or args.session_hook
@@ -609,6 +654,9 @@ def main():
                                session_hook=args.session_hook, marketplace_name=args.marketplace_name)))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         parser.exit(2, f'native plugin: {exc}\n')
+    except Stopped as exc:
+        signum, = exc.args
+        parser.exit(128 + signum, f'native plugin: stopped by {signum.name}\n')
 
 
 if __name__ == '__main__':

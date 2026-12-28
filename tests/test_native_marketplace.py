@@ -2,6 +2,7 @@
 import json
 import shlex
 import shutil
+import signal
 import sqlite3
 import time
 import os
@@ -191,6 +192,87 @@ class LocalCodexInstall(unittest.TestCase):
             run.assert_not_called()
 
 
+class ClaudeInstallWithoutHost(unittest.TestCase):
+    """Run install-claude with a `claude` program that records nothing. The test writes the profile records."""
+
+    selector = "engineering-skills@engineering-local-branch"
+
+    def setUp(self):
+        from installers.native import build
+        self.build = build
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.profile = self.root / "profile"
+        self.source = self.market("registered", "first")
+        self.plugin = self.source / "plugins/engineering-skills"
+        self.recovery = self.source / ".engineering-skills-recovery"
+        self.build.json_file(self.profile / "plugins/known_marketplaces.json", {
+            "engineering-local-branch": {"source": {"source": "directory", "path": str(self.source)}}})
+        (self.root / "bin").mkdir()
+        self.enterContext(patch.dict(os.environ, HOME=str(self.root), CLAUDE_CONFIG_DIR=str(self.profile),
+                                     PATH=str(self.root / "bin") + os.pathsep + os.environ["PATH"]))
+
+    def market(self, name, marker):
+        return LocalClaudeInstall.market(self, name, "0.6.023", marker)
+
+    def host(self, script):
+        program = self.root / "bin/claude"
+        program.write_text("#!/bin/sh\n" + script)
+        program.chmod(0o755)
+
+    def command(self, *args):
+        return [sys.executable, "-B", str(BUILD), "install-claude", str(self.source), *map(str, args)]
+
+    def marker(self, root):
+        return (Path(root) / "marker.txt").read_text()
+
+    def test_a_second_run_of_one_staged_package_keeps_the_prior_source(self):
+        staged = self.market("staged", "second")
+        with patch.object(self.build, "install_claude", return_value={"status": "INSTALLED"}):
+            first = self.build.replace_claude(self.source, staged)
+            second = self.build.replace_claude(self.source, staged)
+            self.assertEqual(second["prior_source"], first["prior_source"])
+            self.assertEqual(self.marker(second["prior_source"]), "first")
+            self.build.replace_claude(self.source)
+        self.assertEqual(self.marker(self.plugin), "first")
+
+    def test_a_termination_signal_returns_the_prior_source(self):
+        started = self.root / "started"
+        self.host(f'[ -e "{started}" ] && exit 0\n: > "{started}"\nexec sleep 60\n')
+        process = subprocess.Popen(self.command("--staged-marketplace", self.market("staged", "second")),
+                                   cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(process.kill)
+        deadline = time.monotonic() + 60
+        while not started.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        process.terminate()
+        _, error = process.communicate(timeout=60)
+        self.assertEqual(process.returncode, 128 + signal.SIGTERM, error)
+        self.assertIn("stopped by SIGTERM", error)
+        self.assertEqual(self.marker(self.plugin), "first")
+        self.assertEqual(list(self.recovery.iterdir()), [])
+
+    def test_an_unfinished_replacement_stops_the_next_run_and_names_the_folder(self):
+        self.host("exit 0\n")
+        kept = self.recovery / "update-killed/previous"
+        shutil.copytree(self.plugin, kept)
+        for args in (("--staged-marketplace", self.market("staged", "second")), ("--restore",)):
+            with self.subTest(args[0]):
+                result = subprocess.run(self.command(*args), cwd=self.root, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(str(kept), result.stderr)
+        self.assertEqual(self.marker(self.plugin), "first")
+
+    def test_the_reply_names_profile_skills_that_stay_in_the_model_context(self):
+        hidden = "disable-model-invocation: true\n"
+        for name, extra in (("eng_sk_status", ""), ("eng_sk_vpn", hidden)):
+            for root in (self.plugin, self.profile):
+                skill = root / "skills" / name / "SKILL.md"
+                skill.parent.mkdir(parents=True)
+                skill.write_text(f"---\n{extra if root == self.profile else ''}name: {name}\n---\n")
+        host = self.build.ClaudeHost(self.source, self.profile, self.root)
+        self.assertEqual(host.loaded_skill_copies(self.plugin), [str(self.profile / "skills/eng_sk_status")])
+
+
 @unittest.skipUnless(shutil.which("claude"), "local Claude Code unavailable")
 class LocalClaudeInstall(unittest.TestCase):
     """Run the real `claude plugin` commands in a disposable profile and HOME."""
@@ -276,6 +358,22 @@ class LocalClaudeInstall(unittest.TestCase):
         row, = result["installations"]
         self.assertEqual((row["scope"], row["projectPath"], row["old_version"]), ("project", str(project), "0.6.023"))
         self.assertEqual((Path(row["installedPath"]) / "marker.txt").read_text(), "second")
+
+    def test_a_record_of_a_deleted_project_folder_is_skipped(self):
+        project = self.root / "project"
+        project.mkdir()
+        self.claude("install", self.selector)
+        self.claude("install", self.selector, "--scope", "local", cwd=project)
+        shutil.rmtree(project)
+        for label, staged in (("new version", self.market("newer", "0.6.024", "second")),
+                              ("same version", self.market("rebuilt", "0.6.024", "rebuilt"))):
+            with self.subTest(label):
+                result = self.build.replace_claude(self.source, staged, self.profile)
+                self.assertEqual([row["scope"] for row in result["installations"]], ["user"])
+                self.assertEqual([(row["scope"], row["projectPath"]) for row in result["skipped"]],
+                                 [("local", str(project))])
+                marker = (staged / "plugins/engineering-skills/marker.txt").read_text()
+                self.assertEqual((Path(result["installations"][0]["installedPath"]) / "marker.txt").read_text(), marker)
 
     def test_failure_restores_source_and_installed_bytes(self):
         self.build.install_claude(self.source, self.profile)
