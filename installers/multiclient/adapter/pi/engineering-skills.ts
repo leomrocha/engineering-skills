@@ -307,7 +307,7 @@ export default function (pi: any) {
   async function begin(ctx: any, found: Runtime | null, approved: boolean) {
     const ask = () => ctx.hasUI && ctx.ui.confirm("Engineering Skills", `The project selects its own runtime in ${found!.binding}. Run this code in this session?`);
     if (found && !approved && !(await ask())) {
-      tell(ctx, "absent", `Engineering Skills did not start. The project selects its own runtime in ${found.binding}, and this session has no approval for it. Start Pi with --${TRUST} at the end of the command to run this code for one run.`);
+      tell(ctx, "absent", `The Pi action-service attachment did not start. The project selects its own runtime in ${found.binding}, and this Pi session has no approval for that runtime. The normal eng_sk terminal route selects and verifies the binding independently of this Pi attachment; this notice grants no permission on that route. The terminal route still requires owner authorization and its existing checks. Start Pi with --${TRUST} at the end of the command to approve this code for one run.`);
       return;
     }
     runtime = found;

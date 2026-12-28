@@ -1,7 +1,7 @@
 """Settings of the optional local models, and the client of the processes that keep them loaded.
 
-Two options exist, and both are OFF until the operator turns them on: `classifier` (spaCy, question type and discipline
-of a request) and `vectors` (search by meaning). The settings belong to the user of the computer. A project can name the
+Two options exist: `classifier` (spaCy, question type and discipline of a request) defaults ON, while `vectors`
+(search by meaning) defaults OFF. The settings belong to the user of the computer. A project can name the
 vector model of its own knowledge base (harness/vector_models.py). Each option has its own process. It starts on the
 first request of an option that is ON, answers on a Unix socket of the user, and ends after a time without requests.
 A caller never waits for a model load: a request without an answer in time returns None, and the caller continues with
@@ -24,7 +24,8 @@ import time
 from .vector_models import cache_folder, declared, further, missing_files, registry, resolve
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULTS = {'classifier': False, 'vectors': False, 'model': None, 'size': None, 'full_size': None}
+DEFAULTS = {'classifier': True, 'vectors': False, 'model': None, 'size': None, 'full_size': None}
+DISABLED_DEFAULTS = {**DEFAULTS, 'classifier': False, 'vectors': False}
 OPTIONS = ('classifier', 'vectors')
 CLASSIFIER_FILES = ('kb/request_model.py', 'kb/request-examples.jsonl')
 CODE = ('harness/local_models.py', 'harness/vector_models.py', 'kb/model_worker.py', 'kb/embedding.py',
@@ -54,16 +55,16 @@ def settings_path():
 
 
 def settings():
-    """The settings of the user. An absent file gives the defaults. An unreadable file turns both options OFF."""
+    """The settings of the user. An absent file gives the defaults. An unreadable or invalid file turns both options OFF."""
     result = dict(DEFAULTS)
     try:
         value = json.loads(settings_path().read_text(encoding='utf-8'))
     except FileNotFoundError:
         return result
     except (OSError, ValueError) as error:
-        return dict(result, error=str(error))
+        return dict(DISABLED_DEFAULTS, error=str(error))
     if not isinstance(value, dict):
-        return dict(result, error='the settings file holds no JSON object')
+        return dict(DISABLED_DEFAULTS, error='the settings file holds no JSON object')
     for key in DEFAULTS:
         if key in value and (key not in OPTIONS or type(value[key]) is bool):
             result[key] = value[key]

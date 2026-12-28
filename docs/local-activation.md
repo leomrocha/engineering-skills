@@ -47,7 +47,7 @@ The expected output is `3.8.21 en fr`. Include `--extra nlp` in later exact sync
 
 ### Turn the options on and off
 
-Two options are OFF until the operator turns them on. Each command works for the user of the computer, in every project.
+The request classifier defaults ON and vector search defaults OFF when `local-models.json` is absent. Each setting works for the user of the computer, in every project. An explicit `classifier: false` keeps the classifier off. An unreadable or invalid settings file disables both local models. When spaCy is absent, the enabled classifier returns no suggestion and word rules continue; `eng_sk /eng_sk_classifier on` installs spaCy.
 
 ```sh
 eng_sk /eng_sk_classifier on

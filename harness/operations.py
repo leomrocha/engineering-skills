@@ -2378,7 +2378,7 @@ GOAL_SUBJECT = (
     r"(?:mechanical|electrical|structural|architectural)\s+design|(?:structural\s+)?load case|"
     r"bearing clearance|shim thickness|voltage (?:drop|loss))\b"
 )
-PLAN_OUTCOME = re.compile(r"(?:an?\s+)?(?:implementation\s+plan|plan\s+for\s+(?:its\s+)?implementation)\b", re.I)
+PLAN_OUTCOME = re.compile(r"(?:(?:give|provide|write)\s+)?(?:an?\s+)?(?:implementation\s+plan|plan\s+for\s+(?:its\s+)?implementation)\b", re.I)
 OUTLINE_IMPLEMENTATION = re.compile(r"^(?:outline|draft)\s+(?:(?P<possessive>its)|the|an?)\s+implementation\s+plan\b", re.I)
 PLAN_REQUEST = re.compile(r"^(?:please\s+)?(?:plan|planifie[rz]?)\b", re.I)
 EXPLICIT_PREREQUISITE = re.compile(r"\b(?:only after|provided that|à condition que)\s+(?P<condition>.+)$", re.I)

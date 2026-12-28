@@ -43,15 +43,16 @@ class Folders(unittest.TestCase):
 
 
 class Settings(Folders):
-    def test_both_options_are_off_without_a_file_and_with_an_unreadable_file(self):
+    def test_classifier_defaults_on_while_vectors_stay_off_without_a_file(self):
         self.assertEqual(local_models.settings(), local_models.DEFAULTS)
-        self.assertFalse(local_models.settings()['vectors'] or local_models.settings()['classifier'])
+        self.assertTrue(local_models.settings()['classifier'])
+        self.assertFalse(local_models.settings()['vectors'])
         local_models.change(vectors=True, unknown=1)
         self.assertTrue(local_models.settings()['vectors'])
         self.assertNotIn('unknown', json.loads(local_models.settings_path().read_text()))
         local_models.settings_path().write_text('{')
         value = local_models.settings()
-        self.assertFalse(value['vectors'])
+        self.assertFalse(value['vectors'] or value['classifier'])
         self.assertIn('error', value)
 
     def test_the_process_encodes_texts_with_a_model_that_it_loads_one_time(self):
@@ -73,7 +74,8 @@ class Settings(Folders):
             worker.answer(message)
         self.assertEqual(loads, [name])
 
-    def test_an_option_that_is_off_starts_no_process(self):
+    def test_explicitly_disabled_classifier_starts_no_process(self):
+        local_models.change(classifier=False)
         with patch.object(local_models, 'start') as start:
             self.assertIsNone(local_models.classify('why does the service stop'))
             local_models.status()
@@ -158,7 +160,7 @@ class Settings(Folders):
         self.assertEqual((state['driver'], state['interpreter']), (None, sys.executable))
         self.assertIn('no libpq library', state['reason'])
 
-    def test_failed_installation_leaves_the_option_off(self):
+    def test_failed_classifier_installation_preserves_the_default_setting(self):
         failed = type('Done', (), dict(returncode=1, stderr='no network'))()
         with patch('importlib.util.find_spec', return_value=None):
             with self.assertRaisesRegex(ValueError, 'no network'):
@@ -166,7 +168,7 @@ class Settings(Folders):
         with patch.object(local_models, 'install', side_effect=ValueError('no network')):
             with self.assertRaises(ValueError):
                 local_models.control('classifier', 'on')
-        self.assertFalse(local_models.settings()['classifier'])
+        self.assertTrue(local_models.settings()['classifier'])
 
     def test_both_families_parse_with_a_write_effect_for_each_change(self):
         for line, expected in (('/eng_sk_classifier on', ('classifier', 'on', None, 'write')),

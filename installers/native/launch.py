@@ -100,7 +100,12 @@ def hook_failure(raw, reason):
 
 def main():
     # --help after the operation belongs to the operation, and --binding belongs to the launcher in each position.
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False, add_help=False)
+    parser = argparse.ArgumentParser(
+        description=__doc__, allow_abbrev=False, add_help=False,
+        epilog='Terminal delegation: eng_sk delegate reads a JSON assignment on stdin; '
+               'eng_sk delegate --check reads its receipt and return on stdin. '
+               'The project binding and owner authorization still apply.',
+    )
     parser.add_argument('operation', choices=('mcp', 'route', 'writing-brief', 'actions', 'harness'))
     parser.add_argument('--binding', metavar='SHA256',
                         help='run the runtime of the binding file with this SHA-256 only, or this package for the value none')

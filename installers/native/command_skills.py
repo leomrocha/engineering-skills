@@ -75,6 +75,12 @@ def render_skill(family, catalogue=None):
         f"# {name}", "", GUIDANCE if family != "dreamon" else DREAMON_GUIDANCE,
         "", LAUNCHER, "",
     ]
+    if family == "classifier":
+        instructions.extend((
+            "The classifier defaults on when the user's `local-models.json` is absent. `off` creates an explicit user "
+            "setting that overrides this default.",
+            "",
+        ))
     if family == "status":
         instructions.append(
             "Label saved project and session preferences, effective settings, and preview results separately. "

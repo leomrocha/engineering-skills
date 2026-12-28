@@ -2,19 +2,33 @@
 
 ## Unreleased
 
-### 0.6.027
+### 0.6.030
 
 - Install [one commit with one command](installers/native/README.md#install-one-commit). The installed version names the commit, and `--return` installs the version that was active before.
 - Set no hook time limit of this package in a [Claude Code build](installers/native/README.md).
 - DreamOn searches the local evidence of a finding before it asks a helper, gives the helper the readable evidence and checks the source of each typed answer field. A [plain DreamOn run](docs/harness.md) examines each eligible finding, stores an incomplete finding and continues.
-
-### 0.6.026
-
-- Register `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default in a [Claude Code build](installers/native/README.md), each with a time limit. `--no-prompt-hook` leaves them out. The build also holds the program `bin/eng_sk`, the `eng_sk_*` command skills and three agent definitions.
+- Register `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default in a [Claude Code build](installers/native/README.md). `--no-prompt-hook` leaves them out. The build also holds the program `bin/eng_sk`, the `eng_sk_*` command skills and three agent definitions.
 - Replace the registered Claude Code package with [`build.py install-claude`](installers/native/README.md). It keeps the prior source for `--restore`, restores after `SIGTERM` or `SIGHUP`, stops after an unfinished replacement and lists skipped project installations and separate skill copies.
 - Give `instructions` in the initialize reply of the [knowledge server](kb/RESOURCES.md) and mark `search_kbs`, `find_rules` and `get` with `anthropic/alwaysLoad`, so Claude Code loads these three tools without a tool search.
 - Answer `SubagentStart` from the [hook command](docs/harness.md), also for a bound runtime that predates the event. A hook failure ends with exit code 0. A route that fails or needs a disabled skill reaches the prompt as context and blocks no prompt. Codex hook calls get the same replies.
 - Report the Claude Code hook registration in `/eng_sk_hook status` and `/eng_sk_hook session status`. Run the control for a plugin command name such as `/engineering-skills:eng_sk_status`, and show the command help for `eng_sk COMMAND --help`.
+
+### 0.6.029
+
+- Match natural-language delegation exclusions to whole path components while retaining literal protected targets and global new-file denials; document terminal discovery and the checked return shape.
+
+### 0.6.028
+
+- Distinguish non-authorizing prepared request fields and retrieved records from the current owner's trusted instruction; scope unchanged-object duties to explicit exclusions.
+- Identify Pi action-service attachment failures without implying terminal-route failure or granting permission on the independent `eng_sk` terminal route.
+
+### 0.6.027
+
+- Enable the local spaCy request classifier by default. Vector search remains disabled by default.
+
+### 0.6.026
+
+- Route “give an implementation plan” as the planning goal of a compound software architecture request.
 
 ### 0.6.025
 

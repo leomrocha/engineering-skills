@@ -161,7 +161,10 @@ def _refused_file(refused, name, project, new=False):
     A new file is refused by its folder, by its own name, or by a restriction on new files.
     """
     path = PurePosixPath(name)
-    words = _words(str(path.parent if new else path))
+    # A hyphenated folder label is not an alias for every word inside that label.
+    # Match natural-language objects against whole path components; literal paths
+    # and exact file/folder names still use _names_file below.
+    words = {_fold(part.casefold()) for part in (path.parent if new else path).parts}
     for limit in refused:
         head, *exception = _EXCEPTION.split(limit, maxsplit=1)
         if exception and _names_file(exception[0], name, project, new):

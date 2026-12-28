@@ -2,7 +2,7 @@
 
 `harness/operations.py` `suggestion_route` adds a suggestion to the prompt hook for a request that no route pattern matches. The suggestion names a question type and at most two disciplines. It selects no profile, starts no operation, cancels nothing and grants no permission.
 
-The word rules of `harness/requests.py` run first. The optional spaCy text classifier of `kb/request_model.py` fills only a part that the rules leave empty. Stop orders, cancellation, refusal and permission use the word patterns of `harness/operations.py` and no model.
+The word rules of `harness/requests.py` run first. The spaCy text classifier of `kb/request_model.py` defaults on when the user's local-model settings file is absent and fills only a part that the rules leave empty. An explicit `classifier: false`, an unreadable settings file or an unavailable spaCy installation leaves the word rules active. Stop orders, cancellation, refusal and permission use the word patterns of `harness/operations.py` and no model.
 
 ## Compare the methods
 
