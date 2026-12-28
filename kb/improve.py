@@ -3292,6 +3292,15 @@ def copy_tracked(root, tree, revision='HEAD'):
         raise ValueError(f'git init {tree}: {made.stderr.strip()}')
 
 
+def leave_out_settings(tree):
+    """Delete each settings file .env and .env.* of the disposable copy tree. The sandbox denies the read of these files,
+    and a program that finds one stops with a PermissionError. Without the file, kb/settings.py uses the default values of
+    the code. A link stays: loop_sandbox.private_paths refuses the tree with it."""
+    for path in list(Path(tree).rglob('.env*')):
+        if (path.name == '.env' or path.name.startswith('.env.')) and path.is_file() and not path.is_symlink():
+            path.unlink()
+
+
 NO_SANDBOX = '--no-sandbox'
 
 
@@ -3371,11 +3380,12 @@ def test_items(keys):
 
 def trial(root, patch, files, tests, folder, required=(), part=None, *, precheck=True):
     """Check and apply the patch on a copy of the tracked files of the commit HEAD of root in folder/tree
-    (copy_tracked), then run the tests of the change (change_tests) and the tests required of its finding (run_tests)
-    there. part: the files of the patch that the command applies; it then runs the named tests only. A partial
-    application always checks the whole patch first. With precheck=False, the full application validates the
-    patch as it applies it. The copy leaves the working tree of root unchanged. The command removes the copy
-    after the trial. Result: check (true or false), check_output, test_result (null when the patch fails)."""
+    (copy_tracked), leave the settings files out of the copy (leave_out_settings), then run the tests of the change
+    (change_tests) and the tests required of its finding (run_tests) there. The patch applies before the settings files
+    leave the copy, so a patch of a settings file passes the check, and the tests do not read its values. part: the
+    files of the patch that the command applies; it then runs the named tests only. A partial application
+    always checks the whole patch first. With precheck=False, the full application validates the patch as it
+    applies it. The copy leaves the working tree of root unchanged. The command removes the copy after the trial. Result: check (true or false), check_output, test_result (null when the patch fails)."""
     try:
         folder = loop_custody.local_path(root, folder)
         tree = loop_custody.local_path(root, folder / 'tree')
@@ -3395,6 +3405,7 @@ def trial(root, patch, files, tests, folder, required=(), part=None, *, precheck
             made = git(tree, 'apply', *options, str(Path(patch).resolve()))
             if made.returncode != 0:
                 return dict(check=False, check_output=made.stderr.strip(), test_result=None)
+        leave_out_settings(tree)
         ids = change_tests(tree, files, tests) if part is None else list(tests)
         start = time.monotonic()
         result = run_tests(tree, ids, folder / 'tests.txt', required)

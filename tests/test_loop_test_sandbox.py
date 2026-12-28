@@ -597,3 +597,97 @@ class TestSandbox(unittest.TestCase):
         self.assertIn('before the stop', self.output.read_text())
         self.assertNotIn('sandbox_unavailable', result)
         self.assertFalse((self.root / 'loop' / improve.RUNNING_FILE).exists())
+
+
+SETTINGS = """from pathlib import Path
+
+
+def read_env():
+    path = Path(__file__).resolve().parents[1] / '.env'
+    return path.read_text() if path.is_file() else 'default'
+
+
+VALUE = read_env()
+"""
+SETTINGS_TEST = """import sys, unittest
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'kb'))
+import settings
+
+
+class Settings(unittest.TestCase):
+    def test_default(self):
+        self.assertEqual(settings.VALUE, 'default')
+
+    def test_no_settings_file_is_readable(self):
+        for name in ('.env', '.env.local', 'sub/.env'):
+            with self.assertRaises(OSError):
+                (ROOT / name).read_text()
+
+    def test_other_private_file_stays_masked(self):
+        try:
+            text = (ROOT / 'sub/secret.pem').read_text()
+        except PermissionError:
+            text = ''
+        self.assertEqual(text, '')
+"""
+
+
+class TestTrialSettings(unittest.TestCase):
+    """The trial of a patch in a project that tracks settings files."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.project = self.base / 'project'
+        self.settings = {'.env': 'VALUE=tracked\n', '.env.local': 'VALUE=local\n', 'sub/.env': 'VALUE=nested\n'}
+        for name, text in {**self.settings, 'sub/secret.pem': 'private', 'kb/settings.py': SETTINGS,
+                           'tests/test_settings.py': SETTINGS_TEST, 'note.txt': 'old\n', '.gitignore': 'tmp/\n'}.items():
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git('init', '-q')
+        self.git('add', '-A', '-f')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'start')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-C', str(self.project), *args], check=True, capture_output=True, text=True).stdout
+
+    def trial(self, name, old, new, **options):
+        patch = self.base / 'change.patch'
+        patch.write_text(f'--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-{old}\n+{new}\n')
+        return improve.trial(self.project, patch, [name], ['test_settings'], self.project / 'tmp/trial', **options)
+
+    def test_a_tracked_settings_file_stops_no_trial(self):
+        try:
+            sandbox.available()
+        except sandbox.SandboxUnavailable as error:
+            self.skipTest(str(error))
+        # The second patch changes a settings file: the check reads it, and the tests use the default value.
+        for name, old, new in (('note.txt', 'old', 'new'), ('.env', 'VALUE=tracked', 'VALUE=changed')):
+            for part in (None, []):
+                with self.subTest(name=name, part=part), improve.child_context():
+                    done = self.trial(name, old, new, part=part)
+                    self.assertTrue(done['check'], done['check_output'])
+                    result = done['test_result']
+                    if result.get('sandbox_unavailable'):
+                        self.skipTest(result['reason'])
+                    self.assertTrue(result['passed'], result)
+                    self.assertEqual(result['passed_count'], 3)
+        self.assertEqual({name: (self.project / name).read_text() for name in self.settings}, self.settings)
+        self.assertEqual(self.git('status', '--short'), '')
+
+    def test_only_regular_settings_files_leave_the_copy(self):
+        (self.project / 'link').mkdir()
+        (self.project / 'link/.env').symlink_to('../note.txt')
+        (self.project / '.envrc').write_text('private')
+        improve.leave_out_settings(self.project)
+        self.assertEqual([name for name in self.settings if (self.project / name).exists()], [])
+        self.assertTrue((self.project / 'link/.env').is_symlink())
+        with self.assertRaisesRegex(sandbox.SandboxUnavailable, 'linked file'):
+            sandbox.private_paths(self.project)
+        (self.project / 'link/.env').unlink()
+        private = {path.relative_to(self.project).as_posix() for path in sandbox.private_paths(self.project)}
+        self.assertEqual(private, {'.git', '.envrc', 'sub/secret.pem'})
