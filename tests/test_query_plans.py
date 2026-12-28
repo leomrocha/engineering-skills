@@ -67,6 +67,20 @@ def ontology_layer(size, statistics):
     return db
 
 
+class ClassCycles(unittest.TestCase):
+    def test_the_check_of_class_cycles_follows_the_class_links_by_key(self):
+        """Each class has the class of the half number as its superclass, and one link closes a cycle of three classes."""
+        check = next(item for item in json.loads((ROOT / 'kb/checks.json').read_text())['checks'] if item.get('id') == 'oops.P06')
+        with closing(ontology_layer(SMALL, False)) as db:
+            db.create_function('as_of_date', 0, lambda: None, deterministic=True)
+            links = [(f'ex:{i}', f'ex:{i // 2}') for i in range(1, 400)] + [('ex:1', 'ex:4')]
+            db.executemany("INSERT INTO kb_fact(fact_id,subject,predicate,object,origin,passage_id) "
+                           "VALUES(?,?,'rdfs:subClassOf',?,'asserted','p')", [(f'{a} {b}', a, b) for a, b in links])
+            count, result = steps(db, lambda: sorted(db.execute(check['sql']).fetchall()))
+        self.assertEqual(result, [('ex:1',), ('ex:2',), ('ex:4',)])
+        self.assertLess(count, 1_500_000)
+
+
 class ProofPlans(unittest.TestCase):
     """The steps of a proof do not grow with the facts that the proof does not use."""
 

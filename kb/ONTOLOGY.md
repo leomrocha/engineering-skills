@@ -153,6 +153,22 @@ The write commands `load`, `load-owl2rl`, `withdraw` and `triage` upgrade an ear
 
 Read commands on a layer before the upgrade create the missing views as temporary views. A check that needs a missing column reports count 0 with a note. `export-records` stops on a layer with the key `form_id` of `tmp_build_form_decision`: run `init` first. `export-records` and `export-owl` stop on a layer without the JSON columns: run a write command first.
 
+## Absent indexes of a present database
+
+`kb/index_structures.py` states the indexes that the present statements need and that a database does not have. It changes no
+file without `--apply`.
+
+```sh
+.venv/bin/python kb/index_structures.py DB
+.venv/bin/python kb/index_structures.py DB --apply
+```
+
+- The reply gives for each index the table, the columns, its use, its state, the rows and the estimated bytes. A state is `present`, `absent` or `no table`.
+- `derived_files` gives the word index and the vector files with their state. A new index gives the database another size, time and schema version, so a derived file loses its state without a further step. `--apply` gives each ready file the token of the changed database. The file stays ready and needs no rebuild. A stale file stays stale.
+- A database with a write-ahead log, or a write of another program at the same time, leaves the derived files stale. The reply says so.
+- `--apply` holds `DB.source-batch.lock` and uses one transaction. An error leaves the database unchanged. It refuses a file whose writer is PostgreSQL.
+- The next server start runs the complete file check of the changed database one time.
+
 ## Rules and reasoning
 
 1. A rule body is one read-only SELECT over the view `active_fact`. It returns `subject`, `predicate`, `object`, `object_kind` and `premises` (JSON array of fact IDs), optionally followed by `datatype` and `language`. SQL function `fact_id(s, p, o, kind[, datatype, language])` gives the ID of a fact of the same batch. The authorizer refuses a write and a direct read of `fact`, `kb_fact_trace` or `kb_fact_premise`: a body reads facts through `active_fact` only, so validity dates apply.

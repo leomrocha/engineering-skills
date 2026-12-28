@@ -256,7 +256,7 @@
     "current_fact",
     "entity_label"
    ],
-   "sql": "WITH RECURSIVE up(start,cur) AS (SELECT subject,object FROM current_fact WHERE predicate='rdfs:subClassOf' AND origin='asserted' AND object_kind='entity' UNION SELECT up.start,f.object FROM up JOIN current_fact f ON f.subject=up.cur AND f.predicate='rdfs:subClassOf' AND f.origin='asserted' AND f.object_kind='entity') SELECT DISTINCT start AS entity_id FROM up WHERE cur=start",
+   "sql": "WITH RECURSIVE up(start,cur) AS (SELECT subject,object FROM current_fact WHERE predicate='rdfs:subClassOf' AND origin='asserted' AND object_kind='entity' UNION SELECT up.start,f.object FROM up CROSS JOIN current_fact f ON f.subject=up.cur AND f.predicate='rdfs:subClassOf' AND f.origin='asserted' AND f.object_kind='entity') SELECT DISTINCT start AS entity_id FROM up WHERE cur=start",
    "pass_when": "the query returns no row (P22: no row per kind)"
   },
   {
