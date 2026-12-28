@@ -410,6 +410,8 @@ class Translation:
             return f'{RENAMED[name]}(kb_json_inner({self.convert(values[0])}, {self.path(values[1])}))', end + 1
         if name == 'json_each' and len(values) == 1:
             return f'kb_json_each({self.convert(inner)})', end + 1
+        if name == 'json_group_array' and len(values) == 1:
+            return f"coalesce(json_agg({self.convert(inner)})::text, '[]')", end + 1
         if name == 'group_concat' and len(values) <= 2:
             mark = self.convert(values[1]) if len(values) == 2 else "','"
             first = values[0]

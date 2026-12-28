@@ -111,6 +111,11 @@ class Statements(unittest.TestCase):
         self.assertIn('ON t.x = w.x', self.form('SELECT v FROM t JOIN u USING(id) JOIN w USING(x)'))
         self.assertIn('USING (x)', self.form('SELECT v FROM t JOIN w USING(x)'))
 
+    def test_the_values_of_a_query_as_one_json_text(self):
+        self.assertEqual(self.form('SELECT t.a FROM t CROSS JOIN json_each((SELECT json_group_array(u.id) FROM u WHERE u.x=t.x)) list WHERE list.value=t.id'),
+                         "SELECT t . a FROM t CROSS JOIN kb_json_each((SELECT coalesce(json_agg(u . id)::text, '[]') FROM u WHERE u . x = t . x)) list "
+                         'WHERE list . value = t . id')
+
     def test_a_form_without_a_rule_is_refused(self):
         for text in ('SELECT json_set(a, 1) FROM t', 'CREATE TABLE x(a)', 'SELECT a FROM temp.t', 'ATTACH x AS y', "SELECT a FROM t WHERE a MATCH 'x'",
                      'SELECT hex(a) FROM t'):
