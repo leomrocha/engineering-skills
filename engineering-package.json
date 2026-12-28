@@ -2997,6 +2997,7 @@
     "benchmarks/cases/levels/knowledge.json",
     "benchmarks/cases/levels/tasks.json",
     "tests/test_benchmark_levels.py",
+    "tests/test_benchmark_limits.py",
     "harness/benchmark/calibration.py",
     "benchmarks/README.md",
     "harness/benchmark/__init__.py",
