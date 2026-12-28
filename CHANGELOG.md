@@ -7,6 +7,7 @@
 - Install [one commit with one command](installers/native/README.md#install-one-commit). The installed version names the commit, and `--return` installs the version that was active before.
 - Set no hook time limit of this package in a [Claude Code build](installers/native/README.md).
 - DreamOn searches the local evidence of a finding before it asks a helper, gives the helper the readable evidence and checks the source of each typed answer field. A [plain DreamOn run](docs/harness.md) examines each eligible finding, stores an incomplete finding and continues.
+- `/eng_sk_dreamon run` as a prompt starts the run as its own process and returns the run ID. No hook time and no fixed knowledge search time limits the run. `/eng_sk_dreamon stop` ends it. A fault of one finding stops only this finding, and `status` lists it. Logging and DreamOn compact work during a run.
 
 ### 0.6.026
 

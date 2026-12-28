@@ -34,17 +34,18 @@ DREAMON_GUIDANCE = (
 )
 DREAMON_PROCESS = (
     "## Complete process of a run", "",
-    "1. Get the result of the code steps. When the context already holds the result of this prompt, use it and "
-    "start no second run. Otherwise run `eng_sk /eng_sk_dreamon run` with the options of the user.",
-    "2. Read the assignment IDs under `pending_assignments` or in the context. Read the helper limit "
-    "`--helpers N`. The default is 10.",
+    "1. When the context already names the run ID of this prompt, the run works in its own process. Start no second "
+    "run. Read its progress with `eng_sk /eng_sk_dreamon status`. The user stops it with `/eng_sk_dreamon stop`. "
+    "Otherwise run `eng_sk /eng_sk_dreamon run` with the options of the user.",
+    "2. Read the assignment IDs under `helper_assignments` in the status or under `pending_assignments` in the result. "
+    "The run adds assignments while it works. Read the helper limit `--helpers N`. The default is 10.",
     "3. For each assignment, up to the limit, start one helper: the plugin agent `engineering-skills:dreamon-helper`, "
     "or a subagent with read tools when the client has no such agent. Give it the assignment ID and the exact "
     "commands of the result, with their `--session` words.",
     "4. The helper reads the packet with `eng_sk /eng_sk_dreamon review --assignment ID` and returns a typed "
     "answer with `eng_sk record` in the `dreamon_advice` envelope. Each field needs one source and one quoted "
     "text. A field without a source stays out. Without the helper command, do these two commands for it.",
-    "5. After the returns, run `eng_sk /eng_sk_dreamon run` once. Report the examined count, the total, each stop "
+    "5. After the end of the run and the returns, run `eng_sk /eng_sk_dreamon run` once. Report the examined count, the total, each stop "
     "with its count, the refused fields with their reasons and the continuation. Report the assignments that wait "
     "beyond the limit.",
     "6. When the client can start no helper, say that helpers are unavailable. The assignments stay saved.", "",

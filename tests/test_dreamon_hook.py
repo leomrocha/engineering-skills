@@ -3,7 +3,8 @@ import io
 import json
 import os
 import re
-from contextlib import redirect_stdout
+import time
+from contextlib import closing, redirect_stdout
 from unittest import mock
 
 try:
@@ -32,6 +33,17 @@ class HookTest(BASE):
         self.assertNotIn("decision", reply)
         return reply["hookSpecificOutput"]["additionalContext"]
 
+    def ended(self, ident):
+        """Wait for the end of the run that the hook started and return its record."""
+        end = time.monotonic() + 120
+        while time.monotonic() < end:
+            with closing(runner.database(self.store, False)) as db:
+                saved = runner.last_pass(db, "run")
+            if saved and saved["id"] == ident and saved["finished_at"]:
+                return saved
+            time.sleep(0.05)
+        self.fail((self.store.base / runner.RUN_OUTPUT).read_text())
+
     def main(self, *argv, tty=False, answer=None):
         output, errors = io.StringIO(), io.StringIO()
         with mock.patch("harness.cli.Store", lambda session=None: Store(self.root, session=session)), \
@@ -42,47 +54,45 @@ class HookTest(BASE):
             code = cli.main()
         return code, output.getvalue(), errors.getvalue()
 
-    def test_both_command_names_give_the_waiting_assignment_without_evidence_text(self):
+    def test_both_command_names_start_a_run_and_name_its_assignment_without_evidence_text(self):
         for line in ("/eng_sk_dreamon run", "/engineering-skills:eng_sk_dreamon run"):
             with self.subTest(line=line):
                 text = self.context(self.prompt(line))
-                ident, = re.findall(r"\b[a-f0-9]{64}\b", text)
-                for part in (AGENT, f"eng_sk --session live-session /eng_sk_dreamon review --assignment {ident}"
-                             .replace(ident, "ID"), "eng_sk --session live-session record", "dreamon_advice",
-                             "eng_sk --session live-session /eng_sk_dreamon run", "1 helper assignments wait"):
+                self.ended(re.search(r"\b[a-f0-9]{32}\b", text)[0])
+                ident, = runner.command(self.session, ["status"])["helper_assignments"]
+                for part in (AGENT, "eng_sk --session live-session /eng_sk_dreamon review --assignment ID",
+                             "eng_sk --session live-session record", "dreamon_advice", "helper_assignments",
+                             "eng_sk --session live-session /eng_sk_dreamon run", "permits 10 helper starts"):
                     self.assertIn(part, text)
                 for evidence in ("leaves out the exact limit", BENCH, "pump/limit.py"):
                     self.assertNotIn(evidence, text)
                 read = runner.command(self.session, ["review", "--assignment", ident])
                 self.assertEqual(read["packet"]["assignment"], ident)
-
-    def test_hook_time_limit_names_the_continuation(self):
-        with mock.patch("harness.cli.DREAMON_HOOK_SECONDS", 0):
-            reply = self.prompt("/eng_sk_dreamon run")
-        value = json.loads(reply["reason"])
-        self.assertIn("Run `eng_sk /eng_sk_dreamon run` in the terminal to continue.", value["hook_limit"])
-        self.assertTrue(self.context(self.prompt("/eng_sk_dreamon run")))
+        self.assertIn("Assignment IDs without an answer now: " + ident, text)
 
     def test_helper_limit_of_the_caller_bounds_the_started_helpers(self):
         reply = self.prompt("/eng_sk_dreamon run --helpers 0")
         self.assertEqual(reply["decision"], "block")
-        self.assertEqual(json.loads(reply["reason"])["helpers_started"], 0)
+        self.assertEqual(self.ended(json.loads(reply["reason"])["run"])["helpers_started"], 0)
 
-    def test_run_without_waiting_assignment_blocks_with_the_result(self):
+    def test_run_without_helper_assistance_blocks_with_the_run_and_its_commands(self):
         with self.store.transaction() as state:
             state.setdefault("dreamon", {})["agent_assistance"] = dict(master="off")
         reply = self.prompt("/eng_sk_dreamon run")
         self.assertEqual(reply["decision"], "block")
         value = json.loads(reply["reason"])
-        self.assertEqual((value["examined"], value["total"]), (1, 1))
-        self.assertNotIn("report", value["iterations"][0])
+        self.assertEqual((value["status"], value["status_command"], value["stop_command"]),
+                         ("RUNNING", "eng_sk --session live-session /eng_sk_dreamon status",
+                          "eng_sk --session live-session /eng_sk_dreamon stop"))
+        saved = self.ended(value["run"])
+        self.assertEqual((saved["examined"], saved["total"]), (1, 1))
         self.assertEqual(commands.waiting_helpers_sentence(self.session), "")
 
     def test_status_gives_sentences_and_a_replay_runs_nothing(self):
         reply = self.prompt("/eng_sk_dreamon status")
         self.assertEqual(reply["decision"], "block")
         self.assertIn("DreamOn waits, because automatic full mode is off.", reply["reason"])
-        with mock.patch("harness.dreamon_run.command") as launch:
+        with mock.patch("harness.dreamon_run.command") as launch, mock.patch("harness.dreamon_run.start", launch):
             replay = self.prompt("/eng_sk_dreamon run", replay=True)
             self.assertEqual(json.loads(replay["reason"])["status"], "PREVIEW")
             for line in ("/eng_sk_dreamon run --iterations 2", "/eng_sk_dreamon on automatic-full"):

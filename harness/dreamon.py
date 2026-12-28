@@ -90,23 +90,33 @@ def change(store, action, area):
 # One run at a time
 
 @contextmanager
-def only_run(store, area):
-    """Hold the lock of the project. Each child process holds it too, so it stays until the last program ends."""
+def only_run(store, area, run=None):
+    """Hold the lock of the project. Each child process holds it too, so it stays until the last program ends.
+
+    `run` is the ID of a DreamOn run. This run waits for another DreamOn tool. It never waits for another DreamOn run.
+    """
     private(store.base)
     fd = os.open(store.base / LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        for attempt in range(5):    # `status` holds the lock for a moment
+        attempt = 0
+        while True:                 # `status` holds the lock for a moment
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                if attempt == 4:
+                attempt += 1
+                if attempt >= 5:
                     found = running(store) or {}
+                    require(not found.get("run"), f"the DreamOn run {found.get('run')} works in this project. "
+                            "Type `/eng_sk_dreamon status` to read its progress or `/eng_sk_dreamon stop` to stop it")
+                    if run:
+                        time.sleep(0.2)
+                        continue
                     raise ValueError(f"an iteration of the area {found.get('area') or 'UNKNOWN'} runs in this project. Repeat the command "
                                      "after its end") from None
                 time.sleep(0.05)
         record = store.base / RUNNING
-        save(record, json.dumps(dict(area=area, start=clock())).encode())
+        save(record, json.dumps(dict(area=area, start=clock(), **({"run": run} if run else {}))).encode())
         yield fd
         record.unlink(missing_ok=True)
     finally:
@@ -114,7 +124,8 @@ def only_run(store, area):
 
 
 def running(store):
-    """Return the area and the start of the present run, or None. The system frees the lock of a stopped run."""
+    """Return the area and the start of the present tool, or None. `run` names a DreamOn run. The system frees the lock
+    of a stopped tool."""
     try:
         fd = os.open(store.base / LOCK, os.O_RDONLY | os.O_NOFOLLOW)
     except FileNotFoundError:
@@ -125,7 +136,7 @@ def running(store):
     except BlockingIOError:
         try:
             found = json.loads((store.base / RUNNING).read_bytes())
-            return dict(area=found["area"], start=found["start"])
+            return {key: found[key] for key in ("area", "start", "run") if key != "run" or key in found}
         except (OSError, ValueError, KeyError, TypeError):
             return dict(area=None, start=None)
     finally:

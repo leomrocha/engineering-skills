@@ -1001,7 +1001,9 @@ def receive(store, answer, *, host=None):
     checked = contribution(store, row, req, answer, delegated=answer.get("delegation"))
     if checked.get("delivery_receipt"):
         checked["return_digest"] = digest(answer)
-    with dreamon_run.dreamon.only_run(store, row["area"]), store.transaction() as state:
+    # The transaction of the project state serializes the answers. A DreamOn run can work for hours, so an answer never
+    # waits for the project lock.
+    with store.transaction() as state:
         require(request(store, row, req["stage"], req["question"], state=state) == req, "permission changed")
         current = dreamon_run.evidence(store, [row["area"]], state, False, [])
         require(_matches_finding(row, current.get((row["area"], row["id"]))), "stale finding")

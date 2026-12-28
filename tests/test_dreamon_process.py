@@ -1,0 +1,257 @@
+"""A typed DreamOn run works in its own process, passes each stop, and blocks neither the logging nor DreamOn compact."""
+from contextlib import closing
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from unittest import mock
+
+try:
+    from .test_dreamon_loop import LoopTest as _LoopTest
+    from .test_dreamon import PACKAGE
+except ImportError:
+    from test_dreamon_loop import LoopTest as _LoopTest
+    from test_dreamon import PACKAGE
+
+from harness import capture, cli, dreamon, dreamon_assistance as assistance, dreamon_evidence, dreamon_run as runner, incidents
+from harness.state import Store, digest
+
+
+class ProcessTest(_LoopTest):
+    def hook(self, line):
+        return cli.prompt_hook(Store(self.root, session="live"), dict(hook_event_name="UserPromptSubmit", prompt=line))
+
+    def wait(self, condition, seconds=60):
+        end = time.monotonic() + seconds
+        while not (value := condition()):
+            self.assertLess(time.monotonic(), end, "the condition did not come true")
+            time.sleep(0.05)
+        return value
+
+    def last(self):
+        with closing(runner.database(self.store, False)) as db:
+            return runner.last_pass(db, "run")
+
+    def started(self, reply):
+        text = reply["reason"] if "reason" in reply else reply["hookSpecificOutput"]["additionalContext"]
+        return re.search(r"\b[0-9a-f]{32}\b", text)[0], text
+
+
+class OwnProcess(ProcessTest):
+    def test_the_hook_returns_at_once_and_the_run_ends_by_itself(self):
+        self.supply("a", "b", "c")
+        with mock.patch.object(runner, "execute", side_effect=AssertionError("the hook runs no step")):
+            ident, text = self.started(self.hook("/eng_sk_dreamon run"))
+        self.assertIn("eng_sk --session live /eng_sk_dreamon status", text)
+        self.assertIn("eng_sk --session live /eng_sk_dreamon stop", text)
+        done = self.wait(lambda: (row := self.last()) and row["finished_at"] and row)
+        self.assertEqual((done["id"], done["ended_by"], done["examined"]), (ident, "no_distinct_work", 3))
+        # The agent of the same session reads the assignments of the run and can open each one.
+        live = Store(self.root, session="live")
+        named = self.call("status", store=live)["helper_assignments"]
+        self.assertEqual(len(named), 3)
+        self.assertEqual(self.call("review", "--assignment", named[0], store=live)["packet"]["assignment"], named[0])
+        self.assertEqual(self.call("status")["helper_assignments"], [])
+
+    def test_a_second_run_names_the_present_one_and_the_user_can_stop_it(self):
+        self.supply(*(f"finding {n}" for n in range(400)))
+        ident, _ = self.started(self.hook("/eng_sk_dreamon run"))
+        self.wait(lambda: (row := self.last()) and row["examined"])
+        again, text = self.started(self.hook("/eng_sk_dreamon run"))
+        self.assertEqual(again, ident)
+        self.assertIn("works already", text)
+        self.assertEqual(json.loads(self.hook("/eng_sk_dreamon stop")["reason"])["run"], ident)
+        done = self.wait(lambda: (row := self.last())["finished_at"] and row)
+        self.assertEqual(done["ended_by"], "user_stop")
+        self.assertLess(done["examined"], 400)
+        self.assertIn("because the user stopped it", self.call("status")["text"])
+        with self.assertRaisesRegex(ValueError, "no DreamOn run works"):
+            self.call("stop")
+        self.assertGreater(self.call("run", "--helpers", "0")["examined"], 0)
+
+    def test_a_run_that_fails_states_its_reason(self):
+        self.supply("a")
+        with mock.patch.object(runner, "execute", side_effect=ValueError("the evidence folder is damaged")):
+            with self.assertRaises(ValueError):
+                self.call("run")
+        text = self.call("status")["text"]
+        self.assertIn("because it failed: the evidence folder is damaged", text)
+
+
+class Stops(ProcessTest):
+    def test_a_fault_outside_a_stage_stops_only_its_finding(self):
+        self.supply("a", "broken", "c")
+        original = assistance.delivery
+
+        def fail(store, row, request, **options):
+            if row["item"] == "broken":
+                raise ValueError("the packet holds no receipt")
+            return original(store, row, request, **options)
+
+        with mock.patch.object(assistance, "delivery", side_effect=fail):
+            reply = self.call("run")
+        self.assertEqual((reply["examined"], reply["ended_by"]), (3, "no_distinct_work"))
+        self.assertEqual(reply["stops"]["failed"], 1)
+        with closing(runner.database(self.store, False)) as db:
+            blocked = db.execute("SELECT reason FROM blocked").fetchall()
+        self.assertEqual(blocked, [("the packet holds no receipt",)])
+        events, _ = incidents.events(self.store)
+        self.assertTrue([row for row in events if row.get("operation") == "dreamon.run" and row.get("code") == "ValueError"])
+        self.assertEqual(self.call("run")["ended_by"], "no_distinct_work")
+
+    def test_a_report_that_fails_never_ends_the_run(self):
+        self.supply("a", "b")
+        with mock.patch("kb.dreamon_report.render", side_effect=OSError("the report folder is full")):
+            reply = self.call("run")
+        self.assertEqual((reply["examined"], reply["ended_by"]), (2, "no_distinct_work"))
+        self.assertTrue(any("the report folder is full" in text for text in reply["missing"]))
+
+    def test_an_automatic_run_that_ended_early_leaves_its_finding_to_the_next_one(self):
+        self.supply("a", "b")
+        self.call("on")
+        self.full()
+        with mock.patch.object(assistance, "investigate", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.call("run", automatic=True)
+        self.assertEqual(self.call("run", automatic=True)["examined"], 2)
+
+    def test_the_waiting_assignments_start_before_the_new_findings(self):
+        self.supply("a", "b", "c")
+        self.call("run", "--helpers", "0")
+        self.supply("d")
+        order = []
+        original = assistance.investigate
+
+        def observed(store, row, **options):
+            with closing(runner.database(self.store, False)) as db:
+                order.append(db.execute("SELECT count(*) FROM run_work WHERE active=1").fetchone()[0])
+            return original(store, row, **options)
+
+        with mock.patch.object(assistance, "investigate", side_effect=observed):
+            reply = self.call("run", "--helpers", "3")
+        self.assertEqual(order, [4])      # Three started assignments and the present finding.
+        self.assertEqual((reply["helpers_started"], reply["helpers_waiting"]), (3, 1))
+
+
+class KnowledgeTime(ProcessTest):
+    def search(self, found):
+        def find(store, sources, term, *, seconds):
+            found.append(seconds)
+            return dict(status="candidates require applicability review", matches=[], complete=True)
+
+        return mock.patch("harness.knowledge_retrieval.find_records", side_effect=find)
+
+    def results(self):
+        return {row["item"]: next(search for search in row["investigation"]["local_search"]["searches"]
+                                  if search["search"] == "knowledge bases") for row in self.rows().values()}
+
+    def test_a_search_without_time_runs_in_the_next_run(self):
+        self.supply("a", "b", kb="engineering")
+        found, original = [], dreamon_evidence.LocalSearch.search
+
+        def late(this, row):
+            this.knowledge_left = 0
+            return original(this, row)
+
+        with mock.patch.object(dreamon_evidence.LocalSearch, "search", late), self.search(found):
+            self.call("run", "--helpers", "0")
+        self.assertEqual({row["result"] for row in self.results().values()}, {"NOT_RUN"})
+        self.assertEqual(found, [])
+        dreamon_evidence.local_search(self.store).knowledge_left = dreamon_evidence.KNOWLEDGE_SECONDS
+        with self.search(found):
+            reply = self.call("run")
+        self.assertEqual((reply["examined"], len(found)), (2, 2))
+        self.assertGreater(min(found), 120)
+        self.assertEqual({row["result"] for row in self.results().values()}, {"NOT_FOUND"})
+        with self.search(found):
+            self.assertEqual(self.call("run")["examined"], 0)
+
+
+class Revisions(ProcessTest):
+    def test_the_added_names_keep_the_revision_and_the_stage_of_a_stored_finding(self):
+        source = dict(id="1:1", kind="failure", refs=["1:1"], text="The pump stops.")
+        older = digest(source)
+        self.assertEqual(runner.work_revision(dict(source, item="1:1", check="log.issue", kb=None)), older)
+        named = dict(source, item="pump", check="log.issue", kb=None)
+        self.assertEqual(runner.work_revision(named), digest(named))
+
+
+class Together(ProcessTest):
+    """The logging, DreamOn compact and a DreamOn run at the same time."""
+
+    def signal(self, number):
+        incidents.emit(self.store, "failure.observation", event_id=f"{number:032x}", channel="tool", outcome="FAILED",
+                       operation="fixture")
+
+    def collect(self):
+        return subprocess.run([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), "capture", "collect", "--compact"],
+                              cwd=self.root, env=self.env, capture_output=True, text=True, timeout=60)
+
+    def entries(self):
+        with dreamon.open_log(self.store) as (_, log):
+            return sum(1 for _ in log.after(None))
+
+    def test_the_log_grows_and_compacts_during_a_run(self):
+        session = Store(self.root, session="helper")
+        self.supply("first")
+        ident = self.call("run", store=session)["iterations"][0]["pending_assignments"][0]["assignment"]
+        packet = self.call("review", "--assignment", ident, store=session)
+        self.supply(*(f"finding {n}" for n in range(3)))
+        self.call("on")
+        entered, leave = threading.Event(), threading.Event()
+        original = assistance.investigate
+
+        def slow(store, row, **options):
+            entered.set()
+            self.assertTrue(leave.wait(120))
+            return original(store, row, **options)
+
+        replies = []
+        with mock.patch.object(assistance, "investigate", side_effect=slow):
+            worker = threading.Thread(target=lambda: replies.append(self.call("run")))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(60))
+                before = self.entries()
+                self.signal(1)
+                done = self.collect()
+                self.assertEqual(done.returncode, 0, done.stderr)
+                reply = json.loads(done.stdout)
+                self.assertEqual((reply["collected"], reply["dreamon"]["status"]), (1, "SKIPPED"))
+                self.assertEqual(reply["compaction"]["state"], "compacted")
+                self.assertEqual(self.entries(), before + 1)
+                # A helper of an earlier run records its answer.
+                answered = self.answer(packet, session)
+                self.assertEqual(answered["status"], "REPORTED")
+            finally:
+                leave.set()
+                worker.join(120)
+        self.assertEqual((replies[0]["examined"], replies[0]["ended_by"]), (3, "no_distinct_work"))
+
+    def answer(self, packet, session):
+        envelope = dict(packet["return_fields"], outcome="partial", text="No source names the component.", fields={})
+        return assistance.receive(session, envelope)
+
+    def test_a_run_waits_for_another_tool_and_never_for_another_run(self):
+        self.supply("a")
+        replies = []
+        with dreamon.only_run(self.store, "project"):
+            worker = threading.Thread(target=lambda: replies.append(self.call("run")))
+            worker.start()
+            time.sleep(1)
+            self.assertFalse(replies)
+        worker.join(60)
+        self.assertEqual(replies[0]["examined"], 1)
+        with dreamon.only_run(self.store, "project", run="0" * 32):
+            with self.assertRaisesRegex(ValueError, "DreamOn run 0{32} works"):
+                self.call("run")
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

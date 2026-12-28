@@ -346,7 +346,7 @@ def verify_route_observations(store, row, *, permit=None):
 SHOWN = 100
 STORED = 10     # The database keeps the first locators and the total. The packet of an assignment lists the sources.
 CONTEXT_LINES = 20
-KNOWLEDGE_SECONDS = 120
+KNOWLEDGE_SECONDS = 10**7     # No limit of this package. A limit of the caller replaces this number.
 RECORD_REF = re.compile(r"(?:log:)?([1-9][0-9]*):([1-9][0-9]*)")
 COMMIT_REF = re.compile(r"commit:([0-9a-f]{7,64})")
 KNOWLEDGE_REF = re.compile(r"knowledge:([^:\s]+):([a-z_]+):(\S+)")
@@ -646,7 +646,7 @@ class LocalSearch:
         if key not in self.knowledge:
             if self.knowledge_left <= 0:
                 return add("knowledge bases", query, result="NOT_RUN", reason=(
-                    "the time budget of the knowledge search of this run ended. A later run continues"))
+                    "the time budget of the knowledge search of this run ended. A later run continues"), continues=True)
             started = time.monotonic()
             try:
                 self.knowledge[key] = knowledge_retrieval.find_records(self.store, sources, term,
