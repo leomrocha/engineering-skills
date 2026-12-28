@@ -503,7 +503,7 @@ class Phase1Intent(unittest.TestCase):
         with self.no_dispatch():
             blocked = self.hook(prompts["P06"])
             self.assertEqual(self.route(blocked)["mode"], "blocked")
-            self.assertIn("feature-tolerances", json.loads(blocked["reason"])["reason"])
+            self.assertIn("feature-tolerances", self.route(blocked)["cause"])
             self.assertEqual(self.route(self.hook(prompts["I1-21"]))["mode"], "discussion")
             self.check_operator_control("I1-24", self.hook(prompts["I1-24"]))
         cli.control(self.store, "/eng_sk_skills enable feature-tolerances")
@@ -539,12 +539,7 @@ class Phase1Intent(unittest.TestCase):
         cli.control(self.store, "/eng_sk_harness on")
         cli.control(self.store, "/eng_sk_skills disable engineering-router")
         with self.no_dispatch():
-            blocked = self.hook(prompt)
-            self.assertEqual(blocked["decision"], "block")
-            details = json.loads(blocked["reason"])
-            self.assertEqual(details["status"], "BLOCKED")
-            self.assertEqual(details["route"]["mode"], "blocked")
-            self.assertIn("engineering-router", details["reason"])
+            self.assertEqual(self.hook(prompt), {})
 
         cli.control(self.store, "/eng_sk_skills enable engineering-router")
         with self.no_dispatch():

@@ -3610,7 +3610,11 @@ def render_goal_routes(store, state, selected, context=None, *, prompt=None):
             else:
                 components.require_skills(store, state, components.ROUTER, *route["skills"])
         except (ValueError, KeyError, package.RouteSourceError, package.RouteSectionError) as error:
-            route = dict(route, mode="blocked", reason=safe_failure(error)["reason"])
+            reason = safe_failure(error)["reason"]
+            # `cause` marks a failure. A constraint of the request is no failure.
+            route = dict(route, mode="blocked", reason=reason, **(
+                {} if reason in {"owner-excluded-by-constraint", "retrieval-conflicts-with-constraint"}
+                else {"cause": reason}))
         routes.append((request, dict(route, obligation_ids=obligations), found))
 
     from . import activities, disclosure, goal_events, vocabulary

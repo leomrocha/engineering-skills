@@ -794,8 +794,8 @@ def engineering_command(command):
             or re.search(r"\beng_sk(\.py)?\b.*\bhook\b", command) is not None)
 
 
-def observed_claude_hooks(store):
-    """Report the Claude Code registration of this project. A file that cannot be read appears in `unread`."""
+def observed_claude_hooks(store, event):
+    """Report the Claude Code registration of `event` for this project. A file that cannot be read appears in `unread`."""
     home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     local_files = [store.project / ".claude/settings.json", store.project / ".claude/settings.local.json"]
     sources, unread, enabled, disabled, settings_of = [], [], {}, False, {}
@@ -814,11 +814,10 @@ def observed_claude_hooks(store):
         enabled.update(data[0])
         disabled = disabled if data[1] is None else data[1] is True
         settings_of[path] = data[2]
-    for path in local_files:
-        if path in settings_of:
-            events = read(path, lambda value: claude_hook_events(value, engineering_command))
-            if events:
-                sources.append(dict(source=str(path), events=events))
+    for path, value in settings_of.items():
+        events = read(path, lambda _: claude_hook_events(value, engineering_command))
+        if events:
+            sources.append(dict(source=str(path), events=events))
     registry = home / "plugins/installed_plugins.json"
     installed = read(registry, lambda value: dict(value.get("plugins", {}))) or {}
     for plugin, value in enabled.items():
@@ -835,7 +834,7 @@ def observed_claude_hooks(store):
             if events is not None:
                 sources.append(dict(source=str(path), plugin=plugin, version=row.get("version", "UNKNOWN"), events=events))
     events = list(dict.fromkeys(event for row in sources for event in row["events"]))
-    registration = ("disabled by disableAllHooks" if disabled else "registered" if events
+    registration = ("disabled by disableAllHooks" if disabled else "registered" if event in events
                     else "UNKNOWN" if unread else "not registered")
     return dict(registration=registration, events=events, sources=sources, host_delivery="UNKNOWN",
                 **({"unread": unread} if unread else {}))

@@ -76,7 +76,10 @@ class ReconstructionRouteTests(unittest.TestCase):
         self.assertEqual(cli.prompt_hook(self.store, event), {})
         cli.control(self.store, "/eng_sk_hook on")
         cli.control(self.store, "/eng_sk_skills disable knowledge-search")
-        self.assertEqual(cli.prompt_hook(self.store, event)["decision"], "block")
+        reply = cli.prompt_hook(self.store, event)
+        self.assertNotIn("decision", reply)
+        text = reply["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(json.loads(text.rsplit("Routing decision: ", 1)[1])["mode"], "blocked")
 
     def test_short_audit_recovers_only_scoped_leads(self):
         for name, query in (("Rack 04", "rack 04"), ("Étage 7", "E\u0301tage 7"), ("Straße 3", "STRASSE 3")):

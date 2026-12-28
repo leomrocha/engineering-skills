@@ -52,19 +52,72 @@ def arguments(operation, remaining, cwd, selected=None):
     return [sys.executable, '-B', str(ROOT / path), *flags, *remaining]
 
 
+def older_runtime():
+    """Return True when the bound runtime of the project predates the hook event SubagentStart."""
+    import json
+    from harness.state import project_binding
+
+    binding = project_binding(Path.cwd().resolve())
+    if binding is None:
+        return False
+    runtime = binding.parent.parent / json.loads(binding.read_bytes())['runtime_path']
+    command = runtime / 'harness/cli.py'
+    return command.is_file() and b'SubagentStart' not in command.read_bytes()
+
+
+def run_older_hook(argv, env, raw):
+    """Run one hook call for an older runtime. That runtime rejects SubagentStart, so this package answers the event."""
+    import json
+    import subprocess
+
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        event = None
+    if not isinstance(event, dict) or event.get('hook_event_name') != 'SubagentStart':
+        return subprocess.run(argv, env=env, input=raw).returncode
+    from harness.session_start import subagent_context
+
+    reply = subagent_context(event)
+    if reply:
+        print(json.dumps(reply, ensure_ascii=False))
+    return 0
+
+
+def hook_failure(raw, reason):
+    """Report a hook call that the launcher cannot run. Exit code 2 would block a prompt or continue after Stop."""
+    import json
+
+    print(f'engineering runtime: {reason}', file=sys.stderr)
+    try:
+        event = json.loads(sys.stdin.buffer.read() if raw is None else raw)
+    except (OSError, ValueError):
+        return 0
+    if isinstance(event, dict) and event.get('hook_event_name') == 'UserPromptSubmit':
+        print(json.dumps(dict(systemMessage=f'Engineering Skills hook unavailable: {reason}'), ensure_ascii=False))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('operation', choices=('mcp', 'route', 'writing-brief', 'actions', 'harness'))
     parser.add_argument('--binding', metavar='SHA256',
                         help='run the runtime of the binding file with this SHA-256 only, or this package for the value none')
     args, remaining = parser.parse_known_args()
+    hook = args.operation == 'harness' and remaining[-1:] == ['hook']
+    raw = None
     try:
         argv = arguments(args.operation, remaining, Path.cwd().resolve(), args.binding)
         env = dict(os.environ)
         env.pop("ENGINEERING_SKILLS_BINDING", None)
         env.pop("ENGINEERING_SKILLS_RUNTIME", None)
+        if hook and args.binding != 'none' and older_runtime():
+            raw = sys.stdin.buffer.read()
+            sys.exit(run_older_hook(argv, env, raw))
         os.execve(sys.executable, argv, env)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError) as exc:
+        if hook:
+            sys.exit(hook_failure(raw, exc))
         parser.exit(2, f'engineering runtime: {exc}\n')
 
 

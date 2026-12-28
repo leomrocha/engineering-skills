@@ -152,8 +152,10 @@ class ComponentControls(unittest.TestCase):
             if enabled:
                 self.assertIn(skill,reply["hookSpecificOutput"]["additionalContext"])
             else:
-                self.assertIn("disabled: software-engineering",reply["reason"])
-                self.assertNotIn("load [Software engineering]",reply["reason"])
+                self.assertNotIn("decision",reply)
+                context = reply["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("disabled: software-engineering",context)
+                self.assertNotIn("load [Software engineering]",context)
             other = operations.route("mechanical-engineer","discussion",store=self.store)
             self.assertNotIn(skill,other["skill_digests"])
 

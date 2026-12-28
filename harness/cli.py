@@ -199,7 +199,8 @@ def control(store, command, record=None, *, preview_revision=None):
         if command.family == "hook" and result["entries"]:
             from installers.native.component_controls import observed_claude_hooks, observed_hook, observed_session_hook
 
-            result["entries"][0]["claude_code"] = observed_claude_hooks(store)
+            result["entries"][0]["claude_code"] = observed_claude_hooks(
+                store, "SessionStart" if key == components.SESSION_HOOK else "UserPromptSubmit")
 
             if key == components.SESSION_HOOK:
                 result["entries"][0].update(observed_session_hook(store))
@@ -649,13 +650,40 @@ def vpn_prompt(store, prompt):
     return " ".join(filter(None, (unread, sentence))), record
 
 
+# A block with one of these reasons comes from a package or a component that fails. It blocks the route, not the prompt.
+ROUTE_FAILURES = {"compact-source-unverified", "compact-index-unavailable", "compact-byte-limit",
+                  "required-component-unavailable"}
+
+
+def unblocked(reply):
+    """Give a blocked route of a failure as context. Every other block stays."""
+    if reply.get("decision") != "block":
+        return reply
+    try:
+        value = json.loads(reply["reason"])
+        route = dict(value["route"])
+        if route["reason"] not in ROUTE_FAILURES and "cause" not in route:
+            return reply
+    except (ValueError, KeyError, TypeError):
+        return reply
+    if value["reason"] != route["reason"]:
+        route["cause"] = value["reason"]
+    if "vpn" in value:
+        route["vpn"] = value["vpn"]
+    operations.refresh_route_digest(route)
+    context = operations.hook_context("Routing decision: " + operations.encode(route).decode())
+    if operations.hook_size(context) <= operations.delivery_limits()[0]:
+        return context
+    return operations.hook_context(f"Engineering Skills gives no route for this prompt: {value['reason']}.")
+
+
 def prompt_hook(store, event):
     """Answer one prompt of the live discussion. A VPN setting takes effect here, because the user gives it before a launch."""
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
     if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
-        return prompt_reply(store, event)
+        return unblocked(prompt_reply(store, event))
     if (prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt)
             or catalogue.malformed_natural_family(prompt) or catalogue.similar_control(prompt)):
         return prompt_reply(store, event)
@@ -669,7 +697,7 @@ def prompt_hook(store, event):
         return operations.with_correction(store, prompt, lambda: prompt_reply(store, event))
 
     if not sentence:
-        return answer()
+        return unblocked(answer())
     with operations.hook_lead(sentence):
         reply = answer() or operations.hook_context("")
     if reply.get("decision") == "block":
@@ -679,13 +707,13 @@ def prompt_hook(store, event):
             return plain
         reply = hook_reply(dict(json.loads(plain["reason"]), vpn=sentence))
         if operations.hook_size(reply) > operations.delivery_limits()[0]:
-            return plain
+            return unblocked(plain)
     if record:
         try:
             record()
         except (ValueError, OSError):
             pass  # The next prompt names the order again.
-    return reply
+    return unblocked(reply)
 
 
 def prompt_reply(store, event):
@@ -741,6 +769,9 @@ def prompt_reply(store, event):
             selected = operations.apply_hook_goal_stops(store, selected, event)
             if selected.get("stopped_goals"):
                 state = store.snapshot()
+            # The owner turned routing off. The stop of a goal above still applies.
+            if not components.effective(store, state, "skills", components.ROUTER):
+                return {}
             return operations.prompt_route(store, prompt, context, state=state, _selection=selected)
         except (ValueError, KeyError, TypeError, OSError) as exc:
             # A failure blocks no prompt. Ordinary chat gets no text.

@@ -9,11 +9,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import capture, cli, components
-from harness.state import Store
+from harness import capture, cli, components, operations
+from harness.state import Store, digest
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSION = "019a5e89-ec87-7b11-9afd-2d955a17be03"
+REVIEW = "Review the bearing clearance on the shaft drawing."
 EVENTS = ("UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop", "SubagentStart")
 
 
@@ -131,6 +132,65 @@ class HookEventTests(Project):
         reply = json.loads(self.hook(self.payload("UserPromptSubmit", prompt="/eng_sk_absent")))
         self.assertEqual(reply["decision"], "block")
 
+    def context(self, reply):
+        self.assertNotIn("decision", reply)
+        return reply["hookSpecificOutput"]["additionalContext"]
+
+    def test_a_failing_route_blocks_no_prompt(self):
+        prompts = (REVIEW, "Review software architecture. Check bearing clearance on the drawing.")
+        failures = ((operations.package.RouteSourceError("changed"), "compact-source-unverified"),
+                    (operations.package.RouteSectionError("absent"), "compact-index-unavailable"),
+                    (ValueError("required skill is disabled: x"), "required"))
+        for error, reason in failures:
+            for prompt in prompts:
+                with self.subTest(reason=reason, prompt=prompt), \
+                        patch.object(operations, "_compact_route", side_effect=error):
+                    text = self.context(cli.prompt_hook(self.store, self.payload("UserPromptSubmit", prompt=prompt)))
+                    route = json.loads(text.rsplit("Routing decision: ", 1)[1])
+                    self.assertEqual(route["mode"], "blocked")
+                    self.assertIn(reason if prompt == REVIEW else str(error), route["reason"])
+
+    def test_a_disabled_skill_blocks_no_prompt(self):
+        cli.control(self.store, "/eng_sk_skills disable feature-tolerances")
+        reply = json.loads(self.hook(self.payload("UserPromptSubmit", prompt=REVIEW)))
+        self.assertIn("required skill is disabled: feature-tolerances", self.context(reply))
+        cli.control(self.store, "/eng_sk_skills disable engineering-router")
+        for prompt in (REVIEW, "fix the typo in README", "Stop.", "plan the bearing test"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(json.loads(self.hook(self.payload("UserPromptSubmit", prompt=prompt))), {})
+
+    def older_runtime(self):
+        """Bind the project to a runner that prints its input and ends like a runtime without SubagentStart."""
+        private = self.project / ".engineering-skills"
+        (private / "runtime/old/harness").mkdir(parents=True)
+        (private / "runtime/old/harness/cli.py").write_text("events = ('UserPromptSubmit',)\n")
+        runner = private / "run.py"
+        runner.write_text("import sys\nprint('bound ' + sys.stdin.read())\nsys.exit(0)\n")
+        (private / "binding.json").write_text(json.dumps(dict(
+            runtime_path=(private / "runtime/old").relative_to(self.project).as_posix(), runtime_helper_sha256=digest(runner.read_bytes()))))
+
+    def test_subagent_start_of_a_project_bound_to_an_older_runtime(self):
+        self.older_runtime()
+        reply = json.loads(self.hook(self.payload("SubagentStart")))["hookSpecificOutput"]
+        self.assertEqual(reply["hookEventName"], "SubagentStart")
+        for event in EVENTS[:-1]:
+            with self.subTest(event=event):
+                payload = self.payload(event)
+                self.assertEqual(self.hook(payload), "bound " + json.dumps(payload) + "\n")
+        with self.store.transaction() as state:
+            state["preferences"]["harness"] = False
+        self.assertEqual(self.hook(self.payload("SubagentStart")), "")
+
+    def test_damaged_binding_ends_with_zero_in_the_launcher(self):
+        private = self.project / ".engineering-skills"
+        private.mkdir()
+        for damaged in ("{", "[]", "{}"):
+            (private / "binding.json").write_text(damaged)
+            for event in EVENTS:
+                with self.subTest(damaged=damaged, event=event):
+                    reply = self.assert_no_block(self.hook(self.payload(event)))
+                    self.assertEqual(set(reply), {"systemMessage"} if event == "UserPromptSubmit" else set())
+
     def test_events_keep_the_recording_setting(self):
         capture.turn_on(self.store)
         capture.turn_off(self.store)
@@ -157,6 +217,18 @@ class RegistrationTests(Project):
         self.write(claude / "settings.json", {"enabledPlugins": {key: enabled}})
         return root
 
+    def test_user_settings_hooks_and_the_event_of_each_status(self):
+        own = [{"hooks": [{"type": "command", "command": "python -B installers/native/launch.py harness hook"}]}]
+        settings = self.home / ".claude/settings.json"
+        self.write(settings, {"hooks": {"UserPromptSubmit": own, "Stop": own}})
+        found = self.observed()
+        self.assertEqual((found["registration"], found["events"]), ("registered", ["UserPromptSubmit", "Stop"]))
+        self.assertEqual([row["source"] for row in found["sources"]], [str(settings)])
+        self.plugin()
+        found = self.observed()
+        self.assertEqual((found["registration"], found["events"]), ("not registered", ["SessionStart", "SubagentStart"]))
+        self.assertEqual(self.observed("/eng_sk_hook session status")["registration"], "registered")
+
     def observed(self, line="/eng_sk_hook status"):
         files = {path: path.read_bytes() for base in (self.home, self.project) for path in base.rglob("*")
                  if path.is_file()}
@@ -170,12 +242,12 @@ class RegistrationTests(Project):
         settings = self.project / ".claude/settings.json"
         own = [{"hooks": [{"type": "command", "command": "python -B installers/native/launch.py harness hook"}]}]
         other = [{"hooks": [{"type": "command", "command": "other-tool"}]}]
-        self.write(settings, {"hooks": {"Stop": own, "PreToolUse": other}})
+        self.write(settings, {"hooks": {"UserPromptSubmit": own, "PreToolUse": other}})
         for line in ("/eng_sk_hook status", "/eng_sk_hook session status"):
             with self.subTest(line=line):
                 found = self.observed(line)
                 self.assertEqual(found["registration"], "registered")
-                self.assertEqual(found["events"], ["Stop", "SessionStart", "SubagentStart"])
+                self.assertEqual(found["events"], ["UserPromptSubmit", "SessionStart", "SubagentStart"])
                 self.assertEqual(found["host_delivery"], "UNKNOWN")
                 self.assertEqual([(row["source"], row.get("version")) for row in found["sources"]],
                                  [(str(settings), None), (str(root / "hooks/hooks.json"), "1.2.3")])
