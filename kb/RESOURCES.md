@@ -332,6 +332,13 @@ A project reads its collections from SQLite files. A project without `.engineeri
    From the runtime root, launch `uv run python -B kb/resources.py mcp`. A client sends `initialize`, then `notifications/initialized`, then `tools/list`. Call `list_kbs` with `{}` to read the name, schema layers and tools of each KB. Each subsequent call takes a `kb` name. Two calls can select different KBs in the same process. The reply contains the selected name and the query result in `structuredContent.result`. The text content carries the same JSON.
 
 
+   The `initialize` reply holds `instructions` of at most 1200 characters. They state when to use the server, which tool to call first, that a reply gives no permission and that a missing source stays missing. They name no KB alias, so they hold for a project catalog. A disabled server gives the same text and an empty `tools/list`. The server of one resource file gives its own text, which starts with `discover` or `select`.
+
+   `tools/list` gives `"_meta": {"anthropic/alwaysLoad": true}` on `search_kbs`, `find_rules` and `get`, and no `_meta` on the other tools. A client that reads the field, such as Claude Code, loads these three tools at the start. The server of one resource file marks `get` only.
+
+   The server loads the modules of its calls before the first request. After a change of the package files under a running server, a failed call names the changed files. Start the server again, or connect the client again. A server process that started from a package without this preload can close the connection at the first call after an update. The client then reports `Connection closed`, and a new connection corrects it.
+
+
 2. **Select the database files at launch.**
 
    The [canonical catalog](mcp-catalog.json) defines four aliases relative to the data checkout. The `engineering` alias selects `kb/engineering/engineering.sqlite3`, which supplies both ontology and resource operations. The `ontology-engineering`, `controlled-language` and `software-engineering` aliases each select `kb/ALIAS/ontology.sqlite3`. The catalog rejects the retired name. The `list_kbs` reply names each missing or incompatible database.

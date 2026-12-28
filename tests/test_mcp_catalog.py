@@ -713,12 +713,12 @@ def statement_source(path, statements):
 class Exchange:
     """One server process of a package folder, which a test can change while the process runs."""
 
-    def __init__(self, test, package, *args):
-        self.number, folder = 0, test.root
+    def __init__(self, test, folder, *command):
+        self.number = 0
         environment = dict(os.environ, HOME=str(folder), XDG_CACHE_HOME=str(folder / 'cache'), XDG_CONFIG_HOME=str(folder / 'settings'))
         self.errors = open(folder / 'stderr', 'w+')
         test.addCleanup(self.errors.close)
-        self.process = subprocess.Popen([sys.executable, '-B', package / 'kb/resources.py', 'mcp', *args], cwd=folder / 'project', text=True,
+        self.process = subprocess.Popen([sys.executable, '-B', *command], cwd=folder / 'project', text=True,
                                         env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
         test.addCleanup(self.close)
         self.ask('initialize', protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='package-test', version='1'))
@@ -750,6 +750,57 @@ class Exchange:
         return result['isError'], result['content'][0]['text']
 
 
+class ClientLoading(unittest.TestCase):
+    """The fields that tell a client when to use the server and which tools to load at the start."""
+
+    def replies(self, schemas, enabled=None):
+        messages = [dict(id=1, method='initialize', params=dict(protocolVersion='2025-06-18')),
+                    dict(method='notifications/initialized'), dict(id=2, method='tools/list')]
+        lines = [json.dumps(dict(message, jsonrpc='2.0')) + '\n' for message in messages]
+        out = io.StringIO()
+        resource_mcp.serve(None, None, io.StringIO(''.join(lines)), out, schemas, enabled=enabled)
+        return [json.loads(line)['result'] for line in out.getvalue().splitlines()]
+
+    def test_initialize_gives_short_instructions_for_each_server(self):
+        for schemas, first in ((CATALOG_TOOLS, 'search_kbs'), (resource_mcp.SCHEMAS, 'discover')):
+            text = self.replies(schemas)[0]['instructions']
+            self.assertLessEqual(len(text), 1200)
+            for part in ('engineering decisions', first, 'get', 'gives no permission', 'stays missing', 'disable'):
+                self.assertIn(part, text)
+            # Each tool that the text names is a tool of this server.
+            self.assertLessEqual(set(re.findall(r'\b[a-z]+_[a-z_]+\b', text)), set(schemas))
+
+    def test_three_tools_load_at_the_start_and_the_others_have_no_field(self):
+        for schemas, expected in ((CATALOG_TOOLS, {'search_kbs', 'find_rules', 'get'}), (resource_mcp.SCHEMAS, {'get'})):
+            tools = self.replies(schemas)[1]['tools']
+            marked = {tool['name']: tool['_meta'] for tool in tools if '_meta' in tool}
+            self.assertEqual(marked, {name: {'anthropic/alwaysLoad': True} for name in expected})
+
+    def test_a_disabled_server_gives_instructions_and_no_tool(self):
+        initialize, listing = self.replies(CATALOG_TOOLS, enabled=lambda: False)
+        self.assertIn('disable', initialize['instructions'])
+        self.assertEqual(listing['tools'], [])
+
+    def test_the_native_launcher_answers_both_inventory_and_search(self):
+        # A copy of the package without databases, so the test opens no file of the checkout.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        (root / 'project').mkdir()
+        for pattern in (*resource_mcp.PackageFiles.PATTERNS, 'installers/native/launch.py'):
+            for path in KB.parent.glob(pattern):
+                target = root / 'package' / path.relative_to(KB.parent)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(path, target)
+        server = Exchange(self, root, root / 'package/installers/native/launch.py', 'mcp')
+        for name, arguments in (('list_kbs', dict(detail='references')),
+                                ('search_kbs', dict(term='regression test selection after a change', page_size=8,
+                                                    detail='references'))):
+            failed, text = server.call(name, **arguments)
+            self.assertFalse(failed, text)
+            self.assertTrue(json.loads(text)['aliases'])
+
+
 class ChangedPackage(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -768,7 +819,7 @@ class ChangedPackage(unittest.TestCase):
         (self.package).rename(self.root / 'moved')
 
     def test_a_changed_module_changes_no_running_server(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         # A file of a later version meets the modules in memory: a name is absent, and a module does not compile.
         (self.package / 'kb/settings.py').write_text('later = True\n')
         for name in ('kb/catalog_search.py', 'harness/local_models.py', 'kb/consult.py'):
@@ -779,7 +830,7 @@ class ChangedPackage(unittest.TestCase):
         self.assertTrue(json.loads(text)['aliases'])
 
     def test_an_absent_package_gives_its_reason_and_the_next_call_answers_again(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         self.absent()
         failed, text = server.call('list_kbs', detail='references')
         self.assertTrue(failed)
@@ -791,7 +842,7 @@ class ChangedPackage(unittest.TestCase):
         self.assertFalse(server.call('list_kbs', detail='references')[0])
 
     def test_a_changed_data_file_is_named(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         (self.package / 'kb/mcp-catalog.json').write_text('{"engineering": ')
         failed, text = server.call('list_kbs')
         self.assertTrue(failed)
@@ -807,7 +858,7 @@ class ChangedPackage(unittest.TestCase):
         calls = [('search_kbs', dict(term='secret valve')), ('statement_source', dict(kb='store', id='absent')), ('list_kbs', {})]
 
         def replies():
-            server = Exchange(self, self.package, '--config', config)
+            server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp', '--config', config)
             found = [server.ask('tools/call', name=name, arguments=args)['result'] for name, args in calls]
             server.close()
             return [(row['isError'], re.sub(r'"[a-z_]*(?:elapsed|time)[a-z_]*": *[0-9.e-]+', '', row['content'][0]['text'])) for row in found]
@@ -844,7 +895,7 @@ class ChangedPackage(unittest.TestCase):
             file = self.package / name
             before = file.read_bytes()
             file.write_bytes(content) if content else file.unlink()
-            server = Exchange(self, self.package)
+            server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
             for detail in ('full', 'references'):
                 with self.subTest(name=name, content=content, detail=detail):
                     self.assertEqual(server.call('list_kbs', detail=detail), (True, f'the package file {name} {tail}. Install the package again, and start the server again.'))
@@ -852,7 +903,7 @@ class ChangedPackage(unittest.TestCase):
 
     def test_a_catalogue_file_of_the_caller_is_named_without_its_folder(self):
         config = self.root / 'my-catalog.json'
-        server = Exchange(self, self.package, '--config', str(config))
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp', '--config', str(config))
         failed, text = server.call('list_kbs')
         self.assertTrue(failed)
         self.assertRegex(text, r'^the catalogue file my-catalog.json is absent\. The option --config .* key catalog of .* MCP_CATALOG of \.env\.local names it$')
@@ -866,11 +917,11 @@ class ChangedPackage(unittest.TestCase):
         folder = self.root / 'project/.engineering-skills'
         folder.mkdir()
         (folder / 'data.json').write_text('{"inputs": ]')
-        self.assertEqual(Exchange(self, self.package).call('list_kbs'), (True, 'project data.json holds invalid JSON at line 1, column 12'))
+        self.assertEqual(Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp').call('list_kbs'), (True, 'project data.json holds invalid JSON at line 1, column 12'))
 
     def test_a_module_that_does_not_load_refuses_only_its_calls(self):
         (self.package / 'kb/catalog_search.py').write_text('def broken(:\n')
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         failed, text = server.call('search_kbs', term='bearing', sources=['engineering'], detail='references')
         self.assertTrue(failed)
         self.assertIn('The server could not answer search_kbs (SyntaxError: ', text)
@@ -879,7 +930,7 @@ class ChangedPackage(unittest.TestCase):
         self.assertTrue(server.ask('tools/list')['result']['tools'])
 
     def test_a_deep_request_gets_an_error_and_the_next_request_an_answer(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         server.line('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":' + '[' * 60000 + ']' * 60000 + '}')
         reply = server.reply()
         self.assertEqual((reply['id'], reply['error']['code']), (None, -32700))
@@ -931,7 +982,7 @@ class ChangedPackage(unittest.TestCase):
             'The server could not answer get (AttributeError: no such part).', 'The server could not answer get (RuntimeError: provider ended).'])
 
     def test_a_text_without_a_utf_8_form_gets_a_reply_and_the_connection_stays_open(self):
-        server = Exchange(self, self.package)
+        server = Exchange(self, self.root, self.package / 'kb/resources.py', 'mcp')
         half = '\ud83d'         # the first half of a surrogate pair
         for args in (dict(term=half, detail='references'), dict(term='a', sources=[half], detail='references'),
                      dict(term=half), dict(term='a', sources=[half])):
