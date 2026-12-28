@@ -727,7 +727,8 @@ class LocalSearch:
             entries.append(dict(locator="log:" + ref, kind=record.get("kind"), date=record.get("date"), text=text,
                                 withheld_lines=withheld, own=ref in self.own_refs(row)))
         named, files = self.named_files(row, records), []
-        words = {word for record in records.values() for word in NAMED_CODE.findall(record_text(record))}
+        words = {word for text in (row.get("text"), *map(record_text, records.values())) if isinstance(text, str)
+                 for word in NAMED_CODE.findall(text)}
         for name, lines in named.items():
             if (self.store.project / name).is_file() and (reason := self.allowed_file(row, name, named)):
                 files.append(dict(file=name, reason=reason))

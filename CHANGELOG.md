@@ -17,6 +17,7 @@
 - A refused correction names each test that fails after the patch.
 - The trial copy of a correction holds [no settings file](kb/IMPROVEMENT-LOOP.md) `.env` or `.env.*`, so a tracked `.env` stops no test of a correction.
 - A test or a script that starts from the source files of a project with an installed runtime writes [no event and no entry](docs/harness.md#capture-workflow-evidence) into the project log.
+- DreamOn takes [the bug with the highest level](docs/harness.md#level-of-a-bug) first. One helper gives each cause a level with a reason and a source, and `/eng_sk_dreamon level` changes it. The [bug log](docs/harness.md#bug-log-of-the-project) of a project is an input of DreamOn, and a finding without its source leaves the queue.
 - `scripts/package.py sections` renews the route sections and their digest after a change of a skill or a profile.
 - DreamOn consolidate keeps [one bug for each cause](docs/harness.md#one-cause-is-one-bug) with its occurrences. A run leaves out the findings about knowledge base content and the notes of reports, and `review --documented` shows them.
 - Register `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default in a [Claude Code build](installers/native/README.md). `--no-prompt-hook` leaves them out. The build also holds the program `bin/eng_sk`, the `eng_sk_*` command skills and three agent definitions.

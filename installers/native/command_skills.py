@@ -48,6 +48,9 @@ DREAMON_PROCESS = (
     "answer with `eng_sk record` in the `dreamon_advice` envelope. Each field needs one source and one quoted "
     "text. A field without a source stays out. When `correction_format` is present, the helper also writes the "
     "smallest correction with one failing test as the patch `tmp/ID.patch`. It changes no other file.",
+    "When the field `levels` of the status counts bugs `without` a level, start one more helper before the others. It reads "
+    "`eng_sk /eng_sk_dreamon level` and returns the levels with `eng_sk record` in the `dreamon_levels` envelope. "
+    "DreamOn takes the highest level first.",
     "5. The start of the run by the user or by the coordinating agent permits its helpers, corrections, tests and local "
     "commits in this project. DreamOn applies a returned patch itself: the named test must fail before the patch and "
     "pass after it. `--fixes N` is the number of corrections of one run. The default is 5. When the run ended and an "

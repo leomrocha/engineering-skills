@@ -13261,6 +13261,9 @@ def record_work(store, value):
     if isinstance(value, dict) and set(value) == {"dreamon_advice"}:
         from .dreamon_assistance import receive
         return receive(store, value["dreamon_advice"], host=getattr(store, "dreamon_host", None))
+    if isinstance(value, dict) and set(value) == {"dreamon_levels"}:
+        from .dreamon_levels import record
+        return record(store, value["dreamon_levels"])
     return reported_work.record(
         store, value, private_text=PRIVATE_TEXT, command=lambda ident: task_status_command(store, ident),
         allowed=lambda state: require(resolve(store, state)["harness"], "harness off"))

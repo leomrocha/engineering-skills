@@ -162,6 +162,11 @@ def stage_arguments(line):
         require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{32}", options[0])
                 and options[1] in ("accept", "reject"), "Use memory-decision ITERATION accept|reject")
         return tuple(args)
+    if verb == "level" and options and options[0] not in AREAS:
+        require(options[0] == "--from" and len(options) == 2 and options[1].isdecimal()
+                or re.fullmatch(r"[a-f0-9]{16}", options[0]) and len(options) >= 3,
+                "Use level, level --from N or level BUG critical|high|medium|low REASON")
+        return tuple(args)
     if verb == "authorize":
         require(len(options) == 1 and options[0].strip(), "Use authorize PROPOSAL")
         return tuple(args)

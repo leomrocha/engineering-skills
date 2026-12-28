@@ -302,10 +302,18 @@ _AWAITING = """FROM work w, json_each(w.body,'$.assistance') r
                WHERE w.position=3 AND json_extract(r.value,'$.outcome')='awaiting_agent'"""
 
 
-def _waiting_rows(db):
-    """Decode only the examined findings whose helper request has no recorded use."""
-    for body, in db.execute(f"SELECT w.body {_AWAITING} GROUP BY w.area,w.id ORDER BY w.rowid").fetchall():
-        yield dict(json.loads(body, object_pairs_hook=unique_object), position=3)
+def _waiting_rows(db, state):
+    """Decode only the examined findings whose helper request has no recorded use. The most important bug comes first."""
+    from .dreamon_levels import order
+
+    joined = occurrences(db)
+    rows = db.execute(f"SELECT w.area,w.id,json_extract(w.body,'$.assistance_group'),json_extract(w.body,'$.cause'),"
+                      f"json_extract(w.body,'$.text') {_AWAITING} "
+                      "GROUP BY w.area,w.id ORDER BY w.rowid").fetchall()
+    for area, ident, *_ in sorted(rows, key=lambda row: order(
+            state, row[2], dict(cause=row[3], text=row[4]), 1 + len(joined.get(row[:2], ())))):
+        for body, in db.execute("SELECT body FROM work WHERE area=? AND id=? AND position=3", (area, ident)).fetchall():
+            yield dict(json.loads(body, object_pairs_hook=unique_object), position=3)
 
 
 def assignments(store, db, areas=AREAS, *, state=None):
@@ -495,6 +503,8 @@ def _inspect(store, action, area, selector):
                                    automatic_search=dict.fromkeys(SEARCH_CAPS.values(), 0))
             counts = queue_counts(db, areas)
             waiting = assignments(store, db, areas, state=state)
+            from .dreamon_levels import counts as level_counts
+            levels = level_counts(store, db, areas)
             blocked, last = [], last_pass(db, "run")
             if last and _table(db, "blocked"):
                 blocked = [dict(area=place, id=ident, reason=reason) for place, ident, reason in db.execute(
@@ -503,7 +513,11 @@ def _inspect(store, action, area, selector):
             described = describe(counts, waiting, kept, joined, current=current, full=unattended, permitted=permitted,
                                  active=any(flags["enabled"] for flags in effective.values()),
                                  last=last, automatic=last_pass(db, "background"))
-            return dict(status="OK", **described, saved=saved, effective=effective,
+            described["text"] += " " + (
+                "Levels of the bugs: " + ", ".join(f"{number} {name}" for name, number in levels.items() if name != "without")
+                + f", {levels['without']} without a level."
+                + (f" One helper reads them with `{COMMAND} level`." if levels["without"] else ""))
+            return dict(status="OK", **described, levels=levels, saved=saved, effective=effective,
                         assistance={a: assistance.settings(state, a) for a in areas},
                         assistance_saved=state.get("dreamon", {}).get("agent_assistance", {}),
                         assistance_channel="ordinary manual run or review, then host dispatch and record",
@@ -846,6 +860,12 @@ def sources(store, area, state, common, errors, compact=False, before_write=None
                     except FAULTS as exc:
                         errors.append(f"{path.name} line {n}: {exc}")
     if owned_area:
+        from .dreamon_levels import bug_log
+        try:
+            for row in bug_log(store):
+                yield local_source(store, state, area, row)
+        except FAULTS as exc:
+            errors.append(f"bug log: {exc}")
         for row in ordinary_findings(store, state, errors):
             try:
                 yield local_source(store, state, area, row)
@@ -907,7 +927,8 @@ def evidence(store, areas, state, compact, errors, permission=None):
                     if source.get("investigation_error"):
                         errors.append(f"source {ident}: {source['investigation_error']}")
                     # Imported evidence can never supply an effect receipt or stage position.
-                    for field in ("follow_up", "interrupted_effect", "effect_state", "assistance", "agent_response"):
+                    for field in ("follow_up", "interrupted_effect", "effect_state", "assistance", "agent_response",
+                                  "bug_level", "bug_findings"):
                         source.pop(field, None)
                     if "effect_review" in source:
                         from .dreamon_usage import follow_up
@@ -1005,6 +1026,21 @@ def group_occurrences(db, area, rows):
                            (OCCURRENCE, bug, area, ident, OCCURRENCE, bug))
 
 
+def retire_findings(db, area, rows):
+    """Close each finding whose source is gone, for example a case that the log marks as fixed. A finding that returns
+    opens again. `rows` is None after an incomplete read, and an absent finding then proves nothing."""
+    present = {row["id"] for row in rows or ()}
+    held = {ident for ident, in db.execute("SELECT id FROM run_work WHERE active=1 AND area=?", (area,))}
+    for ident, position, retired in db.execute(
+            "SELECT id,position,json_extract(body,'$.source_gone') FROM work WHERE area=?", (area,)).fetchall():
+        if retired and ident in present:
+            db.execute("UPDATE work SET position=1, trigger_seen=0, body=json_remove(body,'$.source_gone') "
+                       "WHERE area=? AND id=?", (area, ident))
+        elif rows is not None and ident not in present and position not in (4, DOCUMENTED) and ident not in held:
+            db.execute("UPDATE work SET position=4, trigger_seen=1, body=json_set(body,'$.source_gone',?) "
+                       "WHERE area=? AND id=?", (time.time(), area, ident))
+
+
 def occurrences(db, areas=AREAS):
     """Return the IDs of the other findings of each bug."""
     found = {}
@@ -1061,6 +1097,7 @@ def read_inputs(db, store, areas, compact, errors, permission=None):
                     if not consumed:
                         area_new.append(row)
             group_occurrences(db, area, area_rows)
+            retire_findings(db, area, None if errors else area_rows)
             if permission is None or permission(area) is None:
                 cursor = digest([row["revision"] for row in area_rows])
                 db.execute("INSERT INTO progress VALUES(?,?) ON CONFLICT(area) DO UPDATE SET cursor=excluded.cursor "
@@ -1285,7 +1322,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if permitted_fixes:
         summary["permission"] = dict(run=summary["id"], started_by=summary.get("started_by"), at=summary["started_at"],
                                      project=str(store.project), scope=SCOPE, fixes=permitted_fixes)
-    head_attempts, answers_mark = Counter(), None
+    head_attempts, answers_mark, levels_mark = Counter(), None, None
 
     def record_dispatch(receipt):
         if isinstance(receipt, dict) and isinstance(receipt.get("id"), str):
@@ -1370,7 +1407,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         room -= 1
         active = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
         stopped = state.get("dreamon_stopped_findings", {})
-        for row in _waiting_rows(db) if room > 0 else ():
+        for row in _waiting_rows(db, state) if room > 0 else ():
             if room <= 0:
                 break
             if (row["area"] not in areas or (row["area"], row["id"]) in skip
@@ -1410,6 +1447,18 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         started += sum("dispatching" not in packet.get("host_events", {}) for packet in packets)
         early.extend(packets)
 
+    def take_levels(state):
+        """Sort the findings that this run did not examine after a change of the levels."""
+        nonlocal levels_mark
+        from .dreamon_levels import rank, saved as saved_levels
+        from kb.dreamon_analysis import rank_inputs
+
+        if saved_levels(state) != levels_mark and all(candidates):
+            levels_mark = saved_levels(state)
+            rows = rank_inputs(rank(state, candidates, occurrences(db, areas)), include_ranking=True)
+            candidates.clear()
+            candidates.extend(sorted(rows, key=lambda row: key_of(row) not in revived))
+
     def take_answers():
         """Return each answered finding to the queue of this run and start the next helpers."""
         nonlocal answers_mark
@@ -1417,6 +1466,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         if mark == answers_mark:
             return
         answers_mark, state = mark, store.snapshot()
+        take_levels(state)
         known = {run["id"] for run in revived.values()}
         for prior in list(_open_runs(db, "assistance_pending")):
             if prior["id"] in known or prior["item"] is None or not _resumable(prior, state, receiver, action, areas):
@@ -1800,7 +1850,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         for candidate in candidates:
             if candidate["position"] == 3:
                 candidate["interrupted_effect"] = interrupted(store, candidate)
-        candidates = rank_inputs(candidates, include_ranking=True)
+        from .dreamon_levels import rank, saved as saved_levels
+        levels_mark = saved_levels(active)
+        candidates = rank_inputs(rank(active, candidates, occurrences(db, areas)), include_ranking=True)
     missing_input = resumed if resumed and (original is None or key_of(original) not in map(key_of, candidates)) else None
     if missing_input:
         errors.append("interrupted input changed or its final stage already returned")
@@ -2524,6 +2576,15 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
     if action == "review" and words[:1] == ["--assignment"]:
         require(len(words) == 2 and area is None, "use review --assignment ASSIGNMENT_ID")
         return assistance.read_assignment(store, words[1])
+    if action == "level":
+        from . import dreamon_levels
+
+        require(not automatic, "use level")
+        if len(words) >= 3 and not words[0].startswith("--"):
+            return dreamon_levels.change(store, words[0], words[1], " ".join([*words[2:], *([area] if area else [])]))
+        require(not words or len(words) == 2 and words[0] == "--from" and words[1].isascii() and words[1].isdecimal(),
+                "use level, level --from N or level BUG critical|high|medium|low REASON")
+        return dreamon_levels.read(store, [area] if area else AREAS, int(words[1]) if words else 0)
     if action in ("status", "stats", "review", "report"):
         require(not words or action == "report" and len(words) == 1 or action == "review" and words == ["--documented"],
                 "invalid report arguments")

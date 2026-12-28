@@ -131,6 +131,13 @@ def _comparison_values(record):
     return values, missing
 
 
+LEVEL_ORDER = ("critical", "high", None, "medium", "low")      # None is a bug without a level.
+
+
+def level_place(level):
+    return LEVEL_ORDER.index(level if level in LEVEL_ORDER else None)
+
+
 def _rank_factors(record):
     risks = record.get("risk", [])
     if isinstance(risks, str):
@@ -148,6 +155,8 @@ def _rank_factors(record):
         comparison="NO_COMPARABLE_PEER",
         valid_exception=record.get("valid_exception") is True,
         serious=serious,
+        level=record.get("bug_level") if record.get("bug_level") in LEVEL_ORDER else None,
+        findings=_nonnegative(record.get("bug_findings")),
         priority=_number(record.get("priority")),
         occurrences=_nonnegative(record.get("occurrences")),
         comparable_expenditure=False,
@@ -155,9 +164,12 @@ def _rank_factors(record):
 
 
 def _rank_prefix(finding):
+    """An interrupted effect first, then the level of the bug. Bugs without a level keep the order of their risk."""
     factors = finding["ranking"]
+    if factors["level"]:
+        return not factors["interrupted_effect"], level_place(factors["level"]), False, False, 0
     return (
-        not factors["interrupted_effect"],
+        not factors["interrupted_effect"], level_place(None),
         not (factors["risk"] or factors["serious"]),
         not factors["serious"],
         -(factors["priority"] or 0),
@@ -165,7 +177,11 @@ def _rank_prefix(finding):
 
 
 def _perform_ranking(findings):
-    findings.sort(key=lambda row: (*_rank_prefix(row), -(row["ranking"]["occurrences"] or 0), str(row.get("id"))))
+    def count(row):
+        factors = row["ranking"]
+        return max(factors["occurrences"] or 0, factors["findings"] or 0) if factors["level"] else factors["occurrences"] or 0
+
+    findings.sort(key=lambda row: (*_rank_prefix(row), -count(row), str(row.get("id"))))
     comparable = defaultdict(list)
     for position, row in enumerate(findings):
         factors = row["ranking"]

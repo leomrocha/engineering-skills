@@ -780,6 +780,35 @@ A run leaves out two kinds of findings. `status` counts them under `documented`,
 - `content`: a finding of a check about the data inside a knowledge base, with the origin `loop-finding-` or with the field `kb` of a base under `kb/`. It waits for the analysis of the owner. A fault in the code of `kb/` is no such finding.
 - `note`: a sentence of a workflow report that states only a check that did not run.
 
+#### Level of a bug
+
+A run takes the most important bug first. The report of a bug can state its level at the start of its text, for example `[high]`. `important` counts as `high`, `minor` and `nit` as `low`. One helper gives each other bug a level with a reason and a source, one time for each cause:
+
+- `critical`: the bug loses data, exposes private text or stops the system.
+- `high`: the bug gives a wrong result.
+- `medium`: a function fails or is slow.
+- `low`: the bug concerns a text or the comfort of use.
+
+`eng_sk /eng_sk_dreamon level` lists the bugs without a level with their text and sources, 200 in one reply, and the levels that exist. `level --from 200` gives the next ones. The helper returns `{"dreamon_levels": [{"bug": "ID", "level": "high", "reason": "...", "source": "..."}]}` through `eng_sk record`. DreamOn refuses a source that the bug does not name, a reason with private text and a second level from a helper. `eng_sk /eng_sk_dreamon level ID critical REASON` sets the level by command and replaces the level of a helper.
+
+The order is: an interrupted correction, `critical`, `high`, the bugs without a level, `medium`, `low`. Inside one level the bug with more findings goes first. Bugs without a level keep the order of their recorded risk and their count. The same order decides which waiting assignment gets the next helper. A level that arrives during a run changes the order of the findings that the run did not examine. `status` counts the bugs of each level under `levels`.
+
+#### Bug log of the project
+
+DreamOn consolidate reads the file `bugs.md` in the private folder of the project, beside the event file. Each entry with `Status: open` is a finding of the next run. An entry has this shape:
+
+```markdown
+12. **Title of the bug**
+
+Status: open.
+Bug: what the program does, with the file and the line.
+Effect: what the user loses.
+```
+
+The file is append only. A later entry ends an earlier one in its status line: `Status: entries 5 and 12 corrected, entry 9 open.` An entry with another status is no finding.
+
+A finding whose source is gone leaves the queue at the next complete read, for example a corrected entry or a case that the project log marks as `fixed`. Its record stays, and it opens again when the source returns.
+
 #### Read what DreamOn does now
 
 `eng_sk /eng_sk_dreamon status` says in words what DreamOn does now. It names a running worker, or the reason for the wait and the command that starts the run. It states when the last run ended and why, also for a run that failed, how many findings each stage holds, how many are `INCOMPLETE`, how many assignments wait for a helper and the action that continues the work. The command also runs as a prompt in an interactive client.

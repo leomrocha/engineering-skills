@@ -188,6 +188,9 @@ def dreamon_prompt_run(store, command):
              "a correction only as the patch file that the packet names. DreamOn tests it and commits it.",
              f"Read one packet: `{program} {catalogue.DREAMON_SLASH} review --assignment ID`.",
              f"Return its typed answer: `{program} record` with the `dreamon_advice` JSON envelope on standard input.",
+             "When the field `levels` of the status counts bugs `without` a level, start one more helper before the others. It "
+             f"reads `{program} {catalogue.DREAMON_SLASH} level` and returns the levels with `{program} record` and the "
+             "`dreamon_levels` JSON envelope on standard input. The run takes the highest level first.",
              f"When an answer comes after the end of the run, resume: `{program} {resume}`."]
     if named:
         lines.append("Assignment IDs without an answer now: " + " ".join(named))
