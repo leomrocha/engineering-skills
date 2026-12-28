@@ -702,7 +702,7 @@ def rename(name, source):
         token = search_index._source_token(db)
     with closing(open_index(path)) as db, db:
         state = dict(db.execute('SELECT key,value FROM vector_state'))
-        marks = [key for key, value in state.items() if key.startswith('ready:') and value != token]
+        marks = [key for key, value in state.items() if key.startswith('ready:') and not search_index.same_source(value, token)]
         db.executemany('DELETE FROM vector_state WHERE key=?', [(key,) for key in marks])
         db.execute("INSERT OR REPLACE INTO vector_state VALUES('source_path',?)", (str(source),))
     os.rename(path, target)

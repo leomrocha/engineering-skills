@@ -590,6 +590,29 @@ class SearchIndexTests(unittest.TestCase):
         build_index(self.db_path)
         self.assertNotIn('S-3',[row['id'] for row in search(self.db,'fixture',{'term':'steel','page_size':10})[0]])
 
+    def test_another_device_number_keeps_the_index_and_a_change_does_not(self):
+        import search_index
+        path=search_index._cache_path(self.db_path)
+        with closing(sqlite3.connect(path)) as index, index:
+            saved=dict(index.execute("SELECT key,value FROM search_state WHERE key IN ('source','names')"))
+            for key,value in saved.items():
+                index.execute('UPDATE search_state SET value=? WHERE key=?',('987654321:'+value.split(':',1)[1],key))
+        before=path.read_bytes()
+        self.assertEqual(search(self.db,'fixture',{'term':'steel','page_size':10})[1]['index'],'ready')
+        self.assertIsNotNone(search_index.name_rows(self.db,'form_meanings',[]))
+        result=build_index(self.db_path)
+        self.assertEqual((result['status'],result['changed_documents']),('current',0))
+        self.assertEqual(path.read_bytes(),before)
+        first=search_index._source_token(self.db)
+        for part in range(1,len(first.split(':'))):
+            other=first.split(':'); other[part]+='1'
+            self.assertFalse(search_index.same_source(':'.join(other),first),part)
+        self.assertFalse(search_index.same_source('stale:'+first,first))
+        self.assertFalse(search_index.same_source(None,first))
+        with closing(sqlite3.connect(self.db_path)) as writer, writer:
+            writer.execute("DELETE FROM source_statement WHERE statement_id='S-3'")
+        self.assertEqual(search(self.db,'fixture',{'term':'steel','page_size':10})[1]['index'],'stale')
+
     def test_missing_index_uses_visible_bounded_read_only_fallback(self):
         from search_index import _cache_path
         _cache_path(self.db_path).unlink()

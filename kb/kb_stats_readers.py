@@ -778,7 +778,7 @@ def word_index(source, token, mode, as_of, deadline):
     def read(result):
         with closing(Reader(path, as_of=as_of, deadline=deadline)) as reader:
             state = dict(tuple(row) for row in reader.rows('SELECT key,value FROM search_state'))
-            ready = state.get('version') == search_index.INDEX_VERSION and state.get('source') == token
+            ready = state.get('version') == search_index.INDEX_VERSION and token is not None and search_index.same_source(state.get('source'), token)
             result.update(state='ready' if ready else 'stale', version=state.get('version'),
                           reader_version=search_index.INDEX_VERSION, reason=None)
             counts = result['metrics']
@@ -794,7 +794,7 @@ def vector_set(key, value, state, token):
     name, _, revision = key.rpartition('@')
     if not name:
         name, revision = json.loads(state.get(f'definition_text:{key}', '{}')).get('name', ''), key
-    return dict(model=name, model_revision=revision, size=int(size), state='ready' if value == token else 'stale')
+    return dict(model=name, model_revision=revision, size=int(size), state='ready' if token is not None and search_index.same_source(value, token) else 'stale')
 
 
 def vector_index(source, token, mode, as_of, deadline):

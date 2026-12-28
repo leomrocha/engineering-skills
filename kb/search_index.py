@@ -126,6 +126,15 @@ def _source_token(db: sqlite3.Connection) -> str:
     return f"{stat.st_dev}:{stat.st_ino}:{stat.st_size}:{stat.st_mtime_ns}:{wal_token}:{db.execute('PRAGMA schema_version').fetchone()[0]}"
 
 
+def same_source(stored: str | None, token: str) -> bool:
+    """True when two source tokens name one state of one file.
+
+    The first part is the device number. A restart gives a disk another number, so it proves no change of the file.
+    """
+    return stored is not None and (stored == token or ':' in token and stored.split(':')[1:] == token.split(':')[1:]
+                                   and not stored.startswith('stale:'))
+
+
 def _schema(db: sqlite3.Connection) -> None:
     db.executescript("""
       CREATE TABLE IF NOT EXISTS search_state(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -440,8 +449,8 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None) -
         _schema(index)
         index.execute('BEGIN IMMEDIATE')
         state=dict(index.execute('SELECT key,value FROM search_state'))
-        current=state.get('version')==INDEX_VERSION and state.get('source')==token
-        if current and state.get('names')==token:
+        current=state.get('version')==INDEX_VERSION and same_source(state.get('source'),token)
+        if current and same_source(state.get('names'),token):
             index.rollback()
             index.close()
             index=None
@@ -500,7 +509,7 @@ def _open_index(source: sqlite3.Connection, stale: bool=False):
             index.close();return None,'unavailable'
         state=dict(index.execute('SELECT key,value FROM search_state'))
         if state.get('version')!=INDEX_VERSION: index.close();return None,'stale'
-        if state.get('source')!=_source_token(source):
+        if not same_source(state.get('source'),_source_token(source)):
             if stale: return index,'stale'
             index.close();return None,'stale'
         return index,'ready'
@@ -759,7 +768,7 @@ def _read_changes(source, index, token):
     Return a Changes object, or None when the file is another file or when too many records changed.
     """
     parts = token.removeprefix('stale:').split(':')
-    if parts[:2] != _source_token(source).split(':')[:2]:
+    if parts[1:2] != _source_token(source).split(':')[1:2]:
         return None
     built = max(int(part) for part in (parts[3], parts[5] if len(parts) > 6 else '0'))
     cutoff = time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(built / 1e9 - CHANGE_MARGIN))

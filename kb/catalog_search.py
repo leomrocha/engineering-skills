@@ -1245,7 +1245,7 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
     """
     local_models = option_settings()
     from file_cache import file_value
-    from search_index import _source_token
+    from search_index import _source_token, same_source
 
     settings = local_models.settings()
     if not settings['vectors']:
@@ -1308,7 +1308,7 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
                  full_size=answer['full_size'])
     if full_size and not answer['full_size']:
         state['full_size_loading'] = full_size
-    if answer['source'] != _source_token(db):
+    if not same_source(answer['source'], _source_token(db)):
         state['behind'] = 'the source changed after the vector build; records without a vector come from the word search'
     return [(*names[number], similarity) for number, similarity in zip(numbers, similarities)], state
 
