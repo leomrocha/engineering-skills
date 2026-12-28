@@ -1366,7 +1366,7 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         annotation_filters=args.get('annotation_filters') or {}
         filter_only=not term.strip()        # without a term, the filters alone select the records
         table='search_tri' if channel=='trigram' else 'search_fts'
-        compact=index.execute("SELECT value FROM search_state WHERE key='version'").fetchone()[0]==FORMATS['compact']
+        compact=(index.execute("SELECT value FROM search_state WHERE key='version'").fetchone() or ('',))[0]==FORMATS['compact']
         ranked=False;scan=None;literals=None
         if mode=='exact' and not filter_only:
             clause=''.join(' AND '+item for item in filters)
