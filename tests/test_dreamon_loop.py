@@ -359,14 +359,14 @@ class StatusText(LoopTest):
         empty = self.text()
         self.assertIn("automatic full mode is off", empty)
         self.assertIn("/eng_sk_dreamon run", empty)
-        self.assertIn("No complete run is on record", empty)
+        self.assertIn("No DreamOn run is on record", empty)
         self.assertIn("The queue holds no finding", empty)
         self.supply("a", "b", "c")
         self.call("consolidate")
         self.assertIn("3 findings: 3 wait for the analysis", self.text())
         self.call("run", "--helpers", "1")
         status = self.call("status")
-        self.assertIn("The last manual run ended at", status["text"])
+        self.assertIn("The last DreamOn run ended at", status["text"])
         self.assertIn("because no eligible finding was left. It examined 3 of 3 findings", status["text"])
         self.assertIn("3 of them are INCOMPLETE", status["text"])
         self.assertIn("2 helper assignments without a start, 1 started without an answer", status["text"])
@@ -375,13 +375,33 @@ class StatusText(LoopTest):
         self.call("run")
         self.assertIn("eng_sk record", self.call("status")["next_action"])
         self.full()
-        self.assertIn("automatic runs are off", self.text())
+        self.assertIn("no event starts a DreamOn tool", self.text())
         self.call("on")
         self.assertIn("DreamOn waits for the next event", self.text())
         with dreamon.only_run(self.store, "project"):
             running = self.call("status")
         self.assertEqual(running["state"], "running")
         self.assertIn("DreamOn runs now in the area project", running["text"])
+
+    def test_the_status_names_each_tool_that_worked(self):
+        self.supply("a", "b")
+        self.call("on")
+        with closing(runner.database(self.store, True)) as db, db:      # A record of an earlier version stays readable.
+            old = runner.new_pass("0" * 32, True, "background", ["project"])
+            old.pop("tools")
+            runner.save_pass(db, dict(old, finished_at=1.0, ended_by="background_complete"))
+        runner.after_event(self.store, None)
+        self.call("run", "--helpers", "0")
+        status = self.call("status")
+        self.assertEqual({name: used["uses"] for name, used in status["tools"].items()},
+                         {"DreamOn run": 1, "DreamOn compact": 1, "DreamOn consolidate": 1, "DreamOn analyse": 1})
+        for used in status["tools"].values():
+            self.assertLessEqual(used["started_at"], used["finished_at"])
+        self.assertEqual((status["tools"]["DreamOn consolidate"]["inputs"], status["tools"]["DreamOn analyse"]["outputs"]), (2, 1))
+        self.assertEqual(status["last_automatic"]["action"], "after_event")
+        self.assertIn("DreamOn analyse", status["last_run"]["tools"])
+        self.assertIn("DreamOn consolidate 1 time, the last at", status["text"])
+        self.assertNotRegex(json.dumps(status), "background|utomatic run")
 
     def test_a_busy_database_still_names_the_present_run(self):
         self.supply("a")

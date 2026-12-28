@@ -169,7 +169,7 @@ class Rounds(Project):
         self.assertEqual(runner.command(self.s, ["run"], automatic=True)["stop"], "automatic_full_off")
         with mock.patch.object(runner, "command", wraps=runner.command) as call:
             result = capture.run(self.s, "collect", compact=True)
-            self.assertEqual(call.call_args.args[1], ["background"])
+            self.assertEqual(call.call_args.args[1], ["after_event"])
         self.assertEqual(result["dreamon"]["iterations"][0]["stages"], ["capture","consolidate","analyse"])
         self.assertFalse(capture.run(self.s, "collect", compact=True)["dreamon"]["iterations"])
         with self.assertRaisesRegex(ValueError, "explicit prohibition"):
@@ -191,8 +191,8 @@ class Rounds(Project):
     def test_capture_disabled_and_manual_background_refused(self):
         capture.run(self.s, "off")
         with self.assertRaises(ValueError):
-            runner.command(self.s, ["background"])
-        self.assertEqual(runner.command(self.s, ["background"], automatic=True)["stop"], "off")
+            runner.command(self.s, ["after_event"])
+        self.assertEqual(runner.command(self.s, ["after_event"], automatic=True)["stop"], "off")
         self.assertFalse(runner.command(self.s, ["status"])["automatic_full"])
 
     def test_optional_capture_config_before_activation(self):
@@ -354,7 +354,7 @@ class Rounds(Project):
 
         with mock.patch.object(runner, "run_budget", side_effect=revoke), mock.patch.object(
                 runner, "database", side_effect=AssertionError):
-            result = runner.command(self.s, ["background"], automatic=True)
+            result = runner.command(self.s, ["after_event"], automatic=True)
         self.assertEqual(result["stop"], "off")
         self.assertTrue(self.launch()["runner"])
 
@@ -427,12 +427,12 @@ class Rounds(Project):
             return result_file(*args, **kwargs)
 
         with mock.patch.object(book, "result_file", side_effect=revoke):
-            runner.command(self.s, ["background"], automatic=True)
+            runner.command(self.s, ["after_event"], automatic=True)
         with book.directory(log) as fd:
             self.assertEqual(book.load(fd).pointer("compaction"), prior)
         self.assertFalse(runner.command(self.s, ["review", "project"])["pending"])
         self.settings(areas={"project": {"enabled": True}})
-        runner.command(self.s, ["background"], automatic=True)
+        runner.command(self.s, ["after_event"], automatic=True)
         with book.directory(log) as fd:
             self.assertNotEqual(book.load(fd).pointer("compaction"), prior)
 

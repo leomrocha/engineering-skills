@@ -35,7 +35,7 @@ HELPER_SECONDS = 3600       # An own process waits this time for the next helper
 HEAD_ATTEMPTS = 3           # Another commit during a check starts the check again. This is the number of checks.
 SCOPE = ("helpers", "corrections", "tests", "local commits")     # What the start of a DreamOn run permits.
 AUTOMATIC_FULL = "automatic-full"
-AUTOMATIC_SECONDS = 60      # Time of one automatic run in full mode. The limits file can hold another number.
+AUTOMATIC_SECONDS = 60      # Time of the process after one event in full mode. The limits file can hold another number.
 REPORTED_FINDINGS = 100     # Findings of one run with an own iteration record and report. The queue holds each result.
 HOLD_SECONDS = 3600         # Another session leaves an assignment without an answer alone during this time.
 STATUS_ROWS = 100
@@ -49,7 +49,7 @@ OCCURRENCE = 6               # Position of a finding whose cause stands in the q
 ENDED = ("complete", "decision_required", "evidence_required", "resolve_conflict", "verified_remedy", "justified_no_action",
          "assistance_pending", "shared_assignment", "helper_waiting", "review_reuse", "review_procedure_proposal",
          "review_controlled_research", "knowledge_pending", "independent_review_required", "authority_required",
-         "answer_limit", "correction_refused", "recovered_effect", "reconcile_interruption", "background_complete")
+         "answer_limit", "correction_refused", "recovered_effect", "reconcile_interruption", "analysis_complete")
 _ANSWER = f"record each answer with `eng_sk record`, then type `{COMMAND} run`"
 _SUPPLY = f"add the missing evidence to the finding, then type `{COMMAND} run`"
 _REVIEW = f"read the proposal with `{COMMAND} review`"
@@ -121,12 +121,12 @@ def configure(store, action, flag, area):
 
 
 def configure_full(store, action, confirm):
-    """Permit or forbid complete automatic runs. Only the owner decides this in the local terminal."""
+    """Permit or forbid the complete process after an event. Only the owner decides this in the local terminal."""
     on = action == "on"
     require(callable(confirm), f"type `{COMMAND} {action} {AUTOMATIC_FULL}` in the local terminal. Only the owner changes this mode")
-    permits = ("Each automatic run takes older findings, searches local evidence, prepares proposals and saves helper "
+    permits = ("After an event, DreamOn takes older findings, searches local evidence, prepares proposals and saves helper "
                "assignments. It starts no helper. A code correction still needs its grant." if on else
-               "Each automatic run captures and consolidates new events and analyses one new finding.")
+               "After an event, DreamOn capture and DreamOn consolidate take the new events, and DreamOn analyse takes one new finding.")
     if not confirm(dict(setting=AUTOMATIC_FULL, value=action, permits=permits)):
         return dict(status="CANCELLED")
     with store.transaction() as state:
@@ -138,7 +138,7 @@ def configure_full(store, action, confirm):
         effective = {a: options(state, a) for a in AREAS}
     result = dict(status="RECORDED", automatic_full=on, permits=permits, saved=saved, effective=effective)
     if on and not any(flags["enabled"] for flags in effective.values()):
-        result["continuation"] = f"Automatic runs are off. Type `{COMMAND} on` to start them with new events."
+        result["continuation"] = f"No event starts a DreamOn tool. Type `{COMMAND} on` to permit it."
     return result
 
 
@@ -232,19 +232,49 @@ def save_pass(db, summary):
     db.execute("INSERT OR REPLACE INTO passes VALUES(?,?)", (summary["id"], encode(summary)))
 
 
+# The collector starts DreamOn capture, consolidate and analyse after an event. Earlier records hold the second word.
+AFTER_EVENT = "after_event"
+EVENT_ACTIONS = (AFTER_EVENT, "background")
+
+
+def note_tool(tools, stage):
+    """Add one use of a DreamOn tool: its time, its input and its result."""
+    known = tools.setdefault("DreamOn " + stage["stage"], dict(uses=0, started_at=stage["started_at"], inputs=0, outputs=0))
+    known["uses"] += 1
+    for name in ("inputs", "outputs"):
+        known[name] += stage.get(name) or 0
+    known.update(finished_at=stage["finished_at"], status=stage["status"])
+
+
+def tools_used(db):
+    """Name each DreamOn tool that worked, with the number of its uses and the time, the input and the result of the last one.
+    The tools inside a DreamOn run belong to this run. An earlier record without the names of its tools gives none."""
+    result = {}
+    for body, in db.execute("SELECT body FROM passes ORDER BY rowid") if _table(db, "passes") else ():
+        saved = json.loads(body, object_pairs_hook=unique_object)
+        if saved["action"] == "run" and saved["trigger"] == "manual":
+            used = {"DreamOn run": dict(uses=1, started_at=saved["started_at"], finished_at=saved["finished_at"],
+                                        inputs=saved["total"], outputs=saved["examined"], status=saved["ended_by"])}
+        else:
+            used = saved.get("tools") or {}
+        for name, last in used.items():
+            result[name] = dict(last, uses=last["uses"] + result.get(name, {}).get("uses", 0))
+    return result
+
+
 def last_pass(db, action=None):
     if not _table(db, "passes"):
         return None
     for body, in db.execute("SELECT body FROM passes ORDER BY rowid DESC"):
         saved = json.loads(body, object_pairs_hook=unique_object)
-        if action is None or saved["action"] == action:
+        if action is None or saved["action"] in action:
             return saved
     return None
 
 
 def new_pass(ident, automatic, action, areas):
     return dict(id=ident, trigger="automatic" if automatic else "manual", action=action, areas=list(areas),
-                started_at=time.time(), finished_at=None, ended_by=None, examined=0, total=0, stops={})
+                started_at=time.time(), finished_at=None, ended_by=None, examined=0, total=0, stops={}, tools={})
 
 
 def fail_pass(db, summary, error):
@@ -380,7 +410,7 @@ def _plural(count, noun):
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
-def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, active, last, automatic):
+def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, active, last, automatic, tools=None):
     """Say in words what DreamOn does now, why it waits, how the last run ended and which action continues the work."""
     ready = sum(counts["next"].get(name, 0) for name in ("consolidate", "analyse", "propose"))
     if current:
@@ -393,17 +423,17 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         now = "DreamOn waits, because the harness is off in this project."
     elif not full:
         now = (f"DreamOn waits, because automatic full mode is off. Type `{COMMAND} run` to start the complete process. "
-               + ("New events only start the capture, the consolidation and the analysis of one new finding." if active
-                  else f"Automatic runs are off too. `{COMMAND} on` starts them with new events."))
+               + ("A new event only starts DreamOn capture, DreamOn consolidate and DreamOn analyse for one new finding." if active
+                  else f"No event starts a DreamOn tool. `{COMMAND} on` permits it."))
     elif not active:
-        now = (f"DreamOn waits. Automatic full mode is on, but automatic runs are off. Type `{COMMAND} on` to start them "
-               "with new events.")
+        now = (f"DreamOn waits. Automatic full mode is on, but no event starts a DreamOn tool. Type `{COMMAND} on` "
+               "to permit it.")
     else:
         now = "DreamOn waits for the next event. Automatic full mode is on, and the next event continues the queue."
     if last is None:
-        ended = "No complete run is on record."
+        ended = "No DreamOn run is on record."
     else:
-        name = "automatic run" if last["trigger"] == "automatic" else "manual run"
+        name = "process after an event" if last["trigger"] == "automatic" else "DreamOn run"
         progress = f"It examined {last['examined']} of {_plural(last['total'], 'finding')}"
         present = current and (last["trigger"] == "automatic" or current.get("run") == last["id"])
         if last["finished_at"] is None:
@@ -423,6 +453,11 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
         if last.get("fixes"):
             ended += f" It committed {_plural(len(last['fixes']), 'correction')}: " + ", ".join(
                 fix["commit"][:8] for fix in last["fixes"]) + "."
+    others = [f"{name} {_plural(used['uses'], 'time')}, the last at {_moment(used['finished_at'])} with "
+              f"{_plural(used['inputs'], 'input')} and {_plural(used['outputs'], 'result')}"
+              for name, used in (tools or {}).items() if name != "DreamOn run" and used["finished_at"]]
+    if others:
+        ended += " Outside the runs worked " + "; ".join(others) + "."
     held = [f"{number} {STAGE_WORDS[name]}" for name, number in counts["next"].items()]
     queue = (f"The queue holds {_plural(counts['total'], 'finding')}: " + ", ".join(held) + ". "
              f"{counts['incomplete']} of them are INCOMPLETE." if held else "The queue holds no finding.")
@@ -456,7 +491,7 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
     else:
         action = "No action waits. A new event adds the next finding."
     return dict(state="running" if current else "waiting", text=" ".join((now, ended, queue, helpers, action)), now=now,
-                last_run=last, last_automatic=automatic, next_action=action)
+                last_run=last, last_automatic=automatic, tools=tools or {}, next_action=action)
 
 
 def inspect(store, action, area, selector):
@@ -505,14 +540,14 @@ def _inspect(store, action, area, selector):
             waiting = assignments(store, db, areas, state=state)
             from .dreamon_levels import counts as level_counts
             levels = level_counts(store, db, areas)
-            blocked, last = [], last_pass(db, "run")
+            blocked, last = [], last_pass(db, ("run",))
             if last and _table(db, "blocked"):
                 blocked = [dict(area=place, id=ident, reason=reason) for place, ident, reason in db.execute(
                     "SELECT area,id,reason FROM blocked WHERE run=? ORDER BY rowid LIMIT ?", (last["id"], STATUS_ROWS))]
             kept, joined = documented(db, areas), sum(map(len, occurrences(db, areas).values()))
             described = describe(counts, waiting, kept, joined, current=current, full=unattended, permitted=permitted,
                                  active=any(flags["enabled"] for flags in effective.values()),
-                                 last=last, automatic=last_pass(db, "background"))
+                                 last=last, automatic=last_pass(db, EVENT_ACTIONS), tools=tools_used(db))
             described["text"] += " " + (
                 "Levels of the bugs: " + ", ".join(f"{number} {name}" for name, number in levels.items() if name != "without")
                 + f", {levels['without']} without a level."
@@ -520,7 +555,7 @@ def _inspect(store, action, area, selector):
             return dict(status="OK", **described, levels=levels, saved=saved, effective=effective,
                         assistance={a: assistance.settings(state, a) for a in areas},
                         assistance_saved=state.get("dreamon", {}).get("agent_assistance", {}),
-                        assistance_channel="ordinary manual run or review, then host dispatch and record",
+                        assistance_channel="DreamOn run or review, then host dispatch and record",
                         assistance_usage=counts["requests"], assignments=waiting,
                         helper_assignments=own_assignments(store, db, state), blocked=blocked,
                         automatic_full=unattended, legacy=dreamon.settings(state),
@@ -890,7 +925,7 @@ def work_revision(source):
     return digest(source)
 
 
-def evidence(store, areas, state, compact, errors, permission=None):
+def evidence(store, areas, state, compact, errors, permission=None, tools=None):
     common = []
     owner_area = "engine" if (store.project / dreamon.TARGETS).is_file() else "project"
     if (compact and owner_area in areas and (permission is None or permission(owner_area) is None)
@@ -900,8 +935,12 @@ def evidence(store, areas, state, compact, errors, permission=None):
                 denial = permission(owner_area)
                 require(denial is None, denial)
 
+            started = time.time()
             done = capture.logbook().compact(dreamon.log_folder(store),
                                              before_write=check_compaction if permission else None)
+            if tools is not None:
+                note_tool(tools, dict(stage="compact", started_at=started, finished_at=time.time(), status=done["state"],
+                                      inputs=done.get("read"), outputs=done.get("read")))
             if done["state"] == "running":
                 errors.append("another compaction holds the reader position")
         except FAULTS as exc:
@@ -1062,12 +1101,11 @@ def documented(db, areas):
             WHERE position=? AND area IN ({marks}) GROUP BY 1,2 ORDER BY 3 DESC""", (DOCUMENTED, *areas))]
 
 
-def read_inputs(db, store, areas, compact, errors, permission=None):
+def read_inputs(db, store, areas, compact, errors, permission=None, tools=None):
     from .dreamon_evidence import documented_kind
 
     state = store.snapshot()
-    rows = (evidence(store, areas, state, compact, errors) if permission is None
-            else evidence(store, areas, state, compact, errors, permission))
+    rows = evidence(store, areas, state, compact, errors, permission, tools)
     if permission is not None:
         areas = [area for area in areas if permission(area) is None]
         rows = {key: row for key, row in rows.items() if key[0] in areas}
@@ -1311,13 +1349,14 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     # A complete run examines each eligible finding. A blocked finding never stops the next one.
     complete = action == "run" and not claim and selected is None
     unattended = auto and action == "run"
-    counted = action in ("run", "background") and not claim
+    counted = action in ("run", AFTER_EVENT) and not claim
     summary = summary or new_pass(uuid.uuid4().hex, auto, action, areas)
+    tools = summary["tools"]
     stop_counts, started, live, reconnect, early = summary["stops"], 0, {}, [], []
     from . import dreamon_effect
     from .dreamon_evidence import local_search
 
-    # The start of a manual run permits its corrections. An automatic run and a controlled round have no such permission.
+    # The start of a DreamOn run permits its corrections. A process after an event and a controlled round have no such permission.
     permitted_fixes = fixes if action == "run" and not auto and not claim else 0
     if permitted_fixes:
         summary["permission"] = dict(run=summary["id"], started_by=summary.get("started_by"), at=summary["started_at"],
@@ -1503,6 +1542,14 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     save_pass(db, summary)
             time.sleep(0.5)
 
+    def one_tool(reply):
+        """Record the tool of a command that names one tool."""
+        if not claim and tools:
+            summary.update(finished_at=time.time(), ended_by=reply["stop"])
+            with db:
+                save_pass(db, summary)
+        return reply
+
     def conclude(ended, reply):
         """State what the run examined, each stop with its count and the exact continuation."""
         nonlocal started
@@ -1576,10 +1623,11 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if counted and not auto:
         with db:
             save_pass(db, summary)      # The status names the run while it reads its evidence.
-    full = action in ("run", "background")
+    full = action in ("run", AFTER_EVENT)
     compact = full or action == "consolidate"
     if captured:
         stages.append(captured)
+        note_tool(tools, captured)
         errors.extend(captured["missing"])
     resumed = None if auto else previous
     original = None
@@ -1597,7 +1645,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             row["position"] = 2
 
     if original is not None:
-        live, new = ({}, []) if claim else read_inputs(db, store, areas, compact, errors)
+        live, new = ({}, []) if claim else read_inputs(db, store, areas, compact, errors, tools=tools)
         if resumed["stop"] == "assistance_pending":
             if claim:
                 state = store.snapshot()
@@ -1642,12 +1690,13 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
         reply, measure = collect_once(store)
         errors.extend(measure["missing"])
         stages.append(measure)
+        note_tool(tools, measure)
         live, new = {}, []
     else:
-        live, new = (read_inputs(db, store, areas, compact, errors, permission) if auto
-                     else read_inputs(db, store, areas, compact, errors))
+        live, new = read_inputs(db, store, areas, compact, errors, permission if auto else None, tools)
         if compact:
             stages.append(observe("consolidate", list(live.values()), start, clock, store, errors, new))
+            note_tool(tools, stages[-1])
     receiver = digest([store.key, store.actor, store.session])
     if resumed and original is not None:
         revived[key_of(original)] = resumed
@@ -1838,7 +1887,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                      stop="idle", missing=errors, stages=stages, remaining=len(queue),
                      report=None if claim else render(store.project, []))
         if not complete or auto:
-            return conclude("no_distinct_work", reply) if counted else reply
+            return conclude("no_distinct_work", reply) if counted else one_tool(reply)
         if finished := more_answers():
             return conclude(finished, reply)
     count = 0
@@ -1946,8 +1995,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     stage = STAGES[pos]
                     if not full and stage != action:
                         break
-                    if action == "background" and pos > 2:
-                        reason = "background_complete"
+                    if action == AFTER_EVENT and pos > 2:
+                        reason = "analysis_complete"
                         break
                     if complete and stage == "implement" and recovery and _repair(row):
                         reason = "reconcile_effect"
@@ -2163,6 +2212,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     measurement = observe(stage, [row], before, timestamp, store, missing, records,
                                           ordinary=ordinary, dispatch=dispatch, execution_error=execution_error)
                     run["stages"].append(measurement)
+                    note_tool(tools, measurement)
                     if not anchored:
                         if not missing:
                             row = records[0]
@@ -2398,7 +2448,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                or stop_counts.keys() & {"knowledge_pending", "assistance_pending", "shared_assignment", "helper_waiting"})
     reply = dict(recovery or dict(status="PARTIAL" if waiting else "COMPLETE", stop=reason if complete else shown or reason,
                                   missing=errors), iterations=results, remaining=remaining_count(db, areas))
-    return conclude(ended or reason, reply) if counted else reply
+    return conclude(ended or reason, reply) if counted else one_tool(reply)
 
 
 def automatic_full(state):
@@ -2407,7 +2457,7 @@ def automatic_full(state):
 
 
 def run_budget(store, automatic, full=False):
-    """Return the limits of one run. An automatic run sends no model request. Full mode replaces the limit of one
+    """Return the limits of one run. The process after an event sends no model request. Full mode replaces the limit of one
     finding with a limit of time."""
     budget = limits(store)
     if automatic:
@@ -2475,9 +2525,9 @@ def worker_access(store, action, ticket, areas, state, resolved):
     return (None, keep) if keep else ("worker_superseded", [])
 
 
-def background(store, measurement, *, ticket=None):
+def after_event(store, measurement, *, ticket=None):
     ticket = worker_ticket(store) if ticket is None else ticket
-    action = "run" if ticket.get("full") else "background"
+    action = "run" if ticket.get("full") else AFTER_EVENT
     return command(store, [action], automatic=True, captured=measurement, ticket=ticket)
 
 
@@ -2561,8 +2611,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         return authorize(store, words[0], confirm)
     area = words.pop() if words and words[-1] in AREAS else None
     require((captured is None and ticket is None) or automatic, "only the collector supplies capture measurements")
-    require(not automatic or action in ("run", "background"), "invalid automatic stage")
-    require(action != "background" or automatic, "collector only")
+    require(not automatic or action in ("run", AFTER_EVENT), "invalid automatic stage")
+    require(action != AFTER_EVENT or automatic, "collector only")
     if action in ("on", "off"):
         if words[:1] == [AUTOMATIC_FULL]:
             require(len(words) == 1 and area is None and not automatic, f"use {action} {AUTOMATIC_FULL}")
@@ -2590,8 +2640,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                 "invalid report arguments")
         return inspect(store, action, area, words[0] if words else None)
     action = "implement" if action == "fix" else action
-    require(action in STAGES or action in ("run", "background"), "unknown DreamOn stage")
-    # A plain run and an automatic run in full mode examine each eligible finding.
+    require(action in STAGES or action in ("run", AFTER_EVENT), "unknown DreamOn stage")
+    # A plain run and the process after an event in full mode examine each eligible finding.
     limit = None if action == "run" else 1
     selected, numbers = None, {}
     for name in ("--helpers", "--fixes"):

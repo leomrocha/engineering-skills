@@ -48,8 +48,8 @@ Use `/eng_sk_dreamon` for project stages and reports. Use `area` for earlier wor
 - `/eng_sk_dreamon on assist-propose` — Set agent assistance to on. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon on assist-propose`.
 - `/eng_sk_dreamon on assist-fix` — Set agent assistance to on. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon on assist-fix`.
 - `/eng_sk_dreamon on ask-assist-fix` — Set agent assistance to ask. Keep stage scheduling and write authority unchanged. Terminal: `eng_sk /eng_sk_dreamon on ask-assist-fix`.
-- `/eng_sk_dreamon on automatic-full` — Permit each automatic run to take older findings, prepare proposals and save helper assignments. It starts no helper. A code change still needs its grant. The owner confirms at the terminal. Terminal: `eng_sk /eng_sk_dreamon on automatic-full`.
-- `/eng_sk_dreamon off automatic-full` — Limit each automatic run to capture, consolidation and the analysis of one new finding. The owner confirms at the terminal. Terminal: `eng_sk /eng_sk_dreamon off automatic-full`.
+- `/eng_sk_dreamon on automatic-full` — Permit the process after an event to take older findings, prepare proposals and save helper assignments. It starts no helper. A code change still needs its grant. The owner confirms at the terminal. Terminal: `eng_sk /eng_sk_dreamon on automatic-full`.
+- `/eng_sk_dreamon off automatic-full` — Limit the process after an event to DreamOn capture, DreamOn consolidate and DreamOn analyse for one new finding. The owner confirms at the terminal. Terminal: `eng_sk /eng_sk_dreamon off automatic-full`.
 - `/eng_sk_dreamon off` — Stop automatic triggers and preserve recoverable progress. Terminal: `eng_sk /eng_sk_dreamon off`.
 - `/eng_sk_dreamon off propose engine` — Stop automatic operation for an area or disable a stage for the project or area. Terminal: `eng_sk /eng_sk_dreamon off propose engine`.
 - `/eng_sk_dreamon off --area memory` — Stop automatic operation for an area or disable a stage for the project or area. Terminal: `eng_sk /eng_sk_dreamon off --area memory`.

@@ -830,7 +830,7 @@ def _collect_reply(store, transcript, before, compact, *, worker_ticket=None, la
             # The project log has its own lock. The capture never waits for a DreamOn run or for another DreamOn tool.
             verify_capture()
             result, measurement = dreamon_run.collect_once(store, before_write=verify_capture)
-            result["dreamon"] = dreamon_run.background(store, measurement, ticket=ticket)
+            result["dreamon"] = dreamon_run.after_event(store, measurement, ticket=ticket)
         except dreamon_run.FAULTS as exc:
             if current := dreamon_run.dreamon.running(store):
                 # Another tool holds the project lock. DreamOn compact works now, and the next event consolidates.

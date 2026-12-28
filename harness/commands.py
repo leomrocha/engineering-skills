@@ -22,7 +22,7 @@ HANDLERS = {
 ARGUMENTS = {None, "id", "registry_key", "family", "planning", "area", "dreamon_options"}
 DREAMON_SLASH = "/eng_sk_dreamon"
 AREAS = ("engine", "project", "memory", "knowledge")      # The areas of the command DreamOn.
-AUTOMATIC_FULL = "automatic-full"                        # The setting that permits complete automatic runs.
+AUTOMATIC_FULL = "automatic-full"                        # The setting that permits the complete process after an event.
 
 
 @dataclass(frozen=True)

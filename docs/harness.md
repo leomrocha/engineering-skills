@@ -715,7 +715,7 @@ flowchart LR
 | `implement`, `fix` | Check an existing proposal and the [owner grant](dreamon-effects.md). Apply and verify the correction once. [The start of a run is the permission for its corrections](#permission-of-a-run). |
 | `status`, `review` | Read saved choices, effective settings, cursors, budget and stop condition, or inspect evidence and decisions. |
 | `stats`, `report` | Read existing measures or render [Markdown and JSON](reporting.md). Use `report analyse` or `report ITERATION_ID` for one stage or iteration. |
-| `on automatic-full`, `off automatic-full` | Permit or stop [complete automatic runs](#automatic-full-mode). Only the owner types these two commands and confirms at the terminal. |
+| `on automatic-full`, `off automatic-full` | Permit or stop the [complete process after an event](#automatic-full-mode). Only the owner types these two commands and confirms at the terminal. |
 | `stop` | End the present run after its present step. The queue keeps each result. |
 | `run --helpers 3` | Let 3 helpers work at one time. The default is 10. |
 | `run --fixes 3` | Commit at most 3 tested corrections in this run. The default is 5. The key `fixes` in `dreamon-limits.json` replaces the default. |
@@ -753,15 +753,21 @@ First activation enables capture, consolidation and deterministic analysis. Prop
 
 Automatic full mode is off by default. Only the owner changes it: `eng_sk /eng_sk_dreamon on automatic-full` or `off automatic-full`, with a confirmation at the interactive terminal. `help dreamon` states what the mode permits.
 
-| Automatic run | Mode off | Mode on |
+| Tool after an event | Mode off | Mode on |
 |---|---|---|
-| Capture and consolidation of new events | yes | yes |
-| Analysis of one new finding | yes | yes |
-| Older findings, proposals, local search | no | yes, the same process as `run` |
+| DreamOn capture and DreamOn consolidate for the new events | yes | yes |
+| DreamOn analyse for one new finding | yes | yes |
+| Older findings, proposals, local search | no | yes |
 | Helper start or model request | no | no. It saves the assignments for the next interactive session. |
 | Code change | no | only with the grant and the present authorization steps |
 
 With the mode on, each event has a time limit of 60 seconds, and the next event continues the work. The number `automatic_seconds` in the private file `dreamon-limits.json` changes this limit.
+
+#### Names of the DreamOn tools
+
+Only `/eng_sk_dreamon run` is a DreamOn run. DreamOn capture, DreamOn compact, DreamOn consolidate, DreamOn analyse, DreamOn propose and DreamOn implement are its tools. After an event, the collector starts DreamOn capture, DreamOn consolidate and DreamOn analyse. The record of such a process has the action `after_event`. An earlier record has the action `background` and stays readable.
+
+The field `tools` of `status` names each tool that worked outside a run and the DreamOn runs, with the number of uses, the start, the end, the inputs and the results of the last use. `last_run.tools` names the tools inside the last run. An earlier record holds no tool names, so its tools are absent there.
 
 #### Permission of a run
 
@@ -833,7 +839,7 @@ A version 2 assessment separates change from significance under the recorded con
 
 ### DreamOn resources
 
-With automatic full mode off, one automatic launch analyses at most one new finding. Each stage runs at most once per finding. Automatic work has zero external allowance. Manual acquisition can use a registered adapter only with owner permission. In the private limits file, set integer ceilings for `model_calls` and `tokens`, a finite nonnegative `cost` and a wall time in `seconds`. External spending defaults to zero. A manual loop shares these allowances across iterations. A missing measurement stops further governed paid dispatch. Malformed paid limits disable that dispatch while local evidence work continues. Limits grant no access. It preserves original evidence. To restrict local work, use the owner-private file `dreamon-limits.json` beside the journal, mode `0600`. Set nonnegative ceilings for `seconds`, `cpu_seconds`, `peak_kib`, `storage_bytes` (working database growth), `findings` and `depth` (steps after consolidation). The last two require integers. `interval_seconds` sets the minimum automatic launch interval. `automatic_seconds` sets the time of one automatic run in full mode, 60 by default. Zero capacity stops work. DreamOn checks local consumption at stage boundaries and before a correction, and gives sandbox verification the remaining wall time. These checks do not impose operating system quotas on file I/O or memory. A budget stop preserves completed outputs. A missing price supplies no evidence of a zero ordinary-work charge.
+With automatic full mode off, DreamOn analyse takes at most one new finding after an event. Each stage runs at most once per finding. Automatic work has zero external allowance. Manual acquisition can use a registered adapter only with owner permission. In the private limits file, set integer ceilings for `model_calls` and `tokens`, a finite nonnegative `cost` and a wall time in `seconds`. External spending defaults to zero. A manual loop shares these allowances across iterations. A missing measurement stops further governed paid dispatch. Malformed paid limits disable that dispatch while local evidence work continues. Limits grant no access. It preserves original evidence. To restrict local work, use the owner-private file `dreamon-limits.json` beside the journal, mode `0600`. Set nonnegative ceilings for `seconds`, `cpu_seconds`, `peak_kib`, `storage_bytes` (working database growth), `findings` and `depth` (steps after consolidation). The last two require integers. `interval_seconds` sets the minimum time between two starts after an event. `automatic_seconds` sets the time of the process after one event in full mode, 60 by default. Zero capacity stops work. DreamOn checks local consumption at stage boundaries and before a correction, and gives sandbox verification the remaining wall time. These checks do not impose operating system quotas on file I/O or memory. A budget stop preserves completed outputs. A missing price supplies no evidence of a zero ordinary-work charge.
 
 ### Legacy area controls
 
