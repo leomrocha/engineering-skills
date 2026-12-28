@@ -805,9 +805,11 @@ class LocalSearch:
             return (None if committed is not None and flat(quote) in flat(committed)
                     else "the committed file at the time of the assignment does not hold the quoted text")
         try:
-            changed = (self.store.project / name).stat().st_mtime
+            info = (self.store.project / name).stat()
         except OSError:
             return "source unavailable at the project locator"
+        # A program can set st_mtime back. The system then renews st_ctime.
+        changed = max(info.st_mtime, info.st_ctime)
         return None if changed <= issued.get("at", changed) else "the file changed after the assignment"
 
     def check(self, row, locator, quote, *, named=None, issued=None):

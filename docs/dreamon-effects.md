@@ -95,7 +95,7 @@ For the worker return, copy `assignment_version`, `assignment`, `revision` and `
 
 DreamOn accepts a file that Git tracks and a file that a record of the finding names. This includes a named file below `_local/`. The reply lists `fields.accepted` and `fields.missing` with the reason for each refused field. An accepted field enters the investigation of the finding. DreamOn opens each source again before it uses the field, so a changed source makes the item missing again. A checked quote shows that the source holds the text. The value stays a helper statement without authority. A test run of DreamOn proves the correction.
 
-A source must be older than the assignment. DreamOn records the commit, the last log record and the time when it starts an assignment. It refuses a later commit, a later log record and an uncommitted text. A complete proposal returns to the source check when a source loses its quoted text. With `off agents`, DreamOn uses no saved answer.
+A source must be older than the assignment. DreamOn records the commit, the last log record and the time when it starts an assignment. It refuses a later commit, a later log record and an uncommitted text. For a file that Git does not track, the later one of the change time and the status time counts. A complete proposal returns to the source check when a source loses its quoted text. With `off agents`, DreamOn uses no saved answer.
 
 The packet withholds a protected line and the lines that hold its value. The value can stand after an empty line. It ends at the next empty line, or at a key line that stands no deeper than the protected line. The rows below a table header with a protected word stay withheld too. A private folder gets the same check in each form of its name.
 

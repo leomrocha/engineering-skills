@@ -2,13 +2,15 @@
 import json
 import os
 import socket
+import subprocess
+import sys
 from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from .test_dreamon import LOGBOOK, Project
+    from .test_dreamon import LOGBOOK, PACKAGE, Project
 except ImportError:
-    from test_dreamon import LOGBOOK, Project
+    from test_dreamon import LOGBOOK, PACKAGE, Project
 
 from harness import capture, dreamon_assistance as assistance, dreamon_evidence as evidence
 from harness import dreamon_run as runner, operations
@@ -182,6 +184,40 @@ class AnswerTest(Project):
         self.assertTrue(packets)
         for packet in packets:
             self.assertNotIn(value, json.dumps(self.call("review", "--assignment", packet["assignment"])))
+
+    def test_a_file_time_that_a_helper_sets_back_proves_nothing(self):
+        _, packet = self.start()
+        text = "The recovery action is a revert of the correction commit."
+        note = self.root / NOTE
+        before = note.stat()
+        note.write_text(BENCH + "\n" + text + "\n")
+        os.utime(note, ns=(before.st_atime_ns, before.st_mtime_ns))
+        reply = self.answer(packet, dict(recovery=dict(value=text, source=NOTE + ":2", quote=text)))
+        self.assertIn("changed after the assignment", {row["field"]: row["reason"] for row in reply["fields"]["missing"]}["recovery"])
+
+    def test_answers_that_arrive_together_are_all_stored(self):
+        for number in range(2, 5):
+            self.log(kind="failure", case=f"pump-{number}", component=f"pump/part{number}.py", outcome="not fixed",
+                     text=f"Pump part {number} stops at the wrong pressure")
+        packets = [packet for run in self.call("run", "--helpers", "4")["iterations"]
+                   for packet in run.get("pending_assignments") or ()]
+        self.assertEqual(len(packets), 4)
+        words = [sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), "record"]
+        workers = [subprocess.Popen(words, cwd=self.root, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True) for _ in packets]
+        self.addCleanup(lambda: [worker.kill() for worker in workers if worker.poll() is None])
+        # Each program waits for its standard input, so the four answers arrive together.
+        for worker, packet in zip(workers, packets):
+            binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
+            worker.stdin.write(json.dumps({"dreamon_advice": dict(binding, outcome="partial", text="No source holds the item.")}))
+        for worker in workers:
+            worker.stdin.close()
+            worker.stdin = None
+        for worker in workers:
+            _, error = worker.communicate(timeout=120)
+            self.assertEqual(worker.returncode, 0, error)
+        with self.store.transaction() as state:
+            self.assertEqual({packet["assignment"] for packet in packets} - state["dreamon_advice"].keys(), set())
 
     def test_each_form_of_a_private_folder_name_gets_the_same_check(self):
         self.start()
