@@ -25,6 +25,42 @@ CAUSE_STEPS = (
 PROPOSAL_FIELDS = (
     "protected_behavior", "counterexample", "independent_check", "recovery",
 )
+# One definition for each item that `propose` can report as missing. `field` names the item in a helper answer.
+# An item without a field needs a record that only the named producer writes.
+MISSING_ITEMS = {
+    "effect scope": dict(field="scope", definition=(
+        "The component that the effect concerns, with the requirement, the revision and the conditions when a source "
+        "gives them."), value="an object with one or more of the keys component, requirement, revision, conditions"),
+    "protected_behavior": dict(field="protected_behavior", definition=(
+        "The behavior that works now and that a correction must keep."), value="a text"),
+    "counterexample": dict(field="counterexample", definition=(
+        "One concrete input or state for which the proposed correction or the stated cause gives a wrong result."),
+        value="a text"),
+    "independent_check": dict(field="independent_check", definition=(
+        "A test, a command or a measurement that shows the failure before a correction and its absence after it, and "
+        "that the author of the correction did not write for the correction."), value="a text"),
+    "recovery": dict(field="recovery", definition=(
+        "The action that restores the last valid state when the correction fails."), value="a text"),
+    "first evidenced incorrect decision": dict(field="first_cause", definition=(
+        "The earliest step whose result is wrong while the results of the steps before it are right."),
+        value="an object with step, one of " + ", ".join(CAUSE_STEPS) + ", and text, the wrong decision"),
+    "finding evidence": dict(producer="the program that writes the finding", definition=(
+        "One record reference that shows the failure.")),
+    "finding identifier": dict(producer="the program that writes the finding", definition="The ID of the finding."),
+    "valid alternative remedies": dict(producer="the investigation file", definition=(
+        "A list of the other possible remedies.")),
+    "applicable transfer evidence": dict(producer="the investigation file", definition=(
+        "Evidence that a remedy of another scope applies to this scope.")),
+    "matching observation scope": dict(producer="the observation review", definition=(
+        "One equal scope for the finding and for each of its journal observations.")),
+    "owned observation evidence": dict(producer="the owner journal", definition=(
+        "The journal revision of this project, user and session that each log reference names.")),
+    "new work beyond verified remedies": dict(producer="the owner check journal", definition=(
+        "A failure that no verified remedy covers.")),
+    "observation evidence review": dict(producer="the owner check journal", definition=(
+        "A registered check with a result for each observation.")),
+}
+RECORDED_CAUSE = "recorded_first_failing_step"
 RISK_TYPES = ("correctness", "safety", "authority", "privacy", "recovery")
 EXPENSE_FIELDS = ("currency", "basis")
 REMEDY_SCOPE = ("component", "requirement", "revision", "conditions")
@@ -506,6 +542,12 @@ def _transfer_review(transfer, target):
     return dict(comparison, status=status, generalization="OPEN")
 
 
+def describe_missing(missing):
+    """Return each missing item with its definition, its answer field and the producer of an item without a field."""
+    return [dict(item=name, **MISSING_ITEMS.get(name, dict(definition="No definition exists for this item.")))
+            for name in missing]
+
+
 def _scoped_proposals(proposals, scope, cause):
     if cause is None or not isinstance(proposals, list):
         return []
@@ -561,7 +603,8 @@ def propose(findings: list[dict]) -> list[dict]:
         row = deepcopy(finding)
         investigation = _mapping(row.get("investigation"))
         cause, checks = _supported_cause(investigation)
-        scope = row.get("scope")
+        # A checked answer can supply the scope that the finding itself does not record.
+        scope = row.get("scope") or investigation.get("scope")
         transfer = _transfer_review(row.get("transfer"), scope)
         matches = _scoped_proposals(investigation.get("prior_proposals"), scope, cause)
         remedy = _mapping(investigation.get("remedy"))
@@ -612,7 +655,7 @@ def propose(findings: list[dict]) -> list[dict]:
             reused_proposal=matches[0] if action == "REUSE" else None, remedy=remedy,
             alternatives=["leave behavior unchanged", *(investigation.get("alternatives") or [])]
             if isinstance(investigation.get("alternatives"), list) else ["leave behavior unchanged"],
-            missing=missing,
+            missing=missing, information="INCOMPLETE" if missing else "COMPLETE",
         )
         proposals.append(row)
     return proposals

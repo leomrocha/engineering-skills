@@ -424,7 +424,8 @@ def local_source(store, state, area, row):
         # Keep the original observations visible even if a companion cannot supply proof.
         source["investigation_error"] = str(exc)
         source["eligible"] = False
-    if row.get("journal") or row.get("unresolved_journal_refs"):
+    if row.get("journal") or row.get("unresolved_journal_refs") or row.get("refs"):
+        # A correction draft and its grant name the finding by item, check and knowledge base.
         source.setdefault("item", source["id"])
         source.setdefault("check", "log.issue")
         source.setdefault("kb", None)

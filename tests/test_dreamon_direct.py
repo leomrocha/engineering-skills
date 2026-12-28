@@ -179,7 +179,7 @@ class DirectCorrection(fixture.EngineCase):
             sibling, = parent["observations"]
             self.assertEqual(sibling["source"]["observation_index"], 1)
             self.assertEqual(sibling["statement"], "The log omits the unit.")
-            self.assertNotIn("item", parent)
+            self.assertEqual((parent["item"], parent["check"]), (parent["id"], "log.issue"))
 
     def test_recurrence_verifies_new_correction_with_history(self):
         self.investigate(self.submit_and_review())
@@ -200,7 +200,7 @@ class DirectCorrection(fixture.EngineCase):
         self.assertEqual(len(rows), 2)
         for row in rows:
             self.assertIn("mapping_gap", row["observations"][0])
-            self.assertNotIn("item", row)
+            self.assertEqual((row["item"], row["check"]), (row["id"], "log.issue"))
             self.assertEqual(len(row["observations"]), 2)
         self.assertFalse(self.authority.exists())
         self.assertFalse(self.command("implement")["iterations"])

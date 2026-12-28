@@ -1,0 +1,250 @@
+"""Search the local evidence of a finding, ask for the missing items and check the source of each typed answer."""
+import json
+import os
+import socket
+from types import SimpleNamespace
+from unittest import mock
+
+try:
+    from .test_dreamon import LOGBOOK, Project
+except ImportError:
+    from test_dreamon import LOGBOOK, Project
+
+from harness import capture, dreamon_assistance as assistance, dreamon_evidence as evidence
+from harness import dreamon_run as runner, operations
+from harness.state import Store
+
+# Fixture files of the temporary project below its private folder.
+PRIVATE = "_local"
+NOTE, OTHER = PRIVATE + "/bench.md", PRIVATE + "/other.md"
+LOG_TEXT = ("The pump stops above the limit only\n"
+            "The comparison in pump/limit.py:2 leaves out the exact limit. The note {note}:1 holds the run.\n"
+            "The reader found it under {root}.")
+BENCH = "Bench run 4: 60 N m, the pump kept running."
+
+
+class AnswerTest(Project):
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ, self.env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.write("tests/test_limit.py", "from pump import limit\n\n\ndef test_low():\n    assert not limit.limit(10)\n")
+        self.write(NOTE, BENCH + "\n")
+        self.write(OTHER, "This private note names no finding.\n")
+        self.repository()
+        self.store = Store(self.root)
+        capture.turn_on(self.store)
+        self.log(kind="failure", case="pump-1", component="pump/limit.py", outcome="not fixed",
+                 text=LOG_TEXT.format(root=self.root, note=NOTE))
+
+    def log(self, **event):
+        entry = dict(author="test bench", project="plant", **event)
+        self.run_program(LOGBOOK, capture.LOG, "append", text=json.dumps(entry))
+
+    def call(self, *args, **options):
+        return runner.command(self.store, args, **options)
+
+    def start(self):
+        run, = self.call("run")["iterations"]
+        packet, = run["pending_assignments"]
+        return run, packet
+
+    def answer(self, packet, fields, **extra):
+        binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
+        return operations.record_work(self.store, {"dreamon_advice": dict(
+            dict(binding, outcome="answer", text="Typed items of the finding"), fields=fields, **extra)})
+
+    def fields(self, **changes):
+        code = dict(source="pump/limit.py:2", quote="return torque > 60")
+        found = dict(
+            first_cause=dict(value=dict(step="calculation", text="The comparison excludes the limit."),
+                             source="log:1:1", quote="leaves out the exact limit"),
+            protected_behavior=dict(code, value="The pump runs below 60 N m."),
+            counterexample=dict(value="60 N m", source=NOTE + ":1", quote="60 N m, the pump kept running"),
+            independent_check=dict(value="tests/test_limit.py test_low", source="tests/test_limit.py:4",
+                                   quote="def test_low():\n    assert not limit.limit(10)"),
+            recovery=dict(value="Revert the correction commit.", quote="def limit(torque): return torque > 60",
+                          source="commit:" + self.git("rev-parse", "HEAD")))
+        return {**found, **changes}
+
+    def finding(self):
+        row, = self.call("review")["pending"]
+        return row
+
+    def test_typed_answer_moves_a_log_finding_to_a_checked_proposal(self):
+        run, packet = self.start()
+        row = self.finding()
+        self.assertFalse(row.get("observations") or row.get("scope"))
+        self.assertEqual((row["proposal"]["disposition"], row["proposal"]["information"]),
+                         ("evidence_required", "INCOMPLETE"))
+        self.assertEqual({item["field"] for item in packet["missing_items"]}, self.fields().keys())
+        self.assertTrue(all(item["definition"] for item in packet["missing_items"]))
+        reply = self.answer(packet, self.fields())
+        self.assertEqual(reply["fields"]["missing"], [])
+        self.assertEqual(reply["authority"], "NONE")
+        continued, = self.call("run")["iterations"]
+        self.assertEqual(continued["id"], run["id"])
+        row = self.finding()
+        proposal = row["proposal"]
+        self.assertEqual((proposal["status"], proposal["action"], proposal["missing"], proposal["information"]),
+                         ("REVIEW", "REPAIR", [], "COMPLETE"))
+        self.assertEqual(proposal["first_cause"], "calculation")
+        self.assertEqual(proposal["authority"], "NONE")
+        self.assertEqual(proposal["sources"]["first_cause"], "log:1:1")
+        self.assertEqual(proposal["sources"]["protected_behavior"], "pump/limit.py:2")
+        # The record itself gives the component. No helper supplies it.
+        self.assertEqual(row["investigation"]["fields"]["scope"]["origin"], "project log")
+        # A complete proposal still needs the owner grant before any effect.
+        self.assertEqual(continued["stop"], "authority_required")
+        self.assertEqual((self.root / "pump/limit.py").read_text(), "def limit(torque):\n    return torque > 60\n")
+
+    def test_one_wrong_source_keeps_that_field_missing(self):
+        _, packet = self.start()
+        wrong = dict(value="The pump runs below 60 N m.", source="pump/limit.py:1", quote="return torque > 60")
+        reply = self.answer(packet, self.fields(protected_behavior=wrong))
+        gap, = reply["fields"]["missing"]
+        self.assertEqual(gap["field"], "protected_behavior")
+        self.assertIn("line 1", gap["reason"])
+        self.assertEqual(len(reply["fields"]["accepted"]), 4)
+        again, = self.call("run")["iterations"]
+        self.assertEqual(self.finding()["proposal"]["missing"], ["protected_behavior"])
+        # The next question asks for the refused item only and gives the reason.
+        following, = again["pending_assignments"]
+        item, = following["missing_items"]
+        self.assertEqual((item["field"], item["earlier_answer"]), ("protected_behavior", gap["reason"]))
+        self.assertNotEqual(following["assignment"], packet["assignment"])
+        self.answer(following, dict(protected_behavior=self.fields()["protected_behavior"]))
+        self.call("run")
+        self.assertEqual(self.finding()["proposal"]["missing"], [])
+
+    def test_answer_without_sources_proves_nothing_and_the_questions_end(self):
+        asked = set()
+        for _ in range(assistance.ANSWER_LIMIT):
+            _, packet = self.start()
+            asked.add(packet["assignment"])
+            reply = self.answer(packet, {name: dict(value=field["value"]) for name, field in self.fields().items()})
+            self.assertEqual(reply["fields"]["accepted"], [])
+            self.assertEqual({gap["reason"] for gap in reply["fields"]["missing"]}, {"the field names no source"})
+        self.assertEqual(len(asked), assistance.ANSWER_LIMIT)
+        last, = self.call("run")["iterations"]
+        self.assertNotIn("pending_assignments", {key: value for key, value in last.items() if value})
+        row = self.finding()
+        self.assertEqual(set(row["proposal"]["missing"]),
+                         {"protected_behavior", "counterexample", "independent_check", "recovery",
+                          "first evidenced incorrect decision"})
+        self.assertIn("answer_limit", [request["outcome"] for request in row["assistance"]])
+
+    def test_a_changed_source_reopens_the_item(self):
+        _, packet = self.start()
+        self.answer(packet, self.fields())
+        self.write(NOTE, "The bench run stands elsewhere.\n")
+        self.call("run")
+        self.assertEqual(self.finding()["proposal"]["missing"], ["counterexample"])
+
+    def test_packet_holds_the_readable_evidence_and_the_searches(self):
+        launched = []
+        self.call("run", host=SimpleNamespace(launch=lambda packet: launched.append(packet) or dict(
+            status="dispatched", worker="helper-a")))
+        packet, = launched
+        read = self.call("review", "--assignment", packet["assignment"])["packet"]
+        self.assertEqual(read["material"], packet["material"])
+        material = packet["material"]
+        record, = material["records"]
+        self.assertIn("leaves out the exact limit", record["text"])
+        self.assertNotIn(str(self.root), json.dumps(packet))
+        self.assertEqual(record["withheld_lines"], 1)
+        files = {entry["file"]: entry for entry in material["files"]}
+        self.assertIn(dict(locator="pump/limit.py:2", text="    return torque > 60"), files["pump/limit.py"]["passages"])
+        self.assertIn(BENCH, [entry["text"] for entry in files[NOTE]["passages"]])
+        self.assertEqual(material["commits"]["total"], 1)
+        self.assertIn("tests/test_limit.py:1", [entry["locator"] for entry in material["tests"]["shown"]])
+        results = {entry["search"]: entry["result"] for entry in material["searches"]}
+        self.assertEqual(results, {"project log": "FOUND", "named files": "FOUND", "Git history": "FOUND",
+                                   "existing tests": "FOUND", "knowledge bases": "NOT_APPLICABLE"})
+
+    def test_sources_outside_the_evidence_scope_fail(self):
+        self.start()
+        search, row = evidence.local_search(self.store), self.finding()
+        self.write("tmp/made_up.md", "The helper wrote this sentence itself.\n")
+        self.write(".env", "MODE=bench and more text\n")
+        for source, quote, reason in (
+                (OTHER + ":1", "This private note names no finding.", "no record of the finding names"),
+                ("tmp/made_up.md:1", "The helper wrote this sentence itself.", "Git does not track this file"),
+                (".env:1", "MODE=bench and more text", "outside project evidence scope"),
+                ("../plant/pump/limit.py:2", "return torque > 60", "outside project evidence scope"),
+                ("pump/limit.py", "return torque > 60", "names no line"),
+                ("pump/limit.py:9", "return torque > 60", "has 2 lines"),
+                ("pump/limit.py:2", ">", "too short"),
+                ("log:9:9", "leaves out the exact limit", "holds no record 9:9"),
+                ("log:1:1", "a sentence that no record holds", "does not stand in the log record"),
+                ("commit:" + "0" * 40, "Add the pump", "holds no such commit")):
+            with self.subTest(source=source):
+                found = search.check(row, source, quote)
+                self.assertEqual(found["result"], "UNKNOWN")
+                self.assertIn(reason, found["reason"])
+        found = search.check(row, capture.LOG + "/segment-00000001.jsonl:1", "leaves out the exact limit")
+        self.assertEqual((found["result"], found["locator"]), ("PASS", "log:1:1"))
+
+    def test_plain_return_from_the_log_reopens_with_a_visible_reason(self):
+        self.start()
+        row = self.finding()
+        for source, result in ((capture.LOG + "/segment-00000001.jsonl:1", "PASS"), ("log:1:1", "PASS"),
+                               (NOTE, "PASS"), (OTHER, "UNKNOWN")):
+            found = assistance.reopen_return(self.store, dict(source=source), row=row)
+            self.assertEqual(found["result"], result, found)
+
+    def test_recorded_facts_fill_an_item_only_when_the_records_agree(self):
+        row = dict(component="pump", refs=["1:1", "1:2"])
+        records = {ref: dict(component="pump", expected_behavior=text) for ref, text in (("1:1", "Stops at 60"), ("1:2", "Stops at 70"))}
+        self.assertEqual([fact["field"] for fact in evidence.recorded_facts(row, records)], ["scope"])
+        records["1:2"]["expected_behavior"] = "Stops at 60"
+        self.assertEqual([fact["field"] for fact in evidence.recorded_facts(row, records)], ["scope", "protected_behavior"])
+
+    def test_one_answer_serves_the_findings_of_the_same_cause(self):
+        first = dict(area="project", id="1:1", revision="a", component="pump/limit.py", refs=["1:1"], evidence=["1:1"],
+                     cause="limit.exact: occ-1 Source run-1, x")
+        second = dict(first, id="1:2", revision="b", cause="limit.exact: occ-2 Source run-2, x")
+        other = dict(first, id="1:3", revision="c", cause="limit.low: occ-3 Source run-3, x")
+        key = evidence.group_key(first)
+        self.assertEqual(key, evidence.group_key(second))
+        self.assertNotEqual(key, evidence.group_key(other))
+        journal = dict(first, journal=[dict(request="a")])
+        self.assertNotEqual(evidence.group_key(journal), evidence.group_key(dict(journal, id="1:2")))
+        leader = assistance.investigate(self.store, first)
+        request = next(req for req in leader["assistance"] if req["outcome"] == "awaiting_agent")
+        follower = assistance.investigate(self.store, second, groups={key: request["assignment"]})
+        shared = next(req for req in follower["assistance"] if req["outcome"] == "shared_assignment")
+        self.assertEqual(shared["shared_assignment"], request["assignment"])
+        checked = assistance.check_answer(self.store, leader, self.fields())
+        with self.store.transaction() as state:
+            state.setdefault("dreamon_advice", {})[request["assignment"]] = dict(checked, outcome="answer")
+        self.assertTrue(assistance.has_return(self.store, follower))
+        served = assistance.investigate(self.store, follower)
+        self.assertEqual(served["proposal"]["missing"], [])
+        self.assertFalse(assistance.has_return(self.store, served))
+        self.assertIn("counterexample", assistance.investigate(self.store, other)["proposal"]["missing"])
+
+    def test_knowledge_source_opens_through_the_permitted_reader(self):
+        self.start()
+        search, row = evidence.LocalSearch(self.store), self.finding()
+        reply = dict(status="read", record=dict(text="A limit check includes the limit."), source_revision="r1")
+        with mock.patch("harness.knowledge_retrieval.read_record", return_value=reply) as read:
+            found = search.check(row, "knowledge:control:passage_source:p-1", "check includes the limit")
+            self.assertEqual(found["result"], "PASS")
+            self.assertEqual(search.check(row, "knowledge:control:passage_source:p-1", "another sentence here")["result"], "UNKNOWN")
+        read.assert_called_once()
+
+    def test_peer_check_accepts_this_user_only(self):
+        here, there = socket.socketpair()
+        with here, there:
+            self.assertEqual(assistance.peer_uid(here), os.getuid())
+            for uid, opened in ((os.getuid(), True), (os.getuid() + 1, False)):
+                with mock.patch.object(assistance, "peer_uid", return_value=uid):
+                    with assistance.inherited_host(str(os.dup(here.fileno()))) as host:
+                        self.assertEqual(host is not None, opened)
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

@@ -1,7 +1,9 @@
-"""Resolve captured finding references to private journal observations."""
+"""Resolve captured finding references to private journal observations and search the local evidence of a finding."""
 
-from collections import Counter
-from pathlib import PurePosixPath
+from collections import Counter, defaultdict
+from pathlib import Path, PurePosixPath
+import re
+import time
 
 from kb.dreamon_analysis import OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
 
@@ -337,3 +339,592 @@ def verify_route_observations(store, row, *, permit=None):
         run = digest([ident, scope, ticket_id])
         receipts.append(observe_check(store, ident, scope, item, ticket_id, run, operation, permit=permit))
     return receipts
+
+
+# Default limits of one search reply. Each reply states the total and how to get the rest. A caller can give None for
+# no limit.
+SHOWN = 100
+STORED = 10     # The database keeps the first locators and the total. The packet of an assignment lists the sources.
+CONTEXT_LINES = 20
+KNOWLEDGE_SECONDS = 120
+RECORD_REF = re.compile(r"(?:log:)?([1-9][0-9]*):([1-9][0-9]*)")
+COMMIT_REF = re.compile(r"commit:([0-9a-f]{7,64})")
+KNOWLEDGE_REF = re.compile(r"knowledge:([^:\s]+):([a-z_]+):(\S+)")
+FILE_REF = re.compile(r"(.+?)(?::([1-9][0-9]*)|#([1-9][0-9]*))?")
+NAMED_FILE = re.compile(r"(?<![\w./~-])((?:[\w.-]+/)*[\w-][\w.-]*\.[A-Za-z][\w]*|(?:[\w.-]+/)+[\w.-]+)(?:[:#]([1-9][0-9]*))?")
+NAMED_CODE = re.compile(r"(?<![\w./-])[A-Za-z_]\w*(?:[._]\w+)+(?![\w/])")
+SEGMENT = re.compile(r"segment-([0-9]{8})\.jsonl")
+RECORD_TEXT = ("subject", "text", "first_failing_step", "expected_behavior", "cause", "repair", "signal", "outcome",
+               "component", "case", "same_cause_as")
+FACT = ("subject", "predicate", "object")
+CLOSED_FOLDERS = {"..", ".git", ".engineering-skills", ".agents", ".codex"}
+
+
+def shown(value):
+    """True for a text that the present privacy filter lets a helper read."""
+    from . import operations
+    from .engineering_review import project_evidence
+
+    return not operations.private_report(value) and project_evidence(dict(text=value)) == dict(text=value)
+
+
+def shown_lines(value):
+    """Return the readable lines of a text and the count of the withheld lines."""
+    kept, withheld = [], 0
+    for line in value.splitlines():
+        if shown(line):
+            kept.append(line)
+        else:
+            withheld += 1
+    text = "\n".join(kept)
+    # Two readable lines can form a protected value together.
+    return (text, withheld) if shown(text) else ("", len(value.splitlines()))
+
+
+def flat(value):
+    return " ".join(value.split())
+
+
+def quote_gap(quote, original=None):
+    """Return the reason that a quote cannot identify a passage, or None."""
+    if not isinstance(quote, str) or not quote.strip():
+        return "the field gives no quoted text"
+    text = flat(quote)
+    if len(re.findall(r"[^\W_]", text)) < 3 or len(text) < 12 and text != flat(original or ""):
+        return "the quoted text is too short to identify a passage"
+    return None
+
+
+class ProjectLog:
+    """One read of the project log with its records by reference and by case."""
+
+    def __init__(self, store):
+        from . import dreamon
+
+        with dreamon.open_log(store) as (_, log):
+            self.records = dict(log.after(None))
+        self.cases = defaultdict(list)
+        for ref, record in self.records.items():
+            if isinstance(record.get("case"), str):
+                self.cases[record["case"]].append(ref)
+
+    def linked(self, own):
+        """Return the records that the given records name, and the records of the same cases."""
+        found, waiting = {}, list(own)
+        while waiting:
+            ref = waiting.pop()
+            record = self.records.get(ref)
+            if ref in found or record is None:
+                continue
+            found[ref] = record
+            links = record.get("refs") if isinstance(record.get("refs"), dict) else {}
+            waiting.extend(name for name in (links.get("previous"),) if isinstance(name, str))
+            named = links.get("sources")
+            for case in (record.get("case"), record.get("same_cause_as"), *(named if isinstance(named, list) else ())):
+                if isinstance(case, str):
+                    waiting.extend(self.cases.get(case, ()))
+        order = {ref: tuple(map(int, ref.split(":"))) for ref in found}
+        return {ref: found[ref] for ref in sorted(found, key=order.get)}
+
+
+def record_text(record):
+    return "\n".join(f"{name}: {record[name]}" for name in RECORD_TEXT if isinstance(record.get(name), str))
+
+
+class LocalSearch:
+    """Search the local sources of one project. One instance reads each file, history and log once."""
+
+    def __init__(self, store, *, knowledge_seconds=KNOWLEDGE_SECONDS):
+        self.store = store
+        self.knowledge_left = knowledge_seconds
+        self.knowledge = {}
+        self.texts, self.histories, self.test_lines = {}, {}, {}
+        self._log = self._log_key = self._tracked = self._git_key = self._git_folder = None
+
+    # Sources
+
+    def log(self):
+        """Read the project log again only after a change of its state file."""
+        from . import dreamon
+
+        info = (dreamon.log_folder(self.store) / "state.json").stat()
+        key = (info.st_ino, info.st_mtime_ns, info.st_size)
+        if key != self._log_key:
+            self._log, self._log_key = ProjectLog(self.store), key
+        return self._log
+
+    def git(self, *words):
+        from . import dreamon
+
+        done = dreamon.git(self.store, "-c", "core.quotepath=off", *words)
+        return done.stdout if done.returncode == 0 else None
+
+    def tracked(self):
+        """Return the files that Git tracks, or None outside a repository."""
+        from . import dreamon
+
+        if not (self.store.project / ".git").exists():
+            return None
+        if self._git_folder is None:
+            found = self.git("rev-parse", "--absolute-git-dir") if dreamon.is_repository(self.store) else None
+            if found is None:
+                return None
+            self._git_folder = Path(found.strip())
+        folder, key = self._git_folder, []
+        for name in ("index", "HEAD", "logs/HEAD"):
+            try:
+                key.append((folder / name).stat().st_mtime_ns)
+            except OSError:
+                key.append(None)
+        if self._git_key != key:
+            self._git_key, self.histories, self.test_lines = key, {}, {}
+            names = self.git("ls-files", "-z")
+            self._tracked = None if names is None else frozenset(filter(None, names.split("\0")))
+        return self._tracked
+
+    def text(self, name):
+        """Return the text of one project file, or None. The caller checks the permission."""
+        path = self.store.project / name
+        try:
+            info = path.stat()
+            if path.resolve() != path or not path.is_file():
+                return None
+            key = (info.st_ino, info.st_mtime_ns, info.st_size)
+            if self.texts.get(name, (None,))[0] != key:
+                self.texts[name] = key, path.read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            return None
+        return self.texts[name][1]
+
+    def private_place(self, name):
+        return "_local" in PurePosixPath(name).parts
+
+    def closed(self, name):
+        parts = PurePosixPath(name).parts
+        return (not parts or PurePosixPath(name).is_absolute() or reported_work.outside(name)
+                or bool(CLOSED_FOLDERS.intersection(parts)))
+
+    # Records of one finding
+
+    def own_refs(self, row):
+        """Return the log references that the finding itself holds."""
+        return list(dict.fromkeys(value for name in ("refs", "evidence") for value in row.get(name) or ()
+                                  if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", value)))
+
+    def records(self, row):
+        own = self.own_refs(row)
+        return self.log().linked(own) if own else {}
+
+    def named_files(self, row, records=None):
+        """Return the project files that the finding and its records name, with each named line."""
+        if records is None:
+            try:
+                records = self.records(row)
+            except (OSError, ValueError):
+                records = {}
+        texts = [value for value in (*(row.get("evidence") or ()), row.get("component"), *(row.get("components") or ()),
+                                     row.get("text"), row.get("cause")) if isinstance(value, str)]
+        texts.extend(record_text(record) for record in records.values())
+        found = defaultdict(set)
+        for text in texts:
+            for name, line in NAMED_FILE.findall(text):
+                name = name.rstrip(".")
+                if name not in found and (self.closed(name) or not (self.store.project / name).exists()):
+                    continue
+                found[name].update([int(line)] if line else ())
+        return {name: sorted(lines) for name, lines in sorted(found.items())}
+
+    def allowed_file(self, row, name, named=None):
+        """Return the reason that a file cannot prove a statement about the finding, or None."""
+        if self.closed(name):
+            return "source falls outside project evidence scope"
+        if self.store.project / name != (self.store.project / name).resolve():
+            return "source unavailable at the project locator"
+        tracked = self.tracked()
+        if any(part.startswith(".") for part in PurePosixPath(name).parts):
+            return None if tracked and name in tracked else "source falls outside project evidence scope"
+        if tracked and name in tracked:
+            return None
+        named = self.named_files(row) if named is None else named
+        if name in named:
+            return None
+        if self.private_place(name):
+            return "source falls outside project evidence scope: no record of the finding names this private file"
+        # Without Git no history separates a project file from a file of the helper.
+        return ("Git does not track this file" if tracked is not None else "the project has no Git history") + (
+            " and no record of the finding names it")
+
+    # Searches
+
+    def search(self, row):
+        """Run each local search for one finding. Return the compact results without the texts."""
+        searches, facts = [], []
+
+        def add(name, query, sources=(), **extra):
+            sources = list(sources)
+            result = extra.pop("result", "FOUND" if sources else "NOT_FOUND")
+            searches.append(dict(search=name, query=query, result=result, total=len(sources), sources=sources[:STORED],
+                                 **({"rest": "the helper packet of the finding lists the sources"}
+                                    if len(sources) > STORED else {}), **extra))
+
+        own, records = self.own_refs(row), {}
+        try:
+            if own:
+                records = self.records(row)
+                add("project log", dict(records=own, links="previous record, source cases and same case"),
+                    ["log:" + ref for ref in records], unreadable=[ref for ref in own if ref not in records])
+                facts = recorded_facts(row, {ref: records[ref] for ref in own if ref in records})
+            else:
+                add("project log", dict(records=[]), result="NOT_APPLICABLE", reason="the finding names no log record")
+        except (OSError, ValueError) as error:
+            add("project log", dict(records=own), result="UNAVAILABLE", reason=type(error).__name__ if
+                not isinstance(error, ValueError) else str(error))
+        named = self.named_files(row, records)
+        add("named files", dict(files=list(named)),
+            [f"{name}:{line}" if line else name for name, lines in named.items() for line in lines or (None,)
+             if not self.allowed_file(row, name, named)])
+        tracked = self.tracked()
+        public = [name for name in named if not self.private_place(name)]
+        if tracked is None:
+            for name in ("Git history", "existing tests"):
+                add(name, dict(files=public), result="UNAVAILABLE", reason="the project is no Git repository")
+        else:
+            commits = dict.fromkeys(commit for name in public for commit, _, _ in self.history(name))
+            add("Git history", dict(files=public), ["commit:" + commit for commit in commits])
+            add("existing tests", dict(files=public), dict.fromkeys(
+                f"{name}:{line}" for file in public for name, line, _ in self.tests(file)))
+        self.search_knowledge(row, records, add)
+        return dict(version=1, searches=searches), facts
+
+    def history(self, name):
+        """Return each commit of one tracked file or folder."""
+        tracked = self.tracked()
+        if name not in self.histories:
+            folder = name.rstrip("/") + "/"
+            known = tracked and (name in tracked or any(entry.startswith(folder) for entry in tracked))
+            log = self.git("log", "--format=%H%x09%cI%x09%s", "--", name) if known else None
+            self.histories[name] = [tuple(line.split("\t", 2)) for line in (log or "").splitlines()]
+        return self.histories[name]
+
+    def test_files(self):
+        return [name for name in sorted(self.tracked() or ())
+                if re.fullmatch(r"test_.+|.+[_.]test\.\w+", PurePosixPath(name).name)]
+
+    def tests(self, name):
+        """Return the lines of the tracked tests that name one file or its module."""
+        self.tracked()
+        if name not in self.test_lines:
+            path = PurePosixPath(name)
+            words = [re.escape(name)]
+            if path.suffix == ".py":
+                words += [re.escape(".".join(path.with_suffix("").parts)), r"import (?:[\w, ]+, )?" + re.escape(path.stem)]
+            pattern = re.compile(r"(?<![\w/])(?:" + "|".join(words) + r")(?!\w)")
+            self.test_lines[name] = [(test, number, line) for test in self.test_files()
+                                     if test != name and path.stem in (text := self.text(test) or "")
+                                     for number, line in enumerate(text.splitlines(), 1)
+                                     if path.stem in line and pattern.search(line)]
+        return self.test_lines[name]
+
+    def search_knowledge(self, row, records, add):
+        """Search the knowledge bases that the finding names. The permitted reader decides the access."""
+        from . import knowledge_retrieval
+
+        names = [row.get("kb"), row.get("component"), *(row.get("components") or ())]
+        sources = sorted({PurePosixPath(name).name for name in names if isinstance(name, str)
+                          and (name == row.get("kb") or re.fullmatch(r"kb/[^/.]+", name))})
+        if not sources:
+            return add("knowledge bases", dict(sources=[]), result="NOT_APPLICABLE",
+                       reason="the finding names no knowledge base")
+        own = [records[ref] for ref in self.own_refs(row) if ref in records]
+        items = [match for record in own for match in re.findall(r'"item": "([^"\\]+)"', record.get("text") or "")]
+        term = items[0] if items else group_text(row) or str(row.get("item") or "")
+        query = dict(sources=sources, term=term)
+        if not term or not shown(term):
+            return add("knowledge bases", dict(sources=sources), result="NOT_RUN",
+                       reason="the finding gives no readable search term")
+        key = digest(query)
+        if key not in self.knowledge:
+            if self.knowledge_left <= 0:
+                return add("knowledge bases", query, result="NOT_RUN", reason=(
+                    "the time budget of the knowledge search of this run ended. A later run continues"))
+            started = time.monotonic()
+            try:
+                self.knowledge[key] = knowledge_retrieval.find_records(self.store, sources, term,
+                                                                       seconds=self.knowledge_left)
+            except knowledge_retrieval.CATALOGUE_ERRORS as error:
+                self.knowledge[key] = dict(status=type(error).__name__, matches=[], complete=False)
+            self.knowledge_left -= time.monotonic() - started
+        found = self.knowledge[key]
+        add("knowledge bases", query, [match["locator"] for match in found["matches"]],
+            result="FOUND" if found["matches"] else "NOT_FOUND" if found["complete"] else "UNAVAILABLE",
+            status=found["status"])
+
+    # Packet of one helper assignment
+
+    def material(self, row):
+        """Return the readable evidence texts of one finding. A receipt covers none of these texts."""
+        try:
+            records = self.records(row)
+        except (OSError, ValueError):
+            records = {}
+        entries = []
+        for ref, record in records.items():
+            text, withheld = shown_lines(record_text(record))
+            entries.append(dict(locator="log:" + ref, kind=record.get("kind"), date=record.get("date"), text=text,
+                                withheld_lines=withheld, own=ref in self.own_refs(row)))
+        named, files = self.named_files(row, records), []
+        words = {word for record in records.values() for word in NAMED_CODE.findall(record_text(record))}
+        for name, lines in named.items():
+            if (self.store.project / name).is_file() and (reason := self.allowed_file(row, name, named)):
+                files.append(dict(file=name, reason=reason))
+                continue
+            text = self.text(name)
+            if text is None:
+                files.append(dict(file=name, folder=(self.store.project / name).is_dir()))
+                continue
+            rows = text.splitlines()
+            picked = {number for line in lines for number in range(line - CONTEXT_LINES, line + CONTEXT_LINES + 1)}
+            # A record often names a function. Its lines show the decision without a line number.
+            named_code = {}
+            for word in sorted(words):
+                if word in text and not re.fullmatch(r".+\.(?:py|md|txt|jsonl?|ya?ml|toml|sql|html)", word):
+                    places = [number for number, line in enumerate(rows, 1) if word in line]
+                    named_code[word] = len(places)
+                    # A word on many lines is a field of a data file. The count stands without the lines.
+                    picked.update(places if len(places) <= SHOWN else ())
+            picked = sorted(number for number in picked if 0 < number <= len(rows) and rows[number - 1].strip())
+            passages = [dict(locator=f"{name}:{number}", text=rows[number - 1]) for number in picked[:10 * SHOWN]
+                        if shown(rows[number - 1])]
+            files.append(dict(file=name, lines=len(rows), sha256=digest(text.encode()), passages=passages,
+                              passages_total=len(picked), named_code=named_code, rest=f"read {name} in the project"))
+        public = [name for name in named if not self.private_place(name)]
+        commits = {}
+        for name in public if self.tracked() is not None else ():
+            for commit, date, subject in self.history(name):
+                if shown(subject):
+                    commits.setdefault(commit, dict(locator="commit:" + commit, date=date, subject=subject, files=[]))
+                    commits[commit]["files"].append(name)
+        tests = {f"{name}:{line}": text for file in public for name, line, text in self.tests(file) if shown(text)}
+        knowledge = []
+        for search in ((row.get("investigation") or {}).get("local_search") or {}).get("searches", ()):
+            if search["search"] == "knowledge bases":
+                found = self.knowledge.get(digest(search["query"]), {}).get("matches") or [
+                    dict(locator=locator) for locator in search["sources"]]
+                knowledge = [match for match in found if not match.get("text") or shown(match["text"])]
+        value = dict(
+            records=entries, files=files,
+            commits=dict(total=len(commits), shown=list(commits.values())[:SHOWN], rest="git log -- FILE"),
+            tests=dict(total=len(tests), shown=[dict(locator=name, text=text) for name, text in tests.items()][:SHOWN],
+                       rest="search the tests for the file name"),
+            knowledge=knowledge)
+        return value
+
+    # Check of one quoted source
+
+    def check(self, row, locator, quote, *, named=None):
+        """Open one source and find the quoted text there. Return PASS with the locator or the reason."""
+        def gap(reason):
+            return dict(result="UNKNOWN", reason=reason)
+
+        if not isinstance(locator, str) or not locator.strip():
+            return gap("the field names no source")
+        locator = locator.strip()
+        if not isinstance(quote, str):
+            return gap("the field gives no quoted text")
+        wanted = flat(quote)
+        path = FILE_REF.fullmatch(locator)
+        segment = SEGMENT.fullmatch(PurePosixPath(path[1]).name) if path else None
+        if segment and (path[2] or path[3]) and self.in_log(path[1]):
+            locator = f"log:{int(segment[1])}:{path[2] or path[3]}"
+        if match := RECORD_REF.fullmatch(locator):
+            ref = f"{int(match[1])}:{int(match[2])}"
+            try:
+                record = self.log().records.get(ref)
+            except (OSError, ValueError):
+                return gap("the project log is unavailable")
+            if record is None:
+                return gap(f"the project log holds no record {ref}")
+            texts = [value for name, value in record.items() if isinstance(value, str) and name not in ("date", "author")]
+            if reason := quote_gap(quote, next((text for text in texts if flat(text) == wanted), None)):
+                return gap(reason)
+            if not any(wanted in flat(text) for text in (*texts, record_text(record))):
+                return gap(f"the quoted text does not stand in the log record {ref}")
+            return dict(result="PASS", locator="log:" + ref, source_digest=digest(record))
+        if match := COMMIT_REF.fullmatch(locator):
+            if reason := quote_gap(quote):
+                return gap(reason)
+            if self.git("merge-base", "--is-ancestor", match[1], "HEAD") is None:
+                return gap("the current Git history holds no such commit")
+            text = self.git("show", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%H%n%B", match[1]) or ""
+            body = "\n".join(line[1:] if line[:1] in "+- " else line for line in text.splitlines())
+            if wanted not in flat(text) and wanted not in flat(body):
+                return gap("the quoted text stands neither in the message nor in the change of the commit")
+            return dict(result="PASS", locator="commit:" + text.splitlines()[0], source_digest=digest(text.encode()))
+        if match := KNOWLEDGE_REF.fullmatch(locator):
+            return self.check_knowledge(match, locator, quote, gap)
+        name, line = path[1], int(path[2] or path[3] or 0)
+        if reason := self.allowed_file(row, name, named):
+            return gap(reason)
+        if not line:
+            return gap("the source names no line of the file")
+        text = self.text(name)
+        if text is None:
+            return gap("source unavailable at the project locator")
+        rows = text.splitlines()
+        if line > len(rows):
+            return gap(f"the file has {len(rows)} lines, and the source names line {line}")
+        if reason := quote_gap(quote, rows[line - 1]):
+            return gap(reason)
+        # The passage starts on the named line and has as many lines as it needs.
+        passage, stands = "", False
+        for number in range(line - 1, len(rows)):
+            passage = flat(passage + " " + rows[number])
+            first = flat(rows[line - 1])
+            place = passage.find(wanted)
+            if place >= 0:
+                stands = bool(first) and place < len(first)
+                break
+            if len(passage) > len(first) + len(wanted):
+                break
+        if not stands:
+            return gap(f"the quoted text does not start on line {line} of the file")
+        return dict(result="PASS", locator=f"{name}:{line}", source_digest=digest(text.encode()))
+
+    def in_log(self, name):
+        from . import dreamon
+
+        path = self.store.project / name
+        return ".." not in PurePosixPath(name).parts and path.parent == dreamon.log_folder(self.store)
+
+    def check_knowledge(self, match, locator, quote, gap):
+        from . import knowledge_retrieval
+
+        if reason := quote_gap(quote):
+            return gap(reason)
+        kb, tool, ident = match.groups()
+        revision = None
+        if tool == "get":
+            ident, _, last = ident.rpartition(":")
+            if not ident or not last.isdecimal():
+                return gap("the knowledge source needs a record ID and a revision")
+            revision = int(last)
+        key = digest(["record", locator])
+        if key not in self.knowledge:
+            try:
+                self.knowledge[key] = knowledge_retrieval.read_record(self.store, kb, tool, ident, revision=revision,
+                                                                      seconds=KNOWLEDGE_SECONDS)
+            except knowledge_retrieval.CATALOGUE_ERRORS as error:
+                self.knowledge[key] = dict(status=type(error).__name__)
+        found = self.knowledge[key]
+        if found["status"] != "read":
+            return gap(f"the knowledge record is unavailable: {found['status']}")
+        record = found["record"]
+        texts = list(_strings(record))
+        if isinstance(record, dict) and all(isinstance(record.get(name), str) for name in FACT):
+            # The search shows a fact as one line.
+            texts.append(" ".join(record[name] for name in FACT))
+        if not any(flat(quote) in flat(text) for text in texts):
+            return gap("the quoted text does not stand in the knowledge record")
+        return dict(result="PASS", locator=locator, source_digest=digest(found["record"]),
+                    source_revision=found.get("source_revision"))
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    for child in value.values() if isinstance(value, dict) else value if isinstance(value, list) else ():
+        yield from _strings(child)
+
+
+_SEARCHES = {}
+
+
+def local_search(store):
+    """Return the shared search of this process for one project, so that each source stands in memory once."""
+    search = _SEARCHES.setdefault((str(store.project), str(store.base)), None) or LocalSearch(store)
+    _SEARCHES[str(store.project), str(store.base)] = search
+    search.store = store
+    return search
+
+
+def recorded_facts(row, records):
+    """Return the items that the records of the finding state themselves. Two different values fill no item."""
+    from kb.dreamon_analysis import RECORDED_CAUSE
+
+    facts = []
+    components = {row["component"]} if isinstance(row.get("component"), str) and row["component"].strip() else set()
+    components.update(name for name in row.get("components") or () if isinstance(name, str) and name.strip())
+
+    def only(name):
+        found = {}
+        for ref, record in records.items():
+            value = record.get(name)
+            if isinstance(value, str) and value.strip() and shown(value):
+                found.setdefault(value.strip(), ref)
+        return next(iter(found.items())) if len(found) == 1 else (None, None)
+
+    if len(components) == 1:
+        component, = components
+        ref = next((ref for ref, record in records.items() if record.get("component") == component), None)
+        if ref and shown(component):
+            facts.append(dict(field="scope", value=dict(component=component), source="log:" + ref, quote=component))
+    for name, field in (("expected_behavior", "protected_behavior"), ("first_failing_step", "first_cause")):
+        value, ref = only(name)
+        if ref:
+            facts.append(dict(field=field, source="log:" + ref, quote=value,
+                              value=dict(step=RECORDED_CAUSE, text=value) if field == "first_cause" else value))
+    return facts
+
+
+def group_text(row):
+    """Return the recorded cause text of a finding without the generated identifiers, or None."""
+    if any(row.get(name) for name in ("journal", "observations", "unresolved_journal_refs")):
+        # The generated sentence of a journal finding names a count and an event. It states no cause.
+        return None
+    named = row.get("text") if row.get("cause") in (None, "builder", "content", "test", "tool") else row.get("cause")
+    if not isinstance(named, str) or not named.strip():
+        return None
+    head = re.split(r"\s+Source\s+\S*\d", named, maxsplit=1)[0]
+    return flat(re.sub(r"\S*\d\S*", "#", head)) or None
+
+
+def group_key(row):
+    """Return one key for the findings of an area with the same cause, component and check."""
+    cause = row.get("cause_key") or group_text(row)
+    if not cause:
+        return digest(["finding", row.get("area"), row.get("id"), row.get("revision")])
+    return digest(["cause", row.get("area"), cause, row.get("component"), row.get("check"), row.get("kb")])
+
+
+ANSWER_FIELDS = ("scope", "protected_behavior", "counterexample", "independent_check", "recovery", "first_cause")
+
+
+def _field_value(name, value):
+    """Return the reason that a value has not the form of its field, or None."""
+    from kb.dreamon_analysis import CAUSE_STEPS
+
+    if name == "scope":
+        try:
+            _review_scope(value)
+        except ValueError as error:
+            return str(error)
+        if not any(isinstance(entry, str) and entry.strip() for entry in value.values()):
+            return "the scope gives no value"
+        return None
+    if name == "first_cause":
+        if (type(value) is not dict or value.keys() != {"step", "text"} or value["step"] not in CAUSE_STEPS
+                or not reported_work.readable(value["text"])):
+            return "the first cause needs step, one of " + ", ".join(CAUSE_STEPS) + ", and text"
+        return None
+    return None if reported_work.readable(value) else "the field gives no text"
+
+
+def check_field(search, row, name, answer, *, named=None):
+    """Check one typed field: its form, its privacy and its quoted source."""
+    if type(answer) is not dict:
+        return dict(result="UNKNOWN", reason="the field needs an object with value, source and quote")
+    if not all(shown(text) for text in _strings(answer)):
+        return dict(result="UNKNOWN", reason="the field holds a text that the privacy filter withholds")
+    if reason := _field_value(name, answer.get("value")):
+        return dict(result="UNKNOWN", reason=reason)
+    return search.check(row, answer.get("source"), answer.get("quote"), named=named)

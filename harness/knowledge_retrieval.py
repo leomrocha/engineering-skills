@@ -574,3 +574,39 @@ def investigate(store, row, *, seconds=2):
     result["request"] = digest([store.key, store.session, context, query, software])
     result["evidence_scope"] = context
     return result
+
+
+def find_records(store, sources, term, *, seconds):
+    """Search the named knowledge bases for one term through the permitted reader. Return the exact references."""
+    reply = investigate(store, dict(revision=None, scope=dict(knowledge=dict(sources=list(sources), term=term))),
+                        seconds=seconds)
+    catalogue = reply.get("catalogue") or {}
+    discovery = catalogue.get("discovery") or {}
+    matches = []
+    for match in discovery.get("matches") or ():
+        expand = match.get("expand") or {}
+        inputs = expand.get("arguments") or {}
+        if expand.get("tool") in PINNED_READS and isinstance(inputs.get("id"), str):
+            revision = f":{inputs['rev']}" if type(inputs.get("rev")) is int else ""
+            matches.append(dict(locator=f"knowledge:{match.get('kb')}:{expand['tool']}:{inputs['id']}{revision}",
+                                text=match.get("excerpt")))
+    status = discovery.get("status") or catalogue.get("status") or reply.get("status")
+    complete = status == "candidates require applicability review" and not discovery.get("continuation")
+    return dict(status=status, matches=matches, complete=complete,
+                unavailable=[row for row in catalogue.get("sources") or ()])
+
+
+def read_record(store, kb, tool, ident, *, revision=None, seconds):
+    """Open one exact record of a knowledge base through the permitted reader. Return the record or a reason."""
+    if tool not in PINNED_READS:
+        return dict(status="the tool opens no exact record")
+    arguments = dict(kb=kb, id=ident, **({"rev": revision} if revision is not None else {}))
+    reply = investigate(store, dict(revision=None, scope=dict(knowledge=dict(
+        sources=[kb], exact=[dict(tool=tool, arguments=arguments)]))), seconds=seconds)
+    catalogue = reply.get("catalogue") or {}
+    found = next(iter(catalogue.get("exact") or ()), {})
+    if found.get("status") != "read" or not (found.get("reply") or {}).get("result"):
+        return dict(status=found.get("status") if found.get("status") != "read" and found.get("status")
+                    else catalogue.get("status") if catalogue.get("status") != "read" and catalogue.get("status")
+                    else "record not found" if found else reply.get("status"))
+    return dict(status="read", record=found["reply"]["result"], source_revision=found.get("source_revision"))

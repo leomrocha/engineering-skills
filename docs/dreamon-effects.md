@@ -73,6 +73,30 @@ Use `eng_sk record` with the `dreamon_advice` JSON envelope for each host observ
 
 For the worker return, copy `assignment_version`, `assignment`, `revision` and `receipt` into the envelope. Add `outcome` with one of `answer`, `partial`, `discovered_source` or `missing_source`. Put the result in `text`. Use `references` for the supplied locator digests that support claims, and `source` for a discovered project-relative locator. A partial return or missing-source reason can carry no references. The receiver checks the current authorization, finding revision and exact receipt. A duplicate return reads the original receipt.
 
+### Answer each missing item
+
+`review --assignment ID` returns `packet.missing_items` with a definition and an answer field for each item. `packet.material` holds the readable evidence texts, the named passages, the commits, the tests and the search results. The privacy filter withholds protected lines, and `withheld_lines` gives their count. Add a `fields` object to the return, with one entry for each item that has a source:
+
+```json
+{"outcome": "answer", "text": "The comparison excludes the limit.",
+ "fields": {
+   "first_cause": {"value": {"step": "calculation", "text": "The comparison excludes the limit."},
+                   "source": "log:1:1", "quote": "leaves out the exact limit"},
+   "protected_behavior": {"value": "The pump runs below 60 N m.",
+                          "source": "pump/limit.py:2", "quote": "return torque > 60"}}}
+```
+
+| Source | Form |
+|---|---|
+| Project log record | `log:SEGMENT:LINE` |
+| Project file | `FOLDER/FILE:LINE`. The quoted text starts on this line. |
+| Commit in the current history | `commit:HASH`. The quoted text stands in the message or in the change. |
+| Knowledge record | The `knowledge:KB:TOOL:ID` locator from the packet |
+
+DreamOn accepts a file that Git tracks and a file that a record of the finding names. This includes a named file below `_local/`. The reply lists `fields.accepted` and `fields.missing` with the reason for each refused field. An accepted field enters the investigation of the finding. DreamOn opens each source again before it uses the field, so a changed source makes the item missing again. A checked quote shows that the source holds the text. The value stays a helper statement without authority, and a correction still needs its grant.
+
+A partial answer leads to a new question for the items that stay missing. DreamOn reads at most three typed answers for one finding revision. The request then has the outcome `answer_limit`. Findings with the same cause, component and check can use one answer.
+
 When a manual run needs a correction, the assigned worker can return a draft with its investigation or proposal. Use `review --assignment ID` to see the optional `correction_format`. It grants no write permission. When authorized, save the unified diff at the indicated project-relative `tmp/ID.patch` path. Return an `answer` or `discovered_source` with the affected `source`, a concrete `counterexample` and a `correction` object containing the full Git `checkpoint`, `patch_sha256` and `checks` keyed by test role. Include the failing unittest as `checks.failure`.
 
 On resumption, a manual run with proposal assistance on can prepare the draft when the finding still needs evidence. DreamOn checks recorded worker execution, reopens the source, compares the patch digest and checkpoint, then uses the same scoped preparation procedure as `prepare`. Inspect the iteration’s `correction` for the draft path or refusal. Review and authorize the exact proposal through the existing menu. No worker return authorizes application.
@@ -109,7 +133,7 @@ The runner reads local results before building the proposal. When a helper names
 
 An embedding client can pass its trusted adapter to `harness.cli.main(["/eng_sk_dreamon", "run"], dreamon_host=adapter)`. The client supplies the adapter in memory. A prompt or project file cannot select a worker executable. Single manual stages can use this adapter. Status, review, reservation and automatic rounds never use it. A standalone command without an adapter still returns a handoff.
 
-On Linux the invoking client can pass one end of an unnamed, connected Unix stream socket pair to the installed launcher. Set `ENGINEERING_SKILLS_DREAMON_FD` to that inherited descriptor (3 or higher). The launcher passes it only to `scripts/eng_sk.py`. The command checks the peer user ID and removes the variable before starting work. If the OS blocks peer inspection, the command falls back to the saved handoff.
+On Linux and macOS the invoking client can pass one end of an unnamed, connected Unix stream socket pair to the installed launcher. Set `ENGINEERING_SKILLS_DREAMON_FD` to that inherited descriptor (3 or higher). The launcher passes it only to `scripts/eng_sk.py`. The command checks the peer user ID and removes the variable before starting work. If the OS blocks peer inspection, the command falls back to the saved handoff.
 
 Exchange one newline-terminated UTF-8 JSON object per request and reply. Each request carries `version` 1, `project` (project key), `assignment` and `method`. Launch adds `packet`, cancel adds `worker`, and lookup uses the assignment alone. Echo version, assignment and method with a single `result` containing the observation or cancellation boolean. Reply within 10 seconds and 1 MiB. Return a dispatch observation promptly for long work. After a lost launch reply, use the same assignment for lookup.
 
