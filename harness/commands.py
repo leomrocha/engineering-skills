@@ -137,6 +137,8 @@ def stage_arguments(line):
         require(len(options) == 2 and re.fullmatch(r"[a-f0-9]{64}", options[1]),
                 "Use review --assignment ASSIGNMENT_ID")
         return tuple(args)
+    if verb == "review" and options == ["--documented"]:
+        return tuple(args)
     if verb == "run" and "--helpers" in options:
         # The limit of helper starts stands beside each other option of a run.
         start = options.index("--helpers")

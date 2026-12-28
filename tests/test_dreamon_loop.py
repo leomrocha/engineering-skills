@@ -150,7 +150,7 @@ class ManualRun(LoopTest):
         self.supply("a", "b", "c", cause="The limit has no unit", component="limit.py")
         self.supply("other", cause="The report has no date", component="limit.py")
         reply = self.call("run")
-        self.assertEqual(reply["stops"], {"assistance_pending": 2, "shared_assignment": 2})
+        self.assertEqual(reply["stops"], {"assistance_pending": 2})
         self.assertEqual(reply["helpers_started"], 2)
         packets = [packet for run in reply["iterations"] for packet in run.get("pending_assignments", ())]
         owner = {row["id"]: name for name, row in self.rows().items()}
@@ -162,10 +162,11 @@ class ManualRun(LoopTest):
         typed = self.answer(packet, protected_behavior=dict(value="The limit is 60", source="limit.py:1", quote="LIMIT = 60"))
         self.assertEqual([row["field"] for row in typed["fields"]["accepted"]], ["protected_behavior"])
         after = self.call("run")
-        self.assertEqual(after["examined"], 3)
+        self.assertEqual(after["examined"], 1)
         rows = self.rows()
-        for name in "abc":
-            self.assertNotIn("protected_behavior", rows[name]["proposal"]["missing"])
+        bug, = (row for name, row in rows.items() if name in "abc")
+        self.assertNotIn("protected_behavior", bug["proposal"]["missing"])
+        self.assertEqual(len(bug["occurrence_ids"]), 2)
         self.assertIn("protected_behavior", rows["other"]["proposal"]["missing"])
         # The group asks once more for the items that are still missing.
         self.assertEqual(after["helpers_started"], 1)
@@ -191,11 +192,12 @@ class ManualRun(LoopTest):
                 self.call("run", *wrong)
 
     def test_a_long_run_writes_reports_for_the_first_findings_only(self):
-        self.supply(*(f"finding {n}" for n in range(8)), cause="One cause")
+        for n in range(8):
+            self.supply(f"finding {n}", cause=f"Cause {n}")
         with mock.patch.object(runner, "REPORTED_FINDINGS", 2):
-            reply = self.call("run")
+            reply = self.call("run", "--helpers", "0")
         self.assertEqual((reply["examined"], len(reply["iterations"])), (8, 2))
-        self.assertEqual(reply["stops"], {"assistance_pending": 1, "shared_assignment": 7})
+        self.assertEqual(reply["stops"], {"helper_waiting": 8})
         reports = list((self.root / "tmp/architecture-results/dreamon/iterations").glob("*.json"))
         self.assertEqual(len(reports), 2)
         self.assertEqual({row["position"] for row in self.rows().values()}, {3})

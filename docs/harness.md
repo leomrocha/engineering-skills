@@ -760,6 +760,15 @@ Automatic full mode is off by default. Only the owner changes it: `eng_sk /eng_s
 
 With the mode on, each event has a time limit of 60 seconds, and the next event continues the work. The number `automatic_seconds` in the private file `dreamon-limits.json` changes this limit.
 
+#### One cause is one bug
+
+DreamOn consolidate groups the findings. Findings of one area with the same cause text, component, check and knowledge base are one bug. One finding stands for the bug in the queue. `review` lists the other findings under `occurrence_ids`, and `run --finding` with one of them works on the bug. A generated identifier is no part of the cause text. A number is a part of it. A text that states no cause gives a bug of its own.
+
+A run leaves out two kinds of findings. `status` counts them under `documented`, and `review --documented` shows each record:
+
+- `content`: a finding of a check about the data inside a knowledge base, with the origin `loop-finding-` or with the field `kb` of a base under `kb/`. It waits for the analysis of the owner. A fault in the code of `kb/` is no such finding.
+- `note`: a sentence of a workflow report that states only a check that did not run.
+
 #### Read what DreamOn does now
 
 `eng_sk /eng_sk_dreamon status` says in words what DreamOn does now. It names a running worker, or the reason for the wait and the command that starts the run. It states when the last run ended and why, also for a run that failed, how many findings each stage holds, how many are `INCOMPLETE`, how many assignments wait for a helper and the action that continues the work. The command also runs as a prompt in an interactive client.

@@ -1,0 +1,101 @@
+"""DreamOn consolidate groups the findings of one cause as one bug and leaves knowledge base content to the owner."""
+from contextlib import closing
+import json
+
+try:
+    from .test_dreamon_loop import LoopTest as _LoopTest
+except ImportError:
+    from test_dreamon_loop import LoopTest as _LoopTest
+
+from harness import dreamon_evidence, dreamon_run as runner
+
+
+class BugTest(_LoopTest):
+    def positions(self):
+        with closing(runner.database(self.store, False)) as db:
+            return {json.loads(body)["item"]: position for position, body in db.execute("SELECT position,body FROM work")}
+
+
+class Content(BugTest):
+    def content(self, *names):
+        self.write("kb/pumps/kb.json", dict(id="pumps"))
+        for name in names:
+            self.supply(name, component="kb/pumps", cause="ontology.class_without_superclass: " + name,
+                        defects=[dict(case="loop-finding-pumps-1-" + name, state="not fixed")])
+
+    def test_a_run_examines_no_finding_about_the_data_inside_a_knowledge_base(self):
+        self.content("term a", "term b")
+        self.supply("code fault", component="kb/ontology.py")
+        seen = self.count_proposals()
+        reply = self.call("run")
+        self.assertEqual((reply["examined"], reply["total"], seen), (1, 1, ["code fault"]))
+        status = self.call("status")
+        self.assertEqual(status["documented"], [dict(kind="content", component="kb/pumps", count=2)])
+        self.assertIn("2 findings about knowledge base content wait for the owner's analysis", status["text"])
+        self.assertEqual({row["item"] for row in self.call("review", "--documented")["documented"]}, {"term a", "term b"})
+
+    def test_an_examined_content_finding_leaves_the_queue_with_its_assignment(self):
+        from unittest import mock
+        self.content("term a")
+        with mock.patch.object(dreamon_evidence, "documented_kind", return_value=None):
+            self.assertEqual(self.call("run")["helpers_started"], 1)
+        reply = self.call("run")
+        self.assertEqual((reply["examined"], reply["helpers_open"], reply["helpers_waiting"]), (0, 0, 0))
+        self.assertEqual(self.positions(), {"term a": runner.DOCUMENTED})
+        kept, = self.call("review", "--documented")["documented"]
+        self.assertIn("proposal", kept)
+
+    def test_a_bug_in_the_code_of_a_knowledge_base_stays_in_the_queue(self):
+        self.content()
+        self.supply("import", component="kb/pumps", cause="the import drops the unit", defects=[dict(case="review-1")])
+        self.supply("loop", component="harness", defects=[dict(case="loop-finding-engine-1")])
+        self.assertEqual(self.call("run")["examined"], 2)
+
+    def test_a_sentence_without_a_bug_is_a_note(self):
+        self.supply("one", component="workflow report", cause="Did not run: the complete suite, a live client, Linux.")
+        self.supply("two", component="workflow report", cause="Live client, Linux and the complete test suite: not run")
+        self.supply("three", component="workflow report", cause="docs/harness.md: false for a path below /opt. The rest did not run")
+        self.assertEqual(self.call("run")["examined"], 1)
+        self.assertEqual(self.call("status")["documented"], [dict(kind="note", component="workflow report", count=2)])
+
+
+class Grouping(BugTest):
+    def test_one_cause_is_one_bug_with_each_occurrence(self):
+        self.supply("a", "b", "c", cause="The limit has no unit", component="limit.py")
+        self.supply("other", cause="The report has no date", component="limit.py")
+        reply = self.call("run")
+        self.assertEqual((reply["examined"], reply["total"], reply["helpers_started"]), (2, 2, 2))
+        bug = next(row for row in self.rows().values() if row["item"] != "other")
+        self.assertEqual(len(bug["occurrence_ids"]), 2)
+        self.assertEqual(self.call("status")["occurrences"], 2)
+        # A new occurrence joins its bug, and the command for one occurrence works on its bug.
+        self.supply("d", cause="The limit has no unit", component="limit.py")
+        self.assertEqual(self.call("run")["examined"], 0)
+        bug = next(row for row in self.rows().values() if row["item"] != "other")
+        self.assertEqual(len(bug["occurrence_ids"]), 3)
+        self.call("run", "--finding", bug["occurrence_ids"][0])
+        self.assertEqual(self.call("status")["assignments"], dict(waiting=0, open=2, answered=0))
+
+    def test_another_number_or_an_unknown_cause_is_another_bug(self):
+        self.supply("a", cause="The table loses row 12", component="load.py")
+        self.supply("b", cause="The table loses row 13", component="load.py")
+        self.supply("c", "d", cause="The mcp observer for get reports FAILED. Evidence event: ab12", component="get")
+        self.supply("e", cause="The tool observer for get reports FAILED. Outcome code: KeyError. Evidence event: 0123456789abcdef.",
+                    component="get")
+        self.supply("f", cause="The tool observer for get reports FAILED. Outcome code: KeyError. Evidence event: fedcba9876543210.",
+                    component="get")
+        self.assertEqual(self.call("run")["examined"], 5)
+
+    def test_the_bug_survives_the_loss_of_its_first_finding(self):
+        self.supply("a", "b", cause="One cause")
+        self.call("run", "--helpers", "0")
+        first, = self.rows()
+        left, = {"a", "b"} - {first}
+        self.path.write_text("")
+        self.supply(left, cause="One cause")
+        self.assertEqual(self.call("run")["examined"], 1)
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()

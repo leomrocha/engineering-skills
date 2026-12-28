@@ -40,6 +40,8 @@ COMMAND = "/eng_sk_dreamon"
 RUN_ID = "ENGINEERING_SKILLS_DREAMON_RUN"     # The ID that the prompt hook gives to the process of a DreamOn run.
 RUN_OUTPUT = "dreamon-run.log"               # The reply or the fault of the last run that the prompt hook started.
 ADDED_NAMES = ("item", "check", "kb")        # `local_source` adds these names to a log finding. They hold no new evidence.
+DOCUMENTED = 5               # Position of a finding that stays readable and that no run takes.
+OCCURRENCE = 6               # Position of a finding whose cause stands in the queue as the bug `occurrence_of`.
 ENDED = ("complete", "decision_required", "evidence_required", "resolve_conflict", "verified_remedy", "justified_no_action",
          "assistance_pending", "shared_assignment", "helper_waiting", "review_reuse", "review_procedure_proposal",
          "review_controlled_research", "knowledge_pending", "independent_review_required", "authority_required",
@@ -362,7 +364,7 @@ def _plural(count, noun):
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
-def describe(counts, waiting, *, current, full, permitted, active, last, automatic):
+def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, active, last, automatic):
     """Say in words what DreamOn does now, why it waits, how the last run ended and which action continues the work."""
     ready = sum(counts["next"].get(name, 0) for name in ("consolidate", "analyse", "propose"))
     if current:
@@ -402,6 +404,15 @@ def describe(counts, waiting, *, current, full, permitted, active, last, automat
     held = [f"{number} {STAGE_WORDS[name]}" for name, number in counts["next"].items()]
     queue = (f"The queue holds {_plural(counts['total'], 'finding')}: " + ", ".join(held) + ". "
              f"{counts['incomplete']} of them are INCOMPLETE." if held else "The queue holds no finding.")
+    if joined:
+        queue += f" {_plural(joined, 'other finding')} of the same causes belong to them."
+    kinds = Counter()
+    for entry in kept:
+        kinds[entry["kind"]] += entry["count"]
+    if kinds["content"]:
+        queue += f" {_plural(kinds['content'], 'finding')} about knowledge base content wait for the owner's analysis. No run takes them."
+    if kinds["note"]:
+        queue += f" {_plural(kinds['note'], 'note')} of reports state no bug."
     helpers = (f"{_plural(waiting['waiting'], 'helper assignment')} without a start, {waiting['open']} started without an "
                f"answer, {waiting['answered']} answered and not read.")
     if current:
@@ -470,7 +481,8 @@ def _inspect(store, action, area, selector):
             if last and _table(db, "blocked"):
                 blocked = [dict(area=place, id=ident, reason=reason) for place, ident, reason in db.execute(
                     "SELECT area,id,reason FROM blocked WHERE run=? ORDER BY rowid LIMIT ?", (last["id"], STATUS_ROWS))]
-            described = describe(counts, waiting, current=current, full=unattended, permitted=permitted,
+            kept, joined = documented(db, areas), sum(map(len, occurrences(db, areas).values()))
+            described = describe(counts, waiting, kept, joined, current=current, full=unattended, permitted=permitted,
                                  active=any(flags["enabled"] for flags in effective.values()),
                                  last=last, automatic=last_pass(db, "background"))
             return dict(status="OK", **described, saved=saved, effective=effective,
@@ -481,6 +493,7 @@ def _inspect(store, action, area, selector):
                         helper_assignments=own_assignments(store, db, state), blocked=blocked,
                         automatic_full=unattended, legacy=dreamon.settings(state),
                         source="project journal and area overrides", readers=readers, missing=missing,
+                        documented=kept, occurrences=joined,
                         remaining=counts["total"], incomplete=counts["incomplete"], stage_counts=counts["next"],
                         current=current, resources=resource_policy, last_stop=latest.get("stop"),
                         stages=counts["rows"], stages_total=counts["total"],
@@ -488,7 +501,13 @@ def _inspect(store, action, area, selector):
         if action == "review":
             decisions = [stage for run in _runs(db, area) for stage in run["stages"]
                          if stage["stage"] == "implement"]
-            rows = pending(db, areas)
+            if selector == "--documented":
+                return dict(status="OK", documented=[json.loads(body) for body, place in db.execute(
+                    "SELECT body,area FROM work WHERE position=? ORDER BY rowid", (DOCUMENTED,)) if place in areas]
+                    if _table(db, "work") else [])
+            others = occurrences(db, areas)
+            rows = [dict(row, occurrence_ids=others[row["area"], row["id"]]) if (row["area"], row["id"]) in others else row
+                    for row in pending(db, areas)]
             return dict(status="OK", pending=rows, decisions=decisions,
                         pending_assignments=assistance.pending_deliveries(store, rows, state=state))
         selected_id = selector if selector and selector not in STAGES else None
@@ -942,7 +961,56 @@ def observe(stage, rows, start, clock, store, errors, records, *, ordinary=(), d
     return result
 
 
+def group_occurrences(db, area, rows):
+    """Keep one finding of each cause in the queue. Each other finding of this cause becomes an occurrence of this bug."""
+    from .dreamon_evidence import group_key
+
+    stored = {ident: position for ident, position in db.execute("SELECT id,position FROM work WHERE area=?", (area,))}
+    held = {ident for ident, in db.execute("SELECT id FROM run_work WHERE active=1 AND area=?", (area,))}
+    causes = {}
+    for row in rows:
+        if stored.get(row["id"]) not in (None, 0, DOCUMENTED) and row.get("eligible") is not False:
+            causes.setdefault(group_key(row), []).append(row["id"])
+    for members in causes.values():
+        queued = [ident for ident in members if stored[ident] < 4]
+        # The finding with the greatest progress stands for the bug. A closed bug keeps its earlier occurrences.
+        bug = max(queued, key=lambda ident: (ident in held, stored[ident])) if queued else next(
+            (ident for ident in members if stored[ident] == 4), None)
+        if bug is None:
+            bug = members[0]
+            db.execute("UPDATE work SET position=1, trigger_seen=0, body=json_remove(body,'$.occurrence_of') "
+                       "WHERE area=? AND id=?", (area, bug))
+        for ident in members:
+            if ident != bug and stored[ident] != 4 and ident not in held:
+                db.execute("UPDATE work SET position=?, trigger_seen=1, body=json_set(body,'$.occurrence_of',?) "
+                           "WHERE area=? AND id=? AND (position<>? OR json_extract(body,'$.occurrence_of') IS NOT ?)",
+                           (OCCURRENCE, bug, area, ident, OCCURRENCE, bug))
+
+
+def occurrences(db, areas=AREAS):
+    """Return the IDs of the other findings of each bug."""
+    found = {}
+    if _table(db, "work"):
+        for area, ident, bug in db.execute(
+                "SELECT area,id,json_extract(body,'$.occurrence_of') FROM work WHERE position=? ORDER BY rowid", (OCCURRENCE,)):
+            if area in areas:
+                found.setdefault((area, bug), []).append(ident)
+    return found
+
+
+def documented(db, areas):
+    """Count the findings that no run takes, for each kind and component."""
+    if not _table(db, "work"):
+        return []
+    marks = ",".join("?" * len(areas))
+    return [dict(kind=kind, component=component, count=count) for kind, component, count in db.execute(
+        f"""SELECT json_extract(body,'$.documented'), json_extract(body,'$.component'), count(*) FROM work
+            WHERE position=? AND area IN ({marks}) GROUP BY 1,2 ORDER BY 3 DESC""", (DOCUMENTED, *areas))]
+
+
 def read_inputs(db, store, areas, compact, errors, permission=None):
+    from .dreamon_evidence import documented_kind
+
     state = store.snapshot()
     rows = (evidence(store, areas, state, compact, errors) if permission is None
             else evidence(store, areas, state, compact, errors, permission))
@@ -961,12 +1029,20 @@ def read_inputs(db, store, areas, compact, errors, permission=None):
                 if permission is not None and index % REPORTED_FINDINGS == 0 and permission(area) is not None:
                     break
                 key = (area, row["id"])
-                previous = db.execute("SELECT revision FROM work WHERE area=? AND id=?", key).fetchone()
-                if not previous or previous[0] != row["revision"]:
+                previous = db.execute("SELECT revision,position FROM work WHERE area=? AND id=?", key).fetchone()
+                kind = documented_kind(store, row)
+                if kind and previous and previous[0] == row["revision"]:
+                    if previous[1] != DOCUMENTED:
+                        db.execute("UPDATE work SET position=?, trigger_seen=1, body=json_set(body,'$.documented',?) "
+                                   "WHERE area=? AND id=?", (DOCUMENTED, kind, *key))
+                elif kind:
+                    save_work(db, dict(row, documented=kind), DOCUMENTED, True)
+                elif not previous or previous[0] != row["revision"] or previous[1] == DOCUMENTED:
                     consumed = row.get("journal_consumed") is True
                     save_work(db, row, 4 if consumed else 1, consumed)
                     if not consumed:
                         area_new.append(row)
+            group_occurrences(db, area, area_rows)
             if permission is None or permission(area) is None:
                 cursor = digest([row["revision"] for row in area_rows])
                 db.execute("INSERT INTO progress VALUES(?,?) ON CONFLICT(area) DO UPDATE SET cursor=excluded.cursor "
@@ -1171,6 +1247,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             selected=None, host_available=False, helpers=HELPERS, summary=None):
     from kb.dreamon_analysis import analyse, propose
     from kb.dreamon_report import render
+    from .dreamon_evidence import documented_kind
 
     start, clock = usage(store), time.time()
     errors, stages, results = [], [], []
@@ -1345,6 +1422,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             pinned = db.execute("SELECT position FROM run_work WHERE runner=? AND active=1", (prior["id"],)).fetchone()
             if prior.get("trigger") == "automatic" and pinned and pinned[0] < 3:
                 deactivate(prior, "automatic_run_interrupted")
+        for prior in _open_runs(db, "interrupted", "effect_ready", "assistance_pending"):
+            pinned = db.execute("SELECT body FROM run_work WHERE runner=? AND active=1 AND position<4", (prior["id"],)).fetchone()
+            if pinned and not prior.get("reservation") and documented_kind(store, json.loads(pinned[0])):
+                deactivate(prior, "documented")
     previous = prior_receipt(db, action, areas, claim, auto, budget, store, selected)
     if previous:
         active_run = previous["id"]
@@ -1475,6 +1556,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             elif ((previous is None or complete) and prior.get("action") == action
                   and (not selected or selected == prior["item"]) and current is not None):
                 reconnect.append(prior)
+    if selected:
+        # The work on one occurrence is the work on its bug.
+        selected = next((bug for (_, bug), others in occurrences(db, areas).items() if selected in others), selected)
     saved_rows = pending(db, areas)
     protected = set(db.execute("SELECT area,id,revision FROM run_work WHERE active=1"))
     queue = [row for row in saved_rows if key_of(row) not in protected]
@@ -2280,7 +2364,8 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
         require(len(words) == 2 and area is None, "use review --assignment ASSIGNMENT_ID")
         return assistance.read_assignment(store, words[1])
     if action in ("status", "stats", "review", "report"):
-        require(not words or action == "report" and len(words) == 1, "invalid report arguments")
+        require(not words or action == "report" and len(words) == 1 or action == "review" and words == ["--documented"],
+                "invalid report arguments")
         return inspect(store, action, area, words[0] if words else None)
     action = "implement" if action == "fix" else action
     require(action in STAGES or action in ("run", "background"), "unknown DreamOn stage")

@@ -357,6 +357,10 @@ SEGMENT = re.compile(r"segment-([0-9]{8})\.jsonl")
 RECORD_TEXT = ("subject", "text", "first_failing_step", "expected_behavior", "cause", "repair", "signal", "outcome",
                "component", "case", "same_cause_as")
 FACT = ("subject", "predicate", "object")
+# An identifier that a program generated. A plain number can separate two causes, so it stays in the text.
+GENERATED_ID = re.compile(r"\S*(?<![0-9A-Za-z])(?=[0-9a-f-]*\d)[0-9a-f]{8}[0-9a-f-]*(?![0-9A-Za-z])\S*")
+UNKNOWN_CAUSE = re.compile(r"observer for \S+ reports \w+\. Evidence event")     # The text states no cause.
+NOTE = re.compile(r"Did not run: [^.]*\.?|[^.:]*: (?:did not run|not (?:run|verified|measured)(?: by me)?)\.?", re.IGNORECASE)
 CLOSED_FOLDERS = {"..", ".git", ".engineering-skills", ".agents", ".codex"}
 
 
@@ -884,8 +888,33 @@ def group_text(row):
     named = row.get("text") if row.get("cause") in (None, "builder", "content", "test", "tool") else row.get("cause")
     if not isinstance(named, str) or not named.strip():
         return None
+    if UNKNOWN_CAUSE.search(named):
+        return None
     head = re.split(r"\s+Source\s+\S*\d", named, maxsplit=1)[0]
-    return flat(re.sub(r"\S*\d\S*", "#", head)) or None
+    # A check names one item after its own name. The item is the place, and the check is the cause.
+    pattern = r"\S*\d\S*" if re.fullmatch(r"[\w.]+: \S+", head) else GENERATED_ID
+    return flat(re.sub(pattern, "#", head)) or None
+
+
+def documented_kind(store, row):
+    """Return the reason that no DreamOn run takes a finding, or None.
+
+    `content` is a finding of a check about the data inside a knowledge base. Its origin and its knowledge base name it.
+    `note` is a sentence of a workflow report that states no bug.
+    """
+    def base(name):
+        found = PurePosixPath(name).name if isinstance(name, str) and re.fullmatch(r"(?:kb/)?[^/]+/?", name) else ""
+        return bool(found) and (store.project / "kb" / found / "kb.json").is_file()
+
+    defects = [defect.get("case") for defect in row.get("defects") or () if isinstance(defect, dict)]
+    cases = [case for case in (*defects, *(row.get("cases") or ())) if isinstance(case, str)]
+    if cases and all(case.startswith("loop-finding-") for case in cases) and base(row.get("component")):
+        return "content"
+    if row.get("check") not in (None, "log.issue") and base(row.get("kb")):
+        return "content"
+    if row.get("component") == "workflow report" and (text := group_text(row)) and NOTE.fullmatch(text):
+        return "note"
+    return None
 
 
 def group_key(row):

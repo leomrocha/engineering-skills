@@ -2856,6 +2856,7 @@
     "tests/test_software_inventory.py",
     "tests/test_goal_comparison.py",
     "tests/test_dreamon_report.py",
+    "tests/test_dreamon_bugs.py",
     "tests/test_dreamon_direct.py",
     "tests/test_dreamon_milestone.py",
     "tests/test_dreamon_run.py",
