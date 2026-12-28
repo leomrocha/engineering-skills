@@ -54,9 +54,7 @@ Each Claude hook has a `timeout` in seconds. The measurement is the median and t
 - `PostToolUse`: `timeout` 15, median 0.54 s, maximum 0.58 s.
 - `PostToolUseFailure`: `timeout` 15, median 0.46 s, maximum 0.47 s.
 - `Stop`: `timeout` 30, median 0.59 s, maximum 0.66 s.
-- `SubagentStart`: `timeout` 15, median 0.56 s, maximum 0.75 s.
-
-The `SubagentStart` run measured the launcher before it had a reply for this event.
+- `SubagentStart`: `timeout` 15, median 0.76 s, maximum 0.83 s, load average 9.4.
 
 `UserPromptSubmit` routes direct prompt commands and supplies submission events. The tool and stop callbacks supply evidence when the host delivers them and the project enables capture. Select one owner for each event. Local capability evidence comes from the embedded event schemas in Codex CLI `0.180.0` and the hook event descriptions in Claude Code `2.1.241`. [Observe failures in Engineering Skills](../../docs/failure-observation.md)
 
