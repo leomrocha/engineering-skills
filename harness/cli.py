@@ -682,6 +682,10 @@ def prompt_hook(store, event):
     require(event["hook_event_name"] == "UserPromptSubmit", "expected direct prompt hook")
     prompt = event["prompt"]
     require(isinstance(prompt, str), "expected prompt text")
+    # A command skill of a Claude Code plugin reaches the hook as /engineering-skills:eng_sk_NAME.
+    named = re.sub(r"\A/(?:engineering-skills:)?eng[-_]sk[-_]", "/eng_sk_", prompt)
+    if named != prompt:
+        event, prompt = dict(event, prompt=named), named
     if any(event.get(flag) is True for flag in ("replay", "inspection", "simulation")):
         return unblocked(prompt_reply(store, event))
     if (prompt.startswith("/eng_sk_") or catalogue.recognized_family(prompt)

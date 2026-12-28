@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 0.6.026
+
+- Register `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default in a [Claude Code build](installers/native/README.md), each with a time limit. `--no-prompt-hook` leaves them out. The build also holds the program `bin/eng_sk`, the `eng_sk_*` command skills and three agent definitions.
+- Replace the registered Claude Code package with [`build.py install-claude`](installers/native/README.md). It keeps the prior source for `--restore`, restores after `SIGTERM` or `SIGHUP`, stops after an unfinished replacement and lists skipped project installations and separate skill copies.
+- Give `instructions` in the initialize reply of the [knowledge server](kb/RESOURCES.md) and mark `search_kbs`, `find_rules` and `get` with `anthropic/alwaysLoad`, so Claude Code loads these three tools without a tool search.
+- Answer `SubagentStart` from the [hook command](docs/harness.md), also for a bound runtime that predates the event. A hook failure ends with exit code 0. A route that fails or needs a disabled skill reaches the prompt as context and blocks no prompt. Codex hook calls get the same replies.
+- Report the Claude Code hook registration in `/eng_sk_hook status` and `/eng_sk_hook session status`. Run the control for a plugin command name such as `/engineering-skills:eng_sk_status`, and show the command help for `eng_sk COMMAND --help`.
+
 ### 0.6.025
 
 - Use hyphens in [Pi command skill names](docs/harness.md#project-discovery-and-recovery) and retain underscores in Engineering Skills control commands.

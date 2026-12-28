@@ -72,6 +72,21 @@ class HookEventTests(Project):
         self.assertFalse((self.project / ".engineering-skills").exists())
         self.assertFalse((self.project / "_local").exists())
 
+    def test_a_plugin_command_name_runs_the_control(self):
+        direct = json.loads(self.hook(self.payload("UserPromptSubmit", prompt="/eng_sk_status")))
+        self.assertEqual(direct["decision"], "block")
+        for name in ("/engineering-skills:eng_sk_status", "/engineering-skills:eng-sk-status"):
+            with self.subTest(name):
+                self.assertEqual(json.loads(self.hook(self.payload("UserPromptSubmit", prompt=name))), direct)
+
+    def test_help_after_the_operation_reaches_the_operation(self):
+        done = subprocess.run(
+            [sys.executable, "-B", str(ROOT / "installers/native/launch.py"), "harness", "control", "--help"],
+            cwd=self.project, text=True, capture_output=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("writing-brief", done.stdout)
+        self.assertIn("control", done.stdout)
+
     def test_subagent_start_gives_a_short_context_without_permission(self):
         reply = json.loads(self.hook(self.payload("SubagentStart")))["hookSpecificOutput"]
         self.assertEqual(reply["hookEventName"], "SubagentStart")

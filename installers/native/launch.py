@@ -99,11 +99,16 @@ def hook_failure(raw, reason):
 
 
 def main():
+    operations = ('mcp', 'route', 'writing-brief', 'actions', 'harness')
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument('operation', choices=('mcp', 'route', 'writing-brief', 'actions', 'harness'))
+    parser.add_argument('operation', choices=operations)
     parser.add_argument('--binding', metavar='SHA256',
                         help='run the runtime of the binding file with this SHA-256 only, or this package for the value none')
-    args, remaining = parser.parse_known_args()
+    # Each argument after the operation belongs to the operation, --help too.
+    words = sys.argv[1:]
+    end = next((index + 1 for index, word in enumerate(words) if word in operations), len(words))
+    args, extra = parser.parse_known_args(words[:end])
+    remaining = extra + words[end:]
     hook = args.operation == 'harness' and remaining[-1:] == ['hook']
     raw = None
     try:

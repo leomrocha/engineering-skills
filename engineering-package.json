@@ -1,10 +1,10 @@
 {
   "id": "engineering-skills",
-  "version": "0.6.025",
+  "version": "0.6.026",
   "format_version": 1,
   "route_sections": {
     "path": "contracts/route-sections.json",
-    "sha256": "76820f3d6440d362bbe8f89581e109e0ebc5dfd209ebb147fbe1c87919d3d462"
+    "sha256": "515850770657de4d0e0ed5bd9b899edde121dab8da26f08622e900ea9aae3853"
   },
   "libraries": [
     "libraries/controlled-language-grammars.json",
@@ -13,6 +13,10 @@
     "libraries/unit-conversion.json"
   ],
   "files": [
+    "installers/native/claude_agents/engineering-review.md",
+    "installers/native/claude_agents/knowledge-search.md",
+    "installers/native/claude_agents/software-engineering.md",
+    "tests/test_claude_hooks.py",
     ".env.example",
     "docs/libraries.md",
     "harness/library.py",

@@ -309,7 +309,7 @@ class Runner:
         if not names:
             return
         run = [sys.executable, '-B']
-        subprocess.run([*run, str(ROOT / 'installers/native/build.py'), 'claude', str(work / 'market')], check=True, capture_output=True, cwd=ROOT)
+        subprocess.run([*run, str(ROOT / 'installers/native/build.py'), 'claude', str(work / 'market'), '--no-prompt-hook'], check=True, capture_output=True, cwd=ROOT)
         self.plugin = work / 'market/plugins' / PLUGIN
         # Each call of a task reads this one file. No call gets a file of its own.
         self.bases = {name: build_kb(self.tasks[name], work / 'bases' / name / 'project.sqlite3') for name in names}
