@@ -145,7 +145,9 @@ class ShareTests(unittest.TestCase):
 
     def test_a_sentence_that_names_a_secret_stays_complete(self):
         for text in ('The token is stale after a refresh, so the test fails.', 'The secret is absent in the settings.',
-                     'The access key was renamed.', 'The type is token: str.', 'The tokens are read-only.'):
+                     'The access key was renamed.', 'The type is token: str.', 'The tokens are read-only.',
+                     'The password is expired.', 'The password was not in the file.', 'The password is case-sensitive, as before.',
+                     'The token is stale since 5d2b6286.', 'The token is absent in harness/checks2.py:12 of the project.'):
             with self.subTest(text=text):
                 withheld = []
                 self.assertEqual(share.without_private(dict(text=text), self.project, withheld)['text'], text)
@@ -156,6 +158,10 @@ class ShareTests(unittest.TestCase):
         for text, expected in (
                 (f'The {word} is {value}, and the pump stops.', f'The {word} is {gone}, and the pump stops.'),
                 (f'The {word} is ZEBRA today.', f'The {word} is {gone} today.'),
+                (f'The {word} is: {value}', f'The {word} is: {gone}'),
+                (f'The {word} was changed to {value}, as asked.', f'The {word} was changed to {gone}, as asked.'),
+                (f'The {word} is swordfish, and the pump stops.', f'The {word} is {gone}, and the pump stops.'),
+                (f'{{"auth": {{"{word}": {{"value": "{value}"}}}}}}', f'{{"auth": {{"{word}": {gone}'),
                 (f'The call used {word}={value} and the server refused it.', f'The call used {word}={gone} and the server refused it.'),
                 (f'Run it with --{word} {value} again.', f'Run it with --{word} {gone} again.'),
                 (f'{{"{word}": "two {value}", "user": "bob"}}', f'{{"{word}": {gone}, "user": "bob"}}'),

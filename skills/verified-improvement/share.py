@@ -181,6 +181,11 @@ TYPES = r'(?:string|str|bytes|int|integer|number|float|bool|boolean|object|array
 QUOTED = r"""(?P<sign>\\*["'`])(?:(?!(?P=sign)).)+(?:(?P=sign)|$)"""
 # A word that looks like a value: it holds a digit, a sign or a capital letter. `stale` and `read-only` do not.
 VALUE_WORD = r"""(?-i:(?=\S*[^\sa-z'’/,.;:!?)\]}"-]|\S*[a-z][.:@]\w)\S*[^\s.,;:!?)\]}"'`])"""
+# A word of 8 or more characters with a letter and a digit. A commit ID, a file name and the name of a test are no such word.
+STRONG_WORD = r"""(?-i:(?=[^\s\d]*\d)(?=\S*[A-Za-z])(?![0-9a-f]{7,12}(?![\w-]))[^\s.,;:!?()\[\]{}"'`/_]{8,})(?=[\s.,;:!?)\]}"'`]|$)"""
+# The words after `the password is` that state a condition. Another single word there can be the password.
+STATE_WORD = (r'(?:[a-z-]*(?:ed|ing|ble|less|ent|ant|al|ic|id|ful|ous|ive|own|ary|ory|ly|en|ct|ng|ty|only)'
+              r'|default|random|unique|secret|always|private|simple|separate|before|inside|outside|unsafe|insecure|secure|obsolete)')
 KEY_FORM = re.compile(r'\b(?:eyJ|AKIA|gh[oprsu]_|github_pat_|glpat[_-]|xox[abprs]-|(?:sk|pk|rk)-)[\w.-]{6,}')
 
 
@@ -190,7 +195,10 @@ def value_patterns(secret):
     typed = rf'(?:{TYPES}\s*=+\s*)?'
     return (re.compile(name + rf"""(?P<sign_of_value>\s*[:=]+)(?!\s*{typed}\[withheld)(?!\s*{TYPES}\b[\s"'`]*(?:[.,;)\]}}]|$))\s*{typed}"""
                        rf'(?P<value>{QUOTED}|\S.*)'),
-            re.compile(name + rf'\s+(?:is|are|was|were|est|sont)\s+(?!\[withheld)(?P<value>{QUOTED}|{VALUE_WORD}(?:\s+{VALUE_WORD})*)'),
+            re.compile(name + rf'\s+(?:is|are|was|were|est|sont)\b[\s:=]+(?!\[withheld)(?P<value>{QUOTED}|{VALUE_WORD}(?:\s+{VALUE_WORD})*)'),
+            re.compile(name + rf"\s+(?:is|are|was|were|est|sont)\s+(?:[a-z'’-]+\s+){{1,6}}?(?P<value>{STRONG_WORD})"),
+            re.compile(rf"""(?i)(?:pass(?:word|wd|phrase)|pwd)(?![a-z0-9])[\\"'`]*\s+(?:is|was)\s+(?!{STATE_WORD}(?![\w-]))"""
+                       r"""(?P<value>[a-z][a-z-]{5,})(?=\s*(?:[.,;:!?)\]}]|$))"""),
             re.compile(name + r'\s+(?P<value>(?=\S*\d)\S{8,})'),
             re.compile(r'\bmysql\w*\s(?:.*?\s)?-p(?P<value>[^\s\[]\S*)'))
 
@@ -201,7 +209,9 @@ def hide_values(line, patterns):
         kept, place = [], 0
         while found := pattern.search(line, place):
             start, end = found.span('value')
-            if number == 0 and not found['sign']:
+            if number == 0 and line[start] in '{[' and (closed := re.compile(r'.*[}\]]').match(line, start)):
+                end = closed.end()        # The value is an object or a list.
+            elif number == 0 and not found['sign']:
                 # A line of a settings file holds only the name and the value. In a sentence, the value ends before the next clause.
                 if not re.fullmatch(r"""[\s"'`{,>#*-]*[\w.-]*""", line[:found.start()][-200:]) or place:
                     tight = '=' in found['sign_of_value'] and not line[found.end('sign_of_value')].isspace()
