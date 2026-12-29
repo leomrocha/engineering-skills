@@ -297,7 +297,7 @@ def _progressive_reply(store, state, payload, render_reply, scope):
 
         required = [row["value"] for row in groups["recall"] if isinstance(row["value"], dict)
                     and isinstance(row["value"].get("reference"), dict)
-                    and row["value"]["reference"].get("kind") in (*MANDATORY_KINDS, "decision")]
+                    and (token is None or row["value"]["reference"].get("kind") in (*MANDATORY_KINDS, "decision"))]
         summary.update(recall=required, more_references=len(required) < len(groups["recall"]))
     summary.update(fields)
     if scope["effects"]:
