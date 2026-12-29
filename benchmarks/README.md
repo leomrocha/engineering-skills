@@ -170,7 +170,7 @@ Limits of this classification:
 
 `harness/benchmark/model.py` holds the versioned result model (`SCHEMA_VERSION`). Each record is a dataclass with `to_json()` and `from_json()`. A record refuses an unknown field, a missing field and an unknown choice.
 
-- `Case`: manifest of one case: task, input, expected answer, scoring rule, source with license, permitted and forbidden results, profiles, size, time limit. A digest covers every field.
+- `Case`: manifest of one case: task, input, expected answer, scoring rule, source with license, permitted and forbidden results, profiles, size, time limit. The time limit applies to the preparation, the setup, each warm-up run, the run, the score and the cleanup, each on its own. The start and the end of a process have at least 60 s. A digest covers every field.
 - `Variant`: one way to do the task, for example `scan` or `index`.
 - `Comparison`: a declared pair of variants with its question, metrics and the factor that differs. Several factors need the kind `whole-system`. `comparison_class` is `internal`, `matched local run`, `reproduction of a published protocol`, `adapted workload` or `published context only`.
 - `Attempt`: one execution. The identifier is `SUITE:CASE:VARIANT:rREPETITION:aATTEMPT`.

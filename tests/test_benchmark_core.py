@@ -343,6 +343,17 @@ class Runs(unittest.TestCase):
                 self.assertNotIn(str(self.base), text, path.name)
                 self.assertNotIn(str(Path.home()) + '/', text, path.name)
 
+    def test_the_limit_of_a_case_leaves_out_the_process_start(self):
+        self.probe('ok', 'timeout')
+        path = self.suites / 'probe.py'
+        path.write_text(path.read_text(encoding='utf-8') + "if sys.argv[0].endswith('worker.py'):\n    time.sleep(1.5)\n",
+                        encoding='utf-8')
+        value = self.run_probe()[1]
+        rows = {(row['case_id'], row['variant']): row for row in self.read(value, 'attempts')}
+        self.assertEqual({key: row['status'] for key, row in rows.items()},
+                         {('ok', 'old'): 'successful', ('ok', 'new'): 'successful', ('timeout', 'new'): 'timeout'})
+        self.assertEqual(rows['timeout', 'new']['reason'], 'the phase run passed the time limit of 1 s')
+
     def test_success_paths_give_exit_code_0_and_counterbalanced_pairs(self):
         self.probe('ok-1', 'ok-2', 'ok-3', 'ok-4', 'ok-5')
         code, value, progress = self.run_probe('--repetitions', '2', '--warmups', '1', '--concurrency', '2')
@@ -393,6 +404,9 @@ class Runs(unittest.TestCase):
 
     def test_interruption_gives_130_and_resume_completes(self):
         self.probe(*[f'slow-{index}' for index in range(8)])
+        # A shell starts a background command with SIGINT ignored, and a child inherits that.
+        previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
         child = subprocess.Popen([sys.executable, '-B', str(ROOT / 'scripts/eng_sk.py'), 'benchmark', '--profile', 'quick',
                                   '--suite', 'probe', '--kb-stats', 'none', '--json', '--output', str(self.out),
                                   '--extension', str(self.suites)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

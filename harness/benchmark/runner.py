@@ -27,6 +27,8 @@ from .suite import ROOT
 
 WORKER = Path(__file__).resolve().parent / 'worker.py'
 INTERVAL_S = 0.02
+PROCESS_S = 60.0     # shortest limit of the process start and the process end
+TIMED = ('prepare', 'setup', 'warmup', 'run', 'score', 'cleanup')     # marks of the phases that the case limit covers
 PROFILE_DEFAULTS = {'quick': dict(repetitions=1, warmups=0), 'standard': dict(repetitions=5, warmups=1),
                     'full': dict(repetitions=10, warmups=1)}
 FINAL = ('successful', 'failed', 'error', 'timeout', 'unsupported', 'excluded')
@@ -146,7 +148,11 @@ class Process:
                 pass
 
     def wait(self, limit, halted, deadline=None, memory=None):
-        """Sample until the end. The limit applies to each phase: setup, each warm-up run and the run."""
+        """Sample until the end. The limit applies to each phase: setup, each warm-up run and the run.
+
+        The start and the end of the process are no work of the case. They have the limit PROCESS_S or the limit of the
+        case, the longer one, so a computer under load gives no timeout of the case.
+        """
         while True:
             used = self.sampler.sample()
             try:
@@ -155,14 +161,15 @@ class Process:
             except subprocess.TimeoutExpired:
                 pass
             moment = time.monotonic()
-            started = max((at for _, at in self.marks()), default=self.created)
+            phase, started = max(self.marks(), key=lambda row: row[1], default=('', self.created))
+            self.limit = limit if phase in TIMED else max(limit, PROCESS_S)
             if halted.is_set():
                 self.stop('interrupted')
             elif deadline is not None and moment > deadline:
                 self.stop('the time budget of the run ended')
             elif memory and used > memory:
                 self.stop('the process tree passed the memory budget')
-            elif moment - started > limit:
+            elif moment - started > self.limit:
                 self.stop('time limit')
             if self.stopped:
                 self.child.wait()
@@ -432,7 +439,7 @@ class Runner:
                 else:
                     observations.append(Observation('time.run', None, 'unavailable',
                                                     f'the time limit ended the phase {phase}'))
-                reason, status = f'the phase {phase} passed the time limit of {case.timeout_s:g} s', 'timeout'
+                reason, status = f'the phase {phase} passed the time limit of {done.limit:g} s', 'timeout'
                 failures.append(Failure('timeout', f'The {reason}.', evidence=where))
             else:
                 code = done.child.returncode
