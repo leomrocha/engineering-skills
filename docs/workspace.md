@@ -80,7 +80,7 @@ A program gives a shared record with knowledge sources only after it read each s
 
 ### Copy for a hook and the end of a membership
 
-The file `board-cache.json` in the private state folder holds the rows of the last read. The start of a session names their count and their age. The program removes this file when the right `read` ended, when the server refuses the login, when the project selects another workspace, or when the settings file is absent. Without a server, the end time in the copy decides.
+The file `board-cache.json` in the private state folder holds the rows of the last read. The start of a session names their count and their age. The program removes this file when the right `read` ended, when the server refuses the login or the access to the database, when the project selects another workspace, or when the settings file is absent. Without a server, the end time in the copy decides. A damaged copy gives no row, and the next read of the board writes a new one. A fault of the board ends no `eng_sk recall`: the key `workspace` names the reason beside the own records.
 
 ## Limits of the protection
 

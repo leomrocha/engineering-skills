@@ -244,7 +244,8 @@ class WorkState:
         except (OSError, ValueError):
             return None
         same = type(found) is dict and [found.get(key) for key in ("version", "workspace", "profile")] == [1, self.setting["workspace"], self.setting["profile"]]
-        return found if same and type(found.get("rows")) is dict else None
+        whole = same and type(found.get("rows")) is dict and all(type(rows) is dict for rows in found["rows"].values())
+        return found if whole and type(found.get("read_at")) in (int, float) and "revision" in found else None
 
     def keep(self, rows, revision):
         try:
@@ -696,7 +697,7 @@ def board(store):
             for row in session.run("SELECT message, name, digest FROM attachment WHERE workspace=%s ORDER BY name", [space]):
                 names.setdefault(row["message"], []).append(dict(name=row["name"], digest=row["digest"]))
     except fault_type() as fault:
-        if fault.cause == "authentication":     # the server ended the login of this member
+        if fault.cause in ("authentication", "permission"):     # the server ended the login or the access of this member
             store.forget_board()
         return cached(store, setting, str(fault))
     shown, held = [], []
@@ -716,15 +717,27 @@ def board(store):
     return dict(workspace=space, origin="server", read_at=value["read_at"], rows=shown, held=held, total=len(shown))
 
 
+COPY = dict(rows={"kind", "id", "sender", "origin", "body"}, held={"kind", "id", "reason"})      # the lists of a copy, with the fields of a row
+
+
 def cached(store, setting, reason):
     """The rows of the last read, with their age. The rows end with the right read of this member, also without a server."""
     from datetime import datetime, timezone
     empty = dict(workspace=setting["workspace"], origin="none", rows=[], held=[], total=0)
     try:
-        value = json.loads((store.base / BOARD).read_bytes())
-    except (OSError, ValueError):
+        content = (store.base / BOARD).read_bytes()
+    except OSError:
         return dict(empty, reason=f"{reason}, and this computer holds no copy of the board")
-    ended = value.get("read_ends") and datetime.fromisoformat(value["read_ends"]) <= datetime.now(timezone.utc)
+    try:
+        value = json.loads(content)
+        whole = (all(type(row) is dict and names <= row.keys() for key, names in COPY.items() for row in value[key]) and {"workspace", "profile"} <= value.keys()
+                 and type(value["read_at"]) in (int, float))
+        ended = whole and value["read_ends"] and datetime.fromisoformat(value["read_ends"]) <= datetime.now(timezone.utc)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        whole = False
+    if not whole:
+        store.forget_board()
+        return dict(empty, reason=f"{reason}, and the copy of the board was damaged. The next read of the board writes a new copy")
     if ended or (value["workspace"], value["profile"]) != (setting["workspace"], setting["profile"]):
         store.forget_board()
         return dict(empty, reason="the right read ended, and the copy of the board is removed" if ended else f"{reason}, and the copy belonged to another workspace")
@@ -742,6 +755,15 @@ def shared(store, text=None, limit=None):
     size = 1000 if limit is None else limit or len(rows)
     return dict(reply, rows=rows[:size], total=len(rows), searched=reply["total"], authority="NONE",
                 **({"next": "harness/workspace.py board --limit 0"} if len(rows) > size else {}))
+
+
+def recalled(store, text=None):
+    """shared() for eng_sk recall. A fault of the board ends no search of the own records: the reply names its reason."""
+    from harness import operations
+    try:
+        return shared(store, text)
+    except (*operations.CATALOGUE_ERRORS, AttributeError) as error:
+        return dict(workspace=None, origin="none", rows=[], held=[], total=0, authority="NONE", reason=operations.safe_failure(error)["reason"])
 
 
 def session_sentence(store):

@@ -604,7 +604,7 @@ def _recall(store, given, side):
     if settings_file(store.project).exists():
         from . import workspace
 
-        reply["workspace"] = workspace.shared(store, given.get("text"))
+        reply["workspace"] = workspace.recalled(store, given.get("text"))
     return reply
 
 

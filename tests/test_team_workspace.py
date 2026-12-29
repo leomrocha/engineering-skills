@@ -210,6 +210,45 @@ class Board(WorkCase):
                               env=project.environment())
         self.assertEqual(done.returncode, 0, done.stderr)
 
+    def test_the_end_of_the_access_to_the_database_removes_the_copy(self):
+        first = self.desk("first")
+        workspace.send(first, "task", dict(TASK, id="seal"), save=True)
+        second = self.desk("second")
+        self.assertEqual(workspace.board(second)["total"], 1)
+        names = f'ON DATABASE "{self.mark}_work"', f'"{self.settings["second"]["user"]}"'
+        self.owner.execute(f"REVOKE CONNECT {names[0]} FROM {names[1]}")
+        self.addCleanup(self.owner.execute, f"GRANT CONNECT {names[0]} TO {names[1]}")
+        found = workspace.board(second)
+        self.assertEqual((found["origin"], found["rows"], (second.base / workspace.BOARD).exists()), ("none", [], False))
+        self.assertIn("no access", found["reason"])
+
+    def test_a_damaged_copy_and_a_wrong_profile_end_no_recall(self):
+        project = self.project("first", *SHARE)
+        store = self.store(project)
+        with store.transaction() as state:
+            state["reported_work"]["own"] = dict(object="feed pump", goal="measure the seal")
+        workspace.send(store, "task", dict(TASK, id="seal"), save=True)
+        workspace.board(store)
+        whole = (store.base / workspace.BOARD).read_text()
+        project.profiles(first=dict(self.settings["first"], port=1))
+        for text in ("", "{", "[]", "{}", "null", '{"workspace": 1}', json.dumps(dict(json.loads(whole), rows=[1])), json.dumps(dict(json.loads(whole), read_ends=7))):
+            with self.subTest(text[:20]):
+                (store.base / workspace.BOARD).write_text(text)
+                with local_only():
+                    self.assertIn("damaged", workspace.board(store)["reason"])
+                self.assertFalse((store.base / workspace.BOARD).exists())
+                (store.base / workspace.BOARD).write_text(text)
+                self.assertEqual(workspace.recalled(store)["rows"], [])
+        (store.base / workspace.BOARD).write_text(whole)
+        self.assertEqual((workspace.recalled(store)["origin"], workspace.recalled(store)["total"]), ("copy", 1))
+        project.profiles(first=self.settings["first"], desk=self.settings["desk"])
+        path = workspace.settings_file(project.root)
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), profile="desk", work_state="local")))
+        found = project.recall("feed pump", **DRIVER)
+        self.assertEqual(found["workspace"]["rows"], [])
+        self.assertIn("owns the tables", found["workspace"]["reason"])
+        self.assertIn("owns the tables", self.command("harness/workspace.py", "board", project=project, code=2)["error"])
+
     def test_the_recall_and_the_list_of_news(self):
         first = self.desk("first")
         workspace.send(first, "task", dict(TASK, id="seal"), save=True)
