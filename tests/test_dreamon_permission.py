@@ -126,9 +126,10 @@ class RunPermission(effects.Grants):
     def test_an_error_of_the_test_alone_proves_no_earlier_correction(self):
         read = "\n\ndef read(text):\n    return float(text)\n"
         self.update_baseline("harness/torque.py", engine_fixture.CODE + read)
-        (self.root / "harness/torque.py").write_text(engine_fixture.CODE + read.replace("text)\n", "text or 0)\n") + "\n\ndef added():\n    return 1\n")
+        (self.root / "harness/torque.py").write_text(engine_fixture.FIXED + read.replace("text)\n", "text or 0)\n") + "\n\ndef added():\n    return 1\n")
         (self.root / "tests/test_torque.py").write_text(engine_fixture.TESTS + (
             "\n    def test_added(self):\n        self.assertEqual(torque.added(), 1)\n"
+            "\n    def test_rows(self):\n        self.assertEqual([1 for _ in range(torque.limit(60))][0], 1)\n"
             "\n    def test_empty(self):\n        self.assertEqual(torque.read(''), 0)\n"))
         self.git("commit", "-qam", "Read an empty text")
         commit = self.git("rev-parse", "HEAD")
@@ -144,7 +145,8 @@ class RunPermission(effects.Grants):
         proof = verify("test_empty")
         self.assertEqual((proof["before"], proof["after"]), ("error", "passed"))
         self.assertIn("ValueError: could not convert string to float", proof["before_error"])
-        with self.assertRaisesRegex(ValueError, "error of its own or of the sandbox"):
+        self.assertEqual(verify("test_rows")["before_error"], "IndexError: list index out of range")
+        with self.assertRaisesRegex(ValueError, "a name is absent in the test"):
             verify("test_added")
         denied = "=" * 70 + "\nERROR: test_a (test_torque.T.test_a)\n" + "-" * 70 + '\nTraceback:\n  File "/trial/harness/torque.py", line 1\n'
         self.assertIsNone(dreamon_effect.program_error(self.improve, denied + "PermissionError: denied\n", "/x", "test_torque.T.test_a"))
