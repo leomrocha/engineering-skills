@@ -293,6 +293,25 @@ class RdfText(unittest.TestCase):
                 self.assertNotIn('old label', second.read_text())
                 self.assertEqual({p.name for p in copies.iterdir()}, {second.name, 'a.b.rdf', 'ba.rdf'})
 
+    def test_the_copy_of_a_file_with_a_relative_iri_names_the_entities_of_the_import(self):
+        import build
+        label = '<http://www.w3.org/2000/01/rdf-schema#label>'
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'a.ttl'
+            source.write_text(f'<#valve> {label} "valve" . <> {label} "file" .\n')
+            plain = build.rdf_text(folder, 'a', source)[1]
+            for base in ('https://example.org/a', 'urn:engineering-skills:source:a'):
+                with self.subTest(base):
+                    text = build.rdf_text(folder, 'a', source, base)[1]
+                    self.assertNotEqual(text, plain)
+                    copy = Graph()
+                    copy.parse(str(text), format='xml')
+                    self.assertEqual({str(node) for node in copy.subjects()}, {base, base + '#valve'})
+                    self.assertEqual(build.rdf_text(folder, 'a', source, base)[1], text)
+            # A file without a relative IRI keeps its copy with each base.
+            source.write_text(f'<http://e.example/a> {label} "a" .\n')
+            self.assertEqual(build.rdf_text(folder, 'a', source)[1], build.rdf_text(folder, 'a', source, base)[1])
+
     def test_ntriples_copy_feeds_the_rdf_cut(self):
         import build
         import passages

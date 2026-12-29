@@ -220,7 +220,8 @@ text file of rdf_text. rdf_text reads the source file with kb/rdfimport.py read_
 An RDF/XML file and an N-Triples file stream into a TripleStore; a Turtle file loads whole into one rdflib Graph. For
 an RDF/XML source file, the text file is the source file. For a Turtle source file and an N-Triples source file,
 rdf_text writes the RDF/XML copy OUT/terms-input/ID.DIGEST.rdf (DIGEST: the first 16 characters of the SHA-256 of the
-source file), because kb/passages.py format rdf reads RDF/XML only: rdflib
+source file; for a file with a relative IRI, of this SHA-256 and the base IRI of the import, kb/rdfimport.py
+source_base), because kb/passages.py format rdf reads RDF/XML only: rdflib
 writes the copy of a Turtle file, and kb/rdfimport.py write_rdfxml writes the copy of an N-Triples file one subject at
 a time. rdf_text writes the
 copy only when no copy of the present source file exists: the order of the triples in an rdflib serialization changes
@@ -397,6 +398,7 @@ import argparse
 import bisect
 from contextlib import closing
 from datetime import date
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -1029,11 +1031,12 @@ def run_reasoner(db):
         return reasoning.reason(connection, as_of, leave_out_unstratified=True)
 
 
-def rdf_text(out, source_id, source):
+def rdf_text(out, source_id, source, base=None):
     """The RDF/XML text file of one structured source (module text, Step verify-extraction): the source file when
     read_store reads it as RDF/XML, else the copy OUT/terms-input/ID.DIGEST.rdf. DIGEST is the start of the SHA-256 of
     the source file, so a changed source file gets a new copy. The function writes the copy only when it does not exist,
-    and then removes the earlier copies of the ID. Result: (format of the source file, text file). ValueError when
+    and then removes the earlier copies of the ID. base is the base IRI of the import (rdfimport.source_base). A file with a
+    relative IRI gets it, so the copy names the entities of the import, and DIGEST then covers the base too. Result: (format of the source file, text file). ValueError when
     read_store cannot read the source file."""
     graph, fmt = rdfimport.read_store(source, lines=False)
     try:
@@ -1041,7 +1044,12 @@ def rdf_text(out, source_id, source):
             return fmt, Path(source)
         folder = Path(out) / TERMS_INPUT_DIR
         folder.mkdir(parents=True, exist_ok=True)
-        text = folder / f'{source_id}.{acquire.sha256_file(source)[:16]}.rdf'
+        digest = acquire.sha256_file(source)
+        if base and not isinstance(graph, rdfimport.TripleStore) and any(str(node).startswith('file:///') for triple in graph for node in triple
+                        if isinstance(node, rdfimport.URIRef)):
+            graph = rdfimport.read_store(source, base, lines=False)[0]
+            digest = hashlib.sha256(f'{digest} {base}'.encode()).hexdigest()
+        text = folder / f'{source_id}.{digest[:16]}.rdf'
         if not text.exists():
             if isinstance(graph, rdfimport.TripleStore):
                 rdfimport.write_rdfxml(graph, text)
@@ -1096,7 +1104,8 @@ def verify_extractions(db, out, source_list, on=None):
                         raise ValueError(f"no entry {entry['id']} in the source list {source_list}")
                     source = acquire.entry_path(source_list, entries[entry['id']])
                     try:
-                        path = rdf_text(out, entry['id'], source)[1]
+                        base = rdfimport.source_base(connection, source, 'sec:' + entry['id'], entries[entry['id']].get('url'))
+                        path = rdf_text(out, entry['id'], source, base)[1]
                     except ValueError as error:
                         raise ValueError(f'kb/rdfimport.py read_store cannot read the source file: {error}') from None
                     fmt, arguments = 'rdf', RDF_CUT

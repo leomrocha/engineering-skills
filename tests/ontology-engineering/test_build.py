@@ -228,6 +228,14 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(acquire.sha256_file(copy), digest)
         self.assertEqual(self.extraction_records()['ed:c'][4], '2026-01-04')
 
+    def test_the_copy_of_a_turtle_edition_names_the_imported_entity_of_a_relative_iri(self):
+        (self.tmp / 'src' / 'c.ttl').write_text(TURTLE + '<#valve> a owl:Class ; rdfs:label "Valve" .\n', encoding='utf-8')
+        self.build()
+        [copy] = (self.out / 'terms-input').glob('c.*.rdf')
+        with closing(ontology.open_db(self.db, 'read')) as db:
+            [(iri,)] = db.execute("SELECT iri FROM kb_entity WHERE iri LIKE '%#valve'")
+        self.assertIn(f'"{iri}"', copy.read_text(encoding='utf-8'))
+
     def test_a_changed_rdf_source_passes_the_check_and_gets_a_new_import(self):
         (self.tmp / 'src' / 'e.rdf').write_text(RDF_XML, encoding='utf-8')
         acquire.write_source_list(self.listing, acquire.read_source_list(self.listing) + [
