@@ -170,6 +170,24 @@ class ServerForm(WorkCase):
         self.assertEqual([row[0] for row in self.sql("SELECT id FROM record WHERE workspace=%s", self.space)], ["a"])
         self.assertEqual(store.work().describe()["local_records"], dict(private=2, conflict=0, not_sent=0))
 
+    def test_a_private_id_never_leaves_the_file(self):
+        store, mail = self.store(self.project()), "person" + "@example.org"
+        with store.transaction() as state:
+            state["reported_work"][f"task of {mail}"] = dict(object="pump")
+            state["decision_preferences"][str(Path.home() / "notes")] = dict(value="x")
+            state["jobs"]["a"] = dict(status="READY")
+        local = json.loads((store.base / "state.json").read_bytes())
+        local["reported_work"] = {f"other task of {mail}": dict(object="valve"), "open": dict(object="valve")}      # a program without the server form
+        store.write_file(local)
+        with store.transaction() as state:
+            state["jobs"]["a"]["status"] = "ENDED"
+        everything = json.dumps([self.sql(f"SELECT t::text FROM {table} t WHERE workspace=%s", self.space) for table in ("record", "event")])
+        self.assertNotIn(mail, everything)
+        self.assertNotIn(str(Path.home()), everything)
+        self.assertEqual(self.sql("SELECT id FROM record WHERE workspace=%s ORDER BY id", self.space), [("a",), ("open",)])
+        self.assertEqual(sorted(store.read_state()["reported_work"]), ["open", f"other task of {mail}", f"task of {mail}"])
+        self.assertEqual(store.work().describe()["local_records"], dict(private=3, conflict=0, not_sent=0))
+
     def test_a_hook_asks_no_server_and_the_next_command_sends_its_change(self):
         host, _, port = fixture.ADDRESS.rpartition(":")
         relay = fixture.Relay((host, int(port)))

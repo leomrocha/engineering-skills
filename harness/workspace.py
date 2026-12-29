@@ -286,12 +286,18 @@ class WorkState:
     # Reads
 
     def waiting(self, local):
-        """The entries of the local file. A record that an earlier program wrote into state.json is an entry without a base."""
+        """The entries of the local file. A record that another program wrote into state.json is an entry without a base."""
         found = {kind: dict(entries) for kind, entries in local.get(WAITING, {}).items()}
         for kind, values in rows_of(local).items():
             for ident, value in values.items():
-                found.setdefault(kind, {}).setdefault(ident, dict(base=None, body=value))
+                if ident not in found.setdefault(kind, {}):
+                    found[kind][ident] = self.entry(kind, ident, None, value)
         return found
+
+    def entry(self, kind, ident, base, body):
+        """One entry with a record. Private text in the ID or in the record keeps it in the local file."""
+        rules = private_rules(self.store.project, [ident, body])
+        return dict(base=base, body=body, **(dict(private=rules) if rules else {}))
 
     def merged(self, local, rows, waiting):
         state = dict(self.store.empty(), **{key: value for key, value in local.items() if key != WAITING and key not in KINDS})
@@ -416,11 +422,8 @@ class WorkState:
     def wait(self, waiting, rows, kind, ident, body):
         """Add one changed record to the entries. base stays the digest of the server record that the first entry replaced."""
         earlier = waiting.get(kind, {}).get(ident)
-        entry = dict(base=earlier["base"] if earlier else held_digest(rows, kind, ident),
-                     **(dict(removed=True) if body is None else dict(body=json.loads(body))))
-        if body is not None and (rules := private_rules(self.store.project, entry["body"])):
-            entry["private"] = rules
-        waiting.setdefault(kind, {})[ident] = entry
+        base = earlier["base"] if earlier else held_digest(rows, kind, ident)
+        waiting.setdefault(kind, {})[ident] = dict(base=base, removed=True) if body is None else self.entry(kind, ident, base, json.loads(body))
 
     def send(self, session, rows):
         """Write the entries in the open transaction. A fault leaves them in the local file, and the next transaction sends them."""
@@ -610,7 +613,8 @@ def attachment(store, path):
     from harness.library import own_places, private_findings
     path = Path(path)
     content = path.read_bytes()
-    found = private_findings(path.name, content, own_places(store.project))
+    places = own_places(store.project)
+    found = private_findings(path.name, content, places) + private_findings("record", path.name.encode("utf-8", "replace"), places)
     require(not found, f"the attachment {path.name} holds private text: " + ", ".join(sorted({row["rule"] for row in found})))
     return dict(name=path.name, media_type=mimetypes.guess_type(path.name)[0], digest=digest(content), content=content)
 
@@ -793,11 +797,16 @@ def member_session(profile, workspace):
 
 
 def create(args):
+    from harness.library import own_places
+    require(not private_rules(Path.cwd(), args.workspace), "--workspace must be a text without private text")
+    removed = []
+    title = without_private(args.title, own_places(Path.cwd()), removed, "title")
     with closing(member_session(args.profile, args.workspace)) as session:
         present = session.run("SELECT id FROM workspace WHERE id=%s", [args.workspace])
         if args.save and not present:
-            session.run("INSERT INTO workspace(id, title) VALUES (%s, %s)", [args.workspace, args.title])
-        return dict(status="present" if present else "saved" if args.save else "planned", workspace=args.workspace, permissions=rights(session, args.workspace))
+            session.run("INSERT INTO workspace(id, title) VALUES (%s, %s)", [args.workspace, title])
+        return dict(status="present" if present else "saved" if args.save else "planned", workspace=args.workspace,
+                    permissions=rights(session, args.workspace), **({} if present else dict(title=title, removed=removed)))
 
 
 def rights(session, workspace):

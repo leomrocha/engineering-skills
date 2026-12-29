@@ -10,7 +10,7 @@ Run the commands from the project directory with the launcher of the [subject li
 
 1. **Prepare the database.** The administrator runs [`kb/server_admin.py setup --kind work`](../kb/RESOURCES.md#choose-the-storage-of-a-project) with one `--writer` for the owner of the tables and one `--reader` for each person. The database holds no knowledge base.
 2. **Make the tables.** The owner of the tables runs `harness/workspace.py install --profile OWNER --save`.
-3. **Make a workspace.** A person runs `harness/workspace.py create --profile NAME --workspace ID --save`. This person gets the rights `read`, `contribute`, `assign`, `publish` and `administer`.
+3. **Make a workspace.** A person runs `harness/workspace.py create --profile NAME --workspace ID --save`. `--title` adds a title, and the command removes a title with private text and names it in `removed`. This person gets the rights `read`, `contribute`, `assign`, `publish` and `administer`.
 4. **Select the server.** In the folder of the new project, run `harness/workspace.py start --profile NAME --workspace ID --work-state postgresql --save`. The command writes the settings file of the project and names its path in `file`.
 5. **Check the selection.** `harness/workspace.py show` gives the form, the time of the last read and the records that wait in the local file.
 
@@ -29,7 +29,7 @@ The environment variable `ENGINEERING_SKILLS_WORKSPACE_FILE` gives the path of t
 ## Records that stay on the computer
 
 - The settings, sessions, permissions and DreamOn keys stay in `state.json`.
-- A record with private text stays in `state.json`: an email address, a key, a path below a home folder, or another finding of `private_findings` in `harness/library.py`.
+- A record with private text in its ID or in a field stays in `state.json`: an email address, a key, a path below a home folder, or another finding of `private_findings` in `harness/library.py`.
 - The project inventory, the project roadmap, the private passages in `acquisition.sqlite3`, and the files `collector.sqlite3`, `failure-observation.sqlite3` and `dreamon.sqlite3` stay local files.
 
 The key `work_waiting` of `state.json` holds each work record that the server does not hold, with its reason. A read gives these records and the server records together.
@@ -67,7 +67,7 @@ The board of a workspace holds tasks, decisions, handoffs and messages. A projec
    - The reply names each absent field in `missing` and each removed private text in `removed`. A line with private text becomes `[private text removed]`.
    - `--operation` gives the operation ID. The same operation ID sends one record one time, so you can repeat a command without an answer.
    - A source of a record names `collection`, `record` and `revision` of a knowledge record.
-   - `--attach FILE` adds a file to a message. A file with private text stops the command.
+   - `--attach FILE` adds a file to a message. A file with private text in its name or in its content stops the command.
 4. **Read the board.** `eng_sk recall` gives the key `workspace` beside the own records. `harness/workspace.py board WORDS` gives the board only. Each row names its workspace, sender and origin. A shared record gives no permission.
 5. **Continue a task.** Send the task again with the same `id` and the new fields. The board keeps each version and shows the last one with its sender.
 6. **Read the changes.** `harness/workspace.py news --save` gives the changes after the last read place of the project.

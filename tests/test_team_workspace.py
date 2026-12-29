@@ -110,10 +110,14 @@ class Board(WorkCase):
         self.assertEqual({row["field"] for row in sent["removed"]}, {"text"})
         (first.project / "notes.txt").write_text(f"ask {MAIL}")
         self.refused("holds private text: an email address", workspace.send, first, "message", dict(text="notes"), attachments=[first.project / "notes.txt"], save=True)
+        (first.project / f"plan of {MAIL}.txt").write_text("seal")
+        self.refused("an email address", workspace.send, first, "message", dict(text="notes"), attachments=[first.project / f"plan of {MAIL}.txt"], save=True)
+        made = self.command("harness/workspace.py", "create", "--profile", "first", "--workspace", self.space + "-b", "--title", f"team of {MAIL}", "--save")
+        self.assertEqual((made["title"], made["removed"]), (mark, [dict(field="title", rule="an email address")]))
         (first.project / "table.csv").write_text("a,b\n1,2\n")
         workspace.send(first, "message", dict(text="a table"), attachments=[first.project / "table.csv"], save=True)
         self.assertEqual(self.sql("SELECT name, convert_from(content, 'UTF8') FROM attachment WHERE workspace=%s", self.space), [("table.csv", "a,b\n1,2\n")])
-        everything = json.dumps([self.sql(f"SELECT t::text FROM {table} t") for table in ("record", "message", "event", "attachment", "member", "cursor")])
+        everything = json.dumps([self.sql(f"SELECT t::text FROM {table} t") for table in ("workspace", "record", "message", "event", "attachment", "member", "cursor")])
         for private in (MAIL, key, "/mnt/plans", "pump.log"):
             self.assertNotIn(private, everything)
 
