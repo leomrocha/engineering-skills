@@ -99,9 +99,11 @@ def lookup(args, read):
     from harness.flags import flags
 
     term = args["term"]
-    language, scope, revision = args.get("language", "en"), args.get("scope"), args.get("revision")
+    # A request without a language reads the forms of each vocabulary language.
+    languages = (args["language"],) if "language" in args else vocabulary.LANGUAGES
+    scope, revision = args.get("scope"), args.get("revision")
     offset, limit = args.get("offset", 0), args.get("limit", 20)
-    if type(term) is not str or not term.strip() or language not in vocabulary.LANGUAGES:
+    if type(term) is not str or not term.strip() or any(tag not in vocabulary.LANGUAGES for tag in languages):
         raise ValueError("term must be nonempty and language must be a supported vocabulary language")
     if scope is not None and (type(scope) is not str or not scope.strip()):
         raise ValueError("scope must be a nonempty string")
@@ -116,10 +118,14 @@ def lookup(args, read):
         exact = vocabulary.reference(term, revision)
         matches = [exact] if exact and (scope is None or exact["scope"] == scope) else []
     else:
-        resolved = vocabulary.resolve(term, language, scope=scope, revision=revision)
-        if resolved["vocabulary_revision"] != contract["vocabulary_revision"]:
-            raise ValueError("bundled vocabulary lookup revision differs from the canonical contract")
-        matches = resolved["matches"]
+        found = {}
+        for language in languages:
+            resolved = vocabulary.resolve(term, language, scope=scope, revision=revision)
+            if resolved["vocabulary_revision"] != contract["vocabulary_revision"]:
+                raise ValueError("bundled vocabulary lookup revision differs from the canonical contract")
+            for match in resolved["matches"]:
+                found.setdefault((match["id"], match["revision"]), match)
+        matches = [found[key] for key in sorted(found)]
     page = matches[offset:offset + limit] if limit else matches[offset:]
     rows = []
     for match in page:
