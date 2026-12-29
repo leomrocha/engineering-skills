@@ -46,7 +46,7 @@ class InstallTest(unittest.TestCase):
         self.project.mkdir()
         self.enterContext(mock.patch.dict(os.environ, HOME=str(self.root), XDG_STATE_HOME=str(self.root / "state"),
                                           CLAUDE_CONFIG_DIR=str(self.root / "profile")))
-        names = ["harness/__init__.py", "harness/state.py", "installers/native/install_commit.py",
+        names = ["harness/__init__.py", "harness/checks.py", "harness/state.py", "installers/native/install_commit.py",
                  *(path.relative_to(ROOT).as_posix() for path in (ROOT / "installers/multiclient/adapter").glob("*.*"))]
         for name in names:
             (self.checkout / name).parent.mkdir(parents=True, exist_ok=True)

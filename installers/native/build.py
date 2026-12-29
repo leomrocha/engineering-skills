@@ -21,7 +21,7 @@ PLUGIN_JSON_SCHEMAS = {'skills/knowledge-curation/agents/docling-items.json'}
 PLUGIN_REFERENCE_DOCS = {'kb/SOURCE-BATCHES.md'}
 PLUGIN_RUNTIME = {'skills/feature-tolerances/scripts/assess.py'}
 SESSION_RUNTIME = {
-    'harness/__init__.py', 'harness/session_start.py', 'harness/state.py', 'harness/commands.py',
+    'harness/__init__.py', 'harness/checks.py', 'harness/session_start.py', 'harness/state.py', 'harness/commands.py',
     'harness/components.py', 'harness/policy.py', 'contracts/engineering-commands.json',
     'installers/native/codex_session_start.py', 'installers/native/component_controls.py',
     'installers/native/activate_local.py', 'installers/multiclient/adapter/bind_runtime.py',
@@ -702,6 +702,8 @@ def main():
         if fault:
             parser.exit(2, f'native plugin: {args.host} is complete, and the PostgreSQL driver is not installed: {fault}\n')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        from harness.checks import record_stop
+        record_stop(exc)
         parser.exit(2, f'native plugin: {exc}\n')
     except Stopped as exc:
         signum, = exc.args

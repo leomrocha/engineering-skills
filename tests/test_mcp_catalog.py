@@ -579,7 +579,7 @@ class Catalog(unittest.TestCase):
         for script in KB.glob('*.py'):
             shutil.copy(script, runtime)
         for relative in (
-            'harness/__init__.py', 'harness/commands.py', 'harness/components.py', 'harness/incidents.py',
+            'harness/__init__.py', 'harness/checks.py', 'harness/commands.py', 'harness/components.py', 'harness/incidents.py',
             'harness/local_models.py', 'harness/vector_models.py', 'harness/policy.py', 'harness/state.py', 'contracts/engineering-commands.json',
         ):
             target = runtime.parent / relative
