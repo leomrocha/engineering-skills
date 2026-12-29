@@ -1017,5 +1017,22 @@ class Vectors(LoadCase):
         self.assertEqual(self.command('vectors', '--index', str(self.file), '--save', code=2)['cause'], 'schema')
 
 
+class FileSize(unittest.TestCase):
+    def test_the_size_of_a_receipt_counts_the_last_words_of_a_full_text_index(self):
+        import collection_load
+        real = fixture.ROOT / 'kb/engineering/engineering.sqlite3'
+        with tempfile.TemporaryDirectory() as folder, closing(sqlite3.connect(Path(folder, 'words.sqlite3'), isolation_level=None)) as db:
+            db.execute('CREATE VIRTUAL TABLE words USING fts5(text)')
+            with closing(sqlite3.connect(real.as_uri() + '?mode=ro', uri=True)) as source:
+                rows = source.execute('SELECT statement_text FROM source_statement').fetchall()
+            db.execute('BEGIN IMMEDIATE')
+            db.executemany('INSERT INTO words VALUES(?)', rows)
+            before = db.execute('PRAGMA page_count').fetchone()[0] * db.execute('PRAGMA page_size').fetchone()[0]
+            size = collection_load.size_of(db)
+            db.execute('COMMIT')
+            self.assertEqual(size, Path(folder, 'words.sqlite3').stat().st_size)
+            self.assertGreater(size, before)        # the case: SQLite did not write these words before the savepoint
+
+
 if __name__ == '__main__':
     unittest.main()

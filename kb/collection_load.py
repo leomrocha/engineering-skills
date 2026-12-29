@@ -957,7 +957,7 @@ def write_state(target, session, path, previous, generation):
             ident = secrets.randbits(31)
             db.execute(f'PRAGMA application_id={ident}')
             facts = receipt_of(target.collection, revision, refreshed_at, state_mark=state, **file_facts(db, counts, refused), **candidates)
-            size = db.execute('PRAGMA page_count').fetchone()[0] * db.execute('PRAGMA page_size').fetchone()[0]
+            size = size_of(db)
             counter = int.from_bytes(found[24:28] if found else b'', 'big') + 1 & 0xFFFFFFFF
             mark = store.write_mark(bytes(24) + counter.to_bytes(4, 'big') + bytes(40) + ident.to_bytes(4, 'big'))
             earlier = {} if held is None else dict(earlier={name: value for name, value in held.items() if name not in (
@@ -969,7 +969,7 @@ def write_state(target, session, path, previous, generation):
             db.execute('COMMIT')
             written = True
         with open(path, 'rb') as file:
-            digest = hashlib.file_digest(file, 'sha256').hexdigest()
+            digest, size = hashlib.file_digest(file, 'sha256').hexdigest(), os.fstat(file.fileno()).st_size
             if store.write_mark(os.pread(file.fileno(), 100, 0)) != mark:
                 raise StoreFault('receipt', (f'another program changed {path.name} directly after the command wrote it. The file keeps this change: '
                                              'repeat the command'))
@@ -986,6 +986,13 @@ def write_state(target, session, path, previous, generation):
         if header is not None:
             header.close()
     return counts, restored, revision, record and record.path
+
+
+def size_of(db):
+    """The bytes of a file after the commit of its open transaction. FTS5 holds its last words in memory, and a savepoint writes them."""
+    db.execute('SAVEPOINT size')
+    db.execute('RELEASE size')
+    return db.execute('PRAGMA page_count').fetchone()[0] * db.execute('PRAGMA page_size').fetchone()[0]
 
 
 def held_folder(path):
