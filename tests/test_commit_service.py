@@ -412,15 +412,91 @@ class CommitServiceTest(unittest.TestCase):
                 self.assertEqual(self.git("log", "-1", "--format=%B"), message)
 
     def test_a_fault_of_the_hook_stops_no_commit(self):
+        self.ignored_files()
         self.install()
-        hook = self.root / ".git/hooks/pre-commit"
-        hook.write_text(hook.read_text().replace("commit_service.py", "absent.py"))
+        for name in service.HOOKS:
+            hook = self.root / ".git/hooks" / name
+            hook.write_text(hook.read_text().replace("commit_service.py", "absent.py"))
         self.stage("owned.txt", "next\n")
-        self.assertIn("WARNING pre-commit hook: the check has a fault", self.commit("-m", "fix(git): change the text"))
+        # Python starts before the commit only for a new ignored file or a README edit. A second writer has less time to interfere.
+        text = self.commit("-m", "fix(git): change the text")
+        self.assertEqual([line.split()[1] for line in text.splitlines() if line.startswith("WARNING")], ["post-commit"])
+        self.stage("x.lock", "x\n")
+        self.stage("README.md", "text\n")
+        text = self.commit("-m", "fix(git): change the text again")
+        self.assertEqual([line.split()[1] for line in text.splitlines() if line.startswith("WARNING")], list(service.HOOKS))
         self.assertEqual(self.git("show", "HEAD:owned.txt"), "next")
         with patch.object(service, "git", side_effect=OSError("no program git")), patch("sys.stderr") as shown:
             service._run_hook(service.check_staged_hook)
         self.assertIn("The commit goes on", str(shown.write.call_args_list))
+
+    def test_the_hook_takes_out_thousands_of_files_and_a_file_beside_a_path_below_a_link(self):
+        self.ignored_files()
+        self.install()
+        self.write("folder/x.txt", "x\n")
+        self.git("add", "folder/x.txt")
+        (self.root / "folder").rename(self.root / "moved")
+        (self.root / "folder").symlink_to("moved")
+        blob = self.git("rev-parse", "HEAD:owned.txt")
+        # 3,000 names of 800 characters do not fit into the arguments of a command.
+        rows = "".join(f"100644 {blob}\t{('d' * 199 + '/') * 4}{number}.lock\n" for number in range(3000))
+        subprocess.run(["git", "-C", str(self.root), "update-index", "--add", "--index-info"], input=rows, text=True, check=True)
+        text = self.commit("-m", "feat(git): add one file here")
+        self.assertEqual(text.count("left out of the commit"), 3000)
+        self.assertNotIn("fault", text)
+        self.assertEqual(self.git("show", "--format=", "--name-only", "HEAD"), "folder/x.txt")
+
+    def test_a_merge_brings_a_readme_text_of_the_other_branch_without_a_question(self):
+        self._readme_owner_baseline("Human introduction\n")
+        main = self.git("branch", "--show-current")
+        self.git("checkout", "-q", "-b", "other")
+        self.stage("README.md", "Text of the owner\n")
+        self.git("commit", "-qm", "docs(readme): revise the introduction")
+        self.git("checkout", "-q", main)
+        self.stage("owned.txt", "main\n")
+        self.git("commit", "-qm", "fix: change the main branch")
+        self.install()
+        head = self.git("rev-parse", "HEAD")
+        for options in ((), ("--no-commit",)):
+            with self.subTest(options=options):
+                self.git("reset", "-q", "--hard", head)
+                subprocess.run(["git", "-C", str(self.root), "merge", "-q", "--no-edit", *options, "other"], capture_output=True, start_new_session=True)
+                if options:
+                    self.stage("README.md", "Text of an agent\n")
+                    self.assertIn("README.md is in this commit", self.commit("--no-edit", code=1))
+                    self.stage("README.md", "Text of the owner\n")
+                    self.commit("--no-edit")
+                self.assertEqual(self.git("show", "HEAD:README.md"), "Text of the owner")
+                self.assertEqual(len(self.git("log", "-1", "--format=%P").split()), 2)
+
+    def test_a_commit_of_another_writer_restarts_commit_paths(self):
+        self.write("owned.txt", "own\n")
+        self.write("sibling.txt", "sibling\n")
+        original, calls = service.review_index, []
+        def move_head(*args, **options):
+            calls.append(1)
+            if len(calls) == 1:         # Another writer commits after the read of HEAD.
+                self.git("commit", "-qm", "fix(git): change the sibling", "--", "sibling.txt")
+            return original(*args, **options)
+        found = []
+        with patch.object(service, "review_index", side_effect=move_head):
+            head = service.commit_paths(self.root, ["owned.txt"], "fix(git): change the text\n\nRead _local" + "/x.md", warn=found.extend)
+        self.assertEqual(self.git("log", "--format=%s", "-2", head).splitlines(), ["fix(git): change the text", "fix(git): change the sibling"])
+        self.assertEqual(self.git("show", "--format=", "--name-only", head), "owned.txt")
+        self.assertEqual((len(found), self.git("status", "--porcelain")), (1, ""))
+        # Another writer commits directly after this commit: the reply names the own commit.
+        self.write("owned.txt", "next\n")
+        self.write("sibling.txt", "next\n")
+        run = service.git
+        def then_commit(root, *args, **options):
+            result = run(root, *args, **options)
+            if "--cleanup=verbatim" in args:
+                self.git("commit", "-qm", "fix(git): change the sibling again", "--", "sibling.txt")
+            return result
+        with patch.object(service, "git", side_effect=then_commit):
+            head = service.commit_paths(self.root, ["owned.txt"], "fix(git): change the text again")
+        self.assertEqual(self.git("log", "-1", "--format=%s", head), "fix(git): change the text again")
+        self.assertEqual(self.git("rev-parse", "HEAD^"), head)
 
     def test_a_locked_index_keeps_the_file_with_a_warning(self):
         self.ignored_files()

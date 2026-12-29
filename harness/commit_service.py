@@ -28,7 +28,16 @@ _AUTOMATED_CREDIT = re.compile(
     r"(?im)^(?:(?:co-authored-by|signed-off-by):[^\n]*\b(?:chatgpt|codex|openai|claude|anthropic|github copilot)\b"
     r"|(?:generated|written|authored) (?:with|by) (?:chatgpt|codex|openai|claude|anthropic|github copilot)\b)"
 )
-HOOKS = {"pre-commit": "check-staged", "commit-msg": 'check-hook --message-file "$1"'}
+# Each hook: the check of this program, and a shell line that ends the hook when the check has nothing to do. Another writer
+# can stage a file or commit while a hook before the commit runs, so these hooks start Python only when it is necessary.
+HOOKS = {
+    "pre-commit": ("check-staged", """\
+new=$(git diff --cached --no-ext-diff --no-renames --diff-filter=A --name-only) && [ -z "$new" ] && exit 0
+ignored=$(git ls-files --cached --ignored --exclude-per-directory=.gitignore) && [ -z "$ignored" ] && exit 0"""),
+    "commit-msg": ('check-hook --message-file "$1"', "git diff --cached --quiet --no-ext-diff -- README.md && exit 0"),
+    # A rebase writes earlier commits again.
+    "post-commit": ("check-commit", 'rebase=$(git rev-parse --git-path rebase-merge) && [ -d "$rebase" ] && exit 0'),
+}
 HOOK_MARK = "# engineering-skills commit hook "
 # The digest of the hook that an earlier version installed. The installer replaces it.
 EARLIER_HOOK = "cd71c2e58df05c2df9ea00401dca806017bccd23d6f9cb26f068524243487312"
@@ -71,6 +80,17 @@ def git(root, *args, data=None, env=None, missing_ok=False):
         # Raw diagnostics can repeat unapproved metadata.
         raise Refused("Git refused " + next(word for word in args if word[0] != "-" and "=" not in word))
     return result.stdout
+
+
+def change_index(root, *args, **options):
+    """Run a Git command that writes the index. Another Git command can hold the lock of the index for a moment."""
+    for attempt in range(20):
+        try:
+            return git(root, *args, **options)
+        except Refused:
+            if attempt == 19:
+                raise
+            time.sleep(0.1)
 
 
 def repo_root(root):
@@ -294,8 +314,12 @@ def ignored_files(root, names, env=None):
     if not names:
         return {}
     # --no-index: Git tests the rules also for a file that the index holds. "./" keeps a name with a colon at its start literal.
-    found = git(root, "-c", "core.excludesFile=", "check-ignore", "--no-index", "-v", "-z", "--stdin",
-                data=b"".join(b"./" + os.fsencode(name) + b"\0" for name in names), env=env, missing_ok=True).split(b"\0")
+    try:
+        found = git(root, "-c", "core.excludesFile=", "check-ignore", "--no-index", "-v", "-z", "--stdin",
+                    data=b"".join(b"./" + os.fsencode(name) + b"\0" for name in names), env=env, missing_ok=True).split(b"\0")
+    except Refused:     # One name below a link or in a submodule: check-ignore refuses the complete list. ls-files names no source.
+        found = git(root, "ls-files", "--cached", "--ignored", "--exclude-per-directory=.gitignore", "-z", env=env).split(b"\0")
+        return dict.fromkeys(set(map(os.fsdecode, found)) & set(names), ".gitignore")
     return {os.fsdecode(name[2:]): os.fsdecode(source) for source, _, pattern, name in zip(*[iter(found)] * 4)
             if PurePosixPath(os.fsdecode(source)).name == ".gitignore" and not pattern.startswith(b"!")}
 
@@ -308,7 +332,8 @@ def left_out(root, names, base, env=None, ignored=None):
         if not found:
             break
         if commit == base or git(root, "rev-parse", "--verify", "-q", commit, missing_ok=True):
-            held = git(root, "--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", commit, "--", *found, env=env)
+            # All names of the commit: thousands of names do not fit into the arguments of a command.
+            held = git(root, "ls-tree", "-r", "-z", "--name-only", commit, env=env)
             for name in held.split(b"\0"):
                 found.pop(os.fsdecode(name), None)
     return found
@@ -320,9 +345,14 @@ def _left_out_warning(root, name, source, *, blob="", staged=False):
                 + (f" The staged content differs from the disk: git cat-file -p {blob} shows it." if blob else ""))
 
 
-def staged_rows(root, base, env=None):
-    """The status and the name of each staged file."""
-    fields = git(root, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-status", "-z", base, "--", env=env).split(b"\0")
+def _change(base, commit):
+    """The arguments of git diff for the change from base to the index or to a commit."""
+    return [base, commit] if commit else ["--cached", base]
+
+
+def staged_rows(root, base, env=None, commit=None):
+    """The status and the name of each file that the index, or the given commit, changes against base."""
+    fields = git(root, "diff", "--no-ext-diff", "--no-renames", "--name-status", "-z", *_change(base, commit), "--", env=env).split(b"\0")
     return [(status.decode(), os.fsdecode(name)) for status, name in zip(*[iter(fields)] * 2)]
 
 
@@ -335,16 +365,12 @@ def take_out_ignored(root, base, env=None):
     if not out:
         return rows, [], ignored
     # The object ID of a staged content that the disk does not hold: without it, nobody finds this content again.
-    changed = git(root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-renames", "--no-abbrev", "--raw", "-z", "--", *out, env=env).split(b"\0")
+    changed = git(root, "diff", "--no-ext-diff", "--no-renames", "--no-abbrev", "--raw", "-z", env=env).split(b"\0")
     blobs = {os.fsdecode(name): row.split()[2].decode() for row, name in zip(*[iter(changed)] * 2)}
-    for attempt in range(20):
-        try:
-            git(root, "update-index", "--force-remove", "-z", "--stdin", env=env,
-                data=b"".join(os.fsencode(name) + b"\0" for name in out))
-            break
-        except Refused:         # Another Git command, for example git status, holds the lock of the index for a moment.
-            time.sleep(0.1)
-    else:
+    try:
+        change_index(root, "update-index", "--force-remove", "-z", "--stdin", env=env,
+                     data=b"".join(os.fsencode(name) + b"\0" for name in out))
+    except Refused:
         return rows, [dict(file=name, reason=f"{source} names it, and Git could not take it out of the index. The file stays "
                            "in the commit.") for name, source in out.items()], {}
     index = (env or os.environ).get("GIT_INDEX_FILE", "")
@@ -355,15 +381,16 @@ def take_out_ignored(root, base, env=None):
             {name: source for name, source in ignored.items() if name not in out})
 
 
-def staged_warnings(root, base, rows, ignored, env=None):
-    """Warn about the files and the added lines of a commit that stay in it. ignored maps each ignored file to its .gitignore."""
+def staged_warnings(root, base, rows, ignored, env=None, commit=None, merged=()):
+    """Warn about the files and the added lines that stay in a commit: the index, or the given commit with its merged parents.
+    ignored maps each ignored file to its .gitignore."""
     present = [(status, name) for status, name in rows if status != "D"]
-    merging = present and git(root, "rev-parse", "--verify", "-q", "MERGE_HEAD", missing_ok=True)
-    if merging:
+    if not commit and git(root, "rev-parse", "--verify", "-q", "MERGE_HEAD", missing_ok=True):
+        merged = ("MERGE_HEAD",)
+    for other in merged:
         # The other branch already holds the files that equal its version.
-        own = set(git(root, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", "-z", "MERGE_HEAD", "--",
-                      env=env).split(b"\0"))
-        present = [row for row in present if os.fsencode(row[1]) in own]
+        own = {name for _, name in staged_rows(root, other, env, commit)}
+        present = [row for row in present if row[1] in own]
     if not present:
         return []
     warnings = []
@@ -374,11 +401,11 @@ def staged_warnings(root, base, rows, ignored, env=None):
             reason = "Git does not track this settings file yet, and it can hold private values" if name == ".env" else path_reason(name)
             if reason:
                 warnings.append(dict(file=name, reason=reason + ". The file stays in the commit."))
-    changes = git(root, "-c", "core.quotePath=false", "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames",
-                  "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", base, "--", env=env)
+    changes = git(root, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                  "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", *_change(base, commit), "--", env=env)
     places, names = {}, {name for _, name in present}
     for name, number, reason in private_lines(changes.decode("utf-8", "surrogateescape"), root):
-        if not merging or name in names:
+        if not merged or name in names:
             places.setdefault((name, reason), []).append(number)
     return warnings + [dict(file=name, lines=lines, reason=reason + ". The line stays in the commit.")
                        for (name, reason), lines in places.items()]
@@ -488,6 +515,16 @@ def _same_tree(root, commit, expected_tree, message):
         raise WrittenError("Git wrote an object that differs from the review; preserve it for inspection")
 
 
+def _own_commit(root, base, tree, message):
+    """The commit on base with this tree and this message, or None. Another writer can commit before it or after it."""
+    for row in git(root, "rev-list", "--parents", base + "..HEAD").decode().splitlines():
+        commit, *parents = row.split()
+        if parents == [base]:
+            _same_tree(root, commit, tree, message)
+            return commit
+    return None
+
+
 def _hook_program(path, commands):
     path.write_text("#!/bin/sh\n" + "\n".join(commands) + "\n", encoding="utf-8")
     path.chmod(0o700)
@@ -499,11 +536,13 @@ def hook_text(name, root):
     command = [str(program)]
     if program.is_relative_to(root / ".engineering-skills" / "runtime") and launcher.is_file():
         command = [str(launcher), "harness/commit_service.py"]      # An update of the project changes the runtime folder.
-    body = f"""earlier="$(dirname "$0")/{name}.project"
+    check, end = HOOKS[name]
+    body = f"""earlier="${{0%/*}}/{name}.project"
 if [ -x "$earlier" ]; then "$earlier" "$@" || exit $?; fi
+{end}
 python={shlex.quote(sys.executable)}
 [ -x "$python" ] || python=python3
-ENGINEERING_SKILLS_COMMIT_PID=$PPID "$python" -E -S -B {shlex.join(command)} {HOOKS[name]}
+ENGINEERING_SKILLS_COMMIT_PID=$PPID "$python" -E -S -B {shlex.join(command)} {check}
 code=$?
 [ "$code" -eq {STOP} ] && exit 1
 [ "$code" -eq 0 ] || echo "WARNING {name} hook: the check has a fault (exit code $code). The commit goes on without the check." >&2
@@ -542,7 +581,7 @@ def _hook_folder(root):
 
 
 def install_commit_hook(root):
-    """Install the pre-commit hook and the commit-msg hook of one project. A hook that the project has stays, gets the name
+    """Install the hooks of HOOKS in one project. A hook that the project has stays, gets the name
     NAME.project and runs first. When one hook cannot be combined, nothing changes. Return the status and the reasons."""
     root = repo_root(root)
     folder, reason = _hook_folder(root)
@@ -625,33 +664,47 @@ def _commit_options():
 
 
 def check_staged_hook():
-    """The pre-commit hook: take each new ignored file out of the commit and warn about the rest."""
+    """The pre-commit hook: take each new ignored file out of the commit."""
     root = Path.cwd()           # Git starts a hook in the top folder of the worktree.
     base = _hook_base(root)
-    rows, warnings, ignored = take_out_ignored(root, base)
-    show_warnings(warnings)     # At once: a later fault must not hide that a file is absent from the commit.
+    rows, warnings, _ = take_out_ignored(root, base)
+    show_warnings(warnings)
     if warnings and not rows and not git(root, "rev-parse", "--verify", "-q", "MERGE_HEAD", missing_ok=True):
         # Git makes an empty commit here. Only these options ask for a commit without a file.
         if not re.search(r"\s--(?:am[end]*|allow-empty)(?:\s|$)", _commit_options()):
             raise HookStop(".gitignore names each staged file, so no file is left for the commit.")
-    show_warnings(staged_warnings(root, base, rows, ignored))
+
+
+def check_commit_hook():
+    """The post-commit hook: warn about the files, the lines and the message of the finished commit. Git holds no lock now."""
+    root = Path.cwd()
+    parents = git(root, "rev-list", "--parents", "-1", "HEAD").decode().split()[1:]
+    base = parents[0] if parents else git(root, "hash-object", "-t", "tree", "--stdin", data=b"").decode().strip()
+    rows = staged_rows(root, base, commit="HEAD")
+    show_warnings(staged_warnings(root, base, rows, ignored_files(root, [name for status, name in rows if status != "D"]),
+                                  commit="HEAD", merged=parents[1:]))
+    text = git(root, "log", "-1", "--no-show-signature", "--encoding=UTF-8", "--format=%B").decode("utf-8", "replace")
+    # Git writes the list of the conflicts of a merge as comment lines.
+    value = "\n".join(line for line in text.split("\n") if not line.startswith("#")).strip("\n")
+    # A commit without a file can be a new message for an earlier commit, so its subject names no checkpoint here.
+    show_warnings(message_warnings(value, root=root) if rows else
+                  [dict(file="commit message", reason=reason) for reason in form_findings(value, root=root)])
 
 
 def check_hook(root, message_file):
-    """The commit-msg hook: warn about the message. A protected README edit needs the local decision of the owner."""
+    """The commit-msg hook: a protected README edit needs the local decision of the owner."""
     root = Path(root or Path.cwd()).resolve()
     base = _hook_base(root)
     message = message_file.read_bytes()
     raw_paths = git(root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, "--")
     paths = [os.fsdecode(name) for name in raw_paths.split(b"\0") if name]
-    # Git removes the comment lines of an editor and the text after its cut line later.
-    text = re.split(r"(?m)^# -+ >8 -+$", message.decode("utf-8", "replace"))[0]
-    value = "\n".join(line for line in text.split("\n") if not line.startswith("#")).strip("\n")
-    # A commit without a file can be a new message for an earlier commit, so its subject names no checkpoint here.
-    show_warnings(message_warnings(value, root=root) if paths else
-                  [dict(file="commit message", reason=reason) for reason in form_findings(value, root=root)])
     if "README.md" not in paths:
         return
+    for commit in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD"):
+        # A pull or a merge brings the text that the integrated commit already holds. Nobody edits it here.
+        if (git(root, "rev-parse", "--verify", "-q", commit, missing_ok=True)
+                and not git(root, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", commit, "--", "README.md")):
+            return
     entries = git(root, "ls-files", "--stage", "-z")
     try:
         readme_approval(root, base, paths)
@@ -660,7 +713,7 @@ def check_hook(root, message_file):
         try:
             _confirm_readme_owner("approve " + proof[:16] + "-" + secrets.token_hex(4))
         except Refused as error:
-            raise HookStop(str(error)) from error
+            raise HookStop(f"README.md is in this commit: {error}. A commit without README.md needs no confirmation.") from error
         # The confirmation covers exactly the content that the owner read.
         if (git(root, "rev-parse", "HEAD").decode().strip() != base or git(root, "ls-files", "--stage", "-z") != entries
                 or message_file.read_bytes() != message):
@@ -718,14 +771,16 @@ def _commit_staged(root, candidate, value, *, env=None):
                 "commit", "--cleanup=verbatim", *flags, "-F", "-",
                 data=(value + "\n").encode(), env=identity(env))
     except Refused:
-        if git(root, "rev-parse", "HEAD").decode().strip() != candidate.base:
+        try:
+            written = _own_commit(root, candidate.base, tree, value)
+        except WrittenError:        # The commit of another writer.
+            written = None
+        if written:
             raise WrittenError("Git advanced HEAD during a failed commit; preserve it for inspection") from None
         raise
-    head = git(root, "rev-parse", "HEAD").decode().strip()
-    parent = git(root, "rev-parse", head + "^").decode().strip()
-    if parent != candidate.base:
+    head = _own_commit(root, candidate.base, tree, value)
+    if head is None:
         raise WrittenError("Git wrote an unexpected parent; preserve it for inspection")
-    _same_tree(root, head, tree, value)
     return head
 
 
@@ -760,8 +815,27 @@ def commit_paths(root, paths, message, *, warn=show_warnings):
     chosen = sorted({path_name(path) for path in paths})
     if not chosen:
         raise Refused("supply the approved files")
-    with lock(root), tempfile.TemporaryDirectory() as folder:
-        out = left_out(root, chosen, "HEAD")
+    said = []
+
+    def warn_once(rows):
+        rows = [row for row in rows if row not in said]
+        said.extend(rows)
+        warn(rows)
+
+    with lock(root):
+        for attempt in range(5):
+            base = git(root, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+            try:
+                return _commit_paths(root, base, chosen, value, warn_once)
+            except Refused:
+                # Another writer moved HEAD, and this commit is not written. The work starts again on the new HEAD.
+                if attempt == 4 or git(root, "rev-parse", "HEAD").decode().strip() == base:
+                    raise
+
+
+def _commit_paths(root, base, chosen, value, warn):
+    with tempfile.TemporaryDirectory() as folder:
+        out = left_out(root, chosen, base)
         if out:
             warnings = [_left_out_warning(root, name, source) for name, source in out.items()]
             warn(warnings)
@@ -773,18 +847,18 @@ def commit_paths(root, paths, message, *, warn=show_warnings):
         before = git(root, *query)
         if git(root, "--literal-pathspecs", "diff", "--cached", "--name-only", "-z", "--", *chosen):
             raise Refused("approved paths already have staged edits")
-        git(root, "read-tree", "HEAD", env=index)
+        git(root, "read-tree", base, env=index)
         git(root, "--literal-pathspecs", "add", "-A", "--", *chosen, env=index)
-        candidate = review_index(root, allowed=chosen, env=index)
-        rows, _, ignored = take_out_ignored(root, candidate.base, env=index)
+        candidate = review_index(root, allowed=chosen, base=base, env=index)
+        rows, _, ignored = take_out_ignored(root, base, env=index)
         warn([dict(file=name, reason="this file has no change, so the commit does not hold it")
               for name in chosen if name not in candidate.paths]
-             + staged_warnings(root, candidate.base, rows, ignored, env=index) + message_warnings(value, root=root))
+             + staged_warnings(root, base, rows, ignored, env=index) + message_warnings(value, root=root))
         head = _commit_staged(root, candidate, value, env=index)
         if git(root, *query) != before:
             raise WrittenError("Git wrote the commit and the original index changed; preserve it for inspection")
         try:
-            git(root, "--literal-pathspecs", "reset", "-q", head, "--", *chosen)
+            change_index(root, "--literal-pathspecs", "reset", "-q", head, "--", *chosen)
         except Refused:
             raise WrittenError("Git wrote the commit but the selected index entries could not refresh") from None
         return head
@@ -853,7 +927,7 @@ def _run_hook(check, *args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("verb", choices=["compose", "review", "commit", "check-message", "check-final", "check-staged", "check-hook",
-                                         "install-hook", "remove-hook"])
+                                         "check-commit", "install-hook", "remove-hook"])
     parser.add_argument("--repo", type=Path)
     parser.add_argument("--path", action="append", default=[])
     parser.add_argument("--allow-empty", action="store_true")
@@ -873,6 +947,8 @@ def main():
     args = parser.parse_args()
     if args.verb == "check-staged":
         return _run_hook(check_staged_hook)
+    if args.verb == "check-commit":
+        return _run_hook(check_commit_hook)
     if args.verb == "check-hook":
         if args.message_file is None:
             parser.error("--message-file is required")
