@@ -318,6 +318,10 @@ class Project:
             "one_database.py",
             "ingestion.py",
             "relational.py",
+            "sqlite_forms.py",
+            "project_catalog.py",
+            "collection_store.py",
+            "file_cache.py",
             "resource_store.py",
             "resource_model.py",
             "units.py",
@@ -327,6 +331,9 @@ class Project:
             "settings.py",
         ):
             shutil.copy(ROOT / "kb" / name, kb / name)
+        (runtime / "harness").mkdir()
+        for name in ("__init__.py", "checks.py"):
+            shutil.copy(ROOT / "harness" / name, runtime / "harness" / name)
         subprocess.run(
             [sys.executable, "-B", kb / "knowledge.py", "--db", kb / "engineering" / "engineering.sqlite3", "build", "--seed",
              kb / "seed.json"],
