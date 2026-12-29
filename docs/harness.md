@@ -250,6 +250,49 @@ A project can be bound to a runtime that predates the event `SubagentStart`. For
 
 `claude_code` holds `registration` (`registered`, `not registered`, `disabled by disableAllHooks` or `UNKNOWN`). The value is for one event: `UserPromptSubmit` for `/eng_sk_hook status`, and `SessionStart` for `/eng_sk_hook session status`. `claude_code` also holds `events`, which lists each registered event, and `sources` with the file, the events, the plugin and its version. `unread` names each file that the command cannot read. `host_delivery` is `UNKNOWN`: a registration does not show that Claude Code called the hook. The fields `registration` and `configured_owner` of the entry describe the Codex registration.
 
+### Command hook
+
+`harness/command_hook.py` reads each shell command of an agent before it runs. `harness/command_rules.json` holds the rules. They apply to the work in the checkout that holds the program. The installed Claude Code plugin and the Pi extension start the program.
+
+| Rule | Commands | Reply |
+|---|---|---|
+| `push` | `git push` | Stop |
+| `sudo` | `sudo` | Stop |
+| `delete-db` | A deletion, a move or an overwrite of a database file below `kb/` or `_local/`, or of `_local/project-log`: `rm`, `unlink`, `shred`, `truncate`, `mv`, `cp`, `tee`, `>`, `git rm`, `git mv`, and `git clean` with `-x` or `-X` | Stop |
+| `pip` | `pip install`, `python -m pip install` | Warning |
+| `add-all` | `git add -A`, `git add .`, `git commit -a` | Warning |
+| `discard` | `git reset --hard`, `git checkout -- PATH`, `git restore PATH`, `git clean -f`, `git stash` | Warning |
+| `branch` | `git worktree add`, `git checkout -b`, `git switch -c` | Warning |
+
+- **Warning.** The command runs. The agent gets the text one time for each rule and session. The text names the safe way.
+- **First stop.** The command does not run. The text tells the agent to go on with the other work.
+- **Second try.** The client program asks the owner. A subagent, a client without a question and a run without a terminal get one text in place of the question: go on with the other work, and name the command in the report.
+- **Fault.** The command runs.
+
+`add-all`, `discard` and `branch` apply when Git works on the checkout itself. A copy with its own `.git` gives no warning. The hook reads the folder from `cd`, `git -C` and the variables of the command.
+
+The hook finds mistakes. It is no security barrier. It does not read `bash -c "..."`, a script, a loop variable or a command of `ssh`.
+
+The owner turns the hook off with the empty file `engineering-skills/command-hook/off` in the state folder (`XDG_STATE_HOME`, default `~/.local/state`), and on again without this file. The same folder holds one empty file for each message that an agent got.
+
+Pi has no field for a warning before a command, so the warning stands at the end of the result of the command. Pi asks the owner when it has a user interface.
+
+The installer writes no file of Crush. This entry of `crush.json` starts the hook, with the path of the checkout in place of `CHECKOUT`. The documentation of Crush 0.73.0 gives the format. No run with Crush checked it:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^bash$",
+        "command": "CHECKOUT/.venv/bin/python3 -I -S CHECKOUT/harness/command_hook.py crush CHECKOUT || exit 0",
+        "timeout": 5
+      }
+    ]
+  }
+}
+```
+
 ### Suggestions for other requests
 
 The prompt hook reads English and French words of a request that no route pattern matches (`harness/requests.py`). It reads the first 40,000 characters; `suggest(text, limit)` takes another count, and `None` reads the whole text. For a longer text the result of `suggest` holds `characters_read` and `characters_total`, and the hook text gives both counts. It can add one sentence with the question type (`cause`, `design` or `value`) and at most two possible disciplines. The suggestion selects no profile and no mode, grants no permission and blocks nothing. A request without technical words gets no suggestion. `/eng_sk_hook off` removes the suggestions.
