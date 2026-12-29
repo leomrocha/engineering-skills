@@ -26,6 +26,8 @@
 - A stopped installation of a commit returns to the version before. A stop signal waits for the end of the step that writes the project runtime.
 - `scripts/package.py sections` renews the route sections and their digest after a change of a skill or a profile.
 - DreamOn consolidate keeps [one bug for each cause](docs/harness.md#one-cause-is-one-bug) with its occurrences. A run leaves out the findings about knowledge base content and the notes of reports, and `review --documented` shows them, with one entry for each cause and the ID of each finding.
+- Two prompts at the same time start [one DreamOn run](docs/harness.md), and both replies name it. A run for one finding waits for its helper and continues with the answer. The stop command ends a wait for the knowledge server, and the owner can confirm a helper question while a run waits.
+- The log entry of a failed knowledge request names the class of its error.
 - Register `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default in a [Claude Code build](installers/native/README.md). `--no-prompt-hook` leaves them out. The build also holds the program `bin/eng_sk`, the `eng_sk_*` command skills and three agent definitions.
 - Replace the registered Claude Code package with [`build.py install-claude`](installers/native/README.md). It keeps the prior source for `--restore`, restores after `SIGTERM` or `SIGHUP`, stops after an unfinished replacement and lists skipped project installations and separate skill copies.
 - Give `instructions` in the initialize reply of the [knowledge server](kb/RESOURCES.md) and mark `search_kbs`, `find_rules` and `get` with `anthropic/alwaysLoad`, so Claude Code loads these three tools without a tool search.
