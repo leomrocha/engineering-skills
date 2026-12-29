@@ -177,31 +177,77 @@ KEPT_FIELDS = ('same_cause_as', 'date')        # The logbook permits no free tex
 IDENTIFIERS = ('event_id', 'case', 'refs')      # A program compares these values.
 
 
-def without_private(event, project):
-    """Return a log entry without its private lines. A path below the home folder starts with ~, and each other private line
-    gets the text WITHHELD. The other lines stay. An identifier with private text becomes a digest, so equal identifiers
-    stay equal and different ones stay different. An ImportError names the absent privacy functions of the package."""
+TYPES = r'(?:string|str|bytes|int|integer|number|float|bool|boolean|object|array|any|none|null|true|false)'
+QUOTED = r"""(?P<sign>\\*["'`])(?:(?!(?P=sign)).)+(?:(?P=sign)|$)"""
+# A word that looks like a value: it holds a digit, a sign or a capital letter. `stale` and `read-only` do not.
+VALUE_WORD = r"""(?-i:(?=\S*[^\sa-z'’/,.;:!?)\]}"-]|\S*[a-z][.:@]\w)\S*[^\s.,;:!?)\]}"'`])"""
+KEY_FORM = re.compile(r'\b(?:eyJ|AKIA|gh[oprsu]_|github_pat_|glpat[_-]|xox[abprs]-|(?:sk|pk|rk)-)[\w.-]{6,}')
+
+
+def value_patterns(secret):
+    """The patterns of an access value after its name. secret: the pattern of the names. The group value holds the value."""
+    name = secret + r"""[\\"'`]*"""
+    typed = rf'(?:{TYPES}\s*=+\s*)?'
+    return (re.compile(name + rf"""(?P<sign_of_value>\s*[:=]+)(?!\s*{typed}\[withheld)(?!\s*{TYPES}\b[\s"'`]*(?:[.,;)\]}}]|$))\s*{typed}"""
+                       rf'(?P<value>{QUOTED}|\S.*)'),
+            re.compile(name + rf'\s+(?:is|are|was|were|est|sont)\s+(?!\[withheld)(?P<value>{QUOTED}|{VALUE_WORD}(?:\s+{VALUE_WORD})*)'),
+            re.compile(name + r'\s+(?P<value>(?=\S*\d)\S{8,})'),
+            re.compile(r'\bmysql\w*\s(?:.*?\s)?-p(?P<value>[^\s\[]\S*)'))
+
+
+def hide_values(line, patterns):
+    """Return the line with WITHHELD in place of each access value after its name. The other text of the line stays."""
+    for number, pattern in enumerate(patterns):
+        kept, place = [], 0
+        while found := pattern.search(line, place):
+            start, end = found.span('value')
+            if number == 0 and not found['sign']:
+                # A line of a settings file holds only the name and the value. In a sentence, the value ends before the next clause.
+                if not re.fullmatch(r"""[\s"'`{,>#*-]*[\w.-]*""", line[:found.start()][-200:]) or place:
+                    tight = '=' in found['sign_of_value'] and not line[found.end('sign_of_value')].isspace()
+                    end = re.compile(r'\s|$' if tight else r"""[.,;:!?)\]}"'`]+(?=\s|$)|$""").search(line, start + 1).start()
+            kept += [line[place:start], WITHHELD]
+            place = end
+        line = ''.join(kept) + line[place:]
+    return line
+
+
+def without_private(event, project, withheld=None):
+    """Return a log entry without its private values. A path below the home folder starts with ~. The text WITHHELD replaces
+    an access value after its name, a key and an email address, and the sentence around it stays. It replaces the complete line for
+    a line below the name of an access value, for a key block and for a private text without a known end. An identifier
+    with private text becomes a digest, so equal identifiers stay equal and different ones stay different. The list withheld
+    receives the field, the line and the reason of each replaced text. An ImportError names the absent privacy functions of the package."""
     if not (ROOT / 'harness/dreamon_evidence.py').is_file():
         raise ImportError('harness/dreamon_evidence.py is absent')
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from harness.dreamon_evidence import SECRET, protected_lines
-    from harness.library import LOCAL, OWN
+    from harness.library import EMAIL, LOCAL, OWN
     # A sentence that only names a secret holds no value.
-    given = re.compile(SECRET + r"""["'`]?\s*(?:[:=]|(?:is|are|was|were)\b)\s*\S|"""
-                       + SECRET.removeprefix('(?i)') + r"""\s+(?=\S*\d)\S{8}|\bmysql\w*\s(?:.*\s)?-p\S""")
-    home, texts = re.compile(re.escape(str(Path.home())) + r'(?![\w.-])'), []
+    patterns = value_patterns(SECRET)
+    home, texts, fields = re.compile(re.escape(str(Path.home())) + r'(?![\w.-])'), [], []
 
-    def visit(value, change):
+    def visit(value, change, field=''):
         if isinstance(value, str):
-            return change(value)
+            return change(value, field)
         if isinstance(value, dict):
-            return {key: visit(entry, change) for key, entry in value.items()}
-        return [visit(entry, change) for entry in value] if isinstance(value, list) else value
+            return {key: visit(entry, change, f'{field}.{key}' if field else str(key)) for key, entry in value.items()}
+        return [visit(entry, change, f'{field}[{place}]') for place, entry in enumerate(value)] if isinstance(value, list) else value
 
-    def collect(text):
+    def collect(text, field):
         texts.append(home.sub('~', text))
+        fields.append(field)
         return text
+
+    def private_lines(texts):
+        found = {}
+        # `token: str.` ends a sentence. With a comma, the check of the package reads the type name.
+        texts = [re.sub(rf'(?i)(:\s*{TYPES})\.(?=\s|$)', r'\1,', text) for text in texts]
+        for row in private_text({str(index): text for index, text in enumerate(texts)}, project):
+            if row['rule'] not in places:
+                found.setdefault((int(row['file']), row['line']), row['rule'])
+        return found
 
     open_fields = {key: value for key, value in event.items() if key not in KEPT_FIELDS + IDENTIFIERS}
     visit(open_fields, collect)
@@ -210,19 +256,30 @@ def without_private(event, project):
     visit(identifiers, collect)
     # A path of the project says where the fault is. The review of an extract decides on a network address.
     places = (LOCAL, OWN, 'the name of the project folder', 'a network address')
-    found = {(int(row['file']), row['line']) for row in private_text(
-        {str(index): text for index, text in enumerate(texts)}, project) if row['rule'] not in places}
-    cleaned = []
+    found, reasons, rows = private_lines(texts), {}, []
     for index, text in enumerate(texts):
         lines = text.split('\n')
-        hidden = {line for place, line in found if place == index} | protected_lines(lines)
-        cleaned.append('\n'.join(WITHHELD if number in hidden or given.search(line) else line
-                                 for number, line in enumerate(lines, 1)))
+        below = protected_lines(lines)
+        for number, line in enumerate(lines, 1):
+            rule = found.get((index, number))
+            changed = WITHHELD if number in below else hide_values(line, patterns)
+            if rule and changed != WITHHELD:
+                changed = EMAIL.sub(WITHHELD, KEY_FORM.sub(WITHHELD, changed))
+            if changed != line:
+                reasons[index, number] = rule or ('a line below the name of an access value' if number in below else 'an access value')
+            lines[number - 1] = changed
+        rows.append(lines)
+    # A private text that no pattern finds alone takes its complete line.
+    for (index, number), rule in (private_lines(['\n'.join(lines) for lines in rows]) if found else {}).items():
+        rows[index][number - 1], reasons[index, number] = WITHHELD, rule
+    cleaned = ['\n'.join(lines) for lines in rows]
+    if withheld is not None:
+        withheld.extend(dict(field=fields[index], line=number, reason=rule) for (index, number), rule in sorted(reasons.items()))
     for index in range(first, len(texts)):
         if cleaned[index] != texts[index]:
             cleaned[index] = 'withheld-' + digest(texts[index].encode())[:16]
     rest = iter(cleaned)
-    return {**event, **visit(open_fields, lambda text: next(rest)), **visit(identifiers, lambda text: next(rest))}
+    return {**event, **visit(open_fields, lambda *_: next(rest)), **visit(identifiers, lambda *_: next(rest))}
 
 
 def refuse_private(files, project, terms, accept):

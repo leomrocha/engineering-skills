@@ -35,8 +35,8 @@ def now():
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def without_private(event):
-    """The entry without its private text. A copy of this skill without the privacy functions of the package keeps the entry."""
+def without_private(event,withheld=None):
+    """The entry without its private values. The list withheld receives the place of each one. A copy of this skill without the privacy functions of the package keeps the entry."""
     path=Path(__file__).resolve().with_name('share.py')
     if not path.is_file():
         return event
@@ -47,7 +47,7 @@ def without_private(event):
         sys.modules[spec.name]=module
         spec.loader.exec_module(module)
     try:
-        return module.without_private(event,Path.cwd())
+        return module.without_private(event,Path.cwd(),withheld)
     except ImportError:
         return event
 
@@ -311,12 +311,14 @@ class Store:
     def append(self, event, reader, collected=None):
         """Save one entry. `collected` is the position of a capture file, and one write stores it with the cursor."""
         validate_event(event)
-        event=without_private(event)
+        withheld=[]
+        event=without_private(event,withheld)
+        warning=dict(withheld=withheld) if withheld else {}
         key=event.get('event_id')
         previous=self.state.get('last_event',{})
         if key and key==previous.get('id'):
             check(previous['sha256']==digest(encode(event)),'retry event differs')
-            return previous['receipt']
+            return dict(previous['receipt'],**warning)
         row=dict(event, date=now())
         n=self.state['active']
         c=self.state['cursors'][seg(n)]
@@ -350,7 +352,7 @@ class Store:
             self.state['objects'][object_name]=len(original)
         self.save()
         self.finish_append(False)
-        return dict(ref=f'{n}:{ordinal}',active=name,tokens=tokens,payload=object_name)
+        return dict(ref=f'{n}:{ordinal}',active=name,tokens=tokens,payload=object_name,**warning)
 
     def finish_append(self, recovering):
         intent=self.state['intent']

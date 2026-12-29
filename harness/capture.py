@@ -38,9 +38,9 @@ def logbook():
     return _program("engineering_skills_logbook", LOGBOOK)
 
 
-def without_private(entry, project):
-    """Return a log entry without its private lines."""
-    return _program("engineering_skills_share", LOGBOOK.with_name("share.py")).without_private(entry, project)
+def without_private(entry, project, withheld=None):
+    """Return a log entry without its private values. The list withheld receives the field, the line and the reason of each one."""
+    return _program("engineering_skills_share", LOGBOOK.with_name("share.py")).without_private(entry, project, withheld)
 
 
 def _file(path, data):

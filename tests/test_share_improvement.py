@@ -143,6 +143,46 @@ class ShareTests(unittest.TestCase):
         self.assertEqual(row['text'].splitlines()[-2:], ['The report names no password in its text.', 'The file ~/pump.py:12 holds the limit.'])
         self.assertEqual((row['cause'], row['event_id']), ('The limit is absent', 'e1'))
 
+    def test_a_sentence_that_names_a_secret_stays_complete(self):
+        for text in ('The token is stale after a refresh, so the test fails.', 'The secret is absent in the settings.',
+                     'The access key was renamed.', 'The type is token: str.', 'The tokens are read-only.'):
+            with self.subTest(text=text):
+                withheld = []
+                self.assertEqual(share.without_private(dict(text=text), self.project, withheld)['text'], text)
+                self.assertEqual(withheld, [])
+
+    def test_only_the_value_after_the_name_leaves_the_entry(self):
+        word, value, gone = 'pass' + 'word', 'hunter27', share.WITHHELD
+        for text, expected in (
+                (f'The {word} is {value}, and the pump stops.', f'The {word} is {gone}, and the pump stops.'),
+                (f'The {word} is ZEBRA today.', f'The {word} is {gone} today.'),
+                (f'The call used {word}={value} and the server refused it.', f'The call used {word}={gone} and the server refused it.'),
+                (f'Run it with --{word} {value} again.', f'Run it with --{word} {gone} again.'),
+                (f'{{"{word}": "two {value}", "user": "bob"}}', f'{{"{word}": {gone}, "user": "bob"}}'),
+                (f'{word}: correct horse {value}', f'{word}: {gone}'), (f'token: str = "{value}"', f'token: str = {gone}'),
+                (f'Stop\n{word}:\n{value}\n\nEnd', f'Stop\n{word}:\n{gone}\n\nEnd'),
+                (f'Write to {value}@plant-otter.org now.', f'Write to {gone} now.'),
+                (f'postgresql://user:{value}@host/db is down.', gone),
+                (f'-----BEGIN ' + f'PRIVATE KEY-----\n{value}\n-----END ' + 'PRIVATE KEY-----\nEnd', f'{gone}\n{gone}\n{gone}\nEnd')):
+            with self.subTest(text=text):
+                withheld = []
+                entry = share.without_private(dict(text=text), self.project, withheld)
+                self.assertEqual(entry['text'], expected)
+                self.assertEqual({row['field'] for row in withheld}, {'text'})
+                self.assertEqual(share.without_private(entry, self.project), entry)       # Two programs filter one entry.
+
+    def test_the_reply_of_append_names_each_changed_field(self):
+        logbook, word = SKILL / 'logbook.py', 'pass' + 'word'
+        self.call(self.project / 'log', 'init', program=logbook)
+        event = dict(author='tester', kind='failure', text='The pump stops.\nThe ' + word + ' is hunter27.', event_id='e1',
+                     refs=dict(request=f'{word}=hunter27'))
+        for _ in range(2):
+            reply = self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(event))
+            self.assertEqual([(row['field'], row['line']) for row in reply['withheld']], [('text', 2), ('refs.request', 1)])
+            self.assertNotIn('hunter27', json.dumps(reply))
+        reply = self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(dict(author='tester', kind='failure', text='The token is stale.')))
+        self.assertNotIn('withheld', reply)
+
     def test_an_identifier_of_the_project_log_holds_no_private_text(self):
         (Path(self.env['HOME']) / '.gitconfig').write_text('[user]\n\tname = Marga Quillfeather\n')
         logbook, secret, address = SKILL / 'logbook.py', 'violet-' + 'tractor', 'marga' + '@plant-otter.org'
