@@ -23,6 +23,7 @@ from functools import cache, partial
 
 from catalog_ranking import UNSPACED_SCRIPT, asked, quantities
 from file_cache import file_value
+from word_rules import WORD, _normalize
 
 INDEX_VERSION = "6"
 # The version of each index format. A build without a format keeps the format of its index file, and a new file gets 'full'.
@@ -39,13 +40,6 @@ FIELDS = ("identifier", "title", "body", "alias", "subject")
 ANNOTATION_STATUSES = {'source_reported','measured','calculated','assumed','verified','unresolved','unknown'}
 
 
-def _normalize(value: str) -> str:
-    if value and value.isascii():
-        return " ".join(value.lower().split())
-    value = unicodedata.normalize("NFKD", value or "").casefold()
-    return " ".join("".join(c for c in value if not unicodedata.combining(c)).split())
-
-
 def register_normalized(db):
     """Give the SQL function normalized(), the form in which the search index compares texts. NULL stays NULL."""
     try:
@@ -56,7 +50,7 @@ def register_normalized(db):
     db.create_function("normalized", 1, lambda value: None if value is None else _normalize(str(value)), deterministic=True)
 
 
-WORD = re.compile(r"[^\W_]+")
+REST_SECONDS = 2.0      # the time for the matches that a server collection gives after the time limit of a search
 LANGUAGE_TAG = r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*"      # BCP 47
 # The word rules of the mode auto, in their order. A match keeps the first rule that it satisfies.
 TYPED, SUBJECT, BEGINNINGS, ANY = 'all typed words', 'all subject words', 'word beginnings', 'any subject word'
@@ -516,7 +510,7 @@ def name_rows(source, name, keys, ranges=()):
 
     None means that the index has no such rows for the present state of the source, for example an index of an earlier build.
     """
-    if source.in_transaction: return None
+    if source.in_transaction or hasattr(source,'open_index'): return None      # a server collection has an index on its table of the forms
     index,_=_open_index(source)
     if index is None: return None
     try:
@@ -717,6 +711,7 @@ def build_index(source_path: str | Path, index_path: str | Path | None = None, f
 
 def _open_index(source: sqlite3.Connection, stale: bool=False):
     """Open the search index of a source. stale=True also returns an index that is older than its source."""
+    if hasattr(source,'open_index'): return source.open_index(),'ready'        # a server collection (kb/postgres_search.py)
     filename=source.execute("PRAGMA database_list").fetchone()[2]
     if not filename or filename==":memory:": return None,'missing'
     index=None
@@ -802,7 +797,12 @@ def near_terms(index: sqlite3.Connection, word: str, maximum: int, stopped=None)
 
     An edit inserts, removes or replaces a letter, or exchanges two adjacent letters. The terms are sorted. When a beginning
     is too far from the word, the walk continues after the last term with this beginning, so it reads a small part of a large
-    vocabulary. The walk ends early when stopped() is true: the caller looks at stopped() again."""
+    vocabulary. The walk ends early when stopped() is true: the caller looks at stopped() again. The index of a server gives the
+    terms that can be near, in one read."""
+    if hasattr(index,'near_words'):
+        for term,_ in index.near_words(word,maximum):
+            if (distance:=_edit_distance_one_transposition(word,term))<=maximum: yield term,distance
+        return
     size, far = len(word), maximum + 1
 
     def following(before, row, last):
@@ -1143,6 +1143,8 @@ def _open_layers(source):
 
 def read_changes(source):
     """Read the changed records of a source with an older index, so that the next query finds them in memory."""
+    if hasattr(source, 'open_index'):       # the triggers of a server keep its index equal to its records
+        return
     index = _open_layers(source)[0]
     if index is not None:
         index.close()
@@ -1179,11 +1181,12 @@ class Hits:
         literal = _normalize(self.term.replace('*', '').replace('?', ''))
         result = {}
         try:
+            known = index.texts([row[1] for row in rows]) if hasattr(index, 'texts') else None      # a server gives the texts in one read
             for layer, rowid, kind, ident, revision, _ in rows:
                 if layer and changes is None:
                     continue
                 with changes.reader() if layer else nullcontext(index) as texts:
-                    values = texts.execute(
+                    values = known.get(rowid) if known is not None else texts.execute(
                         'SELECT identifier,title,body,alias,subject FROM search_fts WHERE rowid=?', (rowid,)).fetchone()
                 if values is None:
                     continue
@@ -1374,18 +1377,51 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
     """
     started=time.monotonic()
     validate_annotation_filters(args.get('annotation_filters',{}))
-    index,state,changed=_open_layers(source) if changes else (*_open_index(source),None)
-    if index is None:
-        return Hits(),dict(kb=alias,index=state,count=0,reason='search index is '+state)
     cancel_event=args.get('_cancel_event')
     stopped=lambda: bool((deadline is not None and time.monotonic()>deadline) or
                          (cancel_event is not None and cancel_event.is_set()))
+    try:
+        index,state,changed=_open_layers(source) if changes else (*_open_index(source),None)
+    except sqlite3.OperationalError as error:       # the time ended before a server collection of an earlier program had its word index
+        if str(error)!='interrupted' or not stopped(): raise
+        cancelled=cancel_event is not None and cancel_event.is_set()
+        return Hits(),dict(kb=alias,index='cancelled' if cancelled else 'deadline-exceeded',outcome='incomplete',count=0,has_more=False,
+                           reason='search cancelled' if cancelled else 'search deadline reached: the collection has no stored word index, and each call '
+                           'makes one. The next kb/collection_load.py load gives the collection its word index',elapsed_ms=(time.monotonic()-started)*1000)
+    if index is None:
+        return Hits(),dict(kb=alias,index=state,count=0,reason='search index is '+state)
+    rows=[];rules={};tokens={};steps=[];filters=[];params=[];filter_only=False;channel=mode=term=None
     def failed(reason=None):
         cancelled=cancel_event is not None and cancel_event.is_set()
+        if not cancelled and not reason and hasattr(index,'first_found') and channel=='fts' and not filter_only and '_records' not in args:
+            return found_so_far()
         return Hits(),dict(kb=alias,index='cancelled' if cancelled else 'unavailable' if reason else 'deadline-exceeded',
                            outcome='incomplete',count=0,has_more=False,
                            reason='search cancelled' if cancelled else reason or 'search deadline reached',
                            elapsed_ms=(time.monotonic()-started)*1000)
+    def found_so_far():
+        """The matches that a server gave before the time limit, or without them the first records of a word rule, in the order of their numbers."""
+        found,own,end=list(rows or ()),dict(rules),time.monotonic()+REST_SECONDS
+        index.set_progress_handler(lambda: int(time.monotonic()>end or cancel_event is not None and cancel_event.is_set()),1000)
+        total=None
+        try:
+            total=index.total()[0]
+            for rule,groups in () if found else steps or [(None,[[(word,False)] for word in dict.fromkeys(WORD.findall(_normalize(term)))])]:
+                numbers=index.first_found(groups)
+                if not numbers: continue
+                held=' AND '.join(['m.rowid IN (SELECT value FROM json_each(?))',*filters])
+                for row in index.execute('SELECT m.rowid,m.kind,m.ident,m.revision,0.0 FROM search_meta m WHERE '+held,(json.dumps(numbers),*params)):
+                    found.append((0,*row))
+                    if rule: own[row[1:4]]=rule
+                if found:
+                    if rule: tokens[rule]=[word for group in groups for word,_ in group]
+                    break
+        except sqlite3.OperationalError as error:
+            if str(error)!='interrupted': raise
+        return Hits(found,mode,term,tokens or WORD.findall(_normalize(term)),own),dict(kb=alias,index='deadline-exceeded',outcome='incomplete',
+            count=len(found),counted=len(found),has_more=False,elapsed_ms=(time.monotonic()-started)*1000,
+            reason=f'search deadline reached: the reply holds the {len(found)} matches found until the time limit'+
+                   (f' in a collection of {total} records' if total is not None else '')+', and their order is incomplete')
     index.set_progress_handler(lambda: int(stopped()),1000)
     def reader(number):
         return changed.reader(stopped) if number else nullcontext(index)
@@ -1627,8 +1663,7 @@ def match_keys(source: sqlite3.Connection, alias: str, args: dict, deadline: flo
         # The loop over the word rules reads the matches of a question.
         rows=[] if (mode=='question' or chosen is not None) and channel=='fts' else answer(sql,values,ranked,scan)
         if rows is None: return failed()
-        common={}
-        rules={};counts={};omitted=[];tokens={}        # rules: the first rule of each match
+        common={};counts={};omitted=[]        # rules: the first rule of each match
         def add(rule,new):
             """Append the matches that no earlier rule gave."""
             before=len(rows)

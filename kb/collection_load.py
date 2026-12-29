@@ -181,13 +181,16 @@ def staged_copy(session):
 
 def new_schema(session, state):
     """An empty schema for a copy of the collection, inside the transaction of the caller."""
+    from postgres_search import schema_text
     from postgres_writer import FUNCTIONS, STATE_TABLES, form, quoted, short
+    from psycopg import sql
     base = 'kb_' + short(session.collection)
     rows = session.run("SELECT nspname::text AS name FROM pg_namespace WHERE left(nspname, 16)=%s", [base + '_'])
     schema = f"{base}_{max([int(row['name'][16:]) for row in rows if row['name'][16:].isdigit()], default=0) + 1}"
     session.run(form('CREATE SCHEMA {}', quoted(schema)))
     session.run(form(STATE_TABLES, quoted(schema)))
     session.run(form(FUNCTIONS, quoted(schema)))
+    session.run(form(schema_text(), quoted(schema), sql.Literal(schema)))
     session.run(form('INSERT INTO {} VALUES(%s,%s,%s)', qualified(session, 'kb_copy')), [schema, session.collection, state])
     session.enter(schema)
     return schema
@@ -375,6 +378,7 @@ def stage(target, path, *, batch_rows=BATCH_ROWS, error_log=None, media_root=Non
                     session.run("INSERT INTO kb_state VALUES(%s,'sqlite',0,'')", [target.collection])
                     for table in tables.values():
                         writer.create_table(session, table)
+                    writer.apply_rules(session, tables)
                     write_origin(session, origin)
             left += writer.absent_checks(session, tables)
             session.generation = 'stage-0'
@@ -398,14 +402,12 @@ def missing_indexes(tables, origin):
 def finish_stage(session, tables, origin):
     """Write the search texts and the plain indexes of a staged copy, and mark it complete."""
     import postgres_writer as writer
+    from postgres_search import fill_texts
     from sqlite_forms import server_name
     db = writer.ServerConnection(session)
     with session.transaction():
         write_origin(session, origin)
-        session.run('TRUNCATE kb_search_text')
-        session.run('DROP INDEX kb_search_text_record')
-        session.parts(writer.quoted('kb_search_text'), ('kind', 'id', 'field', 'text'), writer.search_texts(db.execute))
-        session.run('CREATE INDEX kb_search_text_record ON kb_search_text(kind, id)')
+        fill_texts(session, writer.search_texts(db.execute))
         held = {row['name'] for row in session.run('SELECT indexname::text AS name FROM pg_indexes WHERE schemaname=%s', [session.schema])}
         for kind, name, sql, _, _ in origin:
             index = writer.plain_index(session.schema, tables, sql) if kind == 'index' and server_name(name) not in held else None
@@ -476,15 +478,16 @@ def compare_table(session, rows, refused, differences):
 
 def compare_texts(session, server, search_texts, differences):
     """Compare kb_search_text with the texts of the records of the server. Return the count of the compared kinds."""
-    from postgres_writer import PAGE, SEARCHED
+    from postgres_search import PAGE, SEARCHED, TEXT_COLUMNS, Text
     kinds = 0
     for kind, (table, key) in SEARCHED.items():
         if table not in server.tables:
             continue
         kinds += 1
         for page in server.key_pages(table, key, PAGE):
-            wanted = set(search_texts(server.execute, {kind: page}))
-            stored = [tuple(row.values()) for row in session.run('SELECT kind,id,field,text FROM kb_search_text WHERE kind=%s AND id=ANY(%s)', [kind, page])]
+            wanted = {row._replace(origin=tuple(row.origin or ())) for row in search_texts(server.execute, {kind: page})}
+            stored = [Text(**dict(row, origin=tuple(row['origin'] or ()))) for row in session.run(
+                f"SELECT {','.join(TEXT_COLUMNS)} FROM kb_search_text WHERE kind=%s AND id=ANY(%s)", [kind, page])]
             if len(stored) != len(wanted) or set(stored) != wanted:
                 wrong = min(row[1] for row in wanted.symmetric_difference(stored) or stored)
                 differences.append(f'kb_search_text: the texts of the records of the kind {kind} differ, for example {wrong}')

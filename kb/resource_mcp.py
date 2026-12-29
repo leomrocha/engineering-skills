@@ -279,7 +279,7 @@ def case_query(db, name, args, revision, today=None):
     if limit < 1 or offset < 0:
         raise ValueError('limit must be positive and offset must be nonnegative')
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
-    copy = getattr(db, 'case', None)         # the working copy of a server collection gives its own connection
+    copy = getattr(db, 'case', None)         # a server collection gives its own connection
     if before is None or not (file or copy):
         raise ValueError('database revision unavailable, repeat the call')
     request = {key: value for key, value in args.items() if key not in ('limit', 'offset', 'snapshot')}

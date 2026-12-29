@@ -1063,7 +1063,7 @@ def changed_since_run(db):
     run = last_run(db)
     if run is None:
         return dict(state='no run', as_of=None, reasons=['no reasoning run'], facts=[], rules=[], withdrawals=[])
-    if getattr(db, 'limited', False):       # a working copy without the records that the server hides from this identity
+    if getattr(db, 'limited', False):       # a server collection without the records that the server hides from this identity
         return dict(state='unknown', as_of=run['as_of'], reasons=['the identity cannot open each record of the run'], facts=[], rules=[], withdrawals=[])
     later = {}
     for name, sql in (('facts', "SELECT fact_id FROM kb_fact WHERE origin='asserted' AND _last_updated_at>? ORDER BY 1"),

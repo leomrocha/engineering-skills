@@ -2,7 +2,7 @@
 from array import array
 from base64 import b64decode
 from collections import OrderedDict, deque
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext, suppress
 from decimal import Decimal
 from fractions import Fraction
 from heapq import heappop, heappush
@@ -27,6 +27,7 @@ from file_cache import file_value, ordered_rows
 from reasoning import DERIVED_MARKS, ProofReader
 from resource_store import RELATIONS
 from search_index import LANGUAGE_TAG, WORD, _cache_path, _normalize, language_condition, register_normalized
+import search_index
 import search_recovery
 from settings import count_limit
 
@@ -617,7 +618,7 @@ def ordered_rules(db, term, revision):
     if not settings['vectors'] or not revision or not file or not term.strip():
         rules = rule_search.read_rules(db)
         return [rules[number] for number in rule_search.reading_order(rules, term)], (
-            'vector search is OFF' if not settings['vectors'] else rule_search.COPY_VECTORS if hasattr(db, 'word_index') else 'the request or the source gives no vector order')
+            'vector search is OFF' if not settings['vectors'] else rule_search.COPY_VECTORS if hasattr(db, 'open_index') else 'the request or the source gives no vector order')
     name = rule_search.choice(file)
     rules, vectors, _ = rule_search._prepared(db, file, revision, None, name)
     reason = vectors if isinstance(vectors, str) else 'on'
@@ -1088,8 +1089,6 @@ INDEX_ACTIONS = {
     'exact-order-incomplete': 'Repeat the query with one alias in sources and with one record kind in kinds.',
     'postgresql': None,                 # reason names the cause and the value that a server collection does not support
     'deadline-exceeded': None,          # search_bounded names the found matches and the query without a time limit
-    'word-count-incomplete': ('Repeat the same query: the server process continues the count. The same query with time_limit 0 waits for '
-                              'its end. A new process starts the count again.'),
     'discovery-unavailable': 'Select a source with discovery records from list_kbs.',
     'semantic-unavailable': 'Repeat the query with mode auto, exact, phrase, prefix, substring, wildcard or typo.',
     'semantic-off': 'The operator runs "eng_sk /eng_sk_vectors on". Until then, repeat the query with mode auto.',
@@ -1122,8 +1121,6 @@ def index_action(state):
         return None
     if index == 'stale-with-changes':
         return ('No step is necessary for this query. The offline build makes the index current: ' + INDEX_BUILD)
-    if 'word-count-incomplete' in state.get('indexes', []):
-        return INDEX_ACTIONS['word-count-incomplete']
     causes = state.get('index_causes') or ([state['index_cause']] if state.get('index_cause') else [])
     unbuilt = {'missing', 'unavailable'} if 'stale-with-changes' in state.get('indexes', []) else {
         'missing', 'stale', 'unavailable'}
@@ -1131,9 +1128,9 @@ def index_action(state):
         return ('Build the search index file offline after authorization, then repeat the query: ' + INDEX_BUILD +
                 ' with $KB_PATH set to the SQLite file of the alias ' + str(state.get('kb')) +
                 '. The MCP server builds no file.')
-    for value in [index, *state.get('indexes', [])]:
-        if value in INDEX_ACTIONS:
-            return INDEX_ACTIONS[value]
+    known = [INDEX_ACTIONS[value] for value in [index, *state.get('indexes', [])] if value in INDEX_ACTIONS]
+    if known:
+        return next(filter(None, known), None)      # the state postgresql names no action, and a further state can name one
     return 'Read reason, correct the cause that reason names, and repeat the query.'
 
 
@@ -1400,7 +1397,7 @@ def exact_matches(db, term, exact, lexical, match, vectors):
     from search_index import _documents
     wanted, marked = exact
     query = quantity_match(wanted, term)
-    found = search_recovery.word_index(db).records_with(db, query) if query else None
+    found = search_index.records_with(db, query) if query else None
     found = found and {record_key(*key) for key in found}
     keys = {key for key, _, _ in lexical if marked or found is None or key in found}
     if found:
@@ -1596,9 +1593,7 @@ def named_records(db, term, stopped=lambda: False):
     from search_index import named_keys
     text = _normalize(term.replace('\0', ' ').strip().strip('"'))
     words = WORD.findall(text)
-    if words and hasattr(db, 'hold'):
-        db.hold(words)
-    index, _, changes = search_recovery.word_index(db)._open_layers(db) if words else (None, None, None)
+    index, _, changes = search_index._open_layers(db) if words else (None, None, None)
     if index is None:
         return {}
     # The phrase of one frequent word stands in many texts, so a text with one word has to begin with it.
@@ -1727,7 +1722,7 @@ def word_coverage(term, matches, texts):
 
 def word_weights(db, words):
     """The inverse document frequency of each word in the word index. A word that the index lacks has the greatest weight."""
-    index, _, _ = search_recovery.word_index(db)._open_layers(db)
+    index, _, _ = search_index._open_layers(db)
     if index is None:
         return dict.fromkeys(words, 1.0)
     try:
@@ -1887,7 +1882,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         # A question has words that no record holds together. The joined search takes any subject word at once; the mode
         # auto takes any subject word when no earlier word rule finds a record.
         if question: local_args={**local_args,'mode':'question'}
-        hits,state=search_recovery.word_index(db).match_keys(db,alias,local_args,source_deadline[0],changes=True)
+        hits,state=search_index.match_keys(db,alias,local_args,source_deadline[0],changes=True)
         if state.get('index') not in {'ready','stale-with-changes','cancelled','deadline-exceeded'}:
             cause=state.get('index','unavailable')
             if local_args.get('annotation_filters'):
@@ -1902,7 +1897,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             return ([(record_key(row['kind'],row['id'],row.get('revision')),row['score'],row['matches']) for row in rows],
                     None,fallback,word_rules)
         if language and language.casefold()!='und' and state.get('index') in {'ready','stale-with-changes'}:
-            unknown,_=search_recovery.word_index(db).match_keys(db,alias,{**local_args,'language':'und','_counted':None},source_deadline[0],changes=True)
+            unknown,_=search_index.match_keys(db,alias,{**local_args,'language':'und','_counted':None},source_deadline[0],changes=True)
             if unknown.total: state['language_unknown']=unknown.total
         return ([(record_key(*row[2:5]),row[5],row) for row in hits.rows],hits,state,
                 {record_key(*key):rule for key,rule in hits.rules.items()})
@@ -1928,7 +1923,6 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if 'private_records' in info.get('tools',[]):
                 return bool(dispatch(databases,'private_candidates',{'term':word,'kb':other,'limit':1})['result'])
             held=search_recovery.holds_word(databases[other],word,late)
-        if held is False and getattr(databases[other],'partial',None): held=None        # this call counted a part of its words
         if held is None and not late():
             kinds=sorted(search_recovery.supported_kinds(info)-{'discovery','private'})
             rows,state=bounded_fallback(databases[other],other,dict(ask,kinds=kinds),step_end) if kinds else ([],dict(outcome='complete'))
@@ -2142,8 +2136,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 # No other list joins the word matches, so their order is the order of the reply.
                 # Each longer list holds two times the matches of the list before it, so a walk through all pages stays short.
                 word_args['_window']=max(FIRST_MATCHES,offset+count,2*len(earlier.order) if earlier else 0)
-                # The row numbers of a working copy change with each copy, so only the index of a file serves the next call.
-                if earlier and earlier.hits is not None and not hasattr(db,'word_index'): word_args['_counted']=getattr(earlier.hits,'counted',None)
+                # The row numbers of an earlier collection change with each call, so only the index of a file serves the next call.
+                if earlier and earlier.hits is not None and not hasattr(db,'open_index'): word_args['_counted']=getattr(earlier.hits,'counted',None)
             lexical,hits,lexical_state,word_rules=word_matches(db,alias,word_args,mode=='hybrid' and len(term.split())>=3)
             if lexical_state.get('index_cause'):
                 causes.append(lexical_state['index_cause'])
@@ -2151,11 +2145,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     fallback_reasons.append(lexical_state['fallback_reason'])
             parts.append((lexical_state.get('index','unavailable'),
                           'complete' if lexical_state.get('outcome','complete')=='complete' else 'incomplete'))
-        if getattr(db,'partial',None) and lexical_state.get('index')=='ready':
-            counted,visible=db.partial
-            skip('word-count-incomplete',f'the time limit ended the first count of the words after {counted} of {visible} records. The matches '
-                 'are complete for the typed words. bm25 uses the mean text length of the counted records, so the order can differ from the '
-                 'order of a complete count, and no word gets a correction')
+        if lexical_state.get('counted') is not None:
+            # The reply holds the matches that the server found up to the time limit. Their order and their records have some more time.
+            source_deadline[0]=max(source_deadline[0],time.monotonic()+search_index.REST_SECONDS)
+            reasons['deadline-exceeded']=lexical_state['reason']
         if mode in {'auto','hybrid'} and (not word_kinds or lexical_state.get('index') in {'ready','stale-with-changes'}): correct()
         first=join() if fixed else {}
         vectors=semantic_state=further=None;answers=[];vector_kinds=[]
@@ -2245,7 +2238,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 for level in sorted({level for level,_ in named.values()},reverse=True):
                     keys={key for key,(own,_) in named.items() if own==level}
                     if keys&shown: break
-                    found,state=search_recovery.word_index(db).match_keys(db,alias,{
+                    found,state=search_index.match_keys(db,alias,{
                         **word_args,'_window':None,'_counted':getattr(hits,'counted',None),'_any':bool({ANY,ANY_BEGINNING}&set(hits.rules.values())),'_records':[[kind,str(ident)] for kind,ident,_ in keys]},source_deadline[0],changes=True)
                     if state.get('index')!='ready': raise sqlite3.OperationalError('interrupted')
                     row=next((row for row in found.rows if record_key(*row[2:5]) in keys),None)
@@ -2279,7 +2272,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if 'role_text' in args:ranking.match['role_text']=args['role_text']
         ranking.word_rules=word_rules
         ranking.index='hybrid-lexical-fallback' if semantic_state is not None and vectors is None and not answers else lexical_state.get('index')
-        if hasattr(db,'word_index'):
+        if hasattr(db,'open_index'):
             parts=[('postgresql' if name=='ready' else name,outcome) for name,outcome in parts]
             if ranking.index=='ready': ranking.index='postgresql'
         names=[name for name,_ in parts]
@@ -2303,7 +2296,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         if 'cancelled' in names:
             state['reason']='search cancelled'
         if 'deadline-exceeded' in names:
-            state['reason']='search deadline reached'
+            state['reason']=reasons.get('deadline-exceeded') or 'search deadline reached'
         # The cause of an incomplete part stands before the text on the index.
         cause='' if complete or not state.get('reason') else state['reason']+'; '
         if 'stale-with-changes' in names:
@@ -2349,7 +2342,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         state.update(access='local',attempted=True,queried=True,match_count=len(ranking),
                      outcome='incomplete' if not complete else 'complete_with_results' if len(ranking) else 'complete_no_match',
                      _compared=compared,
-                     _used_sidecar=lexical_state.get('index') in {'ready','stale-with-changes'} and not hasattr(db,'word_index'),
+                     _used_sidecar=lexical_state.get('index') in {'ready','stale-with-changes'} and not hasattr(db,'open_index'),
                      _repeatable=not late_words and all(outcome=='complete' or name in REPEATABLE for name,outcome in parts))
         return ranking,state
 
@@ -2397,14 +2390,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         try:
             if server is not None:
                 if term.strip(): server.searchable()
-                if len(selected)>1 and source_deadline[0]<math.inf and db.statistics is None and mode!='semantic' and not server.denied:
-                    # The first read of a collection does not take the time of its source. Each later source keeps its time.
-                    share=source_deadline[0]-time.monotonic();until=deadline-share*(len(selected)-place)
-                    source_deadline[0]=max(source_deadline[0],until+share)
-                    server.session.within(source_deadline[0]-time.monotonic())
-                    if until>time.monotonic(): db.first_read(until,cancelled)
-                    source_deadline[0]=min(deadline,time.monotonic()+share)
-                if source_deadline[0]<math.inf: server.session.within(source_deadline[0]-time.monotonic())
+                # The reader stops a statement at the time limit. The server stops it later, also for a reader that ended.
+                if source_deadline[0]<math.inf: server.session.within(source_deadline[0]-time.monotonic()+search_index.REST_SECONDS)
             key=stamp=None
             private_source='private_records' in info.get('tools',[])
             revision,_=catalog_revision(db,info)
@@ -2438,6 +2425,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                **({'indexes':[index]} if server is not None else {}),
                                reason=('search cancelled' if cancelled() else 'search deadline reached') if late else str(exc),
                                **({'cause':cause} if cause else {})))
+        if server is not None and server.session.lost is None and source_deadline[0]<math.inf:
+            with suppress(ValueError):      # an outage of the profile: each later read of this source reports its own gap
+                server.session.within()     # the records and the links of the page have their own time
         report('Catalog outcome',states[-1])
     _keep_rankings(kept)
     if args.get('_identities'):         # search_recovery needs no record: it opens the records of its own page
@@ -2559,7 +2549,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                                                      'lexical fallback; semantic unavailable' if ranking.index=='hybrid-lexical-fallback' else
                                                      'exact identifier or alias' if mode=='exact' else
                                                      'SQLite FTS5 BM25' if ranking.index in {'ready','stale-with-changes'} else
-                                                     'candidates of PostgreSQL, SQLite FTS5 BM25' if ranking.index=='postgresql' else
+                                                     'PostgreSQL BM25' if ranking.index=='postgresql' else
                                                      'bounded read-only fallback'),
                                            'source_rank':local_rank}
                 if ranking.models:
@@ -3245,7 +3235,7 @@ def _impact_frontier(databases, catalog, dispatch, records, db, tables, args, se
     from harness import policy, project_inventory as traversal
     from harness.state import Store, digest, require
 
-    require(isinstance(db, sqlite3.Connection), 'private impact frontier requires a local SQLite catalogue')
+    require(isinstance(db, sqlite3.Connection) or hasattr(db, 'open_index'), 'private impact frontier requires a local SQLite catalogue or a server collection')
     store = cursor_store or Store()
 
     def access():
@@ -3331,6 +3321,8 @@ def _impact_frontier(databases, catalog, dispatch, records, db, tables, args, se
         result, remaining = traversal._bounded_trace(
             partial, neighbors, resolve, filters=(), depth=depth, limit=edge_limit, work=work,
             candidates=False, monitor=monitor, legacy_paths=True, **options)
+    if hasattr(db, 'open_index'):
+        result['coverage']['database_work']['unit'] = 'PostgreSQL statements: at most 100 for each statement and for each step of its running time'
     require(binding == access() and revision == catalog_revision(db, catalog[alias])[0],
             'catalogue revision or access changed, restart impact')
     accumulated = partial.get('unavailable', 0) + unavailable

@@ -2304,11 +2304,11 @@ def expand_query(db, query, tables, as_of=None, *, entities=None):
     meanings = [meaning for entity in entities for meaning in by_entity.get(entity, ())]
     found = {entity: [] for entity in entities}
     for entity, form, language, form_type, start, end, entity_start, entity_end in db.execute(
-            f"""SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type,{','.join(period)} FROM kb_meaning m
+            f"""SELECT * FROM (SELECT DISTINCT m.entity_id,f.written_form,f.language,mf.form_type,{','.join(period)} FROM kb_meaning m
                 CROSS JOIN kb_meaning_form mf USING(meaning_id) CROSS JOIN kb_lexical_form f USING(form_id) {entity_row}
-                WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}
-                ORDER BY CASE mf.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
-                         WHEN 'synonym' THEN 2 ELSE 3 END, f.language<>'en', f.written_form, f.language""",
+                WHERE m.meaning_id IN (SELECT value FROM json_each(?)) AND mf.form_type<>'misspelling'{current}) q
+                ORDER BY CASE q.form_type WHEN 'canonical' THEN 0 WHEN 'abbreviation' THEN 1 WHEN 'acronym' THEN 1
+                         WHEN 'synonym' THEN 2 ELSE 3 END, q.language<>'en', q.written_form, q.language""",
             (json.dumps(meanings), *dates)):
         start = max(filter(None, (start, entity_start)), default=None)
         end = min(filter(None, (end, entity_end)), default=None)

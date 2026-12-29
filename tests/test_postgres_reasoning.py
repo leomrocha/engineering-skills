@@ -3,11 +3,9 @@
 The tests use the invented collections of benchmarks/cases/storage/questions.json and a disposable server (postgres_fixture)."""
 from contextlib import closing, contextmanager
 import json
-import os
 from pathlib import Path
 import shutil
 import sqlite3
-import struct
 import subprocess
 import sys
 import tempfile
@@ -52,30 +50,7 @@ class PlaceCase(unittest.TestCase):
         """The collection as the reader opens it, in this process."""
         import postgres_store
         from collection_store import PROFILE_DEFAULTS
-        self.addCleanup(self.forget)
         return postgres_store.Collection({**PROFILE_DEFAULTS, **self.place.server.profile(self.place.project.home, self.place.reader), 'name': 'reader'}, alias)
-
-    @staticmethod
-    def forget():
-        import postgres_store
-        while postgres_store.COPIES:
-            copy = postgres_store.COPIES.popitem()[1]
-            if copy.index is not None:
-                copy.index.end()
-            copy.close()
-
-    def slow(self, calls, seconds):
-        """The replies of one server process whose count of the words needs this time for each part of 1,024 records."""
-        project = self.place.project
-        lines = [dict(jsonrpc='2.0', id=0, method='initialize', params=dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='test', version='1'))),
-                 dict(jsonrpc='2.0', method='notifications/initialized'),
-                 *(dict(jsonrpc='2.0', id=n, method='tools/call', params=dict(name=name, arguments=args)) for n, (name, args) in enumerate(calls, 1))]
-        done = subprocess.run([sys.executable, '-B', '-c', SLOW, str(ROOT), str(seconds), 'mcp', *project.places()], cwd=project.root, env=project.environment(**DRIVER),
-                              text=True, input=''.join(json.dumps(line) + '\n' for line in lines), capture_output=True, timeout=fixture.LIMIT)
-        replies = {row['id']: row['result'] for row in map(json.loads, done.stdout.splitlines()) if row.get('id')}
-        self.assertEqual(len(replies), len(calls), done.stderr[-2000:])
-        bodies = [replies[n]['structuredContent'] for n in sorted(replies)]
-        return [body['result'] if body.keys() == {'result'} else body for body in bodies]
 
     @contextmanager
     def on_files(self):
@@ -111,7 +86,8 @@ class Equal(PlaceCase):
     def test_each_question_has_the_order_and_the_values_of_the_file(self):
         self.assertGreaterEqual(len(QUESTIONS), 30)
         file, server = self.assert_equal(server_search.questions())
-        self.assertEqual([[row['bm25'] for row in reply['matches']] for reply in file], [[row['bm25'] for row in reply['matches']] for reply in server])
+        scores = lambda replies: [[plain(row['bm25']) for row in reply['matches']] for reply in replies]
+        self.assertEqual(scores(file), scores(server))
         for (_, text, key), reply in zip(QUESTIONS, server):
             self.assertIn(place_of(reply, key), (1, 2, 3), text)
 
@@ -154,22 +130,6 @@ class Equal(PlaceCase):
         first, _ = self.place.ask(calls * 2)
         self.assertEqual(plain(first[:3]), plain(first[3:]))
         self.assertEqual(plain(self.place.ask(calls[::-1])[0]), plain(first[:3][::-1]))
-
-    def test_a_count_that_ends_between_two_tables_goes_on_to_the_complete_numbers(self):
-        with closing(self.opened(EL)) as collection:
-            full = collection.copy('complete').count_words()
-        ended = 0
-        for place in range(1, 14):
-            with closing(self.opened(EL)) as collection:
-                copy, asked = collection.copy(f'place {place}'), []
-                copy.stop = lambda: asked.append(1) or len(asked) == place
-                try:
-                    copy.count_words()
-                except sqlite3.OperationalError:
-                    ended += 1
-                copy.set_progress_handler(None, 0)
-                self.assertEqual(copy.count_words(), full, place)
-        self.assertGreaterEqual(ended, 8)
 
     def test_a_page_of_the_file_does_not_continue_on_the_server(self):
         calls = [('search_kbs', dict(sources=[EL], term='cable', page_size=1))]
@@ -218,60 +178,55 @@ class Larger(PlaceCase):
         self.assert_equal([search(EL, term) for term in ('valve', 'gasket torque', 'washer spring', 'bearing', 'end', 'valvee')] +
                           [('search_autocomplete', dict(sources=[EL], term='en'))])
 
-    def test_a_count_in_parts_gives_the_values_of_the_file(self):
+    def test_a_search_that_ends_at_its_limit_leaves_the_next_replies_equal_to_the_file(self):
         calls = [('search_kbs', dict(sources=[EL], page_size=20, **args)) for args in (dict(term='note value'), dict(term='notee'), dict(term='nvent', mode='substring'))]
         file, _ = self.both(calls)
         with self.place.project.session(**DRIVER) as call:
-            for limit in (0.05, 0.1, 0.2, 0.3, 0.4, 0.5):         # calls that end between two tables and during the count
+            for limit in (0.001, 0.005, 0.01, 0.05, 0.1):
                 call('search_kbs', sources=[EL], term='note value', page_size=5, time_limit=limit)
             for one, (name, args) in zip(file, calls):
                 self.assertEqual(plain(one), plain(call(name, **args)))
 
-    def test_a_first_search_with_a_time_limit_gives_the_matches_and_names_the_unfinished_count(self):
-        ask = lambda **more: ('search_kbs', dict(sources=[EL], term='note 12', page_size=0, **more))
-        full, = self.place.ask([ask()])[0]
-        less, wrong, again = self.slow([ask(time_limit=8), ('search_kbs', dict(sources=[EL], term='notee', page_size=5, time_limit=3)), ask(time_limit=0)], 1)
-        state = less['sources'][0]
-        self.assertEqual((less['outcome'], state['indexes'], less['page']['snapshot']), ('incomplete', ['postgresql', 'word-count-incomplete'], None))
-        self.assertRegex(state['reason'], r'after \d+ of \d+ records')
-        self.assertIn('Repeat the same query', state['action'])
-        self.assertEqual(sorted(ids(less)), sorted(ids(full)))
-        self.assertIn('word-count-incomplete', wrong['sources'][0]['indexes'])
-        self.assertNotIn('corrected', wrong['sources'][0])          # no word is absent before the count ends
-        own = lambda reply: {key: value for key, value in plain(reply).items() if key != 'query'}         # the query names the time limit
-        self.assertEqual(own(again), own(full))
+    def test_several_sources_give_the_matches_of_each_one(self):
+        self.assert_equal([('search_kbs', dict(sources=[EL, 'mechanics'], term='note value', page_size=20))])
 
-    def test_the_first_read_of_one_of_several_sources_does_not_end_at_the_limit_of_a_source(self):
-        call = ('search_kbs', dict(sources=[SE, ME, EL], term='note value', page_size=20))
-        full, = self.place.ask([call])[0]
-        first, = self.slow([call], 0.8)
-        self.assertEqual(plain(first), plain(full))
-        self.assertEqual({row['kb']: row['match_count'] for row in first['sources']}, {row['kb']: row['match_count'] for row in full['sources']})
-        self.assertTrue(first['sources'][2]['match_count'])
+    def test_a_search_ended_by_the_server_gives_the_matches_found_until_then(self):
+        import search_index
+        args = dict(term='note value', kinds=['statement'])
+        with closing(self.opened(EL)) as collection:
+            reader = collection.copy()
+            full, state = search_index.match_keys(reader, EL, args)
+            self.assertEqual(state['index'], 'ready')
+            index = reader.open_index()
+            run, calls = index.run, []
 
-    def test_a_new_revision_ends_the_records_of_the_earlier_one(self):
-        import postgres_store
-        db, copies = self.place.server.db, []
-        before = db.execute('SELECT revision FROM engineering_skills.kb_collection WHERE collection_id=%s', (EL,)).fetchone()[0]
-        self.addCleanup(db.execute, 'UPDATE engineering_skills.kb_collection SET revision=%s WHERE collection_id=%s', (before, EL))
-        self.forget()
-        for number in range(4):
-            db.execute('UPDATE engineering_skills.kb_collection SET revision=%s WHERE collection_id=%s', (f'test-{number}', EL))
-            for _ in range(2):
-                with closing(self.opened(EL)) as collection:
-                    copy = collection.copy('place')
-                    copy.words()
-            copies.append(copy)
-            self.assertEqual(list(postgres_store.COPIES.values()), [copy])
-        for copy in copies[:-1]:
-            with self.assertRaises(sqlite3.ProgrammingError):
-                copy.execute('SELECT 1')
-        first, second = self.opened(EL), self.opened(EL)            # two calls at one time
-        kept, other = first.copy('place'), second.copy('place')
-        self.assertIsNot(kept, other)
-        first.close()
-        second.close()
-        self.assertEqual(list(postgres_store.COPIES.values()), [other])
+            def late(query, values=None):
+                calls.append(query)
+                if 'word_rarity' in query or '_rarity)s' in query:      # the statement with the scores needs more time than the search has
+                    query = 'SELECT pg_sleep(60)'
+                    values = {}
+                return run(query, values)
+
+            index.run = late
+            started = time.monotonic()
+            found, state = search_index.match_keys(reader, EL, args, started + 0.5)
+            self.assertLess(time.monotonic() - started, 30)
+            self.assertEqual((state['index'], state['outcome'], state['count']), ('deadline-exceeded', 'incomplete', len(found.rows)))
+            self.assertIn('their order is incomplete', state['reason'])
+            self.assertIn(f'the {len(found.rows)} matches found', state['reason'])
+            self.assertTrue(found.rows)
+            self.assertLessEqual({row[2:5] for row in found.rows}, {row[2:5] for row in full.rows})
+            index.run = run
+            self.assertEqual([row[2:] for row in search_index.match_keys(reader, EL, args)[0].rows], [row[2:] for row in full.rows])      # the call goes on
+
+    def test_a_cancelled_search_gives_no_match(self):
+        import search_index
+        import threading
+        event = threading.Event()
+        event.set()
+        with closing(self.opened(EL)) as collection:
+            found, state = search_index.match_keys(collection.copy(), EL, dict(term='note', _cancel_event=event))
+        self.assertEqual((list(found.rows), state['index'], state['reason']), ([], 'cancelled', 'search cancelled'))
 
     def test_the_order_among_many_other_records(self):
         calls = [call for call in server_search.questions() if call[1]['sources'] == [EL]]
@@ -280,13 +235,15 @@ class Larger(PlaceCase):
             dict(term='nite', mode='typo'), dict(term='5 mΩ'), dict(term='note', kinds=['passage'], offset=2990))]
         self.assert_equal([*calls, ('statements', dict(kb=EL, term='value 9', limit=7)), ('search_autocomplete', dict(sources=[EL], term='no'))])
 
-    def test_a_short_time_limit_ends_and_the_next_calls_go_on(self):
+    def test_a_short_time_limit_ends_and_the_next_call_is_complete(self):
         with self.place.project.session(**DRIVER) as call:
             ask = lambda **limit: call('search_kbs', sources=[EL], term='note value', page_size=5, **limit)
-            replies = []
-            while len(replies) < 60 and (not replies or replies[-1]['outcome'] != 'complete'):
-                replies.append(ask(time_limit=0.4))
-            self.assertEqual((replies[-1]['outcome'], replies[-1]['page']['total']), ('complete', ask()['page']['total']))
+            less = ask(time_limit=0.001)
+            full = ask()        # the process keeps this order, so a later call with a limit is complete too
+            self.assertEqual(less['outcome'], 'incomplete')
+            self.assertLessEqual(less['page']['total'], full['page']['total'])
+            self.assertIn('time_limit 0 has no time limit', less['sources'][0]['action'])
+            self.assertEqual(plain(ask()), plain(full))
 
 
 def content(reply):
@@ -537,22 +494,13 @@ class Restricted(PlaceCase):
                 self.assertEqual(same(one), plain(other))
         self.assertEqual([server[len(calls) - 4 + n] for n in (0, 1)], ['unknown source ID'] * 2)
 
-    def test_an_interrupted_read_leaves_no_link_to_a_hidden_record(self):
+    def test_no_read_gives_a_link_to_a_hidden_record(self):
         self.restrict(EL, dict(kb_meaning=HIDDEN['kb_meaning']))
-        ended = 0
-        for place in range(1, 12):
-            with closing(self.opened(EL)) as collection:
-                copy, asked = collection.copy(f'place {place}'), []
-                copy.stop = lambda: asked.append(1) or len(asked) == place
-                try:
-                    copy.arrive({'kb_meaning_form'})
-                except sqlite3.OperationalError:
-                    ended += 1
-                copy.set_progress_handler(None, 0)
-                self.assertEqual(copy.execute('SELECT count(*) FROM kb_meaning_form WHERE meaning_id NOT IN (SELECT meaning_id FROM kb_meaning) '
-                                              'OR form_id NOT IN (SELECT form_id FROM kb_lexical_form)').fetchone()[0], 0, place)
-                self.assertTrue(copy.execute('SELECT count(*) FROM kb_meaning_form').fetchone()[0])
-        self.assertGreaterEqual(ended, 3)
+        with closing(self.opened(EL)) as collection:
+            reader = collection.copy()
+            self.assertEqual(reader.execute('SELECT count(*) FROM kb_meaning_form WHERE meaning_id NOT IN (SELECT meaning_id FROM kb_meaning) '
+                                            'OR form_id NOT IN (SELECT form_id FROM kb_lexical_form)').fetchone()[0], 0)
+            self.assertTrue(reader.execute('SELECT count(*) FROM kb_meaning_form').fetchone()[0])
 
     def test_a_link_names_a_hidden_record_by_the_column_of_a_visible_record_only(self):
         self.restrict(SE, dict(src_source_passage="passage_id='psg-lease'"))
@@ -595,17 +543,15 @@ class Restricted(PlaceCase):
             self.restrict(EL, dict(source_statement='false', src_source_passage="passage_id='psg-ferrite'"))
             self.assertEqual(ids(call(name, **args)), ['st-ferrite'])
 
-    def test_a_role_with_a_row_rule_reads_the_tables_once_while_its_rows_stay(self):
-        db, schema = self.place.server.db, self.place.schema(EL)
+    def test_a_rule_that_reads_another_table_acts_at_the_next_call(self):
+        db = self.place.server.db
         db.execute('CREATE TABLE IF NOT EXISTS public.hidden_ids(id text)')
         db.execute(f'GRANT SELECT ON public.hidden_ids TO {self.place.reader}')
         self.restrict(EL, dict(source_statement='statement_id IN (SELECT id FROM public.hidden_ids)'))
         with self.place.project.session(**DRIVER) as call:
             ask = lambda: call('search_kbs', sources=[EL], term='ferrite', page_size=0)
-            first, second = ask(), ask()
-            self.assertEqual(plain(first), plain(second))
-            requests = [reply['sources'][0]['copy']['requests'] for reply in (first, second)]
-            self.assertLess(requests[1], requests[0] - 5)
+            first = ask()
+            self.assertEqual(plain(first), plain(ask()))
             db.execute("INSERT INTO public.hidden_ids VALUES('st-ferrite')")        # no revision and no rule changes
             self.addCleanup(db.execute, 'DELETE FROM public.hidden_ids')
             self.assertEqual(ids(ask()), [ident for ident in ids(first) if ident != 'st-ferrite'])
@@ -641,20 +587,6 @@ class Restricted(PlaceCase):
         self.assertIn('does not support meanings', meanings)
         self.assertIn('st-fuse', ids(fact))
 
-
-SLOW = '''
-import itertools, sys, time, types
-root, seconds, *words = sys.argv[1:]
-sys.path[:0] = [root, root + '/kb']
-import postgres_store
-def islice(rows, *numbers):
-    time.sleep(float(seconds) if numbers == (1024,) else 0)
-    return itertools.islice(rows, *numbers)
-postgres_store.itertools = types.SimpleNamespace(islice=islice)
-import resources
-sys.argv = ['resources.py', *words]
-raise SystemExit(resources.main())
-'''
 
 MODEL = '''
 import json, math, sys
@@ -757,37 +689,6 @@ class WithoutServer(unittest.TestCase):
         self.assertGreaterEqual(len(QUESTIONS), 30)
         for subject, item in server_search.CASES.items():
             self.assertLessEqual({key for _, key in item['questions']}, {row[0] for row in item['rows']}, subject)
-
-    def test_the_words_of_each_character_are_those_of_the_word_index(self):
-        import search_index
-        from postgres_store import WORD_FORMS
-        signs = [chr(code) for code in range(1, 0x30000) if not 0xd800 <= code < 0xe000]
-        texts = [' '.join(f'{sign}a{sign}b{sign}' for sign in signs[start:start + 64]) for start in range(0, len(signs), 64)]
-        with closing(sqlite3.connect(':memory:')) as db:
-            search_index._schema(db)
-            db.execute("CREATE VIRTUAL TABLE temp.word USING fts5vocab(main, search_fts, 'instance')")
-            db.executemany('INSERT INTO search_fts(rowid,body) VALUES(?,?)', enumerate(texts, 1))
-            found = {}
-            for doc, term in db.execute('SELECT doc,term FROM temp.word ORDER BY doc,"offset"'):
-                found.setdefault(doc, []).append(term)
-        for number, text in enumerate(texts, 1):
-            self.assertEqual(text.translate(WORD_FORMS).split(), found[number], number)
-
-    def test_the_totals_of_an_index_with_a_part_of_the_documents_give_the_values_of_the_complete_index(self):
-        from postgres_store import varint
-        rows = [(n, f'word{n % 7} alpha{n % 50} ' * (n % 5 + 1)) for n in range(1, 2001)]
-        def index(part):
-            db = sqlite3.connect(':memory:')
-            db.execute("CREATE VIRTUAL TABLE t USING fts5(body, tokenize='unicode61')")
-            db.executemany('INSERT INTO t(rowid,body) VALUES(?,?)', part)
-            db.commit()
-            return db
-        ask = lambda db: db.execute("SELECT rowid,bm25(t) FROM t WHERE t MATCH 'alpha3' ORDER BY 1").fetchall()
-        with closing(index(rows)) as full, closing(index([row for row in rows if 'alpha3 ' in row[1]])) as part:
-            self.assertNotEqual(ask(full), ask(part))
-            part.execute('UPDATE t_data SET block=? WHERE id=1', (varint(len(rows)) + varint(sum(len(row[1].split()) for row in rows)),))
-            part.commit()
-            self.assertEqual(ask(full), ask(part))
 
 
 if __name__ == '__main__':

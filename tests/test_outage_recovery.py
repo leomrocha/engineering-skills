@@ -652,7 +652,7 @@ class Outage(OutageCase):
 
     CALLS = dict(search_kbs=dict(term='pool', sources=[KB], page_size=5), statements=dict(kb=KB), facts=dict(kb=KB, term='pool'),
                  statement_source=dict(kb=KB, id='st-pool'), list_kbs={})
-    MARKS = dict(search_kbs=(b'x.text', b'ANY(', b'pg_attribute', b'SET LOCAL statement_timeout'), statements=(b'statement_text', b'search_path TO'),
+    MARKS = dict(search_kbs=(b'kb_word', b'ANY(', b'pg_attribute', b'SET LOCAL statement_timeout'), statements=(b'statement_text', b'search_path TO'),
                  facts=(b'kb_fact',), statement_source=(b'statement_text', b'kb_collection'), list_kbs=(b'pg_attribute', b'REPEATABLE'))
 
     @staticmethod
@@ -688,7 +688,7 @@ class Outage(OutageCase):
     def test_a_lost_line_in_a_recall_and_in_the_statistics(self):
         self.refresh()
         for times, copy in ((1, 'postgresql'), (float('inf'), 'offline_copy')):
-            self.door.lose(b'x.text', 'before', times)
+            self.door.lose(b'kb_word', 'before', times)
             state = next(row for row in self.project.recall('the pool limits the open connections', '--source', 'knowledge', **DRIVER)['sources'] if row['source'] == 'knowledge')
             self.assertEqual(next(row for row in state['copies'] if row['kb'] == KB)['name'], copy)
             self.door.lose(b'count(*)', 'before', times)
@@ -700,7 +700,7 @@ class Outage(OutageCase):
 
     def test_without_a_copy_the_present_result_stands_and_other_work_goes_on(self):
         self.project.storage(collections={KB: dict(route='postgresql', profile='team')})
-        self.door.lose(b'x.text', 'before')
+        self.door.lose(b'kb_word', 'before')
         found = self.call('search_kbs', term='fuse', page_size=5)
         states = {row['kb']: row for row in found['sources']}
         self.assertEqual((states[KB]['outcome'], states[KB]['cause'], states[KB]['match_count']), ('incomplete', 'outage', 0))
@@ -712,7 +712,7 @@ class Outage(OutageCase):
     def test_a_page_of_the_server_does_not_continue_in_the_copy(self):
         search = dict(term='a', sources=[KB], page_size=2)
         first = self.call('search_kbs', **search)
-        self.door.lose(b'x.text', 'before')
+        self.door.lose(b'kb_word', 'before')
         self.assertIn('snapshot mismatch', self.call('search_kbs', **search, offset=2, snapshot=first['page']['snapshot']))
 
     def test_a_silent_address_costs_one_wait(self):

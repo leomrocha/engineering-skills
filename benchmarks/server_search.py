@@ -30,7 +30,7 @@ DRIVER = dict(PYTHONPATH=os.environ.get('PYTHONPATH', ''))
 # Calls of the other tools and modes. (title, tool, arguments)
 CALLS = [
     *((f'mode {mode}', 'search_kbs', dict(sources=[EL], term=term, mode=mode)) for mode, term in (
-        ('typo', 'snuber'), ('prefix', 'insul'), ('wildcard', 'ferr*'), ('substring', 'sulat'), ('exact', 'relay coil'), ('question', 'why does the relay click'))),
+        ('typo', 'snuber'), ('prefix', 'insul'), ('wildcard', 'ferr*'), ('substring', 'sulat'), ('exact', 'relay coil'), ('hybrid', 'why does the relay click'))),
     *((f'filter {name}', 'search_kbs', dict(sources=[SE], term=term, **{name: value})) for name, term, value in (
         ('language', 'job queue', 'en'), ('kinds', 'lease', ['fact']), ('source_id', 'lease', 'doc-software'), ('subject', 'lease', 'x'))),
     ('typing error in mode auto', 'search_kbs', dict(sources=[EL], term='snuber')),
@@ -59,10 +59,13 @@ class Server(fixture.Server):
 
 
 def plain(reply):
-    """A reply without the keys of the store."""
+    """A reply without the keys of the store. A number has 12 digits: SQLite can join a product and a sum of bm25 in one step, so the
+    last digits of a score depend on the computer of the file."""
     if isinstance(reply, dict):
         return {key: plain(value) for key, value in reply.items()
                 if key not in STORE_KEYS or key == 'revision' and not (isinstance(value, str) and len(value) == 64)}
+    if isinstance(reply, float):
+        return float(f'{reply:.12g}')
     return [plain(value) for value in reply] if isinstance(reply, list) else reply
 
 
@@ -211,12 +214,15 @@ def main():
         titles = [f'{alias}: {text}' for alias, text, _ in QUESTIONS] + [title for title, *_ in further]
         pairs = [compared(name, one, other) for (name, _), one, other in zip(calls, file, server)]
         different = [title for title, (one, other) in zip(titles, pairs) if one != other]
+        refused = [title for title, (_, other) in zip(titles, pairs) if isinstance(other, str)]     # two equal refusals compare no record
         ids = lambda reply: [row['id'] for row in reply['matches']]
         print(f'equal order: {sum(ids(a) == ids(b) for a, b in zip(file, server[:len(QUESTIONS)]))} of {len(QUESTIONS)} questions')
         print(f'equal replies without the keys of the store: {len(calls) - len(different)} of {len(calls)}')
         for title in different:
             print('different: ' + title)
-        return 1 if different else 0
+        for title in refused:
+            print('refused: ' + title)
+        return 1 if different or refused else 0
     finally:
         place.close()
 

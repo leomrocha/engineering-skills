@@ -1,9 +1,9 @@
 """Read the SQL of a SQLite knowledge base and give its PostgreSQL form.
 
 parse_table reads a CREATE TABLE statement. layout gives the tables of a file and names each object without a server form.
-translate changes one statement of the load path. An SQL form without a rule raises sqlite3.NotSupportedError with its text:
-no form changes its meaning without a message. The names kb_json_* , kb_date, kb_typeof and kb_key are functions that
-kb/postgres_writer.py creates in the schema of a collection.
+translate changes one statement of the load path or of a reader. An SQL form without a rule raises sqlite3.NotSupportedError with its
+text: no form changes its meaning without a message. The JSON functions, date() and typeof() of SQLite get the JSON operators, the dates
+and the types of PostgreSQL in the statement itself.
 """
 import re
 import sqlite3
@@ -16,12 +16,14 @@ DERIVED_INDEXES = ('statement_fts', 'resource_fts', 'discovery_fts')
 CONSTRAINTS = ('constraint', 'primary', 'not', 'null', 'unique', 'check', 'default', 'collate', 'references', 'generated', 'as')
 SAME_FUNCTIONS = {'count', 'min', 'max', 'sum', 'coalesce', 'nullif', 'length', 'trim', 'ltrim', 'rtrim', 'lower', 'upper', 'substr', 'replace',
                   'abs', 'row_number'}
-RENAMED = {'json_valid': 'kb_json_valid', 'json_type': 'kb_json_type', 'json_array_length': 'kb_json_array_length',
-           'json_each': 'kb_json_each', 'date': 'kb_date', 'typeof': 'kb_typeof', 'json_array': 'kb_json_array', 'ifnull': 'coalesce', 'char': 'chr'}
+RENAMED = {'ifnull': 'coalesce', 'char': 'chr'}
+# The functions of the readers that kb/postgres_search.py gives to the server. The caller names their schema.
+READER_FUNCTIONS = ('normalized', 'number_test', 'same_value')
+C = ' COLLATE "C"'
 KEYWORDS = set('''select from where and or not in exists as on using join left inner outer cross natural group by order having limit offset union
     all except intersect values into set insert update delete with recursive distinct case when then else end is null between like glob escape
     over partition desc asc nulls first last conflict do nothing cast default true false rows range unbounded preceding current row replace
-    ignore'''.split())
+    ignore materialized lateral'''.split())
 # Names of the columns that PostgreSQL gives to each table, and the length of a name on the server in bytes.
 SYSTEM_COLUMNS = {'tableoid', 'xmin', 'cmin', 'xmax', 'cmax', 'ctid'}
 NAME_BYTES = 63
@@ -369,8 +371,19 @@ def resolve(tables):
 class Translation:
     """The state of one statement: the numbers of its marks, the date of as_of_date() and the views and columns that it can name."""
 
-    def __init__(self, sql, views=None, columns=None, as_of=None):
+    def __init__(self, sql, views=None, columns=None, as_of=None, relations=None, kinds=None, temporary=(), functions=None):
         self.sql, self.views, self.columns, self.as_of, self.marks = sql, views or {}, columns or {}, as_of, 0
+        self.relations, self.kinds, self.temporary, self.functions = relations or {}, kinds, temporary, functions or {}
+        # PostgreSQL compares the collations of the two parts of a recursive query, so a text without a column needs one there.
+        self.recursive = re.search(r'(?i)\brecursive\b', sql) is not None
+
+    def mark(self, name):
+        """The mark of a value. With a known type the mark names it: the server cannot derive each type from the statement."""
+        kind = None if self.kinds is None else self.kinds.get(name)
+        if kind == 'null':
+            return 'NULL'
+        text = f'%({name})s' + (f'::{kind}' if kind else '')
+        return f'({text}{C})' if kind == 'text' and self.recursive else text
 
     def refuse(self):
         return refused(self.sql)
@@ -404,14 +417,24 @@ class Translation:
                 raise sqlite3.OperationalError('no such function: as_of_date')
             value = self.as_of[0]
             return 'NULL::text' if value is None else "'" + value.replace("'", "''") + "'::text", end + 1
-        if name == 'json_extract' and len(values) == 2:
-            return f'kb_json_extract({self.convert(values[0])}, {self.path(values[1])})', end + 1
-        if name in ('json_type', 'json_array_length', 'json_each') and len(values) == 2:
-            return f'{RENAMED[name]}(kb_json_inner({self.convert(values[0])}, {self.path(values[1])}))', end + 1
-        if name == 'json_each' and len(values) == 1:
-            return f'kb_json_each({self.convert(inner)})', end + 1
-        if name == 'json_group_array' and len(values) == 1:
-            return f"coalesce(json_agg({self.convert(inner)})::text, '[]')", end + 1
+        if name in JSON_FORMS:
+            source = [low(row, index) for index in range(end + 2, closing(row, end + 2))] if low(row, end + 1) == 'from' and low(row, end + 2) == '(' else []
+            self.sorted_values = 'distinct' in source and 'union' not in source or 'union' in source and 'all' not in source
+            text = getattr(self, 'form_' + name)(values)
+            if text is None:
+                raise self.refuse()
+            return text, end + 1
+        if name in READER_FUNCTIONS and name in self.functions:
+            return f'{self.functions[name]}({self.convert(inner)})', end + 1
+        if name == 'date' and len(values) == 1:
+            text = self.convert(inner)
+            return (f"(CASE WHEN {text} ~ '^\\d{{4}}-\\d{{2}}-\\d{{2}}($|[ T])' AND pg_input_is_valid(left({text}, 10), 'date') THEN left({text}, 10) END)"), end + 1
+        if name == 'typeof' and len(values) == 1:
+            text = self.convert(inner)
+            return (f"(CASE WHEN {text} IS NULL THEN 'null' ELSE CASE pg_typeof({text})::text WHEN 'bigint' THEN 'integer' WHEN 'integer' THEN 'integer' "
+                    "WHEN 'double precision' THEN 'real' WHEN 'bytea' THEN 'blob' ELSE 'text' END END)"), end + 1
+        if name == 'sum' and len(values) == 1 and self.compared(inner):
+            return f'sum(({self.convert(inner)})::integer)', end + 1
         if name == 'group_concat' and len(values) <= 2:
             mark = self.convert(values[1]) if len(values) == 2 else "','"
             first = values[0]
@@ -422,12 +445,10 @@ class Translation:
             after = low(row, end + 1)
             alone = before in ('', 'where', 'and', 'or', 'not', '(') and after in ('', 'and', 'or', ')')
             return (f'({text} > 0)' if alone else text), end + 1
+        if name == 'substr' and self.kinds is not None:       # the places are integers of 4 bytes on the server
+            return f"substr({self.convert(values[0])}, {', '.join(f'({self.convert(value)})::integer' for value in values[1:])})", end + 1
         if name in ('coalesce', 'ifnull') and len(values) == 2 and values[1] in ([('number', '0')], [('number', '1')]):
-            depth, compared = 0, False
-            for kind, text in values[0]:
-                depth += (text == '(') - (text == ')')
-                compared = compared or kind == 'sign' and not depth and text in ('=', '==', '<>', '!=', '<', '<=', '>', '>=')
-            if compared:        # a condition is a number in SQLite and a boolean on the server
+            if self.compared(values[0]):        # a condition is a number in SQLite and a boolean on the server
                 return f"coalesce({self.convert(values[0])}, {'true' if values[1][0][1] == '1' else 'false'})", end + 1
         if name in ('min', 'max') and len(values) > 1:
             name = {'min': 'least', 'max': 'greatest'}[name]
@@ -437,20 +458,109 @@ class Translation:
             raise self.refuse()
         return f'{name}({self.convert(inner)})', end + 1
 
+    @staticmethod
+    def compared(row):
+        """True when an expression is a condition: a number in SQLite and a boolean on the server."""
+        depth = 0
+        for kind, text in row:
+            depth += (text == '(') - (text == ')')
+            if kind == 'sign' and not depth and text in ('=', '==', '<>', '!=', '<', '<=', '>', '>='):
+                return True
+        return False
+
+    # JSON. The type json keeps the text of an object, and jsonb gives its type and its length.
+
+    def form_json(self, values):
+        return f'({self.convert(values[0])})::json' if len(values) == 1 else None
+
+    def form_json_valid(self, values):
+        return f'({self.convert(values[0])} IS JSON)' if len(values) == 1 else None
+
+    def part(self, values):
+        """The JSON text of the first value, or of the part that a path names."""
+        text = self.convert(values[0])
+        return text if len(values) == 1 else f'(({text})::json #> {self.path(values[1])})::text' if len(values) == 2 else None
+
+    def form_json_type(self, values):
+        text = self.part(values)
+        return text and (f"(CASE WHEN {text} IS JSON THEN CASE jsonb_typeof(({text})::jsonb) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN {text} ~ '[.eE]' "
+                         f"THEN 'real' ELSE 'integer' END WHEN 'boolean' THEN ({text})::jsonb::text ELSE jsonb_typeof(({text})::jsonb) END END)")
+
+    def form_json_array_length(self, values):
+        text = self.part(values)
+        return text and f'(CASE WHEN {text} IS JSON ARRAY THEN jsonb_array_length(({text})::jsonb)::bigint WHEN {text} IS JSON THEN 0 END)'
+
+    def form_json_extract(self, values):
+        return f'(({self.convert(values[0])})::json #>> {self.path(values[1])}){C}' if len(values) == 2 else None
+
+    def form_json_each(self, values):
+        text = self.part(values)
+        return text and (f"(SELECT (place - 1)::text{C} AS key, (item #>> '{{}}'){C} AS value FROM json_array_elements(CASE WHEN {text} IS JSON ARRAY THEN ({text})::json "
+                         f"ELSE '[]' END) WITH ORDINALITY AS list(item, place) UNION ALL SELECT pair.key{C}, (pair.value #>> '{{}}'){C} FROM "
+                         f"json_each(CASE WHEN {text} IS JSON OBJECT THEN ({text})::json ELSE '{{}}' END) AS pair)")
+
+    def form_json_array(self, values):
+        return f"array_to_json(ARRAY[{', '.join(map(self.convert, values))}]::text[])::text{C}"
+
+    def form_json_group_array(self, values):
+        if len(values) != 1:
+            return None
+        ordered = self.sorted_values
+        text = self.convert(values[0])
+        # SQLite gives the distinct values of UNION in their order.
+        return f"coalesce(json_agg({text}{f' ORDER BY ({text})::text' if ordered else ''})::text, '[]'){C}"
+
+    def form_json_quote(self, values):
+        return f'to_json({self.convert(values[0])})::text{C}' if len(values) == 1 else None
+
+    def form_json_object(self, values):
+        if len(values) % 2:
+            return None
+        return f"json_build_object({', '.join(map(self.convert, values))})::text{C}"
+
+    def form_json_insert(self, values):
+        """A value at the end of a list. No reader uses another path."""
+        if len(values) != 3 or values[1] != [('text', "'$[#]'")]:
+            return None
+        return f"replace((({self.convert(values[0])})::jsonb || to_jsonb({self.convert(values[2])}))::text, '\", \"', '\",\"'){C}"
+
+    def form_json_remove(self, values):
+        return f'(({self.convert(values[0])})::jsonb #- {self.path(values[1])})::text{C}' if len(values) == 2 else None
+
+    def form_json_set(self, values):
+        return (f'jsonb_set(({self.convert(values[0])})::jsonb, {self.path(values[1])}, ({self.convert(values[2])})::jsonb)::text{C}' if len(values) == 3 else None)
+
+    sorted_values = False
+
     def view(self, name):
         """The query of a view of the file in the form of the server."""
         text = re.sub(r'(?is)^\s*CREATE\s+(?:TEMP\w*\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+\s+AS\s+', '', self.views[name])
-        other = Translation(text, {key: value for key, value in self.views.items() if key != name}, self.columns, self.as_of)
+        other = Translation(text, {key: value for key, value in self.views.items() if key != name}, self.columns, self.as_of, self.relations,
+                            temporary=self.temporary, functions=self.functions)
         return other.convert(tokens(text))
 
     def table(self, row, place):
         """The converted table name after FROM, JOIN or a comma of FROM, and the next place."""
+        schema = None
         if low(row, place + 1) == '.':
-            if low(row, place) != 'main':
+            schema = low(row, place)
+            if schema not in ('main', 'temp'):
                 raise self.refuse()
             place += 2
         name = name_of(row[place])
-        if name.lower() in ('sqlite_schema', 'sqlite_master'):
+        if schema == 'temp':
+            if name.lower() == 'sqlite_schema':
+                known = [(other, 'table') for other in self.temporary] + [(other, 'view') for other in self.views if other not in self.columns]
+                rows = ', '.join(f"('{kind}', '{other}', '{other}', NULL)" for other, kind in known) or 'NULL'
+                text, name = (f'(SELECT * FROM (VALUES {rows}) AS s(type, name, tbl_name, sql))' if known else
+                              "(SELECT NULL AS type, NULL AS name, NULL AS tbl_name, NULL AS sql WHERE false)"), 'sqlite_schema'
+            elif name in self.temporary:
+                text = f'pg_temp.{name}'
+            else:
+                raise self.refuse()
+        elif name in self.relations and (schema != 'main' or name not in self.temporary):
+            text = self.relations[name]
+        elif name.lower() in ('sqlite_schema', 'sqlite_master'):
             text = "(SELECT kind AS type,name,table_name AS tbl_name,content AS sql FROM kb_origin WHERE kind IN ('table','index','view'))"
             name = 'sqlite_schema'
         elif name in self.views:
@@ -473,13 +583,13 @@ class Translation:
             if kind == 'mark':
                 if text[0] == '?':
                     self.marks = int(text[1:]) if text[1:] else self.marks + 1
-                    text = f'%(p{self.marks})s'
+                    text = self.mark(f'p{self.marks}')
                 else:
-                    text = f'%({text[1:]})s'
+                    text = self.mark(text[1:])
             elif kind == 'text':
                 if text[0] in 'xX':
                     raise self.refuse()
-                text = text.replace('%', '%%')
+                text = text.replace('%', '%%') + (C if self.recursive else '')
             elif kind == 'quoted':
                 text = '"' + name_of(row[place]).replace('"', '""').replace('%', '%%') + '"'
             elif word == '(':
@@ -495,22 +605,28 @@ class Translation:
                 raise self.refuse()
             elif word in ('main', 'temp') and after == '.':
                 if word == 'temp':
-                    raise self.refuse()
-                text, step = '', 2
+                    if low(row, place + 2) not in self.temporary:
+                        raise self.refuse()
+                    text, step = 'pg_temp.' + low(row, place + 2), 3
+                else:
+                    text, step = '', 2
             elif word in ('from', 'join') or word == 'cross' and after == 'join':
                 step = 2 if word == 'cross' else 1
                 if word == 'cross':         # CROSS JOIN with a condition keeps the order of the tables in SQLite only
                     ahead = [low(row, index) for index in range(place + 3, min(place + 5, len(row)))]
                     text = 'JOIN' if {'using', 'on'} & set(ahead) else 'CROSS JOIN'
-                if place + step < len(row) and row[place + step][1] != '(' and low(row, place + step) != 'json_each':
-                    found, place = self.table(row, place + step)
+                if place + step < len(row) and row[place + step][1] != '(':
+                    found, place = (self.each if low(row, place + step) == 'json_each' else self.table)(row, place + step)
                     text, step = f'{text} {found}', 0
-            elif word == ',' and self.in_from(row, place) and place + 1 < len(row) and name_of(row[place + 1]) in self.views:
+            elif word == ',' and after == 'json_each' and self.in_from(row, place):
+                found, place = self.each(row, place + 1)
+                text, step = ', ' + found, 0
+            elif word == ',' and self.in_from(row, place) and place + 1 < len(row) and self.other_name(row, place + 1):
                 found, place = self.table(row, place + 1)
                 text, step = ', ' + found, 0
             elif word == 'select' and after == '*' and low(row, place + 2) == 'from' and row[place + 3][1] != '(':
                 name = name_of(row[place + 5] if low(row, place + 4) == '.' else row[place + 3])
-                if name not in self.views and name.lower() not in ('sqlite_schema', 'sqlite_master'):
+                if name not in self.views and name.lower() not in ('sqlite_schema', 'sqlite_master') and (name in self.columns or name not in self.defined()):
                     if name not in self.columns:
                         raise self.refuse()
                     text, step = 'SELECT ' + ','.join('"' + column.replace('"', '""') + '"' for column in self.columns[name]), 2
@@ -519,6 +635,12 @@ class Translation:
                 text, step = self.shared(self.joined_tables(row, place), names_in(row[place + 2:end])), end + 1 - place
             elif word == 'where' and place + 1 < len(row) and row[place + 1][0] == 'number' and low(row, place + 2) in ('', *CLAUSE_ENDS):
                 text, step = 'WHERE ' + ('false' if row[place + 1][1] == '0' else 'true'), 2
+            elif (word in ('and', 'or', 'on', 'not') and place + 1 < len(row) and row[place + 1] in (('number', '0'), ('number', '1'))
+                  and low(row, place + 2) in ('', 'and', 'or', ')', 'then', 'group', 'order', *CLAUSE_ENDS)):
+                text, step = f"{word.upper()} {'false' if row[place + 1][1] == '0' else 'true'}", 2
+            elif word == 'limit' and after == '?' or word == 'limit' and place + 1 < len(row) and row[place + 1][0] == 'mark':
+                value, end = self.primary(row, place + 1)       # -1 is no limit in SQLite, and PostgreSQL takes NULL for it
+                text, step = f'LIMIT {value}' if self.kinds is None else f'LIMIT nullif({value}, -1)', end - place
             elif word == 'is':
                 negated = after == 'not'
                 following = low(row, place + 1 + negated)
@@ -533,9 +655,12 @@ class Translation:
                 raise self.refuse()
             elif word == 'like':
                 value, end = self.primary(row, place + 1)
+                sign = "''"
                 if low(row, end) == 'escape':
-                    raise self.refuse()
-                text, step = f"ILIKE {value} ESCAPE ''", end - place
+                    sign, end = row[end + 1][1], end + 2
+                    if sign != "'\\'":
+                        raise self.refuse()
+                text, step = f"ILIKE {value} ESCAPE {sign}", end - place
             elif word == 'order' and after == 'by':
                 end, depth = place + 2, 0
                 while end < len(row) and (depth or low(row, end) not in CLAUSE_ENDS):
@@ -546,7 +671,7 @@ class Translation:
                 raise self.refuse()     # convert_insert handles the first words of a statement
             elif kind == 'name' and after == '(' and word not in KEYWORDS and last not in ('into', 'table'):
                 end = closing(row, place + 1)
-                if low(row, end + 1) == 'as' and low(row, end + 2) == '(':       # the name of a WITH query with its columns
+                if low(row, end + 1) == 'as' and low(row, end + 2) in ('(', 'materialized'):       # the name of a WITH query with its columns
                     text = word
                 else:
                     text, step = self.call(row, place, last)
@@ -555,6 +680,25 @@ class Translation:
             place += step
             last = low(row, place - 1)
         return ' '.join(part for part in out if part)
+
+    def other_name(self, row, place):
+        """True when the name of a table in a list of FROM needs another form."""
+        name = name_of(row[place])
+        return name in self.views or name in self.relations or low(row, place) in ('main', 'temp') and low(row, place + 1) == '.'
+
+    def defined(self):
+        """The names of the WITH queries of the statement."""
+        return re.findall(r'(?i)(?:\bwith\s+(?:recursive\s+)?|,\s*)(\w+)\s*(?:\([^()]*\)\s*)?as\s*(?:materialized\s*)?\(', self.sql)
+
+    def each(self, row, place):
+        """json_each in FROM: a query with the columns key and value, which can name the tables before it."""
+        text, end = self.call(row, place, 'from')
+        if low(row, end) == 'as':
+            end += 1
+        alias = 'json_each'
+        if end < len(row) and row[end][0] in ('name', 'quoted') and low(row, end) not in KEYWORDS:
+            alias, end = row[end][1], end + 1
+        return f'LATERAL {text} AS {alias}', end
 
     @staticmethod
     def joined_tables(row, place):
@@ -617,21 +761,24 @@ def glob_text(literal):
     return "'" + f'^(?:{out})$'.replace("'", "''").replace('%', '%%') + "'"
 
 
-def translate(sql, views=None, columns=None, as_of=None, keys=None):
+JSON_FORMS = {name[5:] for name in vars(Translation) if name.startswith('form_')}
+
+
+def translate(sql, views=None, columns=None, as_of=None, keys=None, *, relations=None, kinds=None, temporary=(), functions=None):
     """(PostgreSQL text with named marks, first word) of one statement.
 
     views: {name: CREATE VIEW text}. columns: {table: [column]}. keys: {table: [column of the primary key]}.
-    as_of: (date or None,) for a connection with the function as_of_date(), or None."""
+    as_of: (date or None,) for a connection with the function as_of_date(), or None.
+    relations: {name: query or name on the server} for the tables of a reader. kinds: {name of a mark: type of its value}.
+    temporary: the names of the temporary tables. functions: {function of READER_FUNCTIONS: its name on the server}."""
     row = tokens(sql)
     while row and row[-1] == ('sign', ';'):
         row.pop()
     word = low(row, 0)
-    if word not in ('select', 'with', 'insert', 'update', 'delete') or low(row, 1) == 'temp':
+    if word not in ('select', 'with', 'insert', 'update', 'delete'):
         raise refused(sql)
-    state = Translation(sql, views, columns, as_of)
+    state = Translation(sql, views, columns, as_of, relations, kinds, temporary, functions)
     if word != 'insert' or low(row, 1) != 'or':
-        if word in ('update', 'delete') and 'temp' in (low(row, 1), low(row, 2)):
-            raise refused(sql)
         if word == 'insert' and low(row, 2) == 'main':
             row = row[:2] + row[4:]
         return state.convert(row), word

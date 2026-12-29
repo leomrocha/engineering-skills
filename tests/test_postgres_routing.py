@@ -407,7 +407,7 @@ class Outage(ServerCase):
             self.assertEqual(call('statement_source', kb=SE, id='st-pool')['copy']['name'], 'postgresql')
 
     def test_a_silent_line_during_a_search_ends_one_source_only(self):
-        relay = self.silent(b'x.text')
+        relay = self.silent(b'kb_vocabulary')
         with self.session() as call:
             found = call('search_kbs', term='fuse', page_size=5)
         self.waited_once(relay, 1)
@@ -416,7 +416,7 @@ class Outage(ServerCase):
         self.assertIn('bench', {row['kb'] for row in found['matches']})
 
     def test_a_silent_server_costs_one_wait_for_the_open_lines(self):
-        relay = self.silent(b'x.text')
+        relay = self.silent(b'kb_vocabulary')
         self.project.storage(collections={alias: dict(route='postgresql', profile='team', collection=collection) for alias, collection in (
             (SE, SE), ('units', 'team/units'), ('other', 'plain'))})
         with self.session() as call:
@@ -427,8 +427,9 @@ class Outage(ServerCase):
     def test_a_long_statement_of_an_answering_server_is_no_outage(self):
         self.server.load(self.software, 'slow', 'slow')
         self.server.allow(self.reader, 'slow')
-        self.server.db.execute('ALTER TABLE slow.kb_search_text RENAME TO texts; '
-                               'CREATE VIEW slow.kb_search_text AS SELECT kind,id,field,text||(pg_sleep(1))::text AS text FROM slow.texts')
+        columns = [row[0] for row in self.server.db.execute("SELECT attname FROM pg_attribute WHERE attrelid='slow.source_statement'::regclass AND attnum>0 ORDER BY attnum").fetchall()]
+        self.server.db.execute('ALTER TABLE slow.source_statement RENAME TO texts; CREATE VIEW slow.source_statement AS SELECT ' + ','.join(
+            'statement_text||(pg_sleep(1))::text AS statement_text' if name == 'statement_text' else name for name in columns) + ' FROM slow.texts')
         self.server.allow(self.reader, 'slow')
         self.team(statement_seconds=1)
         self.route(collection='slow')
@@ -443,13 +444,14 @@ class Outage(ServerCase):
         state = next(row for row in reply['sources'] if row['source'] == 'knowledge')
         self.assertEqual([(row['name'], row['revision']) for row in state['copies'] if row['kb'] == SE], [('postgresql', 'r1')])
 
-    def test_a_repeated_exact_read_uses_four_requests(self):
+    def test_an_exact_read_uses_a_fixed_count_of_requests(self):
         self.route()
         with self.session() as call:
             first, second = (call('statement_source', kb=SE, id='st-pool') for _ in range(2))
         self.assertEqual(first['result'], second['result'])
-        # BEGIN, the collection, its columns and the search path. The first read also takes the tables of the record.
-        self.assertEqual((first['copy']['requests'], second['copy']['requests']), (8, 4))
+        # BEGIN, the collection, its columns, the search path and a savepoint. Each read then takes the present rows of the record:
+        # the record, the names of the tables, its editions and its three source rows. The process keeps no row for a later call.
+        self.assertEqual((first['copy']['requests'], second['copy']['requests']), (11, 11))
 
 
 if __name__ == '__main__':

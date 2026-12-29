@@ -1384,28 +1384,41 @@ def unused_rules(rows, active):
 CANDIDATES = "SELECT record_key,closed,publication_id FROM kb_publication_member WHERE kind='rule' AND action='addition' ORDER BY member"
 
 
-def withhold(rows, active, change):
-    """Take the rules without an activation out of the data of one reader. Return the withheld [rule ID, version, kind].
+def changed_rules(rows, active, held):
+    """The changes that take the rules without an activation out of the data of one reader: (withheld [rule ID, version, kind], keys without a row,
+    {key: new end}).
 
-    rows: [(rule ID, version), closed versions, record] of the published rules, record None for an absent rule. change(sql, values) runs a statement on the copy of the
-    reader. An earlier version that an unused one ended gets the start of the first later version that the project uses, or no end. An earlier version
-    whose own end date is after this start gets the start too: one version answers at each date, and the collection keeps the end date of the source."""
-    unused = unused_rules(rows, active)
+    rows: [(rule ID, version), closed versions, record] of the published rules, record None for an absent rule. held: {rule ID: {version: (valid_from,
+    valid_until, status)}} of these rules. An earlier version that an unused one ended gets the start of the first later version that the project uses,
+    or no end. An earlier version whose own end date is after this start gets the start too: one version answers at each date, and the collection
+    keeps the end date of the source."""
+    unused, ends = unused_rules(rows, active), {}
     found = {key: record.get('kind') for key, (_, record) in unused.items() if record.get('status') != 'withdrawn'}
+    end_of = lambda rule, version: ends.get((rule, version), held[rule][version][1])
     for (rule, _), (closed, record) in unused.items():
         for other in closed:
-            starts = [start for version, start in change('SELECT version,valid_from FROM kb_inference_rule WHERE rule_id=? AND version>? AND valid_from IS NOT NULL',
-                                                         (rule, other)).fetchall() if (rule, version) not in unused]
-            change('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version=? AND valid_until=?', (min(starts, default=None), rule, other, record.get('valid_from')))
-    for key in found:
-        change('DELETE FROM kb_inference_rule WHERE rule_id=? AND version=?', key)
+            if other in held.get(rule, {}) and record.get('valid_from') is not None and end_of(rule, other) == record['valid_from']:
+                ends[rule, other] = min((start for version, (start, *_) in held[rule].items() if version > other and start is not None and (rule, version) not in unused), default=None)
     for rule in sorted({key[0] for key, _, record in rows if record is not None}):
-        held = change("SELECT version,valid_from,valid_until FROM kb_inference_rule WHERE rule_id=? AND status='active' ORDER BY version", (rule,)).fetchall()
-        for version, _, end in held:
-            start = min((other[1] for other in held if other[0] > version and other[1] is not None), default=None)
+        present = sorted((version, start) for version, (start, _, status) in held.get(rule, {}).items() if status == 'active' and (rule, version) not in found)
+        for version, _ in present:
+            start, end = min((other for number, other in present if number > version and other is not None), default=None), end_of(rule, version)
             if start is not None and (end is None or end > start):
-                change('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version=?', (start, rule, version))
-    return [[*key, kind] for key, kind in sorted(found.items())]
+                ends[rule, version] = start
+    return [[*key, kind] for key, kind in sorted(found.items())], sorted(found), {key: end for key, end in ends.items() if key not in found}
+
+
+def withhold(rows, active, change):
+    """changed_rules in the connection of a file. change(sql, values) runs a statement on it. Return the withheld [rule ID, version, kind]."""
+    held = {}
+    for rule in sorted({key[0] for key, *_ in rows}):
+        held[rule] = {version: tuple(row) for version, *row in change('SELECT version,valid_from,valid_until,status FROM kb_inference_rule WHERE rule_id=?', (rule,)).fetchall()}
+    found, gone, ends = changed_rules(rows, active, held)
+    for key in gone:
+        change('DELETE FROM kb_inference_rule WHERE rule_id=? AND version=?', key)
+    for (rule, version), end in ends.items():
+        change('UPDATE kb_inference_rule SET valid_until=? WHERE rule_id=? AND version=?', (end, rule, version))
+    return found
 
 
 def inactive_in_file(target, path, identity=None):
@@ -1421,12 +1434,17 @@ def inactive_in_file(target, path, identity=None):
                 'project that uses the file without its receipt, and after switch --to sqlite') if names else {}
 
 
-def withhold_copy(copy):
-    """The rules that the working copy of a server collection does not show, after the arrival of kb_inference_rule."""
-    server = copy.collection
-    rows = server.session.run(CANDIDATES)
-    copy.withheld = withhold([(tuple(row['record_key']), row['closed'], stored_rule(server, row['record_key'])) for row in rows], active_rules(server.project, server.collection, server.identity),
-                             lambda sql, values: sqlite3.Connection.execute(copy, sql, values)) if rows else []
+def withheld_rules(server):
+    """(withheld rules, rows of the changes) for the reader of a server collection (kb/postgres_store.py)."""
+    rows = [(tuple(row['record_key']), row['closed'], stored_rule(server, row['record_key'])) for row in server.session.run(CANDIDATES)]
+    if not rows:
+        return [], []
+    held = {}
+    for row in server.session.run('SELECT rule_id,version,valid_from,valid_until,status FROM kb_inference_rule WHERE rule_id=ANY(%s)', [sorted({key[0] for key, *_ in rows})]):
+        held.setdefault(row['rule_id'], {})[row['version']] = row['valid_from'], row['valid_until'], row['status']
+    found, gone, ends = changed_rules(rows, active_rules(server.project, server.collection, server.identity), held)
+    return found, [dict(id=rule, number=version, gone=True) for rule, version in gone] + [
+        dict(id=rule, number=version, ends=True, valid_until=end) for (rule, version), end in ends.items()]
 
 
 def withhold_file(db, path, project):
@@ -1455,8 +1473,7 @@ def withhold_file(db, path, project):
 
 def withheld(db):
     """[[rule ID, version, kind]] of the published rules that the project did not activate and that this connection leaves out."""
-    if hasattr(db, 'word_index'):
-        db.execute('SELECT 1 FROM kb_inference_rule LIMIT 1')
+    if hasattr(db, 'open_index'):       # a server collection
         return db.withheld
     if not db.execute("SELECT 1 FROM temp.sqlite_schema WHERE name=?", (INACTIVE,)).fetchone():
         return []
@@ -1576,13 +1593,16 @@ def stored_rule(server, key):
     import ontology
     if 'kb_rule_exception' not in server.fields:
         raise fault('permission', 'the identity has no right to read the exceptions of the rules')
-    with closing(sqlite3.connect(':memory:')) as db:
-        for table in ('kb_inference_rule', 'kb_rule_exception'):
-            names = [name for name in server.fields[table] if name != 'rowid']
-            db.execute(f"CREATE TABLE {table}({','.join(names)})")
-            rows = server.session.run(f"SELECT {','.join(names)} FROM {table} WHERE rule_id=%s AND version=%s", list(key), tuples=True)
-            db.executemany(f"INSERT INTO {table} VALUES({','.join('?' * len(names))})", rows)
-        return next(iter(ontology.rule_records(db, 'WHERE rule_id=? AND version=?', tuple(key))), None)
+    import sqlite_forms
+    from postgres_store import Rows
+
+    class Stored:
+        """The two tables of the server without the changes of a reader."""
+        @staticmethod
+        def execute(sql, values=()):
+            cursor = server.session.send(sqlite_forms.translate(sql)[0], {f'p{place}': value for place, value in enumerate(values, 1)})
+            return Rows(cursor.fetchall(), description=[(column.name,) for column in cursor.description])
+    return next(iter(ontology.rule_records(Stored, 'WHERE rule_id=? AND version=?', tuple(key))), None)
 
 
 # Refresh of a local variant

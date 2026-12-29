@@ -1211,7 +1211,7 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
 
     storage is the Storage object that catalog_metadata planned. With selected None, an alias with a server route stays for
     the call that needs it. opened holds the descriptions of the files that another call of this function already opened.
-    A server collection stands in the description as _server, and its connection is the working copy of kb/postgres_store.py.
+    A server collection stands in the description as _server, and its connection is the ServerReader of kb/postgres_store.py.
     With wait false, a file whose first check runs has the key _checking with the path in its description, and no connection.
     beside: see checked_capabilities."""
     if metadata is None:
@@ -1619,7 +1619,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 authorize(args)
             return search_kbs(databases, catalog, args, dispatch, read_records, providers, observe)
         if name == 'search_autocomplete':
-            from search_recovery import word_index
+            from search_index import autocomplete
             limit,offset=settings.count_limit(args.get('limit'),100),args.get('offset',0)
             if offset<0:
                 raise ValueError('offset must be nonnegative')
@@ -1635,7 +1635,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                     states.append(dict(kb=kb,outcome='unavailable',reason=catalog.get(kb,{}).get('error','unknown KB')))
                     continue
                 try:
-                    response=word_index(databases[kb]).autocomplete(databases[kb],kb,args['term'],None,deadline)
+                    response=autocomplete(databases[kb],kb,args['term'],None,deadline)
                     for row in response['suggestions']:
                         terms[row['term']]=terms.get(row['term'],0)+row['documents']
                     states.append(dict(kb=kb,outcome='complete' if response['index']=='ready' else 'incomplete',

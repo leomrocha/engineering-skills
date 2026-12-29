@@ -17,10 +17,9 @@ import socket
 import sqlite3
 import threading
 
-from annotation_schema import public_annotations
 from collection_store import StoreFault
-from postgres_store import Session, driver, milliseconds, probe, statement_fault
-from search_index import _normalize
+from postgres_search import SEARCH_TABLES, SEARCHED, TEXT_COLUMNS, apply_rules, present_form, schema_text, search_texts
+from postgres_store import Rows, Session, driver, milliseconds, probe, statement_fault
 import sqlite_forms
 from sqlite_forms import lite
 
@@ -29,7 +28,7 @@ SETTING = 'engineering_skills.generation'
 REVISION = 'engineering_skills.revision'
 LATE = 'ES001'
 # The tables of a collection schema that hold no record of the file.
-OWN_TABLES = ('kb_search_text', 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
+OWN_TABLES = (*SEARCH_TABLES, 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
               'kb_operation', 'kb_publication', 'kb_publication_member')
 # grant() gives no right on these tables. PUBLICATION_TABLES gives a reader its columns.
 PRIVATE_TABLES = ('kb_refused', 'kb_origin', 'kb_batch', 'kb_change', 'kb_operation', 'kb_publication', 'kb_publication_member')
@@ -39,16 +38,10 @@ RECORDS = {'source_statement': ('statement', 'statement_id'), 'src_source_passag
            'resource_revision': ('resource', 'resource_id'), 'resource_detail': ('resource', 'resource_id'),
            'media_reference': ('media', 'media_reference_id'), 'media_segment': ('media', 'media_reference_id'),
            'discovery_record': ('discovery', 'discovery_id')}
-SEARCHED = {'statement': ('source_statement', 'statement_id'), 'passage': ('src_source_passage', 'passage_id'), 'fact': ('kb_fact', 'fact_id')}
-STATEMENT_FIELDS = ('statement_id', 'statement_text', 'statement_kind', 'scope', 'limits')
-PASSAGE_FIELDS = ('passage_id', 'summary', 'locator')
-FACT_FIELDS = ('fact_id', 'subject', 'predicate', 'object')
 TEXTS = 50_000        # rows of kb_search_text in one COPY
 PAGE = 20_000
 
 STATE_TABLES = """
-CREATE TABLE {0}.kb_search_text(kind text NOT NULL, id text COLLATE "C" NOT NULL, field text NOT NULL, text text NOT NULL);
-CREATE INDEX kb_search_text_record ON {0}.kb_search_text(kind, id);
 CREATE TABLE {0}.kb_state(collection_id text NOT NULL, writer text NOT NULL, generation bigint NOT NULL, revision text NOT NULL);
 CREATE TABLE {0}.kb_batch(table_name text NOT NULL, batch bigint NOT NULL, last_key text NOT NULL, rows bigint NOT NULL,
   refused bigint NOT NULL, sha256 text NOT NULL, loaded_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(table_name, batch));
@@ -101,29 +94,9 @@ CREATE POLICY kb_written ON {0}.kb_publication FOR INSERT WITH CHECK (true);
 GRANT SELECT(publication_id, publisher, base_revision, revision, checks, replaces, published_at) ON {0}.kb_publication TO PUBLIC;
 GRANT SELECT(publication_id, member, kind, record_key, action, sha256, closed, content) ON {0}.kb_publication_member TO PUBLIC;"""
 
-# The functions of SQLite that a CHECK or a statement of the load path uses. kb_key keeps an entry of a unique index short:
+# kb_key keeps an entry of a unique index short:
 # PostgreSQL refuses an index entry above about 2,700 bytes.
 FUNCTIONS = r"""
-CREATE FUNCTION {0}.kb_json_valid(text) RETURNS boolean IMMUTABLE LANGUAGE sql AS $$ SELECT $1 IS JSON $$;
-CREATE FUNCTION {0}.kb_json_type(text) RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT CASE WHEN $1 IS JSON THEN
-  CASE json_typeof($1::json) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN $1 ~ '[.eE]' THEN 'real' ELSE 'integer' END
-  WHEN 'boolean' THEN btrim($1, E' \t\r\n') ELSE json_typeof($1::json) END END $$;
-CREATE FUNCTION {0}.kb_json_array_length(text) RETURNS bigint IMMUTABLE LANGUAGE sql AS $$ SELECT CASE WHEN $1 IS JSON ARRAY
-  THEN json_array_length($1::json)::bigint WHEN $1 IS JSON THEN 0 END $$;
-CREATE FUNCTION {0}.kb_json_extract(text, text[]) RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT $1::json #>> $2 $$;
-CREATE FUNCTION {0}.kb_json_inner(text, text[]) RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT ($1::json #> $2)::text $$;
-CREATE FUNCTION {0}.kb_json_array(VARIADIC text[]) RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT array_to_json($1)::text $$;
-CREATE FUNCTION {0}.kb_json_each(text) RETURNS TABLE(key text, value text) IMMUTABLE LANGUAGE sql AS $$
-  SELECT (place - 1)::text, item #>> '{{}}' FROM json_array_elements(CASE WHEN $1 IS JSON ARRAY THEN $1::json ELSE '[]' END)
-    WITH ORDINALITY AS list(item, place)
-  UNION ALL SELECT pair.key, pair.value #>> '{{}}' FROM json_each(CASE WHEN $1 IS JSON OBJECT THEN $1::json ELSE '{{}}' END) AS pair $$;
-CREATE FUNCTION {0}.kb_date(text) RETURNS text IMMUTABLE LANGUAGE sql AS $$
-  SELECT CASE WHEN $1 ~ '^\d{{4}}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])($|[ T])' AND substr($1, 9, 2)::integer <= CASE
-    WHEN substr($1, 6, 2) IN ('04','06','09','11') THEN 30 WHEN substr($1, 6, 2) <> '02' THEN 31
-    WHEN left($1, 4)::integer % 4 = 0 AND (left($1, 4)::integer % 100 <> 0 OR left($1, 4)::integer % 400 = 0) THEN 29 ELSE 28 END
-  THEN left($1, 10) END $$;
-CREATE FUNCTION {0}.kb_typeof(anyelement) RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT CASE WHEN $1 IS NULL THEN 'null'
-  ELSE CASE pg_typeof($1)::text WHEN 'bigint' THEN 'integer' WHEN 'double precision' THEN 'real' WHEN 'bytea' THEN 'blob' ELSE 'text' END END $$;
 CREATE FUNCTION {0}.kb_key(text) RETURNS text IMMUTABLE LANGUAGE sql AS $$ SELECT CASE WHEN octet_length($1) <= 300 THEN $1
   ELSE left($1, 20) || ' sha256 ' || encode(sha256(convert_to($1, 'UTF8')), 'hex') END $$;
 CREATE FUNCTION {0}.kb_guard() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -765,68 +738,6 @@ def copy_batches(source, session, tables, batch_rows, report=None):
 
 # Search texts
 
-def search_texts(run, only=None):
-    """The rows (kind, id, field, text) of kb_search_text: the texts of the word index of a file, one row for each text.
-
-    run executes SQL of SQLite, on a file or on a ServerConnection. only: {kind: IDs}; without it the function reads each
-    record in pages. The text has the form of search_index._normalize, and an empty text gives no row."""
-    tables = {row[0] for row in run("SELECT name FROM sqlite_schema WHERE type='table'").fetchall()}
-    for kind, (table, key) in SEARCHED.items():
-        if table not in tables:
-            continue
-        if only is not None:
-            ids = sorted(only.get(kind, ()))
-            pages = (ids[place:place + PAGE] for place in range(0, len(ids), PAGE))
-        else:
-            pages = id_pages(run, table, key)
-        for page in pages:
-            yield from _texts(run, kind, table, key, json.dumps(page), tables)
-
-
-def id_pages(run, table, key):
-    pages = getattr(getattr(run, '__self__', None), 'key_pages', None)
-    if pages is not None:
-        yield from pages(table, key, PAGE)
-        return
-    last = ''
-    while page := [row[0] for row in run(f'SELECT {key} FROM {table} WHERE {key}>? ORDER BY {key} LIMIT ?', (last, PAGE)).fetchall()]:
-        yield page
-        last = page[-1]
-
-
-def _texts(run, kind, table, key, page, tables):
-    chosen, found = f'{key} IN (SELECT value FROM json_each(?))', set()
-
-    def add(ident, field, value):
-        text = _normalize(str(value)) if value is not None else ''
-        if text:
-            found.add((kind, ident, field, text))
-
-    fields = {'statement': STATEMENT_FIELDS, 'passage': PASSAGE_FIELDS, 'fact': FACT_FIELDS}[kind]
-    noted = kind == 'fact' and 'annotations' in [row[1] for row in run('PRAGMA table_info(kb_fact)').fetchall()]
-    for row in run(f"SELECT {','.join(fields)}{',annotations' if noted else ''} FROM {table} WHERE {chosen}", (page,)).fetchall():
-        for field, value in zip(fields, row):
-            add(row[0], field, value)
-        notes = public_annotations(row[-1]) if noted else None
-        if notes:
-            add(row[0], 'annotations', ' '.join(str(notes[name]) for name in sorted(notes)))
-    further = []
-    if kind == 'statement':
-        if 'term_alias' in tables:
-            further.append(('alias', f'SELECT statement_id,label FROM term_alias WHERE {chosen}'))
-        if {'statement_subject', 'subject'} <= tables:
-            further.append(('subject', f'SELECT x.statement_id,s.name FROM statement_subject x JOIN subject s ON s.subject_id=x.subject_id WHERE x.{chosen}'))
-            if 'subject_alias' in tables:
-                further.append(('subject', f'SELECT x.statement_id,a.label FROM statement_subject x JOIN subject_alias a ON a.subject_id=x.subject_id WHERE x.{chosen}'))
-    elif kind == 'fact' and {'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
-        further = [('alias', f'SELECT DISTINCT t.fact_id,l.written_form FROM kb_fact t JOIN kb_meaning m ON m.entity_id=t.{side} JOIN kb_meaning_form f ON '
-                             f'f.meaning_id=m.meaning_id JOIN kb_lexical_form l ON l.form_id=f.form_id WHERE t.{chosen}') for side in ('subject', 'object')]
-    for field, query in further:
-        for ident, value in run(query, (page,)).fetchall():
-            add(ident, field, value)
-    yield from sorted(found)
-
-
 def dependents(db, changes):
     """({kind: IDs whose search texts can differ}, {kind: IDs of changed records}) for the rows (table, key) of kb_change."""
     by_table = {}
@@ -847,6 +758,8 @@ def dependents(db, changes):
     if 'statement_subject' in tables:
         texts['statement'] |= linked('SELECT statement_id FROM statement_subject WHERE subject_id IN (SELECT value FROM json_each(?))',
                                      values('subject', 'subject_id') | values('subject_alias', 'subject_id'))
+    if 'src_source_passage' in tables:      # a passage is found by the names and the subjects of its statement
+        texts['passage'] |= linked('SELECT passage_id FROM src_source_passage WHERE statement_id IN (SELECT value FROM json_each(?))', texts['statement'])
     if {'kb_fact', 'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
         meanings = values('kb_meaning_form', 'meaning_id') | linked(
             'SELECT meaning_id FROM kb_meaning_form WHERE form_id IN (SELECT value FROM json_each(?))', values('kb_lexical_form', 'form_id'))
@@ -857,31 +770,6 @@ def dependents(db, changes):
 
 
 # The connection of the load path
-
-class Rows:
-    """The result of a statement, with the methods of sqlite3.Cursor that the load path uses."""
-
-    lastrowid = None
-
-    def __init__(self, rows=(), rowcount=-1, description=None):
-        self.rows, self.rowcount, self.description, self.place = list(rows), rowcount, description, 0
-
-    def fetchone(self):
-        self.place += 1
-        return self.rows[self.place - 1] if self.place <= len(self.rows) else None
-
-    def fetchall(self):
-        rows, self.place = self.rows[self.place:], len(self.rows)
-        return rows
-
-    def fetchmany(self, size=1):
-        rows = self.rows[self.place:self.place + size]
-        self.place += len(rows)
-        return rows
-
-    def __iter__(self):
-        return iter(self.fetchone, None)
-
 
 class ServerConnection:
     """The collection of a WriteSession behind the methods of sqlite3.Connection that the load path uses.
@@ -1144,7 +1032,7 @@ class ServerConnection:
         for kind, ids in texts.items():
             if ids:
                 self.session.run('DELETE FROM kb_search_text WHERE kind=%s AND id=ANY(%s)', [kind, sorted(ids)])
-        self.session.parts(quoted('kb_search_text'), ('kind', 'id', 'field', 'text'), search_texts(self.execute, texts))
+        self.session.parts(quoted('kb_search_text'), TEXT_COLUMNS, search_texts(self.execute, texts))
         for kind, ids in records.items():
             if ids:
                 self.session.run('DELETE FROM kb_text_part WHERE kind=%s AND id=ANY(%s)', [kind, sorted(ids)])
@@ -1237,6 +1125,9 @@ class ServerConnection:
                 if index is not None:
                     self.session.run(index)
             self.write_origin(found[1].lower(), found[2], text, found[3] or found[2])
+        added = present_form(self.session, search_texts(self.execute), self.tables)
+        if absent and not added:
+            apply_rules(self.session, self.tables)
 
     def add_column(self, table, column, reference, wanted):
         from psycopg import sql
@@ -1292,4 +1183,5 @@ def install(session, tables, chosen, indexes=()):
         index = plain_index(session.schema, tables, text)
         if index is not None:
             session.run(index)
+    apply_rules(session, tables)
     return left

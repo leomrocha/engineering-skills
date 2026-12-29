@@ -612,7 +612,7 @@ def related_rules(db, found, term, shown=(), stopped=lambda: False):
     title of the rule document, in this order. Neighbouring words with a word of the term come before other ones.
     When no record has such a relation, one word of the rule counts.
     Shared words say that both texts name one subject, and not that the rule applies."""
-    known = file_value(db, 'general_rules', stored_general_rules)
+    known = file_value(db, 'general_rules', stored_general_rules, across_calls=True)
     rows, shown, best, count, read = known['rows'], set(shown), {}, collections.Counter(), 0
     shown |= {('statement', record['statement_id']) for kind, _, record in found
               if kind == 'passage' and record.get('statement_id') and record.get('summary')}
@@ -913,7 +913,7 @@ def tool_query(db, args, revision):
     if offset < 0:
         raise ValueError('offset must be nonnegative')
     before, file = revision(), db.execute('PRAGMA database_list').fetchone()[2]
-    copy = hasattr(db, 'word_index')        # a working copy of a server collection, which holds no vectors of the rules
+    copy = hasattr(db, 'open_index')        # a server collection, which holds no vectors of the rules
     if before is None or not (file or copy):
         raise ValueError('database revision unavailable, repeat the call')
     deterministic = args.get('deterministic', False)

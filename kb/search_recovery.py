@@ -111,11 +111,6 @@ def shown_text(term):
     return term if len(term) <= LONG_TERM else f'the typed text ({len(term)} characters)'
 
 
-def word_index(db):
-    """The functions of kb/search_index.py for one source. A working copy of a server collection has its own word index."""
-    return getattr(db, 'word_index', search_index)
-
-
 RARE = 2                # a stored word is a possible typing error when its nearest word stands in this many times more records
 ERROR_RATE = 10         # a word of another source is a typing error when the similar word stands in this many times more records
 DOUBLED, VOWELS = re.compile(r'(.)\1+'), re.compile('[aeiou]')
@@ -151,7 +146,7 @@ def _stored(source, layers, word, stopped, complete=False):
 
 def holds_word(source, word, stopped):
     """True when a source holds a word or a longer word that begins with it. None: no ready search index, or an interruption."""
-    index, _, changes = word_index(source)._open_layers(source)
+    index, _, changes = search_index._open_layers(source)
     if index is None:
         return None
     try:
@@ -217,7 +212,7 @@ def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word, 
     in RARE times more records. A word that this source lacks stays as typed when elsewhere(word, nearest word) finds
     it in another source. Return (corrected text, used word by typed word, other words of the same distance by typed word), or
     None when stopped() ended the search."""
-    index, _, changes = word_index(source)._open_layers(source)
+    index, _, changes = search_index._open_layers(source)
     if index is None:
         return term, {}, {}
     used, others = {}, {}
@@ -236,7 +231,7 @@ def corrected_words(source, term, stopped, stored=False, elsewhere=lambda word, 
                 continue
             most, letters, near = 1 if len(word) <= 5 else 2, _letters(word), []
             least = RARE * count or 1
-            for candidate, documents in index.execute(
+            for candidate, documents in index.near_words(word, most, least) if hasattr(index, 'near_words') else index.execute(
                     'SELECT term,documents FROM search_term WHERE length(term) BETWEEN ? AND ? AND documents>=?',
                     (len(word) - most, len(word) + most, least)):
                 if candidate != word and candidate.isalpha() and (_letters(candidate) ^ letters).bit_count() <= 2 * most:
