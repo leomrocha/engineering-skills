@@ -347,8 +347,9 @@ def stop_run(store):
         f"Type `{COMMAND} run` to continue later."))
 
 
-def own_assignments(store, db, state):
-    """The IDs of the started helper assignments that this session can read and answer."""
+def own_assignments(store, db, state, *, held=False):
+    """The IDs of the started helper assignments that this session can read and answer. `held` leaves out those that the
+    end of their run gave back, because no helper works on them."""
     from .commands import waiting_helpers
 
     if not _table(db, "runs"):
@@ -360,7 +361,8 @@ def own_assignments(store, db, state):
         FROM (SELECT rowid, id, CASE WHEN json_valid(body) THEN body ELSE '{}' END AS body FROM runs) r,
              json_each(r.body,'$.pending_assignments') packet
         WHERE json_extract(r.body,'$.stop')='assistance_pending' AND json_extract(r.body,'$.receiver')=?
-        ORDER BY r.rowid DESC""", (receiver,)) if ident in waiting and not stops.get(run)))
+          AND (? OR json_extract(r.body,'$.given_back') IS NULL)
+        ORDER BY r.rowid DESC""", (receiver, not held)) if ident in waiting and not stops.get(run)))
 
 
 def answer_arrived(store, db, summary, result, seconds):
@@ -1600,7 +1602,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
 
     def room():
         """The helpers that can start now. An assignment without an answer holds one place."""
-        return helpers - len(own_assignments(store, db, store.snapshot())) if helpers else 0
+        return helpers - len(own_assignments(store, db, store.snapshot(), held=True)) if helpers else 0
 
     def start_waiting(skip={}):
         nonlocal started
@@ -1657,7 +1659,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             take_answers()
             if candidates:
                 return None
-            open_now = len(own_assignments(store, db, store.snapshot())) if wait_seconds and helpers else 0
+            open_now = len(own_assignments(store, db, store.snapshot(), held=True)) if wait_seconds and helpers else 0
             if not open_now:
                 return "no_distinct_work"
             if denial := permission():

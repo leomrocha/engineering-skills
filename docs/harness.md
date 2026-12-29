@@ -735,7 +735,7 @@ Type `/eng_sk_dreamon run`, or `/engineering-skills:eng_sk_dreamon run` with the
 
 The process of a run holds the lock `dreamon-start.lock` until its end. A second prompt at the same time starts no process and names the run of the first prompt. A run with `--finding FINDING_ID` from a prompt waits in the same way for the answer of its helper and continues with it. The stop command also ends a wait for the knowledge server, and the next run repeats this search.
 
-A helper assignment belongs to one session. A run that a prompt started gives back its assignments without an answer at its end, and so does each run that the user stops. The next run of another session then asks the same question with its own ID. DreamOn accepts a late answer until this run asks. After a command that waits for no answer, for example `run` in a terminal, another session asks again when the answer arrives or after one hour without an answer.
+A helper assignment belongs to one session. A run that a prompt started gives back its assignments without an answer at its end, and so does each run that the user stops. The next run of another session then asks the same question with its own ID. A returned assignment holds no helper place of its session. DreamOn accepts a late answer until this run asks. After a command that waits for no answer, for example `run` in a terminal, another session asks again when the answer arrives or after one hour without an answer.
 
 A terminal starts no helper. There the reply says that helpers are unavailable, keeps the assignments and continues with the other findings.
 

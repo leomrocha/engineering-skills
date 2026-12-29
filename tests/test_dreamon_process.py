@@ -136,6 +136,20 @@ class OwnProcess(ProcessTest):
                 self.path.write_text("")
                 self.call("consolidate")
 
+    def test_a_returned_assignment_holds_no_helper_place_of_its_session(self):
+        self.supply("a", "b")
+        self.limit(helper_seconds=1)
+        self.call("run", "--helpers", "0")
+        ids = {row["item"]: row["id"] for row in self.rows().values()}
+        live, seen = Store(self.root, session="live"), [self.last()["id"]]
+        for item in ("a", "b"):
+            self.started(self.hook(f"/eng_sk_dreamon run --helpers 1 --finding {ids[item]}"))
+            done = self.wait(lambda: (row := self.last()) and row["finished_at"] and row["id"] not in seen and row)
+            seen.append(done["id"])
+            self.assertEqual(done["ended_by"], "helpers_silent")
+        # Each run started its helper, and the session can still answer both assignments.
+        self.assertEqual(len(self.call("status", store=live)["helper_assignments"]), 2)
+
     def test_a_late_answer_serves_the_run_of_another_session(self):
         (self.root / "limit.py").write_text("LIMIT = 60\n")
         self.supply("a", component="limit.py")
