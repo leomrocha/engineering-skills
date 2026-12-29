@@ -21,7 +21,7 @@
 - Each writer of the log stores [no private line](docs/harness.md#capture-workflow-events) in the project log.
 - The record and the status of DreamOn [name each tool that worked](docs/harness.md#names-of-the-dreamon-tools) with its time, input and result. Only `/eng_sk_dreamon run` has the name DreamOn run.
 - `status` names a DreamOn run that waits for another tool, and `stop` ends this run before its start.
-- A stopped installation of a commit returns to the version before.
+- A stopped installation of a commit returns to the version before. A stop signal waits for the end of the step that writes the project runtime.
 - `scripts/package.py sections` renews the route sections and their digest after a change of a skill or a profile.
 - DreamOn consolidate keeps [one bug for each cause](docs/harness.md#one-cause-is-one-bug) with its occurrences. A run leaves out the findings about knowledge base content and the notes of reports, and `review --documented` shows them.
 - Register `UserPromptSubmit`, `PostToolUse`, `PostToolUseFailure`, `Stop` and `SubagentStart` by default in a [Claude Code build](installers/native/README.md). `--no-prompt-hook` leaves them out. The build also holds the program `bin/eng_sk`, the `eng_sk_*` command skills and three agent definitions.

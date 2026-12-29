@@ -115,6 +115,29 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(done.returncode, 128 + 15)
         self.assertEqual(self.install(second)["after"]["dreamon"], "second")
 
+    def test_a_stop_during_the_runtime_step_blocks_no_program(self):
+        second = self.release("0.6.027", "second")
+        program.Store(self.project).base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        journal = self.project / ".engineering-skills" / "update-journal.json"
+        code = ("import functools, os, pathlib, sys; root, checkout, commit = sys.argv[1:]; sys.path.insert(0, root)\n"
+                "from installers.native import install_commit as program\n"
+                "program.install = functools.partial(program.install, checkout=pathlib.Path(checkout))\n"
+                "sys.argv = ['install_commit', commit, '--no-plugin']\n"
+                "program.main()\n")
+        # The signal arrives while the update writes the files of the project.
+        watch = ("import os, pathlib, signal, sys\n"
+                 "while not pathlib.Path(sys.argv[1]).exists(): pass\n"
+                 "os.kill(int(sys.argv[2]), signal.SIGTERM)\n")
+        with subprocess.Popen([sys.executable, "-B", "-c", code, str(ROOT), str(self.checkout), second], cwd=self.project,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as work:
+            with subprocess.Popen([sys.executable, "-B", "-c", watch, str(journal), str(work.pid)]) as watcher:
+                _, errors = work.communicate(timeout=120)
+                watcher.kill()
+        self.assertEqual(work.returncode, 128 + 15, errors)
+        self.assertFalse(journal.exists())
+        self.assertEqual(program.check(self.project, "0.6.026")["dreamon"], "first")
+        self.assertEqual(self.install(second)["after"]["dreamon"], "second")
+
 
 if __name__ == "__main__":
     unittest.main()

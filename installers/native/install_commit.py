@@ -45,6 +45,16 @@ def program(*words, cwd=None):
     return json.loads(done.stdout)
 
 
+def change_project(*words, cwd):
+    """Run a step that writes the runtime of the project. A stop signal has its effect after the end of this step, because
+    a half-written runtime blocks each installed program of the project."""
+    earlier = signal.pthread_sigmask(signal.SIG_BLOCK, (signal.SIGTERM, signal.SIGHUP, signal.SIGINT))
+    try:
+        return program(*words, cwd=cwd)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, earlier)
+
+
 def export(checkout, commit, folder):
     """Write the package files of one commit below folder. Return the version that names the commit."""
     manifest = json.loads(git(checkout, "show", f"{commit}:{MANIFEST}"))
@@ -117,7 +127,7 @@ def plugin_versions(market, profile, work):
 
 
 def roll_back(project, folder, plan):
-    return program(ROOT / UPGRADE, "rollback", "--stage-dir", folder / "stage", "--approval", plan, cwd=project)
+    return change_project(ROOT / UPGRADE, "rollback", "--stage-dir", folder / "stage", "--approval", plan, cwd=project)
 
 
 def install(project, commit, *, checkout=ROOT, plugin=True, profile=None):
@@ -143,7 +153,7 @@ def install(project, commit, *, checkout=ROOT, plugin=True, profile=None):
         plan = program(source / UPGRADE, "stage", "--project", project, "--stage-dir", folder / "stage",
                        "--runtime", source, "--keep-runtimes", cwd=project)["plan_id"]
         try:
-            program(source / UPGRADE, "apply", "--stage-dir", folder / "stage", "--approval", plan, cwd=project)
+            change_project(source / UPGRADE, "apply", "--stage-dir", folder / "stage", "--approval", plan, cwd=project)
             after = check(project, version)
             result = replace_claude(market, candidate, profile) if market else None
         except BaseException:

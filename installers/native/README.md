@@ -102,7 +102,7 @@ uv run --offline --no-sync python -B installers/native/install_commit.py --retur
 
 The installed version names the commit, for example `1.2.003-0a1b2c3d`. The package files come from the commit. The working tree supplies the installer program only. Two builds of one release have no order, so each one can replace the other. The plugin starts the launcher of the checkout, as each other build does.
 
-`--return` installs the runtime and the plugin that were active before. Each earlier runtime folder stays in the runtime folder of the project, because a running program can use it. The reply gives the version before and after. The receipt stands in the state folder of the project, in `installations/VERSION/receipt.json`. A failed check returns the project to the earlier version.
+`--return` installs the runtime and the plugin that were active before. Each earlier runtime folder stays in the runtime folder of the project, because a running program can use it. The reply gives the version before and after. The receipt stands in the state folder of the project, in `installations/VERSION/receipt.json`. A failed check returns the project to the earlier version. A stop signal also returns the project to the earlier version. While the installer writes the project runtime, the signal waits for the end of this step, because a half-written runtime blocks each installed program of the project.
 
 `--project PROJECT` selects another project with a runtime binding. `--no-plugin` leaves the plugin as it is. A running session keeps its loaded hooks, skills and agents. A new session loads the new ones.
 
