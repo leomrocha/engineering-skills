@@ -334,7 +334,7 @@ def python_declarations(source):
             if (any(isinstance(t, ast.Name) and t.id == "LIFECYCLE_EVENTS" for t in node.targets)
                     and isinstance(node.value, ast.Dict)):
                 for host, events in zip(node.value.keys, node.value.values, strict=True):
-                    if (isinstance(host, ast.Constant) and host.value in ("claude", "codex")
+                    if (isinstance(host, ast.Constant) and isinstance(host.value, str)
                             and isinstance(events, (ast.List, ast.Tuple))):
                         for event in events.elts:
                             hook(event, host=host.value)

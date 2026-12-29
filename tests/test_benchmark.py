@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -799,14 +800,28 @@ class AgentCommandTests(unittest.TestCase):
 
     def test_no_provider_name_in_kb(self):
         done = subprocess.run(['git', 'ls-files', 'kb/'], cwd=ROOT, capture_output=True, text=True)
-        if done.returncode:
-            self.skipTest('no git file list')
-        files = [ROOT / name for name in done.stdout.splitlines()
+        # A copy without a repository holds the tracked files only, so the folder gives the list there.
+        listed = done.stdout.splitlines() if not done.returncode else [
+            path.relative_to(ROOT).as_posix() for path in (ROOT / 'kb').rglob('*')]
+        files = [ROOT / name for name in listed
                  if name.endswith(('.py', '.md')) and name != 'kb/corpus.jsonl']
         self.assertIn(ROOT / 'kb' / 'benchmark.py', files)
         names = ('cla' + 'ude', 'anth' + 'ropic')
+        # The client defines this protocol key, so a server that marks a tool must write it. Only the exact key is permitted.
+        key = re.compile(r'(?<![\w./-])' + names[1] + r'/alwaysLoad(?![\w./-])')
+
+        def named(text):
+            text = key.sub('', text).lower()
+            return [name for name in names if name in text]
+
+        self.assertEqual(named(f'"_meta": {{"{names[1]}/alwaysLoad": true}}'), [])
+        for text in (names[1], names[1] + '/other', names[1] + '/alwaysLoaded', names[1].title() + '/alwaysLoad',
+                     'x-' + names[1] + '/alwaysLoad', f'{names[1]}/alwaysLoad of {names[1]}'):
+            with self.subTest(text=text):
+                self.assertEqual(named(text), [names[1]])
+        self.assertEqual(named(names[0].title() + ' Code'), [names[0]])
         found = [f'{path.relative_to(ROOT)}: {name}' for path in files if path.is_file()
-                 for name in names if name in path.read_text(encoding='utf-8', errors='replace').lower()]
+                 for name in named(path.read_text(encoding='utf-8', errors='replace'))]
         self.assertEqual(found, [])
 
 

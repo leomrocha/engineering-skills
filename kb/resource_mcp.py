@@ -27,7 +27,7 @@ CATALOG_INSTRUCTIONS = (_USE + 'Call search_kbs first for a question, or find_ru
                         'search_kbs with detail references searches only the aliases in sources.' + _LIMITS)
 RESOURCE_INSTRUCTIONS = (_USE + 'This server reads one resource file. Call discover first, or select for a stated goal. '
                          'Then call get for one resource and source for its statement.' + _LIMITS)
-# A client that reads this field, such as Claude Code, loads these tools at the start and searches for the others.
+# A client that reads the _meta field of tools_list loads these tools at the start and searches for the others.
 ALWAYS_LOAD = frozenset({'search_kbs', 'find_rules', 'get'})
 SCHEMAS={
     'discover':('Return the resource rows (ID, revision, kind, goal, scope, title, source statement, edition and locator) '
