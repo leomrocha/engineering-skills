@@ -68,7 +68,10 @@ when the import gives the same triple with the language of the source.
 Names: each IRI of a fact subject, a fact object and an entity ID goes through compact(): a prefixed name for a
 namespace of ontology.NAMESPACES, obo or (in write) kb_namespace, else the full IRI. kb_entity.iri holds the full IRI.
 Base: rdflib resolves a relative IRI against the xml:base or @base of the file, else against file:///FILE (FILE is the
-file name), so an IRI holds no folder of the machine. write --base sets another base.
+file name), so an IRI holds no folder of the machine. write and add give the base of the source (source_base): the
+url of the source entry (--url), else urn:engineering-skills:source:ID. A source whose stored entities have the base
+file:///FILE keeps it, so a repeated import makes no second entity. --base sets another base. A relative IRI of another
+file resolves against the url; without a url it keeps the form file:///OTHER.
 
 Locator: FILE:LINE. RDF/XML: the line of the top-level element of the owning named subject (the expat parser of the
 standard library reads the file as a stream and gives the line; lxml gives a line one too high after line 65536).
@@ -159,6 +162,37 @@ def default_base(path):
     return 'file:///' + quote(Path(path).name)
 
 
+SOURCE_URN = 'urn:engineering-skills:source:'
+
+
+def source_base(db, path, section_id, url=None):
+    """Base IRI of a source without xml:base or @base: url (the url of the source entry), else SOURCE_URN with the ID of the
+    section sec:ID. When a fact of the section names an entity with one of the bases file:///FILE, url or URN, the source
+    keeps this base."""
+    urn = SOURCE_URN + quote(section_id.removeprefix('sec:'))
+    supports = (f' UNION ALL SELECT f.subject,s.passage_id FROM {ontology.SUPPORT_TABLE} s JOIN kb_fact f USING(fact_id)'
+                if ontology._columns(db, ontology.SUPPORT_TABLE) else '')
+    for base in filter(None, (default_base(path), url, urn)):
+        if db.execute('SELECT 1 FROM (SELECT subject,passage_id FROM kb_fact' + supports + ') c JOIN src_source_passage p '
+                      'ON p.passage_id=c.passage_id JOIN kb_entity e ON e.entity_id=c.subject WHERE p.section_id=? '
+                      'AND (e.iri=? OR substr(e.iri,1,?)=?) LIMIT 1', (section_id, base, len(base) + 1, base + '#')).fetchone():
+            return base
+    return url or urn
+
+
+def _parse_base(path, base):
+    """(base for the parser, move): the parsers resolve no relative IRI against a URN. They then read the file with
+    file:///FILE, and move gives each IRI of this file the URN."""
+    if urljoin(base, '#x') != '#x':
+        return base, str
+    own = default_base(path)
+
+    def move(iri):
+        iri = str(iri)
+        return base + iri[len(own):] if iri == own or iri.startswith(own + '#') else iri
+    return own, move
+
+
 def formats(path):
     """Formats that read_graph and read_store try, in order: the format of the suffix, then the other formats of
     FALLBACK. An .nt file gets the format nt only, so the file always streams."""
@@ -196,12 +230,19 @@ def read_store(path, base=None, lines=True):
 def parse_format(path, fmt, base=None, lines=True):
     """Graph of path in the format fmt. A format of STREAMED streams into a new TripleStore, with the subject lines when
     lines is true; else an rdflib Graph holds the whole file. A parse error closes the store and goes to the caller."""
-    base = base or default_base(path)
+    base, move = _parse_base(path, base or default_base(path))
     if fmt not in STREAMED:
         graph = Graph()
         graph.parse(str(path), format=fmt, publicID=base)
-        return graph
-    store = TripleStore()
+        if move is str:
+            return graph
+        moved = Graph()
+        for prefix, namespace in graph.namespaces():
+            moved.bind(prefix, move(namespace), replace=True)
+        for triple in graph:
+            moved.add(tuple(URIRef(move(node)) if isinstance(node, URIRef) else node for node in triple))
+        return moved
+    store = TripleStore(move)
     try:
         if fmt == 'nt':
             _stream_ntriples(path, store)
@@ -289,7 +330,8 @@ class TripleStore:
     BATCH = 10000
     COLUMNS = 's_kind,s,p,o_kind,o,o_datatype,o_language'
 
-    def __init__(self):
+    def __init__(self, move=str):
+        self.move = move        # the change of each IRI (_parse_base)
         self.db = sqlite3.connect('')
         self.db.executescript(
             'PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;'
@@ -302,7 +344,8 @@ class TripleStore:
 
     # -- writes
     def add(self, triple):
-        s, p, o = triple
+        s, p, o = triple if self.move is str else (
+            URIRef(self.move(node)) if isinstance(node, URIRef) else node for node in triple)
         o = _encode(o)
         self.triples_pending.append(_encode(s)[:2] + (str(p),) + o[:3] + (o[3].lower(), o[3]))
         if len(self.triples_pending) >= self.BATCH:
@@ -310,12 +353,12 @@ class TripleStore:
 
     def bind(self, prefix, namespace, override=True, replace=False):
         if override or prefix not in self.prefixes:
-            self.prefixes[prefix] = str(namespace)
+            self.prefixes[prefix] = self.move(namespace)
 
     def add_line(self, iri, line, top):
         """Line of a subject IRI. The first top line wins; a top line wins over a nested line; the first nested line
         wins over a later nested line."""
-        self.lines_pending.append((iri, int(bool(top)), line))
+        self.lines_pending.append((self.move(iri), int(bool(top)), line))
         if len(self.lines_pending) >= self.BATCH:
             self._write_lines()
 
@@ -1017,8 +1060,9 @@ def _merge_empty_definitions(db, data, domain_id, as_of):
     return [] if as_of else closed
 
 
-def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None, update=False, language=None):
+def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=None, update=False, language=None, url=None):
     """Write the rows of one source file into the knowledge base at db_path. Return the inserted row counts.
+    base, or without it url and the stored identifiers (source_base), resolves the relative IRIs.
     language: the language tag of the source, or None (module text, Language).
 
     A fact that the knowledge base holds keeps its stored passage and takes the passage of the file as a further support
@@ -1036,7 +1080,8 @@ def write(db_path, source_path, section_id, domain_id=ontology.GENERAL, base=Non
             raise ValueError(f'no kb_domain {domain_id}: write the domain row before the import '
                              '(kb/load_sources.py seed --domain)')
         ontology.create(db)
-        parsed = Parsed(source_path, dict(db.execute('SELECT prefix,iri FROM kb_namespace')), base, language)
+        parsed = Parsed(source_path, dict(db.execute('SELECT prefix,iri FROM kb_namespace')),
+                        base or source_base(db, source_path, section_id, url), language)
         try:
             data = records(parsed, section_id, domain_id)
             counts = parsed.counts()
@@ -1186,7 +1231,7 @@ def _mappings(store):
 
 
 def add(db_path, source_path, section_id, run, domain_id=ontology.GENERAL, predicates=None, base=None,
-        language=None, name_facts=False, dry_run=False, mappings=False):
+        language=None, name_facts=False, dry_run=False, mappings=False, url=None):
     """Add the values of chosen predicates of a source to the entities that the knowledge base holds. No other triple of
     the file is read, and no existing row changes.
 
@@ -1216,7 +1261,7 @@ def add(db_path, source_path, section_id, run, domain_id=ontology.GENERAL, predi
             raise ValueError(f'no document_section {section_id}: load the source before add')
         section = run_section(section_id, run)
         prefixes = dict(PREFIXES, **dict(db.execute('SELECT prefix,iri FROM kb_namespace')))
-        store, _ = read_store(source_path, base)
+        store, _ = read_store(source_path, base or source_base(db, source_path, section_id, url))
         lines = store.lines if isinstance(store, TripleStore) else turtle_lines(source_path, store)
         name = Path(source_path).name
         names, facts = defaultdict(set), []
@@ -1444,7 +1489,8 @@ def main(argv=None):
     w.add_argument('file')
     w.add_argument('section')
     w.add_argument('--domain', required=True, help='kb_domain row of the meanings')
-    w.add_argument('--base', help='base IRI of a file without xml:base or @base (default file:///FILE)')
+    w.add_argument('--base', help='base IRI of a file without xml:base or @base (default: --url)')
+    w.add_argument('--url', help='url of the source entry; without it, urn:engineering-skills:source:ID (source_base)')
     w.add_argument('--language', metavar='TAG', help='language tag of the source: the tag of a label, a definition '
                                                       'or an example without a tag; without it, und')
     a = sub.add_parser('add', help='add names or facts of chosen predicates to loaded entities')
@@ -1456,6 +1502,7 @@ def main(argv=None):
     a.add_argument('--predicate', action='append', type=parse_predicate, metavar='IRI=TYPE',
                    help='TYPE: a form type or fact; default: the SKOS label properties')
     a.add_argument('--base')
+    a.add_argument('--url')
     a.add_argument('--language', metavar='TAG')
     a.add_argument('--name-facts', action='store_true', help='write also a fact for each name')
     a.add_argument('--dry-run', action='store_true', help='print the counts and write nothing')
@@ -1471,11 +1518,11 @@ def main(argv=None):
         if args.dry_run:
             name_unread(args.db)
         out = add(args.db, args.file, args.section, args.run, args.domain, args.predicate, args.base, args.language,
-                  args.name_facts, args.dry_run, args.mappings)
+                  args.name_facts, args.dry_run, args.mappings, args.url)
     elif args.command == 'remove-added':
         out = remove_added(args.db, args.run)
     else:
-        out = write(args.db, args.file, args.section, args.domain, args.base, args.update, args.language)
+        out = write(args.db, args.file, args.section, args.domain, args.base, args.update, args.language, args.url)
     print(json.dumps(out, indent=1, ensure_ascii=False))
 
 

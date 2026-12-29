@@ -840,6 +840,7 @@ def import_structured(db, source_list, out, domain, state=None):
                 error_document.clear(out, 'import', item['id'])
                 result = json.loads(run_program(
                     'rdfimport.py', 'write', '--db', db, '--domain', domain, source, 'sec:' + item['id'],
+                    *(['--url', entry['url']] if entry.get('url') else []),
                     *(['--language', language] if language else [])))
                 left = result.get('left_open') or {}
                 if left.get('meanings') or left.get('facts'):
