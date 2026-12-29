@@ -164,7 +164,7 @@ def _refused_file(refused, name, project, new=False):
     # A hyphenated folder label is not an alias for every word inside that label.
     # Match natural-language objects against whole path components; literal paths
     # and exact file/folder names still use _names_file below.
-    words = {_fold(part.casefold()) for part in (path.parent if new else path).parts}
+    words = {_fold(part.casefold()) for part in path.parent.parts} | (set() if new else _words(path.name))
     for limit in refused:
         head, *exception = _EXCEPTION.split(limit, maxsplit=1)
         if exception and _names_file(exception[0], name, project, new):
