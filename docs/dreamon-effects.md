@@ -99,7 +99,7 @@ A source must be older than the assignment. DreamOn records the commit, the last
 
 The packet withholds a protected line and the lines that hold its value. The value can stand after an empty line. It ends at the next empty line, or at a key line that stands no deeper than the protected line. The rows below a table header with a protected word stay withheld too. A key block ends at its `-----END` line. Without this line, only the header lines of the key and the lines of key text directly below the `-----BEGIN` line stay withheld. A private folder gets the same check in each form of its name.
 
-A word such as `token` or a path in a text field refuses no answer. DreamOn stores the answer, and the list `warnings` of the reply names the field and the word. `[withheld: private text]` replaces an access value in such a field, for example after `the password is`. DreamOn still refuses an answer with a form such as `password=VALUE` and names the field.
+A word such as `token` or a path in a text field refuses no answer. DreamOn stores the answer, and the list `warnings` of the reply names the field and the word. `[withheld: private text]` replaces an access value in such a field, for example after `the password is`. It also replaces the value of a form such as `password=VALUE`. DreamOn refuses an access value or a private path in another field, for example in `references`, and names the field.
 
 A partial answer leads to a new question for the items that stay missing. DreamOn reads at most three typed answers for one finding revision. The request then has the outcome `answer_limit`. Findings with the same cause, component and check can use one answer.
 

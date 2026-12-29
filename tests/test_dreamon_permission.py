@@ -150,10 +150,15 @@ class RunPermission(effects.Grants):
         self.assertEqual(saved["counterexample"], f"The secrets module stays. The {word} is [withheld: private text] here.")
         self.assertEqual(len(self.run_again()["fixes"]), 1)
 
-    def test_a_refused_answer_names_the_field_of_an_access_value(self):
+    def test_an_access_value_leaves_a_text_and_refuses_another_field(self):
         _, packet = self.start()
-        with self.assertRaisesRegex(ValueError, "in the field counterexample"):
-            self.patch_answer(packet, counterexample="pass" + "word=hunter27")
+        with self.assertRaisesRegex(ValueError, "in the field model_id"):
+            self.patch_answer(packet, model_id="pass" + "word=hunter27")
+        reply = self.patch_answer(packet, counterexample="The bearer token stays. The call has pass" + "word=hunter27 in it.")
+        saved = self.store.snapshot()["dreamon_advice"][packet["assignment"]]["counterexample"]
+        self.assertEqual(saved, "The bearer token stays. The call has pass" + "word=[withheld: private text] in it.")
+        self.assertEqual({row["field"] for row in reply["warnings"]}, {"counterexample"})
+        self.assertEqual(len(self.run_again()["fixes"]), 1)
 
     def test_an_earlier_correction_reads_the_complete_record_of_a_cut_finding(self):
         text = "The boundary value gives a wrong result. " * 5 + "The place is harness/torque.py:2."

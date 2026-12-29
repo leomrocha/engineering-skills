@@ -255,6 +255,10 @@ def pending_deliveries(store, rows, *, state=None):
             and (packet := delivery(store, row, pending, state=state)) is not None]
 
 
+REASONING = ("hypothesis", "alternative", "counterexample", "consequence", "assumptions", "model")
+TEXTS = ("text", *REASONING)
+
+
 def contribution(store, row, pending, answer, *, delegated=None):
     """Validate an advisory return against the current owner, revision and references."""
     require(pending.get("outcome") == "awaiting_agent" and
@@ -263,8 +267,8 @@ def contribution(store, row, pending, answer, *, delegated=None):
             and answer.get("revision") == row["revision"], "wrong assignment or revision")
     typed = answer.get("fields")
     require("fields" not in answer or type(typed) is dict, "the answer fields need an object")
-    # The check of each field withholds a restricted field alone.
-    plain = {key: value for key, value in answer.items() if key != "fields"}
+    # The check of each field withholds a restricted field alone. The filter below takes each value out of a text.
+    plain = {key: value for key, value in answer.items() if key != "fields" and not (key in TEXTS and isinstance(value, str))}
     restricted = [key for key, value in plain.items() if project_evidence({key: value}) != {key: value}]
     require(project_evidence(plain) == plain, "restricted agent response: an access value, a private path or a private mark in "
             + (f"the field {', '.join(restricted)}" if restricted else "the fields together"))
@@ -280,7 +284,7 @@ def contribution(store, row, pending, answer, *, delegated=None):
                 and answer.get("receipt") == packet["receipt"], "missing or stale assignment receipt")
     outcome = answer.get("outcome")
     if outcome in (None, "awaiting_agent"):
-        fields = ("hypothesis", "alternative", "counterexample", "consequence", "assumptions", "model")
+        fields = REASONING
         require(refs and all(isinstance(answer.get(k), str) and answer[k].strip() for k in fields),
                 "incomplete reasoning or no matching evidence")
     else:
