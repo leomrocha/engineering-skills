@@ -290,7 +290,7 @@ The marks and the text between them are the part `HUMAN`. The rest of the file i
 
    This holds for a merge, a pull, a cherry-pick and a rebase. When an agent writes other `HUMAN` text during a merge, the merge commit holds the version of `HEAD` of this file.
 
-The writer is an agent when a variable of `AGENT_SIGNS` in `harness/commit_service.py` has a value. The client program sets this variable for the commands of its agent. Without such a variable, the writer is a person. A command that a person starts inside an agent client also has the variable.
+The writer is an agent when a variable of `AGENT_SIGNS` in `harness/commit_service.py` has a value. The client program sets this variable for the commands of its agent. The commits of a DreamOn correction always count as commits of an agent. Without such a variable, the writer is a person. A command that a person starts inside an agent client also has the variable.
 
 The commit message holds a line for `README.md` and for each file with marks before or after the change:
 

@@ -3642,10 +3642,11 @@ def legacy_public_change_message(*, reverting=False, files=None):
 
 
 def files_left_out(root, commit, files):
-    """The new files of a patch that its commit leaves out because a .gitignore names them. None when the files of the
-    commit differ from the files of the patch in another way."""
+    """The files of a patch that its commit leaves out: a .gitignore names a new file, or the patch changes the part HUMAN
+    of a file. None when the files of the commit differ from the files of the patch in another way."""
     held, out = set(commit_files(root, commit)), sorted(set(files) - set(commit_files(root, commit)))
-    return None if held - set(files) or out and set(commit_service.left_out(root, out, f'{commit}^')) != set(out) else out
+    known = {*commit_service.left_out(root, out, f'{commit}^'), *commit_service.human_left_out(root, commit, out)} if out else set()
+    return None if held - set(files) or known != set(out) else out
 
 
 def commit_of_patch(root, patch, files, subject, tag, excluded=()):
@@ -3663,7 +3664,7 @@ def commit_of_patch(root, patch, files, subject, tag, excluded=()):
         with tempfile.TemporaryDirectory() as folder:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(folder) / 'index'))
             for args in (['read-tree', f'{commit}^'], ['apply', '--cached', str(Path(patch).resolve())],
-                         ['update-index', '--force-remove', '--', *ignored], ['write-tree']):
+                         *([['--literal-pathspecs', 'reset', '-q', f'{commit}^', '--', *ignored]] if ignored else []), ['write-tree']):
                 done = subprocess.run(['git', '-C', str(root), *args], env=env, capture_output=True, text=True)
                 if done.returncode != 0:
                     break

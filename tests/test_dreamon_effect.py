@@ -2,10 +2,12 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
+import os
+import shutil
 import unittest
 from unittest.mock import patch
 
-from harness import dreamon, dreamon_effect, dreamon_run
+from harness import commit_service, dreamon, dreamon_effect, dreamon_run
 from harness.state import Store, digest, encode, save
 import test_engine_loop as engine_fixture
 
@@ -366,6 +368,58 @@ class Grants(engine_fixture.EngineCase):
         self.assertEqual(refused["status"], "refused")
         self.assertIn("interrupted effect message was not issued", refused["cause"])
         self.assertEqual(result["commit"], self.git("rev-parse", "HEAD"))
+
+    def marked_proposal(self, code, notes=None):
+        """A correction of the code and, with notes, of the text of a person in a second file."""
+        block = "# <!-- BEGIN HUMAN-ONLY -->\n# Text of a person\n# <!-- END HUMAN-ONLY -->\n"
+        texts = {"harness/torque.py": code + block, "notes.md": "Notes\n" + block}
+        for name, text in texts.items():
+            self.update_baseline(name, text)
+        change = [("harness/torque.py", texts["harness/torque.py"].replace("torque > 60", "torque >= 60"))]
+        change += [("notes.md", texts["notes.md"].replace("person", "machine"))] if notes else []
+        patch_text = "".join(engine_fixture.diff(name, texts[name], text) for name, text in change)
+        keys = [{field: self.row[field] for field in ("item", "check", "kb")} | {"cause": "builder"}]
+        shutil.rmtree(self.out / "iteration-1/proposals")
+        self.proposal = self.improve.write_proposal(
+            self.out / "iteration-1/proposals", 1, 1, dict(finding=keys, tests=list(CHECKS.values()), reason="Include the boundary",
+                                                           cause="The comparison excludes the stated boundary.", evidence=["harness/torque.py"]),
+            [name for name, _ in change], patch_text, {}, self.root, None, keys, replay=dict(patch_sha256=digest(patch_text.encode())))
+
+    def test_the_line_about_the_parts_of_a_file_leaves_a_correction_applied(self):
+        self.marked_proposal(engine_fixture.CODE)
+        self.give()
+        with patch.dict("os.environ"):      # DreamOn from a terminal of a person.
+            for name in commit_service.AGENT_SIGNS:
+                os.environ.pop(name, None)
+            result = self.effect()
+            self.assertFalse(commit_service.by_agent())
+        self.verify_sandbox(result)
+        self.assertEqual(result["status"], "applied", result)
+        message = self.git("show", "-s", "--format=%B", result["commit"])
+        self.assertTrue(message.endswith("\n\nharness/torque.py MODIFIED: SHARED, by an agent"), message)
+        self.assertEqual(self.effect(), result)
+        path = dreamon_effect._receipt_path(self.store, self.area, self.row)
+        saved = json.loads(path.read_bytes())
+        self.assertNotIn("MODIFIED", saved["message"])
+        # An interrupted correction finds its commit again and ends no finished effect.
+        save(path, encode({key: value for key, value in saved.items() if key not in ("result", "applied_at")} | {"status": "applying"}))
+        self.assertIsNone(dreamon_effect._end_without_effect(self.store, path, self.improve))
+        self.assertTrue(path.is_file())
+        self.assertEqual(self.effect()["commit"], result["commit"])
+        save(path, encode(saved | {"message": saved["message"] + "\nAnother text"}))
+        self.assertIn("message was not issued", self.effect()["cause"])
+
+    def test_a_correction_keeps_its_commit_without_the_file_of_a_person(self):
+        self.marked_proposal(engine_fixture.CODE, notes=True)
+        self.give()
+        result = self.effect()
+        self.verify_sandbox(result)
+        self.assertEqual(result["status"], "applied", result)
+        self.assertIn("left out of the commit", next(row["reason"] for row in result["warnings"] if row["file"] == "notes.md"))
+        self.assertEqual(self.git("show", "--format=", "--name-only", result["commit"]), "harness/torque.py")
+        self.assertIn("notes.md LEFT OUT: HUMAN, by an agent", self.git("show", "-s", "--format=%B", result["commit"]))
+        self.assertIn("machine", (self.root / "notes.md").read_text())
+        self.assertEqual(self.effect(), result)
 
     def test_exhausted_budget_refuses_before_sandbox_replay(self):
         self.give()

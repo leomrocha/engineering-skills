@@ -15,7 +15,7 @@ import tempfile
 import sys
 from time import monotonic
 
-from . import dreamon, policy
+from . import commit_service, dreamon, policy
 from .state import digest, encode, private, require, save, unique_object
 
 
@@ -660,7 +660,7 @@ def _commit_matches(store, commit, checkpoint, patch, files, subject, improve):
         env = dict(os.environ, GIT_INDEX_FILE=str(temporary / "index"), GIT_OBJECT_DIRECTORY=str(local_objects),
                    GIT_ALTERNATE_OBJECT_DIRECTORIES=objects.stdout.rstrip("\n"))
         for args in (("read-tree", checkpoint), ("apply", "--cached", "--", str(patch)),
-                     ("update-index", "--force-remove", "--", *ignored), ("write-tree",)):
+                     *([("--literal-pathspecs", "reset", "-q", checkpoint, "--", *ignored)] if ignored else []), ("write-tree",)):
             proof = subprocess.run(["git", "-C", str(store.project), *args], env=env, capture_output=True, text=True)
             require(proof.returncode == 0, "correction patch does not apply to the expected checkpoint")
     expected = dreamon.git(store, "rev-parse", commit + "^{tree}")
@@ -720,7 +720,7 @@ def validate_receipt(store, row, receipt):
     if "message" in receipt:
         full = dreamon.git(store, "show", "-s", "--format=%B", commit)
         require(isinstance(receipt["message"], str) and full.returncode == 0
-                and full.stdout.rstrip("\n") == receipt["message"], "interrupted effect message was not issued")
+                and commit_service.same_message(full.stdout.rstrip("\n"), receipt["message"]), "interrupted effect message was not issued")
     else:
         generated = improve.legacy_public_change_message(files=files).splitlines()[0]
         require(subject in (current, generated, improve.legacy_public_change_message(), legacy),
@@ -737,7 +737,7 @@ def _end_without_effect(store, path, improve):
         files, message, checkpoint = receipt["grant"]["files"], receipt["message"], receipt["head"]
         history = dreamon.git(store, "log", "--format=%B%x00", checkpoint + "..HEAD")
         if (receipt["status"] != "applying" or receipt["project"] != store.key or history.returncode
-                or message in [text.strip("\n") for text in history.stdout.split("\0")]
+                or any(commit_service.same_message(text.strip("\n"), message) for text in history.stdout.split("\0"))
                 or improve.dirty_error(store.project, files)):
             return None
         moved = _git_head(store) != checkpoint
@@ -883,14 +883,21 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                     if error := program_error(improve, (first / "tests.txt").read_text(encoding="utf-8"), first / "tree", failure):
                         verification["replay"]["before_error"] = error[:300]
                 warnings = list(proof["warnings"])
-                commit = improve.apply_to_repo(store.project, patch, files, subject, warn=warnings.extend,
-                                               before_effect=lambda: verify_before_effect(verification))
+                with commit_service.as_agent():
+                    commit = improve.apply_to_repo(store.project, patch, files, subject, warn=warnings.extend,
+                                                   before_effect=lambda: verify_before_effect(verification))
                 result = dict(status="applied", commit=commit, **({"warnings": warnings} if warnings else {}))
             elif area in ("engine", "project"):
-                _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
-                                                 before_effect=verify_before_effect)
+                with commit_service.as_agent():
+                    _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
+                                                     before_effect=verify_before_effect)
+                # The reply of this command holds no warnings, for example about a file that stays out of the commit.
+                stored = improve.stored_value(path.with_suffix(".apply.json")) or {}
+                if result.get("status") == "applied" and stored.get("commit") == result["commit"] and stored.get("warnings"):
+                    result["warnings"] = stored["warnings"]
             else:
-                _, result = improve.apply_proposal(store.project, path, before_effect=verify_before_effect)
+                with commit_service.as_agent():
+                    _, result = improve.apply_proposal(store.project, path, before_effect=verify_before_effect)
         if result.get("status") == "applied":
             applied = _private_json(receipt_path)
             require(applied["status"] == "applying", "the apply path returned no guarded effect")

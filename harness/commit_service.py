@@ -1,6 +1,8 @@
 """Shared local Git commit review and write service."""
 
 import argparse
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 import fcntl
 import hashlib
@@ -416,9 +418,23 @@ def take_out_ignored(root, base, env=None):
             {name: source for name, source in ignored.items() if name not in out})
 
 
+_PROGRAM = ContextVar("a program of an agent writes", default=False)
+
+
+@contextmanager
+def as_agent():
+    """The commits inside this block count as commits of an agent. No other program gets the sign."""
+    token = _PROGRAM.set(True)
+    try:
+        yield
+    finally:
+        _PROGRAM.reset(token)
+
+
 def by_agent():
-    """True when an agent writes: its client program sets a variable of AGENT_SIGNS. Without a sign, a person writes."""
-    return any(os.environ.get(name) for name in AGENT_SIGNS)
+    """True when an agent writes: its client program sets a variable of AGENT_SIGNS, or its program uses as_agent. Without
+    a sign, a person writes."""
+    return _PROGRAM.get() or any(os.environ.get(name) for name in AGENT_SIGNS)
 
 
 def mark_ranges(lines):
@@ -697,6 +713,18 @@ def add_lines(message, lines, *, amended=False, comment=None):
     if lines:
         text[end:end] = ([] if _PART_LINE.fullmatch(text[end - 1]) else [""]) + lines
     return "\n".join(text + tail)
+
+
+def same_message(written, issued):
+    """True when the message of a commit is the issued message, with or without the lines about the parts."""
+    return add_lines(issued, [row for row in written.split("\n") if _PART_LINE.fullmatch(row)]) == written
+
+
+def human_left_out(root, commit, names):
+    """The files of names that a finished commit leaves out for their part HUMAN. Its message names them."""
+    text = git(root, "log", "-1", "--no-show-signature", "--encoding=UTF-8", "--format=%B", commit).decode("utf-8", "replace")
+    out = {line[1] for line in map(_PART_LINE.fullmatch, text.split("\n")) if line and line[2] == "LEFT OUT"}
+    return {name for name in names if shown_name(name) in out}
 
 
 def staged_warnings(root, base, rows, ignored, env=None, commit=None, merged=()):

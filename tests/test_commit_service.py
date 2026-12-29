@@ -574,6 +574,18 @@ class HumanMarksTest(Fixture, unittest.TestCase):
                 self.assertTrue(service.by_agent())
         with patch.dict("os.environ", AI_AGENT=""):
             self.assertFalse(service.by_agent())
+        with service.as_agent():
+            self.assertTrue(service.by_agent())
+            self.assertFalse(set(service.AGENT_SIGNS) & set(service.os.environ))
+        self.assertFalse(service.by_agent())
+
+    def test_only_the_lines_about_the_parts_leave_a_message_the_same(self):
+        issued = "fix(git): change the text\n\nBody"
+        line = "\n\nREADME.md MODIFIED: SHARED, by an agent"
+        for written, same in ((issued, True), (issued + line, True), (issued + "\n\nChecked-by: A" + line, False),
+                              (issued + "\n\nREADME.md MODIFIED: all", False), (issued.replace("Body", "Text") + line, False)):
+            with self.subTest(written=written):
+                self.assertEqual(service.same_message(written, issued), same)
 
     def test_an_agent_change_of_the_human_part_stays_out_in_each_form_of_a_commit(self):
         self.install()
