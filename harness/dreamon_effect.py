@@ -230,6 +230,9 @@ def verify_earlier(store, row, ident, earlier):
     texts = [row.get(key) for key in ("component", "cause", "text")] + list(row.get("evidence") or ())
     named = {name for text in texts if isinstance(text, str) for name, _ in NAMED_FILE.findall(text)}
     require(named & set(files), "the named commit changes no file that the finding names")
+    # A test of a new file always fails before its commit, so this failure shows no bug.
+    require(any(dreamon.git(store, "cat-file", "-e", f"{commit}^:{name}").returncode == 0 for name in named & set(files)),
+            "the named commit adds the file of the finding, so no earlier commit holds the bug")
     folder = custody.local_path(store.project, f"tmp/{ident}")
     tests = [name for name in files if any(improve.covers(place, name) for place in improve.TEST_FOLDERS)]
     outcomes = {}

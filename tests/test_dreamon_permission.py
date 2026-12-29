@@ -104,6 +104,11 @@ class RunPermission(effects.Grants):
         self.assertEqual(self.run_again()["examined"], 0)
 
     def test_an_earlier_correction_without_its_proof_closes_nothing(self):
+        self.git("rm", "-q", "harness/torque.py")
+        self.git("commit", "-qm", "Remove the file")
+        self.update_baseline("harness/torque.py", engine_fixture.CODE)
+        with self.assertRaisesRegex(ValueError, "adds the file of the finding"):
+            dreamon_effect.verify_earlier(self.store, self.row, "0" * 64, dict(commit=self.head, test=effects.CHECKS["failure"]))
         (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)
         self.git("commit", "-qam", "Include the limit")
         corrected = self.git("rev-parse", "HEAD")
