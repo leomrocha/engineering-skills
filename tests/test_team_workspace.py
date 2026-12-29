@@ -1,0 +1,218 @@
+"""The board of a team workspace: rights, send, read, held texts, the copy for a hook and the end of a membership.
+
+Each task, decision and message of these tests is invented: the work state of a new project holds none.
+"""
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import postgres_fixture as fixture  # noqa: E402
+from work_fixture import DRIVER, WorkCase  # noqa: E402
+from harness import workspace  # noqa: E402
+from harness.session_start import recorded_work  # noqa: E402
+from harness.state import Store, local_only  # noqa: E402
+
+SHARE = tuple(part for name in workspace.TYPES for part in ("--share", name))
+TASK = dict(object="feed pump", goal="measure the seal", status="open", artifact=dict(name="drawing", revision="C"), open_checks=["leak test"])
+MAIL = "person" + "@example.org"
+
+
+class Knowledge(fixture.Server):
+    prefix = "pg_s08_kb"
+
+
+class Board(WorkCase):
+    def setUp(self):
+        super().setUp()
+        self.give("second", "read", "contribute")
+
+    def give(self, member, *permissions, **options):
+        words = [part for name, value in options.items() for part in (f"--{name}", value)]
+        for permission in permissions:
+            self.command("harness/workspace.py", "member", self.settings[member]["user"], "--profile", "first", "--workspace", self.space,
+                         "--permission", permission, *words, "--save")
+
+    def desk(self, member):
+        """The Store of a project that shares each type."""
+        return self.store(self.project(member, *SHARE))
+
+    def refused(self, words, run, *args, **options):
+        with self.assertRaisesRegex(Exception, words):
+            run(*args, **options)
+
+    def test_a_second_member_continues_a_task_from_the_board(self):
+        first = self.desk("first")
+        planned = workspace.send(first, "task", dict(TASK, id="seal"))
+        self.assertEqual((planned["status"], workspace.board(first)["total"]), ("planned", 0))
+        sent = workspace.send(first, "task", dict(TASK, id="seal"), save=True)
+        self.assertEqual((sent["status"], sent["missing"], sent["removed"]), ("saved", [], []))
+        self.assertEqual(workspace.send(first, "task", dict(TASK, id="seal"), save=True)["status"], "present")
+        self.refused("belongs to another record", workspace.send, first, "task", dict(TASK, id="seal", status="closed"), sent["operation"], save=True)
+        second = self.desk("second")
+        row, = workspace.board(second)["rows"]
+        self.assertEqual((row["workspace"], row["sender"], row["origin"], row["body"]), (self.space, self.settings["first"]["user"], first.key, TASK))
+        workspace.send(second, "task", dict(row["body"], id="seal", status="tested", open_checks=[]), save=True)
+        row, = workspace.shared(second, "pump seal")["rows"]
+        self.assertEqual((row["version"], row["sender"], row["body"]["status"]), (2, self.settings["second"]["user"], "tested"))
+        self.assertEqual(self.sql("SELECT count(*) FROM record WHERE workspace=%s", self.space), [(2,)])
+        self.assertEqual(workspace.shared(second, "gearbox")["total"], 0)
+
+    def test_each_right_opens_its_own_record_types(self):
+        second = self.desk("second")
+        decision = dict(decision="use seal B", reasons=["seal A leaks"], alternatives=["seal A"], previous=None, sources=[])
+        handoff = dict(task="seal", receivers=[self.settings["first"]["user"]], artifact=dict(name="drawing", revision="C"), open_checks=[])
+        for kind, value, right in (("decision", decision, "publish"), ("handoff", handoff, "assign")):
+            with self.subTest(kind):
+                self.refused("no right", workspace.send, second, kind, value, save=True)
+                self.give("second", right)
+                self.assertEqual(workspace.send(second, kind, value, save=True)["status"], "saved")
+        refused = self.command("harness/workspace.py", "member", "other", "--profile", "second", "--workspace", self.space, "--permission", "read", "--save", code=2,
+                               project=self.main)
+        self.assertEqual(refused["cause"], "permission")
+        self.store(self.project("third", start=False))
+        with workspace.closing(workspace.member_session("third", self.space)) as session:     # a login of this database without a right
+            for table in ("record", "message", "event", "member", "workspace", "attachment", "cursor"):
+                self.assertEqual(session.run(f"SELECT * FROM {table}"), [], table)
+
+    def test_a_member_forges_no_sender_and_changes_no_board_record(self):
+        first, second = self.desk("first"), None
+        workspace.send(first, "message", dict(text="the seal is here", receivers=["all"]), save=True)
+        workspace.send(first, "task", dict(TASK, id="seal"), save=True)
+        second = self.desk("second")
+        me = self.settings["first"]["user"]
+        for text, values in (("INSERT INTO message(workspace, id, sender, origin, body, digest, operation) VALUES (%s, 'x', %s, 'o', '{}', 'd', 'p')", [self.space, me]),
+                             ("INSERT INTO event(workspace, member, action, kind, id) VALUES (%s, %s, 'added', 'message', 'x')", [self.space, me]),
+                             ("UPDATE message SET body='{}' WHERE workspace=%s", [self.space]), ("DELETE FROM message WHERE workspace=%s", [self.space]),
+                             ("DELETE FROM event WHERE workspace=%s", [self.space]), ("UPDATE member SET member=session_user WHERE workspace=%s", [self.space])):
+            with self.subTest(text), workspace.closing(workspace.member_session("second", self.space)) as session:
+                self.refused("no right", session.run, text, values)
+        with workspace.closing(workspace.member_session("second", self.space)) as session:
+            session.run("DELETE FROM record WHERE workspace=%s", [self.space])
+            session.run("UPDATE record SET digest='x' WHERE workspace=%s", [self.space])
+        self.assertEqual({row["kind"]: row["body"].get("text", row["body"].get("object")) for row in workspace.board(second)["rows"]},
+                         dict(message="the seal is here", task="feed pump"))
+
+    def test_the_default_shares_nothing_and_private_text_leaves_no_computer(self):
+        store = self.store(self.project("first", "--work-state", "local"))
+        self.refused("shares no message", workspace.send, store, "message", dict(text="hello"), save=True)
+        first = self.desk("first")
+        key = "AKIA" + "AB12" * 4
+        sent = workspace.send(first, "message", dict(text=f"line one\nask {MAIL}\nsee \\\\server\\plans\\a and /mnt/plans/a\n/var/log/pump.log\n{key}\nline six",
+                                                     receivers=["all"]), save=True)
+        mark = "[private text removed]"
+        self.assertEqual(sent["body"]["text"].split("\n"), ["line one", mark, mark, mark, mark, "line six"])
+        self.assertEqual({row["field"] for row in sent["removed"]}, {"text"})
+        (first.project / "notes.txt").write_text(f"ask {MAIL}")
+        self.refused("holds private text: an email address", workspace.send, first, "message", dict(text="notes"), attachments=[first.project / "notes.txt"], save=True)
+        (first.project / "table.csv").write_text("a,b\n1,2\n")
+        workspace.send(first, "message", dict(text="a table"), attachments=[first.project / "table.csv"], save=True)
+        self.assertEqual(self.sql("SELECT name, convert_from(content, 'UTF8') FROM attachment WHERE workspace=%s", self.space), [("table.csv", "a,b\n1,2\n")])
+        everything = json.dumps([self.sql(f"SELECT t::text FROM {table} t") for table in ("record", "message", "event", "attachment", "member", "cursor")])
+        for private in (MAIL, key, "/mnt/plans", "pump.log"):
+            self.assertNotIn(private, everything)
+
+    def test_an_own_decision_keeps_its_reasons_and_its_earlier_decision(self):
+        first = self.desk("first")
+        row = dict(id="decision-2", choice="seal B", reason="seal A leaks", alternatives=[dict(id="seal A", reason="a leak")], previous="decision-1",
+                   sources=[dict(collection="seals", record="st-1")], action="choose")
+        with first.transaction() as state:
+            state["decision_records"]["decision-2"] = row
+        done = self.command("harness/workspace.py", "send", "decision", "--record", "decision-2", "--save", project=self.at(first))
+        self.assertEqual((done["body"]["reasons"], done["body"]["alternatives"], done["body"]["previous"], done["missing"]),
+                         (["seal A leaks"], row["alternatives"], "decision-1", ["sources[0].revision"]))
+
+    def at(self, store):
+        """The fixture project of a Store."""
+        project = object.__new__(fixture.Project)
+        project.root, project.home = store.project, store.project.parent
+        return project
+
+    def test_a_hook_reads_the_copy_and_the_end_of_the_membership_removes_it(self):
+        first = self.desk("first")
+        workspace.send(first, "task", dict(TASK, id="seal"), save=True)
+        end = datetime.now(timezone.utc) + timedelta(days=1)
+        self.command("harness/workspace.py", "member", self.settings["second"]["user"], "--profile", "first", "--workspace", self.space, "--permission", "read",
+                     "--end", "--until", end.isoformat(), "--save")
+        second = self.desk("second")
+        found = workspace.board(second)
+        self.assertEqual((found["origin"], found["total"]), ("server", 1))
+        with local_only(), patch.object(workspace, "member_session", side_effect=AssertionError("a hook asks the server")):
+            found = workspace.board(second)
+            self.assertEqual((found["origin"], found["total"], found["age"].split()[1]), ("copy", 1, "seconds"))
+            self.assertIn(f"Workspace {self.space}: 1 shared records", recorded_work(second.project))
+            value = json.loads((second.base / workspace.BOARD).read_bytes())
+            (second.base / workspace.BOARD).write_text(json.dumps(dict(value, read_ends="2020-01-01T00:00:00+00:00")))
+            self.assertEqual((workspace.board(second)["total"], (second.base / workspace.BOARD).exists()), (0, False))
+        workspace.board(second)
+        self.assertTrue((second.base / workspace.BOARD).exists())
+        self.command("harness/workspace.py", "member", self.settings["second"]["user"], "--profile", "first", "--workspace", self.space, "--permission", "read",
+                     "--end", "--save")
+        self.assertIn("no right read", workspace.board(second)["reason"])
+        self.assertFalse((second.base / workspace.BOARD).exists())
+
+    def test_a_lost_server_gives_the_copy_with_its_reason(self):
+        host, _, port = fixture.ADDRESS.rpartition(":")
+        relay = fixture.Relay((host, int(port)))
+        project = self.project("first", *SHARE, port=relay.port)
+        store = self.store(project)
+        workspace.send(store, "message", dict(text="hello"), save=True)
+        workspace.board(store)
+        relay.close()
+        found = workspace.board(store)
+        self.assertEqual((found["origin"], found["total"]), ("copy", 1))
+        self.assertIn("profile first", found["reason"])
+        event = json.dumps(dict(hook_event_name="UserPromptSubmit", prompt="continue the seal", session_id="s", cwd=str(project.root)))
+        done = subprocess.run([sys.executable, "-B", str(fixture.ROOT / "scripts/eng_sk.py"), "hook"], cwd=project.root, input=event, text=True, capture_output=True,
+                              env=project.environment())
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_the_recall_and_the_list_of_news(self):
+        first = self.desk("first")
+        workspace.send(first, "task", dict(TASK, id="seal"), save=True)
+        second = self.project("second", *SHARE)
+        found = second.recall("feed pump", **DRIVER)["workspace"]
+        self.assertEqual((found["origin"], found["total"], found["rows"][0]["id"], found["authority"]), ("server", 1, "seal", "NONE"))
+        news = lambda: [row["id"] for row in self.command("harness/workspace.py", "news", "--save", project=second)["rows"] if row["kind"] == "task"]
+        self.assertEqual((news(), news()), (["seal"], []))
+
+    def test_a_text_goes_to_the_readers_of_its_sources_only(self):
+        server = Knowledge()
+        self.addCleanup(server.close)
+        file = fixture.knowledge_base(self.folder / "seals.sqlite3", "software", fixture.SOFTWARE)
+        server.load(file, "seals", "seals")
+        roles = {name: server.role(name) for name in ("reader", "guest")}
+        server.allow(roles["reader"], "seals")
+        source = dict(collection="seals", record=f"st-{fixture.SOFTWARE[0][0]}", revision="r1")
+        first = self.desk("first")
+        workspace.send(first, "decision", dict(id="derived", decision="use seal B", reasons=["the source"], sources=[source]), save=True)
+        workspace.send(first, "decision", dict(id="open", decision="use seal C", reasons=["a test"], sources=["report 7"]), save=True)
+        for role, shown, held in (("reader", ["derived", "open"], []), ("guest", ["open"], ["derived"]), ("lost", ["open"], ["derived"]),
+                                  ("offline", ["open"], ["derived"])):
+            with self.subTest(role):
+                project = self.project("second", *SHARE)
+                profiles = json.loads((project.home / "config/engineering-skills/postgresql.json").read_bytes())["profiles"]
+                kb = server.profile(project.home, roles.get(role, roles["reader"]), **(dict(port=1) if role in ("lost", "offline") else {}))
+                project.profiles(**profiles, kb=kb)
+                route = dict(route="postgresql")
+                if role == "offline":
+                    copy = project.root / "seals.sqlite3"
+                    copy.write_bytes(file.read_bytes())
+                    fixture.offline_receipt(copy, "seals")
+                    route = dict(route="postgresql-or-offline-copy", offline_copy="seals.sqlite3")
+                project.storage(collections={"notes": dict(route, profile="kb", collection="seals")})
+                store = self.store(project)
+                found = workspace.board(store)
+                self.assertEqual((sorted(row["id"] for row in found["rows"]), [row["id"] for row in found["held"]]), (shown, held), found)
+                self.assertEqual("use seal B" in (store.base / workspace.BOARD).read_text(), role == "reader")
+                if held:
+                    self.assertIn("seals/", found["held"][0]["reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()

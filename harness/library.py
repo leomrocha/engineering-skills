@@ -572,11 +572,12 @@ WEB_ADDRESS = re.compile(r'https?://[^\s"<>]+', re.I)
 HOME_PATH = re.compile(
     r"(?<![\w.}])/(?:(?:(?:Volumes|mnt|media|net|nfs|export|srv|var|usr|run|cygdrive|System)\\?/(?:[^\s/\"'<>]+/){0,8})?"
     r"(?:Users|home)\\?/[^\s/\"'<>]|[A-Za-z]\\?/Users\\?/[^\s/\"'<>]|root/|private/)|\bfile:/"
-    r"|(?<=\w)://[^\s\"'<>]*?/(?:Users|home)/[^\s/\"'<>]", re.ASCII)
+    r"|(?<=\w)://[^\s\"'<>]*?/(?:Users|home)/[^\s/\"'<>]|(?<![\w.}])/(?:mnt|var\\?/log)\\?/[^\s/\"'<>]", re.ASCII)
 DRIVE_PATH = re.compile(r"(?<!\w)(?:[A-Z]:(?:\\[^\s\"']|/\w)|(?i:[a-z]:\\{1,2}users\\)|[a-z]:\\{1,2}\w{2,}[\w.-]*(?:\\|\.\w))")
-# A share of a server with a home folder: \\server\Users\name, and the same text with escape sequences.
-SHARE_PATH = re.compile(r"(?<![\w\\])(?:\\{2}[\w.$-]+\\(?:[\w.$-]+\\)*?(?i:users|home)\\[^\s\\\"']"
-                        r"|\\{4}[\w.$-]+\\{2}(?:[\w.$-]+\\{2})*?(?i:users|home)\\{2}[^\s\\\"'])")
+# A share of a server: \\server\share, and the same text with escape sequences. \\u00e9\\u00e9 is an escaped letter.
+SHARE_PATH = re.compile(r"(?<![\w\\])(?:\\{2}(?!u[0-9a-fA-F]{4})[\w$-][\w.$-]+\\[\w$][\w.$-]+"
+                        r"|\\{4}(?!u[0-9a-fA-F]{4})[\w$-][\w.$-]+\\{2}[\w$][\w.$-]+)")
+CLOUD_KEY = re.compile(r"(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])")
 ADDRESS_PASSWORD = re.compile(r"://[\w.%+${}-]*:([^\s/\"'<>@?#]+)@[\w\[${]")
 LOCAL = "the path of a home folder or of this computer"
 OWN = "the path of this project or of your home folder"
@@ -687,7 +688,7 @@ def private_findings(path, raw, own_paths, *, licence=False):
             add(number, OWN)
         elif HOME_PATH.search(plain) or SHARE_PATH.search(plain) or drive_path(plain, number, parts):
             add(number, LOCAL)
-        if (KEY_FILE.search(row) or any(access_value(match, row, number, parts) for match in ACCESS_VALUE.finditer(row))
+        if (KEY_FILE.search(row) or CLOUD_KEY.search(row) or any(access_value(match, row, number, parts) for match in ACCESS_VALUE.finditer(row))
                 or any(not VARIABLE.fullmatch(match[1]) for match in ADDRESS_PASSWORD.finditer(row))):
             add(number, "an access value")
         if not licence and EMAIL.search(plain):

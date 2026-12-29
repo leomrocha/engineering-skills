@@ -598,9 +598,14 @@ def _recall(store, given, side):
                                   detail=given.get("detail"), after=given.get("after"))
         return dict(reply, capability_id=contract["capability_id"],
                     encoding=contract["versions"][version]["encoding"])
-    return operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
+    reply = operations.recall_page(store, store.snapshot(), given.get("text"), operation=given.get("operation"), task=given.get("task"),
                                   after=given.get("after"), sources=given.get("source", ()), limit=given.get("limit"),
                                   tool=form(find("recall"), side).get("tool"))
+    if (store.project / ".engineering-skills/workspace.json").exists():
+        from . import workspace
+
+        reply["workspace"] = workspace.shared(store, given.get("text"))
+    return reply
 
 
 def _project_inventory(store, given, side):

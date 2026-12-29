@@ -181,6 +181,8 @@ flowchart LR
     work -->|"commands only"| server[("Work database: record, event")]
 ```
 
+The same tables hold the board of a team workspace: tasks, decisions, handoffs, messages, rights and events. The server checks the right of each member with row rules, and no program can change an event. Before a send, the program removes private text. Before a read of a text with knowledge sources, it opens each source with the knowledge role of the reader. A hook reads a local copy of the board.
+
 [Keep the work state of a project on a PostgreSQL server](../workspace.md)
 
 ## 4. Knowledge-base schemas and source evidence

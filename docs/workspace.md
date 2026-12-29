@@ -44,6 +44,46 @@ A conflict exists when the server record changed after the local change started,
 
 When a hook changes a record during a command that changes the same record, the command stops and names the record. The change of the hook stays. Run the command again.
 
+## Share work in the workspace
+
+The board of a workspace holds tasks, decisions, handoffs and messages. A project shares the types that `share` names. Its form of the work state can be `local` or `postgresql`.
+
+1. **Give the rights.** An administrator runs `harness/workspace.py member ROLE --profile NAME --workspace ID --permission read --save` for each right. `--start` and `--until` set its time, and `--end` ends it.
+   - `read`: read the board.
+   - `contribute`: keep the work state on the server, and send tasks and messages.
+   - `assign`: send handoffs.
+   - `publish`: send decisions.
+   - `administer`: give and end rights.
+2. **Name the shared types.** Run `start` with one `--share TYPE` for each type.
+3. **Send a record.** Give JSON on standard input, or name an own record with `--record`:
+
+   ```sh
+   echo '{"id": "seal", "object": "feed pump", "goal": "measure the seal", "status": "open", "artifact": {"name": "drawing", "revision": "C"}, "open_checks": ["leak test"]}' | python harness/workspace.py send task --save
+   python harness/workspace.py send decision --record decision-ID --save
+   ```
+
+   - The reply names each absent field in `missing` and each removed private text in `removed`. A line with private text becomes `[private text removed]`.
+   - `--operation` gives the operation ID. The same operation ID sends one record one time, so you can repeat a command without an answer.
+   - A source of a record names `collection`, `record` and `revision` of a knowledge record.
+   - `--attach FILE` adds a file to a message. A file with private text stops the command.
+4. **Read the board.** `eng_sk recall` gives the key `workspace` beside the own records. `harness/workspace.py board WORDS` gives the board only. Each row names its workspace, sender and origin. A shared record gives no permission.
+5. **Continue a task.** Send the task again with the same `id` and the new fields. The board keeps each version and shows the last one with its sender.
+6. **Read the changes.** `harness/workspace.py news --save` gives the changes after the last read place of the project.
+
+### Texts that come from a knowledge collection
+
+A program gives a shared record with knowledge sources only after it read each source with the knowledge profile of the reader. Otherwise `held` names the record, its sender and the reason: the role has no right, the database does not answer, or the source names no complete record. An offline copy decides nothing. The sender reads its own record without this check.
+
+### Copy for a hook and the end of a membership
+
+The file `board-cache.json` in the private state folder holds the rows of the last read. The start of a session names their count and their age. The program removes this file when the right `read` ended, when the server refuses the login, or when the project selects another workspace. Without a server, the end time in the copy decides.
+
+## Limits of the protection
+
+- The owner of the tables and a superuser of the server pass each row rule. Give their passwords to no member.
+- A member who read a text can keep it outside the program. The end of a right removes the copy of this program only.
+- `private_findings` finds the forms of private text that it knows. Read the reply of a command without `--save` before you send a text.
+
 ## Return to the local file
 
 Remove `.engineering-skills/workspace.json`. The project then reads `state.json`, and the records of the server stay on the server. No command copies them back.

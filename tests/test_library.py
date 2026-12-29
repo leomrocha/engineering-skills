@@ -1052,6 +1052,8 @@ class Archives(Case):
             ('c:\\work\\part.step', rule), ('C:/Work/part.step', rule), ('/mnt/c/Users/sample/plan.csv', rule),
             ('/Volumes/disk/Users/sample/plan.csv', rule), ('\\\\server\\Users\\sample', rule), ('vscode://file/Users/sample/a', rule),
             ('https://user:pa55word@host.example/x', 'an access value'), ('store://user:geheim@host/x', 'an access value'),
+            ('\\\\server\\plans', rule), ('"\\\\\\\\server\\\\plans"', rule), ('/mnt/plans/a.csv', rule), ('/var/log/pump.log', rule),
+            ('AKIA' + 'AB12' * 4, 'an access value'),
             ('token: string = "geheim"', 'an access value'), ('password: string theory', 'an access value'))
         for text, expected in cases:
             with self.subTest(text):

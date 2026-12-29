@@ -221,7 +221,8 @@ The program does not compare the text of the variant with its base. A member wit
 
 `build` stops at these texts in the manifest, in a file name or in a file. `check` lists them in `private`. The message gives the file, the line and the rule, and not the text.
 
-- a path of a home folder, also below a mount point such as `/mnt/` or `/Volumes/`, on a server share (`\\server\Users\name`) or in an address with another scheme than `http`
+- a path of a home folder, also below a mount point such as `/Volumes/`, or in an address with another scheme than `http`
+- a path below `/mnt/` or `/var/log/`, and a server share (`\\server\share`)
 - `/root/`, `/private/`, `file:/` and a path with a Windows drive letter
 - the path of the project and of your home folder, also in a web address
 - an access value, for example a password with its value, a password in a web address or a private key
