@@ -255,7 +255,7 @@ def verify_earlier(store, row, ident, earlier):
         shutil.rmtree(folder, ignore_errors=True)
     require(outcomes["before"] in ("failure", "error"),
             f"the test {test} does not fail on the commit before the correction ({outcomes['before']})")
-    require(outcomes["after"] == "passed", f"the test {test} does not pass on Git HEAD ({outcomes['after']})")
+    require(outcomes["after"] == "passed", f"the test {test} does not pass on the present commit ({outcomes['after']})")
     return dict(commit=commit, test=test, **outcomes)
 
 

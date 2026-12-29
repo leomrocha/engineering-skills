@@ -123,6 +123,18 @@ class RunPermission(effects.Grants):
                 packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
                 self.assertIn(reason, packet["question"])
 
+    def test_a_bug_that_returned_after_its_correction_stays_open_after_one_check(self):
+        (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)
+        self.git("commit", "-qam", "Include the limit")
+        corrected = self.git("rev-parse", "HEAD")
+        self.update_baseline("harness/torque.py", engine_fixture.CODE)
+        _, packet = self.start()
+        self.earlier_answer(packet, corrected, effects.CHECKS["failure"])
+        reply = self.run_again()
+        self.assertEqual(reply["stops"], {"correction_refused": 1, "assistance_pending": 1})
+        again, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertIn("does not pass", again["question"])
+
     def test_a_private_line_of_a_patch_is_refused_before_the_trial(self):
         _, packet = self.start()
         private = engine_fixture.CODE.replace("\n", "\n# See " + "_local" + "/notes.md\n", 1)
