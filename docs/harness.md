@@ -777,6 +777,8 @@ A user or a coordinating agent that starts `/eng_sk_dreamon run` permits the tas
 
 DreamOn proves each correction itself. The patch must fit its digest, its checkpoint and its files. The named test must fail before the patch and pass after it. DreamOn then makes the local commit and deletes its own temporary files. DreamOn reads the added lines before the trial, as the commit check does, and names the file and the line of a private reference. A refused patch gives its reason to the next helper, also when the commit check refuses it after the trial. DreamOn tries at most three patches for one finding, and a refused patch does not count toward `--fixes`.
 
+A helper can answer that a commit already corrected the finding. It names the commit and its test. DreamOn runs the test in the sandbox two times: on the commit before the correction with the test files of the correction, where the test must fail, and on Git HEAD, where it must pass. The commit must change a file that the finding names. DreamOn then closes the finding with the stop `already_corrected` and makes no commit. A claim without this proof closes nothing, and the next helper reads the reason.
+
 The permission covers no push, no `sudo`, no deletion of a project file, no knowledge base content, no hidden folder, no agent instruction file and no file with open changes. A run that an event starts has no such permission.
 
 #### One cause is one bug

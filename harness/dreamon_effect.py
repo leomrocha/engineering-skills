@@ -216,6 +216,46 @@ def permit_correction(store, db, run, row, permission, ident, answer):
     return dict(draft, assignment=ident, checks=grant["checks"], authority="the start of run " + permission["run"])
 
 
+def verify_earlier(store, row, ident, earlier):
+    """Prove that a commit of the present history corrected a finding: its test fails on the commit before it and passes on
+    Git HEAD, and the commit changes a file that the finding names. Return the proof."""
+    from .dreamon_evidence import NAMED_FILE
+
+    _, improve, custody = _modules()
+    commit, test = earlier["commit"], earlier["test"]
+    require(dreamon.git(store, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0,
+            "the named commit does not belong to the present history")
+    require(dreamon.git(store, "rev-parse", "--verify", commit + "^").returncode == 0, "the named commit has no commit before it")
+    files = improve.commit_files(store.project, commit)
+    texts = [row.get(key) for key in ("component", "cause", "text")] + list(row.get("evidence") or ())
+    named = {name for text in texts if isinstance(text, str) for name, _ in NAMED_FILE.findall(text)}
+    require(named & set(files), "the named commit changes no file that the finding names")
+    folder = custody.local_path(store.project, f"tmp/{ident}")
+    tests = [name for name in files if any(improve.covers(place, name) for place in improve.TEST_FOLDERS)]
+    outcomes = {}
+    try:
+        for name, revision in (("before", commit + "^"), ("after", "HEAD")):
+            tree = folder / name / "tree"
+            improve.copy_tracked(store.project, tree, revision)
+            for path in tests if name == "before" else ():
+                if dreamon.git(store, "cat-file", "-e", f"{commit}:{path}").returncode == 0:
+                    done = improve.git(tree, "-C", str(store.project), "show", f"{commit}:{path}")
+                    require(done.returncode == 0, f"the test file {path} of the commit is not readable")
+                    (tree / path).parent.mkdir(parents=True, exist_ok=True)
+                    (tree / path).write_text(done.stdout, encoding="utf-8")
+            improve.leave_out_settings(tree)
+            with improve.child_context(sandbox=True):
+                result = improve.run_tests(tree, [test], folder / name / "tests.txt")
+            require(result.get("outcomes") is not None, str(result.get("reason")))
+            outcomes[name] = improve.named_outcome(result["outcomes"], test)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    require(outcomes["before"] in ("failure", "error"),
+            f"the test {test} does not fail on the commit before the correction ({outcomes['before']})")
+    require(outcomes["after"] == "passed", f"the test {test} does not pass on Git HEAD ({outcomes['after']})")
+    return dict(commit=commit, test=test, **outcomes)
+
+
 def end_correction(store, run, ident, *, applied, files):
     """Withdraw the grant of a correction without a commit. `files` also deletes the temporary files of the correction.
     The proposal, its patch and the receipt stay as evidence."""

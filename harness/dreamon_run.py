@@ -49,7 +49,7 @@ OCCURRENCE = 6               # Position of a finding whose cause stands in the q
 ENDED = ("complete", "decision_required", "evidence_required", "resolve_conflict", "verified_remedy", "justified_no_action",
          "assistance_pending", "shared_assignment", "helper_waiting", "review_reuse", "review_procedure_proposal",
          "review_controlled_research", "knowledge_pending", "independent_review_required", "authority_required",
-         "answer_limit", "correction_refused", "recovered_effect", "reconcile_interruption", "analysis_complete")
+         "answer_limit", "correction_refused", "already_corrected", "recovered_effect", "reconcile_interruption", "analysis_complete")
 _ANSWER = f"record each answer with `eng_sk record`, then type `{COMMAND} run`"
 _SUPPLY = f"add the missing evidence to the finding, then type `{COMMAND} run`"
 _REVIEW = f"read the proposal with `{COMMAND} review`"
@@ -2037,6 +2037,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                             if not anchored:
                                 anchor()
                             try:
+                                if earlier := correction[1].get("already_corrected"):
+                                    row = dict(row, closure=dreamon_effect.verify_earlier(store, row, correction[0], earlier))
+                                    reason = "already_corrected"
+                                    break
                                 run["correction"] = dreamon_effect.permit_correction(store, db, run, row, summary["permission"], *correction)
                                 run["scoped_effect"] = True
                                 checkpoint(db, run)
@@ -2275,7 +2279,10 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     reason = "complete"
                     summary.setdefault("fixes", []).append(dict(
                         finding=row["id"], commit=row["receipt"]["commit"], tests=run["correction"].get("checks"), result="PASSED"))
+                if applied or reason == "already_corrected":
                     with db:
+                        if not applied:
+                            keep(row, 4)
                         db.execute("UPDATE work SET position=4 WHERE area=? AND position=? AND "
                                    "json_extract(body,'$.occurrence_of')=?", (row["area"], OCCURRENCE, row["id"]))
                 elif refusal:
@@ -2303,7 +2310,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
             shown = None
             # The next run continues a knowledge search itself. A helper would hold the finding until its answer.
             if (row and not auto and (not claim or host_available) and action in ("run", "propose", "implement")
-                    and reason not in ("knowledge_pending", "correction_refused")
+                    and reason not in ("knowledge_pending", "correction_refused", "already_corrected")
                     and (row.get("receipt") or {}).get("status") != "applied"):
                 stages_for_action = {"run": assistance.METHODS, "propose": ("investigate", "propose"),
                                      "implement": ("fix",)}

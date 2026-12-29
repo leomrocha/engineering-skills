@@ -308,6 +308,15 @@ def contribution(store, row, pending, answer, *, delegated=None):
                 "invalid worker correction")
         _check_roles(candidate["checks"], scoped=True)
         fields += ("correction",)
+    if "already_corrected" in answer:
+        import re
+        from .dreamon_effect import _check_roles
+        earlier = answer["already_corrected"]
+        require(outcome == "answer" and "correction" not in answer and pending["stage"] in ("investigate", "propose")
+                and type(earlier) is dict and set(earlier) == {"commit", "test"}
+                and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", str(earlier["commit"])), "invalid earlier correction")
+        _check_roles(dict(failure=earlier["test"]), scoped=True)
+        fields += ("already_corrected",)
     if delegated is not None:
         from .delegation import check_delegation
         check = check_delegation(store, delegated)
@@ -536,16 +545,17 @@ def lost_source(store, state, row):
     return None
 
 
-CORRECTION = "Write the smallest correction and one test that fails before it and passes after it."
+CORRECTION = ("Write the smallest correction and one test that fails before it and passes after it. When the present code already "
+              "holds the correction, return its commit and its test as `already_corrected`.")
 
 
 def returned_correction(store, row, state=None):
-    """Return the assignment ID and the answer of the newest returned patch that no run tried, or None."""
+    """Return the assignment ID and the answer of the newest returned patch or earlier correction that no run tried, or None."""
     state = store.snapshot() if state is None else state
     tried, advice, modes = row.get("corrections") or {}, state.get("dreamon_advice", {}), settings(state, row["area"])
     for req in reversed(row.get("assistance") or ()):
         saved = advice.get(ident := req.get("assignment")) or {}
-        if saved.get("correction") and ident not in tried and modes[req["stage"]]["mode"] == "on":
+        if (saved.get("correction") or saved.get("already_corrected")) and ident not in tried and modes[req["stage"]]["mode"] == "on":
             return ident, saved
     return None
 
@@ -817,7 +827,9 @@ def read_assignment(store, ident):
             and settings(store.snapshot(), row["area"])["propose"]["mode"] == "on"):
         optional["correction_format"] = dict(patch=f"tmp/{ident}.patch", authority="NONE",
             checkpoint=_head(store), test="tests.test_MODULE.CLASS.test_NAME", required=["source", "counterexample", "correction.patch_sha256", "correction.checkpoint",
-                      "correction.checks.failure"])
+                      "correction.checks.failure"],
+            already_corrected=dict(commit="the complete hash of the commit that corrected this finding",
+                                   test="tests.test_MODULE.CLASS.test_NAME of this commit"))
     return dict(status="OK", packet=fresh, context=context, iteration=run["id"], **optional,
                 return_fields={k: fresh[k] for k in ("assignment_version", "assignment", "revision", "receipt")})
 

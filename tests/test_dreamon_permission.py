@@ -82,6 +82,42 @@ class RunPermission(effects.Grants):
         self.patch_answer(again)
         self.assertEqual(len(self.run_again()["fixes"]), 1)
 
+    def earlier_answer(self, packet, commit, test):
+        binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
+        return assistance.receive(self.store, dict(binding, outcome="answer", source="harness/torque.py",
+                                                   text="The present code holds the correction",
+                                                   already_corrected=dict(commit=commit, test=test)))
+
+    def test_an_earlier_correction_with_a_passing_test_closes_the_finding(self):
+        (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)
+        self.git("commit", "-qam", "Include the limit")
+        corrected = self.git("rev-parse", "HEAD")
+        self.update_baseline("docs/other.md", "later work")
+        _, packet = self.start()
+        self.assertIn("already_corrected", packet["question"])
+        self.earlier_answer(packet, corrected, effects.CHECKS["failure"])
+        reply = self.run_again()
+        self.assertEqual((reply["stops"], reply["fixes"]), ({"already_corrected": 1}, []))
+        self.assertFalse([run for run in reply["iterations"] if run.get("pending_assignments")])
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.head)
+        self.assertFalse([path.name for path in (self.root / "tmp").iterdir() if path.name.startswith(packet["assignment"])])
+        self.assertEqual(self.run_again()["examined"], 0)
+
+    def test_an_earlier_correction_without_its_proof_closes_nothing(self):
+        (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)
+        self.git("commit", "-qam", "Include the limit")
+        corrected = self.git("rev-parse", "HEAD")
+        self.update_baseline("docs/other.md", "later work")
+        _, packet = self.start()
+        for commit, test, reason in ((self.head, effects.CHECKS["failure"], "changes no file that the finding names"),
+                                     (corrected, effects.CHECKS["unaffected"], "does not fail on the commit before")):
+            with self.subTest(reason=reason):
+                self.earlier_answer(packet, commit, test)
+                reply = self.run_again()
+                self.assertEqual(reply["stops"].get("correction_refused"), 1, reply["stops"])
+                packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+                self.assertIn(reason, packet["question"])
+
     def test_a_private_line_of_a_patch_is_refused_before_the_trial(self):
         _, packet = self.start()
         private = engine_fixture.CODE.replace("\n", "\n# See " + "_local" + "/notes.md\n", 1)
