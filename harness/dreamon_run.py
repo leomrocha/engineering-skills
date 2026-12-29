@@ -555,6 +555,11 @@ def _inspect(store, action, area, selector):
                                  active=any(flags["enabled"] for flags in effective.values()),
                                  last=last, automatic=last_pass(db, EVENT_ACTIONS), tools=tools_used(db),
                                  queued=dreamon.waiting(store) if current and not current.get("run") else None)
+            causes, content = 0, sum(entry["count"] for entry in kept if entry["kind"] == "content")
+            if content:
+                causes = len(documented_causes(db, areas, "content"))
+                described["text"] += (f" The {_plural(content, 'finding')} about knowledge base content have {_plural(causes, 'cause')}. "
+                                      f"`{COMMAND} review --documented` lists each cause with its findings.")
             described["text"] += " " + (
                 "Levels of the bugs: " + ", ".join(f"{number} {name}" for name, number in levels.items() if name != "without")
                 + f", {levels['without']} without a level."
@@ -567,7 +572,7 @@ def _inspect(store, action, area, selector):
                         helper_assignments=own_assignments(store, db, state), blocked=blocked,
                         automatic_full=unattended, legacy=dreamon.settings(state),
                         source="project journal and area overrides", readers=readers, missing=missing,
-                        documented=kept, occurrences=joined,
+                        documented=kept, documented_causes=causes, occurrences=joined,
                         remaining=counts["total"], incomplete=counts["incomplete"], stage_counts=counts["next"],
                         current=current, resources=resource_policy, last_stop=latest.get("stop"),
                         stages=counts["rows"], stages_total=counts["total"],
@@ -576,7 +581,7 @@ def _inspect(store, action, area, selector):
             decisions = [stage for run in _runs(db, area) for stage in run["stages"]
                          if stage["stage"] == "implement"]
             if selector == "--documented":
-                return dict(status="OK", documented=[json.loads(body) for body, place in db.execute(
+                return dict(status="OK", causes=documented_causes(db, areas), documented=[json.loads(body) for body, place in db.execute(
                     "SELECT body,area FROM work WHERE position=? ORDER BY rowid", (DOCUMENTED,)) if place in areas]
                     if _table(db, "work") else [])
             others = occurrences(db, areas)
@@ -1110,6 +1115,27 @@ def documented(db, areas):
     return [dict(kind=kind, component=component, count=count) for kind, component, count in db.execute(
         f"""SELECT json_extract(body,'$.documented'), json_extract(body,'$.component'), count(*) FROM work
             WHERE position=? AND area IN ({marks}) GROUP BY 1,2 ORDER BY 3 DESC""", (DOCUMENTED, *areas))]
+
+
+def documented_causes(db, areas, kind=None):
+    """Join the findings that no run takes to one entry for each cause. The entry keeps the ID of each finding."""
+    from .dreamon_evidence import group_key, group_text
+    from .dreamon_levels import NAMING
+
+    if not _table(db, "work"):
+        return []
+    parts = ",".join(f"'{name}',json_extract(body,'$.{name}')" for name in (*NAMING, "documented"))
+    found = {}
+    for text, in db.execute(f"SELECT json_object({parts}) FROM work WHERE position=? AND area IN ({','.join('?' * len(areas))}) "
+                            "ORDER BY rowid", (DOCUMENTED, *areas)):
+        row = json.loads(text)
+        if kind in (None, row["documented"]):
+            # A record from before the field `check` names no check. Its source is the log too.
+            entry = found.setdefault((row["documented"], group_key(dict(row, check=row["check"] or "log.issue"))), dict(
+                kind=row["documented"], component=row["component"], cause=group_text(row), count=0, findings=[]))
+            entry["count"] += 1
+            entry["findings"].append(row["id"])
+    return sorted(found.values(), key=lambda entry: -entry["count"])
 
 
 def read_inputs(db, store, areas, compact, errors, permission=None, tools=None):

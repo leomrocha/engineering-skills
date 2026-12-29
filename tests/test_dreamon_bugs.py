@@ -34,6 +34,26 @@ class Content(BugTest):
         self.assertIn("2 findings about knowledge base content wait for the owner's analysis", status["text"])
         self.assertEqual({row["item"] for row in self.call("review", "--documented")["documented"]}, {"term a", "term b"})
 
+    def test_the_documented_findings_of_one_check_are_one_cause_with_each_finding_readable(self):
+        self.content("term-1", "term-2", "term-3")
+        self.write("kb/valves/kb.json", dict(id="valves"))
+        self.supply("term-9", component="kb/valves", cause="ontology.class_without_superclass: term-9",
+                    defects=[dict(case="loop-finding-valves-1-9", state="not fixed")])
+        for name in ("pitfalls.P04", "pitfalls.P11"):
+            row = dict(area="engine", id=name, component="kb/pumps", cause=f"{name}: kb:pump-2 Source loop-finding-pumps-2, x")
+            self.assertEqual(dreamon_evidence.group_text(row), name + ": #")
+        sentence = dict(cause="limit.py: the check drops 1 unit")
+        self.assertEqual(dreamon_evidence.group_text(sentence), sentence["cause"])
+        self.call("run")
+        reply = self.call("review", "--documented")
+        self.assertEqual([(cause["component"], cause["count"]) for cause in reply["causes"]], [("kb/pumps", 3), ("kb/valves", 1)])
+        items = {row["id"]: row["item"] for row in reply["documented"]}
+        self.assertEqual({items[ident] for ident in reply["causes"][0]["findings"]}, {"term-1", "term-2", "term-3"})
+        self.assertIn("ontology.class_without_superclass", reply["causes"][0]["cause"])
+        status = self.call("status")
+        self.assertEqual(status["documented_causes"], 2)
+        self.assertIn("The 4 findings about knowledge base content have 2 causes", status["text"])
+
     def test_an_examined_content_finding_leaves_the_queue_with_its_assignment(self):
         from unittest import mock
         self.content("term a")
