@@ -207,6 +207,8 @@ class Records(AdminCase):
                 ask = lambda: session('search_kbs', term='sentence', sources=[KB], page_size=3)['sources'][0].get('copy', {}).get('cause')
                 self.assertIsNone(ask())
                 self.owner.execute(f"ALTER ROLE {role} PASSWORD 'another-{self.word}'")
+                self.assertIsNone(ask())        # PostgreSQL asks for the password at the start of a connection, and the process keeps its connection
+                self.owner.execute('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename=%s', [role])
                 self.assertEqual(ask(), 'authentication')
                 secret.write_text(f'another-{self.word}\n')
                 self.assertIsNone(ask())

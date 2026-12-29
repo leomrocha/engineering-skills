@@ -103,6 +103,15 @@ class Writes(ParallelCase):
         self.load(dict(meanings=[dict(meaning, definition='A corrected text.')]), '--update')
         self.assertEqual(self.sql(f'SELECT definition FROM {self.schema()}.kb_meaning'), [('A corrected text.',)])
 
+    def test_compare_counts_the_records_of_each_store(self):
+        self.load(fact('ex:New'))
+        found = self.command('compare')
+        self.assertEqual((found['status'], found['tables']['kb_fact']['both'], found['counts']['server_only'], found['counts']['different']), ('equal', 1, 0, 0))
+        self.assertEqual(found['tables']['kb_fact']['file_only'], self.of_file('SELECT count(*) FROM kb_fact')[0][0] - 1)
+        self.change("UPDATE kb_fact SET valid_from='2020-01-01' WHERE subject='ex:New'", "UPDATE kb_entity SET _last_updated_at='2020' WHERE entity_id='ex:New'")
+        found = self.command('compare', code=1)
+        self.assertEqual((found['status'], found['counts']['different'], len(found['differences'])), ('different', 1, 1))
+
     def test_a_withdrawal_names_a_store_without_the_record(self):
         form = dict(meaning_id='m-retry', written_form='nouvel essai', language='fr')
         reply = self.command('withdraw', self.give(dict(reason='wrong form', forms=[form])))

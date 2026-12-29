@@ -5,7 +5,8 @@ Commands (one JSON object on stdout; --kb ALIAS names the collection):
   compare          compare each record and a set of searches of the file and of the server
   switch           --to postgresql: make the server the writer. --to sqlite --file FILE: make an exported file the writer
   export --to FILE write the complete present state of the server into one SQLite file, in one transaction on this file
-  refresh          bring the offline copy of the project to the present state, in one transaction on this file: its changed rows only.
+  refresh          bring the offline copy of the project to the present state, in one transaction on this file: the rows that changed on
+                   the server since the revision of this file (kb_change).
                    The earlier content answers until the new content is verified
   settle           read the receipts of the writes without an answer, and close the ones with a known result
   create           make an empty collection of the present layer on the server
@@ -428,8 +429,11 @@ def finish_stage(session, tables, origin):
 
 # Compare
 
-def compare(target, path, session, copy):
-    """Compare each record of a file with one copy on the server, then its search texts and a set of searches."""
+def compare(target, path, session, copy, both=False):
+    """Compare each record of a file with one copy on the server, then its search texts and a set of searches.
+
+    counts holds file_only, server_only, both and different: the records by their key. both: the route parallel, where each store
+    holds records of its own. Only a record with two contents is a difference then, and the searches of the two stores can differ."""
     import postgres_writer as writer
     differences, counts = [], {}
     session.enter(copy['schema_name'])
@@ -438,20 +442,60 @@ def compare(target, path, session, copy):
         server = writer.ServerConnection(session)
         held = {row['name'] for row in session.run("SELECT name FROM kb_origin WHERE kind IN ('table','virtual')")}
         for name in sorted(held - set(tables) - {row['name'] for row in read_layout(db)[1]}):
-            differences.append(f'{name}: the file has no table with this name')
+            if both:
+                counts[name] = dict(server_only=session.one(writer.form('SELECT count(*) FROM {}.{}', writer.quoted(session.schema), writer.quoted(name))))
+            else:
+                differences.append(f'{name}: the file has no table with this name')
         refused = {}
         for row in session.run('SELECT table_name,record_key FROM kb_refused'):
             refused.setdefault(row['table_name'], set()).add(row['record_key'])
         for name, table in tables.items():
+            source = writer.TableSource(db, table)
+            if both:
+                counts[name] = compare_records(session, source, differences) if name in held else dict(file_only=source.count())
+                continue
             if name not in held:
                 differences.append(f'{name}: the server has no table with this name')
                 continue
-            counts[name] = compare_table(session, writer.TableSource(db, table), refused.get(name, set()), differences)
+            before = len(differences)
+            counts[name] = compare_table(session, source, refused.get(name, set()), differences)
+            counts[name].update(compare_records(session, source) if len(differences) > before or counts[name]['refused'] else dict(
+                file_only=0, server_only=0, both=counts[name]['file'], different=0))
         texts = compare_texts(session, server, writer.search_texts, differences)
-    searches = compare_searches(target, path, copy, differences, {name for name, count in counts.items() if count['refused']})
+    searches = dict(compared=0, different=0) if both else compare_searches(target, path, copy, differences, {name for name, count in counts.items() if count['refused']})
     searches['compared'] += texts
-    return dict(kb=target.kb, collection=target.collection, status='different' if differences else 'equal', tables=counts, differences=differences,
-                searches=searches)
+    return dict(kb=target.kb, collection=target.collection, status='different' if differences else 'equal',
+                counts={side: sum(count.get(side, 0) for count in counts.values()) for side in ('file_only', 'server_only', 'both', 'different')}, tables=counts,
+                differences=differences, searches=searches)
+
+
+def compare_records(session, rows, differences=None):
+    """The counts file_only, server_only, both and different of the records of one table, by their key and without the values that each
+    store writes itself (parallel_store.OWN_COLUMNS and the rowid). The program reads each row of the server and looks for it in the file."""
+    import postgres_writer as writer
+    import sqlite_forms
+    from parallel_store import EMPTIED, OWN_COLUMNS, key_of
+    table, name = rows.table, rows.table['name']
+    key, names = key_of(table), [column['name'] for column in table['columns']]
+    places = [names.index(column) for column in key]
+    emptied, empty = EMPTIED.get(name, (None, None))
+    lite = lambda columns, text=',': text.join(map(sqlite_forms.lite, columns))
+    find = f"SELECT {lite(names)} FROM {sqlite_forms.lite(name)} WHERE {' AND '.join(f'{sqlite_forms.lite(column)} IS ?' for column in key)} LIMIT 1"
+    count, example = dict(file_only=0, server_only=0, both=0, different=0), None
+    with session.transaction(), session.db.cursor(name='records', row_factory=writer.driver().rows.tuple_row) as cursor:
+        cursor.itersize = writer.PAGE
+        cursor.execute(writer.form('SELECT {} FROM {}.{}', writer.column_list(names), writer.quoted(session.schema), writer.quoted(name)))
+        while found := cursor.fetchmany(writer.PAGE):
+            for row in found:
+                values = [row[place] for place in places]
+                other = rows.db.execute(find, values).fetchone()
+                same = other is not None and all(one == two or column in OWN_COLUMNS or column == emptied and one == empty for column, one, two in zip(names, row, other))
+                count['server_only' if other is None else 'both' if same else 'different'] += 1
+                example = example or other is not None and not same and writer.row_text(values) or None
+    count['file_only'] = rows.count() - count['both'] - count['different']
+    if example and differences is not None:
+        differences.append(f"{name}: {count['different']} times the two records differ, for example {example}")
+    return count
 
 
 def compare_table(session, rows, refused, differences):
@@ -628,7 +672,7 @@ def take_back(path, marker):
 
 # Change of the writer
 
-OFFLINE_TABLES = ('kb_origin', 'kb_refused')       # with kb_copy, the further tables that an export reads
+OFFLINE_TABLES = ('kb_origin', 'kb_refused', 'kb_change')       # with kb_copy, the further tables that an export reads
 
 
 def grant(session, roles, offline=()):
@@ -878,7 +922,7 @@ def export(target, to, *, offline=False):
             remove_parts(path)
             end_stopped_write(path)
             previous = require_export(target, path, original)
-            counts, restored, revision, kept = write_state(target, session, path, previous, row['generation'])
+            counts, restored, revision, kept, fetched = write_state(target, session, path, previous, row['generation'])
         finally:
             os.close(held_place)
         from publication import inactive_in_file
@@ -889,7 +933,7 @@ def export(target, to, *, offline=False):
                 side.write_text(row['content'], encoding='utf-8')
             elif not side.is_file() or side.read_bytes() != row['content'].encode():
                 left.append(row['name'])
-    return dict(kb=target.kb, collection=target.collection, status='complete', file=str(path), revision=revision, tables=counts, restored_refused=restored,
+    return dict(kb=target.kb, collection=target.collection, status='complete', file=str(path), revision=revision, tables=counts, restored_refused=restored, fetched_rows=fetched,
                 kept_files=left, **waiting, **({'kept_files_reason': 'the folder held these files with another content before the export, and the commands on the '
                                                           'exported file read them: name a folder of its own when they belong to another knowledge base'} if left else {}),
                 **({'changed_file': str(kept), 'changed_file_reason': 'the content of the earlier file differed from its receipt. This record holds each row '
@@ -946,13 +990,14 @@ def write_state(target, session, path, previous, generation):
                 if before and before[18:19] == b'\1' and before != found:
                     raise StoreFault('receipt', f'another program changed {path.name} during the command. The file keeps this change: repeat the command')
                 with session.unlimited():
-                    counts, restored = write_file(session, db, trusted=held is not None, record=record)
+                    taken = write_changes(session, db, held)
+                    counts, restored = (taken['counts'], 0) if taken else write_file(session, db, trusted=held is not None, record=record)
             except (sqlite3.Error, UnicodeDecodeError) as error:
                 if record is None:
                     raise
                 raise StoreFault('receipt', f'{path.name} differs from its receipt, and the program cannot replace its rows ({error}). The file stays in its '
                                             'place without a change: move it to another folder, then repeat the command') from error
-            check_file(session, db)
+            check_file(session, db, taken is not None)
             session.run('COMMIT')
             ident = secrets.randbits(31)
             db.execute(f'PRAGMA application_id={ident}')
@@ -985,7 +1030,7 @@ def write_state(target, session, path, previous, generation):
     finally:
         if header is not None:
             header.close()
-    return counts, restored, revision, record and record.path
+    return counts, restored, revision, record and record.path, taken and taken['rows']
 
 
 def size_of(db):
@@ -1015,7 +1060,8 @@ def present_copy(session, offline=False):
                          "row_security_active(c.oid) AS limited FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
                          "WHERE n.nspname=%s AND c.relkind IN ('r','p') ORDER BY 1", [row['schema_name']])
     from postgres_writer import OWN_TABLES, PRIVATE_TABLES
-    needed = [table for table in tables if table['name'] in ('kb_state', *OFFLINE_TABLES) or table['name'] not in (*OWN_TABLES, *PRIVATE_TABLES)]
+    # kb_change is no condition: without it, write_changes gives the work to the complete copy.
+    needed = [table for table in tables if table['name'] in ('kb_state', 'kb_origin', 'kb_refused') or table['name'] not in (*OWN_TABLES, *PRIVATE_TABLES)]
     if not all(table['readable'] for table in needed):
         raise StoreFault('permission', offline_right(session))
     limited = [table['name'] for table in needed if table['limited']]
@@ -1130,7 +1176,7 @@ def refresh(target, to=None, *, save=False):
         reply['status'] = 'unchanged'
     else:
         found = export(target, path, offline=True)
-        reply.update({name: found[name] for name in ('kept_files', 'kept_files_reason', 'changed_file', 'changed_file_reason') if name in found}, status='complete')
+        reply.update({name: found[name] for name in ('kept_files', 'kept_files_reason', 'changed_file', 'changed_file_reason', 'fetched_rows') if name in found}, status='complete')
     receipt = read_receipt(path)
     scope = receipt.get('scope') or {}
     reply.update(revision=receipt['revision'], refreshed_at=receipt['refreshed_at'], scope=scope, operations=receipt.get('operations'), tables=scope.get('tables'),
@@ -1202,6 +1248,61 @@ def running(process):
     except (OSError, OverflowError):
         pass
     return True
+
+
+def write_changes(session, db, held):
+    """Bring the file, which holds the revision of its receipt, to the present revision with the rows that kb_change names since then.
+
+    Return dict(counts={table: rows}, rows=count of the fetched rows), or None when only a complete copy can give the present state: the
+    file has another content or comes from another generation, the tables, the refused records or the rights differ, or a count differs
+    after the change. The server finds the changed keys and reads their rows."""
+    import postgres_writer as writer
+    import sqlite_forms
+    from psycopg import sql
+    if held is None or 'refused_records' not in (held.get('scope') or {}) or not session.one("SELECT has_table_privilege(t,'SELECT') AND NOT row_security_active(t) FROM to_regclass('kb_change') t"):
+        return None
+    generation, _, number = str(held.get('revision')).partition('.')
+    present, _, last = session.one('SELECT revision FROM kb_state').partition('.')
+    if generation != present or not number.isdecimal() or not last.isdecimal() or int(number) > int(last) or refused_count(session) or held['scope']['refused_records']:
+        return None
+    origin = {row['name']: (row['kind'], row['content']) for row in session.run("SELECT kind,name,content FROM kb_origin WHERE kind IN "
+                                                                               "('table','virtual','index','view','trigger')")}
+    shadow = shadow_tables(db)
+    own = {name: text for name, text in db.execute('SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL') if name not in shadow and not name.startswith('sqlite_')}
+    version = session.run("SELECT content FROM kb_origin WHERE name='user_version'")
+    if own != {name: text for name, (_, text) in origin.items()} or db.execute('PRAGMA user_version').fetchone()[0] != int(version[0]['content'] if version else 0):
+        return None
+    since = ("FROM kb_change WHERE split_part(revision,'.',1)=%s AND split_part(revision,'.',2)::bigint > %s", [generation, int(number)])
+    tables, found = read_layout(db)[0], {}
+    for row in session.run('SELECT DISTINCT table_name ' + since[0], since[1]):
+        table = tables.get(row['table_name'])
+        if table is None:
+            return None
+        schema, name, keys = writer.quoted(session.schema), writer.quoted(table['name']), writer.note_columns(table)
+        same = sql.SQL(' AND ').join(writer.form('t.{0} IS NOT DISTINCT FROM k.{0}', writer.quoted(key)) for key in keys)
+        columns = sql.SQL(',').join(writer.form('{}.{}', sql.SQL(side), writer.quoted(column))
+                                    for side, names in (('k', keys), ('t', writer.stored_names(table))) for column in names)
+        found[table['name']] = keys, session.send(writer.form(
+            'SELECT t IS NULL,{} FROM (SELECT DISTINCT record_key ' + since[0] + ' AND table_name=%s) c CROSS JOIN LATERAL jsonb_populate_record(NULL::{}.{}, c.record_key) k '
+            'LEFT JOIN {}.{} t ON {}', columns, schema, name, schema, name, same), [*since[1], table['name']], rows=writer.driver().rows.tuple_row).fetchall()
+    triggers = [name for name, (kind, _) in origin.items() if kind == 'trigger']
+    for name in triggers:       # a trigger of the file would write rows of its own
+        db.execute(f'DROP TRIGGER {one_database.quoted(name)}')
+    for name, (keys, rows) in found.items():
+        lite = [key if key == 'rowid' and tables[name]['rowid'] else sqlite_forms.lite(key) for key in keys]
+        db.executemany(f"DELETE FROM {sqlite_forms.lite(name)} WHERE {' AND '.join(f'{key} IS ?' for key in lite)}", [row[1:1 + len(keys)] for row in rows])
+    for name, (keys, rows) in found.items():
+        names = writer.stored_names(tables[name])
+        lite = [column if column == 'rowid' and tables[name]['rowid'] else sqlite_forms.lite(column) for column in names]
+        db.executemany(f"INSERT INTO {sqlite_forms.lite(name)}({','.join(lite)}) VALUES({','.join('?' * len(lite))})", [row[1 + len(keys):] for row in rows if not row[0]])
+    for name in triggers:
+        db.execute(origin[name][1])
+    counts = {name: db.execute(f'SELECT count(*) FROM {one_database.quoted(name)}').fetchone()[0] for name in tables}
+    if any(session.one(writer.form('SELECT count(*) FROM {}.{}', writer.quoted(session.schema), writer.quoted(name))) != count for name, count in counts.items()):
+        return None         # the complete copy corrects the file in this transaction
+    if found:
+        rebuild(db, {name: text for name, (kind, text) in origin.items() if kind == 'virtual' and name not in tables})
+    return dict(counts=counts, rows=sum(len(rows) for _, rows in found.values()))
 
 
 def write_file(session, db, *, trusted=False, record=None):
@@ -1359,13 +1460,16 @@ def rebuild(db, indexes):
             rebuild_resource_index(db)
 
 
-def check_file(session, db):
-    """Compare the written content of an open transaction with the server: integrity, then each record."""
+def check_file(session, db, counted=False):
+    """Compare the written content of an open transaction with the server: integrity, then each record.
+    counted: write_changes wrote the changed records and compared the count of each table."""
     import postgres_writer as writer
     differences = []
     with session.unlimited():
         if db.execute('PRAGMA integrity_check').fetchone()[0] != 'ok' and not refused_count(session):
             raise StoreFault('server', 'the written content fails the integrity check of SQLite, so the file keeps its earlier content')
+        if counted:
+            return
         extra = {row['table_name'] for row in session.run('SELECT DISTINCT table_name FROM kb_refused')}
         for name, table in read_layout(db)[0].items():
             found = []
@@ -2059,7 +2163,7 @@ def run(args):
                 raise StoreFault('absent', f'the server holds no copy of the collection {target.collection}')
             if not copy['revision']:
                 raise StoreFault('server', 'the staged copy is partial: run stage --save again')
-            reply = compare(target, path, session, copy)
+            reply = compare(target, path, session, copy, both=target.route.route == 'parallel')
         return reply, int(reply['status'] == 'different')
     if args.action == 'switch':
         reply = {'postgresql': switch_to_server, 'sqlite': switch_to_file, 'parallel': select_both}[args.to](target, args)

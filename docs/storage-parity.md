@@ -70,10 +70,10 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 
 `kb/collection_load.py` writes the store that is the writer of a collection. Test: `tests/test_postgres_loading.py` for the server and `tests/test_collection_load.py` for a file.
 
-- `stage`, `compare`: copy a file to the server and compare it. State: `works`. Test: `Stage`.
+- `stage`, `compare`: copy a file to the server and compare it. `compare` counts the records of the file only, of the server only, of both and with two contents. State: `works`. Test: `Stage`, and `Writes` of `tests/test_parallel_mode.py`.
 - `switch`, `export`: change the writer in both directions. State: `works`. A published rule without an activation is in `inactive_candidates` of the reply, and it answers from the file after the switch. Test: `Writer`, `WayBack`, `ReleaseTests` of `tests/test_publication.py`.
 - Route `parallel`: `switch --to parallel` makes an empty server collection and copies no record. `load`, `withdraw`, `correct-literal`, `sources` and `kb/ingest_loop.py --kb` write into the file and into the server with one operation ID, and `settle` completes a write that one store does not hold (`kb/parallel_store.py`). The commands below with `not built` write into the file only. State: `works`. Test: `tests/test_parallel_mode.py`, `Selection`, `Writes` and `OpenWrites`.
-- `refresh`: brings the offline copy to the present state. State: `works`. Test: `tests/test_outage_recovery.py`, `Refresh`.
+- `refresh`: brings the offline copy to the present state. It fetches the records that `kb_change` names since the revision of the file. State: `works`. Test: `tests/test_outage_recovery.py`, `Refresh`.
 - `settle` and `--operation-id`: the receipt of a write without an answer. State: `works` for `load`, `withdraw`, `correct-literal` and `sources` on the server; a file keeps no receipt. `stage`, `switch`, `create` and `vectors` compare the present state at a repeated call. `kb/ingest_loop.py` uses its own work state. Test: `tests/test_outage_recovery.py`, `OpenWrites`.
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.
 - `rights`: the rights of a role to read, to keep an offline copy and to write, and their removal. State: `works` for a server; the rights of a file belong to the system. Test: `tests/test_server_admin.py`, `Records`.

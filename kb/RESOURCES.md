@@ -193,7 +193,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    - `extensions`: the installed and the available version. `connections`: the open lines and the lowest limit that holds for this role. `rights` holds the rights of this role. `roles` holds the profiles that can connect, and `public_connect` is true when each role of the server can connect.
    - No text names a role: a profile stands for its role. A fault gives `cause` and `reason`.
 
-   A changed password needs no new start: each connection reads the password file.
+   A changed password needs no new start: each new connection reads the password file. PostgreSQL asks for the password at the start of a connection only, so the kept connection of a process answers after the change until it ends. The statement `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename='ROLE'` of an administrator ends the connections of a role. A right that a role loses holds from the next statement.
 
    e. Change the rights later. Without `--save` the command shows the counts only.
 
@@ -252,7 +252,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
 7. **Load a file into the server and change the writer.**
 
-   One backend takes the changes of a collection. `stage` copies the file in batches, and a repeated call writes changed batches only. `compare` compares each record and a set of searches. `switch` repeats both, then makes the server the writer. `stage`, `switch`, `create` and `vectors` show the plan, and write with `--save` only.
+   One backend takes the changes of a collection. `stage` copies the file in batches, and a repeated call writes changed batches only. `compare` compares each record and a set of searches. `counts` holds `file_only`, `server_only`, `both` and `different`: the records by their key, without `run_id` and the times of the row. With the route `parallel`, the status `different` means that a record has two contents, and a record of one store is no difference. `switch` repeats both, then makes the server the writer. `stage`, `switch`, `create` and `vectors` show the plan, and write with `--save` only.
 
    ```sh
    uv run --extra postgresql python -B kb/collection_load.py stage --kb software-engineering --profile team
@@ -269,7 +269,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `attachments` counts the files that records name, and `without_file` names each record without its file. `--media-root DIR` gives the folder for the paths of `media_reference`. Without it these paths count as `not_tested`. The command moves no file.
 
-   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. The command `rights` of item 5 gives and removes rights later. `--grant-offline ROLE` adds the rights that an offline copy needs: `SELECT` on `kb_copy`, `kb_origin` and `kb_refused`. A repeated `switch` with a right and without `--route` leaves the route of the project. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
+   `--grant ROLE` gives a role the right to read the records. It gives no right on `kb_refused`, `kb_origin`, `kb_batch` and `kb_change`. The command `rights` of item 5 gives and removes rights later. `--grant-offline ROLE` adds the rights that an offline copy needs: `SELECT` on `kb_copy`, `kb_origin`, `kb_refused` and `kb_change`. A repeated `switch` with a right and without `--route` leaves the route of the project. `readers` names each profile of the user file whose role has this right, and `other_readers` counts the further login roles. No reply names a role.
 
    After the change, the file loses its write permission. The marker `FILE.writer.json` names the writer and its generation. Each command that writes this file refuses with the cause `writer`; item 14 names the check. The server refuses each write of an earlier generation with SQLSTATE `ES001`, also a statement in plain SQL. An interrupted `switch` continues at its next call. Until then `change_of_writer` of `status` has the value `switching`. `status` reads the writer from the server then, and `writer` is null without a server profile.
 
@@ -318,7 +318,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
 10. **Refresh the offline copy, and return after an outage.**
 
-   `refresh` brings the offline copy to the present state of the server. It writes the changed rows into this file in one transaction and compares them with the server before the commit. The earlier content answers until the commit. After a stopped refresh, the next reader gets the earlier content back from the journal of SQLite, and this reader needs the right to write the file. Changed pages above 1 GiB go into the file before the commit, and a reader then waits for the end of the refresh. `--to FILE` names the first place and changes `offline_copy`. For another place, move the file with `FILE.copy.json` and `FILE.writer.json` first. The original file of a `switch` is no target. No program of this package starts a refresh by itself.
+   `refresh` brings the offline copy to the present state of the server. It reads from `kb_change` the keys of the records that changed since the revision of the file, fetches these records only, and writes them in one transaction. `fetched_rows` counts them. Before the commit it compares the count of the records of each table with the server. When the tables or the content of the file differ, when the server holds refused records, or when the role has no right on `kb_change`, the command reads each record, compares it with the server and writes the changed rows; `fetched_rows` is then null. `--grant-offline` gives this right. The earlier content answers until the commit. After a stopped refresh, the next reader gets the earlier content back from the journal of SQLite, and this reader needs the right to write the file. Changed pages above 1 GiB go into the file before the commit, and a reader then waits for the end of the refresh. `--to FILE` names the first place and changes `offline_copy`. For another place, move the file with `FILE.copy.json` and `FILE.writer.json` first. The original file of a `switch` is no target. No program of this package starts a refresh by itself.
 
    ```sh
    uv run --extra postgresql python -B kb/collection_load.py refresh --kb software-engineering --to copies/software.sqlite3 --save

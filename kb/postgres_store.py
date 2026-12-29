@@ -772,6 +772,7 @@ class ServerReader:
     limited: a row rule or an absent right can hide a record. cut_proofs: the facts whose proof lost a step in this way."""
 
     row_factory = trace = turns = None
+    file = None         # kb/parallel_read.py: the rows of the local file that this reader also gives
     rest_most = math.inf
 
     def __init__(self, collection, place=None):
@@ -781,7 +782,6 @@ class ServerReader:
         self.limited = bool(collection.limited or collection.hidden - set(own_tables()))
         self.values, self.stop, self.index, self.as_of, self.further = {}, None, None, None, {}
         self.held, self.known, self.temporary, self.views, self.shown, self.in_transaction = {}, {}, collection.session.temporary, {}, set(), False
-        self.file = None        # kb/parallel_read.py: the rows of the local file that this reader also gives
         self.rules = self._cut = self.watch = None
         for kind, change in ((16, int), (1700, number)):
             collection.session.db.adapters.register_loader(kind, loader(change))

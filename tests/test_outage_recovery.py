@@ -306,6 +306,23 @@ class Refresh(OutageCase):
         found = self.call('facts', kb=KB, term='Lost')
         self.assertEqual((len(found['result']), found['copy']['revision'], found['copy']['age_state'], found['copy']['verified']), (1, '1.1', 'within', 'sha256'))
 
+    def test_a_refresh_fetches_the_changed_records_only(self):
+        self.refresh()
+        fact = dict(triple=['ex:Pool', 'ex:limit', '40'], object_kind='literal', passage_id='psg-b')
+        self.command('load', self.give(dict(facts=[fact])))
+        self.command('withdraw', self.give(FORM))
+        reply = self.refresh()
+        self.assertEqual(reply['fetched_rows'], self.sql(f"SELECT count(DISTINCT (table_name,record_key)) FROM {self.schema()}.kb_change WHERE revision<>'1.1'")[0][0])
+        found = self.command('compare', '--from', str(self.copy))
+        self.assertEqual((found['status'], found['counts']['file_only'], found['counts']['server_only'], found['counts']['different']), ('equal', 0, 0, 0))
+        with closing(sqlite3.connect(self.copy)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM kb_fact WHERE object='40'").fetchone(), (1,))
+        # A change that kb_change does not name: the counts of the records differ, and the complete copy gives the present state.
+        self.command('load', self.give(dict(facts=[dict(fact, triple=['ex:Pool', 'ex:limit', '50'])])))
+        self.sql(f"DELETE FROM {self.schema()}.kb_change WHERE table_name='kb_fact'")
+        self.assertIsNone(self.refresh()['fetched_rows'])
+        self.assertEqual(self.command('compare', '--from', str(self.copy))['status'], 'equal')
+
     def test_the_original_file_of_a_switch_is_no_target(self):
         original = self.file.read_bytes()
         self.entry(offline_copy=str(self.file))
@@ -388,7 +405,7 @@ class Refresh(OutageCase):
 
     def test_a_running_refresh_writes_no_second_file_and_the_copy_answers(self):
         seen = self.folder / 'seen'
-        done = self.patched('import sqlite3\ncheck = collection_load.check_file\ndef look(session, db):\n  check(session, db)\n'
+        done = self.patched('import sqlite3\ncheck = collection_load.check_file\ndef look(*args):\n  check(*args)\n'
                             f'  folder, out = {str(self.copy.parent)!r}, []\n'
                             '  for name in sorted(os.listdir(folder)):\n'
                             "    with open(os.path.join(folder, name), 'rb') as file: out += [name] if file.read(16) == b'SQLite format 3\\0' else []\n"
@@ -484,6 +501,10 @@ class Refresh(OutageCase):
         self.assertEqual(self.project.settings.read_text(), setting)        # a right changes no route
         self.assertEqual(self.refresh('--profile', 'readers')['revision'], '1.1')
         self.assertEqual(self.command('load', self.give(FACT), '--profile', 'readers', code=2)['cause'], 'permission')
+        self.command('load', self.give(dict(facts=[dict(triple=['ex:Pool', 'ex:limit', '60'], object_kind='literal', passage_id='psg-b')])))
+        self.sql(f'REVOKE SELECT ON {self.schema()}.kb_change FROM {self.reader}')     # a right of an earlier program: the command reads each record
+        reply = self.refresh('--profile', 'readers')
+        self.assertEqual((reply['revision'], reply['fetched_rows']), ('1.2', None))
         self.assertEqual(self.switch('--grant-offline', 'es_no_such_role', code=2)['cause'], 'permission')
 
     def test_a_changed_copy_leaves_a_record_of_its_rows_and_no_second_database(self):
