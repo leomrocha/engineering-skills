@@ -8,10 +8,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from harness import command_check, command_hook
-from installers.native.build import command_filter
+from installers.native.build import build, command_filter
 
 ROOT = Path(__file__).resolve().parents[1]
 RULES = json.loads((ROOT / "harness/command_rules.json").read_bytes())
@@ -93,7 +94,9 @@ class CommandHookTests(unittest.TestCase):
             "push": ["git push", "cd a && git push origin x", "git -C /x push", "x; FOO=1 git push", "ls\ngit push",
                      "true || git push", "a=$(git push)", "# don't\ngit push", "cat <<E | x\nt\nE\ngit push",
                      "env git push", "timeout 5 git push", "if true; then git push; fi", "sleep 1 & git push",
-                     "(git push)", "git --no-pager push", "git -c a=b push", "cd /tmp && git push"],
+                     "(git push)", "git --no-pager push", "git -c a=b push", "cd /tmp && git push", "git --git-dir .git push",
+                     "echo $((1<<3))\ngit push", "x=$(cat <<E\nit's\nE)\ngit push", "cat <<-E\n\tt\n\tE\ngit push",
+                     "git commit -m \"a $(cat <<'E-2'\nsay \"x\nE-2\n) b\"; git push", "echo \"$(echo \")\") x\"; git push"],
             "sudo": ["sudo ls", "a | sudo tee f", "/usr/bin/sudo ls", "ls | xargs -0 sudo rm"],
             "pip": ["pip install x", "python3 -m pip install x", ".venv/bin/pip install x", "pip3 uninstall x"],
             "add-all": ["git add -A", "git add .", "git add -u && x", "git add -A >/dev/null 2>&1", "git add -v -A",
@@ -114,14 +117,20 @@ class CommandHookTests(unittest.TestCase):
                         "grep -E 'commit|push|sudo' A.md", "uv pip install x", "uv sync", "git log --grep push",
                         "git add -- docs/a.md", "git add -u docs", "git commit --amend -m x", "git commit -m 'a -a'",
                         "git reset -q HEAD docs/a.md", "git restore --staged docs/a.md", "git checkout main",
-                        "git clean -nfd", "git stash list", "git stash show", "git worktree list", "echo sudo"):
+                        "git clean -nfd", "git stash list", "git stash show", "git worktree list", "echo sudo", "git add -N .",
+                        "cat <<'E-1'\ngit push\nE-1\nls", "cat << 'E.md'\nsudo x\nE.md", "cat <<\"A B\"\ngit push\nA B",
+                        "cat <<\\E\ngit push\nE", "cat <<A <<B\ngit push\nA\nsudo x\nB\nls", "cat <<E\ngit push\n  E\nsudo x\nE",
+                        "cat <<E\ngit push", "echo $'a\\'; sudo x'", "echo \"$(echo \"a b\") ; sudo x\"",
+                        "git commit -m \"a $(cat <<'E-2'\nsay \"x; sudo y\"\nit's\nE-2\n) b\"; ls",
+                        "case $c in ls|sudo) echo x;; esac"):
             with self.subTest(command):
                 self.assertEqual(self.names(command), [])
 
     def test_a_git_command_in_another_repository_gives_no_warning(self):
         for command in (f"cd {self.other} && git add -A", f"W={self.other}; cd $W; git stash", "cd tmp/copy; git add -A",
                         f"git -C {self.other} stash", "(cd tmp/copy && git reset --hard)", "cd $(mktemp -d); git add -A",
-                        "W=$(mktemp -d); cd $W/a && git add ."):
+                        "W=$(mktemp -d); cd $W/a && git add .",
+                        "for d in a b; do (cd $C/$d && git init -q && git add -A); done"):
             with self.subTest(command):
                 self.assertEqual(self.names(command), [])
         self.assertEqual(self.names("git stash", self.other), [])
@@ -209,6 +218,32 @@ class CommandHookTests(unittest.TestCase):
         self.state.write_text("a file, no folder")
         self.assertEqual([self.decision("git stash")[0] for _ in range(2)], ["warn", "warn"])
         self.assertEqual(self.decision("git push")[0], "ask")
+
+    def test_a_long_command_ends_and_runs(self):
+        for command in ("cd kb; rm x.txt; " * 6000, "git <<E\n" * 12500, "git '" * 20000, "rm kb " + "(" * 100000):
+            with self.subTest(command[:20]):
+                start = time.monotonic()
+                self.assertEqual(self.run_hook(command).stdout, "")
+                self.assertLess(time.monotonic() - start, 30)
+        long = "cat > x <<'E'\n" + "rm a; it's kb\n" * 7000 + "E\n"
+        self.assertEqual(self.names(long + "git push"), ["push"])
+        self.assertEqual(self.names("cd docs; cd ..; " * 200 + f"rm {BASE}"), ["delete-db"])
+
+    def test_a_damaged_filter_of_the_plugin_lets_the_command_run(self):
+        build(self.base / "plugin", "claude", prompt_hook=True)
+        plugin = self.base / "plugin/plugins/engineering-skills"
+        [groups] = json.loads((plugin / "hooks/hooks.json").read_text())["hooks"]["PreToolUse"]
+        shells = [shell for shell in ("/bin/sh", "/bin/dash", "/bin/bash", "/bin/zsh") if os.path.exists(shell)]
+        for text in ("case ( fi", "exit 2", None):
+            if text is None:
+                (plugin / "hooks/command_hook.sh").unlink()
+            else:
+                (plugin / "hooks/command_hook.sh").write_text(text)
+            for shell in shells:
+                with self.subTest((text, shell)):
+                    done = subprocess.run([shell, "-c", groups["hooks"][0]["command"]], input="{}\n", text=True,
+                                          capture_output=True, env=dict(os.environ, CLAUDE_PLUGIN_ROOT=str(plugin)), timeout=60)
+                    self.assertEqual((done.returncode, done.stdout), (0, ""))
 
     def test_a_fault_lets_the_command_run(self):
         for raw in ("", "{ git push", "[] git push", '{"tool_input": "git push"}', '{"tool_input": {"command": ["git push"]}}'):

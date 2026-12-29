@@ -224,9 +224,10 @@ def build(destination, host, *, actions=False, prompt_hook=None, command_skills=
                     shutil.copyfile(ROOT / 'harness' / name, plugin / 'hooks' / name)
                 (plugin / 'hooks/command_hook.sh').write_text(command_filter(checkout), encoding='utf-8')
                 script = '"${CLAUDE_PLUGIN_ROOT}/hooks/command_hook.sh"'
-                # A missing file ends some shells with code 2, and code 2 stops the command of the agent.
+                # A missing or damaged file ends some shells with code 2, and code 2 stops the command of the agent.
+                # The brackets keep such an end inside, and `exit 0` follows.
                 spec["hooks"]["PreToolUse"] = [dict(matcher="Bash", hooks=[dict(
-                    type="command", timeout=COMMAND_HOOK_SECONDS, command=f'[ -r {script} ] && . {script}; exit 0')])]
+                    type="command", timeout=COMMAND_HOOK_SECONDS, command=f'([ -r {script} ] && . {script}); exit 0')])]
             json_file(hooks, spec)
         stage.rename(destination)
     return dict(host=host, marketplace=marketplace_name, plugin=PACKAGE, version=package['version'],

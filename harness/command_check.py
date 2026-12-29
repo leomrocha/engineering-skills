@@ -3,32 +3,73 @@
 command_hook.py starts this module for a command that holds the words of a rule. The rules stand in command_rules.json.
 """
 
+import bisect
 import json
 import os
 import re
 import shlex
+import signal
 import sys
 
+SECONDS = 3  # Time limit of one check. After it the program ends without an answer, and the command runs.
 FILLED = "~"  # Stands for each character of a quoted text, a comment and a here-document. The positions stay the same.
+
+
+# The parts of a command that end or hide a text: in the code of the shell, and between double quotes.
+IN_CODE = re.compile(r"""(?<![^\s;&|(])\#[^\n]*|\\[\s\S]|\$'(?:\\[\s\S]|[^'\\])*'|'[^']*'|["()\n]|<<<"""
+                     r"""|<<(-?)[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|()<>'"\\])+)""")
+IN_QUOTES = re.compile(r'\\[\s\S]|\$\(|"')
 
 
 def mask(command):
     """Return the command with FILLED in each text that the shell does not run. Each character keeps its position."""
-    texts = re.compile(
-        r'''"\$\(cat[ \t]+<<-?[ \t]*(['"]?)(\w+)\1[ \t]*\n[\s\S]*?\n[ \t]*\2[ \t]*\n?[ \t]*\)"'''
-        r'''|(<<-?[ \t]*(['"]?)(\w+)\4[^\n]*\n)[\s\S]*?\n[ \t]*\5(?=[\n)]|$)'''
-        r'''|(?<![^\s;&|(])\#[^\n]*|\\[\s\S]|'[^']*'|"(?:\\[\s\S]|[^"\\])*"''')
+    parts, end, position = [], 0, 0
+    nested = []  # The open double quote, and each open bracket and quote inside it.
+    waiting = []  # The here-documents that start after the end of this line.
 
-    def fill(match):
-        text, line = match.group(), match.group(3) or ""
-        if line:
-            # The rest of the first line is a command: `cat <<END | sh`. The body ends as a line.
-            return line[:-1] + "\n" + FILLED * (len(text) - len(line))
-        if text[0] == "#" or text == "\\\n":
-            return " " * len(text)
-        return text[0] + FILLED * (len(text) - 2) + text[-1] if text[0] in "'\"" else FILLED * len(text)
+    def fill(start, stop, char=FILLED):
+        nonlocal end
+        if not nested:
+            parts.append(command[end:start] + char * (stop - start))
+            end = stop
 
-    return texts.sub(fill, command)
+    while found := (IN_QUOTES if nested and nested[-1] == '"' else IN_CODE).search(command, position):
+        token, start, position = found[0], found.start(), found.end()
+        if token == '"':
+            if nested and nested[-1] == '"':
+                nested.pop()
+                fill(opened + 1, start)
+            else:
+                opened = opened if nested else start
+                nested.append('"')
+        elif token in ("(", "$("):
+            if nested:
+                nested.append("(")
+        elif token == ")":
+            if nested:
+                nested.pop()
+        elif token == "\n":
+            for tabs, name in waiting:
+                last = re.compile(("^\t*" if tabs else "^") + re.escape(name) + r"(?=[ \t]*\)|\n|\Z)", re.M).search(command, position)
+                position = last.end() if last else len(command)
+            waiting.clear()
+            fill(start + 1, position)
+        elif token.startswith("<<"):
+            # `$((1 << 2))` shifts a number.
+            if token != "<<<" and command.rfind("((", 0, start) <= command.rfind("))", 0, start):
+                waiting.append((found[1], re.sub(r"\\(.)|['\"]", r"\1", found[2])))
+        elif nested and nested[-1] == '"':
+            continue
+        elif token[0] == "#" or token == "\\\n":
+            fill(start, position, " ")
+        elif token[0] == "\\":
+            fill(start, position)
+        else:
+            fill(command.index("'", start) + 1, position - 1)
+    if nested:  # The shell does not run a command with an open quote.
+        nested.clear()
+        fill(opened + 1, len(command))
+    return "".join(parts) + command[end:]
 
 
 def words(text):
@@ -65,25 +106,38 @@ class Place:
         # A link in the last part is the target of the command itself.
         return os.path.join(os.path.realpath(os.path.dirname(text)), os.path.basename(text))
 
-    def before(self, command, masked, end):
-        """Return the folder at a position of the command, and the values that the command sets before it."""
-        folder, values, head, closed = self.folder, dict(os.environ, PWD=self.folder), masked[:end], None
-        while closed != head:  # A `cd` between brackets ends with its brackets.
-            closed, head = head, re.sub(r"\([^()]*\)", lambda group: FILLED * len(group[0]), head)
-        steps = re.compile(r"(?:^|[;&|(\n])[ \t]*(?:export[ \t]+)?(?:cd[ \t]+(?:--[ \t]+)?([^\s;&|)]+)|(\w+)=([^\s;&|)]*))")
-        for step in steps.finditer(head):
-            text = command[step.start(1):step.end(1)] if step[1] else command[step.start(3):step.end(3)]
-            word = (words(text) or [""])[0]
-            value = self.path(word, folder, values)
-            if "mktemp" in text:
-                value = "/mktemp"  # A new folder outside the project. It does not exist yet.
-            elif not step[1] and word[:1] not in ("/", "~", "$", "`"):
-                value = word
-            if step[1]:
-                folder = value
+    def steps(self, command, masked):
+        """Return the positions where the folder or a value changes, and the (folder, values) from each position on.
+
+        One pass reads the command, so the time of a long command grows with its length."""
+        folder, values, outer = self.folder, dict(os.environ, PWD=self.folder), []
+        positions, states = [0], [(folder, values)]
+        parts = re.compile(r"(?P<bracket>[()])|(?<![^;&|(\n])[ \t]*(?:export[ \t]+)?"
+                           r"(?:cd[ \t]+(?:--[ \t]+)?(?P<cd>[^\s;&|)]+)|(?P<name>\w+)=(?P<value>[^\s;&|)]*))")
+        for step in parts.finditer(masked):
+            if step["bracket"] == "(":
+                outer.append((folder, values))
+                continue
+            if step["bracket"]:  # A `cd` between brackets ends with its brackets.
+                if not outer:
+                    continue
+                folder, values = outer.pop()
             else:
-                values[step[2]] = value or "$"
-        return folder, values
+                part = "cd" if step["cd"] else "value"
+                text = command[step.start(part):step.end(part)]
+                word = (words(text) or [""])[0]
+                value = self.path(word, folder, values)
+                if "mktemp" in text:
+                    value = "/mktemp"  # A new folder outside the project. It does not exist yet.
+                elif part == "value" and word[:1] not in ("/", "~", "$", "`"):
+                    value = word
+                if part == "cd":
+                    folder = value
+                else:
+                    values = {**values, step["name"]: value or "$"}
+            positions.append(step.end())
+            states.append((folder, values))
+        return positions, states
 
     def shared(self, folder):
         """True when Git in this folder works on the project itself. An unknown folder counts as the folder of the project."""
@@ -167,12 +221,13 @@ class Place:
 def check(rules, command, project, folder, session_inside):
     """Return (rule, detail) of each rule that the command matches."""
     place, masked, found = Place(project, folder, rules["databases"]), mask(command), []
+    positions, states = place.steps(command, masked)
     for rule in rules["rules"]:
         if not any(all(any(word in command for word in group) for group in groups) for groups in rule["words"]):
             continue
         pattern = rule["pattern"].replace("<git>", rules["git"]).replace("<start>", rules["start"])
         for match in re.finditer(pattern, masked):
-            where, values = place.before(command, masked, match.start())
+            where, values = states[bisect.bisect_right(positions, match.start()) - 1]
             detail = ""
             if rule["applies"] == "data":
                 name = "target" if match["target"] else "command"
@@ -190,7 +245,9 @@ def check(rules, command, project, folder, session_inside):
                 if rule["applies"] == "session":
                     applies = session_inside or where and place.inside(where)
                 else:
-                    applies = place.shared(where) if where or session_inside else False
+                    # A command that makes its own repository works on a copy, also in a folder that the text does not give.
+                    copy = not where and re.search(r"\bgit[ \t](?:[^\n;&|]*[ \t])?init\b", masked[:match.start()])
+                    applies = place.shared(where) if where or session_inside and not copy else False
                 if not applies:
                     continue
             found.append((rule, detail))
@@ -267,6 +324,8 @@ def reply(client, decision, text):
 
 
 def run(data, rules, client, project):
+    if hasattr(signal, "alarm"):
+        signal.alarm(SECONDS)
     found = answer(client, json.loads(data), project, json.loads(rules))
     if found:
         sys.stdout.write(json.dumps(reply(client, *found)))

@@ -1,7 +1,7 @@
 {
   "words": "git&push|sudo|kb,_local,sqlite,.db,project-log,clean,rm -&rm ,unlink ,shred ,truncate ,mv ,cp ,tee ,clean |sqlite,.db,project-log&>|pip&install|git&add -,add .,add :,commit -|git&--hard,checkout,restore,clean,stash|git&worktree,checkout -,switch",
   "start": "(?:^|[;|&(\\n`{])[ \\t]*(?:(?:then|do|else|if|while|until|!|env|nohup|time|command|exec|timeout[ \\t]+\\S+|xargs(?:[ \\t]+-\\S+)*|[A-Za-z_]\\w*=[^\\s;&|]*)[ \\t]+)*",
-  "git": "<start>(?:\\S*/)?git(?:[ \\t]+(?:-[Cc][ \\t]+\\S+|--?(?![cC][ \\t])[a-zA-Z][\\w-]*(?:=\\S+)?))*[ \\t]+",
+  "git": "<start>(?:\\S*/)?git(?:[ \\t]+(?:(?:-[Cc]|--git-dir|--work-tree)[ \\t]+\\S+|--?(?![cC][ \\t])[a-zA-Z][\\w-]*(?:=\\S+)?))*[ \\t]+",
   "databases": "^(?!(?:.*/)?cache/)(?:_local/project-log(?:/|$)|(?:kb|_local)/(?:.*/)?[^/]*\\.(?:sqlite3?|db)(?:-wal|-shm|-journal)?$)",
   "goes_on": "The command runs.",
   "again": "The command did not run. Go on with the other work. When the task needs this command, run it once more: the client program then asks the owner.",
@@ -22,7 +22,7 @@
       "action": "stop",
       "applies": "session",
       "words": [[["sudo"]]],
-      "pattern": "<start>(?:\\S*/)?sudo(?=$|[\\s;&|)])",
+      "pattern": "<start>(?:\\S*/)?sudo[ \\t]+(?=[^\\s;&|)])",
       "text": "`AGENTS.md` says: \"Never use sudo.\"",
       "instead": "Use a command that needs no administrator right."
     },
@@ -49,7 +49,7 @@
       "action": "warn",
       "applies": "folder",
       "words": [[["git"], ["add -", "add .", "add :", "commit -"]]],
-      "pattern": "<git>(?:add(?:[ \\t]+-\\S+)*[ \\t]+(?:-A|--all|-u|--update|\\.|:/)[ \\t]*(?=$|[\\n;&|)]|\\d?>)|commit(?:[ \\t]+--?[a-z][\\w=-]*)*?[ \\t]+(?:-[b-zA-Z]*a[a-zA-Z]*|--all)(?=$|[\\s;&|)]))",
+      "pattern": "<git>(?:add(?![^\\n;&|]*[ \\t](?:-[nN]|--dry-run|--intent-to-add)(?=$|[\\s;&|)]))(?:[ \\t]+-\\S+)*[ \\t]+(?:-A|--all|-u|--update|\\.|:/)[ \\t]*(?=$|[\\n;&|)]|\\d?>)|commit(?:[ \\t]+--?[a-z][\\w=-]*)*?[ \\t]+(?:-[b-zA-Z]*a[a-zA-Z]*|--all)(?=$|[\\s;&|)]))",
       "text": "this command stages each changed file. `AGENTS.md` says: \"Stage only the files belonging to the authorized task.\" Other agents have open work in this folder.",
       "instead": "Name each file: `git add -- PATH` and `git commit -- PATH`."
     },

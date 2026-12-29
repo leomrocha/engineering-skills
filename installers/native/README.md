@@ -58,7 +58,7 @@ The measurement is the median and the maximum of 5 runs in an empty project, on 
 - `Stop`: median 0.59 s, maximum 0.66 s.
 - `SubagentStart`: median 0.76 s, maximum 0.83 s, load average 9.4.
 
-`PreToolUse` starts `hooks/command_hook.sh` with the time limit 5 seconds. `build.py` writes this file from `harness/command_rules.json`. The file reads the event in the shell and starts Python only for a command with the words of a rule. 300 recorded commands took 21 ms at the median and 108 ms at the 95th percentile, on a macOS computer with a load average of 31. With `; exit 0`, a missing file and a fault let the command run.
+`PreToolUse` starts `hooks/command_hook.sh` with the time limit 5 seconds. `build.py` writes this file from `harness/command_rules.json`. The file reads the event in the shell and starts Python only for a command with the words of a rule. 300 recorded commands took 21 ms at the median and 108 ms at the 95th percentile, on a macOS computer with a load average of 31. The brackets and `exit 0` in its hook command let the command of the agent run after a missing or damaged file and after a fault.
 
 `UserPromptSubmit` routes direct prompt commands and supplies submission events. The tool and stop callbacks supply evidence when the host delivers them and the project enables capture. Select one owner for each event. Local capability evidence comes from the embedded event schemas in Codex CLI `0.180.0` and the hook event descriptions in Claude Code `2.1.241`. [Observe failures in Engineering Skills](../../docs/failure-observation.md)
 
