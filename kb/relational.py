@@ -135,24 +135,26 @@ def build(db,seed):
 
 def records(db,table):
     if table=='rule':
-        rows=[]
+        rows,premises=[],{}
+        for key,v,predicate in db.execute('SELECT rule_id,version,predicate FROM rule_premise ORDER BY rule_id,version,position'):
+            premises.setdefault((key,v),[]).append(predicate)
         for key,v,scope,out,cite in db.execute('SELECT rule_id,version,scope,conclusion_predicate,cited_statement_id '
                                                'FROM rule_version ORDER BY rule_id,version'):
-            inputs=[p for p, in db.execute('SELECT predicate FROM rule_premise WHERE rule_id=? AND version=? ORDER BY position',(key,v))]
-            rows.append(dict(id=key,version=v,scope=scope,output=out,citation=cite,inputs=inputs))
+            rows.append(dict(id=key,version=v,scope=scope,output=out,citation=cite,inputs=premises.get((key,v),[])))
         return rows
-    rows=[]
+    # One statement for each table: a server answers each statement over a line.
+    rows,related=[],{}
+    pins={row[0]:row[1:] for row in db.execute('SELECT edition_id,url,sha256,bytes,content_type,retrieved FROM acquisition_receipt')}
+    for subject,predicate,item in db.execute('SELECT subject_id,predicate,object_id FROM statement_relationship ORDER BY subject_id,predicate,object_id'):
+        related.setdefault(subject,{}).setdefault(predicate,[]).append(item)
     for row in db.execute('SELECT DISTINCT statement_id,issuer,title,revision,url,locator,publication_type,scope,limits,statement_text,status,acquisition,procedure_choice,edition_id FROM citation_path ORDER BY statement_id'):
         r=dict(zip(('id','issuer','title','revision','url','locator','type','scope','limits','claim','status','acquisition'),row[:12]))
         if row[12] is not None:
             r['behavior']=row[12]
-        pin=db.execute('SELECT url,sha256,bytes,content_type,retrieved FROM acquisition_receipt WHERE edition_id=?',(row[13],)).fetchone()
+        pin=pins.get(row[13])
         if pin:
             r['receipt']=dict(zip(('url','sha256','bytes','content_type','retrieved'),pin))
-        relations={}
-        for predicate,item in db.execute('SELECT predicate,object_id FROM statement_relationship WHERE subject_id=? '
-                                         'ORDER BY predicate,object_id',(r['id'],)):
-            relations.setdefault(predicate,[]).append(item)
+        relations=related.get(r['id'],{})
         # The key of each predicate holds the first object. relations holds every object, when a predicate has several.
         r.update({predicate:items[0] for predicate,items in relations.items()})
         if any(len(items)>1 for items in relations.values()):
