@@ -817,10 +817,6 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
         lines = self.repo.lines('tmp/loop/findings.jsonl')
         self.assertEqual([(line['check'], line['item'], line['cause'], line['affected']) for line in lines], [
             ('tests.failure', TEST_FAILURE, 'builder', 2),
-            ('oops.pitfalls.P04', 'ex:Alpha', 'content', 1),
-            ('oops.pitfalls.P04', 'ex:Gamma', 'content', 1),
-            ('open_work.structure.class_without_superclass', 'ex:Alpha', 'content', 1),
-            ('open_work.structure.class_without_superclass', 'ex:Gamma', 'content', 1),
             ('source.closure.entity_without_definition', 'ex:Delta', 'content', 1),
             ('source.cq.not_passed', 'CQ-DM-02', 'unclassified', 1),
             ('source.structure.entity_without_relation', 'ex:Alpha', 'content', 1),
@@ -831,13 +827,12 @@ class FindingsAndSelectionTest(MeasureRepoTestCase):
                               line['closed_by']), ('kb/demo', 'not fixed', 1, 1, None))
         selection = self.repo.read('tmp/loop/iteration-1/select/selection.json')
         self.assertEqual((selection['findings_per_iteration'], selection['not_fixed_in_target'], selection['reached']),
-                         (5, 9, 8))
+                         (5, 5, 4))
         self.assertEqual([(r['check'], r['item'], r['affected'], r['input']) for r in selection['selected']], [
             ('source.cq.not_passed', 'CQ-DM-02', 1, [2]),
             ('tests.failure', TEST_FAILURE, 2, [0, 1, 2]),
-            ('oops.pitfalls.P04', 'ex:Alpha', 1, [0]),
-            ('oops.pitfalls.P04', 'ex:Gamma', 1, [1]),
-            ('open_work.structure.class_without_superclass', 'ex:Alpha', 1, [0]),
+            ('source.structure.entity_without_relation', 'ex:Alpha', 1, [0]),
+            ('source.structure.entity_without_relation', 'ex:Gamma', 1, [1]),
         ])
 
     def test_open_work_input_and_pages_input(self):
@@ -1074,20 +1069,16 @@ class ContentChangeTest(MeasureRepoTestCase):
         self.assertEqual(sorted(path.name for path in folder.iterdir()),
                          ['build-rerun.txt', 'checks.json', 'content-change.json', 'facts.json', 'link.json'])
         self.assertEqual(self.items('facts'), [
-            ('open_work.structure.class_without_superclass', 'ex:Alpha', True),
-            ('open_work.structure.class_without_superclass', 'ex:Gamma', False),
-            ('source.structure.entity_without_relation', 'ex:Alpha', False),
-            ('source.structure.entity_without_relation', 'ex:Gamma', False),
+            ('source.structure.entity_without_relation', 'ex:Alpha', True),
+            ('source.structure.entity_without_relation', 'ex:Gamma', True),
         ])
         self.assertEqual(self.items('checks'), [
-            ('oops.pitfalls.P04', 'ex:Alpha', True),
-            ('oops.pitfalls.P04', 'ex:Gamma', True),
             ('source.cq.not_passed', 'CQ-DM-02', True),
         ])
         facts = self.repo.read('tmp/loop/iteration-1/content-change/facts.json')
         self.assertEqual((facts['step'], facts['prompt'], facts['input'], facts['target']),
                          ('facts', improve.build.AGENT_PROMPTS['facts'], FIXTURE_INPUT, FIXTURE_TARGET))
-        self.assertEqual([item['input'] for item in facts['items']], [[0], [1], [0], [1]])
+        self.assertEqual([item['input'] for item in facts['items']], [[0], [1]])
         summary = self.repo.read('tmp/loop/iteration-1/content-change/content-change.json')
         self.assertEqual((summary['build_step'], summary['agent_steps'], summary['returncode'],
                           summary['build_status'], summary['next_step'], summary['build_runs']),
@@ -2471,11 +2462,11 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
         self.assertEqual([(task['task_id'], task['kind'], task['difficulty_level'], task['task_size'],
                            task['actual_size'], task['agent'], task['file'], task['done_file'], task['result'])
                           for task in lines if task['kind'] == 'content-change'],
-                         [('content-change.facts', 'content-change', 3, 1, {'rows': 4}, {'agent': 'level-3'},
+                         [('content-change.facts', 'content-change', 3, 1, {'rows': 2}, {'agent': 'level-3'},
                            str(folder / 'facts.json'), str(build_out / 'agent-done' / 'facts.json'), None),
                           ('content-change.link', 'content-change', 3, 2, None, {'agent': 'level-3'},
                            str(folder / 'link.json'), str(build_out / 'agent-done' / 'link.json'), None),
-                          ('content-change.checks', 'content-change', 3, 1, {'rows': 3}, {'agent': 'level-3'},
+                          ('content-change.checks', 'content-change', 3, 1, {'rows': 1}, {'agent': 'level-3'},
                            str(folder / 'checks.json'), str(build_out / 'agent-done' / 'checks.json'), None)])
 
     def test_code_steps_write_one_task_each(self):
@@ -2541,8 +2532,8 @@ class ContentChangeTasksTest(MeasureRepoTestCase):
         lines = [line for line in self.repo.lines(tasks_file) if line['kind'] == 'content-change']
         self.assertEqual([(line['task_id'], line['difficulty_level'], line['task_size'], line['actual_size'])
                           for line in lines],
-                         [('content-change.facts', 3, 1, {'rows': 4}), ('content-change.link', 3, 2, None),
-                          ('content-change.checks', 3, 1, {'rows': 3}),
+                         [('content-change.facts', 3, 1, {'rows': 2}), ('content-change.link', 3, 2, None),
+                          ('content-change.checks', 3, 1, {'rows': 1}),
                           ('content-change.decision-review.batch-1', 3, 1, {'decisions': 2}),
                           ('content-change.decision-review.batch-2', 3, 2, {'decisions': 150})])
         fixed = '2026-01-01T00:00:00Z'

@@ -196,7 +196,7 @@ seconds of this step, null for a measure that the step did not run). The outputs
 
 Step findings (step_findings): each row of a defect list of the gate (defect_lists), each failing test and each
 open_work entry of the build state gives a defect. A finding groups the defects with the same check name and the same
-item key (build.item_key). collect_defects reads no held-out result: no finding comes from a block of the held-out
+item key (build.item_key). The section open_work of the gate gives no defect. collect_defects reads no held-out result: no finding comes from a block of the held-out
 file. The check name of a gate defect is SECTION.NAME.LIST (for example
 source.closure.decision_without_review), of a failing test tests.failure or tests.error, of an open_work entry
 build.COMMAND.LIST. The cause is content for a gate defect and an open_work entry, unclassified for a competency
@@ -1551,14 +1551,13 @@ def run_gate(root, db, folder, generic, kb_checks, inputs):
 
 def gate_checks(result):
     """The checks of a gate result with a status or a defects file: (SECTION.NAME, value) for the sections source
-    and derived, and oops.pitfalls and open_work.structure."""
+    and derived, and oops.pitfalls. The section open_work holds open work and no defect, so it gives no check here."""
     for section in ('source', 'derived'):
         for name, value in (result.get(section) or {}).items():
             if isinstance(value, dict) and ('status' in value or 'defects_file' in value):
                 yield f'{section}.{name}', value
-    for check, key in (('oops.pitfalls', 'oops'), ('open_work.structure', 'open_work')):
-        if isinstance(result.get(key), dict):
-            yield check, result[key]
+    if isinstance(result.get('oops'), dict):
+        yield 'oops.pitfalls', result['oops']
 
 
 def defect_lists(path):
