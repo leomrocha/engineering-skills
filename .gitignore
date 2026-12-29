@@ -27,6 +27,7 @@ coverage/
 .env.*
 !.env.example
 /_local/
+/.engineering-skills/
 /tmp/
 /sources/
 /.codex/
