@@ -388,12 +388,27 @@ SECRET = (r"(?i)(?:tokens?|pass(?:words?|wd|phrases?)|pwd|mot de passe|secrets?|
 SECRET_NAME = re.compile(SECRET)
 SECRET_END = re.compile(SECRET + r"\W*(?:(?:is|are|was|were)\W*)?$")      # A sentence or a heading that ends with the name.
 BLOCK_START, BLOCK_END = re.compile(r"-----BEGIN "), re.compile(r"-----END ")
-KEY_TEXT = re.compile(r"\s*[A-Za-z0-9+/]{16,}={0,2}\s*")
+# One line of a key block, also as a quoted text or with the mark of a changed line.
+KEY_TEXT = re.compile(r"""[\s"'>|#*,-]*[A-Za-z0-9+/]{16,}={0,2}(?:\\n)?[\s"',\\)]*""")
+KEY_HEADER = re.compile(r"""[\s"'>|#*,+-]*(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset|MessageID): .*""")
 
 
 def names_secret(line):
     """True for a line whose protected value can stand on the next lines."""
     return bool(SECRET_END.search(line) or OPEN_END.search(line) and (SECRET_NAME.search(line) or not shown(line)))
+
+
+def key_end(rows, number):
+    """Return the number of the last line of a key block without an end line. It starts below the line `number`."""
+    if number < len(rows) and KEY_HEADER.fullmatch(rows[number]):
+        while number < len(rows) and (KEY_HEADER.fullmatch(rows[number]) or not rows[number].strip()):
+            number += 1
+    while number < len(rows) and KEY_TEXT.fullmatch(rows[number]):
+        number += 1
+        # The last line of a key can be short.
+        if len(rows[number - 1].strip()) >= 48 and number < len(rows) and re.fullmatch(r"\s*[A-Za-z0-9+/]{1,15}={0,2}\s*", rows[number]):
+            return number + 1
+    return number
 
 
 def protected_lines(rows):
@@ -411,11 +426,10 @@ def protected_lines(rows):
                 found.add(number)
                 continue
             end = next((place for place in range(number, len(rows)) if BLOCK_START.search(rows[place]) or BLOCK_END.search(rows[place])), None)
-            if end is None or not BLOCK_END.search(rows[end]):
-                end = next((place for place in range(number, len(rows)) if not KEY_TEXT.fullmatch(rows[place])), len(rows)) - 1
-            if end >= number:
-                found.update(range(number, end + 2))
-                number = end + 1
+            end = end + 1 if end is not None and BLOCK_END.search(rows[end]) else key_end(rows, number)
+            if end > number:
+                found.update(range(number, end + 1))
+                number = end
         elif names_secret(line):
             depth, value = len(line) - len(line.lstrip()), False
             while number < len(rows) and not BLOCK_START.search(rows[number]):

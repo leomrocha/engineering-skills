@@ -175,6 +175,10 @@ class AnswerTest(Project):
         block = f"name = '{head}'\nlimit = 60\n{head}\n{body}\n\nshort\n{tail}\nafter"
         self.assertEqual(evidence.shown_lines(block)[0], "limit = 60\nafter")
         self.assertEqual(evidence.shown_lines(f"{head}\n{body}\n{body}==\nafter")[0], "after")
+        # The text of a key can miss its end line.
+        for block in (f"{head}\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB12\n\n{body}\nafter this", f"{head}\n{body * 2}\nabc123\nafter this",
+                      f'KEY = ("{head}\\n"\n    "{body}\\n")\nafter this'):
+            self.assertEqual(evidence.shown_lines(block)[0], "after this")
         source = (PACKAGE / "harness/commit_service.py").read_text()
         self.assertIn("def commit_paths(", evidence.shown_lines(source)[0])
 
