@@ -622,6 +622,12 @@ class Translation:
                 text = '%%'
             elif word in ('->', '->>', '~', '&', '|', '<<', '>>', ';'):
                 raise self.refuse()
+            elif word == 'select' and (bare := self.ungrouped(row, place)):
+                values, words = self.listed(row, place), []
+                for part in values:
+                    name = '.'.join(sign for _, sign in part if sign != '.')
+                    words.append(f'min({name}) AS {name.rpartition(".")[2]}' if name in bare else self.convert(part))
+                text, step = 'SELECT ' + ', '.join(words), sum(map(len, values)) + len(values)
             elif word in ('main', 'temp') and after == '.':
                 if word == 'temp':
                     if low(row, place + 2) not in self.temporary:
@@ -706,6 +712,43 @@ class Translation:
             place += step
             last = low(row, place - 1)
         return ' '.join(part for part in out if part)
+
+    @staticmethod
+    def listed(row, place):
+        """The values between SELECT at place and its FROM."""
+        end, depth = place + 1, 0
+        while end < len(row) and (depth or low(row, end) not in ('from', ')', *CLAUSE_ENDS)):
+            depth += (row[end][1] == '(') - (row[end][1] == ')')
+            end += 1
+        return split(row[place + 1:end])
+
+    def ungrouped(self, row, place):
+        """The columns of a SELECT that stand alone beside an aggregate and outside GROUP BY. SQLite takes the value of one row of the group.
+
+        PostgreSQL refuses such a column. min() gives the value when the group holds one, as in the rule owl2rl:prp-spo2 of stored files."""
+        values = self.listed(row, place)
+        if not any(len(part) > 1 and low(part, 0) in ('count', 'sum', 'max', 'min') and part[1][1] == '(' for part in values):
+            return ()
+        end = place + sum(map(len, values)) + len(values)
+        depth, group = 0, None
+        while end < len(row) and depth >= 0 and (depth or low(row, end) not in CLAUSE_ENDS):
+            if not depth and low(row, end) == 'group':
+                group = end + 2
+                break
+            depth += (row[end][1] == '(') - (row[end][1] == ')')
+            end += 1
+        if group is None:
+            return ()
+        end = group
+        while end < len(row) and (depth or low(row, end) not in (')', 'having', 'order', *CLAUSE_ENDS)):
+            depth += (row[end][1] == '(') - (row[end][1] == ')')
+            end += 1
+        name = lambda part: '.'.join(word for _, word in part if word != '.')
+        grouped = {name(part) for part in split(row[group:end])}
+        if any(not all(kind in ('name', 'quoted') or word == '.' for kind, word in part) for part in split(row[group:end])):
+            return ()       # a number or an expression can name a value of the list
+        return {name(part) for part in values if len(part) in (1, 3) and all(kind in ('name', 'quoted') or word == '.' for kind, word in part)
+                and low(part, 0) not in KEYWORDS} - grouped
 
     def other_name(self, row, place):
         """True when the name of a table in a list of FROM needs another form."""

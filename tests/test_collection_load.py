@@ -111,6 +111,12 @@ class Statements(unittest.TestCase):
         self.assertIn('ON t.x = w.x', self.form('SELECT v FROM t JOIN u USING(id) JOIN w USING(x)'))
         self.assertIn('USING (x)', self.form('SELECT v FROM t JOIN w USING(x)'))
 
+    def test_a_column_outside_the_groups_takes_a_value_of_its_group(self):
+        self.assertEqual(self.form('SELECT a,x,count(*) FROM t GROUP BY a'), 'SELECT a, min(x) AS x, count(*) FROM t GROUP BY a')
+        self.assertEqual(self.form('SELECT t.a,t.x,max(id) FROM t GROUP BY t.a HAVING count(*)>1'), 'SELECT t . a, min(t.x) AS x, max(id) FROM t GROUP BY t . a HAVING count(*) > 1')
+        for text in ('SELECT a,x,count(*) FROM t GROUP BY 1,2', 'SELECT a,count(*) FROM t GROUP BY a', 'SELECT a,x FROM t GROUP BY a,x'):
+            self.assertNotIn('min(', self.form(text))
+
     def test_the_values_of_a_query_as_one_json_text(self):
         text = self.form('SELECT t.a FROM t CROSS JOIN json_each((SELECT json_group_array(u.id) FROM u WHERE u.x=t.x)) list WHERE list.value=t.id')
         self.assertTrue(text.startswith('SELECT t . a FROM t CROSS JOIN LATERAL (SELECT '), text)
