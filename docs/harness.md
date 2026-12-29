@@ -1358,7 +1358,7 @@ The [Pi extension](../installers/multiclient/README.md#run-a-task-through-pi) at
 |---|---|
 | Queued | The extension recorded the prompt, or the session holds the user message. |
 | Run completed | The last answer of the prompt has `stopReason: stop`. The exit code of Pi is no evidence: `--mode json` gives exit code 0 after a cut answer. |
-| Agent settled | Pi emitted `agent_settled` after its automatic retry, compaction and queued-work processing stopped. `runs[].settled` records this state; `runs[].settled_aborted` records Pi's abort observation. |
+| Agent settled | Pi emitted `agent_settled` after its automatic retry, compaction and queued-work processing stopped. `runs[].settled` records this state; `runs[].settled_aborted` records Pi's abort observation. Both are `null` without this event: the run still works, or the version of Pi has no such event. Pi `0.75.5` has none. |
 | Session settled | Pi ended the session with no run and no waiting prompt. |
 | Engineering outcome verified | The journal of the project gives `VERIFIED` for the request now. A text of the model and a reply in the session are no evidence. |
 

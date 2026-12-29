@@ -88,7 +88,7 @@ class View:
 
     def start(self, prompt, queued):
         self.settled = False
-        self.runs.append(dict(run=len(self.runs) + 1, queued=queued, completed=False, settled=False, settled_aborted=None,
+        self.runs.append(dict(run=len(self.runs) + 1, queued=queued, completed=False, settled=None, settled_aborted=None,
                               stop=None, error=None, prompt=prompt, instructions=[], models=[], calls=[], engineering=[],
                               cost=None, answers=[], requests=[], usage=[], begun=False, journal_scope=self.journal_scope))
         return self.runs[-1]

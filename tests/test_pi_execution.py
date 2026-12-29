@@ -386,11 +386,13 @@ class TaskTests(PiTests):
                 # The session file holds the reply one time.
                 self.assertEqual(self.host.files()[-1].read_text().count(json.dumps(call["text"])), 1)
                 tool, = self.host_receipts("tool_completed")
-                settled, = self.host_receipts("agent_settled")
-                self.assertEqual((tool["toolName"], tool["parentToolCallId"], tool["isError"], settled["aborted"]),
-                                 ("eng_sk_execute", None, False, False))
+                self.assertEqual((tool["toolName"], tool["parentToolCallId"], tool["isError"]), ("eng_sk_execute", None, False))
                 self.assertIsInstance(tool["toolCallId"], str)
-                self.assertIsInstance(tool["durationMs"], int)
+                self.assertIsInstance(tool["durationMs"], int if pi_host.declares("durationMs") else type(None))
+                # An earlier version of Pi has no event agent_settled (COMPATIBILITY.md).
+                settles = pi_host.declares("agent_settled")
+                self.assertEqual([row["aborted"] for row in self.host_receipts("agent_settled")], [False] if settles else [])
+                self.assertEqual((run["settled"], run["settled_aborted"]), (True, False) if settles else (None, None))
 
     def test_an_inspection_changes_no_journal(self):
         self.host.install(*WORK[0][:2])
