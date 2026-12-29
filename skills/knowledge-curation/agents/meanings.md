@@ -48,7 +48,7 @@ When a source gives the definition of a meaning without definition, add a new me
 
 3. **Several meanings of one form**
 
-Keep one form record and attach it to each meaning. Run `closure --defects OUT/work/meanings/closure.json`. For each ambiguous occurrence, read the text of its passage (the span of `passage_id` in the DoclingDocument file, through `MAP`). Compare the use of the form in this text with the definition of each meaning of the form. Choose the meaning whose definition the text uses. When the passage text selects no meaning, read the passages before and after it in the same section. Write the choice with `load` (list `occurrences`: `occurrence_id`, `passage_id`, `written_form`, `language` and `method` of the stored occurrence, and the chosen `meaning_id`). A choice from the document or from the domain alone is no choice from the passage text. An occurrence whose texts select no meaning keeps no `meaning_id`: write one `open_work` entry for it (section "Content not found").
+Keep one form record and attach it to each meaning. Run `closure --defects OUT/work/meanings/closure.json`. Run `RUN kb/build.py meaning-batches --db DB --out OUT`. Each file `OUT/work/meanings/batches/batch-N.json` gives the passage text of each ambiguous occurrence and the definitions of its meanings. For each occurrence, read this text. Compare the use of the form in this text with the definition of each meaning of the form. Choose the meaning whose definition the text uses. When the passage text selects no meaning, read the passages before and after it in the same section. Write the choice with `load` (list `occurrences`: `occurrence_id`, `passage_id`, `written_form`, `language` and `method` of the stored occurrence, and the chosen `meaning_id`). A choice from the document or from the domain alone is no choice from the passage text. An occurrence whose texts select no meaning keeps no `meaning_id`. Load it with `candidate_meaning_ids` (the meanings that fit, or `[]`) and `review_reason`. The reason names the passages that you read and says what is missing in them. The words `pending_context`, `ambiguous` and `unresolved` alone are no reason.
 
 
 4. **Vocabulary**
@@ -98,7 +98,7 @@ Then write the marker file. `kb/build.py` runs the `closure`, `coverage` and `st
 Each record that you cannot complete stays in the database: the meaning without definition, the entity without definition, the occurrence without `meaning_id`. Withdraw no such record and force no value into it.
 
 - A term that a source names and that no searched source defines: meaning without definition, definition `""`. `closure` keeps it open in `marked_meaning`. Write no filler text and no explanation into a definition. Write one `open_work` entry per meaning: `{"check": "marked_meaning", "item": MEANING_ID, "passages": [...], "reason": ...}`. The reason names the documents and the reference works that you searched. For an entity without meaning, use the check `entity_without_definition` and the entity ID.
-- An ambiguous occurrence whose texts select no meaning: one `open_work` entry per occurrence: `{"check": "ambiguous_occurrence", "item": OCCURRENCE_ID, "passages": [the passage IDs that you read], "reason": ...}`.
+- An ambiguous occurrence whose texts select no meaning: load the occurrence with `candidate_meaning_ids` and `review_reason` (item 3). `closure` then gives it in `review.occurrence_without_choice`.
 - A web search that fails or that the run cannot do: the reason of the entry names the reference works that you could not search.
 - A meaning that `support` or `quote-check` lists and that you cannot correct: one `open_work` entry with the check name (`support` or `quote-check`) and the meaning ID.
 - Each entry names one row by its item key. An entry that names a count or a group of rows covers no row.
@@ -161,12 +161,11 @@ The agent writes this record into `OUT/work/meanings/references.json`:
  "license": "CC BY-SA 4.0", "license_uri": "https://creativecommons.org/licenses/by-sa/4.0/"}
 ```
 
-An ambiguous occurrence `occ-0006be98f6d2cdd328443b0a` in the passage `psg:OC-S022:0003`: the passage and its neighbor passages select no meaning of the form. The agent keeps the occurrence without `meaning_id` and writes this `open_work` entry:
+An ambiguous occurrence `occ-0006be98f6d2cdd328443b0a` in the passage `psg:OC-S022:0003`: the passage and its neighbor passages select no meaning of the form. The agent loads the stored occurrence again with these two fields:
 
 ```json
-{"check": "ambiguous_occurrence", "item": "occ-0006be98f6d2cdd328443b0a",
- "passages": ["psg:OC-S022:0002", "psg:OC-S022:0003", "psg:OC-S022:0004"],
- "reason": "The passages use the form in a list of names and state no property of the meanings of the form."}
+{"candidate_meaning_ids": [],
+ "review_reason": "Read psg:OC-S022:0002, psg:OC-S022:0003 and psg:OC-S022:0004. They use the form in a list of names and state no property of its meanings."}
 ```
 
 The field names are the column names of `kb/ontology.sql`. Read them there before the first `load`.
