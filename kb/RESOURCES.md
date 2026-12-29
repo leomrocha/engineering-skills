@@ -465,7 +465,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    The `initialize` reply holds `instructions` of at most 1200 characters. They state when to use the server, which tool to call first, that a reply gives no permission and that a missing source stays missing. They name no KB alias, so they hold for a project catalog. A disabled server gives the same text and an empty `tools/list`. The server of one resource file gives its own text, which starts with `discover` or `select`.
 
-   `tools/list` gives `"_meta": {"anthropic/alwaysLoad": true}` on `search_kbs`, `find_rules` and `get`, and no `_meta` on the other tools. A client that reads the field, such as Claude Code, loads these three tools at the start. The server of one resource file marks `get` only.
+   `tools/list` gives `"_meta": {"anthropic/alwaysLoad": true}` on `search_kbs`, `find_rules` and `get`, and no `_meta` on the other tools. A client that reads the field loads these three tools at the start. The server of one resource file marks `get` only.
 
    The server loads the modules of its calls before the first request. After a change of the package files under a running server, a failed call names the changed files. Start the server again, or connect the client again. A server process that started from a package without this preload can close the connection at the first call after an update. The client then reports `Connection closed`, and a new connection corrects it.
 
