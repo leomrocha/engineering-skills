@@ -566,6 +566,21 @@ def recorded(expression, sets):
 END = '\U0010ffff'        # it follows each word that begins with a word
 
 
+# The count of phrases of a match that each get a branch of their own in the statement.
+BRANCHES = 8
+
+
+# A phrase of more words is counted in the process: a pattern holds the class of the separators between two words.
+PATTERN_WORDS = 8
+
+
+def times(phrase, text):
+    """How many times the words of a phrase stand one after the other in a text."""
+    words, found = index_words(phrase.text), index_words(text)
+    same = lambda at: found[at:at + len(words) - 1] == words[:-1] and (found[at + len(words) - 1].startswith(words[-1]) if phrase.begins else found[at + len(words) - 1] == words[-1])
+    return sum(map(same, range(min(1, len(found) - len(words) + 1) if phrase.first else len(found) - len(words) + 1)))
+
+
 class ServerIndex:
     """The word index of one call behind the methods of the index connection of kb/search_index.py.
 
@@ -790,7 +805,9 @@ class ServerIndex:
                 values.update(zip((f'{name}_{number}_r', f'{name}_{number}_w'), map(list, zip(*rows)) if rows else ([], [])))
         one = lambda number: f'bool_or(p.phrase = {numbers[number]})'
         condition = '' if self.always(expression) else f' HAVING {holds(expression, one)}'
-        rows = ' UNION ALL '.join(f'SELECT {number} AS phrase, record, weight FROM ({query}) AS q{number}' for number, query in enumerate(parts))
+        counted = counted or {number: len(values[f'{name}_{number}_r']) for number in range(len(distinct)) if f'{name}_{number}_r' in values}
+        given = dict(values)
+        rows = self.union(distinct, parts, runs, values, name, range(len(distinct)))
         if not scored:
             return f'SELECT p.record AS rowid, 0.0::float8 AS score FROM ({rows}) AS p GROUP BY p.record{condition}', values
         documents, size = self.total(runs)
@@ -799,10 +816,11 @@ class ServerIndex:
             stored = dict(self.run(f'SELECT term, documents FROM {self.vocabulary} AS v WHERE term = ANY(%(words)s)',
                                    dict(words=[index_words(phrase.text)[0][:WORD_LENGTH] for phrase in simple])).fetchall())
         others = [number for number, phrase in enumerate(distinct) if phrase not in simple]
-        counted = counted or {number: len(values[f'{name}_{number}_r']) for number in others if f'{name}_{number}_r' in values}
         others = [number for number in others if number not in counted]
-        counted |= dict(self.run(' UNION ALL '.join(f'SELECT {number}, count(*) FROM ({parts[number]}) AS q{number}' for number in others),
-                                {key: value for key, value in values.items() if any(key.startswith(f'{name}_{number}_') for number in others)}).fetchall()) if others else {}
+        if others:
+            asked = {key: value for key, value in given.items() if any(key.startswith(f'{name}_{number}_') for number in others)}
+            query = self.union(distinct, parts, runs, asked, name, others)
+            counted |= dict.fromkeys(others, 0) | dict(self.run(f'SELECT phrase, count(*) FROM ({query}) AS p GROUP BY phrase', asked).fetchall())
         for number, phrase in enumerate(distinct):
             found = counted[number] if number in counted else stored.get(index_words(phrase.text)[0][:WORD_LENGTH], 0)
             rarity = math.log((documents - found + 0.5) / (found + 0.5)) if documents >= found else 0
@@ -821,6 +839,33 @@ class ServerIndex:
             return f'{rows}SELECT p.record AS rowid, -1.0::float8 * ({score}) AS score FROM p JOIN {sizes} AS s ON s.record = p.record', values
         return (f"{rows}SELECT p.record AS rowid, -1.0::float8 * sum({score} ORDER BY {'o.at' if repeated else 'p.phrase'}) AS score "
                 f'FROM p {order} JOIN {sizes} AS s ON s.record = p.record GROUP BY p.record{condition}'), values
+
+    def union(self, phrases, parts, runs, values, name, numbers):
+        """The rows (phrase, record, weight) of some phrases of a match, by their numbers. PostgreSQL plans one branch for each phrase, and the time of the plan grows
+        with the third power of their count. A match of more than BRANCHES phrases reads all its single words, and all its held rows, in one branch each."""
+        branch = lambda number: f'SELECT {number} AS phrase, record, weight FROM ({parts[number]}) AS q{number}'
+        if len(numbers) <= BRANCHES:
+            return ' UNION ALL '.join(map(branch, numbers))
+        held = [number for number in numbers if f'{name}_{number}_r' in values]
+        words = {} if runs else {number: word for number in numbers if number not in held and (word := self.single(phrases[number]))}
+        rows = [branch(number) for number in numbers if number not in held and number not in words]
+        if held:
+            lists = [(values.pop(f'{name}_{number}_r'), values.pop(f'{name}_{number}_w')) for number in held]
+            values.update({f'{name}_hp': [number for number, (records, _) in zip(held, lists) for _ in records], f'{name}_hr': [record for records, _ in lists for record in records],
+                           f'{name}_hw': [weight for _, weights in lists for weight in weights]})
+            rows.append(f'SELECT phrase, record, weight FROM unnest(%({name}_hp)s::integer[], %({name}_hr)s::bigint[], %({name}_hw)s::float8[]) AS h(phrase, record, weight)')
+        for begins in (False, True):
+            chosen = {number: word for number, word in words.items() if bool(phrases[number].begins) == begins}
+            if not chosen:
+                continue
+            key = f"{name}_{'b' if begins else 'e'}"
+            values.update({key + 'n': list(chosen), key + 'w': list(chosen.values())}, **({key + 'h': [word + END for word in chosen.values()]} if begins else {}))
+            asked = f"unnest(%({key}n)s::integer[], %({key}w)s::text[]{f', %({key}h)s::text[]' if begins else ''}) AS a(phrase, word{', high' if begins else ''})"
+            # OFFSET 0 makes one index scan for each word. PostgreSQL gives a join on a range of words the time of a read of all words.
+            held_words = lambda rule: f'(SELECT record, weight FROM {self.word} WHERE {self.held_records} AND {rule} OFFSET 0) AS w'
+            rows.append(f'SELECT a.phrase, w.record, sum(w.weight)::float8 AS weight FROM {asked} CROSS JOIN LATERAL '
+                        f"{held_words('word >= a.word AND word < a.high' if begins else 'word = a.word')} GROUP BY 1, 2")
+        return ' UNION ALL '.join(rows)
 
     def single(self, phrase):
         """The word of a phrase of one word in each column, or None. phrase() reads such a word without the texts."""
@@ -877,9 +922,16 @@ class ServerIndex:
         condition, values = self.one(words[0], phrase.begins and len(words) == 1, name)
         held = f'SELECT w.record FROM {self.word} w WHERE {condition}'
         if len(words) > 1:
-            starts = '|'.join(gap.join(map(literal, words[:number])) for number in range(1, len(words)))
+            # The pattern of all beginnings grows with the square of the count of words: 104 million characters for 200 words.
+            most = min(len(words), PATTERN_WORDS)
+            starts = '|'.join(gap.join(map(literal, words[:number])) for number in range(1, most))
             held = f'SELECT w.record FROM {self.word} w JOIN {self.text} t ON t.text_id = w.text_id WHERE w.{condition} AND t.text ~ %(start)s'
-            values['start'] = f'{text}|(?:{starts}){gap[:-1]}*$' if max(map(len, words)) < WORD_LENGTH else ''
+            values['start'] = f'{text if most == len(words) else gap.join(map(literal, words[:most]))}|(?:{starts}){gap[:-1]}*$' if max(map(len, words)) < WORD_LENGTH else ''
+        if len(words) > PATTERN_WORDS:
+            rows = self.run(f'SELECT rowid, {", ".join(COLUMNS)} FROM {self.columns_of(held)} AS f', values).fetchall()
+            counted = [(row[0], float(sum(WEIGHTS[place] * times(phrase, row[1 + place]) for place in (phrase.columns or range(len(COLUMNS)))))) for row in rows]
+            counted = [row for row in counted if row[1]]
+            return self.listed(name, [row[0] for row in counted], [row[1] for row in counted])
         rows = self.run(f"SELECT * FROM (SELECT rowid, ({count})::float8 AS weight FROM {self.columns_of(held)} AS f) AS w WHERE weight > 0",
                         dict(values, count=f'(?={start}{text}{end})')).fetchall()
         return self.listed(name, [row[0] for row in rows], [row[1] for row in rows])

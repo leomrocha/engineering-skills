@@ -193,6 +193,14 @@ class Server(Place):
         search_index.build_index(self.place.files[EL], path)
         old = sqlite3.connect(path)
         self.addCleanup(old.close)
+        # Questions of many words: the statement reads them together, and the process counts a long phrase.
+        body, = max(old.execute('SELECT body FROM search_fts'), key=lambda row: len(word_rules.index_words(row[0])))
+        words = word_rules.index_words(body)[:40]
+        self.assertGreater(len(words), postgres_search.PATTERN_WORDS)
+        long = ' '.join(words)
+        matches += [('search_fts', text) for text in (
+            f'"{long}"', f'"{long[:-1]}"*', f'^"{long}"', f'{{body}} : ^"{long}"', f'{{title}} : "{long}"', f'"{long} absent"', f'"{long[:-1]}"', ' OR '.join(f'"{word}"' for word in words),
+            ' OR '.join(f'"{word[:3]}"*' for word in words) + f' OR "motor cable" OR "{long}"', ' AND '.join(f'"{word}"' for word in words))]
         for role in ('all records', 'visible records'):
             if role != 'all records':       # the rule hides no record, so the counts of the visible records equal the stored counts
                 self.hide(source_statement='false')
@@ -348,6 +356,18 @@ class Server(Place):
         self.assertEqual(faults, [])
         self.assertEqual(self.db.execute(f"SELECT word, documents FROM {self.schema}.kb_vocabulary WHERE word IN ('alphaword', 'betaword') ORDER BY 1").fetchall(),
                          [('alphaword', 2), ('betaword', 2)])
+
+    def test_a_question_of_200_words_sends_statements_of_a_bounded_size(self):
+        """The time of the plan grew with the third power of the count of words, and a pattern held 104 million characters."""
+        with closing(fixture_collection(self.place)) as collection:
+            index, sent = collection.copy().open_index(), []
+            run = index.run
+            index.run = lambda query, values=None: sent.append((query, values)) or run(query, values)
+            words = [f'word{number}' for number in range(200)]
+            for text in (' OR '.join(f'"{word}"' for word in words), '"the ' + ' '.join(words) + '"'):
+                index.execute('SELECT rowid,bm25(search_fts,8.0,5.0,1.0,6.0,4.0) FROM search_fts WHERE search_fts MATCH ?', (text,)).fetchall()
+            self.assertLess(max(query.count('UNION ALL') for query, _ in sent), postgres_search.BRANCHES)
+            self.assertLess(max(len(str(values)) for _, values in sent), 1_000_000)
 
     def test_a_reader_process_opens_no_table_in_its_memory(self):
         project = self.place.project
