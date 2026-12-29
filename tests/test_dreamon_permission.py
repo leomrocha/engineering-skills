@@ -82,6 +82,39 @@ class RunPermission(effects.Grants):
         self.patch_answer(again)
         self.assertEqual(len(self.run_again()["fixes"]), 1)
 
+    def test_a_refused_correction_of_a_waiting_run_asks_the_next_helper(self):
+        """The run gives the first question, reads a wrong patch and asks again. It names no assignment that nothing holds."""
+        import os
+        import threading
+
+        state = self.store.base / "dreamon-limits.json"
+        state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        state.write_text(json.dumps(dict(helper_seconds=4)))
+        state.chmod(0o600)
+        replies = []
+
+        def work():
+            with mock.patch.dict(os.environ, {runner.RUN_ID: "c" * 32}):
+                replies.append(runner.command(self.store, ["run", "project"]))
+
+        worker = threading.Thread(target=work)
+        worker.start()
+        self.addCleanup(worker.join)
+        end, names = time.monotonic() + 60, []
+        while not names and time.monotonic() < end:
+            time.sleep(0.1)
+            names = runner.command(self.store, ["status"])["helper_assignments"]
+        packet = runner.command(self.store, ["review", "--assignment", names[0]])["packet"]
+        private = engine_fixture.CODE.replace("\n", "\n# See " + "_local" + "/notes.md\n", 1)
+        self.patch_answer(packet, engine_fixture.diff("harness/torque.py", engine_fixture.CODE, private))
+        worker.join()
+        self.assertEqual(replies[0]["stops"].get("correction_refused"), 1)
+        names = runner.command(self.store, ["status"])["helper_assignments"]
+        self.assertEqual(len(names), 1)
+        again, = names
+        self.assertNotEqual(again, packet["assignment"])
+        self.assertIn("DreamOn refused correction 1", runner.command(self.store, ["review", "--assignment", again])["packet"]["question"])
+
     def earlier_answer(self, packet, commit, test):
         binding = {key: packet[key] for key in ("assignment_version", "assignment", "revision", "receipt")}
         return assistance.receive(self.store, dict(binding, outcome="answer", source="harness/torque.py",

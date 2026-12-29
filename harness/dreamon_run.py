@@ -2398,6 +2398,7 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                         row = dict(row, corrections=dict(row.get("corrections") or {}, **{ident: dict(
                             status="REFUSED", reason=refusal, run=summary["id"])}))
                     reason = "correction_refused"
+                    shared_groups.pop(row.get("assistance_group"), None)     # This finding asks the next question itself.
                     with db:
                         keep(row, 2)
                     candidates.appendleft(dict(row, position=2))
