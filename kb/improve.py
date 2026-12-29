@@ -5745,7 +5745,10 @@ def generic_changes(root, start, number):
     subjects, skipped = {change['subject'] for change in changes}, set()
     for change in reversed(changes):        # Two equal changes: the newest one belongs to the newest revert.
         commit, files = change['commit'], change['files']
-        message = public_change_message(reverting=True, files=files)
+        try:
+            message = public_change_message(reverting=True, files=files)
+        except commit_service.Refused:      # No revert of the loop has a message for this file name, so the change stays.
+            continue
         if commit in skipped or message.splitlines()[0] not in subjects:
             continue
         with tempfile.TemporaryDirectory() as folder:

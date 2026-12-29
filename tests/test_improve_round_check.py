@@ -532,14 +532,23 @@ class RoundCheckTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def check_until_stop(self):
+        """The command ends with Stop. Else the failure names each check with its cause: a program of kb/ that a compare
+        process cannot read gives the status unavailable."""
+        try:
+            value = self.check()[1]
+        except Stop:
+            return
+        self.fail('Stop not raised: ' + json.dumps([dict(status=check['status'], probes={
+            name: result['error'] for name, result in (check['probe_results'] or {}).items()}) for check in value['checks']]))
+
     def test_new_call_after_a_stop_in_the_reverts_of_check_3_runs_no_check_4(self):
         self.round()
         commits = [self.commit(f'lib/{name}.txt', f'{name}\n', f'feat(lib): {name}') for name in 'acd']
         self.close_positions()
         self.failures = 1
         self.stop_reverts_of_check(3)
-        with self.assertRaises(Stop):
-            self.check()
+        self.check_until_stop()
         stored = self.generalization()
         self.assertEqual([check['status'] for check in stored['checks']], ['failed', 'failed', 'failed'])
         self.assertIsNone(stored['end'])
@@ -557,8 +566,7 @@ class RoundCheckTest(unittest.TestCase):
         newest = self.commit('lib/quality.txt', '2\n', 'feat(lib): lower the quality')
         self.close_positions()
         self.stop_reverts_of_check(1)
-        with self.assertRaises(Stop):
-            self.check()
+        self.check_until_stop()
         self.assertEqual(self.git('rev-parse', 'HEAD'), newest)
         code, value, _ = self.check()
         self.assertEqual((code, value['status'], [check['status'] for check in value['checks']]),
@@ -600,8 +608,9 @@ class RoundCheckTest(unittest.TestCase):
         self.commit('lib/quality.txt', '1\n', revert)
         again = self.commit('lib/quality.txt', '3\n', 'feat(lib): lower the quality')
         other = self.commit('lib/quality.txt', '4\n', revert)
+        named = self.commit('lib/two\nlines.txt', '1\n', 'feat(lib): file name with a line break', own=False)
         changes = improve.generic_changes(self.root, start, 1)
-        self.assertEqual([change['commit'] for change in changes], [again, other])
+        self.assertEqual([change['commit'] for change in changes], [again, other, named])
 
 
 class Stop(Exception):
