@@ -220,6 +220,19 @@ class ManualRun(LoopTest):
         self.assertEqual(self.call("run")["examined"], 1)
         self.assertNotIn("protected_behavior", self.rows()["a"]["proposal"]["missing"])
 
+    def test_a_run_that_finds_its_open_assignment_again_has_an_end(self):
+        self.supply("a")
+        self.call("run", "--helpers", "0")
+        chosen, = [row["id"] for row in self.rows().values()]
+        first = self.call("run", "--finding", chosen)
+        again = self.call("run", "--finding", chosen)
+        self.assertEqual([packet["assignment"] for packet in again["pending_assignments"]],
+                         [packet["assignment"] for run in first["iterations"] for packet in run["pending_assignments"]])
+        with closing(runner.database(self.store, False)) as db:
+            last = runner.last_pass(db, "run")
+        self.assertTrue(last["finished_at"])
+        self.assertEqual(last["ended_by"], "assistance_pending")
+
     def test_the_lost_holder_of_an_assignment_gives_it_to_the_next_finding(self):
         self.supply("a", "b", cause="One cause")
         self.call("run", "--helpers", "0")

@@ -1991,8 +1991,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                     checkpoint(db, prior)
                 else:
                     db.commit()
-                return dict(status="PARTIAL", stop="assistance_pending", iterations=[], iteration=prior["id"],
-                            pending_assignments=packets, remaining=remaining_count(db, areas), missing=errors)
+                reply = dict(status="PARTIAL", stop="assistance_pending", iterations=[], iteration=prior["id"],
+                             pending_assignments=packets, remaining=remaining_count(db, areas), missing=errors)
+                return conclude(reply["stop"], reply) if counted else reply
     if action == "implement" and not candidates and not resumed:
         earlier = next((prior for prior in _runs(db, newest=True)
                         if prior["stop"] == "assistance_pending" and prior.get("receiver") == receiver
