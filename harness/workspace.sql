@@ -53,6 +53,16 @@ CREATE FUNCTION {0}.has_right(wanted_workspace text, wanted text) RETURNS boolea
   SELECT EXISTS (SELECT 1 FROM {0}.member m WHERE m.workspace = wanted_workspace AND m.member = session_user AND m.permission = wanted
     AND m.starts_at <= now() AND (m.ends_at IS NULL OR m.ends_at > now())) $$;
 
+-- The right that sends a record of a kind.
+CREATE FUNCTION {0}.sends(kind text) RETURNS text LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT CASE kind WHEN 'decision' THEN 'publish' WHEN 'handoff' THEN 'assign' ELSE 'contribute' END $$;
+
+-- The last version of a board record, for a member who sends the next one. The row rules hide the versions of others without the right read.
+CREATE FUNCTION {0}.last_version(wanted_workspace text, wanted_kind text, wanted_id text) RETURNS integer
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+  SELECT coalesce(max(r.version), 0) FROM {0}.record r WHERE r.board AND r.workspace = wanted_workspace AND r.kind = wanted_kind AND r.id = wanted_id
+    AND ({0}.has_right(wanted_workspace, 'read') OR {0}.has_right(wanted_workspace, {0}.sends(wanted_kind))) $$;
+
 CREATE FUNCTION {0}.first_member() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   INSERT INTO {0}.member(workspace, member, permission)
@@ -118,9 +128,10 @@ CREATE POLICY seen ON {0}.member FOR SELECT USING (member = session_user OR {0}.
 CREATE POLICY given ON {0}.member FOR INSERT WITH CHECK ({0}.has_right(workspace, 'administer'));
 CREATE POLICY ended ON {0}.member FOR UPDATE USING ({0}.has_right(workspace, 'administer'));
 
-CREATE POLICY seen ON {0}.record FOR SELECT USING ((member = session_user AND NOT board) OR (board AND {0}.has_right(workspace, 'read')));
-CREATE POLICY added ON {0}.record FOR INSERT WITH CHECK (member = session_user AND {0}.has_right(workspace,
-  CASE kind WHEN 'decision' THEN 'publish' WHEN 'handoff' THEN 'assign' ELSE 'contribute' END));
+-- A member reads its own board records with the right that sends them, so it can repeat an operation ID.
+CREATE POLICY seen ON {0}.record FOR SELECT USING ((member = session_user AND (NOT board OR {0}.has_right(workspace, {0}.sends(kind))))
+  OR (board AND {0}.has_right(workspace, 'read')));
+CREATE POLICY added ON {0}.record FOR INSERT WITH CHECK (member = session_user AND {0}.has_right(workspace, {0}.sends(kind)));
 CREATE POLICY changed ON {0}.record FOR UPDATE USING (member = session_user AND NOT board AND {0}.has_right(workspace, 'contribute'));
 CREATE POLICY removed ON {0}.record FOR DELETE USING (member = session_user AND NOT board AND {0}.has_right(workspace, 'contribute'));
 
@@ -138,7 +149,7 @@ CREATE POLICY own ON {0}.cursor USING (member = session_user) WITH CHECK (member
 -- Each role that can connect and use the schema gets these rights, and the row rules decide on each row. No statement names a
 -- column that the server fills: member, sender, granted_by, created_by and the times.
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {0} FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION {0}.has_right(text, text), {0}.in_order(text) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION {0}.has_right(text, text), {0}.in_order(text), {0}.sends(text), {0}.last_version(text, text, text) TO PUBLIC;
 GRANT SELECT ON {0}.workspace, {0}.member, {0}.record, {0}.message, {0}.attachment, {0}.event, {0}.cursor TO PUBLIC;
 GRANT INSERT (id, title), UPDATE (title) ON {0}.workspace TO PUBLIC;
 GRANT INSERT (workspace, member, permission, starts_at, ends_at), UPDATE (ends_at) ON {0}.member TO PUBLIC;

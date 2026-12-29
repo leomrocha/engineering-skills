@@ -79,7 +79,8 @@ class Board(WorkCase):
         self.store(self.project("third", start=False))
         with workspace.closing(workspace.member_session("third", self.space)) as session:     # a login of this database without a right
             for table in ("record", "message", "event", "member", "workspace", "attachment", "cursor"):
-                self.assertEqual(session.run(f"SELECT * FROM {table}"), [], table)
+                place = "id" if table == "workspace" else "workspace"
+                self.assertEqual(session.run(f"SELECT * FROM {table} WHERE {place}=%s", [self.space]), [], table)
 
     def test_a_member_forges_no_sender_and_changes_no_board_record(self):
         first, second = self.desk("first"), None
@@ -98,6 +99,25 @@ class Board(WorkCase):
             session.run("UPDATE record SET digest='x' WHERE workspace=%s", [self.space])
         self.assertEqual({row["kind"]: row["body"].get("text", row["body"].get("object")) for row in workspace.board(second)["rows"]},
                          dict(message="the seal is here", task="feed pump"))
+
+    def test_a_member_without_the_right_read_sends_and_repeats(self):
+        first = self.desk("first")
+        value = dict(id="d", decision="seal A", reasons=["a test"])
+        workspace.send(first, "decision", value, save=True)
+        self.give("third", "publish")
+        third = self.desk("third")          # start accepts a member with the right publish only
+        own = dict(value, decision="seal B")
+        replies = [workspace.send(third, "decision", own, operation, save=True) for operation in ("one", "one")]
+        replies.append(workspace.send(third, "decision", dict(own, decision="seal C"), "two", save=True))
+        self.assertEqual([(row["status"], row["version"]) for row in replies], [("saved", 2), ("present", 2), ("saved", 3)])
+        self.assertIn("no right read", workspace.board(third)["reason"])
+        with workspace.closing(workspace.member_session("third", self.space)) as session:
+            self.assertEqual([row["version"] for row in session.run("SELECT version FROM record ORDER BY version")], [2, 3])
+            self.assertEqual(session.one("SELECT last_version(%s, 'task', 'd')", [self.space]), 0)
+        self.command("harness/workspace.py", "member", self.settings["third"]["user"], "--profile", "first", "--workspace", self.space, "--permission", "publish",
+                     "--end", "--save")
+        with workspace.closing(workspace.member_session("third", self.space)) as session:
+            self.assertEqual((session.run("SELECT version FROM record"), session.one("SELECT last_version(%s, 'decision', 'd')", [self.space])), ([], 0))
 
     def test_the_end_of_contribute_ends_the_attachments_too(self):
         second = self.desk("second")

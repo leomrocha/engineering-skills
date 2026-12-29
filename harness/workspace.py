@@ -593,7 +593,7 @@ def send(store, kind, value, operation=None, attachments=(), save=False):
             return dict(status="present", **place, version=sent[0]["version"], **notes)
         version = 1
         if kind != "message":
-            version += session.one("SELECT coalesce(max(version), 0) FROM record WHERE workspace=%s AND kind=%s AND id=%s", [space, kind, row["id"]])
+            version += session.one("SELECT last_version(%s, %s, %s)", [space, kind, row["id"]])
         if save:
             text = encode(row["body"]).decode()
             if kind == "message":
@@ -821,7 +821,7 @@ def start(args, store):
     wanted = checked_settings(dict(version=1, workspace=args.workspace, profile=args.profile, work_state=args.work_state, share=args.share or []), settings_name(store.project))
     with closing(member_session(args.profile, args.workspace)) as session:
         found = rights(session, args.workspace)
-    require("read" in found, f"this role has no right read in the workspace {args.workspace}: its administrator gives it")
+    require(found, f"this role has no right in the workspace {args.workspace}: its administrator gives it")
     before = settings(store.project)
     moved = (before or {}).get("work_state", "local") != wanted["work_state"]
     if wanted["work_state"] == "postgresql":

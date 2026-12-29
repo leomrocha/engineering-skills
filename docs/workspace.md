@@ -56,6 +56,8 @@ The board of a workspace holds tasks, decisions, handoffs and messages. A projec
    - `assign`: send handoffs.
    - `publish`: send decisions.
    - `administer`: give and end rights.
+
+   A member without `read` sends the types of its other rights. It reads its own sent records, and no record of another member.
 2. **Name the shared types.** Run `start` with one `--share TYPE` for each type.
 3. **Send a record.** Give JSON on standard input, or name an own record with `--record`:
 

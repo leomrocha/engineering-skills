@@ -275,7 +275,7 @@ class ServerForm(WorkCase):
         self.assertEqual(((store.base / "state.json").read_bytes(), store.work()), (content, None))
         project = self.project("second", start=False)
         refused = self.command("harness/workspace.py", "start", "--profile", "second", "--workspace", self.space, project=project, code=2)
-        self.assertIn("no right read", refused["error"])
+        self.assertIn("no right in the workspace", refused["error"])
 
     def test_the_events_stay_and_the_state_of_a_member_is_its_own(self):
         store = self.store(self.project())
