@@ -5,7 +5,7 @@ description: Load before other Engineering Skills for engineering decisions, rev
 
 # Engineering Router
 
-Choose the discipline and operation that match the requested decision. A profile-only request acknowledges the role and waits. Use Engineering Discussion for technical decisions, Knowledge Search for required evidence, and Engineering Writing for engineering documents.
+Choose the discipline and operation that match the requested decision. A profile-only request acknowledges the role and waits. Use Engineering Discussion for technical decisions, Knowledge Search for required evidence, and Engineering Writing for engineering documents. Before a plan, a workflow script or a brief for an agent, apply the sections "Write a plan or proposal" and "Write a brief for delegated work" of Engineering Writing.
 
 Follow a trusted compact prompt route and its mandatory obligations. The field `work` and the line `Work instructions:` give the text of each obligation for the kind of work, and the state of each permission. They grant nothing. Run the command in `more` when a text is absent. Use its skill references for the operation, and verify each referenced section against its revision, path, byte bounds, and digest. Never use a missing, stale, untrusted, or inaccessible reference: get its verified section another way, or finish the work that does not depend on it and name the rest.
 

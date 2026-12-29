@@ -56,6 +56,8 @@ When the client has not installed `engineering-controlled-language` and cannot r
 
 ## Write a plan or proposal
 
+Start with the result that the user can see or use. The first step delivers a part of it. The user looks at it before the next steps start, unless the user authorized those steps.
+
 Give each proposal subject a numbered heading using the two-empty-line rule in “Format the content”. Under it, use these six unnumbered field headings in this order: What, Why, Goal, Inputs, How, Expected output. Leave one blank line before and after each unnumbered field heading. Do not apply numbered-title spacing to unnumbered field headings. Leave a field empty when no content exists for it.
 
 **What**
@@ -64,7 +66,7 @@ State the problem or the work product in the first sentence. List every subject 
 
 **Why**
 
-Explain why the work is needed and what decision or dependency it supports.
+Name the statement of the user that the item serves, and the decision or dependency that it supports. Remove an item without such a statement.
 
 **Goal**
 
@@ -80,25 +82,27 @@ Give the steps in dependency order, one numbered action per line. State what mus
 
 **Expected output**
 
-Name the deliverable and the check that establishes completion. State what each materially different outcome would mean. Give multiple outputs or checks their own numbered lines. State the format of each output.
+Name the deliverable and the check that establishes completion. State what each materially different outcome would mean. Give multiple outputs or checks their own numbered lines. State the format of each output. Name the change that each test proves. Run a test once for one state of the files, and give later agents its command, result and output path. Run the complete suite once, at the end, when the change can affect it. For the look of a screen, the view of the user is the check.
 
 Keep proposals separate from decisions of the project owner and from executed work. Follow the applicable execution authorization before taking any planned action.
 
 1. Use the owning project's plan format. For a revision, change the affected points in place and preserve the order, wording and assignments of unaffected points.
-2. For each delegated action, specify the role, requested model, exact instructions, inputs, output location and verification method. For an independent concept assignment, supply requirements and leave the solution choice to the assignee. Report the actual model identity when available.
+2. Use one agent. Add an agent for a different output that can be ready at the same time, or for a check that the user or a project rule asks for. Give no other question to two agents. For each delegated action, specify the role, requested model, exact instructions, inputs, output location and verification method. For an independent concept assignment, supply requirements and leave the solution choice to the assignee. Report the actual model identity when available.
 3. Check completed work before assigning another iteration. If an item stalls, follow the project's failure procedure and advance an independent item only when its work and dependencies permit it.
 4. Title each plan item with its actor, its action and its object, for example "Extracting tables from the supplier PDF files with one agent".
 5. Present an order of steps as an assumption until a dependency analysis exists. Name the analysis that supports the order.
 6. Describe a procedure that runs once per item as a loop: steps, inputs, outputs, the conditions that select a different step, and the steps that run in parallel.
 7. After a correction of one item, recheck every item of the plan for the same cause.
-8. Describe the current state first, in its own section, with file and line for each observation. Give each proposition against that state in a second section, under the label "Proposition".
+8. Search the code, the project log and the earlier plans first. Describe the current state in its own section, with file and line for each observation. Write "uses X" or "new, because X is absent" for each item. Give each proposition against that state in a second section, under the label "Proposition".
 9. Use the design, the tools and the file formats that the project owner stated. Add an intermediate file, a step, a tool or a format only for a named need, and name the need.
+10. Give the agent count. Give the estimated tokens when a measured use exists. When an item uses twice its estimate without a usable part, deliver what works, log the cause, report the rest and go on with the next item.
+11. Before the first delivery, read the new items once more only to remove items. Name each removed item.
 
 ## Write a brief for delegated work
 
 Pass the existing task or request reference, its current revision and only the changed decision to the worker. Use these fields when the caller can resolve them:
 
-1. State the explicit authority, work type, scope and stop condition.
+1. State the explicit authority, work type, scope and stop condition. Change nothing outside the scope. Write another defect as one entry in the project log and leave it.
 2. Name the exact inputs, permitted paths, output contract and required source references. Pass one authorized source locator when the worker can resolve it; inline a short fact when a fetch costs more.
 3. Carry current project instructions, applicable route obligations and tool or environment constraints. Do not treat parent conversation, an earlier-session receipt or a digest string as delivery evidence.
 4. Require the result, evidence locator, unresolved input, and checks actually run. State a retry only when its input changes. Start no action without its authority. When a dependency blocks one part, try another way, finish the other parts and name the blocked one.
