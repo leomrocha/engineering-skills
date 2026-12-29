@@ -24,7 +24,7 @@ from .state import (
     digest, object_terms, private, require, save,
 )
 
-VERSIONS = {"documents": 4, "helpers": 5}  # Raise the number of a source when its stored words or passages change.
+VERSIONS = {"documents": 4, "helpers": 6}  # Raise the number of a source when its stored words or passages change.
 LANGUAGES = {**dict.fromkeys((".ts", ".tsx", ".mts", ".cts"), "TypeScript"), **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), "JavaScript")}
 SUFFIXES = {"documents": (".md",), "helpers": (".py", *LANGUAGES)}
 EXCERPT = 600
@@ -42,6 +42,10 @@ KIND_WORDS = GENERIC_WORDS | frozenset("class document documents function functi
 TEST_WORDS = frozenset("test tests testing testdata fixture fixtures benchmark benchmarks".split())
 PROGRAMS = frozenset(
     ".c .cc .cjs .cpp .cs .cts .go .java .jl .js .jsx .kt .lua .m .mjs .mts .php .pl .py .r .rb .rs .scala .sh .swift .ts .tsx".split())
+# The label of a function that `opens_for_write` finds, and the words of a request for such functions.
+WRITER = "Writer: it opens a database file to write it, or states no read-only mode."
+WRITERS = frozenset(("writer", "writers"))
+DATABASE_WORDS = frozenset("base bases database databases db sqlite".split())
 LINK = re.compile(r"\]\(\s*<?([^)\s>#?]+)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>#?]+)", re.M)
 CAPITAL = re.compile(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
@@ -120,14 +124,39 @@ def document_passages(name, content):
     return found
 
 
-def function_row(first, last, body, name, description, context, signature):
-    """Return one function, method or class. Its name and its description weigh more than its body."""
+def function_row(first, last, body, name, description, context, signature, label=""):
+    """Return one function, method or class. Its name, its description and its label weigh more than its body."""
     weights = Counter({word: 0.15 * min(count, 6) for word, count in Counter(text_words(body)).items()})
-    for words, weight in ((text_words(description), 2), (text_words(name), 4)):
+    for words, weight in ((text_words(description), 2), (text_words(label), 2), (text_words(name), 4)):
         for word in words:
             weights[word] += weight
     return [first, last, {word: round(weight, 2) for word, weight in weights.items()}, list(dict.fromkeys(context)), name,
-            " ".join([signature, *SENTENCE.split(description.replace("\n", " "), 1)[0].split()])]
+            " ".join([signature, *SENTENCE.split(description.replace("\n", " "), 1)[0].split(), *label.split()])]
+
+
+def opens_for_write(node):
+    """True when a function calls `connect` of SQLite and the call states no read-only mode, or a function such as `open_writer`.
+
+    A mode that a variable gives is no stated mode. A function inside the function keeps its own calls. A function that
+    receives an open connection stays without a label.
+    """
+    waiting = list(ast.iter_child_nodes(node))
+    while waiting:
+        child = waiting.pop()
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        waiting.extend(ast.iter_child_nodes(child))
+        if not isinstance(child, ast.Call):
+            continue
+        called = child.func.attr if isinstance(child.func, ast.Attribute) else getattr(child.func, "id", "")
+        if called == "connect" and "sqlite" in ast.unparse(child.func).lower():
+            texts = [part.value for row in child.args for part in ast.walk(row) if isinstance(part, ast.Constant) and isinstance(part.value, str)]
+            if not any(re.search(r"mode=(?:ro|memory)\b|immutable=1|^:memory:$|^$", text) for text in texts):
+                return True
+        words = set(text_words(called))
+        if "open" in words and words & {*WRITERS, "write"}:
+            return True
+    return False
 
 
 def python_passages(name, source):
@@ -145,7 +174,8 @@ def python_passages(name, source):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                 found.append(function_row(
                     child.lineno, child.end_lineno, "\n".join(lines[child.lineno - 1:child.end_lineno]), child.name,
-                    ast.get_docstring(child) or "", text_words(" ".join(parents)) + place, signature(child)))
+                    ast.get_docstring(child) or "", text_words(" ".join(parents)) + place, signature(child),
+                    WRITER if not isinstance(child, ast.ClassDef) and opens_for_write(child) else ""))
                 walk(child, [*parents, child.name])
             elif isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
                 walk(child, parents)
@@ -528,18 +558,19 @@ class Hit:
     """One passage that agrees with a request."""
 
     def __init__(self, index, name, first, last, match, *, score=0.0, named=False, text=None, row=None, weights=None, few=False,
-                 held, identifier=False):
+                 held, identifier=False, writer=False):
         self.index, self.name, self.first, self.last, self.match, self.score = index, name, first, last, match, score
         self.named, self.text, self.row, self.weights = named, text, row, weights or {}
         self.pin, self.exclusion, self.few = index.files[name]["sha256"], None, few
         self.column = row[6] if row and len(row) > 6 else 0
         self.identifier = named or identifier  # True when the passage names an identifier of the request.
+        self.writer = writer  # True when the request asks for the writers of a database and the function has this label.
         self.words = held[2].keys() | set(held[3])  # The words of the passage and of its context.
 
     def order(self):
         # "stable 2" is similar to "table 2": a line that agrees by spelling only stands after the exact names.
         rank = self.match["rank"] + 3 * ("similar spelling only" in self.match["reason"]) if self.named else 0
-        return not self.named, self.few, self.name in self.index.tests, rank, -self.score, self.name, self.first, self.column
+        return not self.named, not self.writer, self.few, self.name in self.index.tests, rank, -self.score, self.name, self.first, self.column
 
     def passage(self):
         """Return the text of the passage from its file."""
@@ -570,6 +601,7 @@ def search(index, ask):
     A line or a function that names an identifier of the request comes first, by the comparison of the recorded objects.
     With equal names, the other words of the request give the order. An identifier in more hits than the first page shows (`PAGE`) separates
     nothing when more passages hold its words than hold the rarest other subject word: its passages then come by their words.
+    Then come the writers of a database, when the request holds this word and a word for a database, outside the test folders.
     Then come the passages by their words. First stands a passage that holds two words of the request with one third of the
     weight of all its words that the files hold, or one word with this weight when the files hold no rarer word of the request.
     Each other passage with a word of the request comes after these, and its reason names the few words.
@@ -660,6 +692,7 @@ def search(index, ask):
     def separates(match):
         return match["rank"] < 2 or match["rank"] == 2 and not common.issuperset(match["terms"])
 
+    asks_writers = index.source == "helpers" and WRITERS & set(words) and DATABASE_WORDS & set(words)
     # A range such as "bays 1 to 5" names bay 3 and does not hold the word 3. The reason of its hit gives this number.
     stated = {word for hit in named for word in text_words(hit.match["reason"])}
     hits, spread = [hit for hit in named if separates(hit.match)], set()
@@ -694,14 +727,15 @@ def search(index, ask):
         if not subjects & held.keys():
             continue
         few = weight * 3 < present or len(both) == 1 and weight < rarest
+        writer = asks_writers and name not in index.tests and row[5].endswith(WRITER)
         terms = [word for word in words if word in both]
         reason = "the passage holds " + ", ".join(terms)
         if close := [f"{word} ({', '.join(sorted(agreed[word][0]))})" for word in terms if agreed[word][1]]:
             reason += "; similar spelling only: " + ", ".join(close)
-        if few:
+        if few and not writer:
             reason += "; " + FEW_WORDS
-        hit = Hit(index, name, row[0], row[1], dict(rank=3, reason=reason, terms=terms), score=score, row=row, few=few,
-                  weights={other: weights[word] for other, names in wanted.items() for word in names}, held=row, identifier=bool(same))
+        hit = Hit(index, name, row[0], row[1], dict(rank=3, reason=reason, terms=terms), score=score, row=row, few=few and not writer,
+                  weights={other: weights[word] for other, names in wanted.items() for word in names}, held=row, identifier=bool(same), writer=writer)
         if request.identifiers and other_number(request, row[5] if len(row) > 4 else hit.passage()):
             continue
         hits.append(hit)

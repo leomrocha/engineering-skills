@@ -401,6 +401,25 @@ class FunctionTests(PassageProject):
         self.assertEqual((page["total"], self.state(page, "helpers")["outcome"]), (2, "incomplete"))
         self.assertIn("b/broken.py (not a readable Python file)", self.state(page, "helpers")["reason"])
 
+    def test_a_request_for_the_writers_of_a_database_gives_each_function_that_opens_one_to_write(self):
+        self.put("depot/tools.py", (
+            "import sqlite3\nfrom store import open_writer\n\n\n"
+            "def direct(path):\n    return sqlite3.connect(f'file:{path}?mode=rw', uri=True)\n\n\n"
+            'def through(path):\n    """Add the times. Each row gets one."""\n    with open_writer(path) as db:\n        db.execute("BEGIN")\n\n\n'
+            "def reads(path):\n    return sqlite3.connect(f'file:{path}?mode=ro', uri=True)\n\n\n"
+            "def memory():\n    return sqlite3.connect(':memory:')\n\n\n"
+            "def outer(path):\n    def inner():\n        return sqlite3.connect(path)\n    return inner\n"))
+        self.put("depot/names.py", 'def base_name(path):\n    """Return the name of the writer of a knowledge base file."""\n')
+        self.put("tests/test_depot.py", "import sqlite3\n\n\ndef test_writer():\n    sqlite3.connect('base')\n")
+        rows = self.ask("each writer of a knowledge base file", source="helpers")["references"]
+        self.assertEqual({row["labels"][0] for row in rows[:3]}, {"direct", "through", "inner"})
+        self.assertEqual(rows[3]["labels"], ["base_name"])
+        self.assertIn("def through(path): Add the times. Writer: it opens a database file to write it, or states no read-only mode.",
+                      [row["finding"] for row in rows])
+        self.assertFalse([row for row in rows if row["labels"][0] in ("reads", "memory", "outer") and "Writer:" in row["finding"]])
+        # Another request keeps the order of its words.
+        self.assertEqual(self.ids("the name of a knowledge base file", source="helpers")[0], "depot/names.py#L1")
+
     def test_an_installed_library_is_no_project_file(self):
         text = "def weld_seam():\n    '''Weld the seam.'''\n"
         for name in ("env/lib/x.py", "lib/site-packages/y.py", ".hidden/z.py", "own/w.py"):
