@@ -278,6 +278,8 @@ def run(root, source_pin, target_pin, *, apply=False, plan_pin=None, checks_pin=
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('BEGIN IMMEDIATE' if mode == 'rw' else 'BEGIN')
         try:
+            if mode == 'rw':
+                require_writer(target)      # again under the lock
             a.revalidate(source)
             b.revalidate(target)
             if mode == 'ro' and apply:

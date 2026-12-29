@@ -330,7 +330,8 @@ def add_reference(db,reference,media_root=None):
 
 
 def main(argv=None):
-    from collection_store import lock_option,lock_wait,require_writer
+    from collection_store import lock_option,require_writer
+    from one_database import open_writer
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--db',type=Path,required=True,help='Existing SQLite KB file; the command never creates a database')
     parser.add_argument('--media-root',type=Path,help='Explicit root for local relative media references')
@@ -341,8 +342,7 @@ def main(argv=None):
     if args.db.is_symlink() or not args.db.is_file() or args.db.resolve()!=args.db.absolute():
         parser.error('--db must name a direct existing file without symlinks')
     require_writer(args.db)
-    uri=args.db.resolve(strict=True).as_uri()+'?mode=rw'
-    with sqlite3.connect(uri,uri=True,timeout=lock_wait(args.lock_seconds)) as db:
+    with open_writer(args.db.resolve(strict=True),args.lock_seconds) as db:
         db.row_factory=sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
         db.execute('PRAGMA trusted_schema=OFF')

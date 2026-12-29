@@ -63,6 +63,9 @@ Next package time (next_package_time): the newest _created_at of the package dat
 One file: update-kbs writes into USER_DB, in one transaction for each database. An error, a full disk or a stopped process
 leaves the content of before the command. update-kbs writes no second database file.
 
+Several databases: a refusal or an error of one database stops this database only. Its record in the reply holds db,
+package_db, written (false) and error, standard error names it too, and the exit code is 2.
+
 Commands (one value of --db, --package-db and --output for each database, in the same order):
   update_kbs.py --db USER_DB --package-db PACKAGE_DB --installed-at TIME [--package-time TIME]
                 [--deleted COUNT|all] [--output USER_DB]
@@ -79,7 +82,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from collection_store import name_unread  # noqa: E402
+from collection_store import NOTHING, name_unread  # noqa: E402
 import one_database  # noqa: E402
 from row_write import (HISTORY_TABLE, TIME_COLUMNS, TIME_FORMAT, add_time_columns, all_columns, content_columns, has_times,  # noqa: E402
                        parse_time, time_tables, utc_now, write)
@@ -390,17 +393,30 @@ def main(argv=None):
     for package in args.package_db:
         name_unread(package)
     outputs = args.output or [None] * len(args.db)
-    results = [update(db, package, args.installed_at, output, package_time=package_time)
-               for db, package, output, package_time in zip(args.db, args.package_db, outputs, args.package_time or [None] * len(args.db))]
+    results, failed = [], []
+    for db, package, output, package_time in zip(args.db, args.package_db, outputs, args.package_time or [None] * len(args.db)):
+        try:
+            results.append(update(db, package, args.installed_at, output, package_time=package_time))
+        except (OSError, ValueError, sqlite3.Error) as error:
+            if len(args.db) == 1:
+                raise
+            failed.append(dict(db=str(db), package_db=str(package), written=False,
+                               error=str(error).replace(NOTHING, 'The command wrote nothing into this file')))
+            results.append(failed[-1])
     for result in results:
+        if 'error' in result:
+            continue
         result['deleted_by_user_total'] = len(result['deleted_by_user'])
         result['deleted_by_user'] = result['deleted_by_user'][:args.deleted]
     print(json.dumps(results[0] if len(results) == 1 else results, indent=2, sort_keys=True, ensure_ascii=False))
+    for row in failed:
+        print(json.dumps(row, ensure_ascii=False), file=sys.stderr)
+    return 2 if failed else 0
 
 
 if __name__ == '__main__':
     try:
-        main()
+        sys.exit(main())
     except (OSError, ValueError, sqlite3.Error) as error:
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

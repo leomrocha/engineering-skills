@@ -153,18 +153,18 @@ def main():
     lock_option(p)
     a=p.parse_args()
     if a.cmd in ('restore','reindex'):
-        try:
-            require_writer(a.db)
-        except ValueError as error:
-            raise SystemExit(str(error)) from None
+        require_writer(a.db)
     else:
         name_unread(a.db)
     if a.cmd=='restore':
         from one_database import require_only
         require_only(a.db,command='kb/catalog.py --db {found} restore FILE')
         require_no_copy(a.db,a.file)
-    db=sqlite3.connect(a.db.resolve().as_uri()+('?mode=rwc' if a.cmd in ('restore','reindex') else '?mode=ro'),uri=True,
-                       timeout=lock_wait(a.lock_seconds))
+    if a.cmd in ('restore','reindex'):
+        from one_database import open_writer
+        db=open_writer(a.db,a.lock_seconds,create=True)
+    else:
+        db=sqlite3.connect(a.db.resolve().as_uri()+'?mode=ro',uri=True,timeout=lock_wait(a.lock_seconds))
     db.row_factory=sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     if a.cmd!='restore' or db.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone():
@@ -231,6 +231,11 @@ def main():
 if __name__=='__main__':
     try:
         main()
+    except ValueError as exc:
+        from collection_store import StoreFault
+        if isinstance(exc,StoreFault):      # the writer of the collection, before or under the lock
+            raise SystemExit(str(exc)) from None
+        raise
     except sqlite3.OperationalError as exc:
         if 'no such module: fts5' in str(exc):
             raise SystemExit('SQLite FTS5 is required for BM25 indexing and ranked search.')

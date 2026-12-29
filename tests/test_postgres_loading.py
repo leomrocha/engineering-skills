@@ -4,6 +4,7 @@ tests/postgres_fixture.py names the variables of the server. Each test makes one
 Each command runs in a fresh process of a disposable project.
 """
 from contextlib import closing
+import fcntl
 import hashlib
 import json
 import os
@@ -13,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -415,6 +417,36 @@ class Writer(LoadCase):
         self.team(lock_seconds=0)
         self.assertEqual(self.command('load', self.give(LATER, 'waiting.json'), code=1)['loaded']['facts'], 2)       # LATER holds one wrong record
 
+    @staticmethod
+    def held(path):
+        """True when another process holds the lock file."""
+        with path.open('a') as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
+
+    def test_a_switch_between_the_check_and_the_lock_of_a_file_command_stops_its_write(self):
+        seed = self.folder / 'seed.json'
+        seed.write_text(json.dumps(dict(evidence=[], rules=[])))
+        switch = [sys.executable, '-B', str(fixture.ROOT / 'kb/collection_load.py'), 'switch', '--kb', KB, '--profile', 'team', '--collection',
+                  self.project.collection, *self.project.places(), '--to', 'postgresql', '--save']
+        before = self.file.read_bytes()
+        for command in (('kb/knowledge.py', '--db', str(self.file), 'build', '--seed', str(seed)), ('kb/catalog.py', '--db', str(self.file), 'reindex')):
+            with self.subTest(script=command[0]):
+                running = self.project.between(switch, *command, **DRIVER)
+                out, error = running.communicate(timeout=fixture.LIMIT)
+                self.assertNotEqual(running.returncode, 0, out)
+                self.assertIn('PostgreSQL is the writer', error)
+                self.assertEqual(self.file.read_bytes(), before)
+                state = self.command('status')
+                self.assertEqual((state['writer'], state['changed_file']), ('postgresql', False))
+                # The next command starts from the state of before the switch.
+                Path(str(self.file) + '.writer.json').unlink()
+                self.file.chmod(0o644)
+                self.project.settings.unlink(missing_ok=True)
+
     def test_an_open_write_to_the_file_ends_before_the_switch(self):
         with closing(sqlite3.connect(self.file, isolation_level=None)) as db:
             db.execute('BEGIN IMMEDIATE')
@@ -426,6 +458,11 @@ class Writer(LoadCase):
             running = subprocess.Popen(
                 [sys.executable, '-B', str(fixture.ROOT / 'kb/collection_load.py'), 'switch', '--kb', KB, '--profile', 'team', *self.project.places(), '--to',
                  'postgresql', '--save'], cwd=self.project.root, env=self.project.environment(**DRIVER), text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            while running.poll() is None and not self.held(Path(str(self.file) + '.source-batch.lock')):
+                time.sleep(0.01)
+            # The process has its lock file, and its next step needs the write lock that this test holds.
+            self.assertIsNone(running.poll())
+            self.assertFalse(Path(str(self.file) + '.writer.json').exists())
             db.execute('COMMIT')
         out, error = running.communicate(timeout=fixture.LIMIT)
         self.assertEqual(json.loads(out)['status'], 'switched', error)

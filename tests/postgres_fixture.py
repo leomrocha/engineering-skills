@@ -52,6 +52,24 @@ cli.main(words)
 '''
 
 
+# A program, and a command after its first check of the writer. The check gave the permission, and the program did not ask for the lock yet.
+BETWEEN = '''
+import json, runpy, subprocess, sys
+command, script = json.loads(sys.argv[1]), sys.argv[2]
+sys.argv[:] = sys.argv[2:]
+sys.path.insert(0, script.rpartition('/')[0])
+import collection_store
+check, done = collection_store.require_writer, []
+def first(*values, **options):
+    check(*values, **options)
+    if not done:
+        done.append(True)
+        subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+collection_store.require_writer = first
+runpy.run_path(script, run_name='__main__')
+'''
+
+
 def knowledge_base(path, subject, rows):
     """One ontology file with a statement, a passage and a fact for each row (key, statement, fact object)."""
     import ontology
@@ -117,6 +135,11 @@ class Project:
     def run(self, script, *args, **environment):
         return subprocess.run([sys.executable, '-B', str(ROOT / script), *args], cwd=self.root, env=self.environment(**environment),
                               text=True, capture_output=True, timeout=LIMIT)
+
+    def between(self, command, script, *args, **environment):
+        """A process of the script that runs the command between its first check of the writer and its first lock. See BETWEEN."""
+        return subprocess.Popen([sys.executable, '-B', '-c', BETWEEN, json.dumps(command), str(ROOT / script), *args], cwd=self.root,
+                                env=self.environment(**environment), text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def command(self, *args, **environment):
         """The object that kb/resources.py storage prints."""

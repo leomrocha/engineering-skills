@@ -138,7 +138,8 @@ def add_time_columns(db, schema='main'):
 
 
 def main(argv=None):
-    from collection_store import lock_option, lock_wait, require_writer     # this module imports row_write
+    from collection_store import lock_option, require_writer     # this module imports row_write
+    from one_database import open_writer
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file')
@@ -149,7 +150,8 @@ def main(argv=None):
     if not args.db.is_file():
         raise ValueError(f'{args.db}: no such file')
     require_writer(args.db)
-    with sqlite3.connect(args.db.resolve().as_uri() + '?mode=rw', uri=True, timeout=lock_wait(args.lock_seconds)) as db:
+    with open_writer(args.db, args.lock_seconds) as db:
+        db.execute('BEGIN IMMEDIATE')
         changed = add_time_columns(db)
     print(json.dumps(dict(db=str(args.db), changed_tables=changed), indent=2))
 

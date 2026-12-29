@@ -117,8 +117,12 @@ def main():
         require_only(args.db, command='kb/knowledge.py --db {found} build --seed FILE')
     else:
         name_unread(args.db)
-    uri = args.db.resolve().as_uri() + ('?mode=rwc' if args.action in ('build','migrate-03') else '?mode=ro')
-    with sqlite3.connect(uri,uri=True,timeout=lock_wait(args.lock_seconds)) as db:
+    if args.action in ('build','migrate-03'):
+        from one_database import open_writer
+        connection = open_writer(args.db, args.lock_seconds, create=True)
+    else:
+        connection = sqlite3.connect(args.db.resolve().as_uri() + '?mode=ro', uri=True, timeout=lock_wait(args.lock_seconds))
+    with connection as db:
         db.execute('PRAGMA foreign_keys=ON')
         exists=db.execute("SELECT 1 FROM sqlite_schema WHERE type='table'").fetchone()
         if exists:

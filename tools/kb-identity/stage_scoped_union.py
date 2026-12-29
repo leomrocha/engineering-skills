@@ -101,6 +101,7 @@ def main():
                 db.execute('PRAGMA foreign_keys=ON')
                 db.execute('BEGIN IMMEDIATE')
                 try:
+                    require_writer(path)        # again under the lock
                     if hash_file(path) != pins[owner]['sha256']:
                         raise ValueError('canonical input changed while obtaining its write lock')
                     receipt.update(stage(db,sources,stored_as_of))

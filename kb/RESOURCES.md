@@ -338,7 +338,9 @@ A project reads its collections from SQLite files. A project without `.engineeri
    - A new file for a collection with a server route. The text names `refresh` or `export`, which bring a copy.
    - A file whose marker, `storage.json` or route has a fault: the writer is unknown.
 
-   The check reads `FILE.writer.json`, `FILE.copy.json`, `storage.json` and the catalogue, and it opens no connection. It uses the project of the command and the nearest project above the file. A file belongs to a collection by its place in the catalogue or in a checkout, by `file` or `offline_copy` of the entry, or by the collection that its marker or its receipt names. A sample `mini-*` belongs to no collection. A fault of one collection stops no write to another one.
+   A write command repeats the check under the lock of the file, in each of its transactions. A `switch` can end while the command waits for this lock: the command then refuses and leaves the file as it is. When an earlier transaction of the same command ended before the `switch`, the text says that the file keeps it. `kb/update_kbs.py` with several databases stops only the database with the refusal: the reply names it with `written` false and `error`, the other databases get their update, and the exit code is 2.
+
+   The check reads `FILE.writer.json`, `FILE.copy.json`, `storage.json` and the catalogue, and it opens no connection. It uses the project of the command and the nearest project above the file. A file belongs to a collection by its place in the catalogue or in a checkout, by `file` or `offline_copy` of the entry, or by the collection that its marker or its receipt names. On a file system without a difference between letter cases, another letter case of the path names the same file, also for a new file. A sample `mini-*` belongs to no collection. A fault of one collection stops no write to another one.
 
    A read command answers from its file. When this file is not the present writer, the command writes one JSON line to standard error, and its standard output and its exit code stay equal:
 
@@ -351,7 +353,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    After `switch` and `refresh --to`, a project can hold two files of one collection: the earlier file and the offline copy. The server is the writer. The knowledge server reads `offline_copy` only, and only for the causes of item 3. No program selects the earlier file by itself, and no command changes it.
 
-   `--lock-seconds N` of the commands `kb/ontology.py`, `kb/row_write.py`, `kb/media_reference.py`, `kb/catalog.py`, `kb/knowledge.py`, `kb/index_structures.py` and `kb/merge_entities.py` limits the wait for the lock of another program on the file. The default is 1200, and 0 sets no limit.
+   `--lock-seconds N` of the commands `kb/ontology.py`, `kb/row_write.py`, `kb/media_reference.py`, `kb/catalog.py`, `kb/knowledge.py`, `kb/index_structures.py`, `kb/merge_entities.py` and `kb/ingest_loop.py` limits the wait for the lock of another program on the file. The default is 1200, and 0 sets no limit.
 
 ## Query several knowledge bases through one MCP server
 

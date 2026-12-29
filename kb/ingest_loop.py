@@ -93,7 +93,7 @@ import traceback
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 import check_records  # noqa: E402
-from collection_store import StoreFault, require_writer  # noqa: E402
+from collection_store import StoreFault, lock_option  # noqa: E402
 import discovery  # noqa: E402
 import links  # noqa: E402
 import export_entities  # noqa: E402
@@ -204,9 +204,10 @@ class Known(dict):
 
 class Loop:
     def __init__(self, db_path, work, source_lists, error_log, media=None, media_root=None, languages=None,
-                 parts=None, hold=None, server=None):
+                 parts=None, hold=None, server=None, lock_seconds=None):
         """server: the connection of a server collection (postgres_writer.ServerConnection). db_path then names a file that does
-        not exist, in the folder with kb.json and checks.json of the collection."""
+        not exist, in the folder with kb.json and checks.json of the collection. lock_seconds: the wait for the lock of another
+        program on the file (collection_store.lock_wait)."""
         self.server = server
         self.parts, self.hold = set(parts or PARTS), Path(hold) if hold else None
         self.db_path, self.work = Path(db_path).resolve(), Path(work)
@@ -247,8 +248,7 @@ class Loop:
         self.unclear_known = merge_labels.unclear_keys(self.unclear)
         self.languages, self.lists_seen, self.loader = {}, None, None
         self.entity_file, self.listed, self.listed_seen = self.work / 'entities.jsonl', set(), None
-        self.db = ontology.open_db(self.db_path, 'load') if server is None else server
-        self.db.execute('PRAGMA busy_timeout=120000')
+        self.db = ontology.open_db(self.db_path, 'load', lock_seconds=lock_seconds) if server is None else server
         self.db.execute('PRAGMA cache_size=-65536')
         try:
             as_of = passages.checks_as_of(passages.kb_checks(self.db_path))
@@ -318,7 +318,7 @@ class Loop:
         handle = os.open(str(self.db_path) + '.source-batch.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
         try:
             fcntl.flock(handle, fcntl.LOCK_EX)
-            require_writer(self.db_path)
+            self.db.ask_writer()
             yield
         finally:
             os.close(handle)
@@ -1607,6 +1607,7 @@ def main(argv=None):
     parser.add_argument('--hold', type=Path, help='JSON list of source IDs that stay out of this run')
     parser.add_argument('--once', action='store_true', help='end when no input is left')
     parser.add_argument('--poll', type=float, default=5.0, help='seconds between two looks at an empty queue')
+    lock_option(parser)
     args = parser.parse_args(argv)
     for path in args.source_list:
         if not path.is_file():
@@ -1619,7 +1620,7 @@ def main(argv=None):
         raise ValueError(f'another ingest loop runs on {args.work}') from None
     with store_of(args) as (path, server):
         loop = Loop(path, args.work, args.source_list, args.error_log, args.media, args.media_root, args.languages,
-                    args.parts, args.hold, server)
+                    args.parts, args.hold, server, args.lock_seconds)
         print(json.dumps(dict(started=now(), pid=os.getpid(), entities=len(loop.index.kinds))), flush=True)
         try:
             result = loop.run(args.once, args.poll)

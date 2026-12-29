@@ -289,6 +289,8 @@ def run(root, plan, receipt_dir, *, apply=False):
             db.execute('PRAGMA query_only=ON')
         db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
         try:
+            for path in paths.values() if write else ():
+                require_writer(path)        # again under the lock
             edits, expected = {}, {}
             if catalog is not None and bindings(root) != catalog:
                 raise ValueError('canonical binding changed before execution')

@@ -124,6 +124,7 @@ with a start or an end date, which are no defects.
 import argparse
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timezone
+import fcntl
 import hashlib
 import json
 from pathlib import Path
@@ -162,9 +163,6 @@ KIND_CLASS = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object
 MODES = ('init', 'load', 'update', 'overwrite', 'read')
 
 
-CHANGES = re.compile(r'\s*(?:BEGIN\s+IMMEDIATE|INSERT|UPDATE|DELETE|REPLACE|WITH|CREATE|DROP|ALTER)\b', re.I)
-
-
 class OntologyConnection(one_database.OneConnection):
     """Connection of open_db. write_mode: 'load', 'update' or None (read). skipped: table name to the count of rows
     that a load skipped because a row with the same key exists. closed_statements: the stored statements with an end that
@@ -176,32 +174,6 @@ class OntologyConnection(one_database.OneConnection):
     closed_statements = None
     skipped_dates = None
     replaced_rows = None
-    writer_path = None
-    writer_known = False
-
-    def execute(self, sql, *values):
-        return self._write(super().execute, sql, *values)
-
-    def executemany(self, sql, *values):
-        return self._write(super().executemany, sql, *values)
-
-    def _write(self, run, sql, *values):
-        """Look at the writer of the collection after the first change of a transaction. The lock is held then, and the
-        collection can have another writer since the file was opened: the write permission of the file does not stop an open
-        connection."""
-        if self.writer_path is None:
-            return run(sql, *values)
-        if not self.in_transaction:
-            self.writer_known = False
-        cursor = run(sql, *values)
-        if not self.writer_known and self.in_transaction and CHANGES.match(sql):
-            try:
-                require_writer(self.writer_path)
-            except BaseException:
-                self.rollback()
-                raise
-            self.writer_known = True
-        return cursor
 
 
 def own_connection(db):
@@ -224,6 +196,7 @@ def _create_file(path, lock_seconds=None):
     one_database.require_only(path, command='kb/ontology.py --db {found} load FILE')
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(str(path), factory=OntologyConnection, timeout=lock_wait(lock_seconds))
+    db.writer_path = path
     try:
         db.executescript((ROOT / 'schema.sql').read_text())
         create(db)
@@ -4509,7 +4482,11 @@ def main():
     elif a.action == 'retag-definitions':
         data = a.source_list if a.source_list is not None else Path(a.db).parent / 'sources.jsonl'
     def set_wal():
-        journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+        # SQLite changes this mode outside of a transaction. A change of the writer holds the same lock file.
+        with Path(str(Path(a.db).resolve()) + '.source-batch.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            db.ask_writer()
+            journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
         if journal_mode.casefold() != 'wal':
             raise ValueError(f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
     if not writes:

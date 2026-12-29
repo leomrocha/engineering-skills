@@ -18,6 +18,7 @@ import sqlite3
 import stat
 import sys
 import time
+import unicodedata
 
 from file_cache import store as store_cache, stored_path
 from one_database import FOLDER_FILES
@@ -143,7 +144,32 @@ def _leads_to(path, other):
     try:
         return os.path.samefile(path, other)
     except OSError:
-        return os.path.realpath(path) == os.path.realpath(other)
+        one, two = (Path(os.path.realpath(name)) for name in (path, other))
+    if one == two:
+        return True
+    if _folded(one) != _folded(two) or os.path.lexists(one) or os.path.lexists(two):
+        return False
+    # The names differ in the letter case only. They name one file when the nearest existing folder takes both forms.
+    folder, second = one.parent, two.parent
+    while not folder.exists():
+        folder, second = folder.parent, second.parent
+    try:
+        return os.path.samefile(folder, second) and _any_letter_case(folder)
+    except OSError:
+        return False
+
+
+def _folded(path):
+    """The text of a path for a file system without a difference between letter cases and between forms of one letter."""
+    return unicodedata.normalize('NFC', str(path)).casefold()
+
+
+def _any_letter_case(folder):
+    """True when the file system finds an entry of the folder, or the folder, also with the other letter case of its name."""
+    with os.scandir(folder) as entries:
+        known = next((Path(entry.path) for entry in entries if entry.name.swapcase() != entry.name), folder)
+    return known.name.swapcase() != known.name and os.path.lexists(known.with_name(known.name.swapcase())) and os.path.samefile(
+        known, known.with_name(known.name.swapcase()))
 
 
 def _catalogue_entries(file):
@@ -172,8 +198,25 @@ def _catalogue(project, canonical):
 
 def _checkout_place(real, name):
     """True for the place of a canonical file in a checkout: a second clone holds the same collection."""
-    parts = Path(name).parts
-    return real.parts[-len(parts):] == parts and os.path.lexists(Path(*real.parts[:-len(parts)]) / '.git')
+    count = len(Path(name).parts)
+    if len(real.parts) <= count or _folded(Path(*real.parts[-count:])) != _folded(Path(name)):
+        return False
+    root = Path(*real.parts[:-count])
+    return os.path.lexists(root / '.git') and _leads_to(real, root / name)
+
+
+def _stored_form(project, file):
+    """The path of a file of the project with the letter case that its folders hold: a discovered alias comes from this path."""
+    with suppress(OSError):
+        folder = next((folder for folder in file.parents if os.path.samefile(folder, project)), None)
+        if folder is not None:
+            place = project
+            for part in file.relative_to(folder).parts:
+                names = os.listdir(place)
+                place /= part if part in names else next(
+                    (name for name in names if _folded(name) == _folded(part) and os.path.samefile(place / name, place / part)), part)
+            return place
+    return file
 
 
 def _named_collections(paths):
@@ -224,7 +267,10 @@ def _setting_places(path, real, project, collections):
         return one
     try:
         settings = read_storage(project)
-        discovered = [name for name in {source_name(project, file) for file in (path, real)} if name in settings.get('collections', {})]
+        forms = {path, real}
+        if any(name.startswith('project.') for name in settings.get('collections', {})):
+            forms.add(_stored_form(project, real))
+        discovered = [name for name in {source_name(project, file) for file in forms} if name in settings.get('collections', {})]
         chosen = routes(settings, dict.fromkeys(alias for alias, _ in [*canonical, *entries]), discovered, project)
     except (OSError, ValueError) as error:
         cause = str(error)
@@ -307,17 +353,23 @@ def file_place(path, project=None):
     return place
 
 
-def require_writer(path, project=None):
+NOTHING = 'The command wrote nothing'
+KEPT = 'The open transaction wrote nothing, and the file keeps each earlier transaction of the command'
+
+
+def require_writer(path, project=None, result=NOTHING):
     """Stop a write to a file whose collection has another writer, and the creation of a file for such a collection.
 
-    Each program calls this function before its first change, also before a lock file. project: see file_place."""
+    Each program calls this function before its first change, also before a lock file. A connection of one_database.OneConnection
+    with writer_path repeats the call under the lock of each transaction. project: see file_place. result: the last sentence
+    of the refusal."""
     place = file_place(path, project)
     if place.reason is None:
         return
     parts = [place.reason, place.advice]
     if place.writer == 'postgresql' and not os.path.lexists(path):
         parts.append('This command brings a copy of the collection into a file: ' + place.copy_command())
-    raise StoreFault('writer', '. '.join(part for part in [*parts, 'The command wrote nothing'] if part))
+    raise StoreFault('writer', '. '.join(part for part in [*parts, result] if part))
 
 
 def unread_store(path, project=None):

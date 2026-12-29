@@ -202,7 +202,7 @@ The MCP registration can start another interpreter than your shell. `driver_stat
 
 1. **Call one function after the parse of the arguments.**
 
-   A command that writes calls `require_writer(PATH)` of `kb/collection_store.py` before its first change, also before a lock file. `open_db` and `open_whole` call it too. A command that reads calls `name_unread(PATH)` one time. [Give a database file to a command](../../kb/RESOURCES.md#choose-the-storage-of-a-project) gives the refusals and the line of a read.
+   A command that writes calls `require_writer(PATH)` of `kb/collection_store.py` before its first change, also before a lock file. `open_db` and `open_whole` call it too. Open the file for the write with `open_db`, or with `open_whole` or `open_writer` of `kb/one_database.py`: each transaction of these connections asks again under the lock, because the writer can change during the wait. A program with a plain connection holds the lock file `FILE.source-batch.lock` and calls `require_writer` a second time under it. A command that reads calls `name_unread(PATH)` one time. [Give a database file to a command](../../kb/RESOURCES.md#choose-the-storage-of-a-project) gives the refusals and the line of a read.
 
 
 2. **Take the limit of a lock from the caller.**
