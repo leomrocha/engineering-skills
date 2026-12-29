@@ -223,15 +223,11 @@ def program_error(improve, text, tree, test):
     """Return the last line of the error of a test that can show a bug, or None. A name that is absent in the lines of the
     test shows no bug: the test can use a function that its commit adds. A denied access comes from the sandbox."""
     roots = tuple({f"{place}/" for place in (tree, Path(tree).resolve(), "/trial")})
-    for block in re.split(r"(?m)^={70}$", text)[1:]:
-        head, _, body = block.strip().partition("\n")
-        name = re.match(r"ERROR: \S+ \(([^)\s]+)", head)
-        if not name or not (name[1] == test or name[1].startswith(test + ".") or test.endswith("." + name[1])):
+    for kind, name, error, body in improve.test_errors(text):
+        if kind != "ERROR" or not (name == test or name.startswith(test + ".") or test.endswith("." + name)):
             continue
-        body = re.split(r"(?m)^-{70}$", body)[1]
         files = [file.removeprefix(root) for file in re.findall(r'(?m)^  File "([^"]+)"', body) for root in roots
                  if file.startswith(root)]
-        error = next((line for line in reversed(body.splitlines()) if re.match(r"[A-Za-z_][\w.]*(?::|$)", line)), head)
         works = any(not any(improve.covers(place, file) for place in improve.TEST_FOLDERS) for file in files)
         if not error.startswith("PermissionError") and (works or not ABSENT_NAME.match(error)):
             return error
@@ -246,6 +242,10 @@ def verify_earlier(store, row, ident, earlier):
     _, improve, custody = _modules()
     commit, test = earlier["commit"], earlier["test"]
     require(dreamon.git(store, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0,
+            "the named commit does not belong to the present history")
+    require(dreamon.git(store, "rev-parse", "--verify", commit + "^").returncode == 0, "the named commit has no commit before it")
+    files = improve.commit_files(store.project, commit)
+    texts = [row.get(key) for key in ("component", "cause", "text")] + list(row.get("evidence") or ())
     # An earlier compaction result can hold a cut text. The log record holds the complete text.
     search = local_search(store)
     if own := search.own_refs(row):
@@ -254,10 +254,6 @@ def verify_earlier(store, row, ident, earlier):
             texts += [record_text(records[ref]) for ref in own if ref in records]
         except (OSError, ValueError):
             pass        # Without a readable log, the finding itself names the files.
-            "the named commit does not belong to the present history")
-    require(dreamon.git(store, "rev-parse", "--verify", commit + "^").returncode == 0, "the named commit has no commit before it")
-    files = improve.commit_files(store.project, commit)
-    texts = [row.get(key) for key in ("component", "cause", "text")] + list(row.get("evidence") or ())
     named = {name for text in texts if isinstance(text, str) for name, _ in NAMED_FILE.findall(text)}
     require(named & set(files), "the named commit changes no file that the finding names")
     # A test of a new file always fails before its commit, so this failure shows no bug.
@@ -594,8 +590,11 @@ def _verify_checks(result, checks):
             "verification lacks before and after results or sandbox data")
     require(result.get("test_result", {}).get("isolation") in ("bwrap", "sandbox-exec"),
             "proposal verification must use the existing test sandbox")
-    require(replay.get("before", {}).get(checks["failure"]) == "failure",
-            "the named failure test did not fail before the correction")
+    before = replay.get("before", {}).get(checks["failure"])
+    # A test that stops with an error of the program shows the bug too. before_error holds this error.
+    require(before == "failure" or before == "error" and replay.get("before_error"),
+            f"the named failure test did not fail before the correction ({before})" + (
+                ": it stopped, because a name is absent in the test or the sandbox denies an access" if before == "error" else ""))
     require(all(replay.get("after", {}).get(case) == "passed" for case in checks.values()),
             "a required implementation test did not pass after the correction")
     require(all(replay.get("before", {}).get(checks[role]) == "passed" for role in ("unaffected", "counterexample") if role in checks),
@@ -873,15 +872,20 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                 if proof["cause"]:
                     # DreamOn deletes the trial folder, so the reason itself names the tests.
                     outcomes = (proof["test_result"] or {}).get("outcomes") or {}
-                    failed = sorted(name for name, outcome in outcomes.items() if outcome in ("error", "failure"))
+                    failed = sorted(name for name, outcome in outcomes.items() if outcome in ("error", "failure")
+                                    and name not in proof["cause"])
                     cause = proof["cause"].partition(" (exit code")[0] if failed else proof["cause"]
                     raise ValueError(cause + (f". {len(failed)} tests: " + ", ".join(failed) if failed else ""))
                 subject = improve.public_change_message(files=files)
                 verification = dict(replay={key: proof[key] for key in ("before", "after")},
                                     test_result=proof["test_result"])
+                failure, first = grant["checks"]["failure"], path.with_suffix(".scoped-trial") / "before"
+                if proof["before"].get(failure) == "error":
+                    if error := program_error(improve, (first / "tests.txt").read_text(encoding="utf-8"), first / "tree", failure):
+                        verification["replay"]["before_error"] = error[:300]
                 commit = improve.apply_to_repo(store.project, patch, files, subject,
                                                before_effect=lambda: verify_before_effect(verification))
-                result = dict(status="applied", commit=commit)
+                result = dict(status="applied", commit=commit, **({"warnings": proof["warnings"]} if proof["warnings"] else {}))
             elif area in ("engine", "project"):
                 _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
                                                  before_effect=verify_before_effect)

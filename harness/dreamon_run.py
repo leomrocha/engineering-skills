@@ -2479,7 +2479,8 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                 if applied:
                     reason = "complete"
                     summary.setdefault("fixes", []).append(dict(
-                        finding=row["id"], commit=row["receipt"]["commit"], tests=run["correction"].get("checks"), result="PASSED"))
+                        finding=row["id"], commit=row["receipt"]["commit"], tests=run["correction"].get("checks"), result="PASSED",
+                        **({"warnings": found} if (found := row["receipt"].get("warnings")) else {})))
                 if applied or reason == "already_corrected":
                     with db:
                         if not applied:

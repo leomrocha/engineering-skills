@@ -3115,6 +3115,7 @@ GENERIC_RULE = ('a change of generic code, of a prompt file or of a generic rule
 # The folders of the tests of a change (loop_custody.test_search_roots), and the outcomes from the worst to the best.
 TEST_FOLDERS = ('tests', 'installers/multiclient/tests')
 OUTCOME_ORDER = ('error', 'failure', 'unexpected_success', 'skipped', 'expected_failure', 'passed')
+FAILED_OUTCOMES = OUTCOME_ORDER[:3]
 # Causes of a finding whose check name alone gives the same cause; each other cause needs the same check and item.
 CHECK_CAUSES = ('content', 'unclassified')
 # The commit lock of the process: one apply and one commit at a time (kb/IMPROVEMENT-LOOP.md, section "Git").
@@ -3298,9 +3299,9 @@ def leave_out_settings(tree):
     the code. The tracked example loop_sandbox.EXAMPLE_SETTINGS stays. A link stays: loop_sandbox.private_paths refuses the
     tree with it."""
     for path in list(Path(tree).rglob('.env*')):
-        if (path.name == '.env' or path.name.startswith('.env.')) and path.is_file() and not path.is_symlink():
         if path.relative_to(tree) == loop_sandbox.EXAMPLE_SETTINGS:
             continue
+        if (path.name == '.env' or path.name.startswith('.env.')) and path.is_file() and not path.is_symlink():
             path.unlink()
 
 
@@ -3426,12 +3427,62 @@ def named_outcome(outcomes, item):
     return min(below, key=OUTCOME_ORDER.index) if below else benchmark.test_outcome(outcomes, item)
 
 
+def test_errors(text):
+    """Return (kind, test, last error line, traceback) for each ERROR and each FAIL block in the output text of unittest."""
+    found = []
+    for block in re.split(r'(?m)^={70}$', text)[1:]:
+        head, _, body = block.strip().partition('\n')
+        name = re.match(r'(ERROR|FAIL): (\S+) \(([^)\s]+)', head)
+        parts = re.split(r'(?m)^-{70}$', body)
+        if not name or len(parts) < 2:
+            continue
+        # The text of a fixture or of a module without an import holds no complete name: setUpClass (M.C), M (unittest.loader._FailedTest.M).
+        test = name[3] if name[3].endswith('.' + name[2]) else f'{name[3]}.{name[2]}'
+        error = next((line for line in reversed(parts[1].splitlines()) if re.match(r'[A-Za-z_][\w.]*(?::|$)', line)), head)
+        found.append((name[1], test, error, parts[1]))
+    return found
+
+
+def error_text(result, name):
+    """The error line of the test name in the output of a result of run_tests, or a statement that the output holds none."""
+    text = Path(result['output']).read_text(encoding='utf-8', errors='replace')
+    return next((error for _, test, error, _ in test_errors(text) if test == name),
+                f'{result["outcomes"][name]}, and the output holds no error text')
+
+
+def older_failures(root, patch, files, result, folder):
+    """Run the failed tests of result, the run with the complete patch, again without the patch. Return the warnings, one
+    for each test that also fails there, and the cause of a refusal, or None: a test that the patch breaks, or a run that
+    gave no outcome. A test that the unchanged project does not hold proves no older failure."""
+    failed = [name for name, outcome in result['outcomes'].items() if outcome in FAILED_OUTCOMES]
+    if not failed or result['returncode'] != 1:     # unittest ends with 1 after a failed test. Another code names another fault.
+        return [], result['reason']
+    ids = list(dict.fromkeys(benchmark.test_scope(name) or name for name in failed))
+    tried = trial(root, patch, files, ids, folder, part=[])
+    earlier = tried['test_result'] or {}
+    if earlier.get('outcomes') is None:
+        return [], (f'{result["reason"]}; the run of {", ".join(failed)} without the patch gave no outcome: '
+                    f'{earlier.get("reason") or tried["check_output"]}')
+    warnings, broken = [], []
+    for name in failed:
+        outcome = earlier['outcomes'].get(name)
+        before = error_text(earlier, name) if outcome in FAILED_OUTCOMES else None
+        if before is None or benchmark.LOADER_TEST.match(name) and f"No module named '{benchmark.test_scope(name)}'" in before:
+            broken.append(f'{name}: {outcome or "absent"} without the patch, {error_text(result, name)}')
+        else:
+            warnings.append(dict(test=name, reason='this test fails with the patch and without it, so the patch did not break it',
+                                 without_patch=before, with_patch=error_text(result, name)))
+    return warnings, f'the patch breaks {len(broken)} tests that pass or do not exist without it: {"; ".join(broken)}' if broken else None
+
+
 def replay(root, patch, files, tests, folder):
     """Run the tests of a change two times on a copy of HEAD (trial): with the test files of the patch only, then with
-    the complete patch. Result: before and after (test to outcome), patch_sha256, test_result (the second run) and cause:
-    None when a named test fails before the change and each named test passes after it, else the absent proof."""
+    the complete patch. When another test than the named ones fails with the patch, run this test again without the patch
+    (older_failures). Result: before and after (test to outcome), patch_sha256, test_result (the second run), warnings (the
+    tests that fail with and without the patch) and cause: None when a named test fails before the change, each named test
+    passes after it and the patch breaks no other test, else the absent proof."""
     part = [name for name in files if any(covers(place, name) for place in TEST_FOLDERS)]
-    runs, cause = [], None
+    runs, cause, warnings = [], None, []
     for number, options in enumerate((dict(part=part), dict(precheck=False))):
         tried = trial(root, patch, files, tests, Path(folder) / ('before', 'after')[number], **options)
         result = tried['test_result'] or {}
@@ -3448,9 +3499,11 @@ def replay(root, patch, files, tests, folder):
         cause = f'no named test fails before the change, so no test shows the cause ({text})'
     elif cause is None:
         absent = [f'{name}: {outcome}' for name, outcome in after.items() if outcome != 'passed']
-        cause = (f'a named test does not pass after the change ({", ".join(absent)})' if absent else
-                 None if runs[1]['passed'] else runs[1]['reason'])
-    return dict(before=before, after=after, patch_sha256=sha256(patch), cause=cause,
+        if absent:
+            cause = f'a named test does not pass after the change ({", ".join(absent)})'
+        elif not runs[1]['passed']:
+            warnings, cause = older_failures(root, patch, files, runs[1], Path(folder) / 'without')
+    return dict(before=before, after=after, patch_sha256=sha256(patch), cause=cause, warnings=warnings,
                 test_result=runs[1] if len(runs) > 1 else None)
 
 
@@ -4060,7 +4113,8 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
     else:
         if logged or before_effect is not None:
             again = replay(root, patch, files, proposal['tests'], folder)
-            result.update(test_result=again['test_result'], replay={key: again[key] for key in ('before', 'after')})
+            result.update(test_result=again['test_result'], replay={key: again[key] for key in ('before', 'after')},
+                          **({'warnings': again['warnings']} if again['warnings'] else {}))
             cause = again['cause']
         else:
             tried = trial(root, patch, files, proposal['tests'], folder, test_items(keys))

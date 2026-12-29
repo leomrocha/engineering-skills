@@ -75,6 +75,72 @@ class RunPermission(effects.Grants):
         self.assertIn("It committed 1 correction: " + fix["commit"][:8], status["text"])
         self.assertEqual(self.run_again()["fixes"], [])
 
+    def replay(self, patch, code, tests=""):
+        """Commit the program and more tests, then run the two trials of the patch."""
+        for name, text in (("harness/torque.py", code),
+                           ("tests/test_torque.py", engine_fixture.TESTS + engine_fixture.NEW_TEST + effects.METHODS + tests)):
+            if (self.root / name).read_text() != text:
+                self.update_baseline(name, text)
+        path = self.root / "tmp/change.patch"
+        path.write_text(patch)
+        files = self.improve.parse_patch(patch)["files"]
+        with self.improve.child_context(sandbox=True):
+            proof = self.improve.replay(self.root, path, files, [effects.CHECKS["failure"]], self.root / "tmp/trial")
+        if "sandbox is not available" in str(proof["cause"]):
+            self.skipTest("test sandbox is not available")
+        return proof
+
+    OLD = "\n    def test_old(self):\n        self.fail('the old fault ' + str(torque.limit(60)))\n"
+
+    def test_an_older_failure_gives_a_warning_and_the_patch_goes_on(self):
+        self.update_baseline("tests/test_torque.py", engine_fixture.TESTS + engine_fixture.NEW_TEST + effects.METHODS + self.OLD)
+        _, packet = self.start()
+        self.patch_answer(packet)
+        fix, = self.run_again()["fixes"]
+        self.assertEqual(self.git("show", "HEAD:harness/torque.py"), engine_fixture.FIXED.rstrip())
+        warning, = fix["warnings"]
+        self.assertEqual((warning["test"], warning["without_patch"], warning["with_patch"]), (
+            "test_torque.TorqueTest.test_old", "AssertionError: the old fault False", "AssertionError: the old fault True"))
+
+    def test_a_test_that_stops_in_the_program_proves_a_correction(self):
+        code = engine_fixture.CODE + "\n\ndef read(text):\n    return float(text)\n"
+        tests = ("\n    def test_empty(self):\n        self.assertEqual(torque.read(''), 0)\n"
+                 "\n    def test_added(self):\n        self.assertEqual(torque.added(), 1)\n")
+        self.update_baseline("tests/test_torque.py", engine_fixture.TESTS + effects.METHODS + tests)
+        self.update_baseline("harness/torque.py", code)
+        fixed = engine_fixture.diff("harness/torque.py", code, code.replace("float(text)", "float(text or 0)") + "\n\ndef added():\n    return 1\n")
+        _, packet = self.start()
+        self.patch_answer(packet, fixed, checks=dict(failure="test_torque.TorqueTest.test_added"))
+        reply = self.run_again()
+        self.assertEqual(reply["fixes"], [])
+        packet, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
+        self.assertIn("a name is absent in the test", packet["question"])
+        self.patch_answer(packet, fixed, checks=dict(failure="test_torque.TorqueTest.test_empty"))
+        self.assertEqual(len(self.run_again()["fixes"]), 1)
+
+    def test_a_patch_that_breaks_a_test_returns_beside_an_older_failure(self):
+        code = engine_fixture.CODE + "\n\ndef unit():\n    return 'N m'\n"
+        tests = self.OLD + "\n    def test_unit(self):\n        self.assertEqual(torque.unit(), 'N m')\n"
+        proof = self.replay(engine_fixture.diff("harness/torque.py", code, code.replace("> 60", ">= 60").replace("N m", "Nm")), code, tests)
+        self.assertIn("the patch breaks 1 tests", proof["cause"])
+        self.assertIn("test_unit: passed without the patch, AssertionError: 'Nm' != 'N m'", proof["cause"])
+        self.assertEqual([row["test"] for row in proof["warnings"]], ["test_torque.TorqueTest.test_old"])
+
+    def test_a_new_test_of_the_patch_that_fails_is_no_older_failure(self):
+        before = engine_fixture.TESTS + engine_fixture.NEW_TEST + effects.METHODS
+        for name, old, new in (("tests/test_torque.py", before, before + "\n    def test_new(self):\n        self.fail('new')\n"),
+                               ("tests/test_added.py", "", "import absent_module\n")):
+            with self.subTest(name=name):
+                patch = engine_fixture.diff(name, old, new) if old else "--- /dev/null\n+++ b/tests/test_added.py\n@@ -0,0 +1 @@\n+" + new
+                proof = self.replay(engine_fixture.CODE_PATCH + patch, engine_fixture.CODE)
+                self.assertTrue(proof["cause"], proof)
+                self.assertEqual(proof["warnings"], [])
+
+    def test_a_run_without_an_outcome_refuses_beside_an_older_failure(self):
+        proof = self.replay(engine_fixture.CODE_PATCH, engine_fixture.CODE, self.OLD + (
+            "\n    def test_zz_end(self):\n        import os\n        os._exit(1)\n"))
+        self.assertIn("the test process gave no outcome", proof["cause"])
+
     def test_a_word_refuses_no_answer_and_a_value_leaves_it(self):
         _, packet = self.start()
         word = "pass" + "word"
