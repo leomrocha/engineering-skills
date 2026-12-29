@@ -175,6 +175,31 @@ class MultiClientSetup(unittest.TestCase):
                 value = json.loads(setting.read_text())
                 self.assertEqual((value['enabled'], value['path'], value['message_text']), (answer == 'on', '_local/mine.md', True))
 
+    def test_the_answer_on_installs_the_commit_hook_and_the_answer_off_removes_it(self):
+        project = self.project('hook')
+        git = ['git', '-C', str(project)]
+        run([*git, 'init', '-q'])
+        plan, reply = self.capture_setup(project, 'hook', '--commit-hook', 'on')
+        self.assertIn('.git/hooks/pre-commit', plan['planned_paths'])
+        self.assertEqual(reply['commit_hook'], {'state': 'on', 'reply': {'status': 'INSTALLED', 'warnings': []}})
+        self.assertIn('.engineering-skills/run.py', (project / '.git/hooks/pre-commit').read_text())
+        (project / '.gitignore').write_text('*.lock\n')
+        (project / 'x.lock').write_text('x\n')
+        run([*git, 'add', '-f', '.gitignore', 'x.lock'])
+        done = run([*git, '-c', 'user.name=F', '-c', 'user.email=f@example.test', 'commit', '-qm', 'feat: add the rules'])
+        self.assertEqual(done.stderr, 'WARNING x.lock: left out of the commit. .gitignore names it. The file is still on the disk.\n')
+        self.assertEqual(run([*git, 'ls-tree', '--name-only', 'HEAD']).stdout, '.gitignore\n')
+        run([sys.executable, '-B', str(project / '.engineering-skills/run.py'), 'harness/commit_service.py', 'remove-hook', '--repo', str(project)])
+        self.assertFalse((project / '.git/hooks/pre-commit').exists())
+
+    def test_a_setup_without_an_answer_or_a_repository_installs_no_commit_hook(self):
+        project = self.project('no-hook')
+        plan, reply = self.capture_setup(project, 'no-hook')
+        self.assertEqual((plan['commit_hook']['state'], reply['commit_hook']['state']), ('not asked', 'not asked'))
+        other = self.project('no-repository')
+        self.assertEqual(self.capture_setup(other, 'no-repository', '--commit-hook', 'on')[1]['commit_hook']['state'], 'failed')
+        self.assertTrue((other / '.claude/skills/engineering-writing/SKILL.md').is_file())
+
     def test_a_capture_failure_keeps_the_finished_setup(self):
         project = self.project('capture-failure')
         (project / '_local').write_text('a file of the owner')

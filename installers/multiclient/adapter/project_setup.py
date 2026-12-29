@@ -173,6 +173,9 @@ CAPTURE_CONFIG = Path('.engineering-skills/capture.json')
 CAPTURE_PATHS = [CAPTURE_CONFIG.as_posix(), '_local/workflow-evidence.md', '_local/project-log']
 
 
+HOOK_PATHS = ['.git/hooks/pre-commit', '.git/hooks/commit-msg']
+
+
 def add_capture_option(parser):
     parser.add_argument('--capture', choices=('on', 'off'),
                         help='answer of the user to the capture question of the plan; without it the setup changes no capture and an existing setting stays')
@@ -210,6 +213,44 @@ def set_capture(project: Path, plan: dict) -> dict:
         log_info(f'the setup is complete and the capture setting did not change: {message}')
         return {'state': 'failed', 'message': message, 'command': f'python -B .engineering-skills/run.py scripts/eng_sk.py capture {answer}'}
     return {'state': answer, 'reply': json.loads(result.stdout)}
+
+
+def add_hook_option(parser):
+    parser.add_argument('--commit-hook', choices=('on', 'off'),
+                        help='answer of the user to the commit hook question of the plan; without it the setup changes no Git hook')
+
+
+def hook_plan(project: Path, answer: str | None) -> dict:
+    """Return the answer of the user, the present state of the commit hook, or the question for the user."""
+    if answer:
+        return {'state': answer}
+    hook = project / '.git/hooks/pre-commit'
+    if hook.is_file() and b'# engineering-skills commit hook ' in hook.read_bytes():
+        return {'state': 'installed hook stays'}
+    return {'state': 'not asked',
+            'question': 'Does this project install a Git hook that takes each file that .gitignore names out of a commit and warns about the rest, on or off?',
+            'command': 'python -B .engineering-skills/run.py harness/commit_service.py install-hook --repo .'}
+
+
+def set_commit_hook(project: Path, plan: dict) -> dict:
+    """Install or remove the commit hook after the setup. A failure keeps the finished setup and names the command for a retry."""
+    hook = dict(plan.get('commit_hook') or {})
+    answer = hook.get('state')
+    if answer not in ('on', 'off'):
+        return hook
+    verb = 'install-hook' if answer == 'on' else 'remove-hook'
+    env = {key: value for key, value in os.environ.items() if not key.startswith(('ENGINEERING_SKILLS_', 'GIT_'))}
+    result = subprocess.run([sys.executable, '-B', str(project / '.engineering-skills/run.py'), 'harness/commit_service.py', verb, '--repo', str(project)],
+                            cwd=project, env=env, text=True, capture_output=True)
+    command = f'python -B .engineering-skills/run.py harness/commit_service.py {verb} --repo .'
+    if result.returncode:
+        message = (result.stderr or result.stdout).strip()
+        log_info(f'the setup is complete and the commit hook did not change: {message}')
+        return {'state': 'failed', 'message': message, 'command': command}
+    reply = json.loads(result.stdout)
+    for reason in reply['warnings']:
+        log_info(f'the commit hook did not change: {reason}')
+    return {'state': answer, 'reply': reply}
 
 
 def installing(path: Path) -> Path:
@@ -487,6 +528,9 @@ def plan_stage(args) -> None:
         plan['planned_paths'] += CAPTURE_PATHS
     elif plan['capture']['state'] == 'off':
         plan['planned_paths'].append(CAPTURE_CONFIG.as_posix())
+    plan['commit_hook'] = hook_plan(project, getattr(args, 'commit_hook', None))
+    if plan['commit_hook']['state'] == 'on':
+        plan['planned_paths'] += HOOK_PATHS
     plan['plan_id'] = sha_bytes(json.dumps(plan, sort_keys=True, separators=(',', ':')).encode())[:24]
     atomic_write(stage_dir / 'plan.json', (json.dumps(plan, indent=2) + '\n').encode())
     shutil.copy2(HERE / 'run.py', stage_dir / 'run.py')
@@ -650,11 +694,12 @@ def report_applied(project: Path, plan: dict, data_project=None, install_driver=
 
     A failed installation of the PostgreSQL driver keeps the finished setup and gives the exit code 2."""
     data = data_root_state(Path(data_project or project), project / plan['runtime_relative'])
-    capture = set_capture(project, plan)
+    capture, commit_hook = set_capture(project, plan), set_commit_hook(project, plan)
     driver = {} if data_project else driver_report(Path(plan['runtime_source']), install_driver, seconds)
     print(json.dumps({'status': 'APPLIED', 'client': plan['client'], 'scope': 'project', 'runtime': plan['runtime_relative'], 'skills': plan['selected_skills'], 'command_skills': plan.get('command_skills', []),
                       'command_skill_conflicts': plan.get('command_skill_conflicts', []),
                       'instruction': plan['instruction_file'], 'activation': plan['activation_note'], 'data': data, 'capture': capture,
+                      'commit_hook': commit_hook,
                       **({} if data_project else {'postgresql': driver})}, indent=2))
     log_info(data['message'])
     if driver.get('fault'):
@@ -866,7 +911,7 @@ def apply_disable(args) -> None:
 
 def main() -> int:
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest='cmd',required=True)
-    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage);add_command_skill_options(p);add_capture_option(p)
+    p=sub.add_parser('stage');p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--project',required=True);p.add_argument('--stage-dir',required=True);p.add_argument('--runtime',default=str(RUNTIME_DEFAULT));p.add_argument('--skill',action='append');p.add_argument('--adopt-installed',action='store_true',help='Adopt exact existing skill copies and rebind their lock entries');p.set_defaults(fn=plan_stage);add_command_skill_options(p);add_capture_option(p);add_hook_option(p)
     p=sub.add_parser('apply');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);add_driver_options(p);p.set_defaults(fn=apply_or_resume)
     p=sub.add_parser('stage-disable');p.add_argument('--project',required=True);p.add_argument('--client',choices=sorted(MAP['clients']),required=True);p.add_argument('--stage-dir',required=True);p.set_defaults(fn=preview_disable)
     p=sub.add_parser('apply-disable');p.add_argument('--stage-dir',required=True);p.add_argument('--approval',required=True);p.set_defaults(fn=apply_disable)
