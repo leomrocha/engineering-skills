@@ -10,7 +10,7 @@ Commands (one JSON object on stdout; --save writes, and without it a command sho
   show     the settings of this project, the form of its work state, and the records that wait in the local file
   member   give a right to a role with --permission, --start and --until, or end it with --end
   send     send a task, a decision, a handoff or a message to the board: JSON on stdin, or --record with the ID of an own record
-  board    the shared records of the workspace. Words select the records that hold each of them
+  board    the shared records of the workspace. A text selects the records that hold its words or name its object
   news     the changes of the board after the last read place of this project
   settle   end a conflict between the local file and the server: --keep local or --keep server
 """
@@ -745,13 +745,38 @@ def cached(store, setting, reason):
                 held=value["held"], total=len(value["rows"]))
 
 
+def texts_of(value):
+    """Each text and number of a record, without the names of its fields."""
+    if type(value) in (dict, list):
+        return [text for row in (value.values() if type(value) is dict else value) for text in texts_of(row)]
+    return [] if value is None or type(value) is bool else [str(value)]
+
+
+def matching(rows, text):
+    """The rows that hold each word of a text at the start of a word, and then the rows that name its object, as eng_sk recall compares
+    them. A row gets the reason in match. The copy of the board needs this search without a server, so both forms use it."""
+    import re
+    from harness.operations import request_names
+    from harness.state import PassageMatch
+    words = [re.compile((r"(?<!\w)" if re.match(r"\w", word) else "") + re.escape(word)) for word in text.casefold().split()]
+    clauses, _, subjects = request_names(text)
+    ask, found = PassageMatch(clauses if subjects is None else subjects), []
+    for row in rows:
+        passage = ". ".join([row["id"], *texts_of(row["body"])])
+        folded = passage.casefold()
+        if all(word.search(folded) for word in words):
+            found.append((0, dict(row, match="the record holds each word")))
+        elif match := ask(passage):
+            found.append((match["rank"], dict(row, match=match["reason"])))
+    return [row for _, row in sorted(found, key=lambda pair: pair[0])]
+
+
 def shared(store, text=None, limit=None):
-    """The board records that hold each word of a text, for eng_sk recall. None without a workspace. limit None gives 1000 rows, and 0 gives each one."""
+    """The board records for a text, for eng_sk recall. None without a workspace. limit None gives 1000 rows, and 0 gives each one."""
     if settings(store.project) is None:
         return None
     reply = board(store)
-    words = [word for word in (text or "").casefold().split() if len(word) > 2]
-    rows = [row for row in reply["rows"] if all(word in encode([row["id"], row["body"]]).decode().casefold() for word in words)]
+    rows = matching(reply["rows"], text) if (text or "").strip() else reply["rows"]
     size = 1000 if limit is None else limit or len(rows)
     return dict(reply, rows=rows[:size], total=len(rows), searched=reply["total"], authority="NONE",
                 **({"next": "harness/workspace.py board --limit 0"} if len(rows) > size else {}))

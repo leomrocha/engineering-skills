@@ -70,7 +70,7 @@ The board of a workspace holds tasks, decisions, handoffs and messages. A projec
    - `--operation` gives the operation ID. The same operation ID sends one record one time, so you can repeat a command without an answer.
    - A source of a record names `collection`, `record` and `revision` of a knowledge record.
    - `--attach FILE` adds a file to a message. A file with private text in its name or in its content stops the command.
-4. **Read the board.** `eng_sk recall` gives the key `workspace` beside the own records. `harness/workspace.py board WORDS` gives the board only. Each row names its workspace, sender and origin. A shared record gives no permission.
+4. **Read the board.** `eng_sk recall` gives the key `workspace` beside the own records. `harness/workspace.py board TEXT` gives the board only. A text selects the records that hold each of its words, and then the records that name its object, as for the own records. `match` gives the reason. Each row names its workspace, sender and origin. A shared record gives no permission.
 5. **Continue a task.** Send the task again with the same `id` and the new fields. The board keeps each version and shows the last one with its sender.
 6. **Read the changes.** `harness/workspace.py news --save` gives the changes after the last read place of the project. The command waits for each open change of this board, so no later read gives an earlier change. Work in another database of the server has no effect.
 

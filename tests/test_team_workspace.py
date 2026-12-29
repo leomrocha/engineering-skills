@@ -64,6 +64,19 @@ class Board(WorkCase):
         self.assertEqual(self.sql("SELECT count(*) FROM record WHERE workspace=%s", self.space), [(2,)])
         self.assertEqual(workspace.shared(second, "gearbox")["total"], 0)
 
+    def test_a_text_finds_the_records_of_its_object(self):
+        first = self.desk("first")
+        workspace.send(first, "task", dict(TASK, id="seal"), save=True)
+        for ident, text in (("five", "500 parts"), ("half", "50% of the parts are at O'Neil"), ("long", "BIG" + "é" * 300_000)):
+            workspace.send(first, "message", dict(id=ident, text=text), save=True)
+        for text, wanted in (("feed pump", ["seal"]), ("continue the seal task of the feed pump", ["seal"]), ("measure the pump seals", ["seal"]), ("C2", []),
+                             ("_", []), ("50%", ["half"]), ("O'Neil", ["half"]), ("BIG", ["long"]), ("goal", []), ("gearbox", []), ("C", ["seal"])):
+            with self.subTest(text):
+                found = workspace.shared(first, text)
+                self.assertEqual(([row["id"] for row in found["rows"]], found["searched"]), (wanted, 4))
+                self.assertTrue(all(row["match"] for row in found["rows"]))
+        self.assertEqual(workspace.shared(first, " ")["total"], 4)
+
     def test_each_right_opens_its_own_record_types(self):
         second = self.desk("second")
         decision = dict(decision="use seal B", reasons=["seal A leaks"], alternatives=["seal A"], previous=None, sources=[])
