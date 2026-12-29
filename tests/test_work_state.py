@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import postgres_fixture as fixture  # noqa: E402
 from work_fixture import DRIVER, WorkCase  # noqa: E402
 from harness import workspace  # noqa: E402
+from harness.checks import collected_warnings  # noqa: E402
 from harness.state import Store, encode, local_only, state_database  # noqa: E402
 
 # The jobs of a new project are empty, so these records are invented. Each names one property of a record that a form can lose.
@@ -118,8 +119,15 @@ class FileForm(unittest.TestCase):
         with state_database(self.store.base, "notes.sqlite3") as db:
             self.assertEqual(db.execute("SELECT count(*) FROM note").fetchone(), (0,))
         (self.store.base / "notes.sqlite3").chmod(0o644)
-        with self.assertRaisesRegex(ValueError, "owner-private"), state_database(self.store.base, "notes.sqlite3"):
+        with collected_warnings() as notice, state_database(self.store.base, "notes.sqlite3") as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM note").fetchone(), (0,))
+        self.assertIn("notes.sqlite3 had the rights 0644. It has 0600 now", "".join(notice))
+        self.assertEqual((self.store.base / "notes.sqlite3").stat().st_mode & 0o777, 0o600)
+        self.store.base.chmod(0o755)
+        with self.assertRaisesRegex(ValueError, "notes.sqlite3 has the rights 0600, its folder has 0755"), \
+                state_database(self.store.base, "notes.sqlite3"):
             pass
+        self.store.base.chmod(0o700)
         (self.store.base / "link.sqlite3").symlink_to(self.store.base / "notes.sqlite3")
         with self.assertRaises((OSError, ValueError)), state_database(self.store.base, "link.sqlite3", write=True):
             pass

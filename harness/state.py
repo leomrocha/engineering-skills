@@ -257,7 +257,9 @@ def asks_server():
 
 
 def state_connection(base, name, *, write=False, timeout=60):
-    """A connection to one SQLite state file in the private folder of a Store, or None for a read of an absent file."""
+    """A connection to one SQLite state file in the private folder of a Store, or None for a read of an absent file.
+
+    A file of the owner that another user can read gets the rights 0600 and a warning, and the work goes on."""
     path = base / name
     if write:
         private(base)
@@ -265,9 +267,14 @@ def state_connection(base, name, *, write=False, timeout=60):
     elif not os.path.lexists(path):
         return None
     folder, info = base.stat(), path.lstat()
+    rights = stat.S_IMODE(info.st_mode)
     require(path.parent.resolve() == base and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-            and all(row.st_uid == os.getuid() and not row.st_mode & 0o077 for row in (folder, info)),
-            "a state file must be direct and owner-private")
+            and all(row.st_uid == os.getuid() for row in (folder, info)) and not folder.st_mode & 0o077,
+            f"a state file must be direct and owner-private: {name} has the rights {rights:04o}, "
+            f"its folder has {stat.S_IMODE(folder.st_mode):04o}")
+    if rights & 0o077:
+        path.chmod(0o600)       # The folder of the owner is private, so no other user can replace the file here.
+        check_warning(False, f"the state file {name} had the rights {rights:04o}. It has 0600 now")
     return sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"), uri=True, timeout=timeout)
 
 
