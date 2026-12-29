@@ -3455,7 +3455,7 @@ def older_failures(root, patch, files, result, folder):
     """Run the failed tests of result, the run with the complete patch, again without the patch. Return the warnings, one
     for each test that also fails there, and the cause of a refusal, or None: a test that the patch breaks, or a run that
     gave no outcome. A test that the unchanged project does not hold proves no older failure."""
-    failed = [name for name, outcome in result['outcomes'].items() if outcome in FAILED_OUTCOMES]
+    failed = [name for name, outcome in (result.get('outcomes') or {}).items() if outcome in FAILED_OUTCOMES]
     if not failed or result['returncode'] != 1:     # unittest ends with 1 after a failed test. Another code names another fault.
         return [], result['reason']
     ids = list(dict.fromkeys(benchmark.test_scope(name) or name for name in failed))
@@ -4129,8 +4129,18 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
         else:
             tried = trial(root, patch, files, proposal['tests'], folder, test_items(keys))
             result['test_result'] = tried['test_result']
-            cause = (f'git apply --check on a copy: {tried["check_output"]}' if not tried['check'] else
-                     None if tried['test_result']['passed'] else tried['test_result']['reason'])
+            tests = tried['test_result'] or {}
+            # The test of the finding and a test that the proposal names have to pass. For another test an older failure is possible.
+            named = {**{name: (tests.get('outcomes') or {}).get(name) for name in proposal['tests']}, **tests.get('finding_test', {})}
+            if not tried['check']:
+                cause = f'git apply --check on a copy: {tried["check_output"]}'
+            elif tests['passed']:
+                cause = None
+            elif not tests.get('passed_count') or set(FAILED_OUTCOMES) & set(named.values()):
+                cause = tests['reason']
+            else:
+                warnings, cause = older_failures(root, patch, files, tests, folder / 'without')
+                result.update({'warnings': warnings} if warnings else {})
         if cause:
             result.update(status='refused', cause=cause)
         else:
@@ -4167,6 +4177,9 @@ def main_apply(argv, root):
         print(f'{result["proposal"]}: applied, commit {result["commit"]}')
     else:
         print(f'{result["proposal"]}: nothing applied: {result["cause"]}', file=sys.stderr)
+    for row in result.get('warnings', ()):
+        print(f'Warning: {row["test"]}: {row["reason"]}. Without the patch: {row["without_patch"]}. With the patch: {row["with_patch"]}'
+              if 'test' in row else commit_service.warning_text(row), file=sys.stderr)
     return code
 
 

@@ -1608,6 +1608,22 @@ class BuilderChangeTest(MeasureRepoTestCase):
         self.assertEqual(self.git('status', '--porcelain'), '')
         self.assertFalse((self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.apply/tree').exists())
 
+    def test_apply_command_gives_a_warning_for_an_older_failure(self):
+        self.run_change(demo_patch('self.assertTrue(number)  # See _loc' + 'al/notes.md'))
+        head = 'class DemoTest(unittest.TestCase):\n'
+        (self.repo.root / DEMO_FILE).write_text(
+            DEMO_TESTS.replace(head, head + "    def test_old(self):\n        self.fail('the old fault')\n\n"), encoding='utf-8')
+        self.git('commit', '-qam', 'An older fault')
+        code, out, err = self.apply(self.repo.root / 'tmp/loop/iteration-1/proposals/P-1.json')
+        self.assertEqual(code, 0, err)
+        self.assertIn('applied, commit', out)
+        self.assertIn('Warning: test_demo.DemoTest.test_old', err)
+        self.assertIn(f'WARNING {DEMO_FILE}:', err)
+        warning, private = self.repo.read('tmp/loop/iteration-1/proposals/P-1.apply.json')['warnings']
+        self.assertEqual((warning['test'], warning['without_patch'], warning['with_patch']),
+                         ('test_demo.DemoTest.test_old', 'AssertionError: the old fault', 'AssertionError: the old fault'))
+        self.assertEqual(private['file'], DEMO_FILE)
+
     def test_apply_command_reverses_the_patch_after_a_failed_commit(self):
         self.run_change(demo_patch('self.assertTrue(number)'))
         self.failing_hook()
