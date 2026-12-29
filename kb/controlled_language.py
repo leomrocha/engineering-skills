@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import fcntl
+from functools import partial
 import hashlib
 import json
 import os
@@ -14,6 +15,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from resource_store import end_stopped_write  # noqa: E402
+from harness.checks import record_stop, require  # noqa: E402
 
 # The one database file of the project for every snapshot. An earlier program wrote one file DIGEST.sqlite3 for each snapshot, and
 # these files stay readable.
@@ -34,9 +36,7 @@ class Failure(ValueError):
     """Stable diagnostic safe to return without exposing corpus contents."""
 
 
-def require(condition, diagnostic):
-    if not condition:
-        raise Failure(diagnostic)
+require = partial(require, error=Failure)
 
 
 def canonical(value):
@@ -670,6 +670,7 @@ def main():
         IndexError,
         sqlite3.Error,
     ) as exc:
+        record_stop(exc)
         print(
             canonical(
                 {

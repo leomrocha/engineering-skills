@@ -16,10 +16,7 @@ import sys
 import tempfile
 import unicodedata
 
-
-def require(condition, reason):
-    if not condition:
-        raise ValueError(reason)
+from .checks import check_warning, require
 
 
 def unique_object(pairs):
@@ -218,8 +215,9 @@ def project_root():
                 "unverified project runtime helper")
         require(not declared or os.environ.get("ENGINEERING_SKILLS_RUNTIME") == str(runtime),
                 "project runtime identity mismatch")
-        require(json.loads((runtime / "engineering-package.json").read_bytes())["version"]
-                == data["package_version"], "project runtime version mismatch")
+        # TODO: the code after this check must handle the missing value
+        check_warning(json.loads((runtime / "engineering-package.json").read_bytes())["version"]
+                      == data["package_version"], "project runtime version mismatch")
     return actual.parent.parent if actual else Path.cwd().resolve(strict=True)
 
 

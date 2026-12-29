@@ -9,15 +9,11 @@ import math
 import re
 
 from . import flags
+from .checks import require as _check
 
 # An option leads only when its advantage in the score between 0 and 1 is larger. A question can state its own margin.
 MARGIN = 0.05
 MAX_WEIGHTED_GOALS = 8
-
-
-def _check(condition, message):
-    if not condition:
-        raise ValueError(message)
 
 
 def _keyed(rows, name):

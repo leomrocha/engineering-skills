@@ -23,7 +23,7 @@ from unittest.mock import patch
 from test_local_models import Folders, ROOT, SUBJECTS, VectorCase, np, write_model
 from test_search_pages import Case, TOOLS
 import catalog_search
-from harness import local_models, vector_models
+from harness import checks, local_models, vector_models
 from mcp_catalog import CATALOG_TOOLS, catalog_dispatch
 import model_worker
 from resource_mcp import validate_arguments
@@ -227,7 +227,7 @@ class Choice(Folders):
         (self.root / 'text.json').write_text('{')
         for vectors, reason in (('../absent.json', r'^kb\.json names the vector definition \.\./absent\.json, and this file '
                                  'does not exist$'), ('../folder', 'no regular file'), ('../link.json', 'no regular file'),
-                                ('../text.json', 'has a fault'), (str(self.root / 'a.json'), 'not relative'), (5, 'names no'),
+                                ('../text.json', 'has a fault'), (5, 'names no'),
                                 ('', 'names no'), ({'../bridges.sqlite3': '../a.json'}, 'no file name'),
                                 ({'bridges.sqlite3': 5}, 'names no')):
             with self.subTest(vectors=vectors):
@@ -237,6 +237,13 @@ class Choice(Folders):
         (self.folder / 'kb.json').write_text('{')
         with self.assertRaisesRegex(ValueError, r'kb\.json has a fault'):
             self.model()
+
+    def test_an_absolute_path_gives_a_warning_and_the_named_model(self):
+        path = str(self.root / 'a.json')
+        self.declare(path)
+        with checks.collected_warnings() as warnings:
+            self.assertEqual(self.model()['name'], 'demo-bridge-encoder')
+        self.assertIn(f'kb.json names the vector definition {path}, and the path is not relative', warnings[0])
 
     def test_vector_search_off_reads_no_choice(self):
         self.declare('../absent.json')
@@ -1369,7 +1376,7 @@ class FurtherChoice(Folders):
         (self.root / 'text.json').write_text('{')
         for row, reason in ((5, 'names no model'), (None, 'names no model'), ('', 'names no model'), ({}, r'\.model is absent'),
                             (dict(model='a.json', other=1), 'other is no field'), ('absent.json', 'does not exist'),
-                            (str(self.root / 'a.json'), 'not relative'), ('text.json', 'has a fault'), ('nobody', 'unknown vector model'),
+                            ('text.json', 'has a fault'), ('nobody', 'unknown vector model'),
                             (dict(model='a.json', size=100), 'size 100'), (dict(model='a.json', size=True), 'size True'),
                             (dict(model='a.json', full_size=128), 'full_size 128'),
                             *((dict(model='a.json', weight=weight), 'weight is no finite number above 0')

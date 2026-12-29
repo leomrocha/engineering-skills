@@ -11,6 +11,7 @@ import sys
 from threading import Lock
 import traceback
 
+from checks import collected_warnings
 from collection_store import open_collection
 from resource_store import parse_json, read_json
 
@@ -199,7 +200,7 @@ def validate_arguments(name, args, schemas):
             raise ValueError('unsupported detail; use full or references')
 
 
-def tool_result(data):
+def tool_result(data,warnings=()):
     result=dict(content=[dict(type='text',text=json.dumps(data,ensure_ascii=False,allow_nan=False))],
                 structuredContent={'result':data},isError=False)
     search=getattr(data,'search',None)
@@ -210,6 +211,9 @@ def tool_result(data):
     if unread:
         result['content'].append(dict(type='text',text=json.dumps({'copy':unread},ensure_ascii=False,allow_nan=False)))
         result['structuredContent']['copy']=unread
+    if warnings:
+        result['content'].append(dict(type='text',text=json.dumps({'warnings':warnings},ensure_ascii=False,allow_nan=False)))
+        result['structuredContent']['warnings']=warnings
     return result
 
 
@@ -508,7 +512,7 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                     if bundled is None:
                         validate_arguments(name, args, schemas)
                     projection = (lambda data, tool=name: negotiation.finish(tool, data, True)) if versioned else None
-                    with measure_projection(projection):
+                    with measure_projection(projection), collected_warnings() as warnings:
                         data = query(db, name, args)
                     if isinstance(data, Future):
                         data.add_done_callback(
@@ -516,7 +520,7 @@ def serve(db,query,instream=None,outstream=None,schemas=SCHEMAS,*,enabled=None,p
                             send_future(finished, ident, name, span, project, request)
                         )
                         continue
-                    response = tool_result(projection(data) if projection else data)
+                    response = tool_result(projection(data) if projection else data, warnings)
                 except Exception as exc:
                     observed = getattr(exc, "_engsk_observed", False)
                     response = refused_tool(exc, name, requested)
