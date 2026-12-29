@@ -145,6 +145,27 @@ class RecoveryTests(Fixture):
         mixed = self.search('planet carrier', ['plain'], kinds=['media', 'statement'])
         self.assertEqual((mixed['outcome'], causes(mixed)), ('complete', {'unsupported-argument'}))
 
+    def test_a_server_that_ends_a_search_gets_no_further_search_and_another_source_gets_its_steps(self):
+        """One stopped statement started a complete search for each form, and the reply came after many minutes."""
+        ended = dict(outcome='incomplete', index='postgresql', cause='server', reason='the server stopped a statement at its time limit')
+        complete = dict(outcome='complete', index='ready')
+        paths = dict(first='software.sqlite3', second='software.sqlite3')
+        for states, wanted in ((dict(first=ended, second=complete), dict(second='many')), (dict(first=complete, second=complete), dict(first='one', second='many'))):
+            asked = []
+
+            def run(args):
+                alias, = args['sources']
+                asked.append(alias)
+                return dict(sources=[dict(ended if alias == 'first' else complete, kb=alias)], identities=[])
+
+            with closing(sqlite3.connect(self.folder / paths['first'])) as first, closing(sqlite3.connect(self.folder / paths['second'])) as second:
+                reply = search_recovery.recover(dict(first=first, second=second), {}, dict(term='batch import', language='de'),
+                                                [dict(state, kb=name) for name, state in states.items()], [], run, None, seconds=float('inf'))
+            with self.subTest(states=states):
+                self.assertEqual({name: 'one' if asked.count(name) == 1 else 'many' for name in dict.fromkeys(asked)}, wanted)
+                self.assertTrue(any(ended['reason'] in row['reason'] or 'the server ended' in row['reason'] for row in reply['causes'] if row['kb'] == 'first'))
+                self.assertEqual(reply['information'], 'INCOMPLETE')
+
     def test_the_pages_of_the_records(self):
         whole = self.search('coupling', language='fr', recovery_limit=0)['recovery']
         self.assertGreater(whole['page']['total'], 2)

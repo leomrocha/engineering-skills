@@ -433,9 +433,12 @@ class Outage(ServerCase):
         self.server.allow(self.reader, 'slow')
         self.team(statement_seconds=1)
         self.route(collection='slow')
-        state = self.call('search_kbs', term='pool', sources=[SE], page_size=5)['sources'][0]
+        reply = self.call('search_kbs', term='pool', sources=[SE], page_size=5)
+        state = reply['sources'][0]
         self.assertEqual((state['outcome'], state['cause']), ('incomplete', 'server'))
         self.assertIn('statement_seconds', state['reason'])
+        self.assertEqual(reply['recovery']['steps'], [])        # each step is a further search with the same limit
+        self.assertIn('the server ended the search of this source', ' '.join(row['reason'] for row in reply['recovery']['causes']))
 
     def test_a_recall_names_the_copy(self):
         self.route()
