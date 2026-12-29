@@ -53,6 +53,21 @@ class DisclosureTest(unittest.TestCase):
         self.assertEqual(self.produce(payload), payload)
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_a_first_reply_without_a_continuation_keeps_the_evidence_of_the_goals(self):
+        evidence = [dict(reference=dict(kind="case-memory", id="valve"), goals={"g1": dict(eligibility="REFERENCE")})]
+        payload = dict(goal_routes=[dict(request="Plan"), dict(request="Check")], goal_evidence=evidence)
+
+        def reply(**storage):
+            with disclosure.prompt_delivery(live=True), patch.object(disclosure, "_runtime", **storage):
+                return disclosure.render(self.store, self.state, payload, dict, budget=disclosure.hook_limits()[0],
+                                         size=lambda value: len(encode(value)))
+
+        closed = reply(side_effect=ValueError("volatile storage unavailable"))
+        self.assertEqual((closed["continuation_status"], closed["goal_evidence"]), ("unavailable", evidence))
+        opened = reply(return_value=self.root / "continuation.json")
+        self.assertNotIn("goal_evidence", opened)
+        self.assertIn("expand", opened["inventory"]["goal_evidence"])
+
     def test_complete_initial_projection_keeps_optional_details_expandable(self):
         initial = dict(constraints=["Do not implement"], goal_routes=[dict(request="Plan")])
         payload = dict(initial, skill_references=["large source" * 800])

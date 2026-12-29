@@ -299,6 +299,8 @@ def _progressive_reply(store, state, payload, render_reply, scope):
                     and isinstance(row["value"].get("reference"), dict)
                     and (token is None or row["value"]["reference"].get("kind") in (*MANDATORY_KINDS, "decision"))]
         summary.update(recall=required, more_references=len(required) < len(groups["recall"]))
+    if token is None and "goal_evidence" in payload:
+        summary["goal_evidence"] = payload["goal_evidence"]     # Without a token, no later call can give it.
     summary.update(fields)
     if scope["effects"]:
         summary["status"] = fields["continuation_status"]
