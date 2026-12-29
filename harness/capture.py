@@ -472,10 +472,16 @@ def collect(store, *, dispatch=True, accounting=None, before_write=None):
         if _position(log.state, setting, len(raw)) < reached:
             log.state["collected"] = dict(path=place, bytes=reached)
             log.save()
+        return _position(log.state, setting, len(raw))
 
-    open_log(store_position)
+    passed = open_log(store_position)
     result = dict(collected=sum(added.values()), kinds=added, log=str(setting["log"].relative_to(store.project)),
                   waiting=sum(end > reached for _, end in rows))
+    try:
+        if parts := incidents.compress_parts(store, passed):
+            result["compressed_parts"] = parts
+    except (OSError, ValueError) as error:      # The raw part stays, and the next collection tries again.
+        print(f"incident capture gap: compress an event part ({error})", file=sys.stderr, flush=True)
     if conflicts:
         result["conflicts"] = conflicts
     if recovery["delivered"] or recovery["pending"]:

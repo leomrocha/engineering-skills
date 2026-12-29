@@ -422,6 +422,27 @@ class CaptureTests(unittest.TestCase):
         uses = self.launcher("workflow-usage")["uses"]
         self.assertEqual({name: row["calls"] for name, row in uses.items()}, {"recall": 1, "procedure": 1, "record": 1})
 
+    def test_four_processes_write_during_splits_and_the_collector_reads_each_event_once(self):
+        self.script("scripts/eng_sk.py", "capture", "on")
+        program = ("import sys; from harness import incidents; from harness.state import Store; incidents.SPLIT_BYTES = 24_000; "
+                   "s = Store(sys.argv[1]); [print(incidents.emit(s, 'failure.observation', channel='cli', outcome='FAILED', "
+                   "operation=f'step-{sys.argv[2]}-{n}'), flush=True) for n in range(60)]")
+        writers = [subprocess.Popen([sys.executable, "-B", "-c", program, str(self.root), str(number)], cwd=PACKAGE, env=self.env,
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE) for number in range(4)]
+        while any(writer.poll() is None for writer in writers):     # The output of a writer is smaller than its pipe.
+            self.launcher("capture", "collect")
+        replies = [writer.communicate() for writer in writers]
+        self.assertEqual([error for _, error in replies], [""] * 4)
+        sent = [line for output, _ in replies for line in output.split()]
+        self.assertEqual(len(set(sent)), 240)
+        self.assertGreaterEqual(len(list(self.events_file.parent.glob(self.events_file.name + ".0*"))), 2)
+        self.launcher("capture", "collect")
+        self.assertEqual(sorted(row["event_id"] for row in self.entries()), sorted(sent))
+        parts = sorted(path.name for path in self.events_file.parent.glob(self.events_file.name + ".0*"))
+        self.assertTrue(all(name.endswith(".gz") for name in parts), parts)
+        self.assertEqual(self.launcher("capture", "collect")["collected"], 0)
+        self.assertEqual(self.launcher("capture", "status")["waiting"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

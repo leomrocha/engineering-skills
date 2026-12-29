@@ -406,6 +406,76 @@ class IncidentTests(unittest.TestCase):
                 self.configure(True)
                 self.assertIsNotNone(incidents.emit(self.store, "operation", request_id="inspect"))
 
+    def part(self, number, packed=False):
+        return self.log.with_name(f"{self.log.name}.{number:06}" + (".gz" if packed else ""))
+
+    def names(self):
+        return sorted(path.name for path in self.log.parent.iterdir())
+
+    def test_a_full_event_file_becomes_a_part_and_the_stream_keeps_its_bytes(self):
+        with patch.object(incidents, "SPLIT_BYTES", 600):
+            sent = [incidents.emit(self.store, "operation", operation=f"step-{index}") for index in range(9)]
+        self.assertEqual(self.names(), [self.log.name, self.part(1).name, self.part(2).name, self.log.name + ".lock"])
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o600)
+        raw = incidents.read_capture(self.store)
+        self.assertEqual(raw, b"".join(path.read_bytes() for path in (self.part(1), self.part(2), self.log)))
+        first, second = (self.part(number).stat().st_size for number in (1, 2))
+        self.assertEqual(incidents.compress_parts(self.store, first - 1), [])
+        self.assertEqual(incidents.compress_parts(self.store, first), [self.part(1, True).name])
+        self.assertTrue(self.part(2).is_file())
+        self.assertEqual(incidents.compress_parts(self.store, first + second), [self.part(2, True).name])
+        self.assertFalse(self.part(1).exists() or self.part(2).exists())
+        self.assertEqual(incidents.read_capture(self.store), raw)
+        rows, diagnostics = incidents.events(self.store)
+        self.assertEqual(([row["event_id"] for row in rows], diagnostics), (sent, []))
+        self.assertEqual(incidents.compress_parts(self.store, len(raw)), [])
+
+    def test_a_split_that_stopped_ends_at_the_next_event(self):
+        kept = incidents.emit(self.store, "operation", operation="first")
+        rename, calls = os.rename, []
+
+        def stop(*arguments, **options):
+            calls.append(arguments)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return rename(*arguments, **options)
+
+        with patch.object(incidents, "SPLIT_BYTES", 10), patch.object(incidents.os, "rename", side_effect=stop), \
+                self.assertRaises(KeyboardInterrupt):
+            incidents.emit(self.store, "operation", operation="second")
+        self.assertFalse(self.log.exists())
+        later = incidents.emit(self.store, "operation", operation="third")
+        self.assertEqual([row["event_id"] for row in incidents.events(self.store)[0]], [kept, later])
+        self.assertNotIn(self.log.name + ".new", self.names())
+
+    def test_a_reader_delays_the_split_and_loses_no_event(self):
+        first = incidents.emit(self.store, "operation", operation="first")
+        with incidents._event_folder(self.root, "_local/incidents.md", write=False) as (_, _, lock), \
+                patch.object(incidents, "SPLIT_BYTES", 10):
+            incidents.fcntl.flock(lock, incidents.fcntl.LOCK_SH)
+            second = incidents.emit(self.store, "operation", operation="second")
+            self.assertFalse(self.part(1).exists())
+        with patch.object(incidents, "SPLIT_BYTES", 10):
+            third = incidents.emit(self.store, "operation", operation="third")
+        self.assertTrue(self.part(1).is_file())
+        self.assertEqual([row["event_id"] for row in incidents.events(self.store)[0]], [first, second, third])
+
+    def test_a_damaged_or_absent_part_gives_a_diagnostic_and_the_writer_continues(self):
+        with patch.object(incidents, "SPLIT_BYTES", 10):
+            for name in "abc":
+                incidents.emit(self.store, "operation", operation=name)
+        incidents.compress_parts(self.store, 10 ** 9)
+        packed = self.part(1, True)
+        whole = packed.read_bytes()
+        packed.write_bytes(whole[:-12])
+        self.assertIn("damaged part", incidents.events(self.store)[1][0])
+        self.assertIsNotNone(incidents.emit(self.store, "operation", operation="d"))
+        packed.unlink()
+        self.assertIn("is absent", incidents.events(self.store)[1][0])
+        packed.write_bytes(whole)
+        packed.chmod(0o600)
+        self.assertEqual(len(incidents.events(self.store)[0]), 4)
+
 
 if __name__ == "__main__":
     unittest.main()
