@@ -5,6 +5,7 @@ a file; counts of definitions, checked and skipped, and status PARTIAL of quote-
 verify-extraction and the two shares per document of coverage; option values from checks.json and the status
 NONSTANDARD; command gate with the sections source and derived; structure set entity_with_two_names; seeded
 defects of tests/fixtures/ontology_defects.json that gate reports."""
+from contextlib import closing
 from datetime import date
 import hashlib
 import json
@@ -1574,6 +1575,18 @@ class GateTests(GateFixture, unittest.TestCase):
         db = sqlite3.connect(self.db)
         self.assertGreater(db.execute("SELECT count(*) FROM kb_fact WHERE origin='derived'").fetchone()[0], 0)
         db.close()
+
+    def test_a_derived_domain_counts_as_present_and_an_absent_one_stays_a_gap(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            fact = lambda s, p, o: dict(triple=[s, p, o], object_kind='entity', passage_id=P3)
+            ontology.load(db, dict(entities=[dict(entity_id=f'ex:{k}', kind='object_property') for k in ('joins', 'bolts', 'alone')],
+                                   facts=[fact('ex:joins', 'rdfs:domain', 'ex:Node'), fact('ex:joins', 'rdfs:range', 'ex:Node'),
+                                          fact('ex:bolts', 'rdfs:subPropertyOf', 'ex:joins')]))
+            reasoning.reason(db, AS_OF)
+            db.commit()
+        ontology.gate(self.db, self.out, self.inputs)
+        lists = json.loads((self.out / 'defects' / 'source.structure.json').read_text())['lists']
+        self.assertEqual((lists['property_without_domain'], lists['property_without_range']), ([['ex:alone']],) * 2)
 
     def test_the_oops_section_runs_each_pitfall_check_of_the_generic_file(self):
         out = ontology.gate(self.db, self.out, self.inputs)

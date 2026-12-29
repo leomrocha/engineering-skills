@@ -4173,7 +4173,8 @@ def gate(db_path, folder, inputs=None):
     check whose input is missing gets the status ERROR.
 
     Section source: the checks on the asserted facts of the database file, through temporary views (leave_out_derived):
-    closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE),
+    closure, coverage with the verified extraction records, the source sets of structure (SOURCE_STRUCTURE; a domain or a
+    range that reasoning derives counts as present),
     quote_check and support for each document of the map index, and cq with the blocking level
     L1.
     Section derived: the checks on the database file: kb_reasoning_run (the identifier of the last run and
@@ -4244,8 +4245,12 @@ def gate(db_path, folder, inputs=None):
         def closure_record():
             rules = triage.read_rule_set(db_file, inputs.get('rules'))
             return dict(closure(source, rules.pop('rules')), triage_rules=rules)
-        structure_source = lambda: structure_sets(structure(source, values['declaration'], values['upper']),  # noqa: E731
-                                                  SOURCE_STRUCTURE)
+        def structure_source():
+            result = structure(source, values['declaration'], values['upper'])
+            for name in ('property_without_domain', 'property_without_range'):  # db holds the derived facts too
+                absent = {row[0] for row in db.execute(f'SELECT entity_id FROM {name}')}
+                result[name] = _items([row for row in result[name]['items'] if row[0] in absent])
+            return structure_sets(result, SOURCE_STRUCTURE)
         out['source'] = dict(
             closure=run('source', 'closure', closure_record),
             coverage=run('source', 'coverage', coverage_record),
