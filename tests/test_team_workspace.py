@@ -64,6 +64,14 @@ class Board(WorkCase):
         self.assertEqual(self.sql("SELECT count(*) FROM record WHERE workspace=%s", self.space), [(2,)])
         self.assertEqual(workspace.shared(second, "gearbox")["total"], 0)
 
+    def test_a_source_as_a_text_names_its_knowledge_record(self):
+        for text, wanted in (("software-engineering/passage/psg:a#/texts/4", ("software-engineering", "psg:a#/texts/4")), ("seals/st-1", ("seals", "st-1")),
+                             ("engineering/R-SW-LOG", ("engineering", "R-SW-LOG")), ("report 7", None), ("docs/workspace.md", None), ("harness/state.py, line 4", None)):
+            with self.subTest(text):
+                wanted = [] if wanted is None else [dict(zip(("collection", "record"), wanted))]
+                self.assertEqual((workspace.knowledge_sources(dict(sources=[text])), workspace.knowledge_sources(dict(sources=text))), (wanted, wanted))
+        self.assertEqual(workspace.sources_of(dict(sources=None)), [])
+
     def test_a_text_finds_the_records_of_its_object(self):
         first = self.desk("first")
         workspace.send(first, "task", dict(TASK, id="seal"), save=True)
@@ -305,9 +313,12 @@ class Board(WorkCase):
         source = dict(collection="seals", record=f"st-{fixture.SOFTWARE[0][0]}", revision="r1")
         first = self.desk("first")
         workspace.send(first, "decision", dict(id="derived", decision="use seal B", reasons=["the source"], sources=[source]), save=True)
-        workspace.send(first, "decision", dict(id="open", decision="use seal C", reasons=["a test"], sources=["report 7"]), save=True)
-        for role, shown, held in (("reader", ["derived", "open"], []), ("guest", ["open"], ["derived"]), ("lost", ["open"], ["derived"]),
-                                  ("offline", ["open"], ["derived"])):
+        opened = workspace.send(first, "decision", dict(id="open", decision="use seal C", reasons=["a test"], sources=["report 7"]), save=True)
+        self.assertEqual([name for name in opened["missing"] if "sources" in name], ["sources[0].collection", "sources[0].record", "sources[0].revision"])
+        named = workspace.send(first, "decision", dict(id="text", decision="use seal B too", sources=[f"seals/statement/{source['record']}"]), save=True)
+        self.assertEqual([name for name in named["missing"] if "sources" in name], ["sources[0].revision"])
+        for role, shown, held in (("reader", ["derived", "open", "text"], []), ("guest", ["open"], ["derived", "text"]),
+                                  ("lost", ["open"], ["derived", "text"]), ("offline", ["open"], ["derived", "text"])):
             with self.subTest(role):
                 project = self.project("second", *SHARE)
                 profiles = json.loads((project.home / "config/engineering-skills/postgresql.json").read_bytes())["profiles"]
@@ -322,7 +333,7 @@ class Board(WorkCase):
                 project.storage(collections={"notes": dict(route, profile="kb", collection="seals")})
                 store = self.store(project)
                 found = workspace.board(store)
-                self.assertEqual((sorted(row["id"] for row in found["rows"]), [row["id"] for row in found["held"]]), (shown, held), found)
+                self.assertEqual((sorted(row["id"] for row in found["rows"]), sorted(row["id"] for row in found["held"])), (shown, held), found)
                 self.assertEqual("use seal B" in (store.base / workspace.BOARD).read_text(), role == "reader")
                 if held:
                     self.assertIn("seals/", found["held"][0]["reason"])

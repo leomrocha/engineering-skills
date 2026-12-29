@@ -19,6 +19,7 @@ from contextlib import ExitStack, closing, contextmanager, nullcontext, suppress
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import time
@@ -543,10 +544,21 @@ def own_record(state, ident):
     raise ValueError("this project holds no record with this ID")
 
 
-def knowledge_sources(body):
-    """[(place, source)] for each source that names a knowledge record. Another source is a text or a file name."""
+# A knowledge record as a text: COLLECTION/KIND/RECORD, as a search gives it, or COLLECTION/RECORD with the start of a record ID.
+RECORD_TEXT = re.compile(r"([\w.-]+)/(?:(?:statement|passage|fact|resource|media|discovery|rule|private)/(\S+)|((?:psg:|st-|R-|fact-|disc:)\S+))")
+
+
+def sources_of(body):
+    """Each source of a record. A text that names a knowledge record becomes its collection and its record."""
     sources = body.get("sources")
-    return [(place, row) for place, row in enumerate(sources if type(sources) is list else ()) if type(row) is dict and {"collection", "record"} & row.keys()]
+    rows = sources if type(sources) is list else [] if sources in (None, "", {}) else [sources]
+    named = [RECORD_TEXT.fullmatch(row.strip()) if type(row) is str else None for row in rows]
+    return [dict(collection=found[1], record=found[2] or found[3]) if found else row for row, found in zip(rows, named)]
+
+
+def knowledge_sources(body):
+    """Each source that names a knowledge record. Another source is a text or a file name."""
+    return [row for row in sources_of(body) if type(row) is dict and {"collection", "record"} & row.keys()]
 
 
 def prepare(store, kind, value, operation=None):
@@ -561,8 +573,8 @@ def prepare(store, kind, value, operation=None):
     missing = [name for name in FIELDS[kind] if body.get(name) in (None, "", [], {})]
     if kind in ("task", "handoff") and type(body.get("artifact")) is dict and not body["artifact"].get("revision"):
         missing.append("artifact.revision")
-    for place, row in knowledge_sources(body):
-        missing += [f"sources[{place}].{name}" for name in SOURCE if row.get(name) in (None, "")]
+    for place, row in enumerate(sources_of(body)):
+        missing += [f"sources[{place}].{name}" for name in SOURCE if type(row) is not dict or row.get(name) in (None, "")]
     content = digest([kind, ident, body])
     ident, operation = ident or f"{kind}-{content[:24]}", operation or f"operation-{content[:24]}"
     for name, text in (("id", ident), ("operation", operation)):
@@ -648,7 +660,7 @@ def source_reader(store):
             return reason
 
         def refused(body):
-            for _, row in knowledge_sources(body):
+            for row in knowledge_sources(body):
                 name = f"{row.get('collection')}/{row.get('record')}"
                 if not all(type(row.get(key)) is str for key in ("collection", "record")):
                     return f"the source {name} names no complete record"
@@ -755,7 +767,6 @@ def texts_of(value):
 def matching(rows, text):
     """The rows that hold each word of a text at the start of a word, and then the rows that name its object, as eng_sk recall compares
     them. A row gets the reason in match. The copy of the board needs this search without a server, so both forms use it."""
-    import re
     from harness.operations import request_names
     from harness.state import PassageMatch
     words = [re.compile((r"(?<!\w)" if re.match(r"\w", word) else "") + re.escape(word)) for word in text.casefold().split()]
