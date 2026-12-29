@@ -701,6 +701,21 @@ class Replay(unittest.TestCase):
             ontology.load(db, dict(occurrences=[dict(occurrences[0], meaning_id='A')]))
             self.assertEqual(ontology.closure(db)['pending_context']['count'], 0)
 
+    def test_a_later_reason_replaces_the_review_of_an_occurrence_and_keeps_the_earlier_one(self):
+        with closing(test_ontology.new_db()) as db:
+            row = dict(passage_id='psg:TEST-OD101-S3', start_offset=0, end_offset=4, method='pattern', language='en',
+                       written_form='term', candidate_meaning_ids=[])
+            read = "SELECT reason FROM src_occurrence_review"
+            ontology.load(db, {'occurrences': [row]})
+            for reason in ('The passage names a period of time.', 'The passage names a school term.'):
+                ontology.load(db, {'occurrences': [dict(row, review_reason=reason)]})
+                self.assertEqual(db.execute(read).fetchall(), [(reason,)])
+            ontology.load(db, {'occurrences': [row]})
+            self.assertEqual(db.execute(read).fetchall(), [('The passage names a school term.',)])
+            history = db.execute("SELECT record FROM hist_record_withdrawal WHERE table_name='src_occurrence_review'")
+            self.assertEqual({json.loads(record)['reason'] for record, in history},
+                             {'unresolved', 'The passage names a period of time.'})
+
     def test_review_withdrawal_form_change_and_migration(self):
         import test_ontology_iteration4
         with closing(test_ontology_iteration4.old_layer()[0]) as db:

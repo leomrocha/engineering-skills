@@ -1861,7 +1861,15 @@ def _occurrence_review(db, occurrence, oid, fid):
     reason = occurrence.get('review_reason', state)
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError('review_reason must contain text')
-    insert_legacy(db, 'src_occurrence_review', (oid, json.dumps(candidates), state, reason))
+    row = (oid, json.dumps(candidates), state, reason)
+    stored = db.execute('SELECT occurrence_id,candidate_meaning_ids,review_state,reason FROM src_occurrence_review '
+                        'WHERE occurrence_id=?', (oid,)).fetchone()
+    if stored is not None and tuple(stored) != row:
+        if 'review_reason' not in occurrence:       # a repeated search gives no reason and removes none
+            return _skip(db, 'src_occurrence_review') if hasattr(db, 'skipped') else None
+        _withdraw_row(db, 'src_occurrence_review', 'occurrence_id=?', [oid], 'a later review of the occurrence',
+                      date.today().isoformat())
+    insert_legacy(db, 'src_occurrence_review', row)
 
 
 # The lists of a load file in load order: a list comes after each list that its records name.
