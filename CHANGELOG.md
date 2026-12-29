@@ -18,7 +18,7 @@
 - The trial copy of a correction holds [no settings file](kb/IMPROVEMENT-LOOP.md) `.env` or `.env.*`, so a tracked `.env` stops no test of a correction.
 - A test or a script that starts from the source files of a project with an installed runtime writes [no event and no entry](docs/harness.md#capture-workflow-evidence) into the project log.
 - DreamOn takes [the bug with the highest level](docs/harness.md#level-of-a-bug) first. One helper gives each cause a level with a reason and a source, and `/eng_sk_dreamon level` changes it. The [bug log](docs/harness.md#bug-log-of-the-project) of a project is an input of DreamOn, and a finding without its source leaves the queue.
-- Each writer of the log stores [no private line](docs/harness.md#capture-workflow-events) in the project log.
+- Each writer of the log stores [no private line](docs/harness.md#capture-workflow-events) in the project log, also in the identifiers `event_id`, `case` and `refs`. One long word holds no write.
 - The record and the status of DreamOn [name each tool that worked](docs/harness.md#names-of-the-dreamon-tools) with its time, input and result. Only `/eng_sk_dreamon run` has the name DreamOn run.
 - `status` names a DreamOn run that waits for another tool, and `stop` ends this run before its start.
 - A stopped installation of a commit returns to the version before. A stop signal waits for the end of the step that writes the project runtime.

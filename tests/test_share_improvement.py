@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from harness.commit_service import ACTOR, identity
@@ -141,6 +142,32 @@ class ShareTests(unittest.TestCase):
         self.assertEqual(row['text'].splitlines()[0], 'The pump stops at 40 bar.')
         self.assertEqual(row['text'].splitlines()[-2:], ['The report names no password in its text.', 'The file ~/pump.py:12 holds the limit.'])
         self.assertEqual((row['cause'], row['event_id']), ('The limit is absent', 'e1'))
+
+    def test_an_identifier_of_the_project_log_holds_no_private_text(self):
+        (Path(self.env['HOME']) / '.gitconfig').write_text('[user]\n\tname = Marga Quillfeather\n')
+        logbook, secret, address = SKILL / 'logbook.py', 'violet-' + 'tractor', 'marga' + '@plant-otter.org'
+        self.call(self.project / 'log', 'init', program=logbook)
+        rows = [dict(author='tester', kind='finding', text=text, case=case, event_id=ident, refs=dict(request=request, action=['kb/load.py:3']))
+                for text, case, ident, request in (
+                    ('One', address, 'e1', f'pass' + f'word: {secret}'), ('Two', address, address + '-2', 'Marga Quillfeather'),
+                    (f'Run mysql -p{secret} again', 'pump-limit', 'e3', 'request-7'))]
+        for row in rows:
+            self.call(self.project / 'log', 'append', program=logbook, data=json.dumps(row))
+        stored = (self.project / 'log' / 'segment-00000001.jsonl').read_text()
+        state = ''.join(path.read_text() for path in (self.project / 'log').glob('*.json'))
+        for private in (secret, address, 'Quillfeather'):
+            self.assertNotIn(private, stored + state)
+        first, second, third = map(json.loads, stored.splitlines())
+        self.assertEqual(first['case'], second['case'])         # Two entries of one case stay one case.
+        self.assertNotEqual(first['refs']['request'], second['refs']['request'])
+        self.assertEqual((third['case'], third['event_id'], third['refs']), ('pump-limit', 'e3', rows[2]['refs']))
+
+    def test_one_long_word_holds_no_entry(self):
+        for part in ('a', 'ab-', 'a1.', '/a'):
+            with self.subTest(part=part):
+                started = time.monotonic()
+                share.without_private(dict(text=part * (200000 // len(part))), self.project)
+                self.assertLess(time.monotonic() - started, 10)
 
     def test_a_reviewed_change_gives_a_patch_a_text_and_a_private_receipt(self):
         reply = self.write()

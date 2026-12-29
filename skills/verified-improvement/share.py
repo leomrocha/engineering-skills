@@ -56,7 +56,7 @@ UNSPACED = ('\u0e00-\u0fff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u30ff\u
 LINE_FORMS = (
     ('path', re.compile(r'(?<![\w-])-[A-Za-z]+/(?:Users|home|root|private|Volumes|var/folders)/')),  # An option such as -I before a path.
     ('path', re.compile(r'(?<![\w\\])(?:\\\\[A-Za-z][\w.$-]+\\[\w.$-]+|\\{4}[A-Za-z][\w.$-]+\\\\[\w.$-]+)')),  # A share of a server.
-    ('network address', re.compile(r'(?<![\w.@/-])(?:(?:[a-z0-9-]+\.)+(?:internal|lan|corp|intranet)|[a-z0-9-]*[0-9-][a-z0-9-]*\.local)(?![\w(-]|\.\w)', re.I)),
+    ('network address', re.compile(r'(?<![\w.@/-])(?:(?:[a-z0-9-]+\.)+(?:internal|lan|corp|intranet)|(?=[a-z]*[0-9-])[a-z0-9-]+\.local)(?![\w(-]|\.\w)', re.I)),
     ('secret', re.compile(r'\beyJ[\w-]{8,}\.[\w-]{8,}\.')),  # A JSON web token.
 )
 NETWORK_6 = re.compile(r'(?<![\w:.])(?:[23][0-9a-f]{3}|f[c-f][0-9a-f]{2}):[0-9a-f:]+(?!\w)', re.I)
@@ -173,12 +173,14 @@ def private_text(files, project, terms=()):
 
 
 WITHHELD = '[withheld: private text]'
-KEPT_FIELDS = ('event_id', 'case', 'same_cause_as', 'refs', 'date')     # A program compares these identifiers.
+KEPT_FIELDS = ('same_cause_as', 'date')        # The logbook permits no free text in these two fields.
+IDENTIFIERS = ('event_id', 'case', 'refs')      # A program compares these values.
 
 
 def without_private(event, project):
     """Return a log entry without its private lines. A path below the home folder starts with ~, and each other private line
-    gets the text WITHHELD. The other lines stay. An ImportError names the absent privacy functions of the package."""
+    gets the text WITHHELD. The other lines stay. An identifier with private text becomes a digest, so equal identifiers
+    stay equal and different ones stay different. An ImportError names the absent privacy functions of the package."""
     if not (ROOT / 'harness/dreamon_evidence.py').is_file():
         raise ImportError('harness/dreamon_evidence.py is absent')
     if str(ROOT) not in sys.path:
@@ -187,7 +189,7 @@ def without_private(event, project):
     from harness.library import LOCAL, OWN
     # A sentence that only names a secret holds no value.
     given = re.compile(SECRET + r"""["'`]?\s*(?:[:=]|(?:is|are|was|were)\b)\s*\S|"""
-                       + SECRET.removeprefix('(?i)') + r"""\s+(?=\S*\d)\S{8}""")
+                       + SECRET.removeprefix('(?i)') + r"""\s+(?=\S*\d)\S{8}|\bmysql\w*\s(?:.*\s)?-p\S""")
     home, texts = re.compile(re.escape(str(Path.home())) + r'(?![\w.-])'), []
 
     def visit(value, change):
@@ -201,8 +203,11 @@ def without_private(event, project):
         texts.append(home.sub('~', text))
         return text
 
-    open_fields = {key: value for key, value in event.items() if key not in KEPT_FIELDS}
+    open_fields = {key: value for key, value in event.items() if key not in KEPT_FIELDS + IDENTIFIERS}
     visit(open_fields, collect)
+    identifiers = {key: event[key] for key in IDENTIFIERS if key in event}
+    first = len(texts)
+    visit(identifiers, collect)
     # A path of the project says where the fault is. The review of an extract decides on a network address.
     places = (LOCAL, OWN, 'the name of the project folder', 'a network address')
     found = {(int(row['file']), row['line']) for row in private_text(
@@ -213,8 +218,11 @@ def without_private(event, project):
         hidden = {line for place, line in found if place == index} | protected_lines(lines)
         cleaned.append('\n'.join(WITHHELD if number in hidden or given.search(line) else line
                                  for number, line in enumerate(lines, 1)))
+    for index in range(first, len(texts)):
+        if cleaned[index] != texts[index]:
+            cleaned[index] = 'withheld-' + digest(texts[index].encode())[:16]
     rest = iter(cleaned)
-    return {**event, **visit(open_fields, lambda text: next(rest))}
+    return {**event, **visit(open_fields, lambda text: next(rest)), **visit(identifiers, lambda text: next(rest))}
 
 
 def refuse_private(files, project, terms, accept):

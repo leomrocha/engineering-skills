@@ -15,7 +15,8 @@ PATTERNS = (
     ('path', r'(?<![\w/])~/[^\s"\'<>)]*'),
     ('path', r'\b[A-Za-z]:\\{1,2}[\w.][^\s"\'<>)]*'),
     ('path', r'\bfile:/{1,3}[^\s"\'<>)]+'),
-    ('email address', r'[\w.+-]+@(?!(?:[\w-]+\.)*(?:example\.(?:com|org|net)|invalid|test)\b)[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}'),
+    # The start at a word boundary keeps the time linear for one long word.
+    ('email address', r'(?<![\w.+-])[\w.+-]+@(?!(?:[\w-]+\.)*(?:example\.(?:com|org|net)|invalid|test)\b)[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}'),
     ('network address', r'(?<![\d.])(?!127\.|0\.0\.0\.0|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.)'
                         r'(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]*\d)'),
     ('network address', r'\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b'),
