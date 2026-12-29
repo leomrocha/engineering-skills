@@ -17,7 +17,7 @@ LOGBOOK = PACKAGE / "skills/verified-improvement/logbook.py"
 class CaptureTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
+        self.addCleanup(self.remove, temporary)
         home = Path(temporary.name).resolve()
         self.root = home / "plant"
         self.root.mkdir()
@@ -25,6 +25,15 @@ class CaptureTests(unittest.TestCase):
         self.env.update(HOME=str(home), XDG_STATE_HOME=str(home / "state"), XDG_CONFIG_HOME=str(home / "config"))
         self.config = self.root / ".engineering-skills/capture.json"
         self.events_file = self.root / "_local/workflow-evidence.md"
+
+    def remove(self, temporary):
+        """A collection that a command started as its own process can still write a file during the removal."""
+        for _ in range(200):
+            try:
+                return temporary.cleanup()
+            except OSError:
+                time.sleep(.05)
+        temporary.cleanup()
 
     def script(self, name, *arguments, text=None, code=0):
         result = subprocess.run([sys.executable, "-B", str(PACKAGE / name), *map(str, arguments)], cwd=self.root, env=self.env,
