@@ -48,6 +48,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
+from checks import record_stop  # noqa: E402
 from file_cache import file_stamp, file_value, same_file, store, stored_path  # noqa: E402
 
 # The default page. No evidence supports a smaller one: expected rules stood behind position 5,000 of 10,457.
@@ -1031,6 +1032,7 @@ def main(argv=None):
         try:
             result = build_vectors(a.db, rules)
         except ValueError as error:
+            record_stop(error)
             parser.exit(1, f'{error}\n')
     elif a.task is None:
         parser.error('a search needs the file of the task')
@@ -1052,6 +1054,7 @@ def main(argv=None):
             result = search(rules, Path(a.task).read_text(encoding='utf-8'), answers, vectors, name=model, show=a.show,
                             start=a.start, page_size=a.page_size, conditions=a.conditions, order=a.order)
         except ValueError as error:
+            record_stop(error)
             parser.exit(2, f'{error}\n')
         result['vectors'] = reason
         shown = [dict(rule, id=rule['rule_id']) for row in result.get('entries', ()) for rule in row['rules']]

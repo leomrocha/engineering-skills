@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 sys.path.insert(0, str(ROOT / 'tests'))
 import annotation_schema
+import checks
 import discovery
 import load_sources
 import ontology
@@ -884,6 +885,7 @@ class Replay(unittest.TestCase):
         self.assertIn('logic for discrete event control', candidates(5))
         self.assertNotIn('logic for discrete event control', candidates(4))
         self.assertIn('discrete event', candidates(4))
-        with self.assertRaisesRegex(ValueError, 'max_words'):
-            candidates(33)
+        with checks.collected_warnings() as warnings:
+            self.assertEqual(candidates(33), candidates(32))
+        self.assertIn('max_words must be between 1 and 32', warnings[0])
         self.assertEqual(len(passages._japanese_grams('建築 ' * 1021)['建築']['offsets']), 1021)

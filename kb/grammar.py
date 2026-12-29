@@ -32,6 +32,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resource_model
+from checks import record_stop
 from resource_store import parse_json, read_json
 import units
 sys.path.append(str(Path(__file__).resolve().parents[1]))
@@ -1659,6 +1660,7 @@ def main(argv=None):
     try:
         text = encode(_run(_arguments(argv)))
     except Refusal as error:
+        record_stop(error)
         print(' '.join(str(error).split()), file=sys.stderr)
         return 2
     sys.stdout.buffer.write(text.encode('utf-8', 'backslashreplace') + b'\n')

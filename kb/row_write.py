@@ -21,6 +21,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from checks import record_stop
+
 TIME_COLUMNS = ('_created_at', '_last_updated_at')
 TIME_COLUMN_EXCLUDED_TABLES = frozenset({'discovery_source', 'discovery_record'})
 # The rows that an overwrite replaced (kb/one_database.py). They are no present content: no merge and no comparison reads them.
@@ -160,5 +162,6 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

@@ -41,6 +41,7 @@ sys.path[:0] = [entry for entry in (str(PACKAGE), str(PACKAGE / 'kb')) if entry 
 import engine_loop
 import improve
 import loop_statistics
+from checks import record_stop
 from loop_statistics import relative
 
 logbook = engine_loop.logbook
@@ -1176,8 +1177,10 @@ def main(argv=None):
             refuse(f'--root {a.root}: no root folder of a Git repository')
         code, reply = dict(list=command_list, run=command_run)[a.command](root, improve.out_dir(root, a.out), a)
     except improve.Refusal as refusal:
+        record_stop(refusal)
         code, reply = 2, dict(status='refused', cause='; '.join(refusal.messages))
     except (Stop, OSError, ValueError, KeyError, TypeError) as error:
+        record_stop(error)
         code, reply = 1, dict(status='stopped', cause=f'{type(error).__name__}: {error}')
     print(json.dumps(reply, ensure_ascii=False))
     return code

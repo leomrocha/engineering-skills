@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from checks import record_stop  # noqa: E402
 from collection_store import lock_wait, name_unread  # noqa: E402
 import discovery  # noqa: E402
 import extract  # noqa: E402
@@ -477,6 +478,7 @@ def main(argv=None):
                                        page_number=args.page)
         print(_json(result))
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as error:
+        record_stop(error)
         parser.exit(2, f"ocr: {error}\n")
 
 

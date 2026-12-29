@@ -14,6 +14,8 @@ from pathlib import Path
 import sqlite3
 import sys
 
+from checks import record_stop
+
 
 def entity_lines(db):
     """The lines of entities.jsonl from an open connection."""
@@ -54,5 +56,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

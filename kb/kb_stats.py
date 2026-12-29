@@ -22,6 +22,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
+from checks import check_warning, record_stop
 from collection_store import Attempt, Storage, StoreFault
 from catalog_search import file_token
 import kb_stats_readers as readers
@@ -222,9 +223,10 @@ def collect(*, mode='fast', db=None, paths=(), project=None, config=None, data_r
         entries = inventory(scope, db)
     names = {entry['alias'] for entry in entries}
     unknown = sorted(set(db or ()) - names)
-    if unknown:
-        raise ValueError('unknown alias: ' + ', '.join(unknown))
     selected = [entry for entry in entries if db is None or entry['alias'] in db] + explicit
+    if unknown and not selected:
+        raise ValueError('unknown alias: ' + ', '.join(unknown))
+    check_warning(not unknown, 'unknown alias: ' + ', '.join(unknown))
 
     collections, stores, identities, digests = [], {}, {}, {}
     interrupted = False
@@ -758,6 +760,7 @@ def main(argv=None):
         try:
             result = database_copies(folders=args.folders, paths=args.path, project=args.project, config=args.config, data_root=args.data_root)
         except (ValueError, OSError) as error:
+            record_stop(error)
             print(f'kb-stats: {error}', file=sys.stderr)
             return USAGE
         sys.stdout.write((json.dumps(result, ensure_ascii=False, indent=2) if args.json else copies_text(result)) + '\n')
@@ -781,6 +784,7 @@ def main(argv=None):
             code = INTERRUPTED if result['scope']['interrupted'] else INCOMPLETE if open_rows else OK
         folder = None if args.no_save else save(result, args.output)
     except (ValueError, OSError) as error:
+        record_stop(error)
         print(f'kb-stats: {error}', file=sys.stderr)
         return USAGE
     except KeyboardInterrupt:

@@ -219,6 +219,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
 import error_document  # noqa: E402
+from checks import record_stop  # noqa: E402
 from one_database import log_file, readable_database  # noqa: E402
 import paths  # noqa: E402
 import settings  # noqa: E402
@@ -4219,4 +4220,5 @@ if __name__ == "__main__":
         else:
             print(json.dumps({"sequences": plan(args.out, args.short_pdf_pages)}))
     except (OSError, ValueError, KeyError) as error:
+        record_stop(error)
         raise SystemExit(json.dumps({"error": str(error)}))

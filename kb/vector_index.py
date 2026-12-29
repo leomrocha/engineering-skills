@@ -35,6 +35,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
+from checks import record_stop
 from collection_store import lock_wait, name_unread
 import embedding
 import search_index
@@ -763,6 +764,7 @@ def main(argv=None):
     try:
         result = run(args)
     except ValueError as error:
+        record_stop(error)
         parser.exit(1, f'{error}\n')
     print(json.dumps(result, ensure_ascii=False, indent=1))
 

@@ -37,6 +37,8 @@ import re
 import sys
 import unicodedata
 
+from checks import record_stop
+
 PREDICATES = {'subclass': 'rdfs:subClassOf', 'broader': 'skos:broader', 'part': 'dcterms:hasPart',
               'requires': 'dcterms:requires', 'type': 'rdf:type', 'related': 'dcterms:relation'}
 KINDS = ('class', 'concept', 'individual')
@@ -384,5 +386,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError) as error:
+        record_stop(error)
         print(json.dumps({'error': f'{type(error).__name__}: {error}'}), file=sys.stderr)
         sys.exit(2)

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
 import kb_stats_readers as readers
+from checks import record_stop
 
 FORMAT, VERSION = 'duplicate-content', 1
 EXAMPLES = 100
@@ -304,6 +305,7 @@ def main(argv=None):
     try:
         result = report(args.file, args.examples)
     except (readers.StoreError, OSError) as error:
+        record_stop(error)
         print(f'duplicate_content: {error}', file=sys.stderr)
         return 3
     sys.stdout.write(json.dumps(result, ensure_ascii=False, indent=1) + '\n' if args.json else text(result))

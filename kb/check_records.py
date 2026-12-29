@@ -45,6 +45,7 @@ import unicodedata
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reasoning  # noqa: E402
 import units  # noqa: E402
+from checks import record_stop  # noqa: E402
 
 TABLES = {'namespaces': 'kb_namespace', 'passages': 'src_source_passage', 'domains': 'kb_domain',
           'entities': 'kb_entity', 'meanings': 'kb_meaning', 'forms': 'kb_meaning_form',
@@ -747,5 +748,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError) as error:
+        record_stop(error)
         print(json.dumps({'error': f'{type(error).__name__}: {error}'}), file=sys.stderr)
         sys.exit(2)

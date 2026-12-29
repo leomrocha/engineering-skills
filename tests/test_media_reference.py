@@ -19,6 +19,7 @@ from media_access import byte_range,open_scoped_media
 from mcp_catalog import capabilities,catalog_dispatch
 from media_reference import add_reference,main,normalize,safe_relative_path,safe_url
 import acquire
+import checks
 import load_sources
 
 
@@ -291,9 +292,17 @@ class MediaReferenceTests(unittest.TestCase):
           'canonical_uri':'https://dbpedia.org/resource/Example_record'}
         self.assertTrue(add_reference(self.db,dbpedia,self.media_root)['media_reference_id'])
 
-    def test_invalid_mime_time_page_and_region_values_fail_before_writes(self):
+    def test_another_mime_type_or_time_form_keeps_the_reference_with_a_warning(self):
+        for fields,message in ((dict(mime_type='text/html'),'mime_type does not match media_type'),
+                               (dict(observed_at='2026-02-30T10:00:00Z'),'observed_at must be an ISO 8601 timestamp')):
+            self.db.execute('DROP TABLE IF EXISTS media_reference')
+            with self.subTest(message=message),checks.collected_warnings() as warnings:
+                result=add_reference(self.db,{**self.reference,**fields},self.media_root)
+                self.assertIn(message,warnings[0])
+                self.assertEqual({name:media_record(self.db,result['media_reference_id'])[name] for name in fields},fields)
+
+    def test_invalid_time_page_and_region_values_fail_before_writes(self):
         invalid=[
-          ({**self.reference,'mime_type':'text/html'},'does not match'),
           ({**self.reference,'duration_ms':-1},'duration_ms'),
           ({**self.reference,'segments':[{'segment_type':'chapter','text':'bad','start_ms':900,'end_ms':100}]},'segment times'),
           ({**self.reference,'segments':[{'segment_type':'page','text':'bad','page_number':0}]},'page_number'),

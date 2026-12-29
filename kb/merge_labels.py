@@ -26,6 +26,8 @@ import re
 import sqlite3
 import sys
 
+from checks import record_stop
+
 GENERIC_FORMS = ('inflection', 'misspelling')
 
 
@@ -233,5 +235,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': f'{type(error).__name__}: {error}'}), file=sys.stderr)
         sys.exit(2)

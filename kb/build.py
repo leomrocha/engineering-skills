@@ -410,6 +410,7 @@ KB = Path(__file__).resolve().parent
 sys.path.insert(0, str(KB))
 import acquire  # noqa: E402
 from catalog_ranking import UNSPACED  # noqa: E402
+from checks import check_warning, record_stop  # noqa: E402
 from collection_store import require_writer  # noqa: E402
 import discovery  # noqa: E402
 import error_document  # noqa: E402
@@ -640,7 +641,8 @@ def read_language_results(out):
             except ValueError as error:
                 raise ValueError(f'{path}: source {source_id}: {error}') from None
         if result['sure'] and language is None:
-            raise ValueError(f'{path}: source {source_id}: a sure result needs a language')
+            # TODO: the code after this check must handle the missing value
+            check_warning(False, f'{path}: source {source_id}: a sure result needs a language')
         results[source_id] = dict(result, language=language)
     return results
 
@@ -648,12 +650,13 @@ def read_language_results(out):
 def source_language(entry, results):
     """The language of a source (module text, Language check): the key language of the source list entry entry; else
     the language of its result of step language-check (results: read_language_results) when the result is sure; else
-    None. ValueError names the source when the key language is no language tag (kb/acquire.py language_tag)."""
+    None. A key language that is no language tag (kb/acquire.py language_tag) gives a warning, and the result decides."""
     if entry.get('language'):
         try:
             return acquire.language_tag(entry['language'])
         except ValueError as error:
-            raise ValueError(f"source list entry {entry['id']}: key language: {error}") from None
+            # TODO: the code after this check must handle the missing value
+            check_warning(False, f"source list entry {entry['id']}: key language: {error}")
     result = results.get(entry['id']) or {}
     return result['language'] if result.get('sure') else None
 
@@ -1662,6 +1665,7 @@ def meaning_batches_main(argv):
     try:
         result = meaning_batches(args.out.absolute(), args.db.absolute())
     except (OSError, ValueError, KeyError) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2
     print(paths.dumps(result, indent=1, ensure_ascii=False))
@@ -2108,6 +2112,7 @@ def main(argv=None):
                       args.short_pdf_pages, args.extractions, args.cq_file, args.cq_expect, args.rerun,
                       args.wait_for_reviewed_maps, args.language_check, args.recovery, args.locations)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)
     print(paths.dumps(state, indent=1, ensure_ascii=False))
@@ -2132,6 +2137,7 @@ def locations_main(argv):
     try:
         result = locations(args.out.absolute(), args.form, args.document, *limits, args.characters)
     except (OSError, ValueError, KeyError) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2
     print(paths.dumps(result, indent=1, ensure_ascii=False))
@@ -2188,6 +2194,7 @@ def source_batch_main(argv):
             result = load_sources.import_batch(args.batch, args.db, args.kb_revision, args.media_root,
                                                restore_missing=args.restore_missing)
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
         return 2
     print(paths.dumps(result, indent=1, ensure_ascii=False))

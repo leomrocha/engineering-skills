@@ -83,6 +83,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import record_stop  # noqa: E402
 from collection_store import name_unread  # noqa: E402
 import marks  # noqa: E402
 import one_database  # noqa: E402
@@ -465,6 +466,7 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:  # Each error gives the exit code 2 of the module text.
+        record_stop(error)
         print(json.dumps({'error': f'{type(error).__name__}: {error}' if not isinstance(
             error, (OSError, ValueError, sqlite3.Error)) else str(error)}), file=sys.stderr)
         sys.exit(2)

@@ -1,6 +1,7 @@
 """Offline evidence search, append-only import and deterministic rule replay.
 
 Every command needs --db FILE; build also needs --seed FILE. No command has a default database file."""
+from checks import record_stop
 from relational import build, migrate, records, save_run
 from resource_store import public_only, verify_common
 from row_write import TIME_COLUMNS
@@ -154,5 +155,6 @@ if __name__=='__main__':
     try:
         main()
     except (OSError,ValueError,sqlite3.Error,KeyError,TypeError) as error:
+        record_stop(error)
         print(json.dumps({'error':str(error)}),file=sys.stderr)
         sys.exit(2)

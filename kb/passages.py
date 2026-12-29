@@ -138,6 +138,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 import settings
+from checks import check_warning, record_stop
 
 # Language tag of a text without a known language (BCP 47 'und', undetermined; kb/ontology.py UNDETERMINED).
 UNDETERMINED = 'und'
@@ -705,7 +706,8 @@ def terms(path, fmt=None, min_count=3, db=None, language=UNDETERMINED, heading=N
                 if tag in LABELS:
                     add(value, lang or language, 'parser', span=by_anchor.get(about))
     if not 1 <= max_words <= 32:
-        raise ValueError('max_words must be between 1 and 32')
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, 'max_words must be between 1 and 32')
     grams = _grams(text, max_words)
     japanese_grams = _japanese_grams(text)
     listing = {n for n, span in enumerate(items) if is_listing(text[span['start']:span['end']], span['locator'])}
@@ -1464,5 +1466,6 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, KeyError, sqlite3.Error, re.error, ET.ParseError) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

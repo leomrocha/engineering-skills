@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kb'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
+import checks  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
 import rdfimport  # noqa: E402
@@ -469,8 +470,9 @@ class DefinitionLanguageOrderTests(unittest.TestCase):
         self.assertEqual(self.sources, {'ed:SRC-FR': 'fr'})
         self.assertEqual(ontology.source_list_languages(None), {})
         self.source_list.write_text(json.dumps(dict(id='SRC-FR', path='fr.txt', language='fr_FR')) + '\n')
-        with self.assertRaisesRegex(ValueError, 'SRC-FR'):
-            ontology.source_list_languages(self.source_list)
+        with checks.collected_warnings() as warnings:
+            self.assertEqual(ontology.source_list_languages(self.source_list), {})
+        self.assertIn('SRC-FR: key language', warnings[0])
 
     def test_each_step_of_the_order(self):
         db = source_db()

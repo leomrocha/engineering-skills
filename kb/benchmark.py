@@ -114,6 +114,7 @@ sys.path.insert(0, str(ROOT / 'kb'))
 import ontology  # noqa: E402
 import owl2rl  # noqa: E402
 from catalog_ranking import UNSPACED_SCRIPT  # noqa: E402
+from checks import record_stop  # noqa: E402
 from collection_store import name_unread  # noqa: E402
 import passages  # noqa: E402
 import reasoning  # noqa: E402
@@ -1650,5 +1651,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, sqlite3.Error, json.JSONDecodeError) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

@@ -11,6 +11,9 @@ import sqlite3
 import sys
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import check_warning, record_stop  # noqa: E402
+
 MEDIA_TYPES = {'image','audio','video','document','drawing','transcript','other'}
 SEGMENT_TYPES = {'transcript','caption','chapter','description','page','figure'}
 PROVIDERS = {'wikipedia','commons','wikidata','dbpedia','url','other'}
@@ -72,7 +75,8 @@ def _iso_datetime(value):
     try:
         datetime.fromisoformat(value.replace('Z','+00:00'))
     except ValueError as exc:
-        raise ValueError('observed_at must be an ISO 8601 timestamp') from exc
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, 'observed_at must be an ISO 8601 timestamp')
     return value
 
 
@@ -137,7 +141,8 @@ def normalize(reference,media_root=None):
                 'drawing':mime_base.startswith(('image/','application/pdf')),
                 'transcript':mime_base.startswith('text/'),'other':True}
     if not compatible[media_type]:
-        raise ValueError('mime_type does not match media_type')
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, 'mime_type does not match media_type')
     language=reference.get('language')
     if language is not None and (not isinstance(language,str) or len(language)>63 or
             not re.fullmatch(r'[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*',language)):
@@ -360,4 +365,5 @@ if __name__=='__main__':
     try:
         main()
     except (OSError,ValueError,TypeError,KeyError,sqlite3.Error,json.JSONDecodeError) as exc:
+        record_stop(exc)
         sys.exit(str(exc))

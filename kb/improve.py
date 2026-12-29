@@ -492,6 +492,7 @@ import time
 
 import benchmark
 import build
+from checks import record_stop
 from collection_store import name_unread
 import loop_custody
 import loop_sandbox
@@ -6333,6 +6334,7 @@ def main(argv=None, root=ROOT, steps=None, env=None):
     try:
         root, argv = root_option(argv, root)
     except Refusal as refusal:
+        record_stop(refusal)
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
     if argv[:1] == ['targets']:
@@ -6359,6 +6361,7 @@ def main(argv=None, root=ROOT, steps=None, env=None):
         with only_call(out):
             return run_files(a, root, out, steps, env)
     except Refusal as refusal:
+        record_stop(refusal)
         print('\n'.join(refusal.messages), file=sys.stderr)
         return 2
 

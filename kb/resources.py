@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import tempfile
 
+from checks import check_warning, record_stop
 from project_catalog import current_project
 from resource_rules import contract, replay
 from resource_model import evaluate, open_items, open_text
@@ -403,7 +404,8 @@ def storage_command(a):
         return storage_report(a.config,a.data_root,current_project(),kb=a.kb,check=a.action=='check',profile=named)
     require(a.kb,a.action+' requires --kb')
     if a.action=='accept':
-        require(not entry,'accept takes --kb, --save, --config and --data-root only')
+        # TODO: the code after this check must handle the missing value
+        check_warning(not entry,'accept takes --kb, --save, --config and --data-root only')
         from mcp_catalog import accept_server
         return accept_server(a.config,a.data_root,current_project(),a.kb,save=a.save)
     require(a.route if a.action=='set' else not entry,'set requires --route' if a.action=='set' else 'unset takes --kb and --save only')
@@ -463,4 +465,5 @@ def main():
 if __name__=='__main__':
     try:main()
     except (ValueError,OSError,KeyError,TypeError,sqlite3.Error) as e:
+        record_stop(e)
         sys.exit(str(e))

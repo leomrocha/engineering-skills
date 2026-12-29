@@ -153,5 +153,6 @@ class TerminologyReview(unittest.TestCase):
                                     '--map', self.mapping).stdout)['candidates']
         self.assertTrue(any(r['term']=='Institute of Applied Cognitive Science' and r['passage_id']=='passage'
                             and r['method']=='pattern' for r in names))
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.cli(*args, '--max-words','0')
+        result = self.cli(*args, '--max-words', '0')
+        self.assertIn('max_words must be between 1 and 32', result.stderr)
+        json.loads(result.stdout)

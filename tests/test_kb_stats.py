@@ -17,6 +17,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(ROOT), str(ROOT / 'kb')) if entry not in sys.path]
 
+import checks
 import kb_stats
 import kb_stats_readers as readers
 import search_index
@@ -563,9 +564,9 @@ class Scope(Case):
         project, _ = self.project(providers={'wikipedia': dict(
             path='dump.xml.bz2', edition='1', source_url='https://example.org', attribution='A')})
         (project / 'dump.xml.bz2').write_bytes(b'x')
-        with self.assertRaisesRegex(ValueError, 'unknown alias: other'):
-            kb_stats.collect(project=project, db=['other'])
-        result = kb_stats.collect(project=project, db=['wikipedia'], as_of=DAY)
+        with checks.collected_warnings() as warnings:
+            result = kb_stats.collect(project=project, db=['other', 'wikipedia'], as_of=DAY)
+        self.assertIn('unknown alias: other', warnings[0])
         self.assertEqual([(row['group'], row['reason']) for row in result['collections']], [('external', 'adapter')])
 
 

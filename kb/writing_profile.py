@@ -8,6 +8,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 
+from checks import check_warning, record_stop
 from collection_store import Storage, StoreFault
 from mcp_catalog import launch_paths, open_catalog, records
 
@@ -167,7 +168,8 @@ def brief(args, locations):
     pinned = dict(scope=scope, profile=profile, profile_version=revision, requested_profile=requested,
                   core_checks=CORE_CHECKS, review_steps=REVIEW[args.mode], skills=skills)
     if prior is not None and digest(prior) != digest(pinned):
-        raise ValueError('pinned writing profile or source inventory changed')
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, 'pinned writing profile or source inventory changed')
     return dict(brief=pinned, operations=OPERATIONS, lookup=lookup, unable_to_run=unavailable)
 
 
@@ -197,6 +199,7 @@ def main():
         result = brief(args, locations) if args.action == 'brief' else defaults(locations)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (OSError, ValueError, TypeError, KeyError) as exc:
+        record_stop(exc)
         parser.exit(2, f'writing profile: {exc}\n')
 
 

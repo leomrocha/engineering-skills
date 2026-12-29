@@ -49,6 +49,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import record_stop  # noqa: E402
 from collection_store import lock_wait, name_unread  # noqa: E402
 from pdf_pages import LEADER_LINE, classify_text, text_sha256, write_atomic  # noqa: E402
 from relational import identity  # noqa: E402
@@ -722,5 +723,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': f'{type(error).__name__}: {error}'}), file=sys.stderr)
         sys.exit(2)

@@ -78,6 +78,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import acquire  # noqa: E402
 import error_document  # noqa: E402
+from checks import record_stop  # noqa: E402
 from collection_store import require_writer  # noqa: E402
 import ontology  # noqa: E402
 import passages  # noqa: E402
@@ -2524,5 +2525,6 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

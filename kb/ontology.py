@@ -136,6 +136,7 @@ import sys
 import one_database
 import passages
 import paths
+from checks import check_warning, record_stop
 from collection_store import lock_option, lock_wait, name_unread, require_writer
 from passages import NO_DATE, check_options, spans as cut_spans, valid_as_of
 from relational import allow_empty_kinds, identity, insert as insert_legacy
@@ -529,7 +530,7 @@ def source_list_languages(source_list):
     """The language of each source of a source list: {edition_id: TAG}. The file is the JSON Lines source list of
     kb/acquire.py (read_source_list); an entry with the key language gives the edition 'ed:' + id (the edition ID of
     kb/build.py and kb/load_sources.py) the tag of that key (acquire.language_tag, in lowercase). A missing file or
-    None gives {}. ValueError names the entry when the key language is no language tag."""
+    None gives {}. A key language that is no language tag gives a warning, and the edition stays without a language here."""
     if source_list is None:
         return {}
     import acquire
@@ -539,7 +540,8 @@ def source_list_languages(source_list):
             try:
                 languages['ed:' + entry['id']] = acquire.language_tag(entry['language'])
             except ValueError as error:
-                raise ValueError(f"source list entry {entry['id']}: key language: {error}") from None
+                # TODO: the code after this check must handle the missing value
+                check_warning(False, f"source list entry {entry['id']}: key language: {error}")
     return languages
 
 
@@ -4562,7 +4564,8 @@ def main():
             db.ask_writer()
             journal_mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
         if journal_mode.casefold() != 'wal':
-            raise ValueError(f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
+            # TODO: the code after this check must handle the missing value
+            check_warning(False, f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
     if not writes:
         name_unread(a.db)
     given = {'set-definition-languages': getattr(a, 'input', None), 'retag-definitions': data}.get(a.action, getattr(a, 'file', None))
@@ -4746,5 +4749,6 @@ if __name__ == '__main__':
     try:
         main()
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

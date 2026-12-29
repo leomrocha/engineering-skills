@@ -99,6 +99,7 @@ from rdflib.plugins.parsers.ntriples import ParseError, W3CNTriplesParser
 from rdflib.plugins.parsers.rdfxml import create_parser
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import record_stop
 from collection_store import StoreFault, name_unread
 import ontology
 import passages
@@ -1530,4 +1531,5 @@ if __name__ == '__main__':
     try:
         main()
     except StoreFault as error:     # the writer of the collection, before or under the lock
+        record_stop(error)
         raise SystemExit(str(error)) from None

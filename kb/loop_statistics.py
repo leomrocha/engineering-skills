@@ -25,6 +25,7 @@ PACKAGE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [entry for entry in (str(PACKAGE), str(PACKAGE / 'kb')) if entry not in sys.path]
 
 import settings
+from checks import record_stop
 from kb.dreamon_report import REPORTS
 
 DREAMON = REPORTS / "cumulative.json"
@@ -708,8 +709,10 @@ def main(argv=None):
         else:
             reply = write_page(root, file, within(root, a.to))
     except Refused as error:
+        record_stop(error)
         code, reply = 2, dict(status='refused', cause=str(error))
     except (Incomplete, OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         code, reply = 1, dict(status='stopped', cause=str(error))
     print(json.dumps(reply, ensure_ascii=False))
     return code

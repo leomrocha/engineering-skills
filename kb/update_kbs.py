@@ -82,6 +82,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import record_stop  # noqa: E402
 from collection_store import NOTHING, name_unread  # noqa: E402
 import one_database  # noqa: E402
 from row_write import (HISTORY_TABLE, TIME_COLUMNS, TIME_FORMAT, add_time_columns, all_columns, content_columns, has_times,  # noqa: E402
@@ -398,6 +399,7 @@ def main(argv=None):
         try:
             results.append(update(db, package, args.installed_at, output, package_time=package_time))
         except (OSError, ValueError, sqlite3.Error) as error:
+            record_stop(error)
             if len(args.db) == 1:
                 raise
             failed.append(dict(db=str(db), package_db=str(package), written=False,
@@ -418,5 +420,6 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         print(json.dumps({'error': str(error)}), file=sys.stderr)
         sys.exit(2)

@@ -22,6 +22,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from checks import record_stop  # noqa: E402
 from collection_store import lock_option, lock_wait, name_unread, require_writer  # noqa: E402
 import search_index  # noqa: E402
 
@@ -238,6 +239,7 @@ def main(argv=None):
             name_unread(args.db)
         result = (apply if args.apply else report)(args.db, args.lock_seconds)
     except (OSError, ValueError, sqlite3.Error) as error:
+        record_stop(error)
         print(error, file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=1))

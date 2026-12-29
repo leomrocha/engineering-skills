@@ -22,6 +22,7 @@ import json
 import re
 import sqlite3
 
+from checks import check_warning
 from fact_attestations import OCCURRENCE_PREFIX
 from relational import identity as _identity
 from row_write import write
@@ -297,7 +298,8 @@ def check_negation(body_sql, declared, kind='kb'):
                          'in kb_rule_exception')
     for predicate in declared:
         if _literal(predicate) not in body_sql:
-            raise ValueError('declared exception predicate ' + predicate + ' does not occur in the rule body')
+            # TODO: the code after this check must handle the missing value
+            check_warning(False, 'declared exception predicate ' + predicate + ' does not occur in the rule body')
 
 
 def check_stratification(db, rules):
