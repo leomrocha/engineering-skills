@@ -1,9 +1,12 @@
 """Search the local evidence of a finding, ask for the missing items and check the source of each typed answer."""
+import contextlib
 import json
 import os
 import socket
 import subprocess
 import sys
+import threading
+import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -352,6 +355,31 @@ class AnswerTest(Project):
         self.assertEqual(served["proposal"]["missing"], [])
         self.assertFalse(assistance.has_return(self.store, served))
         self.assertIn("counterexample", assistance.investigate(self.store, other)["proposal"]["missing"])
+
+    def test_a_stop_order_ends_a_knowledge_search_that_waits_for_its_server(self):
+        from harness import knowledge_retrieval as retrieval
+        from harness.knowledge_transport import ProjectMCP
+
+        silent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(lambda: (silent.kill(), silent.communicate()))
+
+        def wait(store, query, remaining, *rest):
+            return ProjectMCP(silent, lambda: time.monotonic() + remaining()).call("search_kbs", {})
+
+        search, order, found = evidence.LocalSearch(self.store, knowledge_seconds=12), threading.Event(), []
+        search.stopped = order.is_set
+        timer = threading.Timer(0.5, order.set)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        started = time.monotonic()
+        with mock.patch.object(retrieval, "_scope", return_value="allowed"), \
+                mock.patch.object(retrieval, "project_mcp", return_value=contextlib.nullcontext((None, None))), \
+                mock.patch.object(retrieval, "_catalog", side_effect=wait):
+            search.search_knowledge(dict(kb="control", item="limit", text="limit"), {},
+                                    lambda place, query, hits=(), **result: found.append(result))
+        self.assertLess(time.monotonic() - started, 6)
+        self.assertEqual([(row["result"], row["continues"]) for row in found], [("NOT_RUN", True)])
 
     def test_knowledge_source_opens_through_the_permitted_reader(self):
         self.start()

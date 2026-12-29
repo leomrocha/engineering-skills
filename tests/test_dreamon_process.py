@@ -159,7 +159,7 @@ class Stops(ProcessTest):
 
 class KnowledgeTime(ProcessTest):
     def search(self, found):
-        def find(store, sources, term, *, seconds):
+        def find(store, sources, term, *, seconds, stop=None):
             found.append(seconds)
             return dict(status="candidates require applicability review", matches=[], complete=True)
 

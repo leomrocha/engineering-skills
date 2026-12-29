@@ -491,6 +491,7 @@ class LocalSearch:
     def __init__(self, store, *, knowledge_seconds=KNOWLEDGE_SECONDS):
         self.store = store
         self.knowledge_left = knowledge_seconds
+        self.stopped = None         # A DreamOn run gives the function that reads its stop order.
         self.knowledge = {}
         self.texts, self.histories, self.test_lines = {}, {}, {}
         self._log = self._log_key = self._tracked = self._git_key = self._git_folder = None
@@ -705,10 +706,14 @@ class LocalSearch:
             started = time.monotonic()
             try:
                 self.knowledge[key] = knowledge_retrieval.find_records(self.store, sources, term,
-                                                                       seconds=self.knowledge_left)
+                                                                       seconds=self.knowledge_left, stop=self.stopped)
             except knowledge_retrieval.CATALOGUE_ERRORS as error:
                 self.knowledge[key] = dict(status=type(error).__name__, matches=[], complete=False)
             self.knowledge_left -= time.monotonic() - started
+            if self.stopped and self.stopped():
+                del self.knowledge[key]
+                return add("knowledge bases", query, result="NOT_RUN", reason=(
+                    "a stop order ended the knowledge search. A later run continues"), continues=True)
         found = self.knowledge[key]
         add("knowledge bases", query, [match["locator"] for match in found["matches"]],
             result="FOUND" if found["matches"] else "NOT_FOUND" if found["complete"] else "UNAVAILABLE",

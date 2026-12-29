@@ -2170,9 +2170,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
                                 )
                             if lookup_results:
                                 retrieval["journal_retrieval"] = list(lookup_results.values())
+                            search = local_search(store)
+                            search.stopped = lambda: permission(area, stage, check_budget=False) is not None
                             if deadline is not None:
-                                from .dreamon_evidence import local_search
-                                search = local_search(store)
                                 search.knowledge_left = min(search.knowledge_left, remaining())
                             records = [assistance.investigate(store, row, retrieval=retrieval,
                                                               groups=shared_groups if complete else None,

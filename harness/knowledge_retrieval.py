@@ -13,7 +13,7 @@ import time
 from . import local_models, operations
 from .engineering_review import project_evidence
 from .state import digest
-from .knowledge_transport import ScopedReader, permission, project_mcp, source_revisions
+from .knowledge_transport import STOP_CHECK_SECONDS, ScopedReader, permission, project_mcp, source_revisions
 
 CATALOGUE_ERRORS = (*operations.CATALOGUE_ERRORS, AttributeError, ImportError)
 PINNED_READS = {"get", "fact_record", "passage_source", "statement_source", "discovery_record", "media_record"}
@@ -502,8 +502,8 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
                     reads=call.receipts)
 
 
-def investigate(store, row, *, seconds=2):
-    """Use exact references, scoped discovery, rule proof and recall as applicable."""
+def investigate(store, row, *, seconds=2, stop=None):
+    """Use exact references, scoped discovery, rule proof and recall as applicable. A true `stop()` ends the time."""
     scope = row.get("scope")
     if type(scope) is not dict:
         return dict(status="no scoped knowledge request")
@@ -521,10 +521,16 @@ def investigate(store, row, *, seconds=2):
     permit = _scope(store)
     if permit is None:
         return dict(status="local knowledge access denied")
-    until = time.monotonic() + seconds
+    until, next_check = time.monotonic() + seconds, 0
 
     def remaining():
-        return max(0, until - time.monotonic())
+        nonlocal until, next_check
+        now = time.monotonic()
+        if stop and now >= next_check:
+            next_check = now + STOP_CHECK_SECONDS
+            if stop():
+                until = now
+        return max(0, until - now)
 
     result = dict(status="checked", finding_revision=row.get("revision"))
     sources = query.get("sources")
@@ -576,10 +582,10 @@ def investigate(store, row, *, seconds=2):
     return result
 
 
-def find_records(store, sources, term, *, seconds):
+def find_records(store, sources, term, *, seconds, stop=None):
     """Search the named knowledge bases for one term through the permitted reader. Return the exact references."""
     reply = investigate(store, dict(revision=None, scope=dict(knowledge=dict(sources=list(sources), term=term))),
-                        seconds=seconds)
+                        seconds=seconds, stop=stop)
     catalogue = reply.get("catalogue") or {}
     discovery = catalogue.get("discovery") or {}
     matches = []
