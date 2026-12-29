@@ -3444,10 +3444,11 @@ def test_errors(text):
 
 
 def error_text(result, name):
-    """The error line of the test name in the output of a result of run_tests, or a statement that the output holds none."""
+    """The error lines of the test name in the output of a result of run_tests, one for each failed subtest with another error,
+    or a statement that the output holds none."""
     text = Path(result['output']).read_text(encoding='utf-8', errors='replace')
-    return next((error for _, test, error, _ in test_errors(text) if test == name),
-                f'{result["outcomes"][name]}, and the output holds no error text')
+    return ' | '.join(dict.fromkeys(error for _, test, error, _ in test_errors(text) if test == name)) or (
+        f'{result["outcomes"][name]}, and the output holds no error text')
 
 
 def older_failures(root, patch, files, result, folder):

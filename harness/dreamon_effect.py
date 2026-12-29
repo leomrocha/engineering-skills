@@ -873,7 +873,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                     # DreamOn deletes the trial folder, so the reason itself names the tests.
                     outcomes = (proof["test_result"] or {}).get("outcomes") or {}
                     failed = sorted(name for name, outcome in outcomes.items() if outcome in ("error", "failure")
-                                    and name not in proof["cause"])
+                                    and name not in proof["cause"] and name not in [older["test"] for older in proof["warnings"]])
                     cause = proof["cause"].partition(" (exit code")[0] if failed else proof["cause"]
                     raise ValueError(cause + (f". {len(failed)} tests: " + ", ".join(failed) if failed else ""))
                 subject = improve.public_change_message(files=files)

@@ -160,6 +160,19 @@ class RunPermission(effects.Grants):
         self.assertEqual({row["field"] for row in reply["warnings"]}, {"counterexample"})
         self.assertEqual(len(self.run_again()["fixes"]), 1)
 
+    def test_a_private_path_in_an_error_text_keeps_the_names_of_the_tests(self):
+        reason = "the patch breaks 1 tests: test_a.B.test_c: passed without the patch, FileNotFoundError: '/private/var/x'"
+        text = assistance.correction_question(self.store, dict(corrections={"a": dict(reason=reason)}))
+        self.assertIn("test_a.B.test_c: passed without the patch, FileNotFoundError: [withheld]", text)
+        self.assertNotIn("/private/", text)
+
+    def test_a_warning_names_the_error_of_each_failed_subtest(self):
+        old = ("\n    def test_old(self):\n        for limit in (60, 61):\n            with self.subTest(limit=limit):\n"
+               "                self.fail(f'fault {limit} {torque.limit(60)}')\n")
+        proof = self.replay(engine_fixture.CODE_PATCH, engine_fixture.CODE, old)
+        warning, = proof["warnings"]
+        self.assertEqual(warning["with_patch"], "AssertionError: fault 60 True | AssertionError: fault 61 True")
+
     def test_an_earlier_correction_reads_the_complete_record_of_a_cut_finding(self):
         text = "The boundary value gives a wrong result. " * 5 + "The place is harness/torque.py:2."
         with runner.dreamon.open_log(self.store) as (book, log):

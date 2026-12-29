@@ -577,12 +577,17 @@ def returned_correction(store, row, state=None):
 
 def correction_question(store, row):
     """Name the reason of the last refused correction, so the next helper changes the patch."""
+    from . import capture
     from .dreamon_evidence import shown
 
     if not row.get("corrections"):
         return CORRECTION
     reason = list(row["corrections"].values())[-1]["reason"].replace(str(store.project) + "/", "")[:1000]
-    if not shown(reason) or project_evidence(reason) != reason:
+    if not shown(reason):
+        # The error text of a test can hold a private path or a protected word. The names of the tests stay.
+        reason = capture.without_private(dict(text=reason), store.project)["text"]
+        reason = " ".join(word if shown(word) else "[withheld]" for word in reason.split())
+    if not shown(reason):
         reason = "the check of DreamOn did not accept the patch"
     return f"{CORRECTION} DreamOn refused correction {len(row['corrections'])}: {reason}"
 
