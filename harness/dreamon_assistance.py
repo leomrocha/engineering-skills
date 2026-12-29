@@ -418,10 +418,11 @@ def investigation_questions(row):
             f"Current gap: {gap['reason']}. Return the matching source or the reason it is missing."
         ), producer="owner check journal", wake="matching journal revision"))
     if not questions and not (row.get("scope") or {}).get("knowledge"):
-        from .dreamon_evidence import group_text, shown
+        from .dreamon_evidence import flat, group_text, readable_sentences
         cause = group_text(row) or row.get("item")
-        if isinstance(cause, str) and cause.strip() and shown(cause):
-            questions.append(dict(observation=None, lookup=cause.strip(),
+        cause = flat(readable_sentences(cause)[0]) if isinstance(cause, str) else ""
+        if cause:
+            questions.append(dict(observation=None, lookup=cause,
                                   producer="project log, named files, Git history, tests and knowledge records",
                                   wake="changed finding or checked helper answer"))
     return questions

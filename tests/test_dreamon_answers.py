@@ -166,6 +166,13 @@ class AnswerTest(Project):
         read = self.call("review", "--assignment", packet["assignment"])
         self.assertNotIn("hunter2-plant-login", json.dumps(read))
 
+    def test_a_protected_word_hides_only_its_sentence_of_a_complete_text(self):
+        text = "The pump stops at harness/torque.py:2. The secrets module makes the name. The test fails."
+        self.assertEqual(evidence.shown_lines(text)[0], "")
+        self.assertEqual(evidence.readable_sentences(text), ("The pump stops at harness/torque.py:2.\nThe test fails.", 1))
+        question, = assistance.investigation_questions(dict(cause=text, component="harness/torque.py"))
+        self.assertEqual(question["lookup"], "The pump stops at harness/torque.py:2. The test fails.")
+
     def test_a_key_start_without_a_key_hides_no_later_line(self):
         head, tail = "-----BEGIN " + "PRIVATE KEY-----", "-----END " + "PRIVATE KEY-----"
         body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"

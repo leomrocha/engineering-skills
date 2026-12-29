@@ -10,7 +10,7 @@ import time
 
 from . import policy
 from .capture import EVENTS
-from .dreamon_evidence import NAMED_FILE, group_key, group_text, shown, shown_lines
+from .dreamon_evidence import NAMED_FILE, group_key, group_text, readable_sentences, shown
 from .state import require
 
 LEVELS = dict(
@@ -155,7 +155,7 @@ def read(store, areas, start=0):
     for bug in waiting[start:start + ROWS]:
         row = bug.pop("row")
         cause = group_text(row) if row.get("check") != "bug.log" else row["cause"]
-        text, withheld = shown_lines("\n".join(dict.fromkeys(filter(None, (cause, row.get("text"))))))
+        text, withheld = readable_sentences("\n".join(dict.fromkeys(filter(None, (cause, row.get("text"))))))
         rows.append(dict(bug, text=text, withheld_lines=withheld, sources=sources_of(row)))
     end = start + len(rows)
     return dict(status="OK", levels=LEVELS, bugs=rows, total=len(waiting), start=start,

@@ -462,6 +462,12 @@ def shown_lines(value):
     return (text, withheld) if shown(text) else ("", len(value.splitlines()))
 
 
+def readable_sentences(value):
+    """Return the readable sentences of a text on one line and the count of the withheld ones. The project log keeps the
+    complete text of an entry on one line, so one protected word in it would hide each sentence."""
+    return shown_lines("\n".join(re.sub(r"(?<=[.!?]) (?=\S)", "\n", line) for line in value.splitlines()))
+
+
 def flat(value):
     return " ".join(value.split())
 
@@ -720,7 +726,7 @@ class LocalSearch:
                        reason="the finding names no knowledge base")
         own = [records[ref] for ref in self.own_refs(row) if ref in records]
         items = [match for record in own for match in re.findall(r'"item": "([^"\\]+)"', record.get("text") or "")]
-        term = items[0] if items else group_text(row) or str(row.get("item") or "")
+        term = items[0] if items else flat(readable_sentences(group_text(row) or str(row.get("item") or ""))[0])
         query = dict(sources=sources, term=term)
         if not term or not shown(term):
             return add("knowledge bases", dict(sources=sources), result="NOT_RUN",
