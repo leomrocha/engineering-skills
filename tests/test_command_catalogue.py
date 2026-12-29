@@ -350,9 +350,10 @@ class CommandCatalogue(unittest.TestCase):
                     patch.dict("os.environ", XDG_CONFIG_HOME=str(self.root), XDG_CACHE_HOME=str(self.root)), \
                     patch.object(local_models, "ROOT", self.root), \
                     patch("importlib.util.find_spec", return_value=None):
+                before = local_models.settings()
                 with self.assertRaisesRegex(ValueError, library + ".* absent"):
                     control(self.store, f"/eng_sk_{family} on")
-                self.assertFalse(local_models.settings()[family])
+                self.assertEqual(local_models.settings(), before)
                 self.assertFalse(local_models.settings_path().exists())
         text = commands.FAMILIES["classifier"]["routes"][0]["summary"]
         self.assertIn("Without this file, the command names the library and changes no setting.", text)

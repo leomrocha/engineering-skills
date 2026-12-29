@@ -18,7 +18,7 @@ class IncidentTests(unittest.TestCase):
         self.config = self.root / ".engineering-skills/capture.json"
         self.log = self.root / "_local/incidents.md"
         self.log.touch(mode=0o600)
-        self.store = SimpleNamespace(project=self.root, session="session-a", key="project-a")
+        self.store = SimpleNamespace(project=self.root, session="session-a", key="project-a", base=self.root / "base")
         self.configure(True)
 
     def tearDown(self):
@@ -184,7 +184,8 @@ class IncidentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "secret reason"):
             incidents.observed(self.store, "get", refuse, {"id": "rule-1"})
         incidents.observed(self.store, "list_kbs", lambda: {})
-        rows = incidents.events(self.store)[0]
+        # The refusal also gives an observation for the failure list.
+        rows = [row for row in incidents.events(self.store)[0] if row["kind"] == "use"]
         self.assertEqual([(row["family"], row["outcome"], row["total"], row["refs"], row["input_refs"]) for row in rows],
                          [("rule", "found", 1, ["rule-1"], []), ("inference", "incomplete", 0, [], []), ("record", "refused", None, [], ["rule-1"])])
         self.assertNotIn("secret", self.log.read_text())
@@ -235,10 +236,13 @@ class IncidentTests(unittest.TestCase):
         from harness.state import digest
 
         self.store.actor = "actor-a"
-        job = dict(request_id="request-a", project=self.store.key, session=self.store.session)
+        job = dict(request_id="request-a", project=self.store.key, session=self.store.session,
+                   operation="find", input_digest="input-a", request=dict(input={}))
         active = dict(goal_id="goal-a", revision=3, status="ACTIVE", project=self.store.key,
                       session=self.store.session, actor=self.store.actor,
-                      request_refs=[dict(request_id="request-a")])
+                      permitted_operations=["find"], request_refs=[dict(
+                          request_id="request-a", operation="find", input_digest="input-a",
+                          request_digest=digest(job["request"]))])
         state = dict(jobs={"request-a": job}, decision_goals={"goal-a": active})
         self.store.snapshot = lambda: state
         current = dict(request_id="request-a", project=self.store.key, receipt_digest=digest(job))
@@ -267,10 +271,13 @@ class IncidentTests(unittest.TestCase):
         from harness.state import digest
 
         self.store.actor = "actor-a"
-        job = dict(request_id="request-a", project=self.store.key, session=self.store.session)
+        job = dict(request_id="request-a", project=self.store.key, session=self.store.session,
+                   operation="find", input_digest="input-a", request=dict(input={}))
         active = dict(goal_id="goal-a", revision=3, status="ACTIVE", project=self.store.key,
                       session=self.store.session, actor="another-actor",
-                      request_refs=[dict(request_id="request-a")])
+                      permitted_operations=["find"], request_refs=[dict(
+                          request_id="request-a", operation="find", input_digest="input-a",
+                          request_digest=digest(job["request"]))])
         self.store.snapshot = lambda: dict(jobs={"request-a": job}, decision_goals={"goal-a": active})
         for owner, receipt in (("another-actor", digest(job)), ("actor-a", "stale-digest")):
             active["actor"] = owner
