@@ -82,6 +82,30 @@ class Cut(unittest.TestCase):
         self.assertEqual(len(json.loads(out.stdout)), 2)
 
 
+class PrintedPage(unittest.TestCase):
+    """A saved page of printed text, for example an RFC in HTML: Docling gives code items that end at each link."""
+
+    def cut(self, *texts):
+        from docling_core.types.doc import DoclingDocument
+        document = DoclingDocument(name='rfc')
+        for text in texts:
+            document.add_code(text=text)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'rfc.json'
+            path.write_text(document.model_dump_json())
+            return passages.spans(path)
+
+    def test_the_numbered_headings_cut_the_page_and_the_table_of_contents_does_not(self):
+        text, spans = self.cut('Network Group   January 2003\n\n   ', '1', '.   Overview ...... ', '2', '\n   ', '2',
+                               '.   Codes ...... ', '3', '\n\n', '1', '.   Overview\n\n   A code has three parts.\n   1. one part\n\n',
+                               '2', '.   Codes\n\n   See ', 'RFC 1893', ' for the class.\n')
+        self.assertEqual([(s['key'], s['level']) for s in spans], [('(front matter)', 0), ('1. Overview', 1), ('2. Codes', 1)])
+        self.assertEqual(text[spans[2]['start']:spans[2]['end']], '2. Codes\nSee RFC 1893 for the class.\n')
+
+    def test_a_page_without_a_numbered_heading_stays_one_span(self):
+        self.assertEqual([s['key'] for s in self.cut('x = 1\n', 'y = 2\n')[1]], ['(front matter)'])
+
+
 class Resolve(unittest.TestCase):
     PARENTS = {'root': None, 'lang': 'root', 'sub': 'lang', 'method': 'root', 'other': 'method'}
 
