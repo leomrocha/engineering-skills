@@ -125,6 +125,15 @@ class ValidFilesTest(ImproveTestCase):
         self.assertEqual(improve.question_ids(kb, self.repo.root), {'CQ-DM-01', 'CQ-DM-02'})
         self.assertEqual(improve.domain_ids(kb / 'demo.sqlite3'), {'demo-sub'})
 
+    def test_a_run_names_the_store_that_the_database_file_does_not_hold(self):
+        plain = call(self.repo, self.repo.argv(), recorder([]))
+        marker = dict(format='engineering-skills-writer', version=1, collection='demo', writer='postgresql', generation=1, state='done')
+        (self.repo.root / 'kb/demo.sqlite3.writer.json').write_text(json.dumps(marker), encoding='utf-8')
+        code, output, error = call(self.repo, self.repo.argv('tmp/second'), recorder([]))
+        line, *rest = error.splitlines(keepends=True)
+        self.assertEqual((json.loads(line)['not_read'], json.loads(line)['collection']), ('postgresql', 'demo'))
+        self.assertEqual((code, ''.join(rest)), (plain[0], plain[2]))
+
     def test_target_files_tracked_paths(self):
         tracked = [{'kind': 'files', 'paths': ['kb/build.py', 'skills/knowledge-curation']}]
         self.assertEqual(improve.check_target('t', tracked, ROOT / 'kb', ROOT / 'kb', ROOT), [])
