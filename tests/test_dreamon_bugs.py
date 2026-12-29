@@ -75,8 +75,14 @@ class Content(BugTest):
         self.supply("one", component="workflow report", cause="Did not run: the complete suite, a live client, Linux.")
         self.supply("two", component="workflow report", cause="Live client, Linux and the complete test suite: not run")
         self.supply("three", component="workflow report", cause="docs/harness.md: false for a path below /opt. The rest did not run")
-        self.assertEqual(self.call("run")["examined"], 1)
-        self.assertEqual(self.call("status")["documented"], [dict(kind="note", component="workflow report", count=2)])
+        for number, text in enumerate(("The independent check with the held-out cases did not run in this stage.",
+                                       "Owner question: is a switch wanted? None exists.", "Not verified again: the 475 marks, and the times")):
+            self.supply(f"note {number}", component="workflow report", cause=text)
+        for number, text in enumerate(("The worker did not run after the restart.", "The test did not run: the import of limit.py fails",
+                                       "The case did not run. The report states PASS", "A test that did not run gives the state PASS")):
+            self.supply(f"bug {number}", component="workflow report", cause=text)
+        self.assertEqual(self.call("run")["examined"], 5)
+        self.assertEqual(self.call("status")["documented"], [dict(kind="note", component="workflow report", count=5)])
 
 
 class Grouping(BugTest):

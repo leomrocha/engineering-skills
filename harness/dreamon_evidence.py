@@ -362,7 +362,13 @@ GENERATED_ID = re.compile(r"\S*(?<![0-9A-Za-z])(?=[0-9a-f-]*\d)[0-9a-f]{8}[0-9a-
 # The name of a check and its item: one word, or the start of a JSON list or object. The log cuts a long item.
 CHECKED_ITEM = re.compile(r'(\w+(?:\.\w+)+): (?:\S+|[\[{]["\d\[{].*)', re.DOTALL)
 UNKNOWN_CAUSE = re.compile(r"observer for \S+ reports \w+\. Evidence event")     # The text states no cause.
-NOTE = re.compile(r"Did not run: [^.]*\.?|[^.:]*: (?:did not run|not (?:run|verified|measured)(?: by me)?)\.?", re.IGNORECASE)
+# A sentence of a workflow report about a check that did not run, or a question or a tag for the owner. It states no bug.
+NOTE = re.compile(
+    r"Did not run: [^.]*\.?|[^.:]*: (?:did not run|not (?:run|verified|measured)(?: by me)?)\.?|(?:Owner question|Tag): .*"
+    r"|Not (?:verified|measured|run|repeated)(?: again)?(?: by (?:me|this (?:check|stage)))?: [^.]*\.?"
+    r"|[^.:;]*\b(?:suites?|tests?|cases?|checks?|comparisons?|measurements?|benchmarks?|modules|Linux|client|session|provider)\b"
+    r"[^.:;,]* (?:did not run|(?:was|were) not (?:run|repeated|measured))(?: (?:in|on|with|by|again|after|before)\b[^.:;]*)?\.?",
+    re.IGNORECASE)
 CLOSED_FOLDERS = {"..", ".git", ".engineering-skills", ".agents", ".codex"}
 
 

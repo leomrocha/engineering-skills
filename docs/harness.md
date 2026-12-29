@@ -790,7 +790,7 @@ DreamOn consolidate groups the findings. Findings of one area with the same caus
 A run leaves out two kinds of findings. `status` counts them under `documented`, and `review --documented` shows each record. The reply also lists each cause under `causes` with the ID of each of its findings, and `status` gives the number of causes under `documented_causes`:
 
 - `content`: a finding of a check about the data inside a knowledge base, with the origin `loop-finding-` or with the field `kb` of a base under `kb/`. It waits for the analysis of the owner. A fault in the code of `kb/` is no such finding.
-- `note`: a sentence of a workflow report that states only a check that did not run.
+- `note`: a sentence of a workflow report that states only a check that did not run, a question to the owner or the state of a tag.
 
 #### Level of a bug
 
