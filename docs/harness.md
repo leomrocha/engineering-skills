@@ -267,11 +267,11 @@ A project can be bound to a runtime that predates the event `SubagentStart`. For
 - **Warning.** The command runs. The agent gets the text one time for each rule and session. The text names the safe way.
 - **First stop.** The command does not run. The text tells the agent to go on with the other work.
 - **Second try.** The client program asks the owner. A subagent, a client without a question and a run without a terminal get one text in place of the question: go on with the other work, and name the command in the report.
-- **Fault.** The command runs.
+- **Fault.** The command runs. One check ends after 3 seconds, and the command runs.
 
 `add-all`, `discard` and `branch` apply when Git works on the checkout itself. A copy with its own `.git` gives no warning. The hook reads the folder from `cd`, `git -C` and the variables of the command.
 
-The hook finds mistakes. It is no security barrier. It does not read `bash -c "..."`, a script, a loop variable or a command of `ssh`.
+The hook finds mistakes. It is no security barrier. It does not read `bash -c "..."`, `"$(...)"` between double quotes, `find -delete`, a script, a loop variable or a command of `ssh`.
 
 The owner turns the hook off with the empty file `engineering-skills/command-hook/off` in the state folder (`XDG_STATE_HOME`, default `~/.local/state`), and on again without this file. The same folder holds one empty file for each message that an agent got.
 
