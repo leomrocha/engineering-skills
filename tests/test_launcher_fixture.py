@@ -47,7 +47,8 @@ class LauncherFixtureTest(unittest.TestCase):
             if path.is_file() and path.suffix in {'.py', '.sql', '.json', '.md'}:
                 shutil.copyfile(path, self.repo / 'kb' / path.name)
         (self.repo / 'harness').mkdir()
-        shutil.copyfile(ROOT / 'harness/worker.py', self.repo / 'harness/worker.py')
+        for name in ('worker.py', 'commit_service.py'):     # The test sandbox and the commits of the loop use these two.
+            shutil.copyfile(ROOT / 'harness' / name, self.repo / 'harness' / name)
         for name in ('AGENTS.md', 'CLAUDE.md'):
             shutil.copyfile(ROOT / name, self.repo / name)
         skill = Path('skills/knowledge-curation/SKILL.md')
@@ -68,8 +69,10 @@ class LauncherFixtureTest(unittest.TestCase):
             original.write_text('Synthetic source for the launcher integration test.\n')
             write_json(folder / 'sources.jsonl', {'id': 'F-1', 'path': original.name})
             db = folder / 'ontology.sqlite3'
-            subprocess.run([sys.executable, '-B', 'kb/ontology.py', '--db', str(db), 'init'],
-                           cwd=self.repo, env=self.env, capture_output=True, check=True)
+            made = subprocess.run([sys.executable, '-B', 'kb/ontology.py', '--db', str(db), 'init'],
+                                  cwd=self.repo, env=self.env, capture_output=True, text=True)
+            self.assertEqual(made.returncode, 0, made.stderr)
+            self.assertIn('WARNING: the write ontology.init leaves no event', made.stderr)
             with closing(sqlite3.connect(db)) as connection:
                 connection.execute('insert into kb_domain(domain_id, label) values (?, ?)',
                                    (name, name.capitalize()))

@@ -2376,12 +2376,21 @@ class RecordLoader:
 @contextmanager
 def logged_write(operation, path, inputs=(), replaces=False):
     """Leave one event before a write of the database file and one after it in the bound project (harness/incidents.py,
-    logged_write). The block receives a dict for its counts, or None without a bound project. The key undecided gets the
+    logged_write). The block receives a dict for its counts, or None without a bound project. A folder without the
+    programs of harness/ writes with a warning and leaves no event. The key undecided gets the
     count of the occurrences that this write added to src_occurrence_review: no record chose their meaning. replaces: the
     write replaces the complete content, so each row of the table is a row of this write."""
     if str(ROOT.parent) not in sys.path:
         sys.path.append(str(ROOT.parent))
-    from harness import incidents
+    try:
+        from harness import incidents
+    except ImportError as error:
+        incidents = None
+        print(f'WARNING: the write {operation} leaves no event, because harness/incidents.py did not load: {error}',
+              file=sys.stderr)
+    if incidents is None:
+        yield None
+        return
 
     def undecided():
         try:

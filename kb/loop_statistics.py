@@ -26,7 +26,6 @@ sys.path[:0] = [entry for entry in (str(PACKAGE), str(PACKAGE / 'kb')) if entry 
 
 import settings
 from kb.dreamon_report import REPORTS
-from harness import wave_events
 
 DREAMON = REPORTS / "cumulative.json"
 FILE = Path('_local/improvement-statistics.sqlite3')
@@ -386,6 +385,8 @@ def stored_wave_events(db):
 
 
 def wave_report(root, path, *, cutoff=None, since=None, scopes=None, operation=None, thread=None):
+    from harness import wave_events     # The report of an iteration (derived) works in a folder without this program.
+
     with closing(opened(root, path)) as db:
         records = stored_wave_events(db)
         has_projection = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wave_replay'").fetchone()
@@ -397,6 +398,8 @@ def wave_report(root, path, *, cutoff=None, since=None, scopes=None, operation=N
 
 def build(root, folders, path):
     """Write the SQLite file again from the reports. The rows of an iteration without a readable report stay."""
+    from harness import wave_events
+
     unreadable, tables, counts, kept = [], [], dict.fromkeys(COLUMNS, 0), []
 
     def fault(file, error):
@@ -675,6 +678,8 @@ def main(argv=None):
         root = a.root.resolve()
         file = within(root, getattr(a, 'file', FILE))
         if a.command == 'native-usage':
+            from harness import wave_events
+
             reply = wave_events.native_usage(root, a.transcript, a.session, a.turn, a.cutoff)
         elif a.command == 'recover-wave':
             from harness.dreamon_run import recover_wave
