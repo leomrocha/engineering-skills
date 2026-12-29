@@ -1377,6 +1377,17 @@ class ArchiveTest(Project):
         with closing(runner.database(self.store, False)) as db:
             self.assertEqual(runner.last_pass(db, "run")["archive"], found)
 
+    def test_the_archive_packs_the_wave_events_also_without_a_project_log(self):
+        from harness import wave_events
+        place = wave_events.capture(self.root, "provider", event_id="old", producer="pump")["path"]
+        os.utime(self.root / place, (0, 0))
+        before = wave_events.replay(self.root)
+        with mock.patch.object(dreamon, "open_log", side_effect=ValueError("no log")):
+            found = runner.archive(self.store)
+        self.assertEqual((found["wave_events"]["files"], len(found["errors"])), (1, 2))
+        self.assertFalse((self.root / place).exists())
+        self.assertEqual(wave_events.replay(self.root), before)
+
     def test_no_other_command_archives(self):
         self.filled()
         files = self.names()

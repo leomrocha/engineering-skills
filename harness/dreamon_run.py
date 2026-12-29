@@ -1427,10 +1427,13 @@ def checkpoint(db, run):
 
 
 def archive(store):
-    """Compress each closed log segment that DreamOn compact has passed, and remove each file whose checked copy stays.
+    """Compress each closed log segment that DreamOn compact has passed, and remove each file whose checked copy stays. Pack the
+    wave events of each finished day.
 
     The raw segment goes after its gzip file gave equal bytes. A joined compact result goes after the live result held each of
-    its references. An error stands in `errors`, and the other step still works."""
+    its references. An error stands in `errors`, and the other steps still work."""
+    from . import wave_events
+
     result = dict(compressed=0, removed=0, bytes=0, kept={}, errors=[])
 
     def step(name, work):
@@ -1455,6 +1458,11 @@ def archive(store):
                     done = log.apply(plan)
                 result.update(removed=len(done["removed"]), bytes=done["bytes"])
 
+    def pack():
+        result["wave_events"] = packed = wave_events.pack(store.project)
+        result["errors"].extend(f"pack the wave events: {error}" for error in packed.pop("errors"))
+
+    step("pack the wave events", pack)
     if capture.LOGBOOK.is_file() and incidents.settings(store, validate_destination=False)["log"]:
         step("compress the project log", compress)
         step("remove the archived files", remove)
