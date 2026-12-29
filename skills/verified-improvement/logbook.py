@@ -941,7 +941,7 @@ def compact_row(ref,row):
     content={k:v for k,v in row.items() if k!='date'}
     return dict({k:row[k] for k in (*CONTEXT,*KEPT,'event_id') if row.get(k) is not None},ref=ref,date=row['date'],
                 sha256=digest(encode(content))[:32],text_sha256=digest(normal(row['text']).encode())[:32],
-                text=' '.join(row['text'].split())[:160],**({'same_as':names} if (names:=named_entries(row)) else {}))
+                text=' '.join(row['text'].split()),**({'same_as':names} if (names:=named_entries(row)) else {}))
 
 
 def row_refs(row):
@@ -1113,14 +1113,20 @@ def cause_groups(rows):
     return found,rows,idle
 
 
-def near(groups):
+NEAR_START=160      # The results of an earlier version keep this many characters of a text.
+
+
+def near(groups,rows=()):
     """Groups of one context with a similar text. A proposal: nothing joins them.
 
     Each row starts with one group and lists each later group that shares at least 0.6 of its words. A group stands in the row with
-    the highest share. The reply thus grows with the groups and not with their pairs.
+    the highest share. The reply thus grows with the groups and not with their pairs. A group without a stated cause gives the
+    start of its text, so an earlier result with a cut text and a new result with the complete text stay comparable.
     """
+    texts={row['ref']:row['text'] for row in rows if not row.get('cause')}
+    starts=[group['cause'][:NEAR_START] if texts.get(group['refs'][0])==group['cause'] else group['cause'] for group in groups]
     # An ID of an event or a record is no word of the text.
-    words=[{w for w in re.findall(r'\w+',normal(group['cause']).casefold()) if len(w)<8 or not re.search(r'\d',w)} for group in groups]
+    words=[{w for w in re.findall(r'\w+',normal(start).casefold()) if len(w)<8 or not re.search(r'\d',w)} for start in starts]
     number={}
     for found in words:
         for word in found:
@@ -1273,7 +1279,7 @@ def groups_reply(store,state,after,limit,near_after=0):
         if reason:
             damaged.append(damage(record,reason,'not readable' if rows is None else 'read from the original entries'))
     found,rows,idle=cause_groups(stored)
-    similar=near(found)
+    similar=near(found,rows)
     chosen=[g for g in found if state is None or state in g['states']]
     def part(items,start):
         page=items[start:] if limit is None else items[start:start+limit]

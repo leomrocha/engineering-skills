@@ -241,11 +241,19 @@ def program_error(improve, text, tree, test):
 def verify_earlier(store, row, ident, earlier):
     """Prove that a commit of the present history corrected a finding: its test fails on the commit before it and passes on
     Git HEAD, and the commit changes a file that the finding names. Return the proof."""
-    from .dreamon_evidence import NAMED_FILE
+    from .dreamon_evidence import NAMED_FILE, local_search, record_text
 
     _, improve, custody = _modules()
     commit, test = earlier["commit"], earlier["test"]
     require(dreamon.git(store, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0,
+    # An earlier compaction result can hold a cut text. The log record holds the complete text.
+    search = local_search(store)
+    if own := search.own_refs(row):
+        try:
+            records = search.log().records
+            texts += [record_text(records[ref]) for ref in own if ref in records]
+        except (OSError, ValueError):
+            pass        # Without a readable log, the finding itself names the files.
             "the named commit does not belong to the present history")
     require(dreamon.git(store, "rev-parse", "--verify", commit + "^").returncode == 0, "the named commit has no commit before it")
     files = improve.commit_files(store.project, commit)

@@ -89,6 +89,24 @@ class RunPermission(effects.Grants):
         with self.assertRaisesRegex(ValueError, "in the field counterexample"):
             self.patch_answer(packet, counterexample="pass" + "word=hunter27")
 
+    def test_an_earlier_correction_reads_the_complete_record_of_a_cut_finding(self):
+        text = "The boundary value gives a wrong result. " * 5 + "The place is harness/torque.py:2."
+        with runner.dreamon.open_log(self.store) as (book, log):
+            ref = log.append(dict(kind="failure", author="agent", text=text), book.tokenizer(log.state["reader"]))["ref"]
+        (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)
+        self.git("commit", "-qam", "Include the limit")
+        row = dict(id=ref, refs=[ref], component=None, cause=text[:160], text=text[:160], evidence=[])
+        earlier = dict(commit=self.git("rev-parse", "HEAD"), test=effects.CHECKS["failure"])
+        with self.assertRaisesRegex(ValueError, "changes no file that the finding names"):
+            dreamon_effect.verify_earlier(self.store, dict(row, refs=[]), "0" * 64, earlier)
+        try:
+            proof = dreamon_effect.verify_earlier(self.store, row, "0" * 64, earlier)
+        except ValueError as error:
+            if "sandbox is not available" in str(error):
+                self.skipTest("test sandbox is not available")
+            raise
+        self.assertEqual((proof["before"], proof["after"]), ("failure", "passed"))
+
     def test_a_patch_without_a_failing_test_gives_its_reason_to_the_next_helper(self):
         _, packet = self.start()
         self.patch_answer(packet, checks=dict(failure=effects.CHECKS["unaffected"]))

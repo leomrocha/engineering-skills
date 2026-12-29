@@ -598,6 +598,20 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual([self.groups('--limit',2,'--after',4)[k] for k in ('shown','next')],[1,None])
         self.assertEqual(self.groups('--limit','all')['shown'],5)
 
+    def test_a_group_keeps_the_complete_text_of_its_entry(self):
+        text='The pump stops at the wrong pressure. '*20+'The place is pump/limit.py:2.'
+        self.add(text)
+        self.compact()
+        self.assertEqual(self.groups()['groups'][0]['cause'],text)
+
+    def test_a_cut_text_of_an_earlier_result_stays_similar_to_a_complete_one(self):
+        words=' '.join(f'word{chr(97+i//26)}{chr(97+i%26)}' for i in range(200))
+        rows=[log.compact_row(f'1:{i}',dict(kind='failure',scope='PROJECT',author='a',text=f'{words} {end}',date='2026-01-01'))
+              for i,end in ((1,'first'),(2,'second'))]
+        rows[0]['text']=rows[0]['text'][:160]
+        found,kept,_=log.cause_groups(rows)
+        self.assertEqual([row['refs'] for row in log.near(found,kept)],[['1:1','1:2']])
+
     def test_near_proposes_similar_texts_and_joins_none(self):
         self.add('The seal of the pump leaks at six bar.')
         self.add('The seal of the pump leaks at nine bar.')
