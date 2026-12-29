@@ -173,7 +173,7 @@ CAPTURE_CONFIG = Path('.engineering-skills/capture.json')
 CAPTURE_PATHS = [CAPTURE_CONFIG.as_posix(), '_local/workflow-evidence.md', '_local/project-log']
 
 
-HOOK_PATHS = ['.git/hooks/pre-commit', '.git/hooks/commit-msg']
+HOOK_PATHS = ['.git/hooks/pre-commit', '.git/hooks/commit-msg', '.git/hooks/post-commit']
 
 
 def add_capture_option(parser):

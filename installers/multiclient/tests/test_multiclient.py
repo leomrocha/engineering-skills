@@ -180,7 +180,7 @@ class MultiClientSetup(unittest.TestCase):
         git = ['git', '-C', str(project)]
         run([*git, 'init', '-q'])
         plan, reply = self.capture_setup(project, 'hook', '--commit-hook', 'on')
-        self.assertIn('.git/hooks/pre-commit', plan['planned_paths'])
+        self.assertEqual({'.git/hooks/' + name for name in ('pre-commit', 'commit-msg', 'post-commit')} - set(plan['planned_paths']), set())
         self.assertEqual(reply['commit_hook'], {'state': 'on', 'reply': {'status': 'INSTALLED', 'warnings': []}})
         self.assertIn('.engineering-skills/run.py', (project / '.git/hooks/pre-commit').read_text())
         (project / '.gitignore').write_text('*.lock\n')
