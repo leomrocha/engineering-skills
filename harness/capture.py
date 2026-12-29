@@ -668,12 +668,14 @@ def last_reply(path, before=None, *, diagnostics=None):
 _DIRECT_REPLY = "ENGINEERING_SKILLS_DIRECT_REPLY"
 
 
-def detach(store, words, *, stdin=subprocess.DEVNULL, output=subprocess.DEVNULL, env=None):
-    """Start one eng_sk command of this session as its own process. The caller waits for no result."""
+def detach(store, words, *, stdin=subprocess.DEVNULL, output=subprocess.DEVNULL, env=None, held=()):
+    """Start one eng_sk command of this session as its own process. The caller waits for no result.
+
+    The process holds the open locks of `held` until its end."""
     session = ["--session", str(store.session)] if store.session else []
     return subprocess.Popen([sys.executable, "-B", str(PACKAGE / "scripts/eng_sk.py"), *session, *words], cwd=store.project,
                             stdin=stdin, stdout=output, stderr=output, close_fds=True, start_new_session=True,
-                            env={**os.environ, **(env or {})})
+                            pass_fds=held, env={**os.environ, **(env or {})})
 
 
 def start_collect(store, transcript=None, before=None, compact=False, *, submission=None, trigger=None, direct=None):

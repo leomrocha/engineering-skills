@@ -162,14 +162,15 @@ def dreamon_prompt_run(store, command):
     program = shlex.join([*entry, *session_option(store.session)])
     reader, stop = f"{program} {catalogue.DREAMON_SLASH} status", f"{program} {catalogue.DREAMON_SLASH} stop"
     try:
-        current = dreamon.running(store) or {}
-        ident = current.get("run") or dreamon_run.start(store, command.dreamon_args)
+        ident, new = (dreamon.running(store) or {}).get("run"), False
+        if not ident:
+            ident, new = dreamon_run.start(store, command.dreamon_args)
         state = store.snapshot()
         with closing(dreamon_run.database(store, False)) as db:
             named = dreamon_run.own_assignments(store, db, state)
     except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
         return hook_reply(dict(status="BLOCKED", reason=str(exc)))
-    first = (f"The DreamOn run {ident} works already. This prompt started no second run." if current.get("run") else
+    first = (f"The DreamOn run {ident} works already. This prompt started no second run." if not new else
              f"The DreamOn run {ident} started as its own process.")
     first += " It ends when no eligible finding is left, when the user stops it or at a limit of the caller."
     limit = helper_limit(command)

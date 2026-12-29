@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from collections import Counter, deque
 from decimal import Decimal
+import fcntl
 import json
 import math
 import os
@@ -42,6 +43,7 @@ STATUS_ROWS = 100
 BUSY_SECONDS = 5            # Time that a reader waits for a commit of the present run.
 COMMAND = "/eng_sk_dreamon"
 RUN_ID = "ENGINEERING_SKILLS_DREAMON_RUN"     # The ID that the prompt hook gives to the process of a DreamOn run.
+START_LOCK = "dreamon-start.lock"
 RUN_OUTPUT = "dreamon-run.log"               # The reply or the fault of the last run that the prompt hook started.
 ADDED_NAMES = ("item", "check", "kb")        # `local_source` adds these names to a log finding. They hold no new evidence.
 DOCUMENTED = 5               # Position of a finding that stays readable and that no run takes.
@@ -288,13 +290,29 @@ def fail_pass(db, summary, error):
 
 
 def start(store, args):
-    """Start a DreamOn run as its own process and return its ID. The caller waits for no result."""
+    """Start a DreamOn run as its own process. Return its ID and True, or the ID of the run that another prompt started
+    and False. The caller waits for no result."""
     require(policy.resolve(store, store.snapshot())["harness"], "harness off")
     ident = uuid.uuid4().hex
-    fd = os.open(private(store.base) / RUN_OUTPUT, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as output:
-        capture.detach(store, [COMMAND, *args], output=output, env={RUN_ID: ident})
-    return ident
+    lock = os.open(private(store.base) / START_LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            for _ in range(20):         # The other prompt writes the ID directly after it gets the lock.
+                if re.fullmatch(rb"[0-9a-f]{32}", found := os.pread(lock, 64, 0)):
+                    return found.decode(), False
+                time.sleep(0.05)
+            raise ValueError("another prompt starts a DreamOn run now. Type the command again") from None
+        os.ftruncate(lock, 0)
+        os.pwrite(lock, ident.encode(), 0)
+        fd = os.open(store.base / RUN_OUTPUT, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as output:
+            # The process of the run holds the lock until its end.
+            capture.detach(store, [COMMAND, *args], output=output, env={RUN_ID: ident}, held=(lock,))
+        return ident, True
+    finally:
+        os.close(lock)
 
 
 def stop_run(store):

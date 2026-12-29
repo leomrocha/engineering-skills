@@ -106,6 +106,15 @@ class OwnProcess(ProcessTest):
             self.call("stop")
         self.assertGreater(self.call("run", "--helpers", "0")["examined"], 0)
 
+    def test_two_prompts_before_the_start_of_the_run_name_one_run(self):
+        self.supply("a")
+        self.limit(helper_seconds=1)
+        with mock.patch.object(cli.dreamon, "running", return_value=None):
+            replies = [self.started(self.hook("/eng_sk_dreamon run")) for _ in range(2)]
+        self.assertEqual(len({ident for ident, _ in replies}), 1)
+        self.assertIn("started no second run", replies[1][1])
+        self.wait(lambda: (row := self.last()) and row["finished_at"])
+
     def test_a_run_that_fails_states_its_reason(self):
         self.supply("a")
         with mock.patch.object(runner, "execute", side_effect=ValueError("the evidence folder is damaged")):
