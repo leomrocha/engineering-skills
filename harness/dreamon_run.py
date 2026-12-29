@@ -400,10 +400,14 @@ def log_correction(store, row, ident, kind, result, errors):
         if not (dreamon.log_folder(store) / "state.json").is_file():
             return []
         method = store.snapshot().get("dreamon_advice", {}).get(ident, {}).get("text")
-        text = f"Finding {row['id']}. Cause: {row.get('cause') or 'not stated'}. Method: {method or 'not stated'}. {result}"
+        short = " ".join((row.get("cause") or "").split())
         with dreamon.open_log(store) as (book, log):
-            case = next((record["case"] for ref, record in log.after(None)
-                         if ref in (row.get("refs") or ()) and record.get("case")), None)
+            own = [record for ref, record in log.after(None) if ref in (row.get("refs") or ())]
+            case = next((record["case"] for record in own if record.get("case")), None)
+            # DreamOn compact shortens the cause of a finding. The log record holds the complete text.
+            cause = next((record["text"] for record in own if short and " ".join((record.get("text") or "").split()).startswith(short)),
+                         short or "not stated")
+            text = f"Finding {row['id']}. Cause: {cause}. Method: {method or 'not stated'}. {result}"
             log.recover()
             log.finish_boundary()
             entry = dict(kind=kind, author="DreamOn", project=store.project.name, conditions="correction by DreamOn", text=text,

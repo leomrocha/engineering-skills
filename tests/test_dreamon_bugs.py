@@ -16,6 +16,20 @@ class BugTest(_LoopTest):
             return {json.loads(body)["item"]: position for position, body in db.execute("SELECT position,body FROM work")}
 
 
+class CorrectionEntry(BugTest):
+    def test_the_entry_of_a_correction_holds_the_complete_cause(self):
+        cause = "The limit check of the torque leaves out the limit itself. " * 5 + "Evidence: harness/torque.py line 4."
+        with runner.dreamon.open_log(self.store) as (book, log):
+            ref = log.append(dict(kind="failure", author="agent", case="limit", text=cause), book.tokenizer(log.state["reader"]))["ref"]
+        for short, shown in ((cause[:160], cause), ("another cause", "another cause"), (None, "not stated")):
+            errors = []
+            runner.log_correction(self.store, dict(id=ref, refs=[ref], cause=short), "a" * 64, "correction", "Proof: one test", errors)
+            with runner.dreamon.open_log(self.store) as (_, log):
+                entry = [record for _, record in log.after(None)][-1]
+            self.assertEqual((errors, entry["case"], entry["text"]), (
+                [], "limit", f"Finding {ref}. Cause: {shown}. Method: not stated. Proof: one test"))
+
+
 class Content(BugTest):
     def content(self, *names):
         self.write("kb/pumps/kb.json", dict(id="pumps"))
