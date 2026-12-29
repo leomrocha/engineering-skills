@@ -200,6 +200,8 @@ A project reads its collections from SQLite files. A project without `.engineeri
    - `statement`: the fields `statement_id`, `statement_text`, `statement_kind`, `scope`, `limits`, `alias` (each label of `term_alias`) and `subject` (each name of its subjects).
    - `passage`: the fields `passage_id`, `summary` and `locator`. A search also reads `statement_id`, `alias` and `subject` of its statement.
    - `fact`: the fields `fact_id`, `subject`, `predicate`, `object`, `alias` (each written form of its entities) and `annotations` (the public values, in the order of their names).
+   - `resource`: the fields `resource_id`, `title`, `goal`, `scope`, `kind`, `detail` (each value of `resource_detail`), `statement.statement_text`, `statement.alias` and `statement.subject`. The column `revision` holds the revision of the resource, and 0 for each other kind.
+   - `media`: the fields `media_reference_id`, `title`, `provider`, `record_id`, `canonical_uri`, `media_uri`, `source_page_uri`, `creator`, `license_name`, `license_uri`, `attribution`, `locator_json`, `metadata_json` and `segment` (the texts of `media_segment`).
 
    `kb/collection_load.py` stores the word index beside the texts:
 
@@ -207,6 +209,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    - `kb_word(word, record, text_id, weight)` holds each word of each text. `kb_word_record`, `kb_word_size`, `kb_vocabulary` and `kb_word_total` hold the record numbers, the sizes, the count of records of each word and the totals.
    - `kb_rule_text(kind, id, version, origin, place, titled, pairs, words)` holds one row for each text of each rule: its words and its pairs of adjacent words as 64-bit numbers. `kb_rule_pair(pair, text_id)` holds the same pairs by number. The server compares the found records with them and sends the rules of the reply only. The program that writes the records changes these rows in the same transaction. A rule that plain SQL writes is absent from the related rules until `kb/collection_load.py` writes this rule.
    - Triggers on `kb_search_text` change these tables in the transaction of the texts, also for a write in plain SQL.
+   - `kb_page_word(word, record, weight, places)` holds each word of each page of `discovery_record` with its places, and `kb_page(record, size, letters)` holds the count of its words and its character pairs. They serve the pages as `discovery_fts` serves them in a file. The rows with a negative number hold the words of the resources, as `resource_fts` of a file. Triggers on `discovery_record`, `resource_revision`, `resource_detail` and `source_statement` change them, also for a write in plain SQL.
 
    The server ranks the matches with BM25, the formula of the word index of a file. It takes the words from `kb_word`. The column `words` serves the SQL of other programs. The server cannot report an absent row of `kb_search_text`: a search then misses the record when no other text holds a word of the request. A writer changes `revision` in the transaction of its change.
 
@@ -221,7 +224,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
 6. **Check the limits.**
 
-   A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record`, `meanings`, `impact`, `find_rules`, `answer_goal`, `consult_case`, `search_kbs` and `search_autocomplete`, with the replies of its file. A tool needs its tables: a collection without rules gives no `find_rules`. The tools of resources, page records, media records and private notes refuse and name the tools that work. A search names the kinds of the collection that it does not read in `kinds_not_supported`.
+   A server collection gives `statements`, `statement_source`, `passages`, `passage_source`, `facts`, `fact_record`, `meanings`, `impact`, `find_rules`, `answer_goal`, `consult_case`, `search_kbs`, `search_autocomplete`, `discover`, `select`, `get`, `evaluate`, `source`, `media_record` and `discovery_record`, with the replies of its file. A tool needs its tables: a collection without rules gives no `find_rules`. The tools of private notes keep the local private file. A collection of an earlier program holds no words of pages, resources and media records. The next `load` or `vectors --save` of `kb/collection_load.py` writes them. Until then the seven tools refuse, and a search names these kinds in `kinds_not_supported`.
 
    The server searches, ranks and reads the records. The knowledge server keeps no table of the collection. It keeps the replies and the order of the last searches for the next page. A search receives the number, the ID and the score of each match, and the complete records of its page only. For the related rules the process keeps counts of the rules and no text of a rule. A new revision or another right frees the kept values. Between two reads of one call the records keep one state.
 
@@ -229,7 +232,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    Search by meaning is off by default, as for a file (`eng_sk vectors on`). It needs the extension `vector` in the database, the vectors of `kb/collection_load.py vectors`, and the model of the knowledge base on this computer. The server compares each stored vector (`method`: `exact`). Without one of them the source names the cause, and the word search answers. The rules of `find_rules` have no vectors on a server, so their order uses the words.
 
-   `python -B benchmarks/server_search.py` compares a file and a server with invented records. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
+   `python -B benchmarks/server_search.py` compares a file and a server with invented records. With `--file` and `--questions` it asks the questions of a real knowledge base. [Storage parity](../docs/storage-parity.md) lists each reader and writer.
 
    A runtime of an earlier version does not read `storage.json`. It answers from the files.
 
@@ -269,7 +272,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/ingest_loop.py --kb new-notes --work work --source-list work/sources.jsonl --error-log work/errors.jsonl --once
    ```
 
-   `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. `search_kbs` compares these vectors in the modes `semantic` and `hybrid`.
+   `sources` reads the stored output of `kb/extract.py` in `--out` and extracts nothing. `vectors --index FILE` takes the vectors of a file of `kb/vector_index.py`. A vector belongs to a text by the digest of the text, and no model runs. `absent` counts the texts without a vector. `search_kbs` compares these vectors in the modes `semantic` and `hybrid`: one statement compares the vectors, joins the order of the words and orders the matches. A role with a row rule, a filter or a corrected word needs the texts of the records, so the process joins the two orders.
 
    The server stores no new conclusion. The stored derived facts are those of the last run on a file. `answer_goal` and `consult_case` run the rules again for one call.
 

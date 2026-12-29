@@ -352,11 +352,11 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
     storage = Storage(store.project)
     metadata = catalog_metadata(configured, official, project=store.project, compact=True, storage=storage)
     sources = query["sources"]
-    remote = {alias for alias in sources if alias in storage.routes and not storage.routes[alias].local}
-    local = set(sources).intersection(metadata[1]) - remote
-    state = [dict(kb=alias, status="local route unavailable" if alias in remote else "source absent")
-             for alias in sources if alias not in local]
-    if not local:
+    if storage.needs_list(set(sources), metadata[1]):       # a route of a server names collections that no local file has
+        storage.list_all(metadata[1])
+    known = set(sources).intersection(metadata[1])
+    state = [dict(kb=alias, status="source absent") for alias in sources if alias not in known]
+    if not known:
         result = dict(status="no local sources", sources=state)
         meaning = query.get("meaning")
         if type(meaning) is dict and meaning.get("definition_source") == "contract":
@@ -368,9 +368,9 @@ def _catalog(store, query, remaining, until, permit, primary=None, fallback_reas
         return result
     with ExitStack() as stack:
         access = {}
-        catalogue, databases = open_until(until, stack, official, project=store.project, selected=local,
+        catalogue, databases = open_until(until, stack, official, project=store.project, selected=known,
                                           metadata=metadata, storage=storage, access=access)
-        for alias in local:
+        for alias in known:
             if alias not in databases:
                 status = "source access denied" if catalogue.get(alias, {}).get("_availability") == "denied" else (
                     "source check incomplete" if catalogue.get(alias, {}).get("_checking") else "source unavailable")

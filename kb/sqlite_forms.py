@@ -14,7 +14,7 @@ TOKEN = re.compile(r"""\s+|--[^\n]*|/\*.*?\*/|(?P<text>[xX]?'(?:[^']|'')*')|(?P<
 # Virtual tables that a program of kb/ computes from other tables.
 DERIVED_INDEXES = ('statement_fts', 'resource_fts', 'discovery_fts')
 CONSTRAINTS = ('constraint', 'primary', 'not', 'null', 'unique', 'check', 'default', 'collate', 'references', 'generated', 'as')
-SAME_FUNCTIONS = {'count', 'min', 'max', 'sum', 'coalesce', 'nullif', 'length', 'trim', 'ltrim', 'rtrim', 'lower', 'upper', 'substr', 'replace',
+SAME_FUNCTIONS = {'count', 'min', 'max', 'sum', 'coalesce', 'nullif', 'length', 'octet_length', 'trim', 'ltrim', 'rtrim', 'lower', 'upper', 'substr', 'replace',
                   'abs', 'row_number'}
 RENAMED = {'ifnull': 'coalesce', 'char': 'chr'}
 # The functions of the readers that kb/postgres_search.py gives to the server. The caller names their schema.
@@ -537,7 +537,21 @@ class Translation:
         text = re.sub(r'(?is)^\s*CREATE\s+(?:TEMP\w*\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?\S+\s+AS\s+', '', self.views[name])
         other = Translation(text, {key: value for key, value in self.views.items() if key != name}, self.columns, self.as_of, self.relations,
                             temporary=self.temporary, functions=self.functions)
-        return other.convert(tokens(text))
+        return other.convert(self.single_names(tokens(text)))
+
+    def single_names(self, row):
+        """The tokens of a view that gives each column name once. SQLite gives a second column with one name another name, and PostgreSQL refuses the name."""
+        end = next((place for place in range(len(row)) if low(row, place) == 'from'), 0)
+        parts = split(row[1:end]) if low(row, 0) == 'select' else []
+        given = {name_of(part[-1]) for part in parts if part and part[-1][1] != '*'}
+        for number, part in enumerate(parts):
+            if len(part) == 3 and part[1][1] == '.' and part[2][1] == '*':
+                alias = low(part, 0)
+                columns = next((self.columns.get(name_of(row[place - 1])) for place in range(end + 2, len(row)) if low(row, place) == alias and row[place - 1][0] == 'name'), None)
+                if columns and given & set(columns):
+                    parts[number] = [token for name in columns if name not in given for token in (('sign', ','), part[0], part[1], ('name', name))][1:]
+                    return [row[0], *[token for one in parts for token in (('sign', ','), *one)][1:], *row[end:]]
+        return row
 
     def table(self, row, place):
         """The converted table name after FROM, JOIN or a comma of FROM, and the next place."""
@@ -640,7 +654,7 @@ class Translation:
                 text, step = f"{word.upper()} {'false' if row[place + 1][1] == '0' else 'true'}", 2
             elif word == 'limit' and after == '?' or word == 'limit' and place + 1 < len(row) and row[place + 1][0] == 'mark':
                 value, end = self.primary(row, place + 1)       # -1 is no limit in SQLite, and PostgreSQL takes NULL for it
-                text, step = f'LIMIT {value}' if self.kinds is None else f'LIMIT nullif({value}, -1)', end - place
+                text, step = f'LIMIT nullif({value}::bigint, -1)', end - place
             elif word == 'is':
                 negated = after == 'not'
                 following = low(row, place + 1 + negated)
@@ -651,6 +665,10 @@ class Translation:
                 if end >= len(row) or row[end][0] != 'text':
                     raise self.refuse()
                 text, step = f"{'!' if word == 'not' else ''}~ {glob_text(row[end][1])}", end + 1 - place
+            elif word == 'collate' and after == 'nocase' and len(out) > 2 and out[-2] == '=':      # equal letters of ASCII in both cases
+                first = len(out) - (5 if out[-4:-3] == ['.'] else 3)
+                out[first:] = [f'lower({" ".join(out[first:-2])} {C.strip()})', '=', f'lower({out[-1]} {C.strip()})']
+                text, step = '', 2
             elif word in ('match', 'regexp') and out:
                 raise self.refuse()
             elif word == 'like':
@@ -661,6 +679,9 @@ class Translation:
                     if sign != "'\\'":
                         raise self.refuse()
                 text, step = f"ILIKE {value} ESCAPE {sign}", end - place
+            elif word == 'rowid' and [low(row, place + step) for step in range(1, 6)] == ['in', '(', 'select', 'value', 'from'] and low(row, place + 6) == 'json_each':
+                end = closing(row, place + 2)       # a value of json_each is a text on the server
+                text, step = f'rowid IN (SELECT value::bigint {self.convert(row[place + 5:end])})', end + 1 - place
             elif word == 'order' and after == 'by':
                 end, depth = place + 2, 0
                 while end < len(row) and (depth or low(row, end) not in CLAUSE_ENDS):

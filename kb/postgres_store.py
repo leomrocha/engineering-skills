@@ -18,6 +18,7 @@ from pathlib import Path
 import re
 import socket
 import struct
+import sys
 import threading
 import time
 
@@ -37,7 +38,10 @@ PUBLICATION = ('kb_publication', 'kb_publication_member')
 # Kind -> list tool, table and ID column of its records.
 KINDS = {'statement': ('statements', 'source_statement', 'statement_id'), 'passage': ('passages', 'src_source_passage', 'passage_id'),
          'fact': ('facts', 'kb_fact', 'fact_id')}
-UNREAD_KINDS = {'discovery_record': 'discovery', 'resource_revision': 'resource', 'media_reference': 'media'}
+# Further kinds: the record tables, the layer, and the tables of the word search that the collection of an earlier program does not have.
+FURTHER_KINDS = {'resource': (('resource_revision', 'source_statement'), 'resources', postgres_search.SEARCH_TABLES),
+                 'media': (('media_reference', 'media_segment'), 'media', postgres_search.SEARCH_TABLES),
+                 'discovery': (('discovery_record', 'discovery_source'), 'discovery', postgres_search.PAGE_TABLES)}
 LIST_KINDS = {tool: kind for kind, (tool, _, _) in KINDS.items()}
 SOURCE_KINDS = {'statement_source': 'statement', 'passage_source': 'passage'}
 COUNTS = {'documents': 'source_document', 'editions': 'document_edition', 'sections': 'document_section',
@@ -366,8 +370,6 @@ def collections(profile):
 class Collection:
     """One readable collection. The methods return the records of kb/mcp_catalog.py with the same columns and order."""
 
-    layers = ('statements', 'ontology')
-
     def __init__(self, profile, collection, staged=None):
         """staged: the schema of a copy that no reader sees yet. kb/collection_load.py compares it with its file."""
         self.collection, self.profile = collection, profile['name']
@@ -424,7 +426,7 @@ class Collection:
     @property
     def earlier(self):
         """True for a collection without the word index of this program: an earlier program or another one wrote it."""
-        return not set(postgres_search.SEARCH_TABLES) <= self.fields.keys()
+        return not set(postgres_search.SEARCH_TABLES) <= self.fields.keys() or 'revision' not in self.fields['kb_word_record']
 
     def activations(self):
         """The digest of the activated rules of the project, or None for a collection without a publication. The token of the reader then holds
@@ -453,12 +455,14 @@ class Collection:
         return self.database
 
     def survey(self):
-        """Set tools, in the order of capabilities of kb/mcp_catalog.py, and unread_kinds, the kinds of records that the collection holds
-        and that no tool reads from a server."""
+        """Set tools and layers, in the order of capabilities of kb/mcp_catalog.py, and unread_kinds, the kinds of records that the collection
+        of an earlier program holds and that no tool reads before its next load."""
         import mcp_catalog
         held, self.tools = self.fields.keys(), ['statements', 'statement_source']
         cases = self.ontology and mcp_catalog.case_tables(held)
-        asked = {kind: f'SELECT 1 FROM {table}' for table, kind in UNREAD_KINDS.items() if table in held}
+        self.layers = ['statements', *(['ontology'] if self.ontology else [])]
+        further = {kind: not (self.earlier and kind != 'discovery') and set(index) <= held for kind, (tables, _, index) in FURTHER_KINDS.items() if set(tables) <= held}
+        asked = {kind: f'SELECT 1 FROM {FURTHER_KINDS[kind][0][0]}' for kind, read in further.items() if not read}
         if cases:
             asked['rule'] = "SELECT 1 FROM kb_inference_rule WHERE kind='case'"
         row = self.session.run('SELECT ' + ', '.join(f'EXISTS ({query}) AS {name}' for name, query in asked.items()))[0] if asked else {}
@@ -468,6 +472,9 @@ class Collection:
                            *(mcp_catalog.rule_search.TOOLS if row.get('rule') else ())]
             if 'kb_domain' in held and all(columns <= self.fields.get(table, {}).keys() for table, columns in mcp_catalog.MEANING_COLUMNS.items()):
                 self.tools.append('meanings')
+        for kind in (kind for kind, read in further.items() if read):
+            self.tools += {'resource': mcp_catalog.SCHEMAS, 'media': ['media_record'], 'discovery': ['discovery_record']}[kind]
+            self.layers.append(FURTHER_KINDS[kind][1])
 
     @property
     def supported(self):
@@ -553,7 +560,7 @@ def layout():
     """The tables and the views that the SQL files of this folder define: {table: {column: type}}, {table: key}, the tables with a rowid,
     {table: [(parent, columns, columns of the parent)]}, {view: statement} and the tables that each knowledge base file holds."""
     tables, views, base = {}, {}, None
-    for name in ('schema.sql', 'ontology.sql', 'resources.sql', 'media_reference.sql'):
+    for name in ('schema.sql', 'ontology.sql', 'resources.sql', 'media_reference.sql', 'discovery.sql'):
         for text in sqlite_forms.script(Path(__file__).with_name(name).read_text(encoding='utf-8')):
             if re.match(r'(?i)CREATE\s+TABLE', text):
                 table = sqlite_forms.parse_table(text)
@@ -653,6 +660,30 @@ KIND_OF = {bool: 'bigint', int: 'bigint', float: 'float8', str: 'text', bytes: '
 CASE_TABLES = ('active_fact', 'list_gap', 'list_node')
 
 
+class Turns:
+    """The functions of ServerReader.together: which one waits with which statement, and the answer of each one."""
+
+    def __init__(self, waiting, back, go):
+        self.waiting, self.back, self.go, self.answers, self.own = waiting, back, go, {}, threading.local()
+
+    def ask(self, query, values, handler):
+        number = self.own.number
+        self.waiting[number] = query, values, handler
+        self.back.release()
+        self.go[number].acquire()
+        rows, error = self.answers.pop(number)
+        if error is not None:
+            raise error
+        return rows
+
+
+def outcome_of(task):
+    try:
+        return task(), None
+    except Exception as error:
+        return None, error
+
+
 class ServerReader:
     """One server collection behind the methods of sqlite3.Connection that the readers of a file use. It holds no table.
 
@@ -661,7 +692,7 @@ class ServerReader:
     that the project did not activate, and a table that the collection or the role does not have. word search: kb/postgres_search.py.
     limited: a row rule or an absent right can hide a record. cut_proofs: the facts whose proof lost a step in this way."""
 
-    row_factory = trace = None
+    row_factory = trace = turns = None
     rest_most = math.inf
 
     def __init__(self, collection, place=None):
@@ -669,7 +700,7 @@ class ServerReader:
         collection.activations()
         self.token = collection.token
         self.limited = bool(collection.limited or collection.hidden - set(own_tables()))
-        self.values, self.stop, self.index, self.as_of = {}, None, None, None
+        self.values, self.stop, self.index, self.as_of, self.further = {}, None, None, None, {}
         self.held, self.known, self.temporary, self.views, self.shown, self.in_transaction = {}, {}, set(), {}, set(), False
         self.rules = self._cut = self.watch = None
         for kind, change in ((16, int), (1700, number)):
@@ -717,6 +748,8 @@ class ServerReader:
                 if text is not None:
                     found[name] = text
             tables = ', '.join(f"('table', {literal(name)}, {literal(name)}, NULL)" for name in sorted(self.names))
+            tables += ''.join(f", ('table', '{name}', '{name}', NULL)" for name, tool in (('discovery_fts', 'discovery_record'), ('resource_fts', 'discover'))
+                              if tool in self.collection.tools)
             views = ''.join(f", ('view', {literal(name)}, {literal(name)}, NULL)" for name in sorted(self.held))
             found['sqlite_schema'] = found['sqlite_master'] = f'(SELECT * FROM (VALUES {tables}{views}) AS s(type, name, tbl_name, sql))'
         return found
@@ -853,6 +886,8 @@ class ServerReader:
                 self.values[key] = found.fetchall(), found.description
             rows, description = self.values[key]
             return Rows(iter(rows), len(rows), description)
+        if name := next((name for name in ('discovery_fts', 'resource_fts') if name in sql), None):
+            return self.full_text(name).execute(sql, tuple(values.values()))
         found = self.fetch(self.form(sql, values), values)
         if word not in ('SELECT', 'WITH'):
             self.mark()
@@ -866,8 +901,79 @@ class ServerReader:
             self.mark()
         return Rows(rowcount=len(rows))
 
+    def together(self, tasks):
+        """(value, None) or (None, error) of each function of a list. The functions run side by side up to their next statement, and the equal
+        statements of all of them go to the server as one. One function runs at a time, so they share this reader as one after the other does."""
+        if self.turns is not None or len(tasks) < 2:
+            return [outcome_of(task) for task in tasks]
+        found, waiting = [None] * len(tasks), {}
+        back = threading.Semaphore(0)
+
+        def run(number):
+            self.turns.go[number].acquire()
+            self.turns.own.number = number
+            found[number] = outcome_of(tasks[number])
+            back.release()
+        self.turns = Turns(waiting, back, [threading.Semaphore(0) for _ in tasks])
+        threads = [threading.Thread(target=run, args=(number,), daemon=True) for number in range(len(tasks))]
+        try:
+            for thread in threads:
+                thread.start()
+            ready = range(len(tasks))
+            while ready:
+                for number in ready:
+                    self.turns.go[number].release()
+                    back.acquire()
+                asked = dict(waiting)
+                waiting.clear()
+                turns, self.turns = self.turns, None
+                try:
+                    self.answer(asked, turns.answers)
+                finally:
+                    self.turns = turns
+                ready = list(asked)
+        finally:
+            self.turns = None
+        return found
+
+    def answer(self, asked, answers):
+        """Read the statements of {number: (statement, values, handler)}, each group of equal texts with one statement."""
+        groups = {}
+        for number, (query, values, handler) in asked.items():
+            groups.setdefault((query, handler) if isinstance(query, str) and re.match(r'\s*(?:SELECT|WITH)\b', query, re.I) else number, {}).setdefault(
+                json.dumps(values, sort_keys=True, default=repr), []).append(number)
+        for same in groups.values():
+            query, _, handler = asked[next(iter(same.values()))[0]]
+            each = [asked[numbers[0]][1] for numbers in same.values()]
+            kinds = {name: type(value) for name, value in (each[0] or {}).items()}
+            if len(each) > 1 and set(kinds.values()) <= {str, int} and all({name: type(value) for name, value in values.items()} == kinds for values in each):
+                text = query
+                for name in kinds:
+                    text = text.replace(f'%({name})s', f'k.{named(name)}')
+                arrays = ', '.join(f"%({name})s::{'text' if kind is str else 'bigint'}[]" for name, kind in kinds.items())
+                try:
+                    rows = self.fetch(f"SELECT q.*, k.asked FROM unnest({arrays}) WITH ORDINALITY AS k({', '.join(map(named, kinds))}, asked) "
+                                      f'CROSS JOIN LATERAL (SELECT q.*, row_number() OVER () AS place FROM ({text}) q) q ORDER BY k.asked, q.place',
+                                      {name: [values[name] for values in each] for name in kinds}, handler)
+                except (Refused, StoreFault):       # one of them has a refused value, so each one gets its own statement
+                    rows = None
+                if rows is not None:
+                    parts, names = [[] for _ in each], [column[0] for column in rows.description[:-2]]
+                    for row in rows:
+                        parts[row[-1] - 1].append(tuple(row)[:-2])
+                    for numbers, part in zip(same.values(), parts):
+                        answers.update({number: (self.rows(part, names), None) for number in numbers})
+                    continue
+            for numbers, values in zip(same.values(), each):
+                rows, error = outcome_of(lambda: self.fetch(query, values, handler))
+                kept = None if error else rows.fetchall()
+                for number in numbers:
+                    answers[number] = (None, error) if error else (Rows(iter(kept), rows.rowcount, rows.description), None)
+
     def fetch(self, query, values=None, handler=None):
         """The rows of a statement of the server. A handler that gives a true value ends the statement."""
+        if self.turns is not None:
+            return self.turns.ask(query, values, handler)
         handler, session = handler or self.stop, self.collection.session
         if handler is not None and handler():
             raise Stopped()
@@ -1003,6 +1109,14 @@ class ServerReader:
             self.index = index
         return self.index
 
+    def full_text(self, name):
+        """The full-text index of the pages or of the resources (kb/postgres_pages.py)."""
+        if name not in self.further:
+            import postgres_pages
+            kind = postgres_pages.PageIndex if name == 'discovery_fts' else postgres_pages.ResourceIndex
+            self.further[name] = kind(self, bool(self.fetch('SELECT kb_pages_open()').fetchone()[0]))
+        return self.further[name]
+
     @property
     def rest_seconds(self):
         """The time for the matches and their records after the time limit of a search. rest_most limits it in a call with several sources."""
@@ -1023,9 +1137,10 @@ class ServerReader:
 
     # Vectors
 
-    def nearest(self, record, text, kinds, limit, seconds):
+    def nearest(self, record, text, kinds, limit, seconds, words=None):
         """The nearest visible records by the stored vectors of a model, and further keys of the state. A StoreFault or a ValueError gives the reason of
-        their absence. The server compares each vector, so a hidden record takes no place."""
+        their absence. The server compares each vector, so a hidden record takes no place. words (catalog_search.ServerWords): the server joins this
+        order with its own and gives a ServerOrder."""
         from harness import local_models
         session, fields = self.collection.session, self.collection.fields
         load = 'kb/collection_load.py vectors takes the vectors of an index file'
@@ -1046,27 +1161,88 @@ class ServerReader:
         length = math.sqrt(sum(value * value for value in asked)) or 1.0
         operator = f"OPERATOR({named(extension[0]['name'])}.<#>)"
         vector = f"{named(extension[0]['name'])}.vector({int(size)})"
-        kinds = [kind for kind in kinds if kind in KINDS and KINDS[kind][1] in fields]
-        visible = ' OR '.join(f"p.kind='{kind}' AND EXISTS (SELECT 1 FROM {KINDS[kind][1]} r WHERE r.{KINDS[kind][2]}=p.id)" for kind in kinds) or 'false'
-        rows = session.run(
-            f'SELECT p.kind, p.id, p.digest, p.facts, round((-(v.value::{vector} {operator} %s::{vector}))::numeric, 6)::float8 AS near FROM kb_text_part p '
-            f'JOIN kb_text_vector v ON v.digest=p.digest AND v.model=%s AND v.definition=ANY(%s) AND v.size=%s WHERE {visible}',
-            ['[' + ','.join(repr(value / length) for value in asked) + ']', record['key'], definitions, size], tuples=True)
-        if self.limited and rows:
+        tables = {**{kind: (table, key) for kind, (_, table, key) in KINDS.items()}, **postgres_search.SEARCHED, 'discovery': ('discovery_record', 'discovery_id')}
+        kinds = [kind for kind in kinds if kind in tables and tables[kind][0] in fields]
+        visible = ' OR '.join(f"p.kind='{kind}' AND EXISTS (SELECT 1 FROM {tables[kind][0]} r WHERE r.{tables[kind][1]}=p.id"
+                              + (' AND r.revision=p.revision)' if kind == 'resource' else ')') for kind in kinds) or 'false'
+        near = f'round((-(v.value::{vector} {operator} %(asked)s::{vector}))::numeric, 6)::float8'
+        source = f'FROM kb_text_part p JOIN kb_text_vector v ON v.digest=p.digest AND v.model=%(model)s AND v.definition=ANY(%(definitions)s) AND v.size=%(size)s WHERE {visible}'
+        values = dict(asked='[' + ','.join(repr(value / length) for value in asked) + ']', model=record['key'], definitions=definitions, size=size)
+        revision = "CASE WHEN p.kind='resource' THEN p.revision END"
+        if self.limited:
             import vector_index
+            rows = self.fetch(f'SELECT p.kind, p.id, {revision}, p.digest, p.facts, {near} {source}', values).fetchall()
             # The text of a visible record can hold a hidden written form. Such a vector gives no place.
-            present = {(kind, ident, hashlib.sha256(part.encode()).digest()[:16]) for kind, ident, _, title, body in vector_index.record_texts(self, kinds, rows[0][3])
-                       for one in (body if isinstance(body, tuple) else (body,)) for part in vector_index.text_parts(title, one)}
-            rows = [row for row in rows if (row[0], row[1], bytes(row[2])) in present]
-        best = {}
-        for kind, ident, _, _, near in rows:
-            best[kind, ident] = max(near, best.get((kind, ident), -2.0))
-        order = sorted(best.items(), key=lambda row: (-row[1], row[0]))
-        records = sum(self.execute(f'SELECT count(*) FROM {KINDS[kind][1]}').fetchone()[0] for kind in kinds)
-        state = dict(count=min(limit, len(order)), total=len(order), source=self.token, full_size=size if size != record['size'] else None, method='exact')
-        if records > len(order):
-            state['behind'] = f'{records - len(order)} visible records have no vector of this model; the word search finds them'
-        return [(kind, ident, None, near) for (kind, ident), near in order[:limit]], state
+            present = {(kind, ident, hashlib.sha256(part.encode()).digest()[:16]) for kind, ident, _, title, body in vector_index.record_texts(self, kinds, rows[0][4])
+                       for one in (body if isinstance(body, tuple) else (body,)) for part in vector_index.text_parts(title, one)} if rows else ()
+            best = {}
+            for kind, ident, number, digest, _, value in rows:
+                if (kind, ident, bytes(digest)) in present:
+                    best[kind, ident, number] = max(value, best.get((kind, ident, number), -2.0))
+            order = sorted(best.items(), key=lambda row: (-row[1], row[0][:2], row[0][2] or 0))
+            found, total = [(*key, value) for key, value in order[:limit]], len(order)
+        else:
+            best = f'SELECT p.kind, p.id, {revision} AS revision, max({near}) AS near {source} GROUP BY 1, 2, 3'
+            values['limit'] = limit
+            if words is None:
+                rows = self.fetch(f'SELECT kind, id, revision, near, count(*) OVER () FROM ({best}) AS n ORDER BY near DESC, kind COLLATE "C", id, revision LIMIT %(limit)s', values).fetchall()
+                found, total = [tuple(row)[:4] for row in rows], rows[0][4] if rows else 0
+            else:
+                found, total = self.ordered(best, values, words)
+        records = sum(self.execute(f'SELECT count(*) FROM {tables[kind][0]}').fetchone()[0] for kind in kinds)
+        state = dict(count=min(limit, total), total=total, source=self.token, full_size=size if size != record['size'] else None, method='exact')
+        if records > total:
+            state['behind'] = f'{records - total} visible records have no vector of this model; the word search finds them'
+        return found, state
+
+    def ordered(self, best, values, words):
+        """(ServerOrder, records with a vector) of the vectors of a query and the word order of catalog_search.ServerWords, as catalog_search.rank_source
+        and Ranking join them: the exact quantities first, then the record that the request names, then the points of the two places."""
+        import catalog_search
+        import discovery
+        lists = [(words.weight / (words.base + place), key) for place, key in enumerate(words.keys, 1)]
+        lists += [(words.weight / (words.base + place), ('discovery', ident, None)) for place, ident in enumerate(words.pages, 1)]
+        marks = {key: [0, 0] for key in (*words.exact, *words.named)}
+        for place, counts in enumerate((words.exact, words.named)):
+            for key, count in counts.items():
+                marks[key][place] = count
+        for name, rows in (('word', [(*key, points) for points, key in lists]), ('mark', [(*key, *counts) for key, counts in marks.items()])):
+            columns = list(zip(*rows)) or [()] * (4 if name == 'word' else 5)
+            values.update({f'{name}_{number}': list(column) for number, column in enumerate(columns)})
+        pages = "SELECT NULL::text AS id, NULL::bigint AS number, NULL::text AS digest, NULL::text AS locator WHERE false"
+        if 'discovery_record' in self.fields:
+            pages = self.form('SELECT r.discovery_id AS id,r.rowid AS number,d.source_sha256 AS digest,r.locator FROM discovery_record r LEFT JOIN ('
+                              f'{discovery.SHARED_DIGESTS}) d ON d.source_sha256=r.source_sha256 WHERE {discovery._record_filter({})[0]}', {})
+        columns = 'ORDER BY {}points DESC, level DESC, kind COLLATE "C", id, revision'.format
+        rows = self.fetch(f"""WITH near AS MATERIALIZED ({best}), page AS MATERIALIZED ({pages}),
+            nearest AS MATERIALIZED (SELECT n.*, row_number() OVER (ORDER BY near DESC, kind COLLATE "C", id, revision) AS place FROM near n ORDER BY place LIMIT %(limit)s),
+            word AS MATERIALIZED (SELECT * FROM unnest(%(word_0)s::text[], %(word_1)s::text[], %(word_2)s::bigint[], %(word_3)s::float8[]) WITH ORDINALITY AS w(kind, id, revision, points, place)),
+            mark AS MATERIALIZED (SELECT * FROM unnest(%(mark_0)s::text[], %(mark_1)s::text[], %(mark_2)s::bigint[], %(mark_3)s::bigint[], %(mark_4)s::bigint[]) AS m(kind, id, revision, count, level)),
+            -- Two sources can hold one page. The first of its copies stands for all of them.
+            copy AS (SELECT DISTINCT ON (digest, locator) digest, locator, id FROM (
+                SELECT p.*, 0 AS list, w.place FROM word w JOIN page p ON p.id = w.id WHERE w.kind = 'discovery' AND p.digest IS NOT NULL
+                UNION ALL SELECT p.*, 1, n.place FROM nearest n JOIN page p ON p.id = n.id WHERE n.kind = 'discovery' AND p.digest IS NOT NULL) AS c ORDER BY digest, locator, list, place),
+            vector AS (SELECT kind, id, revision, max(near) AS near, row_number() OVER (ORDER BY min(place)) AS place FROM (
+                SELECT n.kind, coalesce(c.id, n.id) AS id, n.revision, n.near, n.place FROM nearest n LEFT JOIN page p ON n.kind = 'discovery' AND p.id = n.id
+                  LEFT JOIN copy c ON c.digest = p.digest AND c.locator = p.locator WHERE n.kind <> 'discovery' OR p.id IS NOT NULL) AS v GROUP BY 1, 2, 3),
+            joined AS (SELECT kind, id, nullif(revision, 0) AS revision, coalesce(w.points, 0) + coalesce(1.0::float8 / (%(base)s + v.place), 0) AS points, near, v.place FROM
+                (SELECT kind, id, coalesce(revision, 0) AS revision, points FROM word) AS w FULL JOIN (SELECT kind, id, coalesce(revision, 0) AS revision, near, place FROM vector) AS v
+                USING (kind, id, revision)),
+            marked AS (SELECT j.*, coalesce(m.count, 0) AS count, coalesce(m.level, 0) AS level FROM joined j
+                LEFT JOIN mark m ON m.kind = j.kind AND m.id = j.id AND coalesce(m.revision, 0) = coalesce(j.revision, 0)),
+            -- The first of the records that the request names, with the highest level, comes before the others with its count of quantities.
+            named AS (SELECT kind, id, revision, (SELECT max(points) + 1 FROM marked) AS points FROM marked WHERE level > 0
+                ORDER BY count DESC, level DESC, points DESC, kind COLLATE "C", id, revision LIMIT 1),
+            final AS (SELECT m.kind, m.id, m.revision, coalesce(n.points, m.points) AS points, count, level, near, place FROM marked m
+                LEFT JOIN named n ON n.kind = m.kind AND n.id = m.id AND n.revision IS NOT DISTINCT FROM m.revision)
+            SELECT f.*, p.number FROM (SELECT f.*, row_number() OVER ({columns('count DESC, ')}) AS at, count(*) OVER () AS total, count(*) FILTER (WHERE count > 0) OVER () AS first,
+                (SELECT count(*) FROM near) AS known FROM final f) AS f LEFT JOIN page p ON f.kind = 'discovery' AND p.id = f.id
+            WHERE at <= %(rows)s OR place <= %(check)s ORDER BY at""",
+                          dict(values, base=words.base, rows=words.rows or sys.maxsize, check=catalog_search.NEAREST_CHECK)).fetchall()
+        if not rows:
+            return catalog_search.ServerOrder([], 0, 0, 0), 0
+        shown = sum(row[8] <= (words.rows or sys.maxsize) for row in rows)
+        return catalog_search.ServerOrder([((row[0], row[1], row[2]), row[3], row[4], row[5], row[6], row[7], row[12]) for row in rows], shown, rows[0][9], rows[0][10]), rows[0][11]
 
 
 def loader(change):

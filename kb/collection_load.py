@@ -402,6 +402,7 @@ def missing_indexes(tables, origin):
 def finish_stage(session, tables, origin):
     """Write the search texts, the words of the rules and the plain indexes of a staged copy, and mark it complete."""
     import postgres_writer as writer
+    from postgres_pages import fill_pages
     from postgres_rules import fill_rules, rule_texts
     from postgres_search import fill_texts
     from sqlite_forms import server_name
@@ -410,6 +411,7 @@ def finish_stage(session, tables, origin):
         write_origin(session, origin)
         fill_texts(session, writer.search_texts(db.execute))
         fill_rules(session, rule_texts(db.execute))
+        fill_pages(session, tables)
         held = {row['name'] for row in session.run('SELECT indexname::text AS name FROM pg_indexes WHERE schemaname=%s', [session.schema])}
         for kind, name, sql, _, _ in origin:
             index = writer.plain_index(session.schema, tables, sql) if kind == 'index' and server_name(name) not in held else None
@@ -480,10 +482,10 @@ def compare_table(session, rows, refused, differences):
 
 def compare_texts(session, server, search_texts, differences):
     """Compare kb_search_text with the texts of the records of the server. Return the count of the compared kinds."""
-    from postgres_search import PAGE, SEARCHED, TEXT_COLUMNS, Text
+    from postgres_search import PAGE, SEARCHED, SECOND_TABLES, TEXT_COLUMNS, Text
     kinds = 0
     for kind, (table, key) in SEARCHED.items():
-        if table not in server.tables:
+        if not {table, SECOND_TABLES.get(kind, table)} <= server.tables.keys():
             continue
         kinds += 1
         for page in server.key_pages(table, key, PAGE):
@@ -494,6 +496,12 @@ def compare_texts(session, server, search_texts, differences):
                 wrong = min(row[1] for row in wanted.symmetric_difference(stored) or stored)
                 differences.append(f'kb_search_text: the texts of the records of the kind {kind} differ, for example {wrong}')
                 break
+    import postgres_pages
+    for sign, kind, table in (('>', 'discovery', 'discovery_record'), ('<', 'resource', 'resource_revision')):
+        if set(postgres_pages.RESOURCES if kind == 'resource' else (table,)) <= server.tables.keys():
+            held, wanted = (session.one(query) for query in (f'SELECT count(*) FROM kb_page WHERE record {sign} 0', f'SELECT count(*) FROM {table}'))
+            if held != wanted:
+                differences.append(f'kb_page: {held} records of the kind {kind} have words, and {table} holds {wanted}')
     return kinds
 
 
@@ -1801,7 +1809,9 @@ def create(target, args):
 
 
 def vectors(target, args):
-    """Take the vectors of an index file for the texts of the records of the server. A text without a vector is counted by kind."""
+    """Take the vectors of an index file for the texts of the records of the server. A text without a vector is counted by kind.
+
+    The command also gives the collection of an earlier program its present word index."""
     import struct
     import postgres_writer as writer
     import vector_index
@@ -1828,7 +1838,7 @@ def vectors(target, args):
             texts = (text for one in (body if isinstance(body, tuple) else (body,)) for text in vector_index.text_parts(title, one, *sorted(limits)[:1]))
             for part, text in enumerate(texts):
                 value = hashlib.sha256(text.encode()).digest()[:16]
-                parts.append((kind, ident, revision, part, value, facts))
+                parts.append((kind, ident, 0 if kind == 'media' else revision, part, value, facts))        # the revision of a media record is a digest
                 if value in known:
                     reused += 1
                 else:
@@ -1836,6 +1846,8 @@ def vectors(target, args):
         wanted = {row[4] for row in parts}
         if args.save:
             with session.unlimited(), session.transaction():
+                # A collection whose layer takes no direct write gets its present word index here.
+                writer.present_form(session, db.execute, db.tables)
                 session.run('DELETE FROM kb_text_part')
                 session.lines(writer.quoted('kb_text_part'), ('kind', 'id', 'revision', 'part', 'digest', 'facts'), parts)
                 for model, size, _ in models:

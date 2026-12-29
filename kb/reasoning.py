@@ -161,7 +161,9 @@ def conclusions_and_negations(db, rules):
 
     The class is set for rdf:type with a named class in a pattern. A rule of kind owl2rl negates nothing. Two versions of
     one rule (a question without a date) give one row: what each of them negates, and their common conclusion."""
-    patterns, result = patterns_of(db, rules), {}
+    patterns, result, excepted = patterns_of(db, rules), {}, {}
+    for rule_id, version, predicate in db.execute('SELECT rule_id,version,negated_predicate FROM kb_rule_exception ORDER BY rule_id,version,position'):
+        excepted.setdefault((rule_id, version), []).append(predicate)
 
     def term(triple):
         named = triple[1] == 'rdf:type' and not _is_var(triple[2])
@@ -169,7 +171,7 @@ def conclusions_and_negations(db, rules):
 
     for rule in rules:
         pattern, other = patterns.get((rule[0], rule[1])), result.get(rule[0])
-        declared = exceptions(db, rule[0], rule[1])
+        declared = excepted.get((rule[0], rule[1]), [])
         if pattern:
             groups = [term(triple) for group in pattern.get('negated', []) for triple in group]
             negated = [pair for pair in groups if pair[0] in declared]

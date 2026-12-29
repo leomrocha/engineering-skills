@@ -22,7 +22,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 ## Tools of the knowledge server
 
 - `list_kbs`: reply with one row for each alias. State: `works`. Test: `tests/test_postgres_routing.py`, `Access`.
-- `search_kbs`: reply with matches, source states and a page. State: `works` for the kinds statement, passage, fact and rule, for each mode and for the filters of these kinds. The matches, their order, `bm25`, the word corrections and the suggestions equal those of the file with a word index. The last digits of `bm25` can differ, because the server adds the parts of a sum in another way. A search whose time ends gives matches of its mode with the index state `deadline-exceeded`, for up to `rest_seconds` of the profile after the limit. The related rules of a source equal those of the file. Two records whose `bm25` differs in the last digits only can change places. A collection with the plain table `kb_search_text`, or without the stored word index, gives the same matches in a longer time. The table must hold each text that kb/RESOURCES.md names. The kinds `resource`, `discovery` and `media` give `incomplete` with `kinds_not_supported`. The modes `semantic` and `hybrid` need the user setting, the extension `vector` and loaded vectors; a further model of `vector_models` has no vectors on the server. Test: `tests/test_postgres_reasoning.py`, `Equal`, `Larger`, `Restricted`, `Vectors`, `tests/test_postgres_search.py`, `Server`, `Larger`, `Earlier`, and `Parity`, `Refusals`.
+- `search_kbs`: reply with matches, source states and a page. State: `works` for each kind (statement, passage, fact, resource, media, discovery and rule), for each mode and for each filter. The matches, their order, `bm25`, the word corrections and the suggestions equal those of the file with a word index. The last digits of `bm25` can differ, because the server adds the parts of a sum in another way. A search whose time ends gives matches of its mode with the index state `deadline-exceeded`, for up to `rest_seconds` of the profile after the limit. The related rules of a source equal those of the file. Two records whose `bm25` differs in the last digits only can change places. A collection with the plain table `kb_search_text`, or without the stored word index, gives the same matches in a longer time. The table must hold each text that kb/RESOURCES.md names. A server stores no page with the character NUL (`kb_refused` names it), so such a page is absent from the matches and from the counts that give `relevance`. The file and the server can give another last digit of `similarity`. A collection of an earlier program gives the kinds `resource`, `media` and `discovery` after its next `load` or `vectors --save`; before it, `kinds_not_supported` names them. The modes `semantic` and `hybrid` need the user setting, the extension `vector` and loaded vectors; a further model of `vector_models` has no vectors on the server. Test: `tests/test_postgres_reasoning.py`, `Equal`, `Larger`, `Restricted`, `Vectors`, `tests/test_postgres_search.py`, `Server`, `Larger`, `Earlier`, `tests/test_postgres_pages.py`, `Searches`, `Meaning`, and `Parity`, `Refusals`.
 - `statements`: reply with a page of statements. State: `works`. Test: `Parity`.
 - `passages`: reply with a page of passages. State: `works`. Test: `Parity`.
 - `facts`: reply with a page of facts. State: `works`, with proof, attestations, conflicts and `time_limit`. Test: `Parity`, `Equal`.
@@ -35,19 +35,19 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `answer_goal`: reply with the proof of one statement. State: `works`. Test: `Equal`.
 - `consult_case`: reply with the conclusions of a case. State: `works`. Test: `Equal`.
 - `find_rules`: reply with the ranked text rules. A published rule without an activation is in `inactive_candidates` only. State: `works`; the order uses the words, also with vector search on. Test: `Equal`.
-- `discover`: reply with reviewed resources. State: `refused`. Test: none for this tool.
-- `select`: reply with the resources of a decision. State: `refused`. Test: none for this tool.
-- `get`: reply with one resource. State: `refused`. Test: `Refusals`.
-- `evaluate`: reply with the result of a resource rule. State: `refused`. Test: none for this tool.
-- `source`: reply with the source of a resource. State: `refused`. Test: none for this tool.
-- `discovery_record`: reply with one source candidate. State: `refused`. Test: `Refusals`.
-- `media_record`: reply with one figure or media record. State: `refused`. Test: none for this tool.
+- `discover`: reply with reviewed resources. State: `works`. Test: `tests/test_postgres_pages.py`, `Tools`.
+- `select`: reply with the resources of a decision. State: `works`. Test: `Tools`.
+- `get`: reply with one resource. State: `works`. Test: `Tools`, `Changes`.
+- `evaluate`: reply with the result of a resource rule. State: `works`. Test: `Tools`.
+- `source`: reply with the source of a resource. State: `works`. Test: `Tools`.
+- `discovery_record`: reply with one source candidate. State: `works`. Test: `Tools`, `Changes`.
+- `media_record`: reply with one figure or media record. State: `works`. The seven tools refuse a collection without their tables. Test: `Tools`, `Refusals`.
 - `private_records`: reply with private notes. State: `refused`; private notes stay in the owner-only file. Test: none for this tool.
 - `private_record_exact`: reply with one private note. State: `refused`. Test: none for this tool.
 
 ## Other readers
 
-- `kb/kb_stats.py`: counts for each collection, read-only. State: six counts work (`documents`, `editions`, `sections`, `passages`, `statements`, `facts`). Each other count has the reason `server_copy`. Test: `Access`.
+- `kb/kb_stats.py`: counts for each collection, read-only. State: the counts `documents`, `editions`, `sections`, `passages`, `statements` and `facts` work, and the counts of the pages, the media records and the resources. Each other count has the reason `server_copy`. Test: `Access`, `Tools`.
 - `kb/writing_profile.py`: rules of `controlled-language` for the writing brief. State: a collection with a PostgreSQL route gives the diagnostic `lookup_failed`. No file answers in its place. Test: `tests/test_storage_routing.py`, `Files`.
 - `kb/resources.py storage`: settings and the copy of each alias. State: `works`. `accept` takes the present server as the known one. `check` also gives the state of each server database in `servers`. Test: `Command`, `tests/test_outage_recovery.py`, `Return`, and `tests/test_server_admin.py`, `Records`.
 - `harness/operations.py` and `harness/cli.py`: calls of the tools above. State: as each tool. `eng_sk recall --source knowledge` names the copy of each collection in `copies`. Test: `tests/test_postgres_routing.py`, `Outage`, and `tests/test_storage_routing.py`, `OfflineCopy`.
@@ -58,7 +58,9 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `kb/export_entities.py`, `kb/compare_sources.py`, `kb/gaps.py`, `kb/links.py`: reports of one file. State: `not built`.
 - `skills/knowledge-search/c4_review.py`: a review of one file. State: `not built`.
 - `kb/server_admin.py`: `setup`, `backup` and `restore` of a server database, with `pg_dump` and `pg_restore`. No form for a file: copy the SQLite file. State: `works` for PostgreSQL. Test: `tests/test_server_admin.py`.
-- `benchmarks/server_search.py`: comparison of a file and a server. State: `works`.
+- `harness/knowledge_retrieval.py`: the searches and the exact reads of DreamOn. State: `works`. Test: `tests/test_postgres_pages.py`, `Tools`.
+- `kb/vocabulary_projection.py`: the stored meaning of a concept of the bundled vocabulary. State: `works`. Test: `tests/test_postgres_reasoning.py`, `Versioned`.
+- `benchmarks/server_search.py`: comparison of a file and a server, with invented records or with a real file. State: `works`. Test: `WithoutServer` of `tests/test_postgres_pages.py`.
 - `kb/benchmark.py`, the other commands of `benchmarks/`, `harness/benchmark/`: measurements on files. State: `not built`.
 - `installers/`: they register the server and leave `storage.json` with the owner. State: no database access.
 

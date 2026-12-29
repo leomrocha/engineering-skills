@@ -122,14 +122,43 @@ def file_copy(entry, store):
         return copy.public()
 
 
+class ServerCounts(readers.Reader):
+    """A server collection as the reader of kb_stats_readers.read_metric."""
+
+    def __init__(self, server):
+        self.db, self.as_of = server.copy(), None
+        self.types = dict.fromkeys(server.fields, 'table')
+
+    def rows(self, sql, values=None):
+        return self.db.execute(sql, values or {}).fetchall()
+
+
+# The counts of the pages, the media and the resources name one of these tables only.
+SERVER_COUNTS = re.compile(r'\{(?:discovery|media|resource)_\w+\}')
+
+
+def further_counts(server):
+    """The counts of the pages, the media and the resources of a server collection. A count without its table is absent."""
+    found, reader = {}, ServerCounts(server)
+    for item in readers.METRICS:
+        if SERVER_COUNTS.search(item.relation):
+            try:
+                found[item.id] = readers.read_metric(reader, item, 'exact', False)
+            except (readers.StoreError, sqlite3.Error):
+                continue
+    return found
+
+
 def server_store(copy):
-    """The observation of a server collection: six row counts, and the reason server_copy for each other count."""
+    """The observation of a server collection: six row counts, the counts of the pages, the media and the resources, and the reason server_copy for
+    each other count."""
     started = time.monotonic()
     revision = copy.server.token
     metrics = {name: readers.unavailable('server_copy', revision) for name in readers.definitions()}
     reason = 'server_copy'
     try:
         metrics.update({name: dict(value=value, status='exact', revision=revision) for name, value in copy.server.counts().items()})
+        metrics.update({name: dict(record, revision=revision) for name, record in further_counts(copy.server).items()})
     except StoreFault as fault:
         copy.refuse(fault, fault.cause)
         reason = 'no_copy'

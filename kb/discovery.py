@@ -2525,10 +2525,11 @@ def _record_filter(args):
     return ' AND '.join(filters), params
 
 
+SHARED_DIGESTS = 'SELECT source_sha256 FROM discovery_source WHERE source_sha256 IS NOT NULL GROUP BY source_sha256 HAVING count(DISTINCT source_id)>1'
+
+
 def _shared_digests(db):
-    return {row[0] for row in db.execute(
-        'SELECT source_sha256 FROM discovery_source WHERE source_sha256 IS NOT NULL '
-        'GROUP BY source_sha256 HAVING count(DISTINCT source_id)>1')}
+    return {row[0] for row in db.execute(SHARED_DIGESTS)}
 
 
 def _page_keys(db):

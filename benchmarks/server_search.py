@@ -1,11 +1,20 @@
 """Compare the replies of an SQLite file with the replies of the same collection on a PostgreSQL server.
 
-  python -B benchmarks/server_search.py [--more N]
+  python -B benchmarks/server_search.py [--more N] [--report FILE] [--earlier FILE]
+  python -B benchmarks/server_search.py --file FILE --questions FILE --profile NAME [--collection NAME] [--report FILE] [--earlier FILE]
 
 benchmarks/cases/storage/questions.json holds three invented collections (software, mechanical, electrical) and 36 questions, each with
 the record that answers it. The script writes a temporary folder only. ENG_SK_TEST_POSTGRES (HOST:PORT) and
 ENG_SK_TEST_POSTGRES_PASSWORD_FILE name a disposable server; the script makes one database and two roles there and removes them.
 Without these variables it asks the questions to the files only. It reads no live knowledge base and no project setting.
+
+With --file, the script asks the questions of a real knowledge base to its file and to its collection on an existing server. It reads both, and writes a
+temporary folder only. --questions is a JSON list, an object of lists or an object with the key questions; each item has question. An item with
+expected_source_id and expected_page searches the pages with its query. --profile names a server profile of this user (postgresql.json).
+
+--report writes the result of each question: equal reply, equal order, outcome and seconds of both stores, and the rank of the right record. --earlier
+compares with the report of an earlier run and lists each question that got better or worse. A question that got worse, a reply that became incomplete,
+and in the invented collections a reply that differs, give exit code 1. A time gives no exit code.
 """
 import argparse
 from contextlib import closing
@@ -20,8 +29,9 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'kb')]
+sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'kb'), str(ROOT / 'tests/software-engineering')]
 import postgres_fixture as fixture  # noqa: E402
+from run_search_questions import rank_of  # noqa: E402
 
 CASES = json.loads((Path(__file__).with_name('cases') / 'storage/questions.json').read_text(encoding='utf-8'))
 ALIASES = dict(software='software-engineering', mechanical='mechanics', electrical='electrics')
@@ -49,7 +59,7 @@ CALLS = [
         dict(id='o2', triple=['me:P9', 'me:state', 'me:Hot'], origin='log', evidence_id='log-1')])),
 ]
 # An exact read of a server collection holds record_sha256. An exact read of a file holds it with source_revision only.
-EXACT = {'statement_source', 'passage_source', 'fact_record'}
+EXACT = {'statement_source', 'passage_source', 'fact_record', 'get', 'media_record', 'discovery_record'}
 # These keys name the store, its revision or its speed, and differ between two equal collections.
 STORE_KEYS = {'copy', 'revision', 'source_revision', 'snapshot', 'cache_identity', 'index', 'indexes', 'method', 'elapsed_ms', 'seconds'}
 
@@ -73,7 +83,23 @@ def compared(tool, file, server):
     """The two replies of one call for the comparison, without the keys of the store and without the known difference of an exact read."""
     if tool in EXACT and isinstance(file, dict) and isinstance(server, dict) and 'record_sha256' not in file:
         server = {key: value for key, value in server.items() if key != 'record_sha256'}
-    return plain(file), plain(server)
+    file, server = plain(file), plain(server)
+    return file, same_scores(file, server)
+
+
+# How much two equal scores can differ. similarity has 6 digits, and numpy and pgvector add the products of two vectors in another order. A server
+# refuses a page with the character NUL, so its counts of the pages, and with them the relevance of each page, differ from those of the file.
+SCORES = dict(similarity=1.5e-6, relevance=1e-4)
+
+
+def same_scores(file, server):
+    """The reply of the server with the scores of the file where the two differ by less than SCORES."""
+    if isinstance(file, dict) and isinstance(server, dict):
+        near = lambda key, value: isinstance(value, float) and isinstance(file.get(key), float) and abs(file[key] - value) < SCORES[key]
+        return {key: file[key] if key in SCORES and near(key, value) else same_scores(file.get(key), value) for key, value in server.items()}
+    if isinstance(file, list) and isinstance(server, list) and len(file) == len(server):
+        return [same_scores(*pair) for pair in zip(file, server)]
+    return server
 
 
 def exact_reads(path, alias):
@@ -188,41 +214,147 @@ def place_of(reply, key):
     return next((n for n, row in enumerate(reply['matches'], 1) if row['id'].partition('-')[2] == key), None)
 
 
+def real_questions(path):
+    """[(title, tool arguments, rank function or None)] of a question file."""
+    value = json.loads(Path(path).read_text(encoding='utf-8'))
+    value = value.get('questions', value) if isinstance(value, dict) else value
+    rows = [row for part in (value.values() if isinstance(value, dict) else [value]) for row in (part if isinstance(part, list) else [part])]
+    found = []
+    for row in rows:
+        if isinstance(row, dict) and 'expected_page' in row:
+            found.append((row['query'], dict(term=row['query'], kinds=['discovery'], page_size=20, time_limit=0),
+                          lambda reply, row=row: rank_of([match['record'] for match in reply['matches']], row)))
+        elif isinstance(row, dict) and isinstance(row.get('question'), str):
+            found.append((row['question'], dict(term=row['question'], page_size=20, time_limit=0), None))
+    return found
+
+
+def report_of(titles, calls, ranks, stores):
+    """{title: the result of a question}. stores: {name: (replies, seconds)}."""
+    report = {}
+    for number, (title, (tool, _), rank) in enumerate(zip(titles, calls, ranks)):
+        row = {}
+        for name, (replies, times) in stores.items():
+            reply = replies[number]
+            row[name] = dict(outcome='refused' if isinstance(reply, str) else reply.get('outcome', 'complete'), seconds=round(times[number], 4))
+            if rank and not isinstance(reply, str):
+                row[name]['rank'] = rank(reply)
+        if len(stores) == 2:
+            one, other = (replies[number] for replies, _ in stores.values())
+            pair = compared(tool, one, other)
+            ids = [[(match['kind'], match['id'], match.get('revision')) for match in reply['matches']] if isinstance(reply, dict) and 'matches' in reply else reply for reply in pair]
+            row.update(equal=pair[0] == pair[1], order=ids[0] == ids[1])
+        report[title] = row
+    return report
+
+
+def changed(before, now):
+    """(better, worse): the questions whose result differs from an earlier report, with the values that differ."""
+    better, worse = [], []
+    for title, row in now.items():
+        old = before.get(title)
+        if old is None:
+            continue
+        for name, a, b in ((name, old.get(name), row.get(name)) for name in ('equal', 'order')):
+            if None not in (a, b) and a != b:
+                (better if b else worse).append(f'{title}: {name} {a}, now {b}')
+        for store in ('file', 'server'):
+            a, b = old.get(store, {}), row.get(store, {})
+            first, second = (value.get('outcome', '').startswith('complete') for value in (a, b))
+            if a and b and first != second:
+                (better if second else worse).append(f"{title}: {store} {a['outcome']}, now {b['outcome']}")
+            if 'rank' in a and 'rank' in b and a['rank'] != b['rank']:
+                last = lambda rank: rank or sys.maxsize
+                (better if last(b['rank']) < last(a['rank']) else worse).append(f"{title}: {store} rank {a['rank']}, now {b['rank']}")
+    return better, worse
+
+
+def told(args, report):
+    """Print the counts of a report, write it, and compare it with the earlier one. True when a question got worse."""
+    for name in ('file', 'server'):
+        rows = [row[name] for row in report.values() if name in row]
+        if not rows:
+            continue
+        ranks = [row['rank'] for row in rows if 'rank' in row]
+        seconds = [row['seconds'] for row in rows]
+        print(f'{name}: {len(rows)} questions, {sum(row["outcome"].startswith("complete") for row in rows)} complete; median {statistics.median(seconds) * 1000:.0f} ms, '
+              f'longest {max(seconds) * 1000:.0f} ms' + (f'; the right record is first in {ranks.count(1)} of {len(ranks)} questions, in the first 3 in '
+                                                         f'{sum(n is not None and n <= 3 for n in ranks)}' if ranks else ''))
+    pairs = [row for row in report.values() if 'equal' in row]
+    if pairs:
+        print(f'equal order: {sum(row["order"] for row in pairs)} of {len(pairs)}; equal replies without the keys of the store: {sum(row["equal"] for row in pairs)}')
+    for title, row in report.items():
+        if not row.get('equal', True):
+            print('different: ' + title + ('' if row['order'] else ' (another order)'))
+        for name in ('file', 'server'):
+            if row.get(name, {}).get('outcome') == 'refused':
+                print(f'refused by {name}: {title}')
+    if args.report:
+        args.report.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding='utf-8')
+    if not args.earlier:
+        return False
+    better, worse = changed(json.loads(args.earlier.read_text(encoding='utf-8')), report)
+    for name, rows in (('better', better), ('worse', worse)):
+        print(f'{name} than the earlier run: {len(rows)}')
+        for row in rows:
+            print('  ' + row)
+    return bool(worse)
+
+
+def real(args):
+    """The questions of a real knowledge base, to its file and to its collection on an existing server."""
+    alias, asked = args.collection or args.file.resolve().parent.name, real_questions(args.questions)
+    settings = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'engineering-skills/postgresql.json'
+    with tempfile.TemporaryDirectory() as folder:
+        place = Place.__new__(Place)
+        place.folder, place.server, place.project = None, None, fixture.Project(folder)
+        done = place.project.run('kb/search_index.py', 'build', '--db', str(args.file.resolve()), **DRIVER)
+        if done.returncode:
+            raise RuntimeError(done.stderr)
+        place.project.catalog.write_text(json.dumps({alias: str(args.file.resolve())}))
+        place.project.profiles(**json.loads(settings.read_text(encoding='utf-8'))['profiles'])
+        calls, stores = [('search_kbs', dict(given, sources=[alias])) for _, given, _ in asked], {}
+        for name, route in (('file', dict(route='sqlite')), ('server', dict(route='postgresql', profile=args.profile, collection=alias))):
+            place.project.storage(collections={alias: route})
+            stores[name] = place.ask(calls)
+        for name, (replies, _) in stores.items():
+            if args.replies:
+                (args.replies / f'{alias}-{name}.json').write_text(json.dumps(replies, ensure_ascii=False), encoding='utf-8')
+    return 1 if told(args, report_of([title for title, *_ in asked], calls, [rank for *_, rank in asked], stores)) else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--more', type=int, default=0, help='further invented statements and passages of each collection; default 0')
+    parser.add_argument('--file', type=Path, help='the file of a real knowledge base')
+    parser.add_argument('--questions', type=Path, help='the questions of this knowledge base')
+    parser.add_argument('--profile', help='the server profile that reads the collection')
+    parser.add_argument('--collection', help='the name of the collection; default: the folder of the file')
+    parser.add_argument('--report', type=Path, help='write the result of each question to this file')
+    parser.add_argument('--earlier', type=Path, help='compare with this report of an earlier run')
+    parser.add_argument('--replies', type=Path, help='with --file: write the replies of both stores to this folder')
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    if args.file or args.questions or args.profile:
+        if not (args.file and args.questions and args.profile):
+            parser.error('--file, --questions and --profile go together')
+        return real(args)
     reason = fixture.server_reason()
     place = Place(args.more, server=not reason)
     try:
         further = CALLS + exact_reads(place.files[SE], SE)
         calls = questions() + [(name, given) for _, name, given in further]
-        file, times = place.ask(calls)
-        rows = [('file', file, times)]
+        stores = dict(file=place.ask(calls))
         if not reason:
             place.move()
-            rows.append(('server', *place.ask(calls)))
-        for name, replies, times in rows:
-            found = [place_of(reply, key) for reply, (_, _, key) in zip(replies, QUESTIONS)]
-            print(f'{name}: the right record is first in {found.count(1)} of {len(found)} questions, in the first 3 in '
-                  f'{sum(n is not None and n <= 3 for n in found)}; median {statistics.median(times[:len(found)]) * 1000:.0f} ms')
+            stores['server'] = place.ask(calls)
+        titles = [f'{alias}: {text}' for alias, text, _ in QUESTIONS] + [title for title, *_ in further]
+        ranks = [lambda reply, key=key: place_of(reply, key) for *_, key in QUESTIONS] + [None] * len(further)
+        report = report_of(titles, calls, ranks, stores)
+        worse = told(args, report)
         if reason:
             print('no server: ' + reason)
-            return 0
-        server = rows[1][1]
-        titles = [f'{alias}: {text}' for alias, text, _ in QUESTIONS] + [title for title, *_ in further]
-        pairs = [compared(name, one, other) for (name, _), one, other in zip(calls, file, server)]
-        different = [title for title, (one, other) in zip(titles, pairs) if one != other]
-        refused = [title for title, (_, other) in zip(titles, pairs) if isinstance(other, str)]     # two equal refusals compare no record
-        ids = lambda reply: [row['id'] for row in reply['matches']]
-        print(f'equal order: {sum(ids(a) == ids(b) for a, b in zip(file, server[:len(QUESTIONS)]))} of {len(QUESTIONS)} questions')
-        print(f'equal replies without the keys of the store: {len(calls) - len(different)} of {len(calls)}')
-        for title in different:
-            print('different: ' + title)
-        for title in refused:
-            print('refused: ' + title)
-        return 1 if different or refused else 0
+        return 1 if worse or not all(row.get('equal', True) and 'refused' not in [row.get(name, {}).get('outcome') for name in stores] for row in report.values()) else 0
     finally:
         place.close()
 

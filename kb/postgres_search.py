@@ -20,17 +20,25 @@ from store_errors import Refused
 from word_rules import _normalize, folded, index_words, separators
 
 SEARCH_TABLES = ('kb_search_text', 'kb_word', 'kb_word_record', 'kb_word_size', 'kb_vocabulary', 'kb_word_total')
+PAGE_TABLES = ('kb_page', 'kb_page_word')
 WORD_LENGTH = 500       # characters of a stored word: an entry of a B-tree index holds about 2,700 bytes, and a lexeme 2,046
 VECTOR_LENGTH = 200_000     # characters of one text in the column words: a tsvector holds 1 MB
 PAGE = 20_000
-SEARCHED = {'statement': ('source_statement', 'statement_id'), 'passage': ('src_source_passage', 'passage_id'), 'fact': ('kb_fact', 'fact_id')}
+SEARCHED = {'statement': ('source_statement', 'statement_id'), 'passage': ('src_source_passage', 'passage_id'), 'fact': ('kb_fact', 'fact_id'),
+            'resource': ('resource_revision', 'resource_id'), 'media': ('media_reference', 'media_reference_id')}
+# A record of these kinds needs a row of a second table, as _documents of kb/search_index.py reads it.
+SECOND_TABLES = {'resource': 'source_statement', 'media': 'media_segment'}
 # The columns of the index document (identifier, title, body, alias, subject: 0 to 4) that a field stands in, as _documents of
 # kb/search_index.py joins them, and the BM25 weight of each column.
 WEIGHTS = (8, 5, 1, 6, 4)
 FIELD_COLUMNS = {
     'statement': dict(statement_id=(0,), statement_kind=(1,), statement_text=(2,), scope=(2,), limits=(2,), alias=(3,), subject=(4,)),
     'passage': {'passage_id': (0,), 'summary': (2,), 'locator': (2,), 'statement.statement_id': (2,), 'statement.alias': (3,), 'statement.subject': (4,)},
-    'fact': dict(fact_id=(0,), subject=(2, 4), predicate=(2,), object=(2,), annotations=(2,), alias=(3,))}
+    'fact': dict(fact_id=(0,), subject=(2, 4), predicate=(2,), object=(2,), annotations=(2,), alias=(3,)),
+    'resource': {'resource_id': (0,), 'title': (1,), 'goal': (2,), 'scope': (2,), 'kind': (2,), 'statement.statement_text': (2,), 'detail': (2,),
+                 'statement.alias': (3,), 'statement.subject': (4,)},
+    'media': dict(media_reference_id=(0,), title=(1,), **dict.fromkeys(('provider', 'record_id', 'canonical_uri', 'media_uri', 'source_page_uri', 'creator',
+                  'license_name', 'license_uri', 'attribution', 'locator_json', 'metadata_json', 'segment'), (2,)))}
 FIELD_ROWS = ','.join(f"('{kind}','{field}',{column},{WEIGHTS[column]})" for kind, fields in FIELD_COLUMNS.items()
                       for field, columns in fields.items() for column in columns)
 FIELD_COUNTS = ','.join(f"('{kind}','{field}',{len(columns)})" for kind, fields in FIELD_COLUMNS.items() for field, columns in fields.items())
@@ -38,8 +46,9 @@ LABELS = ('alias', 'statement.alias')
 WHOLE_TEXTS = ('statement_text', 'summary', 'object')
 # A row rule or an absent right on one of these tables hides a text.
 TEXT_TABLES = ('source_statement', 'term_alias', 'statement_subject', 'subject', 'subject_alias', 'src_source_passage', 'kb_fact', 'kb_meaning',
-               'kb_meaning_form', 'kb_lexical_form')
-Text = namedtuple('Text', 'kind id field text origin place')
+               'kb_meaning_form', 'kb_lexical_form', 'resource_revision', 'resource_detail', 'media_reference', 'media_segment')
+# revision: the number of a resource, and 0 for a record of another kind. The ID of a resource has a row for each revision.
+Text = namedtuple('Text', 'kind id field text origin place revision', defaults=(0,))
 TEXT_COLUMNS = Text._fields
 
 
@@ -52,7 +61,7 @@ def search_texts(run, only=None):
     record in pages. The text has the form of word_rules._normalize, and an empty text gives no row."""
     tables = {row[0] for row in run("SELECT name FROM sqlite_schema WHERE type='table'").fetchall()}
     for kind, (table, key) in SEARCHED.items():
-        if table not in tables:
+        if not {table, SECOND_TABLES.get(kind, table)} <= tables:
             continue
         if only is not None:
             ids = sorted(only.get(kind, ()))
@@ -69,7 +78,7 @@ def id_pages(run, table, key):
         yield from pages(table, key, PAGE)
         return
     last = ''
-    while page := [row[0] for row in run(f'SELECT {key} FROM {table} WHERE {key}>? ORDER BY {key} LIMIT ?', (last, PAGE)).fetchall()]:
+    while page := [row[0] for row in run(f'SELECT DISTINCT {key} FROM {table} WHERE {key}>? ORDER BY {key} LIMIT ?', (last, PAGE)).fetchall()]:
         yield page
         last = page[-1]
 
@@ -77,11 +86,16 @@ def id_pages(run, table, key):
 def _texts(run, kind, table, key, page, tables):
     chosen, found, places = f'{key} IN (SELECT value FROM json_each(?))', [], Counter()
 
-    def add(ident, field, value, origin=None):
+    def add(ident, field, value, origin=None, revision=0):
         text = _normalize(str(value)) if value is not None else ''
         if text:
-            places[ident] += 1
-            found.append(Text(kind, ident, field, text, origin, places[ident]))
+            places[ident, revision] += 1
+            found.append(Text(kind, ident, field, text, origin, places[ident, revision], revision))
+
+    if kind in SECOND_TABLES:
+        (_resource_texts if kind == 'resource' else _media_texts)(run, page, tables, add)
+        yield from found
+        return
 
     fields = {'statement': ('statement_id', 'statement_text', 'statement_kind', 'scope', 'limits'), 'passage': ('passage_id', 'summary', 'locator', 'statement_id'),
               'fact': ('fact_id', 'subject', 'predicate', 'object')}[kind]
@@ -116,6 +130,43 @@ def _texts(run, kind, table, key, page, tables):
     yield from found
 
 
+def _resource_texts(run, page, tables, add):
+    chosen = 'r.resource_id IN (SELECT value FROM json_each(?))'
+    joined = 'resource_revision r JOIN source_statement s ON s.statement_id=r.statement_id'
+    for ident, revision, statement, text, *values in run('SELECT r.resource_id,r.revision,r.statement_id,s.statement_text,r.title,r.goal,r.scope,r.kind '
+                                                         f'FROM {joined} WHERE {chosen}', (page,)).fetchall():
+        for field, value in zip(('resource_id', 'title', 'goal', 'scope', 'kind'), (ident, *values)):
+            add(ident, field, value, revision=revision)
+        add(ident, 'statement.statement_text', text, ['source_statement', statement], revision)
+    further = []
+    if 'resource_detail' in tables:
+        further.append(('detail', 'resource_detail', f'SELECT r.resource_id,r.revision,d.property_value,d.property_name FROM {joined} JOIN resource_detail d '
+                        f'ON d.resource_id=r.resource_id AND d.revision=r.revision WHERE {chosen} ORDER BY r.resource_id,r.revision,d.property_name'))
+    if 'term_alias' in tables:
+        further.append(('statement.alias', 'term_alias', f'SELECT r.resource_id,r.revision,a.label,a.statement_id,a.label FROM {joined} JOIN term_alias a '
+                        f'ON a.statement_id=r.statement_id WHERE {chosen} ORDER BY r.resource_id,r.revision,a.label,a.language'))
+    if {'statement_subject', 'subject'} <= tables:
+        linked = f'{joined} JOIN statement_subject x ON x.statement_id=r.statement_id JOIN subject n ON n.subject_id=x.subject_id'
+        further.append(('statement.subject', 'subject', f'SELECT r.resource_id,r.revision,n.name,x.statement_id,x.subject_id FROM {linked} WHERE {chosen} '
+                        'ORDER BY r.resource_id,r.revision,x.subject_id'))
+        if 'subject_alias' in tables:
+            further.append(('statement.subject', 'subject_alias', f'SELECT r.resource_id,r.revision,a.label,x.statement_id,x.subject_id,a.label FROM {linked} '
+                            f'JOIN subject_alias a ON a.subject_id=x.subject_id WHERE {chosen} ORDER BY r.resource_id,r.revision,x.subject_id,a.label'))
+    for field, origin, query in further:
+        for ident, revision, value, *names in run(query, (page,)).fetchall():
+            add(ident, field, value, [origin, *([ident, str(revision)] if field == 'detail' else []), *map(str, names)], revision)
+
+
+def _media_texts(run, page, tables, add):
+    fields = [field for field in FIELD_COLUMNS['media'] if field != 'segment']
+    for row in run(f"SELECT {','.join(fields)} FROM media_reference WHERE media_reference_id IN (SELECT value FROM json_each(?))", (page,)).fetchall():
+        for field, value in zip(fields, row):
+            add(row[0], field, value)
+    for ident, value, segment in run('SELECT media_reference_id,text,segment_id FROM media_segment WHERE media_reference_id IN (SELECT value FROM json_each(?)) '
+                                     'ORDER BY media_reference_id,start_ms,end_ms,rowid', (page,)).fetchall():
+        add(ident, 'segment', value, ['media_segment', str(segment)])
+
+
 # The tables and the functions of a collection. {0} is the schema, and {1} its name as a text.
 
 @cache
@@ -148,9 +199,10 @@ CREATE FUNCTION {0}.kb_vector(text) RETURNS tsvector IMMUTABLE STRICT PARALLEL S
   SELECT array_to_tsvector(ARRAY(SELECT DISTINCT left(word, WORD_LENGTH) FROM unnest({0}.kb_words(left($1, VECTOR_LENGTH))) AS word)) $$;"""
 TABLES = """
 CREATE TABLE {0}.kb_search_text(kind text NOT NULL, id text COLLATE "C" NOT NULL, field text NOT NULL, text text COLLATE "C" NOT NULL,
-  origin text[] COLLATE "C", place integer NOT NULL DEFAULT 0, text_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  origin text[] COLLATE "C", place integer NOT NULL DEFAULT 0, revision bigint NOT NULL DEFAULT 0, text_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   words tsvector GENERATED ALWAYS AS ({0}.kb_vector(text)) STORED, tokens integer GENERATED ALWAYS AS (cardinality({0}.kb_words(text))) STORED);
-CREATE TABLE {0}.kb_word_record(record bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, kind text NOT NULL, id text COLLATE "C" NOT NULL, UNIQUE(kind, id));
+CREATE TABLE {0}.kb_word_record(record bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, kind text NOT NULL, id text COLLATE "C" NOT NULL,
+  revision bigint NOT NULL DEFAULT 0, UNIQUE(kind, id, revision));
 CREATE TABLE {0}.kb_word(word text COLLATE "C" NOT NULL, record bigint NOT NULL, text_id bigint NOT NULL, weight integer NOT NULL,
   PRIMARY KEY(word, record, text_id));
 CREATE TABLE {0}.kb_word_size(record bigint PRIMARY KEY, size bigint NOT NULL, runs bigint NOT NULL);
@@ -175,8 +227,8 @@ BEGIN
   WITH gone AS (DELETE FROM {0}.kb_word_size WHERE record = ANY(numbers) RETURNING size, runs)
     SELECT count(*), coalesce(sum(size), 0), coalesce(sum(runs), 0) INTO gone_records, gone_size, gone_runs FROM gone;
   DELETE FROM {0}.kb_word_record WHERE record = ANY(numbers);
-  WITH new_record AS (INSERT INTO {0}.kb_word_record(kind, id) SELECT n.kind, n.id FROM unnest(kinds, ids) AS n(kind, id)
-      WHERE EXISTS (SELECT 1 FROM {0}.kb_search_text t WHERE t.kind = n.kind AND t.id = n.id) RETURNING record)
+  WITH new_record AS (INSERT INTO {0}.kb_word_record(kind, id, revision) SELECT DISTINCT t.kind, t.id, t.revision FROM unnest(kinds, ids) AS n(kind, id)
+      JOIN {0}.kb_search_text t ON t.kind = n.kind AND t.id = n.id RETURNING record)
     SELECT coalesce(array_agg(record), '{{}}') INTO numbers FROM new_record;
   PERFORM {0}.kb_count_records(numbers);
   WITH change AS (SELECT word, sum(number) AS number FROM (
@@ -192,20 +244,20 @@ END $$;
 CREATE FUNCTION {0}.kb_count_records(numbers bigint[]) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   INSERT INTO {0}.kb_word(word, record, text_id, weight)
-    SELECT w.word, r.record, t.text_id, count(*) * c.weight FROM {0}.kb_word_record r JOIN {0}.kb_search_text t ON t.kind = r.kind AND t.id = r.id
+    SELECT w.word, r.record, t.text_id, count(*) * c.weight FROM {0}.kb_word_record r JOIN {0}.kb_search_text t ON t.kind = r.kind AND t.id = r.id AND t.revision = r.revision
       JOIN (SELECT kind, field, sum(weight) AS weight FROM (VALUES FIELD_ROWS) AS f(kind, field, place, weight) GROUP BY kind, field) AS c ON c.kind = t.kind AND c.field = t.field
       CROSS JOIN LATERAL (SELECT left(word, WORD_LENGTH) AS word FROM unnest({0}.kb_words(t.text)) AS word) AS w
       WHERE numbers IS NULL OR r.record = ANY(numbers) GROUP BY w.word, r.record, t.text_id, c.weight;
   INSERT INTO {0}.kb_word_size(record, size, runs) SELECT record, sum(size), sum(greatest(length - 2, 0)) FROM (
     SELECT r.record, c.place, sum(t.tokens) AS size, sum(length(t.text) + 1) - 1 AS length FROM {0}.kb_word_record r
-      JOIN {0}.kb_search_text t ON t.kind = r.kind AND t.id = r.id
+      JOIN {0}.kb_search_text t ON t.kind = r.kind AND t.id = r.id AND t.revision = r.revision
       JOIN (VALUES FIELD_ROWS) AS c(kind, field, place, weight) ON c.kind = t.kind AND c.field = t.field
       WHERE numbers IS NULL OR r.record = ANY(numbers) GROUP BY r.record, c.place) AS s GROUP BY record;
 END $$;
 CREATE FUNCTION {0}.kb_count_all() RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
   DELETE FROM {0}.kb_word; DELETE FROM {0}.kb_word_size; DELETE FROM {0}.kb_word_record; DELETE FROM {0}.kb_vocabulary;
-  INSERT INTO {0}.kb_word_record(kind, id) SELECT kind, id FROM {0}.kb_search_text GROUP BY kind, id ORDER BY kind, id;
+  INSERT INTO {0}.kb_word_record(kind, id, revision) SELECT kind, id, revision FROM {0}.kb_search_text GROUP BY kind, id, revision ORDER BY kind, id, revision;
   PERFORM {0}.kb_count_records(NULL);
   INSERT INTO {0}.kb_vocabulary SELECT word, count(DISTINCT record) FROM {0}.kb_word GROUP BY word;
   UPDATE {0}.kb_word_total SET documents = s.documents, size = s.size, runs = s.runs
@@ -232,27 +284,41 @@ RULES = """
 CREATE FUNCTION {0}.kb_open() RETURNS boolean STABLE PARALLEL SAFE LANGUAGE sql AS $$ SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
   WHERE c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = {1}) AND c.relname = ANY(ARRAY[TEXT_TABLES])
     AND (c.relkind NOT IN ('r', 'p') OR row_security_active(c.oid) OR NOT has_table_privilege(c.oid, 'SELECT'))) $$;
+CREATE FUNCTION {0}.kb_tables_open(names text[]) RETURNS boolean STABLE PARALLEL SAFE LANGUAGE sql AS $$ SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
+  WHERE c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = {1}) AND c.relname = ANY(names)
+    AND (c.relkind NOT IN ('r', 'p') OR row_security_active(c.oid) OR NOT has_table_privilege(c.oid, 'SELECT'))) $$;
 CREATE FUNCTION {0}.kb_origin_visible(origin text[]) RETURNS boolean STABLE LANGUAGE plpgsql AS $$
 BEGIN
-  RETURN CASE origin[1]
-    WHEN 'term_alias' THEN READ(term_alias source_statement) AND EXISTS (SELECT 1 FROM {0}.term_alias a JOIN {0}.source_statement s ON s.statement_id = a.statement_id
-      WHERE a.statement_id = origin[2] AND a.label = origin[3])
-    WHEN 'subject' THEN READ(statement_subject source_statement subject) AND EXISTS (SELECT 1 FROM {0}.statement_subject x JOIN {0}.source_statement s ON s.statement_id = x.statement_id
-      JOIN {0}.subject n ON n.subject_id = x.subject_id WHERE x.statement_id = origin[2] AND x.subject_id::text = origin[3])
-    WHEN 'subject_alias' THEN READ(statement_subject source_statement subject subject_alias) AND EXISTS (SELECT 1 FROM {0}.statement_subject x JOIN {0}.source_statement s ON s.statement_id = x.statement_id
+  -- PostgreSQL reads the statement of a branch at its first use, so a collection without a table of another branch raises no error.
+  CASE origin[1]
+    WHEN 'term_alias' THEN RETURN READ(term_alias source_statement) AND EXISTS (SELECT 1 FROM {0}.term_alias a JOIN {0}.source_statement s ON s.statement_id = a.statement_id
+      WHERE a.statement_id = origin[2] AND a.label = origin[3]);
+    WHEN 'subject' THEN RETURN READ(statement_subject source_statement subject) AND EXISTS (SELECT 1 FROM {0}.statement_subject x JOIN {0}.source_statement s ON s.statement_id = x.statement_id
+      JOIN {0}.subject n ON n.subject_id = x.subject_id WHERE x.statement_id = origin[2] AND x.subject_id::text = origin[3]);
+    WHEN 'subject_alias' THEN RETURN READ(statement_subject source_statement subject subject_alias) AND EXISTS (SELECT 1 FROM {0}.statement_subject x JOIN {0}.source_statement s ON s.statement_id = x.statement_id
       JOIN {0}.subject n ON n.subject_id = x.subject_id JOIN {0}.subject_alias a ON a.subject_id = x.subject_id
-      WHERE x.statement_id = origin[2] AND x.subject_id::text = origin[3] AND a.label = origin[4])
-    WHEN 'kb_lexical_form' THEN READ(kb_meaning kb_meaning_form kb_lexical_form) AND EXISTS (SELECT 1 FROM {0}.kb_meaning m JOIN {0}.kb_meaning_form f ON f.meaning_id = m.meaning_id
-      JOIN {0}.kb_lexical_form l ON l.form_id = f.form_id WHERE m.meaning_id = origin[2] AND l.form_id = origin[3])
-    ELSE false END;
+      WHERE x.statement_id = origin[2] AND x.subject_id::text = origin[3] AND a.label = origin[4]);
+    WHEN 'kb_lexical_form' THEN RETURN READ(kb_meaning kb_meaning_form kb_lexical_form) AND EXISTS (SELECT 1 FROM {0}.kb_meaning m JOIN {0}.kb_meaning_form f ON f.meaning_id = m.meaning_id
+      JOIN {0}.kb_lexical_form l ON l.form_id = f.form_id WHERE m.meaning_id = origin[2] AND l.form_id = origin[3]);
+    WHEN 'source_statement' THEN RETURN READ(source_statement) AND EXISTS (SELECT 1 FROM {0}.source_statement s WHERE s.statement_id = origin[2]);
+    WHEN 'resource_detail' THEN RETURN READ(resource_detail) AND EXISTS (SELECT 1 FROM {0}.resource_detail d
+      WHERE d.resource_id = origin[2] AND d.revision::text = origin[3] AND d.property_name = origin[4]);
+    WHEN 'media_segment' THEN RETURN READ(media_segment) AND EXISTS (SELECT 1 FROM {0}.media_segment g WHERE g.segment_id = origin[2]);
+    ELSE RETURN false;
+  END CASE;
 EXCEPTION WHEN insufficient_privilege OR undefined_table THEN RETURN false;
 END $$;"""
 
 
+def words_text():
+    """The word index of the records. {0} is the schema, and {1} its name as a text."""
+    return '\n'.join((replaced(FUNCTIONS), normalized_function(), TABLES, *(text + ';' for text in INDEXES.values()), replaced(COUNTING), TRIGGERS, replaced(RULES)))
+
+
 def schema_text():
-    """The word index of a new collection schema. {0} is the schema, and {1} its name as a text."""
-    return '\n'.join((replaced(FUNCTIONS), normalized_function(), TABLES, *(text + ';' for text in INDEXES.values()), replaced(COUNTING), TRIGGERS, replaced(RULES),
-                      postgres_rules.TABLES))
+    """The word index, the words of the rules and the words of the pages of a new collection schema."""
+    import postgres_pages
+    return '\n'.join((words_text(), postgres_rules.TABLES, postgres_pages.schema_text()))
 
 
 def readable(table):
@@ -270,18 +336,28 @@ def replaced(text):
 
 def policies(tables):
     """{table of the word index: the condition of its row rule} for a collection with the record tables tables. {0}: the schema."""
+    import postgres_pages
     seen = ' '.join(f"WHEN '{kind}' THEN (SELECT {readable(table)}) AND EXISTS (SELECT 1 FROM {{0}}.{table} v WHERE v.{key} = {{owner}}.id{{limit}})"
-                    for kind, (table, key) in SEARCHED.items() if table in tables)
+                    for kind, (table, key) in SEARCHED.items() if {table, SECOND_TABLES.get(kind, table)} <= set(tables))
+    if 'source_statement' in tables:        # a resource stands in the word index with its statement
+        seen = seen.replace('FROM {0}.resource_revision v WHERE v.resource_id = {owner}.id', 'FROM {0}.resource_revision v JOIN {0}.source_statement s '
+                            'ON s.statement_id = v.statement_id WHERE v.resource_id = {owner}.id AND v.revision = {owner}.revision')
+    page = (f"WHEN 'discovery' THEN (SELECT {readable('discovery_record')}) AND EXISTS (SELECT 1 FROM {{0}}.discovery_record v WHERE v.discovery_id = kb_text_part.id) "
+            if 'discovery_record' in tables else '')         # a page has vectors, and its words stand in kb_page_word
     record = lambda owner, limit='': f"CASE {owner}.kind {seen.replace('{owner}', owner).replace('{limit}', limit)} ELSE false END" if seen else 'false'
+    # The function reads the row of one text. A role that no rule limits on the tables of an origin needs no such read.
+    names = {origin: ','.join(f"'{name}'" for name in read.split()) for origin, read in re.findall(r"WHEN '(\w+)' THEN RETURN READ\(([\w ]+)\)", RULES)}
+    known = ' '.join(f"WHEN origin[1] = '{origin}' AND (SELECT {{0}}.kb_tables_open(ARRAY[{read}])) THEN true" for origin, read in names.items())
     visible = dict(
-        kb_search_text=f"{record('kb_search_text')} AND CASE WHEN origin IS NULL THEN true ELSE {{0}}.kb_origin_visible(origin) END",
+        kb_search_text=f"{record('kb_search_text')} AND CASE WHEN origin IS NULL THEN true {known} ELSE {{0}}.kb_origin_visible(origin) END",
         # OFFSET 0 keeps the test at each row. Without it PostgreSQL can read all visible records first, also for a statement on a few of them.
-        kb_word_record=record('kb_word_record', ' OFFSET 0'), kb_text_part=record('kb_text_part'),
+        kb_word_record=record('kb_word_record', ' OFFSET 0'), kb_text_part=f"CASE kb_text_part.kind {page}{seen.replace('{owner}', 'kb_text_part').replace('{limit}', '')} ELSE false END" if page or seen else 'false',
         kb_word='EXISTS (SELECT 1 FROM {0}.kb_search_text t WHERE t.text_id = kb_word.text_id)',
         kb_text_vector='EXISTS (SELECT 1 FROM {0}.kb_text_part p WHERE p.digest = kb_text_vector.digest)',
         kb_word_size='false', kb_vocabulary='false', kb_word_total='false')
     return {**{table: f'(SELECT {{0}}.kb_open()) OR {condition}' for table, condition in visible.items()},
-            **{table: f'(SELECT {{0}}.kb_rules_open()) OR {condition}' for table, condition in postgres_rules.visible(tables).items()}}
+            **{table: f'(SELECT {{0}}.kb_rules_open()) OR {condition}' for table, condition in postgres_rules.visible(tables).items()},
+            **{table: f'(SELECT {{0}}.kb_pages_open()) OR {condition}' for table, condition in postgres_pages.visible(tables).items()}}
 
 
 def apply_rules(session, tables):
@@ -319,28 +395,37 @@ EARLIER_FUNCTIONS = ('kb_json_valid', 'kb_json_type', 'kb_json_array_length', 'k
 
 
 def present_form(session, run, tables):
-    """Give the collection of an earlier program the word index, the words of its rules and the present conditions, in the transaction of the caller.
+    """Give the collection of an earlier program the word index, the words of its rules and of its pages, and the present conditions, in the transaction of the caller.
 
     run executes SQL of SQLite on the records. True when a table was absent."""
+    import postgres_pages
     from postgres_writer import form, quoted
     from psycopg import sql
-    absent = [session.one("SELECT to_regclass(quote_ident(%s) || '.' || %s)", [session.schema, table]) is None for table in ('kb_word', 'kb_rule_text')]
+    lacks = lambda table, column: session.one('SELECT count(*) FROM information_schema.columns WHERE table_schema=%s AND table_name=%s AND column_name=%s',
+                                              [session.schema, table, column]) == 0
+    words, rules, pages = lacks('kb_word_record', 'revision'), lacks('kb_rule_text', 'kind'), lacks('kb_page', 'letters')
     present_conditions(session, tables)
-    if not any(absent):
+    if not (words or rules or pages):
         return False
     roles = session.run("SELECT DISTINCT CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS name FROM pg_class c JOIN pg_namespace n "
                         "ON n.oid=c.relnamespace, aclexplode(c.relacl) a WHERE n.nspname=%s AND c.relname='kb_search_text' AND a.privilege_type='SELECT' "
                         'AND a.grantee<>c.relowner', [session.schema])
-    session.run(f"DROP TABLE IF EXISTS {', '.join((*(SEARCH_TABLES if absent[0] else ()), *postgres_rules.RULE_TABLES))}")
-    # A collection with the word index and without the words of its rules gets the present functions of the word index too.
-    text = schema_text() if absent[0] else postgres_rules.TABLES + '\n' + replaced(COUNTING + RULES)
-    session.run(form(text.replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'), quoted(session.schema), sql.Literal(session.schema)))
+    # The tables of the rules follow the word index, because their conditions name its functions.
+    rules = rules or words
+    new = (*(SEARCH_TABLES if words else ()), *(postgres_rules.RULE_TABLES if rules else ()), *(PAGE_TABLES if pages else ()))
+    session.run(f"DROP TABLE IF EXISTS {', '.join(new)}")
+    parts = [schema_text()] if words and pages else [*([words_text()] if words else [replaced(COUNTING + RULES)]), *([postgres_rules.TABLES] if rules else []),
+                                                    *([postgres_pages.schema_text()] if pages else [])]
+    session.run(form('\n'.join(parts).replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'), quoted(session.schema), sql.Literal(session.schema)))
     apply_rules(session, tables)
-    if absent[0]:
+    if words:
         fill_texts(session, search_texts(run))
-    postgres_rules.fill_rules(session, postgres_rules.rule_texts(run))
+    if rules:
+        postgres_rules.fill_rules(session, postgres_rules.rule_texts(run))
+    if pages:
+        postgres_pages.fill_pages(session, tables)
     for role in roles:
-        for table in (*(SEARCH_TABLES if absent[0] else ()), *postgres_rules.RULE_TABLES):
+        for table in new:
             session.run(form('GRANT SELECT ON {}.{} TO ' + role['name'], quoted(session.schema), quoted(table)))
     return True
 
@@ -378,11 +463,11 @@ def present_conditions(session, tables):
 # Full-text matches
 
 Phrase = namedtuple('Phrase', 'text begins first columns')
-MATCH = re.compile(r'\s*(?:"((?:[^"]|"")*)"|(\{[^}]*\})\s*:|(AND|OR|NOT)\b|([()^*]))')
+MATCH = re.compile(r'\s*(?:"((?:[^"]|"")*)"|(\{[^}]*\}|\w+)\s*:|(AND|OR|NOT)\b|([()^*]))')
 COLUMNS = ('identifier', 'title', 'body', 'alias', 'subject')
 
 
-def parse_match(text):
+def parse_match(text, names=COLUMNS):
     """(expression, [Phrase]) of a match of FTS5. An expression is the number of a phrase, or (word, expressions). NOT binds before AND, and AND before OR."""
     row, place = [], 0
     while text[place:].strip():
@@ -396,19 +481,19 @@ def parse_match(text):
     def peek(index):
         return row[place][index] if place < len(row) else None
 
-    def primary():
+    def primary(columns=None):
         nonlocal place
+        if peek(1):
+            columns = tuple(names.index(name) for name in peek(1).strip('{}').split())
+            place += 1
         if peek(3) == '(':
             place += 1
-            inner = either()
+            inner = either(columns)
             if peek(3) != ')':
                 raise Refused('the word index has no form for the match ' + text[:200])
             place += 1
             return inner
-        columns = first = None
-        if peek(1):
-            columns = tuple(COLUMNS.index(name) for name in peek(1)[1:-1].split())
-            place += 1
+        first = None
         if peek(3) == '^':
             first, place = True, place + 1
         if peek(0) is None:
@@ -428,11 +513,11 @@ def parse_match(text):
             parts.append(inner())
         return parts[0] if len(parts) == 1 else (word, *parts)
 
-    def both():
-        return chain('AND', lambda: chain('NOT', primary))
+    def both(columns):
+        return chain('AND', lambda: chain('NOT', lambda: primary(columns)))
 
-    def either():
-        return chain('OR', both)
+    def either(columns=None):
+        return chain('OR', lambda: both(columns))
 
     found = either()
     if place != len(row):
@@ -467,7 +552,10 @@ class ServerIndex:
     """The word index of one call behind the methods of the index connection of kb/search_index.py.
 
     The statements name the tables of an index file: search_meta, search_fts, search_tri, search_term, search_alias, search_state and the two
-    tables of the annotation filters. relations gives a query on the server for each name."""
+    tables of the annotation filters. relations gives a query on the server for each name. full names the full-text tables of the statements, with
+    True for the one that holds the runs of three characters. source: the query around the found records."""
+
+    full, columns_named, source, held_records = {'search_fts': False, 'search_tri': True}, COLUMNS, '({})', 'true'
 
     def __init__(self, reader, place='', stored=True, numbers=None):
         """place: 'pg_temp.' for the temporary tables of a call. stored: this role reads the stored counts. numbers: the index holds the
@@ -478,24 +566,26 @@ class ServerIndex:
         text, record, word = (place + name for name in ('kb_search_text', 'kb_word_record', 'kb_word'))
         if numbers is not None:
             inside = '{0}.record > %d AND {0}.record <= %d' % numbers
-            text = f"(SELECT t.* FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id WHERE {inside.format('r')})"
+            text = f"(SELECT t.* FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id AND t.revision = r.revision WHERE {inside.format('r')})"
             record, word = (f"(SELECT p.* FROM {name} p WHERE {inside.format('p')})" for name in (record, word))
         self.text, self.record, self.word = text, record, word
-        joined = f'FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id JOIN'
+        joined = f'FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id AND t.revision = r.revision JOIN'
         # A field in two columns of the index document counts two times. The runs of three characters of a column can go from one text into the next one.
-        self.sizes = {False: f'(SELECT r.record, sum(t.tokens * c.columns) AS size {joined} (VALUES {FIELD_COUNTS}) AS c(kind, field, columns) ON c.kind = t.kind AND c.field = t.field '
-                             '/*records*/ GROUP BY r.record)',
-                      True: f'(SELECT record, sum(greatest(length - 2, 0)) AS runs FROM (SELECT r.record, sum(length(t.text) + 1) - 1 AS length {joined} (VALUES {FIELD_ROWS}) '
-                            'AS c(kind, field, place, weight) ON c.kind = t.kind AND c.field = t.field /*records*/ GROUP BY r.record, c.place) s GROUP BY record)'}
+        self.size_of = {False: f'(SELECT r.record, sum(t.tokens * c.columns) AS size {joined} (VALUES {FIELD_COUNTS}) AS c(kind, field, columns) ON c.kind = t.kind AND c.field = t.field '
+                               '/*records*/ GROUP BY r.record)',
+                        True: f'(SELECT record, sum(greatest(length - 2, 0)) AS size FROM (SELECT r.record, sum(length(t.text) + 1) - 1 AS length {joined} (VALUES {FIELD_ROWS}) '
+                              'AS c(kind, field, place, weight) ON c.kind = t.kind AND c.field = t.field /*records*/ GROUP BY r.record, c.place) s GROUP BY record)'}
+        if stored:
+            self.size_of = {runs: f"(SELECT record, {'runs' if runs else 'size'} AS size FROM {place}kb_word_size)" for runs in self.size_of}
         self.vocabulary = f'(SELECT word AS term, documents FROM {place}kb_vocabulary)' if stored else (
             f'(SELECT word AS term, count(DISTINCT record) AS documents FROM {word} GROUP BY word)')
         columns = ', '.join(f"coalesce(string_agg(t.text, ' ' ORDER BY t.place, t.text_id) FILTER (WHERE c.place = {number}), '') AS {name}" for number, name in enumerate(COLUMNS))
-        self.columns = (f'(SELECT r.record AS rowid, {columns} FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id '
+        self.columns = (f'(SELECT r.record AS rowid, {columns} FROM {record} r JOIN {text} t ON t.kind = r.kind AND t.id = r.id AND t.revision = r.revision '
                         f'JOIN (VALUES {FIELD_ROWS}) AS c(kind, field, place, weight) ON c.kind = t.kind AND c.field = t.field /*records*/ GROUP BY r.record)')
         self.relations = dict(
             search_meta=self.meta(), search_term=self.vocabulary, search_fts=self.columns,
             search_state="(SELECT * FROM (VALUES ('version', '6'), ('source', 'server')) AS s(key, value))",
-            search_alias=f"(SELECT kind, id AS ident, NULL::bigint AS revision, text AS normalized FROM {text} WHERE field IN ('alias', 'statement.alias'))",
+            search_alias=f"(SELECT kind, id AS ident, nullif(revision, 0) AS revision, text AS normalized FROM {text} WHERE field IN ('alias', 'statement.alias'))",
             search_quantity='(SELECT * FROM json_to_recordset(%(quantities)s::json) AS q(rowid bigint, name text, value_numeric float8, range_lower float8, '
                             'range_upper float8, unit text, status text))',
             search_annotation_facet='(SELECT * FROM json_to_recordset(%(facets)s::json) AS q(rowid bigint, key text, value text))')
@@ -515,10 +605,18 @@ class ServerIndex:
                 forms = (f" UNION SELECT l.language FROM kb_fact f JOIN kb_meaning m ON m.entity_id IN (f.subject, f.object) JOIN {self.reader.relation('kb_meaning_form')} x "
                          'ON x.meaning_id = m.meaning_id JOIN kb_lexical_form l ON l.form_id = x.form_id WHERE f.fact_id = r.id')
             language['fact'] = f"SELECT {wanted.format('s.language')} FROM (SELECT language FROM kb_fact WHERE fact_id = r.id{forms}) s WHERE s.language <> ''"
+        if 'resource_revision' in held and 'term_alias' in held:
+            language['resource'] = (f"SELECT {wanted.format('a.language')} FROM {self.reader.relation('term_alias')} a JOIN resource_revision p ON p.statement_id = a.statement_id "
+                                    'WHERE p.resource_id = r.id AND p.revision = r.revision')
+        media = 'NULL::text'
+        if {'media_reference', 'media_segment'} <= held.keys():
+            language['media'] = (f"SELECT {wanted.format('s.language')} FROM (SELECT language FROM media_reference WHERE media_reference_id = r.id "
+                                 "UNION SELECT language FROM media_segment WHERE media_reference_id = r.id) s WHERE s.language <> ''")
+            media = "CASE r.kind WHEN 'media' THEN (SELECT m.media_type FROM media_reference m WHERE m.media_reference_id = r.id) END"
         cases = ' '.join(f"WHEN '{kind}' THEN ({query})" for kind, query in language.items())
-        subject = f"(SELECT string_agg(t.text, ' ' ORDER BY t.place) FROM {self.text} t WHERE t.kind = r.kind AND t.id = r.id AND t.field IN ('subject', 'statement.subject'))"
-        return (f"(SELECT r.record AS rowid, r.kind, r.id AS ident, NULL::bigint AS revision, {f'CASE r.kind {cases} END' if cases else 'NULL::text'} AS language, "
-                f"{subject} AS subject, (SELECT a.value #>> '{{}}' FROM json_each(%(annotations)s::json) a WHERE a.key = r.record::text) AS annotations, NULL::text AS media_type "
+        subject = f"(SELECT string_agg(t.text, ' ' ORDER BY t.place) FROM {self.text} t WHERE t.kind = r.kind AND t.id = r.id AND t.revision = r.revision AND t.field IN ('subject', 'statement.subject'))"
+        return (f"(SELECT r.record AS rowid, r.kind, r.id AS ident, nullif(r.revision, 0) AS revision, {f'CASE r.kind {cases} END' if cases else 'NULL::text'} AS language, "
+                f"{subject} AS subject, (SELECT a.value #>> '{{}}' FROM json_each(%(annotations)s::json) a WHERE a.key = r.record::text) AS annotations, {media} AS media_type "
                 f"FROM {self.record} r)")
 
     def last_record(self):
@@ -546,7 +644,7 @@ class ServerIndex:
         values = {f'p{number}': value for number, value in enumerate(values, 1)}
         query, matches = self.translated.get(sql) or self.translate(sql)
         for number, table, scored in matches:
-            found, more = self.matched(values.pop(f'p{number}'), table == 'search_tri', scored, f'm{number}')
+            found, more = self.matched(values.pop(f'p{number}'), self.full[table], scored, f'm{number}')
             query = query.replace(f'/*match {number}*/', found)
             values.update(more)
         if 'quantities)s' in query or 'facets)s' in query or '%(annotations)s' in query:
@@ -567,7 +665,7 @@ class ServerIndex:
         out, place = [], 0
         while place < len(row):
             word = sqlite_forms.low(row, place)
-            if word in ('search_fts', 'search_tri') and sqlite_forms.low(row, place - 1) in ('from', 'join'):
+            if word in self.full and sqlite_forms.low(row, place - 1) in ('from', 'join'):
                 depth, ahead = 0, place + 1
                 while ahead < len(row) and depth >= 0:      # the match of the same SELECT
                     if not depth and sqlite_forms.low(row, ahead) == word and sqlite_forms.low(row, ahead + 1) == 'match':
@@ -577,13 +675,13 @@ class ServerIndex:
                 if ahead < len(row) and depth >= 0:
                     mark = marks[ahead + 2]
                     if not any(mark == found[0] for found in matches):
-                        matches.append((mark, word, 'bm25' in text))
-                    relations[f'{word}_{mark}'] = f'(/*match {mark}*/)'
+                        matches.append((mark, word, 'bm25' in text or f'{word}.rank' in text))
+                    relations[f'{word}_{mark}'] = self.source.format(f'/*match {mark}*/')
                     alias = sqlite_forms.low(row, place + 1)
                     out += [('name', f'{word}_{mark}')] + ([] if alias and alias not in sqlite_forms.KEYWORDS else [('name', 'AS'), ('name', word)])
                     place += 1
                     continue
-            if word in ('search_fts', 'search_tri') and sqlite_forms.low(row, place + 1) == 'match':
+            if word in self.full and sqlite_forms.low(row, place + 1) == 'match':
                 out.append(('name', 'TRUE'))        # the match stands in its relation
                 place += 3
                 continue
@@ -608,7 +706,7 @@ class ServerIndex:
                 query = f"SELECT documents, {'runs' if runs else 'size'} FROM {self.place}kb_word_total AS t"
             elif runs:
                 query = (f'SELECT (SELECT count(*) FROM {self.record}), (SELECT sum(greatest(length - 2, 0)) FROM '
-                         f'(SELECT sum(length(t.text) + 1) - 1 AS length FROM {joined} GROUP BY t.kind, t.id, c.place) s)')
+                         f'(SELECT sum(length(t.text) + 1) - 1 AS length FROM {joined} GROUP BY t.kind, t.id, t.revision, c.place) s)')
             else:
                 query = f'SELECT (SELECT count(*) FROM {self.record}), (SELECT sum(t.tokens) FROM {joined})'
             self.totals[runs] = tuple(int(value or 0) for value in self.run(query).fetchone())
@@ -641,11 +739,13 @@ class ServerIndex:
 
     def matched(self, text, runs, scored, name):
         """(query with rowid and score, its values) of the documents of a match. runs: the match names parts of three characters or more."""
-        expression, phrases = parse_match(text)
-        scored = scored and self.numbers is None
+        expression, phrases = parse_match(text, self.columns_named)
+        self.scored = scored = scored and self.numbers is None
         distinct, values, counted = list(dict.fromkeys(phrases)), {}, None
         numbers = [distinct.index(phrase) for phrase in phrases]
         parts, counts = [], []
+        if not self.stored and not runs:
+            self.hold(distinct)
         for number, phrase in enumerate(distinct):
             query, more = self.held_rows(phrase, runs, f'{name}_{number}')
             parts.append(query)
@@ -665,7 +765,7 @@ class ServerIndex:
         if not scored:
             return f'SELECT p.record AS rowid, 0.0::float8 AS score FROM ({rows}) AS p GROUP BY p.record{condition}', values
         documents, size = self.total(runs)
-        simple = [phrase for phrase in distinct if self.stored and not runs and not phrase.begins and not phrase.columns and not phrase.first and len(index_words(phrase.text)) == 1]
+        simple = [phrase for phrase in distinct if self.stored and self.vocabulary and not runs and not phrase.begins and not phrase.columns and not phrase.first and len(index_words(phrase.text)) == 1]
         if simple:
             stored = dict(self.run(f'SELECT term, documents FROM {self.vocabulary} AS v WHERE term = ANY(%(words)s)',
                                    dict(words=[index_words(phrase.text)[0][:WORD_LENGTH] for phrase in simple])).fetchall())
@@ -684,14 +784,33 @@ class ServerIndex:
         repeated = len(phrases) > len(distinct)
         order = f'JOIN unnest(%({name}_order)s::integer[]) WITH ORDINALITY AS o(phrase, at) ON o.phrase = p.phrase' if repeated else ''
         score = (f'(%({name}_rarity)s::float8[])[p.phrase + 1] * ((p.weight * 2.2::float8) / (p.weight + 1.2::float8 * '
-                 f"(0.25::float8 + 0.75::float8 * s.{'runs' if runs else 'size'}::float8 / %({name}_mean)s::float8)))")
+                 f"(0.25::float8 + 0.75::float8 * s.size::float8 / %({name}_mean)s::float8)))")
         # Without a stored size the server computes the sizes of the found records only.
         rows = f'WITH p AS MATERIALIZED ({rows}) '
-        sizes = self.place + 'kb_word_size' if self.stored else self.sizes[bool(runs)].replace('/*records*/', 'WHERE r.record IN (SELECT record FROM p)')
+        sizes = self.size_of[bool(runs)].replace('/*records*/', 'WHERE r.record IN (SELECT record FROM p)')
         if len(distinct) == 1 and not repeated:
             return f'{rows}SELECT p.record AS rowid, -1.0::float8 * ({score}) AS score FROM p JOIN {sizes} AS s ON s.record = p.record', values
         return (f"{rows}SELECT p.record AS rowid, -1.0::float8 * sum({score} ORDER BY {'o.at' if repeated else 'p.phrase'}) AS score "
                 f'FROM p {order} JOIN {sizes} AS s ON s.record = p.record GROUP BY p.record{condition}'), values
+
+    def single(self, phrase):
+        """The word of a phrase of one word in each column, or None. phrase() reads such a word without the texts."""
+        words = index_words(phrase.text)
+        return words[0][:WORD_LENGTH] if len(words) == 1 and not phrase.first and phrase.columns is None else None
+
+    def hold(self, phrases, key=False):
+        """Read the rows of all single words of a match with one statement. Each statement of a role with a row rule reads the visible records again."""
+        asked = [(phrase, word) for phrase in phrases if (phrase, key) not in self.held and (word := self.single(phrase))]
+        if len(asked) < 2:
+            return
+        rows = self.run(f'SELECT a.number, w.record, sum(w.weight)::float8 FROM unnest(%(low)s::text[], %(high)s::text[]) WITH ORDINALITY AS a(low, high, number) CROSS JOIN LATERAL '
+                        f'(SELECT record, weight FROM {self.word} WHERE {self.held_records} AND word >= a.low AND word < a.high OFFSET 0) AS w GROUP BY 1, 2',
+                        dict(low=[word for _, word in asked], high=[word + (END if phrase.begins else '\x01') for phrase, word in asked])).fetchall()
+        held = [([], []) for _ in asked]
+        for number, record, weight in rows:
+            held[number - 1][0].append(record)
+            held[number - 1][1].append(weight)
+        self.held.update({(phrase, key): lists for (phrase, _), lists in zip(asked, held)})
 
     def held_rows(self, phrase, runs, name):
         """(query with record and weight, its values) of a phrase. A role with a row rule reads the rows of each phrase once in a call, because
@@ -764,15 +883,15 @@ class ServerIndex:
             held = (f'SELECT record FROM {self.word} WHERE word = ANY(ARRAY(SELECT v.word FROM {self.place}kb_vocabulary v WHERE v.word LIKE %(word)s '
                     f'OR length(v.word) = {WORD_LENGTH}))')
         else:
-            held = 'SELECT r.record FROM found t JOIN {} r ON r.kind = t.kind AND r.id = t.id'.format(self.record)
+            held = 'SELECT r.record FROM found t JOIN {} r ON r.kind = t.kind AND r.id = t.id AND r.revision = t.revision'.format(self.record)
         if ' ' in text:         # the part can go from one text of a column into the next one
             count = ' + '.join(f'{WEIGHTS[number]} * regexp_count({column}, %(count)s)' for number, column in enumerate(COLUMNS))
             query = f'SELECT rowid AS record, ({count})::float8 AS weight FROM {self.columns_of(held)} AS f'
         else:
             query = (f'SELECT r.record, sum(c.weight * regexp_count(t.text, %(count)s))::float8 AS weight FROM {self.text if words else "found"} t '
-                     f'JOIN {self.record} r ON r.kind = t.kind AND r.id = t.id JOIN (VALUES {FIELD_ROWS}) AS c(kind, field, place, weight) ON c.kind = t.kind AND c.field = t.field'
+                     f'JOIN {self.record} r ON r.kind = t.kind AND r.id = t.id AND r.revision = t.revision JOIN (VALUES {FIELD_ROWS}) AS c(kind, field, place, weight) ON c.kind = t.kind AND c.field = t.field'
                      f"{f' WHERE t.text LIKE %(part)s AND r.record IN ({held})' if words else ''} GROUP BY r.record")
-        found = '' if words else f'WITH found AS MATERIALIZED (SELECT kind, id, field, text FROM {self.text} WHERE text LIKE %(part)s) '
+        found = '' if words else f'WITH found AS MATERIALIZED (SELECT kind, id, revision, field, text FROM {self.text} WHERE text LIKE %(part)s) '
         rows = self.run(f'{found}SELECT * FROM ({query}) AS w WHERE weight > 0', values).fetchall()
         return self.listed(name, [row[0] for row in rows], [row[1] for row in rows])
 
@@ -780,7 +899,7 @@ class ServerIndex:
 
     def equal_texts(self, text):
         """The (kind, ID, revision) of the records with a complete text that equals a normalized text."""
-        return self.run(f'SELECT kind, id, NULL::bigint FROM {self.text} WHERE text = %(text)s AND field = ANY(%(fields)s)', dict(text=text, fields=list(WHOLE_TEXTS))).fetchall()
+        return self.run(f'SELECT kind, id, nullif(revision, 0) FROM {self.text} WHERE text = %(text)s AND field = ANY(%(fields)s)', dict(text=text, fields=list(WHOLE_TEXTS))).fetchall()
 
     def texts(self, records):
         """{row number: the five columns} of some documents."""
@@ -800,7 +919,7 @@ class ServerIndex:
         if self.stored:
             query = f'SELECT term, documents FROM {self.vocabulary} AS v WHERE documents >= %(least)s AND {condition}'
         else:       # the words of the visible texts; the row rule of kb_word would look at the text of each word
-            query = (f'SELECT term, count(*) AS documents FROM (SELECT DISTINCT kind, id, term FROM (SELECT kind, id, unnest(CASE WHEN length(text) <= {VECTOR_LENGTH} '
+            query = (f'SELECT term, count(*) AS documents FROM (SELECT DISTINCT kind, id, revision, term FROM (SELECT kind, id, revision, unnest(CASE WHEN length(text) <= {VECTOR_LENGTH} '
                      f'THEN tsvector_to_array(words) ELSE kb_words(text) END) COLLATE "C" AS term FROM {self.text}) AS v WHERE {condition}) AS v GROUP BY term HAVING count(*) >= %(least)s')
         return self.run(query + ' ORDER BY term COLLATE "C"', values).fetchall()
 
@@ -810,9 +929,9 @@ def fill(reader):
     texts, words, records, sizes, vocabulary, number = [], [], {}, {}, Counter(), 0
     for row in search_texts(reader.execute):
         number += 1
-        record = records.setdefault((row.kind, row.id), len(records) + 1)
+        record = records.setdefault((row.kind, row.id, row.revision), len(records) + 1)
         found, columns = index_words(row.text), FIELD_COLUMNS[row.kind][row.field]
-        texts.append((*row[:4], row.place, number, len(found)))
+        texts.append((*row[:4], row.place, row.revision, number, len(found)))
         weight = sum(WEIGHTS[column] for column in columns)
         words += [(word, record, number, count * weight) for word, count in Counter(word[:WORD_LENGTH] for word in found).items()]
         size = sizes.setdefault(record, [0, Counter()])
@@ -822,7 +941,7 @@ def fill(reader):
     vocabulary.update(word for word, _ in {(word, record) for word, record, *_ in words})
     sizes = [(record, size, sum(max(length - 3, 0) for length in columns.values())) for record, (size, columns) in sizes.items()]
     for table, columns, rows in (
-            ('kb_search_text', 'kind,id,field,text,place,text_id,tokens', texts), ('kb_word_record', 'record,kind,id', [(value, *key) for key, value in records.items()]),
+            ('kb_search_text', 'kind,id,field,text,place,revision,text_id,tokens', texts), ('kb_word_record', 'record,kind,id,revision', [(value, *key) for key, value in records.items()]),
             ('kb_word', 'word,record,text_id,weight', words), ('kb_word_size', 'record,size,runs', sizes), ('kb_vocabulary', 'word,documents', vocabulary.items()),
             ('kb_word_total', 'documents,size,runs', [(len(records), sum(row[1] for row in sizes), sum(row[2] for row in sizes))])):
         reader.copy_rows(f'pg_temp.{table}', columns, rows)
@@ -830,9 +949,9 @@ def fill(reader):
 
 # The word index of a call for a collection without the tables above.
 TEMPORARY = """
-CREATE TEMP TABLE kb_search_text(kind text, id text COLLATE "C", field text, text text COLLATE "C", place integer, text_id bigint, tokens integer);
+CREATE TEMP TABLE kb_search_text(kind text, id text COLLATE "C", field text, text text COLLATE "C", place integer, revision bigint, text_id bigint, tokens integer);
 CREATE INDEX ON pg_temp.kb_search_text(kind, id);
-CREATE TEMP TABLE kb_word_record(record bigint PRIMARY KEY, kind text, id text COLLATE "C", UNIQUE(kind, id));
+CREATE TEMP TABLE kb_word_record(record bigint PRIMARY KEY, kind text, id text COLLATE "C", revision bigint, UNIQUE(kind, id, revision));
 CREATE TEMP TABLE kb_word(word text COLLATE "C", record bigint, text_id bigint, weight integer);
 CREATE INDEX ON pg_temp.kb_word(word, record);
 CREATE TEMP TABLE kb_word_size(record bigint PRIMARY KEY, size bigint, runs bigint);

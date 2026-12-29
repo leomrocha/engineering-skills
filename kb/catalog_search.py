@@ -5,6 +5,8 @@ from collections import OrderedDict, deque
 from contextlib import closing, contextmanager, nullcontext, suppress
 from decimal import Decimal
 from fractions import Fraction
+from collections import namedtuple
+from functools import partial
 from heapq import heappop, heappush
 from itertools import islice
 import json
@@ -1231,14 +1233,23 @@ def ready_further_models(db, kinds):
     return names if set(names) & set(named) else []
 
 
-def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_limit=None, *, model=None):
+# The word order that a server joins with its vectors: the ordered keys of the records, the ordered IDs of the pages, the weight, the base of the
+# places, the count of exact quantities and the level of a name by key, and the count of the first rows that the reply needs (None: each one).
+ServerWords = namedtuple('ServerWords', 'keys pages weight base exact named rows')
+# rows: (key, points, count, level, similarity, place in the vector order, row number of a page) in their order; total: all matches; first: those with
+# an exact quantity. rows also holds the first NEAREST_CHECK records of the vector order, at the end when they come later.
+ServerOrder = namedtuple('ServerOrder', 'rows shown total first')
+
+
+def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_limit=None, *, model=None, words=None):
     """Return the nearest records of the kinds by similarity, at most limit, and the state of the vector index.
 
     The resident process compares the vectors. It answers with record numbers of the vector file, so that the reply for
     all records stays small. The value is a list of (kind, ID, revision, similarity). seconds is the time that the caller
     has for the answer. The wait never exceeds COMPARE_SECONDS. time_limit is the time limit of the source, for the reason
     of a call that the word search leaves no time. model is a row of local_models.further_models with a record; without it
-    the model of the knowledge base answers.
+    the model of the knowledge base answers. words is a ServerWords: a server then joins the order of the words in its statement and returns
+    a ServerOrder.
     """
     local_models = option_settings()
     from file_cache import file_value
@@ -1265,7 +1276,7 @@ def vector_search(db, text, kinds, limit=VECTOR_ROWS, seconds=math.inf, time_lim
             f'kb/vector_index.py get-model {wanted}.'))
     if server:
         try:
-            found, more = db.nearest(record, text, kinds, limit, max(0, min(COMPARE_SECONDS, seconds)))
+            found, more = db.nearest(record, text, kinds, limit, max(0, min(COMPARE_SECONDS, seconds)), words)
         except ValueError as error:
             cause = getattr(error, 'cause', None)
             if cause == 'outage':
@@ -1400,7 +1411,9 @@ def exact_matches(db, term, exact, lexical, match, vectors):
     found = search_index.records_with(db, query) if query else None
     found = found and {record_key(*key) for key in found}
     keys = {key for key, _, _ in lexical if marked or found is None or key in found}
-    if found:
+    if found and isinstance(vectors, set):         # the kinds of a server, whose vector order holds each record
+        keys |= {key for key in found if key[0] in vectors}
+    elif found:
         keys |= {key for kind, ident, revision, _ in vectors or () if (key := record_key(kind, ident, revision)) in found}
     result, only = {}, {}
     for kind, ident, _ in keys:
@@ -1455,19 +1468,20 @@ class Ranking:
     caller asks. Without it, the kind and the ID decide.
     """
 
-    def __init__(self, points, pages, private=(), exact=None, named=None, share=None):
+    def __init__(self, points, pages, private=(), exact=None, named=None, share=None, order=None):
         self.explained, self.named, self.share, self.settled = exact or {}, named or {}, share, 0
         count = lambda key: self.explained.get(key, (0,))[0]
         level = lambda key: self.named.get(key, (0,))[0]
         place = lambda key, value: (((-count(key) if self.explained else 0), -value, -level(key)), key[0], str(key[1]), key[2] or 0, key)
-        self.order = sorted([place(key, value) for key, value in points.items()])
-        chosen = [row for row in self.order if row[4] in self.named] if self.named else ()
+        self.order = sorted([place(key, value) for key, value in points.items()]) if order is None else order       # a server gives the complete order
+        chosen = [row for row in self.order if row[4] in self.named] if self.named and order is None else ()
         if chosen:
             best = min(chosen, key=lambda row: (row[0][0], row[0][2], row))
             self.order.remove(best)
             self.order.append(place(best[4], max(points.values()) + 1))
             self.order.sort()
         self.first = sum(row[0][0] < 0 for row in self.order) if self.explained else 0      # the matches with an exact quantity
+        self.short = False          # the first rows of a server order end before the last asked place
         self.order += [((0, 0.0, 0), 'private', str(key[1]), key[2] or 0, key) for key in private]
         self.pages = pages          # discovery ID -> (row number, score)
         self.position, self.later, self.final, self.roles = 0, [], [], {}
@@ -1512,6 +1526,9 @@ class Ranking:
                 if self.share and self.settled <= self.position < len(self.order):
                     self.settle(db, self.position + max(20, min(200, count - len(self.final))))
                 row = self.order[self.position] if self.position < len(self.order) else None
+                if self.short is None and (row is None or self.settled == len(self.order) and self.share):
+                    self.short = True
+                    return
                 if row is None or self.later and self.later[0] < row:
                     self.final.append(heappop(self.later))
                     continue
@@ -1749,6 +1766,19 @@ def rank_source(db, lexical, match, vectors, filters, private, weight, exact=Non
     named comes from named_records and share from request_share. Without them, the order holds the points, the kind and the ID.
     """
     pages, words, copies = {}, {}, {}
+    if isinstance(vectors, ServerOrder):
+        for key, score, detail in lexical:
+            words.setdefault(key, (score, detail))
+        pages = {ident: (rowid, score) for rowid, score, ident in match['rows']} if match else {}
+        for key, *_, number in vectors.rows:
+            if number is not None:
+                pages.setdefault(key[1], (number, 0.0))
+        order = [((-count, -points, -level), key[0], str(key[1]), key[2] or 0, key) for key, points, count, level, *_ in vectors.rows[:vectors.shown]]
+        ranking = Ranking({}, pages, private, exact, named, share and (lambda source, keys: share(ranking, source, keys)), order)
+        ranking.words, ranking.first, ranking.beyond = words, vectors.first, vectors.total - vectors.shown
+        ranking.short = None if ranking.beyond else False
+        ranking.similarity = {row[0]: row[4] for row in sorted((row for row in vectors.rows if row[5] is not None), key=lambda row: row[5])}
+        return ranking
     answers = models or ([(None, 1, None, vectors)] if vectors is not None else [])
     for key, score, detail in lexical:
         words.setdefault(key, (score, detail))
@@ -1938,7 +1968,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return [*([other,args.get('_versions',{}).get(other)] for other in selected if other!=alias),
                 *([other,_file_revision(index) if (index:=_cache_path(path)).is_file() else None] for other,path in files.items())]
 
-    def search_source(db,alias,info,earlier=None):
+    def search_source(db,alias,info,earlier=None,window=None):
         """Return the ranking and the state of one source. A list of word matches alone can hold its first ones only. earlier is
         the ranking of these first matches: its Hits.counted then gives the next ones without a new read of the matches."""
         supported={kind for op,kind in TOOLS.items() if op in info.get('tools',[]) and kind in {'statement','passage','fact','resource'}}
@@ -2150,8 +2180,36 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             source_deadline[0]=max(source_deadline[0],time.monotonic()+db.rest_seconds/2)
             reasons['deadline-exceeded']=lexical_state['reason']
         if mode in {'auto','hybrid'} and (not word_kinds or lexical_state.get('index') in {'ready','stale-with-changes'}): correct()
-        first=join() if fixed else {}
+        first=join() if fixed else {};joined=None
         vectors=semantic_state=further=None;answers=[];vector_kinds=[]
+        def first_records(near):
+            """The matches with an exact quantity, and those that the request names. They come first."""
+            exact=named=None
+            if exact_first(term) and (lexical or near or match and match['rows']):
+                # The order without the source text stays when this step reaches its part of the time.
+                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
+                db.set_progress_handler(lambda:int(source_stopped() or time.monotonic()>=step_end),1000)
+                try:
+                    exact=exact_matches(db,term,exact_first(term),lexical,match,near)
+                except sqlite3.OperationalError as error:
+                    if not interrupted(error):
+                        raise
+                    skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
+            if earlier and earlier.beyond:
+                named=earlier.named         # the same request on the same files
+            elif term.strip() and not first and (lexical or near):
+                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
+                late=lambda:source_stopped() or time.monotonic()>=step_end
+                db.set_progress_handler(lambda:int(late()),1000)
+                try:
+                    named=named_records(db,term,late)
+                except sqlite3.OperationalError as error:
+                    if not interrupted(error):
+                        raise
+                    skip('name-order-incomplete','the time limit ended the comparison of the request with the names and the texts of the records')
+                db.set_progress_handler(lambda:int(source_stopped()),1000)
+            return exact,named
         if mode in {'semantic','hybrid'}:
             if language or args.get('subject') or annotation_filters:
                 semantic_state=dict(index='semantic-filter-unsupported',outcome='incomplete',
@@ -2164,7 +2222,15 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 further=further_models(db,vector_models) if vector_models else None
                 # A model without its files or its vectors takes no part of the time.
                 waiting=[row for row in further or () if 'digest' in row and option_settings().vectors_ready(row)]
-                found,semantic_state=vector_search(db,term,vector_kinds,vector_limit,left/(1+len(waiting)),source_seconds[0])
+                words=None
+                if hasattr(db,'nearest') and not (db.limited or vector_models or first or filters):
+                    # A server joins the two orders in one statement, so it needs the first records before the vectors.
+                    with limited([db],source_stopped): joined=first_records(set(vector_kinds))
+                    left=(source_deadline[0]-time.monotonic())/2
+                    keys=lambda found,number:{key:value[number] if type(value) is tuple else value for key,value in (found or {}).items()}
+                    words=ServerWords([key for key,_,_ in lexical],[ident for _,_,ident in match['rows']] if match else [],weight,RANK_BASE,
+                                      keys(joined[0],0),keys(joined[1],0),None if args.get('_identities') or offset+count>=2**62 else window or max(FIRST_MATCHES,2*(offset+count)))
+                found,semantic_state=vector_search(db,term,vector_kinds,vector_limit,left/(1+len(waiting)),source_seconds[0],**(dict(words=words) if words else {}))
                 if semantic_state['outcome']=='complete':
                     vectors=found
             if mode=='hybrid' and semantic_state['index'] in {'semantic-definition','semantic-files'}:
@@ -2205,33 +2271,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 # A query that names no mode gets the word search. The state semantic keeps the reason.
                 skip(semantic_state['index'],semantic_state['reason'])
         with limited([db],source_stopped):
-            exact=None
-            near=[row for *_,rows in answers for row in rows] if answers else vectors
-            if exact_first(term) and (lexical or near or match and match['rows']):
-                # The order without the source text stays when this step reaches its part of the time.
-                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
-                db.set_progress_handler(lambda:int(source_stopped() or time.monotonic()>=step_end),1000)
-                try:
-                    exact=exact_matches(db,term,exact_first(term),lexical,match,near)
-                except sqlite3.OperationalError as error:
-                    if not interrupted(error):
-                        raise
-                    skip('exact-order-incomplete','the time limit ended the comparison of the quantities with the source text')
-                db.set_progress_handler(lambda:int(source_stopped()),1000)
-            named=None
-            if earlier and earlier.beyond:
-                named=earlier.named         # the same request on the same files
-            elif term.strip() and not first and (lexical or near):
-                step_end=time.monotonic()+max(0,source_deadline[0]-time.monotonic())/2
-                late=lambda:source_stopped() or time.monotonic()>=step_end
-                db.set_progress_handler(lambda:int(late()),1000)
-                try:
-                    named=named_records(db,term,late)
-                except sqlite3.OperationalError as error:
-                    if not interrupted(error):
-                        raise
-                    skip('name-order-incomplete','the time limit ended the comparison of the request with the names and the texts of the records')
-                db.set_progress_handler(lambda:int(source_stopped()),1000)
+            if joined is None: exact,named=first_records([row for *_,rows in answers for row in rows] if answers else vectors)
+            else: exact,named=joined
             if hits is not None and hits.total>len(hits.rows) and named:
                 # The record that the request names comes first, and it can stand after the first matches.
                 shown={row[0] for row in lexical}
@@ -2267,7 +2308,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 reason=f"None of the first {len(nearest)} records of {semantic_state.get('model')} holds a word of the query."
             if reason:
                 ranking.little=reason,vector_kinds or word_kinds+(['discovery'] if pages_known and wants('discovery') else [])
-        if hits is not None: ranking.beyond=hits.total-len(hits.rows)
+        if hits is not None and ranking.short is False: ranking.beyond=hits.total-len(hits.rows)
         ranking.hits,ranking.match=hits,match or dict(rows=[],groups=[],question=[],query=term.strip(),rules={})
         if 'role_text' in args:ranking.match['role_text']=args['role_text']
         ranking.word_rules=word_rules
@@ -2416,6 +2457,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             if not args.get('_identities'):
                 with limited([db],source_stopped):
                     ranking.advance(db,min(len(ranking),offset+count))
+                    while ranking.short:        # moved contents pages leave too few rows of the server
+                        ranking,state=search_source(db,alias,info,None,4*len(ranking.order))
+                        ranking.advance(db,min(len(ranking),offset+count))
             if key is not None and state['_repeatable'] and not any(
                     'full_size_loading' in row or row.get('index') in {'semantic-loading','semantic-unavailable'}
                     for row in (state.get('semantic') or {},*state.get('further_vectors',()))) and (
@@ -2512,6 +2556,15 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 rows[alias]={row['discovery_id']:row for row in describe_discoveries(databases[alias],ranking.match,chosen)}
             except sqlite3.Error:
                 continue        # each row below then reports its own gap
+        # A server reads the records of the page side by side.
+        ready={}
+        for alias in rankings:
+            keys=[(alias,*key) for name,key,_ in page if name==alias]
+            if keys and hasattr(databases[alias],'together'):
+                def one(key):
+                    record=None if key[1]=='discovery' else resolve(key,databases,dispatch,records)
+                    return record,record_digest(databases[alias],*key[1:]),record_state(databases[alias],*key[1:])
+                ready.update((key,value) for key,(value,error) in zip(keys,databases[alias].together([partial(one,key) for key in keys])) if error is None)
         for place,(alias,(kind,ident,revision),local_rank) in enumerate(page,offset):
             ranking=rankings[alias];found=(kind,ident,revision);key=(alias,*found)
             mode=modes[alias]
@@ -2526,7 +2579,7 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     record['relevance']=record.pop('score')
                     matched=record['matches']=record['matches'].get('fields') or ['discovery FTS5']
                 else:
-                    record=resolve(key,databases,dispatch,records)
+                    record=ready[key][0] if key in ready else resolve(key,databases,dispatch,records)
                     if kind=='media':
                         key=(alias,kind,ident,record.get('revision'))
                 word=ranking.words.get(found)
@@ -2576,8 +2629,9 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     item['match_explanation']['corrected']=next(row['corrected']['searched'] for row in states if row['kb']==alias)
                 if kind=='discovery' and record.get('added_forms'):
                     item['match_explanation']['added_forms']=record['added_forms']
-                item['record_sha256']=record_digest(databases[alias],kind,ident,revision)
-                validity=record_state(databases[alias],kind,ident,revision)
+                read_before=ready.get((alias,kind,ident,revision))
+                item['record_sha256']=read_before[1] if read_before else record_digest(databases[alias],kind,ident,revision)
+                validity=read_before[2] if read_before else record_state(databases[alias],kind,ident,revision)
                 if validity:
                     item['record_state']=validity
                 matches.append(item);known[key]=record
@@ -2688,6 +2742,23 @@ def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,l
         observe('Follow stored links', origins=len(queue))
     expanded, gaps = [], []
     end=None if limit is None else start+limit
+    ready_targets,ready_records={},{}
+    def read_ahead(origins):
+        """Read the links of the queued records of a server, and then the records at their ends, side by side. A read that fails runs again at its place."""
+        left=math.inf if end is None else end-len(links)
+        for alias,db in databases.items():
+            if not hasattr(db,'together'): continue
+            keys=[key for key in origins if key[0]==alias and key[1]!='private' and key not in ready_targets]
+            found=db.together([partial(lambda key:list(targets(db,key,known[key])),key) for key in keys])
+            ready_targets.update((key,value) for key,(value,error) in zip(keys,found) if error is None)
+        reached=[target for key in origins for _,target in ready_targets.get(key,())]
+        reached=reached if left==math.inf else reached[:left]
+        for alias,db in databases.items():
+            if not hasattr(db,'together'): continue
+            keys=[key for key in dict.fromkeys(reached) if key[0]==alias and key not in known and key not in ready_records]
+            found=db.together([partial(resolve,key,databases,dispatch,records) for key in keys])
+            ready_records.update((key,value) for key,(value,error) in zip(keys,found) if error is None)
+    served=any(hasattr(db,'together') for db in databases.values())
     def stopped():
         return (deadline is not None and time.monotonic()>=deadline) or (cancel_event is not None and cancel_event.is_set())
     def result(has_more):
@@ -2706,10 +2777,13 @@ def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,l
             for connection in connections:
                 connection.set_progress_handler(lambda:int(stopped()),1000)
         try:
+            if served and key[1]!='private' and key not in ready_targets:
+                read_ahead([key,*queue])
             if key[1]=='private':
                 edges = private_targets(key,record,resource_sources,databases)
             else:
-                edges = ((relation,target,None) for relation,target in targets(databases.get(key[0]),key,record))
+                edges = ((relation,target,None) for relation,target in
+                         (ready_targets[key] if key in ready_targets else targets(databases.get(key[0]),key,record)))
             for relation,target,error in edges:
                 if end is not None and len(links)>=end:
                     return result(True)
@@ -2720,7 +2794,7 @@ def expand(databases,dispatch,records,resource_sources,known,observe,*,start=0,l
                     continue
                 try:
                     if target not in known:
-                        known[target] = resolve(target,databases,dispatch,records)
+                        known[target] = ready_records.pop(target) if target in ready_records else resolve(target,databases,dispatch,records)
                         expanded.append((len(links)-1,shaped(target,known[target])))
                         queue.append(target)
                     link['outcome'] = 'resolved'

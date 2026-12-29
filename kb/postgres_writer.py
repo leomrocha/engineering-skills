@@ -18,8 +18,9 @@ import sqlite3
 import threading
 
 from collection_store import StoreFault
+import postgres_pages
 import postgres_rules
-from postgres_search import SEARCH_TABLES, SEARCHED, TEXT_COLUMNS, apply_rules, present_form, schema_text, search_texts
+from postgres_search import PAGE_TABLES, SEARCH_TABLES, SEARCHED, TEXT_COLUMNS, apply_rules, present_form, schema_text, search_texts
 from postgres_store import Rows, Session, driver, milliseconds, probe, statement_fault
 import sqlite_forms
 from sqlite_forms import lite
@@ -29,7 +30,7 @@ SETTING = 'engineering_skills.generation'
 REVISION = 'engineering_skills.revision'
 LATE = 'ES001'
 # The tables of a collection schema that hold no record of the file.
-OWN_TABLES = (*SEARCH_TABLES, *postgres_rules.RULE_TABLES, 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
+OWN_TABLES = (*SEARCH_TABLES, *PAGE_TABLES, *postgres_rules.RULE_TABLES, 'kb_state', 'kb_batch', 'kb_refused', 'kb_change', 'kb_origin', 'kb_text_vector', 'kb_text_part',
               'kb_operation', 'kb_publication', 'kb_publication_member')
 # grant() gives no right on these tables. PUBLICATION_TABLES gives a reader its columns.
 PRIVATE_TABLES = ('kb_refused', 'kb_origin', 'kb_batch', 'kb_change', 'kb_operation', 'kb_publication', 'kb_publication_member')
@@ -761,6 +762,8 @@ def dependents(db, changes):
                                      values('subject', 'subject_id') | values('subject_alias', 'subject_id'))
     if 'src_source_passage' in tables:      # a passage is found by the names and the subjects of its statement
         texts['passage'] |= linked('SELECT passage_id FROM src_source_passage WHERE statement_id IN (SELECT value FROM json_each(?))', texts['statement'])
+    if 'resource_revision' in tables:       # a resource is found by the text, the names and the subjects of its statement
+        texts['resource'] |= linked('SELECT resource_id FROM resource_revision WHERE statement_id IN (SELECT value FROM json_each(?))', texts['statement'])
     if {'kb_fact', 'kb_meaning', 'kb_meaning_form', 'kb_lexical_form'} <= tables:
         meanings = values('kb_meaning_form', 'meaning_id') | linked(
             'SELECT meaning_id FROM kb_meaning_form WHERE form_id IN (SELECT value FROM json_each(?))', values('kb_lexical_form', 'form_id'))
@@ -1004,7 +1007,7 @@ class ServerConnection:
     def key_pages(self, table, key, size):
         """The IDs of a table in pages, in the order of its key."""
         last = ''
-        while page := [row[0] for row in self.send(form('SELECT {0} FROM {1} WHERE {0} > %s ORDER BY {0} LIMIT %s', quoted(key), quoted(table)),
+        while page := [row[0] for row in self.send(form('SELECT DISTINCT {0} FROM {1} WHERE {0} > %s ORDER BY {0} LIMIT %s', quoted(key), quoted(table)),
                                                    [last, size]).rows]:
             yield page
             last = page[-1]
@@ -1130,6 +1133,8 @@ class ServerConnection:
         added = present_form(self.session, self.execute, self.tables)
         if absent and not added:
             apply_rules(self.session, self.tables)
+            if set(postgres_pages.SOURCES) & set(absent):
+                postgres_pages.fill_pages(self.session, self.tables)
 
     def add_column(self, table, column, reference, wanted):
         from psycopg import sql

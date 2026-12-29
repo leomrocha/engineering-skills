@@ -311,8 +311,8 @@ def _documents(source: sqlite3.Connection, only: dict | None = None, kinds=None)
             yield ("fact", ident, None, langs, subject or "", ident, "", " ".join(
                 str(v) for v in (subject,predicate,obj,annotation_text) if v), " ".join(x for x,_ in labels), subject or "", labels, "", encoded)
     if "resource_revision" in tables and needed("resource"):
-        details=("SELECT resource_id,revision,group_concat(property_value,' ') AS detail FROM resource_detail "
-                 "GROUP BY resource_id,revision" if 'resource_detail' in tables else
+        details=("SELECT resource_id,revision,group_concat(property_value,' ') AS detail FROM (SELECT resource_id,revision,property_value "
+                 "FROM resource_detail ORDER BY resource_id,revision,property_name) GROUP BY resource_id,revision" if 'resource_detail' in tables else
                  "SELECT NULL AS resource_id,NULL AS revision,'' AS detail WHERE 0")
         query=("SELECT r.resource_id,r.revision,r.title,r.goal,r.scope,r.kind,r.statement_id,s.statement_text,"
                "a.labels,a.languages,subjects.labels,d.detail FROM resource_revision r "
@@ -327,7 +327,8 @@ def _documents(source: sqlite3.Connection, only: dict | None = None, kinds=None)
                    " ".join(label for label,_ in labels), subject_text, labels, "")
     if {'media_reference','media_segment'} <= tables and needed('media'):
         segment_rows=("SELECT media_reference_id,group_concat(text,' ') AS segments,"
-                      "group_concat(language,',') AS languages FROM media_segment GROUP BY media_reference_id")
+                      "group_concat(language,',') AS languages FROM (SELECT media_reference_id,text,language FROM media_segment "
+                      "ORDER BY media_reference_id,start_ms,end_ms,rowid) GROUP BY media_reference_id")
         query=("SELECT m.media_reference_id,m.revision,m.language,m.media_type,m.title,m.provider,m.record_id,"
                "m.canonical_uri,m.media_uri,m.source_page_uri,m.creator,m.license_name,m.license_uri,m.attribution,"
                "m.locator_json,m.metadata_json,s.segments,s.languages FROM media_reference m "

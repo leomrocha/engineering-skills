@@ -345,6 +345,9 @@ class Versioned(PlaceCase):
                  ('meanings', dict(kb=EL, term='design architecture', definition_source='contract', **V1)),
                  ('meanings', dict(kb=EL, term='bobine', scope='x', **V1))]
         file, server = self.both(calls)
+        # The vocabulary of the file and of the server is equal. The file of this alias holds no resources, so its reader refuses the stored meaning.
+        rows = [reply[1]['result'][0] for reply in (file, server)]
+        self.assertEqual([(row.pop('publication'), row.pop('check')['missing'][0]['affects']) for row in rows], [('unavailable',) * 2, ('unpublished',) * 2])
         self.assertEqual(content(file), content(server))
         self.assertTrue(server[0]['result'])
         self.assertIn('design architecture', json.dumps(server[1]).casefold())

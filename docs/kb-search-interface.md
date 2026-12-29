@@ -74,7 +74,7 @@ Use `limit`, `nodes`, `work`, `examined`, `milliseconds`, `database_work`, `repl
 
 ## Copy of each source
 
-In a project with `.engineering-skills/storage.json`, each row of `sources` holds `copy` with the name of the copy, its revision and the reason. A source with the index `postgresql` takes the kinds statement, passage, fact and rule, each mode and the filters of these kinds, with the matches and the order of its file. The kinds `resource`, `discovery` and `media` give the outcome `incomplete`, and `kinds_not_supported` names them. [Choose the storage of a project](../kb/RESOURCES.md#choose-the-storage-of-a-project) describes the settings.
+In a project that [chooses its storage](../kb/RESOURCES.md#choose-the-storage-of-a-project), each row of `sources` holds `copy` with the name of the copy, its revision and the reason. A source with the index `postgresql` takes each kind, each mode and each filter, with the matches and the order of its file. [Choose the storage of a project](../kb/RESOURCES.md#choose-the-storage-of-a-project) describes the settings.
 
 ## Requests without a date
 

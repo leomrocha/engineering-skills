@@ -1921,7 +1921,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             """The configured local files whose word index can say that a word has a correct spelling. The search opens none of them."""
             return {alias: path for alias, path in paths.items() if path is not None and (not plan or plan.routes[alias].local)}
 
-        def compact_dispatch(name, args, observe, started, until, attempt, *, publication_probe=False):
+        def compact_dispatch(name, args, observe, started, until, attempt):
             from catalog_search import compact_search_sources, compact_search_scope_gap
 
             validate_arguments(name, args, CATALOG_TOOLS)
@@ -1931,11 +1931,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             plan.attempt = attempt
             metadata = catalog_metadata(configured, official, project=project, compact=True, storage=plan)
             asked = called_aliases(name, args)
-            if publication_probe:
-                route = plan.routes.get(args['kb'])
-                if route is not None and not route.local:
-                    raise ValueError('bundled vocabulary publication requires a local SQLite catalogue')
-            elif plan.needs_list(asked, metadata[1]):
+            if plan.needs_list(asked, metadata[1]):
                 plan.list_all(metadata[1])
             if name == 'search_kbs' and compact_search_sources(args) is None:
                 return compact_search_scope_gap(args, metadata[1])
@@ -2047,9 +2043,6 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
         def one_run(name, args, observe, started, attempt):
             until = last_wait(name, args, started)
             compact = name in {'list_kbs', 'search_kbs', 'impact'} and args.get('detail') == 'references'
-            if name == 'meanings' and args.get('_publication_probe') is True:
-                given = {key: value for key, value in args.items() if key != '_publication_probe'}
-                return compact_dispatch(name, given, observe, started, until, attempt, publication_probe=True)
             if compact or 'source_revision' in args:
                 return compact_dispatch(name, args, observe, started, until, attempt)
             with current(called_aliases(name, args), again=name == 'list_kbs', until=until, attempt=attempt) as (entries, readers, permitted):
@@ -2196,7 +2189,7 @@ def serve_knowledge(open_dispatch, schemas=SCHEMAS, *, session=None, package=Non
                     raise ValueError('local catalogue access is disallowed by current policy')
                 if handler is None:
                     handler = reader.enter_context(open_dispatch(store.project))
-                result = lookup(args, lambda request: handler(db, 'meanings', dict(request, _publication_probe=True)))
+                result = lookup(args, lambda request: handler(db, 'meanings', dict(request)))
                 if permitted() != before or not enabled():
                     raise ValueError('catalog permissions changed during vocabulary lookup')
                 return result
