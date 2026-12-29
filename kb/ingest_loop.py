@@ -78,7 +78,7 @@ The loop holds the lock file DB.source-batch.lock during the work on one source 
 """
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -93,7 +93,7 @@ import traceback
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import acquire  # noqa: E402
 import check_records  # noqa: E402
-from collection_store import StoreFault, lock_option  # noqa: E402
+from collection_store import StoreFault, both_stores, lock_option  # noqa: E402
 import discovery  # noqa: E402
 import links  # noqa: E402
 import export_entities  # noqa: E402
@@ -204,11 +204,11 @@ class Known(dict):
 
 class Loop:
     def __init__(self, db_path, work, source_lists, error_log, media=None, media_root=None, languages=None,
-                 parts=None, hold=None, server=None, lock_seconds=None):
+                 parts=None, hold=None, server=None, lock_seconds=None, both=None):
         """server: the connection of a server collection (postgres_writer.ServerConnection). db_path then names a file that does
         not exist, in the folder with kb.json and checks.json of the collection. lock_seconds: the wait for the lock of another
-        program on the file (collection_store.lock_wait)."""
-        self.server = server
+        program on the file (collection_store.lock_wait). both: parallel_store.Feed, for a loop that writes the file and the server."""
+        self.server, self.both = server, None
         self.parts, self.hold = set(parts or PARTS), Path(hold) if hold else None
         self.db_path, self.work = Path(db_path).resolve(), Path(work)
         self.source_lists, self.error_log = [Path(p) for p in source_lists], Path(error_log)
@@ -266,6 +266,11 @@ class Loop:
                     discovery._install_schema(self.db)
                 ontology.add_link_tables(self.db)
                 public_only(self.db)
+                if both is not None:
+                    ontology.create(self.db)
+                    both.start(self.db)
+        self.both = both
+        with self.lock():
             with self.db:
                 ontology.settle_present(self.db)
             self.read_lists()
@@ -319,7 +324,8 @@ class Loop:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX)
             self.db.ask_writer()
-            yield
+            with nullcontext() if self.both is None else self.both.unit(self.db):
+                yield
         finally:
             os.close(handle)
 
@@ -1591,7 +1597,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     place = parser.add_mutually_exclusive_group(required=True)
     place.add_argument('--db', type=Path, help='existing knowledge base')
-    place.add_argument('--kb', metavar='ALIAS', help='knowledge base of the catalogue: the loop writes into its present writer, a file or the server')
+    place.add_argument('--kb', metavar='ALIAS', help='knowledge base of the catalogue: the loop writes into its present writer: a file, the server, or both')
     parser.add_argument('--profile', help='with --kb: name of a server profile; default: the profile of the route')
     parser.add_argument('--collection', help='with --kb: ID of the collection on the server')
     parser.add_argument('--config', type=Path, help='with --kb: JSON object mapping KB aliases to database files')
@@ -1618,14 +1624,16 @@ def main(argv=None):
         fcntl.flock(own, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise ValueError(f'another ingest loop runs on {args.work}') from None
-    with store_of(args) as (path, server):
+    with store_of(args) as (path, server, both):
         loop = Loop(path, args.work, args.source_list, args.error_log, args.media, args.media_root, args.languages,
-                    args.parts, args.hold, server, args.lock_seconds)
+                    args.parts, args.hold, server, args.lock_seconds, both)
         print(json.dumps(dict(started=now(), pid=os.getpid(), entities=len(loop.index.kinds))), flush=True)
         try:
             result = loop.run(args.once, args.poll)
             if server is not None:
                 result.update(copy='postgresql', revision=server.session.one('SELECT revision FROM kb_state'))
+            if both is not None:
+                result.update(both.reply())
         finally:
             loop.db.close()
             os.close(own)
@@ -1635,16 +1643,22 @@ def main(argv=None):
 
 @contextmanager
 def store_of(args):
-    """(database file, None), or (a path in the folder with the side files, connection) for a collection of the server."""
+    """(database file, None, None), or (a path in the folder with the side files, connection, None) for a collection of the server, or
+    (database file, None, Feed) for a collection with the route parallel."""
     if args.db is not None:
-        yield args.db, None
+        yield args.db, None, None
         return
     import collection_load
     target = collection_load.Target(args)
+    if target.route.route == 'parallel':
+        import parallel_store
+        with both_stores(target.file()):
+            yield target.file(), None, parallel_store.Feed(target)
+        return
     with collection_load.server_writer(target) as found:
         if found is not None:
             passages.use_checks(passages.kb_checks(found[1]))
-        yield (target.file(), None) if found is None else (found[1], found[0])
+        yield (target.file(), None, None) if found is None else (found[1], found[0], None)
 
 
 if __name__ == '__main__':

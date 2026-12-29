@@ -406,6 +406,8 @@
     "kb/collection_store.py",
     "kb/storage_state.py",
     "kb/postgres_store.py",
+    "kb/parallel_store.py",
+    "kb/parallel_read.py",
     "kb/postgres_rules.py",
     "kb/postgres_pages.py",
     "kb/postgres_search.py",

@@ -22,7 +22,7 @@ import secrets
 import shlex
 import unicodedata
 
-from catalog_ranking import (UNSPACED_SCRIPT, annotation_texts, asked, explain, joined_points, rank, unit_spellings)
+from catalog_ranking import (StorePair, UNSPACED_SCRIPT, annotation_texts, asked, explain, joined_points, rank, unit_spellings)
 import excerpts
 from external_sources import PROVIDERS, query_edition
 from file_cache import file_value, ordered_rows
@@ -189,7 +189,9 @@ def _page_receipt(result, databases, catalog, args, before):
         revision, identity = before.get(alias, (None, None))
         indexed = state.pop('_used_sidecar', False)
         # A mode that a record type does not support gives the same reply again. A time limit does not.
-        stable = state.pop('_repeatable', False) and stable
+        # A page over two stores continues with the file while the server is away. Its return changes the snapshot (kb/parallel_read.py).
+        away = alias in (args.get('_pairs') or {}).values() and alias not in databases
+        stable = (state.pop('_repeatable', False) or away) and stable
         info = catalog.get(alias, {})
         if alias in databases:
             try:
@@ -201,7 +203,7 @@ def _page_receipt(result, databases, catalog, args, before):
                 result['outcome'] = 'incomplete'
                 revision = identity = None
         state.update(revision=revision, cache_identity=identity if indexed else None)
-        if revision is None or (indexed and identity is None):
+        if revision is None and not away or (indexed and identity is None):
             stable = False
         version = (alias, revision, state['cache_identity'], state.get('indexes'), state.get('index_cause'),
                    *([state['corrected'].get('searched')] if state.get('corrected') else []),
@@ -257,15 +259,15 @@ SOURCE_STATE_FIELDS = (
     'kb', 'outcome', 'availability', 'access', 'attempted', 'queried', 'match_count', 'count',
     'has_more', 'index', 'indexes', 'index_cause', 'changed_records', 'revision', 'cache_identity', 'action',
     'words', 'subject_words_omitted', 'common_words', 'count_is_minimum', 'language_unknown', 'rules', 'vectors', 'reason', 'fallback_reason', 'corrected',
-    'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy', 'subset',
+    'filters_not_applied', 'kinds_not_supported', 'absent_fields', 'copy', 'subset', 'cause',
 )
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 
 
 def compact_search_sources(args):
-    aliases = args.get('sources')
+    aliases, parts = args.get('sources'), set((args.get('_pairs') or {}).values())      # the server parts of kb/parallel_read.py
     if (type(aliases) is not list or not aliases
-            or any(not isinstance(alias, str) or not ALIAS.fullmatch(alias) for alias in aliases)
+            or any(not isinstance(alias, str) or not ALIAS.fullmatch(alias) and alias not in parts for alias in aliases)
             or len(aliases) != len(set(aliases))):
         return None
     if args.get('access', 'local') != 'local' or args.get('public_query') or args.get('dbpedia_resource'):
@@ -375,7 +377,7 @@ def reference_row(hit, versions=None):
         reference['metadata'] = metadata
     if versions is not None:
         reference['source_revision'] = versions.get(hit['kb'])
-    for name in ('record_sha256', 'record_state', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
+    for name in ('store', 'result', 'columns', 'versions', 'source_passages', 'record_sha256', 'record_state', 'bm25', 'rank_score', 'match_explanation', 'depth', 'path', 'incomplete',
                  'path_incomplete', 'valid_until_passed', 'valid_from', 'valid_until'):
         if name in hit:
             reference[name] = hit[name]
@@ -2488,8 +2490,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 server.session.within()     # the records and the links of the page have their own time
         report('Catalog outcome',states[-1])
     _keep_rankings(kept)
+    pairs={alias:part for alias,part in (args.get('_pairs') or {}).items() if alias in rankings and part in rankings}      # kb/parallel_read.py
     if args.get('_identities'):         # search_recovery needs no record: it opens the records of its own page
-        return dict(sources=states,identities=[(alias,*row[4]) for alias,ranking in rankings.items() for row in ranking.order])
+        twice={(part,row[4]) for alias,part in pairs.items() for row in rankings[alias].order}
+        return dict(sources=states,identities=[(alias,*row[4]) for alias,ranking in rankings.items() for row in ranking.order if (alias,row[4]) not in twice])
     if deadline<math.inf:
         deadline=time.monotonic()+LINK_SECONDS          # the records and the links of the page have their own time
     similar={}
@@ -2528,17 +2532,19 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
         return result
     absent=absent_words()
     # The place in each source gives the order across the sources. The scores of two sources have no common scale.
-    local=sum(map(len,rankings.values()));total=local+len(provider_rows)       # the provider records stand last
+    lists={alias:StorePair(alias,pairs[alias],ranking,rankings[pairs[alias]]) if alias in pairs else ranking
+           for alias,ranking in rankings.items() if alias not in pairs.values()}
+    local=sum(map(len,lists.values()));total=local+len(provider_rows)       # the provider records stand last
     # The matches with an exact quantity of all sources come before the other matches of all sources.
     end=min(local,offset+count)
-    page=[];seen=0;read=dict.fromkeys(rankings,0)
-    for limits in ({alias:ranking.first for alias,ranking in rankings.items()},{alias:len(ranking) for alias,ranking in rankings.items()}):
+    page=[];seen=0;read=dict.fromkeys(lists,0)
+    for limits in ({alias:ranking.first for alias,ranking in lists.items()},{alias:min(len(ranking),len(ranking.final)) if alias in pairs else len(ranking) for alias,ranking in lists.items()}):
         while seen<end:
-            row=sorted((rankings[alias].final[place][0],alias,*rankings[alias].final[place][1:],place+1)
+            row=sorted((lists[alias].final[place][0],alias,*lists[alias].final[place][1:],place+1)
                        for alias,place in read.items() if place<limits[alias])
             if not row:break
             for number,item in enumerate(row[:end-seen],seen):
-                if number>=offset:page.append((item[1],item[5],item[6]))
+                if number>=offset:page.append((lists[item[1]].holder(item[5]) if item[1] in pairs else item[1],item[5],item[6]))
                 read[item[1]]=item[6]
             seen+=len(row)
     provider_page=provider_rows[max(0,offset-local):max(0,offset+count-local)]
@@ -2644,6 +2650,10 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                 validity=read_before[2] if read_before else record_state(databases[alias],kind,ident,revision)
                 if validity:
                     item['record_state']=validity
+                pair=next(((own,part) for own,part in pairs.items() if alias in (own,part)),None)
+                if pair:
+                    from parallel_read import match_store
+                    match_store(item,key,pair,databases,lambda other:resolve(other,databases,dispatch,records),args.get('detail')=='references')
                 matches.append(item);known[key]=record
                 match_offsets.append(place)
             except ERRORS as exc:
@@ -2681,12 +2691,18 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
                     related.append((alias,related_rules(databases[alias],found,term,seen_here,stopped,related_first(args))))
             except ERRORS as error:
                 related.append((alias,'the time limit ended the read of the rules' if interrupted(error) else str(error)))
+        if related and alias in pairs.values() and not isinstance(related[-1][1],str):
+            # Both stores can hold a rule: the reply shows it one time.
+            from parallel_read import further_rules
+            related[-1]=alias,further_rules(related[-1][1],[part for name,part in related[:-1] if pairs.get(name)==alias])
     interrupted_page=stopped() and bool(hydrate_gaps)
     complete=not cancelled() and all(s['outcome'].startswith('complete') for s in states) and not hydrate_gaps and all(
         edge['outcome']=='resolved' for edge in links)
     for state in states:
         if state['kb'] in rankings:
-            state['has_more']=has_more and read[state['kb']]<len(rankings[state['kb']])
+            own=next((alias for alias,part in pairs.items() if part==state['kb']),state['kb'])
+            state['has_more']=has_more and read[own]<len(lists[own])
+            if state['kb'] in pairs: state['joint_count']=len(lists[own])       # Joined.searched takes it
             if interrupted_page:
                 state['_repeatable']=False
         action=index_action(state)
@@ -2728,7 +2744,8 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
     result=dict(**({'absent_words':absent} if absent else {}),**({'word_coverage':coverage} if coverage else {}),requested=requested,selected=selected,sources=states,matches=matches,linked=linked,links=links,
                 link_page=link_page,skipped=[],outcome='complete' if complete else 'incomplete',
                 page=dict(offset=offset,page_size=page_size,total=total,has_more=has_more,
-                          next_offset=offset+shown if has_more else None))
+                          next_offset=offset+shown if has_more else None,
+                          **({'total_is_maximum':True} if any(not lists[alias].exact for alias in pairs) else {})))
     if hydrate_gaps: result['gaps']=hydrate_gaps
     if hydrate_gaps and args.get('detail')=='references':
         match_offsets.extend(range(offset+len(page),offset+shown))

@@ -2460,7 +2460,7 @@ def correct_asserted_literal(db, record):
     if db.execute('PRAGMA query_only').fetchone()[0]:
         raise ValueError('correct-literal requires a writable database connection')
     as_of = question_date(db)
-    if db.in_transaction:
+    if db.in_transaction and not getattr(db, 'whole', False):
         raise ValueError('correct-literal requires a connection without an open transaction')
     db.execute('BEGIN IMMEDIATE')
     try:

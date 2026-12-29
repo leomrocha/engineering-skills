@@ -1380,9 +1380,9 @@ def check_file(session, db):
 class Settled(StoreFault):
     """The server holds the receipt of this operation already, so the command writes nothing. row: the last receipt."""
 
-    def __init__(self, rows):
+    def __init__(self, rows, reply=None):
         super().__init__('operation', 'the server holds the receipt of this operation')
-        self.rows = rows
+        self.rows, self.reply = rows, reply        # reply: the reply of kb/parallel_store.py for both stores
 
 
 class Operation:
@@ -1394,6 +1394,7 @@ class Operation:
             raise ValueError('--operation-id takes a printable text of 1 to 200 characters')
         self.input = None
         self.args = args
+        self.replayed, self.kept = None, False      # kb/parallel_store.py: the entry that runs again on the file; the local record that stays open for the file
         self.ident, self.record, self.begun, self.last, self.db, self.base, self.identity, self.parts = self.asked, None, False, None, None, None, None, False
 
     def look_for_open(self):
@@ -1489,8 +1490,13 @@ class Operation:
 
     # The end
 
+    def settled(self, reply):
+        """The end of a command whose write kb/parallel_store.py finds in both stores or in the journal."""
+        return Settled([], reply)
+
     def end(self):
-        storage_state.end_write(self.target.project, self.ident)
+        if not self.kept:
+            storage_state.end_write(self.target.project, self.ident)
 
 
 WRITES = {}
@@ -1513,7 +1519,7 @@ def written(target, args):
     try:
         reply = WRITES[args.action](target, args, operation)
     except Settled as found:
-        reply = settled_reply(target, operation, found.rows)
+        reply = found.reply or settled_reply(target, operation, found.rows)
     except StoreFault as fault:
         if fault.cause == 'operation' or fault.more:
             raise
@@ -1524,7 +1530,7 @@ def written(target, args):
     except Exception:
         operation.end() if operation.begun else None        # the command answered with a fault, and the server took nothing back later
         raise
-    if operation.begun or reply.get('settled'):
+    if operation.begun or reply.get('settled') == 'committed':
         operation.end()
         if target.profile_name:
             storage_state.ProfileState(target.profile()).test_now()     # the next call reads this change
@@ -1570,7 +1576,7 @@ def operation_rows(session, ident):
     for copy in copies(session):
         if present(session, 'kb_operation', copy['schema_name']):
             found += [dict(row, schema=copy['schema_name']) for row in session.run(form(
-                'SELECT command,revision,ended FROM {}.kb_operation WHERE operation_id=%s ORDER BY committed_at,revision', quoted(copy['schema_name'])), [ident])]
+                'SELECT command,input_sha256,revision,ended FROM {}.kb_operation WHERE operation_id=%s ORDER BY committed_at,revision', quoted(copy['schema_name'])), [ident])]
     return found
 
 
@@ -1609,8 +1615,10 @@ def receipts(target, idents, *, lock_seconds=None):
 
 def settle(target, ident=None):
     """Read the receipt of each open write of this project and collection, and remove the local record of a known result."""
-    records = {row['operation_id']: row for row in storage_state.open_writes(target.project, target.collection)}
-    chosen = list(records) if ident is None else [ident]
+    import parallel_store
+    both = parallel_store.settle(target, ident)
+    records = {row['operation_id']: row for row in storage_state.open_writes(target.project, target.collection) if not parallel_store.is_entry(row)}
+    chosen = list(records) if ident is None else [] if both else [ident]
     # An unreadable record has the name of its file. Only the ID of the user names its write.
     if ident is not None and ident not in records:
         held = records.get(storage_state.write_file(target.project, ident).stem, {})
@@ -1624,7 +1632,7 @@ def settle(target, ident=None):
             if ident is not None and ident not in records:
                 raise
             cause = dict(cause=fault.cause, reason=str(fault))
-    operations = []
+    operations = both
     for name in chosen:
         record, result = records.get(name, {}), found.get(name)
         row = dict(operation_id=name, command=record.get('command'), state='open', revisions=[], changes={}, started_at=record.get('started_at'))
@@ -1683,6 +1691,11 @@ def writer_of(target, args, operation, update=False):
     """(connection, path for the side files, reply parts) of the present writer: the server or the complete file."""
     import ontology
     import passages
+    if target.route.route == 'parallel':
+        import parallel_store
+        with parallel_store.writer(target, args, operation, update) as found:
+            yield found
+        return
     operation.look_for_open()
     with server_writer(target, args.generation, update) as found:
         if found is not None:
@@ -1745,7 +1758,11 @@ def withdraw(target, args, operation):
         if reply['copy'] == 'postgresql':
             ontology.create(db)         # the present form of the layer first: the change of the command is then one transaction
         with operation.of(db):
-            found = ontology.withdraw(db, data)
+            if getattr(db, 'both', None):
+                import parallel_store
+                found = parallel_store.withdraw(db, data)
+            else:
+                found = ontology.withdraw(db, data)
     return dict(kb=target.kb, **reply, **found)
 
 
@@ -1815,9 +1832,45 @@ def empty_layer(target, session, generation):
                 [target.collection, session.schema, f'{generation}.0'])
 
 
-def create(target, args):
+def make_empty(target, session, generation, roles):
+    """An empty active collection with the present layer."""
     import ontology
     import postgres_writer as writer
+    prepare(session)
+    with session.transaction():
+        if active_copy(session) is not None:
+            raise StoreFault('writer', f'another command made the collection {target.collection} during this call')
+        empty_layer(target, session, generation)
+        grant(session, roles)
+    session.generation = generation
+    db = writer.ServerConnection(session)
+    ontology.use_as_of(db, None)
+    ontology.create(db, {})
+
+
+def select_both(target, args):
+    """Give the collection the route parallel. An absent server collection starts empty: the command copies no record.
+
+    The file keeps its write permission and gets no marker, because it stays a store that takes writes."""
+    path = target.file(args.source)
+    store.require_marker(path)
+    with open_source(path, target.lock_seconds()), session_of(target) as session:      # a private file gives a fault here
+        row = active_copy(session) if present(session, 'kb_collection') else None
+        generation = row['generation'] if row else last_generation(session) + 1
+        if args.save:
+            if row is None:
+                make_empty(target, session, generation, args.grant)
+            elif args.grant:
+                session.enter(row['schema_name'])
+                with session.transaction():
+                    grant(session, args.grant)
+            entry = dict(route='parallel', profile=args.reader_profile or target.profile_name, collection=target.collection)
+            save_route(target, {**entry, **({'file': str(path)} if args.source or target.route.file else {})})
+        return dict(kb=target.kb, collection=target.collection, status='selected' if args.save else 'planned', route='parallel', file=str(path), generation=generation,
+                    server='present' if row else 'created empty' if args.save else 'absent: --save creates it empty', copied=0, refused=0, saved=args.save)
+
+
+def create(target, args):
     with session_of(target) as session:
         row = active_copy(session) if present(session, 'kb_collection') else None
         if row is not None:
@@ -1828,16 +1881,7 @@ def create(target, args):
         generation = last_generation(session) + 1
         if not args.save:
             return dict(kb=target.kb, collection=target.collection, status='planned', writer=None, generation=generation, revision=None, saved=False)
-        prepare(session)
-        with session.transaction():
-            if active_copy(session) is not None:
-                raise StoreFault('writer', f'another command made the collection {target.collection} during this call')
-            empty_layer(target, session, generation)
-            grant(session, args.grant)
-        session.generation = generation
-        db = writer.ServerConnection(session)
-        ontology.use_as_of(db, None)
-        ontology.create(db, {})
+        make_empty(target, session, generation, args.grant)
         save_route(target, server_entry(target, None, 'postgresql', None))
         return dict(kb=target.kb, collection=target.collection, status='created', writer='postgresql', generation=generation,
                     revision=session.one('SELECT revision FROM kb_state'), **readers(session, target.storage.profiles), saved=True)
@@ -1975,7 +2019,7 @@ def command_parser():
         f'rows of one batch; default {BATCH_ROWS}, and 0 gives one batch for each table'))), log,
             (['--media-root'], dict(type=Path, metavar='DIR', help='folder of the paths of the media references; without it the reply counts these paths and tests none')), save)
     command('compare', 'compare the file and the server', source)
-    command('switch', 'change the writer', (['--to'], dict(required=True, choices=('postgresql', 'sqlite'))), source,
+    command('switch', 'change the writer', (['--to'], dict(required=True, choices=('postgresql', 'sqlite', 'parallel'), help='parallel: the file and the server take each write; no record is copied')), source,
             (['--file'], dict(type=Path, help='exported file that becomes the writer; for --to sqlite')),
             (['--route'], dict(choices=('postgresql', 'postgresql-or-offline-copy'), help='route of storage.json; default postgresql')),
             (['--reader-profile'], dict(metavar='NAME', help='profile that storage.json gets; default --profile')), roles,
@@ -2018,7 +2062,7 @@ def run(args):
             reply = compare(target, path, session, copy)
         return reply, int(reply['status'] == 'different')
     if args.action == 'switch':
-        reply = switch_to_server(target, args) if args.to == 'postgresql' else switch_to_file(target, args)
+        reply = {'postgresql': switch_to_server, 'sqlite': switch_to_file, 'parallel': select_both}[args.to](target, args)
         return reply, int(bool(reply['refused']) and args.to == 'postgresql')
     if args.action == 'export':
         return export(target, args.to), 0

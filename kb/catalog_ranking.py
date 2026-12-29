@@ -38,6 +38,41 @@ def joined_points(lists, base):
     return points
 
 
+def joined_lists(lists):
+    """Each key of ordered lists one time, by its first place in one of them. An equal place gives the key of the earlier list first.
+
+    The lists are the orders of two stores of one knowledge base. The sum of joined_points would put each record that both stores hold
+    before the first record of one store."""
+    lists, found = [list(keys) for keys in lists], {}
+    for place in range(max(map(len, lists), default=0)):
+        for keys in lists:
+            if place < len(keys):
+                found.setdefault(keys[place])
+    return list(found)
+
+
+class StorePair:
+    """The rankings of the file and of the server collection of one alias as one ranking for the page of catalog_search.search_bounded."""
+
+    def __init__(self, alias, part, first, second):
+        self.names, self.rankings = (alias, part), (first, second)
+        rows = [ranking.final for ranking in self.rankings]
+        self.row = {row[4]: (row, name) for name, own in reversed(list(zip(self.names, rows))) for row in own}
+        leading = joined_lists([[row[4] for row in own[:ranking.first]] for own, ranking in zip(rows, self.rankings)])
+        order = dict.fromkeys([*leading, *joined_lists([[row[4] for row in own] for own in rows])])
+        self.final, self.first = [self.row[key][0] for key in order], len(leading)
+        held = [{row[4] for row in ranking.order} for ranking in self.rankings]
+        self.exact = not any(ranking.beyond for ranking in self.rankings)      # else a record of both stores can count two times
+        self.total = sum(map(len, self.rankings)) - len(held[0] & held[1])
+
+    def __len__(self):
+        return self.total
+
+    def holder(self, key):
+        """The alias of the store whose record the page shows: the file for a record of both."""
+        return self.row[key][1]
+
+
 def sentence_points(texts, base=20):
     """The points of each key for a task with several sentences.
 

@@ -16,6 +16,7 @@ import math
 import os
 from pathlib import Path
 import re
+import select
 import socket
 import struct
 import sys
@@ -221,6 +222,8 @@ class Session:
         # The server stops a statement after statement_seconds. The client waits longer for the message that says so.
         self.grace = profile['connect_seconds'] or PROFILE_DEFAULTS['connect_seconds']
         self.seconds, self.test = profile['statement_seconds'] + self.grace if profile['statement_seconds'] else None, None
+        self.full_seconds, self.process = self.seconds, os.getpid()
+        self.temporary, self.owner, self.file_rows = set(), None, None      # the temporary objects, the collection that they belong to, and the rows of a file (kb/parallel_read.py)
         self.db = connect(profile)
         self.line = socket.fromfd(self.db.fileno(), -1, -1)
         try:
@@ -258,12 +261,14 @@ class Session:
                 raise fault from None
             raise
 
-    def make(self, text, collection):
-        """Make temporary objects between two read-only transactions. A change of the collection between them ends the call, and it runs again."""
+    def make(self, text, collection, fill=None):
+        """Make temporary objects between two read-only transactions. fill: a function that writes rows which stay for the later calls. A change of the collection between them ends the call, and it runs again."""
         self.run('COMMIT')
         self.run('BEGIN READ WRITE')
         try:
             self.run(text)
+            if fill is not None:
+                fill()
         except StoreFault as fault:
             if fault.cause == 'permission':
                 raise StoreFault('permission', f"the identity of profile {self.profile['name']} has no right TEMP on the database. A question on a case needs it, and "
@@ -328,6 +333,54 @@ class Session:
         self.db.close()
 
 
+# One open connection for each profile: the next call of this process uses it. {settings of the profile: session}
+IDLE, IDLE_LOCK = {}, threading.Lock()
+
+
+def profile_key(profile):
+    return json.dumps({name: value for name, value in profile.items() if name not in ('outage', 'silent', 'returned', 'counted')}, sort_keys=True, default=str)
+
+
+def take_session(profile):
+    """The kept connection of a profile, or a new one. release_session gave the kept one the role, the search_path and the settings of a new one."""
+    with IDLE_LOCK:
+        session = IDLE.pop(profile_key(profile), None)
+    if session is None or 'outage' in profile or os.getpid() != session.process:
+        return Session(profile)
+    session.profile, session.requests, session.lost, session.test = profile, 0, None, None
+    full, session.seconds = session.full_seconds, session.grace
+    try:
+        if select.select([session.line], [], [], 0)[0]:     # the server ended the line, or it says something that no call asked
+            raise StoreFault('outage', 'the kept connection ended')
+        session.run(session.opening)
+    except (StoreFault, OSError, ValueError):
+        session.close()
+        if profile.get('silent'):
+            raise StoreFault('outage', profile['outage']) from None
+        profile.pop('outage', None)         # the address answers, so only the kept line ended
+        return Session(profile)
+    session.seconds = full
+    return session
+
+
+def release_session(session):
+    """Keep the connection of a call for the next one of its profile, or close it: after an outage, and beside another kept one.
+    The word index that a call builds for the collection of an earlier program ends with its connection."""
+    if 'words' not in session.temporary and session.lost is None and not session.db.closed and not session.profile.get('silent'):
+        try:
+            for text in ('ROLLBACK', 'RESET ROLE', 'RESET ALL'):
+                session.run(text)
+            if session.db.info.transaction_status.name == 'IDLE':
+                session.process = os.getpid()
+                with IDLE_LOCK:
+                    other = IDLE.setdefault(profile_key(session.profile), session)
+                if other is session:
+                    return
+        except (StoreFault, OSError):
+            pass
+    session.close()
+
+
 # The columns of a collection schema, in their order. readable: the identity can read the table. limited: a row rule holds for it, or it
 # is a view, so its rows can change without a new revision.
 COLUMNS = """
@@ -378,7 +431,7 @@ class Collection:
         """staged: the schema of a copy that no reader sees yet. kb/collection_load.py compares it with its file."""
         self.collection, self.profile = collection, profile['name']
         self.project = None         # the project whose activations of published rules count; None: the project of this process
-        self.session = session = Session(profile)
+        self.session = session = take_session(profile)
         try:
             rows = ([dict(usable=True, revision='', title=None, schema_name=staged, identity=None)] if staged else
                     collection_rows(session, collection))
@@ -402,6 +455,11 @@ class Collection:
                     self.foreign.add((column['name'], column['field']))
                 if column['limited'] and column['name'] not in own_tables():
                     self.limited.add(column['name'])
+            owner = [collection, schema, self.fields]
+            if session.temporary and session.owner != owner:        # the temporary objects of a kept connection belong to another form of a collection
+                session.close()
+                return self.__init__(profile, collection, staged)
+            session.owner = owner
             self.published = staged is None and PUBLICATION[1] in self.fields.keys() | self.hidden
             hidden = self.hidden
             needed = BASE_TABLES + (ONTOLOGY_TABLES if any(name in self.fields or name in hidden for name in ONTOLOGY_TABLES) else ())
@@ -450,7 +508,7 @@ class Collection:
     def close(self):
         if self.database is not None:
             self.database.close()
-        self.session.close()
+        release_session(self.session)
 
     def copy(self, place=None):
         """The reader of this call. place: the path of the collection in the catalogue, which can name a file that does not exist."""
@@ -722,7 +780,8 @@ class ServerReader:
         self.token = collection.token
         self.limited = bool(collection.limited or collection.hidden - set(own_tables()))
         self.values, self.stop, self.index, self.as_of, self.further = {}, None, None, None, {}
-        self.held, self.known, self.temporary, self.views, self.shown, self.in_transaction = {}, {}, set(), {}, set(), False
+        self.held, self.known, self.temporary, self.views, self.shown, self.in_transaction = {}, {}, collection.session.temporary, {}, set(), False
+        self.file = None        # kb/parallel_read.py: the rows of the local file that this reader also gives
         self.rules = self._cut = self.watch = None
         for kind, change in ((16, int), (1700, number)):
             collection.session.db.adapters.register_loader(kind, loader(change))
@@ -741,7 +800,7 @@ class ServerReader:
     @property
     def keep(self):
         """True when the token alone tells that a later call can use a value of this call."""
-        return not self.limited and bool(self.collection.revision)
+        return not self.limited and bool(self.collection.revision) and self.file is None
 
     @property
     def kept_mark(self):
@@ -776,6 +835,11 @@ class ServerReader:
         return found
 
     def query(self, name, rowid):
+        """The rows of a table for this reader, or None for the plain table."""
+        text = self.stored(name, rowid)
+        return text if self.file is None else self.file.joined(self, name, rowid, text)
+
+    def stored(self, name, rowid):
         known, fields = layout(), self.fields.get(name)
         kinds = known.columns.get(name, {})
         if fields is None:
@@ -870,8 +934,10 @@ class ServerReader:
         return dict(normalized=place + 'normalized', number_test='pg_temp.number_test', same_value='pg_temp.same_value')
 
     def form(self, sql, values):
+        if self.file is not None:
+            self.file.load(self, sql)
         kinds = {name: KIND_OF.get(type(value), 'text') for name, value in values.items()}
-        shape = json.dumps([self.collection.owner[2:], self.collection.schema, self.limited, self.rules and self.rules[1], sorted(self.shown), sorted(self.temporary), self.views,
+        shape = json.dumps([self.collection.owner[2:], self.collection.schema, self.limited, self.rules and self.rules[1], sorted(self.shown), sorted(self.temporary), self.views, self.file is not None,
                             self.as_of], sort_keys=True)
         key = sql, tuple(kinds.values())
         with FORMS_LOCK:
@@ -925,7 +991,7 @@ class ServerReader:
     def together(self, tasks):
         """(value, None) or (None, error) of each function of a list. The functions run side by side up to their next statement, and the equal
         statements of all of them go to the server as one. One function runs at a time, so they share this reader as one after the other does."""
-        if self.turns is not None or len(tasks) < 2:
+        if self.turns is not None or len(tasks) < 2 or self.file is not None:
             return [outcome_of(task) for task in tasks]
         found = []
         while len(found) < len(tasks):      # a computer starts a limited count of threads, and a request can ask for any count of records

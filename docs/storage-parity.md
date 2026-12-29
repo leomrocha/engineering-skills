@@ -13,6 +13,8 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - Transaction, PostgreSQL: one read-only transaction with `REPEATABLE READ` for each call and collection.
 - Files, SQLite: the database, `kb.json`, the word index and the vector files of the user cache.
 - Files, PostgreSQL: `storage.json`, `postgresql.json` and the password file. No index file: the server holds the word index and ranks the matches. The process keeps no table of the collection, and it opens no SQLite database for it. A search receives the number, the ID and the score of each match, and the related rules of the reply. Test: `tests/test_postgres_search.py`, `WithoutServer`, `Server`.
+- Route `parallel`: each tool reads the file and the server collection of one alias, and each record names its store (`kb/parallel_read.py`). Private notes come from the file. Test: `tests/test_parallel_mode.py`, `Reads`.
+- Connection: a process keeps one connection for each profile between two calls, and sets the role, the `search_path` and the settings back before each reuse. Test: `Reads`.
 - Failure: `ALIAS: REASON` for an exact call, and the outcome `incomplete` or `unavailable` of one source for a search. The other sources answer. A line without an answer ends at the client limit with the cause `outage`. A line that ends during a call starts the call again, at one revision of one copy. Test: `tests/test_outage_recovery.py`, `Outage`.
 - Offline copy: it answers after an outage, another server or an earlier revision. A refused login, a denied access, a wrong certificate, an absent extension, an invalid query and an empty result open no other copy. Test: `Outage`, `Return`.
 
@@ -70,6 +72,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 
 - `stage`, `compare`: copy a file to the server and compare it. State: `works`. Test: `Stage`.
 - `switch`, `export`: change the writer in both directions. State: `works`. A published rule without an activation is in `inactive_candidates` of the reply, and it answers from the file after the switch. Test: `Writer`, `WayBack`, `ReleaseTests` of `tests/test_publication.py`.
+- Route `parallel`: `switch --to parallel` makes an empty server collection and copies no record. `load`, `withdraw`, `correct-literal`, `sources` and `kb/ingest_loop.py --kb` write into the file and into the server with one operation ID, and `settle` completes a write that one store does not hold (`kb/parallel_store.py`). The commands below with `not built` write into the file only. State: `works`. Test: `tests/test_parallel_mode.py`, `Selection`, `Writes` and `OpenWrites`.
 - `refresh`: brings the offline copy to the present state. State: `works`. Test: `tests/test_outage_recovery.py`, `Refresh`.
 - `settle` and `--operation-id`: the receipt of a write without an answer. State: `works` for `load`, `withdraw`, `correct-literal` and `sources` on the server; a file keeps no receipt. `stage`, `switch`, `create` and `vectors` compare the present state at a repeated call. `kb/ingest_loop.py` uses its own work state. Test: `tests/test_outage_recovery.py`, `OpenWrites`.
 - `create`: an empty collection on the server. State: `works`. Test: `NewCollection`.

@@ -4,7 +4,7 @@
 A project without this file uses its SQLite files, and no call loads a database driver or opens a network connection.
 kb/RESOURCES.md, section "Choose the storage of a project", describes the files, the reply key copy and the causes.
 """
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import datetime
 import filecmp
 import hashlib
@@ -25,7 +25,7 @@ from one_database import FOLDER_FILES
 from project_catalog import current_project, project_binding, read_project_data, source_name, write_project_file
 from resource_store import dbopen, end_stopped_write, parse_json
 
-ROUTES = ('sqlite', 'postgresql', 'postgresql-or-offline-copy')
+ROUTES = ('sqlite', 'postgresql', 'postgresql-or-offline-copy', 'parallel')
 ALIAS = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
 SETTINGS_FIELDS = {'version', 'project', 'default', 'collections', 'all_from'}
 ENTRY_FIELDS = {'route', 'profile', 'collection', 'offline_copy', 'file', 'permitted_age_hours'}
@@ -354,6 +354,20 @@ def file_place(path, project=None):
     return place
 
 
+# The files that a command of kb/parallel_store.py writes now: this process also writes the server.
+_BOTH_STORES = []
+
+
+@contextmanager
+def both_stores(path):
+    """This process writes the file and the server collection of the route parallel in the block, so require_writer lets the file take the write."""
+    _BOTH_STORES.append(Path(path).resolve())
+    try:
+        yield
+    finally:
+        _BOTH_STORES.pop()
+
+
 NOTHING = 'The command wrote nothing'
 KEPT = 'The open transaction wrote nothing, and the file keeps each earlier transaction of the command'
 
@@ -365,7 +379,7 @@ def require_writer(path, project=None, result=NOTHING):
     with writer_path repeats the call under the lock of each transaction. project: see file_place. result: the last sentence
     of the refusal."""
     place = file_place(path, project)
-    if place.reason is None:
+    if place.reason is None or place.writer == 'parallel' and Path(path).resolve() in _BOTH_STORES:
         return
     parts = [place.reason, place.advice]
     if place.writer == 'postgresql' and not os.path.lexists(path):
@@ -552,15 +566,16 @@ class Route:
     """The choice for one alias. fault holds the StoreFault of an invalid choice, and such a route opens no copy."""
 
     def __init__(self, kb, route='sqlite', *, collection=None, profile=None, offline_copy=None, source='no setting', fault=None,
-                 file=None, permitted_age=None):
+                 file=None, permitted_age=None, setting=None):
+        self.setting = setting or route         # the route that the setting names: the server part of parallel is a route postgresql
         self.kb, self.route, self.collection, self.profile = kb, route, collection or kb, profile
         self.offline_copy, self.source, self.fault, self.file = offline_copy, source, fault, file
         self.permitted_age = permitted_age or dict.fromkeys(USES, PERMITTED_AGE_HOURS)
 
     @property
     def local(self):
-        """True when a file of the catalogue answers."""
-        return self.fault is None and self.route == 'sqlite'
+        """True when a file of the catalogue answers. The route parallel reads this file and a server collection."""
+        return self.fault is None and self.route in ('sqlite', 'parallel')
 
     def stamp(self):
         return [self.kb, self.route, self.collection, self.profile, str(self.offline_copy), str(self.fault or ''),
@@ -599,8 +614,8 @@ def entry_route(alias, entry, source, default=None, project=None):
             return refused(f'{name} must be a nonempty text')
     if given['route'] != 'sqlite' and 'profile' not in given:
         return refused('the route needs the name of a profile')
-    if 'file' in given and given['route'] != 'sqlite':
-        return refused('only the route sqlite takes file')
+    if 'file' in given and given['route'] not in ('sqlite', 'parallel'):
+        return refused('only the routes sqlite and parallel take file')
     if 'offline_copy' in given and given['route'] != 'postgresql-or-offline-copy':
         return refused('only the route postgresql-or-offline-copy takes offline_copy')
     offline, file = given.get('offline_copy'), given.get('file')
@@ -620,7 +635,7 @@ def routes(settings, aliases, discovered=(), project=None):
         elif known.setdefault(alias.casefold(), alias) != alias:
             route.fault = StoreFault('profile', f'storage.json, collections: the alias differs only in case from {known[alias.casefold()]}')
         elif route.local and route.file is None and alias not in aliases and alias not in discovered:
-            route.fault = StoreFault('absent', 'storage.json gives the route sqlite, and the catalogue holds no file of this alias')
+            route.fault = StoreFault('absent', 'storage.json gives the route ' + route.route + ', and the catalogue holds no file of this alias')
         result[alias] = route
     for alias in aliases:
         if alias not in result:
@@ -631,7 +646,7 @@ def routes(settings, aliases, discovered=(), project=None):
         result.setdefault(alias, Route(alias))
     first = {}
     for alias, route in result.items():
-        if route.fault is None and not route.local:
+        if route.fault is None and route.route != 'sqlite':
             other = first.setdefault((route.profile, route.collection), alias)
             if other != alias:
                 route.fault = StoreFault('profile', f'storage.json: the alias {other} names the same collection of profile {route.profile}')
@@ -903,8 +918,8 @@ def resolve_copy(route, file=None, *, complete=None, samples=(), connect=None, p
     if route.fault is not None:
         return Copy(route, reason=str(route.fault), cause=route.fault.cause, fault=route.fault, project=project, passed_over=[
             dict(name=name, cause='route', reason='the invalid setting opens no copy') for name, _ in files])
-    if route.route == 'sqlite':
-        chosen = 'no setting names this collection' if route.source == 'no setting' else f'storage.json, {route.source}, gives the route sqlite'
+    if route.local:
+        chosen = 'no setting names this collection' if route.source == 'no setting' else f'storage.json, {route.source}, gives the route {route.route}'
         name = next((name for name, path in files if path == file), 'complete_file')
         if route.file is not None:
             chosen += ' and its file'
@@ -922,7 +937,7 @@ def resolve_copy(route, file=None, *, complete=None, samples=(), connect=None, p
     fallback = route.route == 'postgresql-or-offline-copy'
     unused = ([dict(name='offline_copy', cause='route', reason='the server is the first copy of the route')]
               if fallback and route.offline_copy is not None and os.path.lexists(route.offline_copy) else [])
-    chosen = f'storage.json, {route.source}, gives the route {route.route}'
+    chosen = f'storage.json, {route.source}, gives the route {route.setting}'
     if connect is None:
         return Copy(route, 'postgresql', project=project, passed_over=unused + excluded, reason=(
             f'{chosen}. This command opened no connection: storage check tests the server.'))
@@ -1123,6 +1138,13 @@ class Storage:
     def needs_list(self, aliases, paths):
         """True when a call for these aliases (None: each one) needs the list of the server collections."""
         return bool(self.settings.get('all_from')) and (aliases is None or any(alias not in paths for alias in aliases))
+
+    def server_of(self, route):
+        """The Copy of the server collection of a route parallel (kb/parallel_read.py)."""
+        server = Route(route.kb, 'postgresql', collection=route.collection, profile=route.profile, source=route.source, setting=route.route)
+        copy = resolve_copy(server, connect=self.connect, project=self.identity, use=self.attempt.use)
+        self.note(copy)
+        return copy
 
     def resolve(self, alias, file, *, connect=True):
         route = self.routes.get(alias) or Route(alias)

@@ -82,7 +82,9 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
    `sqlite` reads the complete file, or the sample file `mini-*` when the complete file is absent. `postgresql` reads the server, and no file answers in its place. `postgresql-or-offline-copy` reads the offline copy during an outage of the server only.
 
-   `file` belongs to the route `sqlite`: this file answers in the place of the file of the catalogue. The value is an absolute path or a path in the project.
+   `parallel` keeps the complete file and a server collection beside it: each write goes into both stores, and each tool reads both. Point 16 describes it.
+
+   `file` belongs to the routes `sqlite` and `parallel`: this file answers in the place of the file of the catalogue. The value is an absolute path or a path in the project.
 
    `profile` names the server settings. `collection` gives the ID on the server; the default is the alias. `default` holds one entry for the canonical aliases and the aliases of the project catalogue. An entry of `collections` stands above it. `all_from` lists profiles, and each collection that the profile can read becomes an alias. A full stop replaces each character that an alias cannot hold: `team/units` gives `team.units`.
 
@@ -454,6 +456,51 @@ A project reads its collections from SQLite files. A project without `.engineeri
    "programs": {"pg_dump": ["docker", "exec", "-i", "-e", "PGUSER", "-e", "PGDATABASE", "-e", "PGPASSWORD", "CONTAINER", "pg_dump"],
                 "pg_restore": ["docker", "exec", "-i", "-e", "PGUSER", "-e", "PGDATABASE", "-e", "PGPASSWORD", "CONTAINER", "pg_restore"]}
    ```
+
+
+16. **Write to both stores and read both stores with the route `parallel`.**
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py switch --kb software-engineering --profile team --to parallel --save
+   ```
+
+   The command makes an empty collection on the server when none exists, and it writes the route into `storage.json`. It copies no record. The file keeps its right to write, and it gets no `FILE.writer.json`. `server` of the reply is `created empty` or `present`, and `copied` is 0. `kb/resources.py storage set --kb software-engineering --route sqlite --save` returns the project to the file alone, and the server collection stays with its records.
+
+   `load`, `withdraw`, `correct-literal` and `sources` of `kb/collection_load.py`, and `kb/ingest_loop.py --kb`, then write into the file and after it into the server:
+
+   - The reply holds `stores` with the state of `file` and of `server`. `written` counts the new and the changed records of the server.
+   - `needed` counts the records that a new record needs and that the server did not hold: its passage, its section, its edition, its document, its entities, its domains and its rules. No other record goes to the server.
+   - `different` names a record that the server holds with another content. The record of the server stays, and `load --update` replaces it.
+   - `held` names a record whose text names a place on this computer. It stays in the file. `withheld` names such a column of a source, which goes to the server empty. The private notes, their references and the replaced rows of the file never go to the server.
+   - A withdrawal removes the record from each store that holds it. `absent` names a record that one store does not hold, and `in_no_store` names a record that no store holds.
+
+   One operation ID names the write in both stores. `--operation-id` gives it, or the command makes one. The journal of the project in the state folder of the user holds the input and the state of each store until both stores hold the write:
+
+   - A server without an answer leaves the write in the file. `open_store` is `postgresql`. The next write of this knowledge base sends it with the same ID, before its own records, and `sent_now` names it.
+   - A file that another program locks for longer than `lock_seconds` leaves the write on the server. `open_store` is `sqlite`, and the next write into the file repeats it with the same ID.
+   - When neither store takes the write, the command fails with the state `not_started`, and nothing changes.
+   - After a stop of the program, `settle` compares the file and the server with the journal: `not_committed` means that no store holds the write, and `committed` means that both stores hold it.
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py settle --kb software-engineering
+   ```
+
+   Two writers of one knowledge base write one after the other. A write of another program into the file, for example `kb/ontology.py load`, goes into the file only.
+
+   Each tool of the knowledge server reads the file and the server. A private note comes from the file only.
+
+   - `store` of a record is `file`, `server` or `both`. An equal record stands one time. The comparison leaves out `run_id`, `_created_at` and `_last_updated_at`.
+   - An equal fact with two passages is one record, and `source_passages` names each passage with its store.
+   - A record with one ID and two contents has `result` `CONFLICT`, `columns` with the names of the different columns, and `versions` with the record of each store. With detail `references`, `versions` holds the digests.
+   - `search_kbs`: SQLite orders the records of the file, and PostgreSQL orders those of the server. The reply joins the two lists by place, the file first at an equal place. The row of the source holds `stores` with the state, the count and the revision of each store.
+   - `total_is_maximum` of a page is true when a store gave its first records only: a record of both stores can then count two times.
+   - `answer_goal`, `consult_case`, `find_rules`, `meanings` and `impact`: the program puts the rows that the server does not hold, or that the file wrote later, into temporary tables of its connection. PostgreSQL then computes over the records of both stores. `stores.records` names the store of each fact, rule, passage and meaning of the reply. The first call for a state of the file copies these rows, and the next calls of the process use them again.
+   - The snapshot of a page holds the revision of both stores. A change of one store refuses the next page.
+   - A store without an answer leaves the records of the other one: `outcome` is `incomplete`, `stores` names the store, and `server_copy` holds the start of the outage, the time of the next test and the open writes.
+
+   The views `browse`, `open_record`, `graph_neighbors` and `random_graph_start` of the local page read the file only.
+
+   A process keeps one connection for each profile between two calls. Each reuse sets the role, the `search_path` and the settings back.
 
 ## Query several knowledge bases through one MCP server
 

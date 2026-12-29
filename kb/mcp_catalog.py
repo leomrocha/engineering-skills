@@ -1206,14 +1206,14 @@ def checked_capabilities(db, path, *, wait=True, beside=False):
 
 
 def open_catalog(config, stack, data_root=None, *, project=None, access=None, selected=None, metadata=None, storage=None, opened=None,
-                 wait=True, beside=False):
+                 wait=True, beside=False, parts=True):
     """Open each selected alias. Return {alias: description} and {alias: SQLite connection}.
 
     storage is the Storage object that catalog_metadata planned. With selected None, an alias with a server route stays for
     the call that needs it. opened holds the descriptions of the files that another call of this function already opened.
     A server collection stands in the description as _server, and its connection is the ServerReader of kb/postgres_store.py.
     With wait false, a file whose first check runs has the key _checking with the path in its description, and no connection.
-    beside: see checked_capabilities."""
+    beside: see checked_capabilities. parts: also open the server collection of each alias with the route parallel (kb/parallel_read.py)."""
     if metadata is None:
         storage = Storage(project) if storage is None else storage
         metadata = catalog_metadata(config, data_root, project=project, compact=selected is not None, storage=storage)
@@ -1318,6 +1318,9 @@ def open_catalog(config, stack, data_root=None, *, project=None, access=None, se
                 if copy.name == 'offline_copy':     # the server gives no answer, and the file does not pass
                     info['error'] = f'{copy.reason.partition(". The offline")[0]}. Offline copy: {exc}'
                 copy.refuse(info['error'], refusal_cause(exc, info.get('_availability') == 'denied'))
+    if storage and parts and any(storage.routes[alias].route == 'parallel' for alias in catalog):
+        import parallel_read
+        parallel_read.server_parts(storage, catalog, selected, stack)
     return catalog, connections
 
 
@@ -1390,6 +1393,8 @@ def published_copy(info, databases):
     copy, named = (info or {}).get('_copy'), {'subset': info['subset']} if 'subset' in (info or {}) else {}
     if copy is None:
         return named
+    if '_server_part' in info:
+        named['server_copy'] = info['_server_part']['_copy'].public(getattr(info['_server_part'].get('_db'), 'token', None))
     db = databases.get(info['kb'])
     if db is None:
         return {'copy': copy.public(), **named}
@@ -1557,6 +1562,10 @@ def exact_record(tool, args, result):
 
 
 def catalog_dispatch(catalog, resource_query, access=None, providers=None, observe=None, *, cursor_store=None):
+    parts = {info['_server_part']['kb']: info['_server_part'] for info in catalog.values() if '_server_part' in info}
+    if parts:       # an alias with the route parallel has two stores
+        import parallel_read
+        catalog = {**catalog, **parts}
     def read_records(db, name, args, *, alias=None, **kwargs):
         allowed = catalog.get(alias, {}).get('_annotation_extensions', {})
         return records(db, name, args, alias=alias, annotation_extensions=allowed, **kwargs)
@@ -1631,7 +1640,7 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             if offset<0:
                 raise ValueError('offset must be nonnegative')
             names=args.get('sources') or [a for a in catalog if a in databases or catalog[a].get('_remote')]
-            terms={};states=[]
+            counts={};states=[]
             deadline=time.monotonic()+2
             from catalog_search import SNAPSHOT_MISMATCH, _token, catalog_revision
             versions=lambda: [(kb,*(catalog_revision(databases[kb],catalog.get(kb,{}),cache=True) if kb in databases
@@ -1644,12 +1653,15 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
                 try:
                     response=autocomplete(databases[kb],kb,args['term'],None,deadline)
                     for row in response['suggestions']:
-                        terms[row['term']]=terms.get(row['term'],0)+row['documents']
+                        counts[row['term'],args.get('_owners',{}).get(kb,kb)]=max(counts.get((row['term'],args.get('_owners',{}).get(kb,kb)),0),row['documents'])
                     states.append(dict(kb=kb,outcome='complete' if response['index']=='ready' else 'incomplete',
                                        index='postgresql' if '_server' in catalog.get(kb,{}) else response['index'],
                                        **({'reason':response['reason']} if 'reason' in response else {})))
                 except (OSError,ValueError,sqlite3.Error) as exc:
                     states.append(dict(kb=kb,outcome='incomplete',reason=str(exc)))
+            terms={}
+            for (term,_),documents in counts.items():
+                terms[term]=terms.get(term,0)+documents
             ordered=sorted(terms.items(),key=lambda row:(-row[1],row[0]))
             following=len(ordered) if limit is None else offset+limit
             # A limit of time gives another list in another call, so its pages have no snapshot.
@@ -1803,6 +1815,9 @@ def catalog_dispatch(catalog, resource_query, access=None, providers=None, obser
             reply.update(related_to(db, alias, name, result, params))
             reply.update(recovered(databases, alias, name, params, reply['page']))
         return reply
+    if parts:
+        from catalog_search import catalog_revision
+        return parallel_read.Joined(dispatch, catalog, lambda db, info: catalog_revision(db, info)[0])
     return dispatch
 
 
@@ -1852,7 +1867,7 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
             if wanted:
                 before = {alias: catalog_file_stamp(paths[alias]) for alias in wanted}
                 entries, readers = open_until(until, session, launch_paths(config, data_root)[1], project=project, access=access,
-                                              selected=set(wanted), metadata=metadata, storage=storage, opened=catalog, beside=enforce_mcp)
+                                              selected=set(wanted), metadata=metadata, storage=storage, opened=catalog, beside=enforce_mcp, parts=False)
                 running = {alias: row for alias, row in entries.items() if '_checking' in row}
                 known = {**catalog, **entries}
                 catalog = {alias: known[alias] for alias in paths if alias in known and alias not in running}
@@ -1900,7 +1915,11 @@ def coordinator(config, resource_query, data_root=None, *, project=None, session
                                                selected=wanted, metadata=(metadata[0], paths, *metadata[2:]), storage=plan, opened=catalog)
                 skipped = {} if aliases is None else {alias: dict(kb=alias, tools=[], _unopened=True, error='this call opens no copy of the collection')
                                                       for alias, route in storage.routes.items() if not route.local and alias not in served}
-                yield {**entries, **skipped, **served, **unlisted(plan, aliases, paths)}, {**connections, **readers}, access
+                entries.update(skipped, **served, **unlisted(plan, aliases, paths))
+                if any(route.route == 'parallel' for route in plan.routes.values()):
+                    import parallel_read
+                    parallel_read.server_parts(plan, entries, aliases, temporary)
+                yield entries, {**connections, **readers}, access
 
         def unlisted(plan, aliases, paths):
             """A row for each unknown alias of a call when the list of a server profile is unavailable."""
