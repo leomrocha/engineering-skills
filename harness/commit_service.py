@@ -148,7 +148,9 @@ def file_change_message(kind, files, action, *, cause="", effect="", verificatio
     if not ordered:
         raise Refused("name the files of the automated change")
     production = [name for name in ordered if not name.startswith("tests/")]
-    first = PurePosixPath((production or ordered)[0])
+    # A document explains the change, so a program or a configuration names the component.
+    programs = [name for name in production if PurePosixPath(name).suffix not in {".md", ".rst"}]
+    first = PurePosixPath((programs or production or ordered)[0])
     name = first.stem if len(first.parts) == 1 else first.parts[0]
     scope = re.sub(r"[^a-z0-9._-]+", "-", name.lower()).strip("-.") or "source"
     if _GENERIC_SCOPE.fullmatch(scope):

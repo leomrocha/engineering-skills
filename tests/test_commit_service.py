@@ -76,6 +76,11 @@ class CommitServiceTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), candidate.base)
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "owned.txt")
 
+    def test_a_document_beside_a_program_leaves_the_program_in_the_subject(self):
+        files = ["harness/benchmark/README.md", "harness/benchmark/suites/limits.py", "tests/test_benchmark.py"]
+        self.assertEqual(service.file_change_message("fix", files, "correct").splitlines()[0], "fix(harness): repair limits")
+        self.assertEqual(service.file_change_message("fix", files[:1], "correct").splitlines()[0], "fix(harness): repair README guidance")
+
     def test_automated_message_names_files_without_proposal_or_hash_material(self):
         message = service.file_change_message("fix", ["harness/operations.py", "tests/test_scope.py"], "correct",
                                               verification="The scoped candidate passed its observed checks.")
