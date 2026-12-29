@@ -863,7 +863,7 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                                           journal_links=row.get("journal_links"), scope=row.get("scope"),
                                           finding_revision=row.get("finding_revision"), cause_key=row.get("cause_key"))))
 
-        with improve.child_context(sandbox=True, trial_deadline=deadline):
+        with improve.child_context(sandbox=True, trial_deadline=deadline), commit_service.as_agent():
             if scoped:
                 require(improve.dirty_error(store.project, files) is None, "affected files changed after authorization")
                 proof = improve.replay(store.project, patch, files, list(grant["checks"].values()),
@@ -883,21 +883,18 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                     if error := program_error(improve, (first / "tests.txt").read_text(encoding="utf-8"), first / "tree", failure):
                         verification["replay"]["before_error"] = error[:300]
                 warnings = list(proof["warnings"])
-                with commit_service.as_agent():
-                    commit = improve.apply_to_repo(store.project, patch, files, subject, warn=warnings.extend,
-                                                   before_effect=lambda: verify_before_effect(verification))
+                commit = improve.apply_to_repo(store.project, patch, files, subject, warn=warnings.extend,
+                                               before_effect=lambda: verify_before_effect(verification))
                 result = dict(status="applied", commit=commit, **({"warnings": warnings} if warnings else {}))
             elif area in ("engine", "project"):
-                with commit_service.as_agent():
-                    _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
-                                                     before_effect=verify_before_effect)
+                _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
+                                                 before_effect=verify_before_effect)
                 # The reply of this command holds no warnings, for example about a file that stays out of the commit.
                 stored = improve.stored_value(path.with_suffix(".apply.json")) or {}
                 if result.get("status") == "applied" and stored.get("commit") == result["commit"] and stored.get("warnings"):
                     result["warnings"] = stored["warnings"]
             else:
-                with commit_service.as_agent():
-                    _, result = improve.apply_proposal(store.project, path, before_effect=verify_before_effect)
+                _, result = improve.apply_proposal(store.project, path, before_effect=verify_before_effect)
         if result.get("status") == "applied":
             applied = _private_json(receipt_path)
             require(applied["status"] == "applying", "the apply path returned no guarded effect")

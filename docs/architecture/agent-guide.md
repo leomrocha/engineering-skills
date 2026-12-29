@@ -254,9 +254,9 @@ The service and the Git hook warn, and the commit goes on. They follow the same 
 
 6. **An agent change of the part `HUMAN` of a file stays out of the commit.**
 
-   The commit goes on with all other files. The change stays on the disk. A person can change each part, and the hook asks a person no question. See [Mark the text of a person](#mark-the-text-of-a-person).
+   The commit goes on with all other files. The change stays on the disk, and it leaves the index. A person can change each part, and the hook asks a person no question. See [Mark the text of a person](#mark-the-text-of-a-person).
 
-`commit_branch` writes a branch for an export. An export leaves this computer, so this function still refuses each private file, line and message. It also refuses an agent change of a part `HUMAN`.
+`commit_branch` writes a branch for an export. An export leaves this computer, so this function still refuses each private file, line and message. For an agent change of a part `HUMAN` it gives a warning, and the export holds the change.
 
 When the owner authorizes the Git hooks of a project, run `python -B harness/commit_service.py install-hook --repo .`. It installs `pre-commit`, `commit-msg` and `post-commit` in `.git/hooks` of this project, never in the global Git settings. A hook that the project already has gets the name `NAME.project`, and the installed hook runs it first. A failure of the project hook stops the commit, as before. The status is `INSTALLED`, `UNCHANGED` or `NOT_INSTALLED`. `NOT_INSTALLED` changes nothing and gives the reason, for example another hook folder in `core.hooksPath`. `remove-hook` removes these hooks and gives each project hook its name again. The [project setup](../../installers/multiclient/README.md#preview-and-apply-project-setup) asks the user for this hook and installs it with `--commit-hook on`.
 
@@ -288,9 +288,11 @@ The marks and the text between them are the part `HUMAN`. The rest of the file i
 
 4. **A change that another commit brings is no change of the agent.**
 
-   This holds for a merge, a pull, a cherry-pick and a rebase. When an agent writes other `HUMAN` text during a merge, the merge commit holds the version of `HEAD` of this file.
+   This holds for a merge, a pull, a cherry-pick and a rebase. When an agent writes other `HUMAN` text, the commit holds the text that Git gives for the merge of this file. When Git finds a conflict in the file, the commit holds the version of `HEAD`. A warning then names the other commit and says that its change of the file is absent.
 
-The writer is an agent when a variable of `AGENT_SIGNS` in `harness/commit_service.py` has a value. The client program sets this variable for the commands of its agent. The commits of a DreamOn correction always count as commits of an agent. Without such a variable, the writer is a person. A command that a person starts inside an agent client also has the variable.
+   `git merge --squash` and `git cherry-pick -n` record no other commit for the hook. An agent commit after one of these commands leaves a file with a changed part `HUMAN` out.
+
+The writer is an agent when a variable of `AGENT_SIGNS` in `harness/commit_service.py` has a value. The client program sets this variable for the commands of its agent. The commits of a DreamOn correction always count as commits of an agent. Without such a variable, the writer is a person. A command that a person starts inside an agent client also has the variable, so a person commits changes of `HUMAN` in a normal terminal.
 
 The commit message holds a line for `README.md` and for each file with marks before or after the change:
 
@@ -301,7 +303,7 @@ The commit message holds a line for `README.md` and for each file with marks bef
 
 `git log --grep="MODIFIED: HUMAN"` finds the commits. `git commit --amend` replaces the lines. When a person and an agent changed different parts of an amended commit, the message holds one line for each writer. A part that a merge or a cherry-pick brings has no `, by an agent`, except when the message of the cherry-pick already has it.
 
-Git runs no `pre-commit` and no `commit-msg` for `git revert`, for a cherry-pick or a rebase without a conflict, and for `--no-verify`. The hook then takes nothing out and writes no line. A squash during a rebase keeps the lines of both commits.
+Git runs no `pre-commit` and no `commit-msg` for `git revert`, for `git am`, for a cherry-pick or a rebase without a conflict, and for `--no-verify`. The hook then takes nothing out and writes no line. A squash during a rebase keeps the lines of both commits. `git rebase --autosquash` drops the message of a `fixup!` commit together with its line.
 
 ## Software responsibilities in ordinary work
 

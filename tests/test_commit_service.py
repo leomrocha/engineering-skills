@@ -597,12 +597,12 @@ class HumanMarksTest(Fixture, unittest.TestCase):
                 self.stage("README.md", self.human(f"Agent {number}"))
                 text = self.commit(*options)
                 self.assertIn("WARNING README.md: left out of the commit.", text)
-                self.assertIn("The change is still on the disk" + (" and in the index" if form == "files" else "") + ".", text)
+                self.assertIn("The change of the agent is still on the disk.", text)
                 self.assertEqual(self.git("show", "HEAD:owned.txt"), str(number))
                 self.assertEqual(self.git("show", "HEAD:README.md"), self.text.strip())
                 self.assertEqual((self.root / "README.md").read_text(), self.human(f"Agent {number}"))
                 self.assertEqual(self.lines(), ["README.md LEFT OUT: HUMAN, by an agent"])
-                self.assertEqual(self.git("diff", "--cached", "--name-only"), "README.md" if form == "files" else "")
+                self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
                 self.git("reset", "-q", "--hard")
         self.assertEqual([path.name for path in (self.root / ".git").glob("engineering-skills-left-out*")], [])
 
@@ -723,26 +723,126 @@ class HumanMarksTest(Fixture, unittest.TestCase):
         self.git("commit", "-qm", "docs: change the main branch")
         self.install()
         head, joined = self.git("rev-parse", "HEAD"), self.shared().replace("Text of a person", "Next text")
-        merge, pick, squash = ("merge", "-q", "other"), ("cherry-pick", "other"), ("merge", "-q", "--squash", "other")
-        for command, options in ((merge, ()), (pick, ()), (squash, ("-m", "docs: take the other branch"))):
-            for own, code, lines in ((joined, 0, None), (joined.replace("Next text", "Text of an agent"), 0, ["README.md LEFT OUT: HUMAN, by an agent"])):
+        for command in (("merge", "-q", "other"), ("cherry-pick", "other")):
+            # The commit holds the text of the merge, also when the agent writes its own text or drops the text of the other branch.
+            for own in (joined, joined.replace("Next text", "Text of an agent"), self.shared()):
                 with self.subTest(command=command, own=own), self.agent():
                     self.git("reset", "-q", "--hard", head)
                     subprocess.run(["git", "-C", str(self.root), *command], capture_output=True)
                     self.stage("owned.txt", "both\n")
                     self.stage("README.md", own)
-                    self.commit(*(options or ("--no-edit",)), code=code)
-                    self.assertEqual(self.git("show", "HEAD:README.md"), (joined if own == joined else self.shared()).strip())
-                    if lines:
-                        self.assertEqual([line for line in self.lines() if "LEFT OUT" in line], lines)
-                    else:
-                        self.assertEqual(self.lines(), ["README.md MODIFIED: HUMAN"])
+                    text = self.commit("--no-edit")
+                    self.assertEqual(self.git("show", "HEAD:README.md"), joined.strip())
+                    self.assertEqual("The commit holds the text that Git gives for the merge" in text, own != joined)
+                    self.assertEqual(self.lines(), ["README.md MODIFIED: HUMAN", *(["README.md LEFT OUT: HUMAN, by an agent"] if own != joined else [])])
+                    self.assertEqual((self.root / "README.md").read_text(), own)
         with self.agent():      # A merge without a stop.
             self.git("reset", "-q", "--hard", head)
             self.stage("owned.txt", "original\n")
             self.git("commit", "-qm", "docs: take the text back")
             self.git("merge", "-q", "--no-edit", "other")
             self.assertEqual((self.git("show", "HEAD:README.md"), self.lines()), (joined.strip(), ["README.md MODIFIED: HUMAN"]))
+
+    def branch(self, name, files, start="HEAD"):
+        """Commit the files on a new branch and return to the present branch."""
+        main = self.git("branch", "--show-current")
+        self.git("checkout", "-q", "-b", name, start)
+        for file, text in files.items():
+            self.stage(file, text)
+        self.git("commit", "-qm", f"docs: change the branch {name}")
+        self.git("checkout", "-q", main)
+
+    def merge(self, name="other"):
+        subprocess.run(["git", "-C", str(self.root), "merge", "-q", "--no-commit", name], capture_output=True)
+
+    def test_a_merge_warns_when_the_change_of_the_other_branch_is_absent(self):
+        self.branch("other", {"README.md": self.human("Other text")})
+        self.stage("README.md", self.human("Main text"))
+        self.git("commit", "-qm", "docs: change the main branch")
+        self.install()
+        other = self.git("rev-parse", "--short=12", "other")
+        for name, held, warning in (("Other text", "Other text", ""), ("Main text", "Main text", f"the change of the part HUMAN in commit {other} is absent"),
+                                    ("Agent text", "Main text", f"The change of this file in commit {other} is absent")):
+            with self.subTest(name=name), self.agent():
+                self.merge()
+                self.stage("README.md", self.human(name))
+                text = self.commit("--no-edit")
+                self.assertIn(warning, text)
+                self.assertEqual(" is absent" in text, bool(warning))
+                self.assertEqual(self.git("show", "HEAD:README.md"), self.human(held).strip())
+                self.git("reset", "-q", "--hard", "HEAD^")
+
+    def test_an_agent_can_not_change_the_marked_text_that_a_merge_brings(self):
+        text = "First\n" + self.block
+        self.branch("other", {"new.md": text, "owned.txt": "original\n" + self.block})
+        self.stage("sibling.txt", "main\n")
+        self.git("commit", "-qm", "docs: change the main branch")
+        self.install()
+        with self.agent():
+            self.merge()
+            for name in ("new.md", "owned.txt"):
+                self.stage(name, (self.root / name).read_text().replace("person", "machine"))
+            self.commit("--no-edit")
+        self.assertEqual(self.git("show", "HEAD:new.md"), text.strip())
+        self.assertEqual(self.git("show", "HEAD:owned.txt"), ("original\n" + self.block).strip())
+        self.assertEqual([line for line in self.lines() if "LEFT OUT" in line],
+                         ["new.md LEFT OUT: HUMAN, by an agent", "owned.txt LEFT OUT: HUMAN, by an agent"])
+
+    def test_an_agent_brings_no_text_of_another_branch_without_a_merge(self):
+        self.branch("old", {"owned.txt": "old\n"})
+        self.branch("other", {"README.md": self.human("Other text")})
+        self.stage("README.md", self.human("Newer text"))
+        self.git("commit", "-qm", "docs(readme): change the text")
+        self.install()
+        with self.agent():
+            self.stage("README.md", self.git("show", "old:README.md") + "\n")
+            self.assertIn("README.md: left out", self.commit("-m", "docs(readme): take the old text", code=1))
+            self.git("reset", "-q", "--hard")
+            self.git("checkout", "other", "--", "README.md")
+            self.assertIn("README.md: left out", self.commit("-m", "docs(readme): take the other text", code=1))
+        self.assertEqual(self.git("show", "HEAD:README.md"), self.human("Newer text").strip())
+
+    def test_the_index_keeps_no_change_that_stays_out_and_no_newer_change_leaves_it(self):
+        self.install()
+        self.write("README.md", self.human("Agent text"))
+        self.write("owned.txt", "next\n")
+        with self.agent():
+            self.commit("-m", "docs: change the text", "--", "README.md", "owned.txt")
+        self.stage("sibling.txt", "person\n")
+        self.commit("-m", "docs: change the sibling")
+        self.assertEqual((self.git("show", "HEAD:README.md"), self.lines()), (self.text.strip(), []))
+        # A person stages another text during the commit of the agent.
+        hook = self.write(".git/hooks/post-commit.project", "#!/bin/sh\ncp other.txt README.md\nenv -u GIT_INDEX_FILE git add README.md\n")
+        hook.chmod(0o755)
+        self.write("other.txt", self.human("Text of the person"))
+        self.write("owned.txt", "last\n")
+        with self.agent():
+            self.commit("-m", "docs: change the text", "--", "README.md", "owned.txt")
+        self.assertEqual(self.git("show", ":README.md"), self.human("Text of the person").strip())
+
+    def test_a_left_out_file_that_is_absent_in_the_commit_leaves_the_index(self):
+        self.install()
+        self.write("new.md", self.block)
+        self.git("add", "new.md")
+        service._restore(self.root, {"new.md": "HEAD"})
+        self.assertEqual((self.git("diff", "--cached", "--name-only"), (self.root / "new.md").exists()), ("", True))
+
+    def test_a_reused_message_keeps_no_line_about_a_file_outside_the_commit(self):
+        self.install()
+        self.stage("README.md", self.human())
+        self.commit("-m", "docs(readme): change the text")
+        self.stage("owned.txt", "next\n")
+        self.commit("-C", "HEAD")
+        self.assertEqual(self.git("log", "-1", "--format=%B"), "docs(readme): change the text")
+
+    def test_the_words_and_the_blank_lines_of_the_writer_stay(self):
+        line = "README.md MODIFIED: HUMAN"
+        for text, first in (("docs: a\n\n\nBody\n\n\n    indented", "docs: a\n\n\nBody\n\n\n    indented\n\n" + line),
+                            ("docs: a\n\nBody\n\nReviewed-by: A\n  B", "docs: a\n\nBody\n\n" + line + "\n\nReviewed-by: A\n  B")):
+            with self.subTest(text=text):
+                self.assertEqual(service.add_lines(text, [line]), first)
+                self.assertEqual(service.add_lines(first, [line]), first)
+                self.assertEqual(service.add_lines(first, []), text)
 
     def test_an_older_branch_without_marks_opens_no_way_to_the_human_part(self):
         main = self.git("branch", "--show-current")
@@ -817,8 +917,9 @@ class HumanMarksTest(Fixture, unittest.TestCase):
             head = service.commit_paths(self.root, ["README.md"], body, warn=list)
             self.assertEqual(self.lines(head), ["README.md MODIFIED: SHARED, by an agent"])
             self.stage("README.md", self.human())
-            with self.assertRaisesRegex(service.Refused, "part HUMAN"):
-                service.commit_branch(self.root, base="HEAD", branch="export", allowed=["README.md"], message=body, env={})
+            found = []
+            export = service.commit_branch(self.root, base="HEAD", branch="export", allowed=["README.md"], message=body, env={}, warn=found.extend)
+            self.assertEqual((found[0]["file"], self.git("show", export + ":README.md")), ("README.md", self.human().strip()))
         head = service.commit_staged(self.root, service.review_index(self.root, allowed=["README.md"]), body)
         self.assertEqual(self.lines(head), ["README.md MODIFIED: HUMAN, SHARED"])
 
