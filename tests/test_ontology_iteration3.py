@@ -231,6 +231,24 @@ class StructureTests(unittest.TestCase):
         items = ontology.structure(db)['type_from_domain_only']['items']
         self.assertEqual(items, [['ex:habit', 'ex:Doc', 'owl2rl:prp-dom']])
 
+    def test_a_type_that_the_kind_states_is_not_listed_and_a_disagreement_is(self):
+        kinds = {'class': 'owl:Class', 'individual': 'owl:NamedIndividual', 'object_property': 'owl:ObjectProperty',
+                 'datatype_property': 'owl:DatatypeProperty', 'annotation_property': 'owl:AnnotationProperty',
+                 'datatype': 'rdfs:Datatype', 'concept': 'skos:Concept', 'rdf_property': 'rdf:Property'}
+        db = new_db()
+        # Each property ex:marks-KIND gives its subjects the class of the kind: one entity of this kind, one of another kind.
+        ontology.load(db, dict(
+            entities=[dict(entity_id=f'ex:{kind}', kind=kind) for kind in kinds]
+            + [dict(entity_id=f'ex:not-{kind}', kind='concept' if kind == 'individual' else 'individual') for kind in kinds]
+            + [dict(entity_id=f'ex:marks-{kind}', kind='object_property') for kind in kinds],
+            facts=facts(*(row for kind, cls in kinds.items() for row in (
+                (f'ex:marks-{kind}', 'rdfs:domain', cls), (f'ex:{kind}', f'ex:marks-{kind}', 'ex:individual'),
+                (f'ex:not-{kind}', f'ex:marks-{kind}', 'ex:individual'))))))
+        reasoning.reason(db, AS_OF)
+        items = ontology.structure(db)['type_from_domain_only']['items']
+        self.assertEqual({tuple(row) for row in items},
+                         {(f'ex:not-{kind}', cls, 'owl2rl:prp-dom') for kind, cls in kinds.items()})
+
     def test_classes_outside_the_upper_level_and_review_lists(self):
         db = new_db()
         ontology.load(db, dict(
