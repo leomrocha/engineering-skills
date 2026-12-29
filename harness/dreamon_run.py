@@ -1140,6 +1140,16 @@ def group_occurrences(db, area, rows):
                            (OCCURRENCE, bug, area, ident, OCCURRENCE, bug))
 
 
+def reopen_unproved(db, area):
+    """Open each finding again that DreamOn closed after an error of a test and without the text of this error. An earlier
+    version took each error as a proof, also an error of the test alone or of the sandbox."""
+    for ident, in db.execute("SELECT id FROM work WHERE area=? AND position=4 AND json_extract(body,'$.closure.before')='error' "
+                             "AND json_extract(body,'$.closure.before_error') IS NULL", (area,)).fetchall():
+        db.execute("UPDATE work SET position=1, trigger_seen=0, body=json_remove(body,'$.closure') WHERE area=? AND id=?", (area, ident))
+        db.execute("UPDATE work SET position=? WHERE area=? AND position=4 AND json_extract(body,'$.occurrence_of')=?",
+                   (OCCURRENCE, area, ident))
+
+
 def retire_findings(db, area, rows):
     """Close each finding whose source is gone, for example a case that the log marks as fixed. A finding that returns
     opens again. `rows` is None after an incomplete read, and an absent finding then proves nothing."""
@@ -1234,6 +1244,7 @@ def read_inputs(db, store, areas, compact, errors, permission=None, tools=None):
                     save_work(db, row, 4 if consumed else 1, consumed)
                     if not consumed:
                         area_new.append(row)
+            reopen_unproved(db, area)
             group_occurrences(db, area, area_rows)
             retire_findings(db, area, None if errors else area_rows)
             if permission is None or permission(area) is None:

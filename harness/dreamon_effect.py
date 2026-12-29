@@ -218,7 +218,7 @@ def permit_correction(store, db, run, row, permission, ident, answer):
 
 def program_error(improve, text, tree, test):
     """Return the last line of the error of a test when a program of the project was at work, or None. An error in the lines
-    of the test alone shows no bug: the test can use a function that its commit adds."""
+    of the test alone shows no bug: the test can use a function that its commit adds. A denied access comes from the sandbox."""
     roots = tuple({f"{place}/" for place in (tree, Path(tree).resolve(), "/trial")})
     for block in re.split(r"(?m)^={70}$", text)[1:]:
         head, _, body = block.strip().partition("\n")
@@ -229,7 +229,9 @@ def program_error(improve, text, tree, test):
         files = [file.removeprefix(root) for file in re.findall(r'(?m)^  File "([^"]+)"', body) for root in roots
                  if file.startswith(root)]
         if any(not any(improve.covers(place, file) for place in improve.TEST_FOLDERS) for file in files):
-            return next((line for line in reversed(body.splitlines()) if re.match(r"[A-Za-z_][\w.]*(?::|$)", line)), head)
+            error = next((line for line in reversed(body.splitlines()) if re.match(r"[A-Za-z_][\w.]*(?::|$)", line)), head)
+            if not error.startswith("PermissionError"):
+                return error
     return None
 
 
@@ -270,8 +272,8 @@ def verify_earlier(store, row, ident, earlier):
             outcomes[name] = improve.named_outcome(result["outcomes"], test)
             if name == "before" and outcomes[name] == "error":
                 error = program_error(improve, (folder / name / "tests.txt").read_text(encoding="utf-8"), tree, test)
-                require(error, f"the test {test} stops with an error of its own on the commit before the correction. This error "
-                               "shows no bug. Name a test that fails there with a wrong result")
+                require(error, f"the test {test} stops with an error of its own or of the sandbox on the commit before the "
+                               "correction. This error shows no bug. Name a test that fails there with a wrong result")
                 outcomes["before_error"] = error[:300]
     finally:
         shutil.rmtree(folder, ignore_errors=True)

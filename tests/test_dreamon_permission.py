@@ -144,8 +144,11 @@ class RunPermission(effects.Grants):
         proof = verify("test_empty")
         self.assertEqual((proof["before"], proof["after"]), ("error", "passed"))
         self.assertIn("ValueError: could not convert string to float", proof["before_error"])
-        with self.assertRaisesRegex(ValueError, "error of its own on the commit before"):
+        with self.assertRaisesRegex(ValueError, "error of its own or of the sandbox"):
             verify("test_added")
+        denied = "=" * 70 + "\nERROR: test_a (test_torque.T.test_a)\n" + "-" * 70 + '\nTraceback:\n  File "/trial/harness/torque.py", line 1\n'
+        self.assertIsNone(dreamon_effect.program_error(self.improve, denied + "PermissionError: denied\n", "/x", "test_torque.T.test_a"))
+        self.assertEqual(dreamon_effect.program_error(self.improve, denied + "KeyError: 1\n", "/x", "test_torque.T.test_a"), "KeyError: 1")
 
     def test_a_bug_that_returned_after_its_correction_stays_open_after_one_check(self):
         (self.root / "harness/torque.py").write_text(engine_fixture.FIXED)

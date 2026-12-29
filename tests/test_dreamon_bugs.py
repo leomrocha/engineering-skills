@@ -106,6 +106,17 @@ class Grouping(BugTest):
                     component="get")
         self.assertEqual(self.call("run")["examined"], 5)
 
+    def test_a_closure_after_an_error_without_its_text_opens_again(self):
+        self.supply("a", "b", cause="One cause")
+        self.supply("kept", cause="Another cause")
+        self.call("run", "--helpers", "0")
+        with closing(runner.database(self.store, True)) as db, db:
+            db.execute("UPDATE work SET position=4, body=json_set(body,'$.closure',json('{\"before\":\"error\"}'))")
+            db.execute("UPDATE work SET body=json_set(body,'$.closure.before_error','KeyError: 1') WHERE json_extract(body,'$.item')='kept'")
+        self.call("consolidate")
+        self.assertEqual([len(row["occurrence_ids"]) for row in self.rows().values()], [1])
+        self.assertEqual(self.positions()["kept"], 4)
+
     def test_a_text_that_starts_with_a_file_name_names_no_check(self):
         texts = ("limit.py: timeout", "limit.py: deadlock", "limit.py: [high] the lock is lost", "limit.py: [high] a secret leaks",
                  "limit.py: error4", "limit.py: error5")
