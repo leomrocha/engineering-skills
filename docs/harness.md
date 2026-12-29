@@ -769,6 +769,7 @@ flowchart LR
 | `on automatic-full`, `off automatic-full` | Permit or stop the [complete process after an event](#automatic-full-mode). Only the owner types these two commands and confirms at the terminal. |
 | `stop` | End the present run after its present step. The queue keeps each result. |
 | `run --helpers 3` | Let 3 helpers work at one time. The default is 10. |
+| `run --focus TEXT` | Take only the open findings that match a file, an ID, a word or a level. The option can stand several times. `review --focus TEXT` lists the same findings. [Focus of a run](dreamon-effects.md#choose-a-focus-for-a-run) gives the rules. |
 | `run --fixes 3` | Commit at most 3 tested corrections in this run. The default is 5. The key `fixes` in `dreamon-limits.json` replaces the default. |
 | `run --iterations 3`, `run --until-idle` | Confirm a loop at the interactive terminal for this launch only. Read each report before the next start. A stop, a budget limit, failed delivery or lack of distinct work ends the loop. |
 

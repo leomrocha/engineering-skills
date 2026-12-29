@@ -6,6 +6,8 @@
 
 - Carry explicitly requested project-document, helper and procedure candidates in delegated assignments.
 
+- `/eng_sk_dreamon run --focus TEXT` limits a DreamOn run to [the findings that match a file, an ID, a word or a level](docs/dreamon-effects.md#choose-a-focus-for-a-run). The reply names each corrected, closed and open finding of the focus.
+
 - Two marks in a text file [enclose the text of a person](docs/architecture/agent-guide.md#mark-the-text-of-a-person). The Git hook leaves an agent change of this text out of the commit, and it writes a line such as `README.md MODIFIED: HUMAN` into the commit message. The hook asks a person no question: the confirmation at the terminal for `README.md` and the file `readme-edit-approval.json` are gone.
 
 ### 0.6.030
