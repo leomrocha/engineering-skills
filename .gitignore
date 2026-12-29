@@ -20,10 +20,13 @@ venv/
 /target/
 node_modules/
 .cache/
-coverage/
+/coverage/
 
-# Local configuration, project data and generated indexes
-.env
+# Lock files of running programs. uv.lock holds the versions of the Python packages
+*.lock
+!/uv.lock
+
+# Local configuration, project data and generated indexes. Git tracks .env, which holds the default paths (kb/settings.py)
 .env.*
 !.env.example
 /_local/

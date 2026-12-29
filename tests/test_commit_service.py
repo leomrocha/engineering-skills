@@ -147,18 +147,60 @@ class CommitServiceTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), review.base)
         self.assertEqual(service.validate_message(body, public_ids=[proof]), body)
 
-    def test_the_documented_storage_path_is_public_and_each_other_path_stays_private(self):
+    def test_the_documented_settings_paths_are_public_and_each_other_path_stays_private(self):
+        for name in ("storage.json", "workspace.json"):
+            with self.subTest(name=name):
+                self.public_path(name)
+
+    def public_path(self, name):
         folder = ".engineering-skills"
-        path = folder + "/storage.json"
+        path = f"{folder}/{name}"
         self.assertFalse(service.private(f"Read `{path}`."))
         self.stage("owned.txt", f"Read `{path}`.\nThe file is {path}.\n")
         service.review_index(self.root, allowed=["owned.txt"])
         service.validate_message(f"docs(storage): describe {path}", root=self.root)
         for text in (folder + "/private/a.json", folder + "/binding.json", path + ".bak", path + "/a", path + "-old", path + "../a",
-                     "_local" + "/storage.json", f"{path} and {folder}/data.json", "/Users/sample/" + path,
+                     "_local/" + name, f"{path} and {folder}/data.json", "/Users/sample/" + path,
                      f"{path} {self.root}/a", f"{path} AKIA" + "A" * 16):
             with self.subTest(text=text), self.assertRaisesRegex(service.Refused, "private reference"):
                 service.validate_message("docs(storage): describe " + text, root=self.root)
+
+    def test_a_forced_ignored_file_stops_the_commit_and_its_removal_passes(self):
+        self.stage(".gitignore", "coverage/\n*.lock\n!/uv.lock\n")
+        self.git("commit", "-qm", "chore: add rules")
+        self.write("part/coverage/a b.json", "{}\n")
+        self.git("add", "-f", "part/coverage/a b.json")
+        with self.assertRaisesRegex(service.Refused, "ignore rule.*part/coverage/a b.json"):
+            service.review_index(self.root, allowed=["part/coverage/a b.json"])
+        with self.assertRaisesRegex(service.Refused, "ignore rule"):
+            self.git("reset", "-q")
+            self.write("data.sqlite3.lock", "")
+            self.git("add", "-f", "data.sqlite3.lock")
+            service.review_index(self.root, allowed=["data.sqlite3.lock"])
+        self.git("reset", "-q")
+        self.stage("uv.lock", "version = 1\n")
+        self.assertEqual(service.review_index(self.root, allowed=["uv.lock"]).paths, ("uv.lock",))
+        self.git("add", "-f", "part/coverage/a b.json")
+        self.git("commit", "-qm", "chore: add an ignored file")
+        self.git("rm", "-q", "part/coverage/a b.json")
+        service.review_index(self.root, allowed=["part/coverage/a b.json"])
+
+    def test_only_a_tracked_settings_file_at_the_top_passes(self):
+        self.stage(".env", "BENCH_DIR=benchmarks\n")
+        with self.assertRaisesRegex(service.Refused, "does not track .env"):
+            service.review_index(self.root, allowed=[".env"])
+        self.git("commit", "-qm", "chore: add settings")
+        self.stage(".env", "BENCH_DIR=other\n")
+        self.assertEqual(service.review_index(self.root, allowed=[".env"]).paths, (".env",))
+        self.stage(".env", "BENCH_DIR=" + "_local" + "/other\n")
+        with self.assertRaisesRegex(service.Refused, "private reference"):
+            service.review_index(self.root, allowed=[".env"])
+        self.git("reset", "-q", "--hard")
+        for name in (".env.local", "part/.env"):
+            self.stage(name, "A=b\n")
+            with self.subTest(name=name), self.assertRaisesRegex(service.Refused, "private or invalid path"):
+                service.review_index(self.root, allowed=[name])
+            self.git("reset", "-q", "--hard")
 
     def test_private_candidate_preserves_index(self):
         self.stage("owned.txt", "++ see " + "_local" + "/private.md\n")

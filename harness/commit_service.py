@@ -17,8 +17,8 @@ from urllib.parse import unquote
 
 SUBJECT = re.compile(r"(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([-\w.,/ ]+\))?!?: \S.*", re.ASCII)
 HASH = re.compile(r"(?<![a-fA-F0-9])[a-fA-F0-9]{40}(?:[a-fA-F0-9]{24})?(?![a-fA-F0-9])")
-# The documents name the settings file storage.json of a project, so its generic path is public.
-PRIVATE = re.compile(r"(?<![\w/])(?:_local|\.engineering-skills(?!/storage\.json(?!\.*[\w/-]))|\.codex|\.aws)/[\w./-]+")
+# The code and the documents name the settings files storage.json and workspace.json of a project, so their generic paths are public.
+PRIVATE = re.compile(r"(?<![\w/])(?:_local|\.engineering-skills(?!/(?:storage|workspace)\.json(?!\.*[\w/-]))|\.codex|\.aws)/[\w./-]+")
 LOCAL = re.compile(r"(?<![\w/])(?:~|/(?:home|Users|root|tmp|private)|[A-Za-z]:)/[\w./-]+")
 TMP = re.compile(r"(?<![\w/])tmp/[\w./-]+")
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{30,}|\bAKIA[0-9A-Z]{16}\b")
@@ -197,7 +197,7 @@ def path_name(path):
     item = PurePosixPath(path)
     if not item.parts or item.is_absolute() or path != item.as_posix() or ".." in item.parts or (
         item.parts[0] in {".git", "tmp", "_local", ".engineering-skills", ".codex", ".aws"}
-    ) or any(part in {".env", ".env.local"} for part in item.parts) or any(ord(c) < 32 for c in path):
+    ) or path != ".env" and any(part in {".env", ".env.local"} for part in item.parts) or any(ord(c) < 32 for c in path):
         raise Refused("staged candidate names a private or invalid path")
     return path
 
@@ -227,6 +227,18 @@ def private_line(diff, root):
     return None
 
 
+def check_files(root, base, paths, env=None):
+    """Refuse a staged file that an ignore rule names, and a new .env. The removal of such a file passes."""
+    if ".env" in paths and not git(root, "ls-tree", "--name-only", base, "--", ".env", env=env):
+        raise Refused("Git does not track .env in this repository, so it can hold private values")
+    present = git(root, "diff", "--cached", "--no-ext-diff", "--no-renames", "--name-only", "--diff-filter=d", "-z", base, "--", env=env)
+    # --no-index: Git tests the rules also for a file that the index holds. The rules of the repository count, not those of the user.
+    ignored = git(root, "-c", "core.excludesFile=", "check-ignore", "--no-index", "-z", "--stdin", data=present, missing_ok=True) if present else b""
+    if ignored:
+        names = ", ".join(os.fsdecode(name) for name in ignored.split(b"\0") if name)
+        raise Refused(f"an ignore rule of the repository names a staged file: {names}. Correct the rule, or leave the file out")
+
+
 def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, owner_readme=None):
     root = repo_root(root)
     base = git(root, "rev-parse", "--verify", base + "^{commit}", env=env).decode().strip()
@@ -237,6 +249,7 @@ def review_index(root, *, allowed, base="HEAD", env=None, allow_empty=False, own
         raise Refused("staged paths differ from the approved paths")
     if not paths and not allow_empty:
         raise Refused("staged candidate is empty")
+    check_files(root, base, paths, env)
     changes = git(root, *options, "--unified=0", "--text", base, "--", env=env)
     if place := private_line(changes.decode("utf-8", "replace"), root):
         # The place without the text: the message can reach a log.
