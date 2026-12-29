@@ -1,6 +1,7 @@
 """Work that an agent did outside the launcher enters the records as REPORTED, and it verifies and permits nothing."""
 
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from harness import disclosure, operations, reported_work, session_start
+from harness import checks, disclosure, operations, reported_work, session_start
 from test_session_recovery import Recovery
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -158,17 +159,24 @@ class RecordTests(Reported):
         self.assertEqual((again["id"], again["state"], again["revision"]), (first["id"], "UNCHANGED", 2))
         self.assertEqual(self.cli("status", first["id"])["result"], "closed")
 
+    def test_an_id_with_a_path_or_a_protected_word_stays_complete_with_a_warning(self):
+        for name in ("/opt/work", "../work", "password=V7"):
+            with self.subTest(name=name), checks.collected_warnings() as warnings:
+                self.assertEqual(reported_work.record_id(name, re.compile("(?!)")), "reported:" + name)
+                self.assertIn("it holds a path out of the project or a protected word", warnings[0])
+        self.assertEqual(self.record(id="../work", result="open")["id"], "reported:../work")
+        self.assertIn("reported:../work", self.stored())
+
     def test_each_refusal_leaves_the_journal(self):
         self.record(WORKS[0])
         before = self.journal.read_bytes()
         for text in ("", "{", "[]", '"a"', '{"goal": "a", "goal": "b"}', '{"failures": [{"cause": "a", "cause": "b"}]}', '{"result": NaN}',
                      '{"result": 1e999}', '{"result": "\\ud800"}', b"\xff", '{"id": ""}', '{"id": 4}', '{"id": "a\\nb"}', '{"id": "reported:"}',
-                     '{"id": "/Users/one/work"}', '{"id": "reported:/opt/work"}', '{"id": "../work"}', '{"id": "api key 7"}', "[" * 50000):
+                     "[" * 50000):
             with self.subTest(text=text[:40]):
                 code, reply, error = self.raw(text)
                 self.assertEqual((code, reply, error["status"]), (2, {}, "BLOCKED"))
                 self.assertTrue(error["reason"])
-                self.assertNotIn("/Users/one", error["reason"])
         code, _, error = self.raw(json.dumps(dict(id="winch", result="other")), "--session", "two")
         self.assertEqual((code, "another session" in error["reason"]), (2, True))
         self.assertEqual(self.journal.read_bytes(), before)

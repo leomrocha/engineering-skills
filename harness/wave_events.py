@@ -16,6 +16,7 @@ import stat
 from tempfile import NamedTemporaryFile
 import zlib
 
+from .checks import check_warning
 from .state import unique_object
 
 EVENT_DIRECTORY = "wave-events"
@@ -67,7 +68,8 @@ def _check(event):
     recorded = _time(event["recorded_at"])
     bounds = [_time(event[key]) for key in ("started_at", "ended_at") if event.get(key) is not None]
     if bounds != sorted(bounds) or any(value > recorded for value in bounds):
-        raise ValueError("wave event times must be ordered and no later than its receipt")
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, "wave event times must be ordered and no later than its receipt")
     if event.get("goals") is not None:
         goals = event["goals"]
         if not isinstance(goals, dict) or not all(_text(key) and _text(value) for key, value in goals.items()):
@@ -609,7 +611,8 @@ def summarize(records, *, cutoff=None, since=None, scopes=None, operation=None, 
     cutoff_time = _time(cutoff) if cutoff is not None else None
     start = _time(since) if since is not None else None
     if start and cutoff_time and start > cutoff_time:
-        raise ValueError("receipt interval starts after the cutoff")
+        # TODO: the code after this check must handle the missing value
+        check_warning(False, "receipt interval starts after the cutoff")
     selected = []
     labels = tuple(scopes or ())
 

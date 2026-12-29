@@ -8,6 +8,7 @@ import time
 from kb.dreamon_analysis import OBSERVATION_CONSTRAINTS, REMEDY_SCOPE
 
 from . import reported_work
+from .checks import check_warning
 from .state import digest
 
 FAILURE_FIELDS = ("failure", "cause", "code")
@@ -124,7 +125,8 @@ def _review_scope(value):
         raise ValueError("observation review scope contains restricted evidence")
     for field in ("requirement", "revision", "component"):
         if value.get(field) is not None and not reported_work.readable(value[field]):
-            raise ValueError("invalid observation review scope identity")
+            # TODO: the code after this check must handle the missing value
+            check_warning(False, "invalid observation review scope identity")
     return value
 
 

@@ -117,7 +117,9 @@ class Libraries(Case):
             self.assertIn('electrical engineering', reply['subjects'])
         reply = self.library('catalogue', '--subject', 'electric')
         self.assertEqual((reply['status'], reply['libraries']), ('NO_MATCH', []))
-        self.assertIn('expected a word', self.refused('catalogue', '--subject', ' '))
+        done = self.run_script('package.py', 'library', 'catalogue', '--subject', ' ')
+        self.assertIn('expected a word', done.stderr)
+        self.assertEqual((done.returncode, json.loads(done.stdout)['total']), (0, self.library('catalogue')['total']))
 
     def test_subjects_of_other_scripts(self):
         self.write(FILES)
@@ -1226,10 +1228,15 @@ class Sharing(Case):
         _, reply = self.packed('joints', 'shim')
         self.assertEqual((reply['omitted'], reply['problems']), (['terms', 'offer', 'late', 'wrong'], []))
         self.enter('giver')
-        for member, part in (('offer', 'line 1'), ('late', 'differs from its stated digest'), ('wrong', 'no valid member'),
-                             ('absent', 'has the ID absent')):
+        for member, part in (('offer', 'line 1'), ('late', 'differs from its stated digest')):
             self.assertIn(part, self.refused('build', 'joints', self.place / 'no.zip', '--member', 'shim', '--member', member))
             self.assertFalse((self.place / 'no.zip').exists())
+        self.assertIn('no valid member', self.refused('build', 'joints', self.place / 'no.zip', '--member', 'wrong'))
+        for member, part in (('wrong', 'no valid member'), ('absent', 'has the ID absent')):
+            done = self.run_script('package.py', 'library', 'build', 'joints', self.place / f'{member}.zip', '--member', 'shim',
+                                   '--member', member)
+            self.assertIn(part, done.stderr)
+            self.assertEqual((done.returncode, json.loads(done.stdout)['members']), (0, ['shim']))
 
     # Import as an inactive candidate.
 

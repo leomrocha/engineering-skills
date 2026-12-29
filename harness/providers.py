@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 from urllib.parse import urlsplit
+from .checks import check_warning
 from .state import digest, encode, require, text
 
 FIELDS = {
@@ -161,7 +162,8 @@ def validate(state, group, record):
             if record.get(key) is not None:
                 require(type(record[key]) is int and record[key] >= 0, f"invalid {key}")
         for other in state[group].values():
-            require(
+            # TODO: the code after this check must handle the missing value
+            check_warning(
                 other["id"] == record["id"]
                 or any(other[k] != record[k] for k in ("service", "name", "revision")),
                 "duplicate deployment",

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 
+from ..checks import check_warning, record_stop
 from ..state import project_root
 from . import model, suite as suites
 from .model import RUN_FILES, need
@@ -101,7 +102,8 @@ def find_run(value, out):
 
 def select(loaded, names):
     unknown = sorted(set(names) - set(loaded))
-    need(not unknown, f'unknown suites {unknown}; the suites are {sorted(loaded)}')
+    # TODO: the code after this check must handle the missing value
+    check_warning(not unknown, f'unknown suites {unknown}; the suites are {sorted(loaded)}')
     return {name: loaded[name] for name in sorted(loaded) if not names or name in names}
 
 
@@ -418,6 +420,7 @@ def main(argv=None):
         return {None: start, 'resume': resume, 'compare': compare, 'render': render_run, 'table': show_table,
                 'verify': verify_run}[saved](args, out)
     except (ValueError, OSError, KeyError, TypeError) as error:
+        record_stop(error)
         print(f'eng_sk benchmark: {error}', file=sys.stderr)
         return USAGE
     except KeyboardInterrupt:

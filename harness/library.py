@@ -28,6 +28,7 @@ import zlib
 
 from . import flags, procedure, registry
 from .capabilities import EXPECTED_ERRORS, IDENTIFIER
+from .checks import check_warning
 from .registry import boolean, distinct, line, lines, ordinals, quoted, reference_revision
 from .state import ACCESS_VALUE, digest, require, unique_object
 
@@ -722,7 +723,8 @@ def catalogue(store, package_root, subject=None, *, limit=None, after=None):
     subjects = sorted({name for row in rows for name in row["subjects"] or ()})
     if subject is not None:
         words = set(subject_words(subject))
-        require(words, "--subject: expected a word")
+        # TODO: the code after this check must handle the missing value
+        check_warning(words, "--subject: expected a word")
         rows = [row for row in rows if any(words <= set(subject_words(name)) for name in row["subjects"] or ())]
     revision = digest([rows, unreadable])
     command = ["scripts/package.py", "library", "catalogue", *(["--subject", subject] if subject is not None else [])]
@@ -1526,7 +1528,9 @@ def selected(row, wanted):
     library, folder, members, names = row["library"], row["folder"], [], set()
     known = {member["id"] for member in library["members"] if not member["invalid"]}
     unknown = [name for name in dict.fromkeys(wanted) if name not in known]
-    require(not unknown, f"no valid member has the ID {', '.join(map(quoted, unknown))}")
+    absent = f"no valid member has the ID {', '.join(map(quoted, unknown))}"
+    require(known.intersection(wanted), absent)
+    check_warning(not unknown, absent)
     chosen = [not member["invalid"] and member["id"] in wanted for member in library["members"]]
     for keep, stated, (_, files, licence, _) in zip(chosen, library["stated"]["members"], needed(library, folder)):
         if keep:

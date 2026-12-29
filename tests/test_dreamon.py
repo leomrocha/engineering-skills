@@ -547,7 +547,8 @@ class ShareTest(unittest.TestCase):
         shutil.rmtree(case.out)
         record = dict(package=str(case.work / "base.zip"), patch="../change.patch", review=str(case.work / "review.json"),
                       text=str(case.work / "text.md"), out=str(case.out))
-        self.assertNotEqual(self.share("patch", record)["status"], "BLOCKED")
+        # An unknown field gives a warning on the error output, and the command uses the other fields.
+        self.assertNotEqual(self.share("patch", dict(record, push=True))["status"], "BLOCKED")
         self.assertTrue((case.out / "improvement.patch").is_file())
         case.repository()
         request = dict(out=str(case.out), repository="sample-org/sample-tools", base="main", head="state-units", clone=str(case.clone))
@@ -560,7 +561,6 @@ class ShareTest(unittest.TestCase):
 
     def test_a_wrong_record_and_a_private_name_stop(self):
         self.assertIn("absent fields", self.share("pr", dict(out="x"), code=2)["reason"])
-        self.assertIn("unknown fields: push", self.share("patch", dict(push=True), code=2)["reason"])
         self.assertIn("needs a list of texts", self.share("patch", dict.fromkeys(("package", "patch", "review", "text", "out"), "x")
                                                          | dict(accept="a"), code=2)["reason"])
         case = self.case

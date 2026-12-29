@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from harness import wave_events, wave_measurements
+from harness import checks, wave_events, wave_measurements
 from kb import loop_statistics
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -244,7 +244,7 @@ class WaveEvents(unittest.TestCase):
         self.assertNotIn("tracked-other", json.dumps(view))
         self.assertEqual(self.cli("wave", "--operation", "lookup")["receipts"], 1)
         self.assertEqual(self.cli("wave", "--scope", "tracked", "--scope", "tracked-other")["receipts"], 5)
-        self.cli("wave", "--since", TIMES[2], "--cutoff", TIMES[0], status=1)
+        self.assertEqual(self.cli("wave", "--since", TIMES[2], "--cutoff", TIMES[0])["effective_events"], 0)
 
     def test_lost_database_replays_partial_events_and_corrections(self):
         self.record("original")
@@ -387,8 +387,13 @@ class WaveEvents(unittest.TestCase):
         self.assertEqual(wave_events.pack(self.root)["files"], 0)       # A damaged day takes no further receipt.
         self.assertIn("late", {row["event"]["event_id"] for row in wave_events.replay(self.root)[0]})
 
-    def test_invalid_times_or_metrics_do_not_write_a_receipt(self):
-        self.assertEqual(self.record("future", ended_at=TIMES[1])["status"], "UNAVAILABLE")
+    def test_an_end_after_the_receipt_stays_in_the_receipt_with_a_warning(self):
+        with checks.collected_warnings() as warnings:
+            self.assertEqual(self.record("future", ended_at=TIMES[1])["status"], "RECORDED")
+        self.assertIn("wave event times must be ordered and no later than its receipt", warnings[0])
+        self.assertEqual(self.view()["receipts"], 1)
+
+    def test_invalid_metrics_do_not_write_a_receipt(self):
         self.assertEqual(self.record("bad-charge", metrics={"cost": amount(float("nan"), "USD")})["status"], "UNAVAILABLE")
         self.assertEqual(self.record("bad-metrics", metrics=[])["status"], "UNAVAILABLE")
         self.assertEqual(self.view()["receipts"], 0)

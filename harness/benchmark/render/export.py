@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 
+from ...checks import record_stop
 from ..model import PUBLIC, RUN_FILES, need
 from ..renderer import Run
 from ..suite import ROOT
@@ -183,6 +184,7 @@ def main(argv=None):
         need((args.run / RUN_FILES['run']).is_file(), f'no run.json in {args.run}')
         result = export(args.run, args.docs, args.apply, args.reference, args.private_term, args.allow)
     except (ValueError, OSError, KeyError) as error:
+        record_stop(error)
         print(f'benchmark export refused: {error}', file=sys.stderr)
         return 2
     for path, size in result['files'].items():

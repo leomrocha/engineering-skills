@@ -18,6 +18,7 @@ import sys
 import time
 from . import (action_mcp, commands as catalogue, components, dispatch, dreamon, interface, local_models, operations, policy,
                providers)
+from .checks import record_stop
 from .state import Store, digest, local_only, project_binding, require, session_option, text, unique_object
 
 
@@ -1160,6 +1161,7 @@ def main(argv=None, *, dreamon_host=None):
             receiver = raw_args[1] if first else None
             receipt = command(Store(session=receiver), raw_args[first + 3:], host=dreamon_host)
         except (OSError, ValueError, TypeError, KeyError) as error:
+            record_stop(error)
             print(json.dumps(dict(status="BLOCKED", reason=str(error))))
             return 1
         print(json.dumps(receipt, ensure_ascii=False))
@@ -1251,6 +1253,7 @@ def main(argv=None, *, dreamon_host=None):
         ImportError,
         subprocess.SubprocessError,
     ) as exc:
+        record_stop(exc)
         diagnostic = operations.safe_failure(
             exc,
             operation=getattr(args, "operation", None) if args.action in {"prepare", "execute"} else None,

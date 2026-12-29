@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 
+from ..checks import record_stop
 from ..state import project_root
 from . import levels_score as scoring
 from .model import digest, need
@@ -720,6 +721,7 @@ def main(argv=None):
                 print(f'\nThe run stopped: {stopped}\nThe finished calls stay in {folder}. The same command makes the absent calls.')
         return INCOMPLETE if stopped else COMPLETE
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
+        record_stop(error)
         print(f'eng_sk benchmark --levels: {error}', file=sys.stderr)
         return USAGE
     except KeyboardInterrupt:

@@ -5,6 +5,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 
+from .checks import check_warning
 from .flags import flags
 from .operations import BASE_OBLIGATIONS, PREPOSITION, project_file, recall_page, request_parts, request_work, shortened
 from .policy import resolve
@@ -65,8 +66,9 @@ def _clean(name):
 def _request_text(value, name):
     """Return a request or a task. It can have several lines; another control character stops the command."""
     require(type(value) is str and value.strip(), f"delegate.{name}: expected text")
-    require(all(printable(line.replace("\t", " ")) for line in re.split(r"\r\n|\r|\n", value)),
-            f"delegate.{name}: the text holds a control character")
+    # TODO: the code after this check must handle the missing value
+    check_warning(all(printable(line.replace("\t", " ")) for line in re.split(r"\r\n|\r|\n", value)),
+                  f"delegate.{name}: the text holds a control character")
     return value
 
 

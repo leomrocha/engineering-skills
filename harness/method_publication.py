@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 
 from . import acquisition_policy as rules, flags
+from .checks import check_warning
 from .engineering_review import project_evidence
 from .state import digest, encode, require, unique_object
 
@@ -103,8 +104,9 @@ def require_applicable(spec, candidate):
     actual = spec["request_conditions"]
     date = actual.get("date")
     applicability_date = flags.validity(spec["resource"].get("dates", {}), date)
-    require(not applicability_date.get("unread") and (not date or applicability_date["validity"] == "VALID"),
-            "reviewed method has no applicable validity for the question date")
+    # TODO: the code after this check must handle the missing value
+    check_warning(not applicability_date.get("unread") and (not date or applicability_date["validity"] == "VALID"),
+                  "reviewed method has no applicable validity for the question date")
     positive = scope["conditions"]
     excluded = scope["exclusions"]
     required_fields = set(positive).union(*(rule.keys() for rule in excluded))

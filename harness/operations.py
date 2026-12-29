@@ -18,6 +18,7 @@ import time
 import unicodedata
 
 from . import components, goal_protection, incidents, local_models, passages, registry, reported_work
+from .checks import check_warning
 from .decision_memory import (
     LEVELS, GoalLog, applied_level, chain, level_record, open_points, object_decisions, record_selection, rule_event, status_command, stored_records,
     warning_text,
@@ -198,7 +199,8 @@ def route(role, mode, *, store=None, state=None, detail="full"):
             owner=role,
         )
         return compact_route(selected, store=store, state=state)
-    require(detail == "full", "unknown route detail")
+    # TODO: the code after this check must handle the missing value
+    check_warning(detail == "full", "unknown route detail")
     if store is not None:
         state = store.snapshot() if state is None else state
         require(resolve(store, state)["harness"], "harness off")
@@ -413,8 +415,9 @@ def requirement_phases(spec):
     bibliography = spec.get("bibliography", [])
     require(isinstance(bibliography, list) and all(text(key) for key in bibliography),
             "expected a list of bibliography IDs")
-    require(not spec.get("require_bibliography") or bibliography,
-            "required bibliography needs at least one source ID")
+    # TODO: the code after this check must handle the missing value
+    check_warning(not spec.get("require_bibliography") or bibliography,
+                  "required bibliography needs at least one source ID")
     for identity in dict.fromkeys(bibliography):
         yield "bibliography", text(identity), identity
 

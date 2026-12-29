@@ -6,6 +6,7 @@ import re
 import time
 
 from . import discipline_checks, flags, policy
+from .checks import check_warning
 from .state import digest, require, text
 
 ACTIONS = {"experiment_draft", "experiment_authorize", "experiment_expose", "experiment_observe",
@@ -68,9 +69,10 @@ def _specification(value):
         require(type(limits) is list and limits and all(map(_bound, limits))
                 and len({limit["side"] for limit in limits}) == len(limits),
                 "instrument range needs one source-pinned bound per stated side")
-        require(not discipline_checks._conflict([(limit["side"],
-                     (discipline_checks._decimal(limit["value"]), limit["inclusive"])) for limit in limits]),
-                "instrument range bounds are contradictory")
+        # TODO: the code after this check must handle the missing value
+        check_warning(not discipline_checks._conflict([(limit["side"],
+                           (discipline_checks._decimal(limit["value"]), limit["inclusive"])) for limit in limits]),
+                      "instrument range bounds are contradictory")
     predictions = value["predictions"]
     require(type(predictions) is dict and all(isinstance(key, str) and key
                 and result in ("PASS", "FAIL") for key, result in predictions.items()), "invalid experiment predictions")

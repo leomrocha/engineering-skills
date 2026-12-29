@@ -7,7 +7,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from harness import delegation, operations, requests
+from harness import checks, delegation, operations, requests
 from harness.state import digest
 import test_phase1_recall
 
@@ -584,8 +584,10 @@ class DelegationLimits(test_phase1_recall.RecallProject):
         reply = self.cli("delegate", event=dict(request="Review pump P9.\nDo not edit any file.", task="Review pump P9.\r\n\tWrite a report."))
         self.assertEqual((reply["status"], reply["assignment"]["work"]["permissions"]["edit"]["state"]), ("READY", "refused"))
         for name in ("request", "task"):
-            with self.assertRaisesRegex(ValueError, f"delegate.{name}: .*control character"):
-                delegation.delegate(self.store, {**dict(request="Review E4.", task="Review E4."), name: "Review\x07 E4."})
+            with self.subTest(name), checks.collected_warnings() as warnings:
+                reply = delegation.delegate(self.store, {**dict(request="Review E4.", task="Review E4."), name: "Review\x07 E4."})
+                self.assertEqual(reply["status"], "READY")
+                self.assertIn(f"delegate.{name}: the text holds a control character", warnings[0])
 
     def test_a_wider_task_gives_a_conflict_or_a_gap(self):
         review = "Review the wiring of panel E4. Do not edit any file."

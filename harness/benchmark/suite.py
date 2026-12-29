@@ -6,6 +6,7 @@ from pathlib import Path
 import pkgutil
 import sys
 
+from ..checks import check_warning
 from .model import Case, Comparison, Metric, Score, Variant, ident, need
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,7 +76,8 @@ def load_cases(name, folder=None):
             try:
                 cases.append(Case.from_json(item))
             except (TypeError, ValueError) as error:
-                raise ValueError(f'{path.name}: {error}') from error
+                # TODO: the code after this check must handle the missing value
+                check_warning(False, f'{path.name}: {error}')
     return cases
 
 

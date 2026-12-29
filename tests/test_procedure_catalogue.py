@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from harness import capabilities, operations, procedure, registry  # noqa: E402
+from harness import capabilities, checks, operations, procedure, registry  # noqa: E402
 from harness.state import Store, digest, encode  # noqa: E402
 
 # Three invented procedures: a mechanical gap, a software import and an electrical measurement.
@@ -152,7 +152,7 @@ class Catalogue(unittest.TestCase):
         example = dict(input={}, reason="r")
         cases = (
             (5, "definition: "), (dict(colour="red"), "colour"), (dict(goal=5), "goal"), (dict(goal=" "), "goal"),
-            (dict(subject="two\nlines"), "subject"), (dict(method=None), "method"), (dict(effects="none"), "effects"),
+            (dict(subject="two\ud800words"), "subject"), (dict(method=None), "method"), (dict(effects="none"), "effects"),
             (dict(prerequisites=[""]), "prerequisites[0]"), (dict(selection=[1]), "selection[0]"),
             (dict(steps=[dict(id="a", action="x"), dict(id="a", action="y")]), "steps[1].id"),
             (dict(steps=[dict(id="a")]), "steps[0].action"),
@@ -186,8 +186,11 @@ class Catalogue(unittest.TestCase):
                      "\u0915\u094d\u200d\u0937", "\u7de0\u4ed8\u3000\u30c8\u30eb\u30af"):
             with self.subTest(text=text):
                 registry.line(text, "x")
-        for text in ("a\nb", "a\rb", "a\tb", "a\x00b", "a\x85b", "a\u2028b", "a\u2029b", "a\ud800b", "", " ", "\u00a0",
-                     "\u200d"):
+        for text in ("a\nb", "a\rb", "a\tb", "a\x00b", "a\x85b", "a\u2028b", "a\u2029b"):
+            with self.subTest(text=text), checks.collected_warnings() as warnings:
+                registry.line(text, "x")
+                self.assertIn("x: expected text on one line without control characters", warnings[0])
+        for text in ("a\ud800b", "", " ", "\u00a0", "\u200d"):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, "^x: expected text"):
                 registry.line(text, "x")
         goal = "Donner l\u2019\u00e9paisseur\u202f: 10\u00a0mm"

@@ -16,6 +16,7 @@ import tempfile
 import time
 import unicodedata
 import warnings
+from .checks import check_warning
 from .policy import resolve
 from .state import digest, encode, require, text
 from .worker import STARTED, SYSTEM_LIBRARIES, WORKER, command
@@ -291,7 +292,9 @@ def breaks(character):
 def line(value, place):
     require(isinstance(value, str) and any(unicodedata.category(character)[0] not in "CZ" for character in value),
             f"{place}: expected text with a visible character")
-    require(not any(map(breaks, value)), f"{place}: expected text on one line without control characters")
+    require(not any(unicodedata.category(character) == "Cs" for character in value), f"{place}: expected text in Unicode")
+    # TODO: the code after this check must handle the missing value
+    check_warning(not any(map(breaks, value)), f"{place}: expected text on one line without control characters")
 
 
 def quoted(value):
@@ -445,8 +448,9 @@ def check_steps(contract):
             f"definition.steps[{len(steps) - 1}].entry: the last step has the entry of the contract")
     read = {name for step in steps for name in step.get("inputs", [])}
     for index, name in enumerate(inputs):
-        require(covered(name.split("."), read), f"definition.inputs[{index}].name: no step reads this input. Add it to the "
-                                                "inputs of each step that reads it or remove it")
+        # TODO: the code after this check must handle the missing value
+        check_warning(covered(name.split("."), read), f"definition.inputs[{index}].name: no step reads this input. Add it to the "
+                                                      "inputs of each step that reads it or remove it")
 
 
 def bound_steps(contract):

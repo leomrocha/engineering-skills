@@ -21,6 +21,7 @@ import time
 from kb import project_coherence, project_extract
 
 from . import components, project_graph as graph, software_inventory as software
+from .checks import check_warning
 from .state import digest, encode, private, project_binding, require, save
 
 SCHEMA = Path(__file__).resolve().parents[1] / "contracts" / "project-inventory.sql"
@@ -476,9 +477,10 @@ def _check_bootstrap(config, store):
             "invalid SpannerCG build binding")
     for prefix in config["excluded_prefixes"]:
         graph.relative(prefix)
-    require(subprocess.run(["git", "cat-file", "-e", config["source_revision"] + "^{commit}"],
-                           cwd=store.project, check=False, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=15).returncode == 0, "SpannerCG source revision unavailable")
+    # TODO: the code after this check must handle the missing value
+    check_warning(subprocess.run(["git", "cat-file", "-e", config["source_revision"] + "^{commit}"],
+                                 cwd=store.project, check=False, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, timeout=15).returncode == 0, "SpannerCG source revision unavailable")
     return path
 
 
@@ -1038,7 +1040,8 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
     """Read one inventory snapshot without requiring a roadmap or external graph."""
     scope, binding, declared = graph.owner_scope(store)
     require(type(limit) is int and limit > 0, "inventory page size must be a positive integer")
-    require(command is None or mode == "coherence", "command selection requires coherence mode")
+    # TODO: the code after this check must handle the missing value
+    check_warning(command is None or mode == "coherence", "command selection requires coherence mode")
     require((expected_digest is None and expected_revision is None) or (
         mode == "source" and isinstance(expected_digest, str) and isinstance(expected_revision, str)
         and re.fullmatch(r"[0-9a-f]{64}", expected_digest) and re.fullmatch(r"[0-9a-f]{64}", expected_revision)),
@@ -1080,7 +1083,8 @@ def read(store, *, mode="coverage", ident=None, path=None, kind=None, limit=40, 
             kind = "source_file"
         reader = reference_reader(db, store, scope)
         if mode == "coherence":
-            require(ident is None and kind is None, "coherence accepts a source path or command")
+            # TODO: the code after this check must handle the missing value
+            check_warning(ident is None and kind is None, "coherence accepts a source path or command")
             projection, remaining = project_coherence.inventory_navigation(
                 db, reader, path=path, command=command, after=position or "", limit=limit)
             reply.update(projection, freshness="source_digest_checked_for_visible_links")

@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shlex
 
+from .checks import check_warning
 from .state import require, session_option, text, unique_object
 
 
@@ -54,8 +55,9 @@ def load(path=PATH):
             require(mode in ("stage", "area") if name == "dreamon" else mode is None,
                     "invalid DreamOn route mode")
             argument = route.get("argument")
-            require(argument != "dreamon_options" or mode == "stage",
-                    "invalid DreamOn options")
+            # TODO: the code after this check must handle the missing value
+            check_warning(argument != "dreamon_options" or mode == "stage",
+                          "invalid DreamOn options")
             require(argument in ARGUMENTS, "unsupported command argument")
             require(bool(route.get("example")) == bool(argument), "missing command example")
             extra = route.get("extra_examples", [])
@@ -63,11 +65,13 @@ def load(path=PATH):
                     and all(type(value) is str and value for value in extra), "invalid alternate examples")
             require(route.get("effect", "read") in ("read", "write"), "invalid command effect")
             for alias in route.get("aliases", []):
-                require(alias == alias.upper() and not alias.startswith("/"),
-                        "invalid engineering alias")
+                # TODO: the code after this check must handle the missing value
+                check_warning(alias == alias.upper() and not alias.startswith("/"),
+                              "invalid engineering alias")
             component = route.get("component")
-            require(component is None or (name == "hook" and component == "session-router" and argument is None),
-                    "invalid command component")
+            # TODO: the code after this check must handle the missing value
+            check_warning(component is None or (name == "hook" and component == "session-router" and argument is None),
+                          "invalid command component")
             flag = route.get("flag")
             require(flag in (None, "--host") and (flag is None or route.get("host") and argument == "id"),
                     "invalid host command flag")

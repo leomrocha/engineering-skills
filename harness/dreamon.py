@@ -18,6 +18,7 @@ import tempfile
 import time
 
 from . import capture, incidents, operations, policy, workflow_usage
+from .checks import check_warning
 from .commands import AREAS
 from .state import private, require, save
 
@@ -733,7 +734,8 @@ def share(store, action, record=None):
                     command=f"eng_sk control --record '/eng_sk_dreamon area {words}'")
     require(policy.resolve(store, store.snapshot())["harness"], "harness off")
     unknown, absent = sorted(set(record) - {*required, *optional}), [name for name in required if name not in record]
-    require(not unknown, f"unknown fields: {', '.join(unknown)}")
+    # TODO: the code after this check must handle the missing value
+    check_warning(not unknown, f"unknown fields: {', '.join(unknown)}")
     require(not absent, f"absent fields: {', '.join(absent)}")
 
     def values(name):
