@@ -220,7 +220,7 @@ class Session:
         self.profile, self.requests, self.lost = profile, 0, None      # lost: the outage that ended the line
         # The server stops a statement after statement_seconds. The client waits longer for the message that says so.
         self.grace = profile['connect_seconds'] or PROFILE_DEFAULTS['connect_seconds']
-        self.seconds = profile['statement_seconds'] + self.grace if profile['statement_seconds'] else None
+        self.seconds, self.test = profile['statement_seconds'] + self.grace if profile['statement_seconds'] else None, None
         self.db = connect(profile)
         self.line = socket.fromfd(self.db.fileno(), -1, -1)
         try:
@@ -306,18 +306,22 @@ class Session:
         fault = StoreFault('outage', f"the server of profile {self.profile['name']} gave no answer to a statement within {self.seconds:g} s")
         self.profile['outage'] = str(fault)
         try:
-            probe(self.profile)
+            probe(self.profile, self.test)
         except StoreFault:
             self.profile['silent'] = True
         return fault
 
     def within(self, seconds=None):
-        """Give each further statement this time at most, or the time of the profile."""
-        left = milliseconds(self.profile['statement_seconds'])
+        """Give each further statement this time at most, or the time of the profile.
+
+        A search gives a source a part of its time. The wait for a line without an answer and the test of its address then take one half of
+        this part each, and one twentieth of connect_seconds at least, so the other sources of the search keep their time."""
+        left, grace, self.test = milliseconds(self.profile['statement_seconds']), self.grace, None
         if seconds is not None:
             left = min(left or 2**31 - 1, milliseconds(max(seconds, 0.001)))
+            self.test = grace = min(grace, max(left / 2000, grace / 20))
         self.run(f'SET LOCAL statement_timeout={left}')
-        self.seconds = left / 1000 + self.grace if left else None
+        self.seconds = left / 1000 + grace if left else None
 
     def close(self):
         self.line.close()
