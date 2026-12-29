@@ -240,6 +240,7 @@ class Choice(Folders):
 
     def test_vector_search_off_reads_no_choice(self):
         self.declare('../absent.json')
+        local_models.change(classifier=False)       # the classifier is on by default and has its own process
         with closing(sqlite3.connect(self.source)) as db, \
                 patch.object(vector_models, 'declared', side_effect=AssertionError), \
                 patch.object(local_models, 'declared', side_effect=AssertionError):
@@ -1081,6 +1082,7 @@ class Searches(SearchCase):
         self.base('two', 'second', order=-1)
         self.base('three')
         self.choose('two', self.root / 'absent.json')
+        local_models.change(classifier=False)       # a server start also loads the classifier, which has no searches
         local_models.stop()
         searches = []
         with patch.object(local_models, '_warm', lambda option, **fields: searches.extend(fields['searches'])):
