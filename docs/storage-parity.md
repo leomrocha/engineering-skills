@@ -49,7 +49,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 
 - `kb/kb_stats.py`: counts for each collection, read-only. State: six counts work (`documents`, `editions`, `sections`, `passages`, `statements`, `facts`). Each other count has the reason `server_copy`. Test: `Access`.
 - `kb/writing_profile.py`: rules of `controlled-language` for the writing brief. State: a collection with a PostgreSQL route gives the diagnostic `lookup_failed`. No file answers in its place. Test: `tests/test_storage_routing.py`, `Files`.
-- `kb/resources.py storage`: settings and the copy of each alias. State: `works`. `accept` takes the present server as the known one. Test: `Command`, and `tests/test_outage_recovery.py`, `Return`.
+- `kb/resources.py storage`: settings and the copy of each alias. State: `works`. `accept` takes the present server as the known one. `check` also gives the state of each server database in `servers`. Test: `Command`, `tests/test_outage_recovery.py`, `Return`, and `tests/test_server_admin.py`, `Records`.
 - `harness/operations.py` and `harness/cli.py`: calls of the tools above. State: as each tool. `eng_sk recall --source knowledge` names the copy of each collection in `copies`. Test: `tests/test_postgres_routing.py`, `Outage`, and `tests/test_storage_routing.py`, `OfflineCopy`.
 - `kb/resources.py --db`: one named SQLite file. State: `not built`. When this file is not the present writer, standard error and `copy` of each reply name the unread store. Test: `tests/test_resources.py`.
 - `kb/local_ui.py`: the catalogue of the project, as the knowledge server. It takes no `--db`. State: as each tool.
@@ -57,6 +57,7 @@ States: `works` gives the same records as the file, `refused` gives an error tha
 - `kb/search_index.py`, `kb/vector_index.py`, `kb/rule_search.py`: word, vector and rule indexes of a file. State: `not built`.
 - `kb/export_entities.py`, `kb/compare_sources.py`, `kb/gaps.py`, `kb/links.py`: reports of one file. State: `not built`.
 - `skills/knowledge-search/c4_review.py`: a review of one file. State: `not built`.
+- `kb/server_admin.py`: `setup`, `backup` and `restore` of a server database, with `pg_dump` and `pg_restore`. No form for a file: copy the SQLite file. State: `works` for PostgreSQL. Test: `tests/test_server_admin.py`.
 - `benchmarks/server_search.py`: comparison of a file and a server. State: `works`.
 - `kb/benchmark.py`, the other commands of `benchmarks/`, `harness/benchmark/`: measurements on files. State: `not built`.
 - `installers/`: they register the server and leave `storage.json` with the owner. State: no database access.

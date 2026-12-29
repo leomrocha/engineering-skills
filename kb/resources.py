@@ -397,9 +397,10 @@ def storage_command(a):
            'permitted_age_hours':int(a.permitted_age_hours) if a.permitted_age_hours is not None and a.permitted_age_hours%1==0 else a.permitted_age_hours}
     entry={name:value for name,value in given.items() if value is not None}
     if a.action in ('show','check'):
-        require(not entry and not a.save,a.action+' takes --kb, --config and --data-root only')
+        named=entry.pop('profile',None) if a.action=='check' and not a.kb else None
+        require(not entry and not a.save,a.action+' takes --kb, --config and --data-root only'+('' if a.action=='show' else ', or --profile without --kb'))
         from mcp_catalog import storage_report
-        return storage_report(a.config,a.data_root,current_project(),kb=a.kb,check=a.action=='check')
+        return storage_report(a.config,a.data_root,current_project(),kb=a.kb,check=a.action=='check',profile=named)
     require(a.kb,a.action+' requires --kb')
     if a.action=='accept':
         require(not entry,'accept takes --kb, --save, --config and --data-root only')

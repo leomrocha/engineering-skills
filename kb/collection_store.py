@@ -34,7 +34,8 @@ PERMITTED_AGE_HOURS = 168       # one week, for each use
 PROFILE_DEFAULTS = dict(port=5432, schema='engineering_skills', sslmode='verify-full', connect_seconds=10, statement_seconds=30, rest_seconds=20,
                         lock_seconds=1200, repeat_seconds=0.4, test_first_seconds=1, test_most_seconds=60)
 SECONDS = ('connect_seconds', 'statement_seconds', 'rest_seconds', 'lock_seconds', 'repeat_seconds', 'test_first_seconds', 'test_most_seconds')
-PROFILE_FIELDS = {'host', 'database', 'user', 'sslrootcert', 'password', *PROFILE_DEFAULTS}
+PROFILE_FIELDS = {'host', 'database', 'user', 'sslrootcert', 'password', 'programs', *PROFILE_DEFAULTS}
+PROGRAMS = ('pg_dump', 'pg_restore')      # the programs that kb/server_admin.py starts
 TLS_MODES = ('disable', 'allow', 'prefer', 'require', 'verify-ca', 'verify-full')
 PLAIN_MODES = TLS_MODES[:3]     # the connection can stay without TLS, so the address must be on this computer
 RECEIPT = 'engineering-skills-offline-copy'
@@ -493,6 +494,9 @@ def profile_fault(name, item):
     if secret is not None and not (isinstance(secret, dict) and len(secret) == 1 and secret.keys() <= {'file', 'env'}
                                    and all(map(_text, secret.values()))):
         return f'profile {name}: password must be {{"file": PATH}} or {{"env": NAME}}, and never the password itself'
+    programs = row.get('programs', {})
+    if not isinstance(programs, dict) or programs.keys() - set(PROGRAMS) or not all(isinstance(words, list) and words and all(map(_text, words)) for words in programs.values()):
+        return f'profile {name}: programs must give a list of words for ' + ' and '.join(PROGRAMS)
     return None
 
 

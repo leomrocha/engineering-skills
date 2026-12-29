@@ -146,6 +146,55 @@ A project reads its collections from SQLite files. A project without `.engineeri
 
 5. **Prepare the server.**
 
+   This procedure starts with an empty PostgreSQL 19 server, for example a container on this computer, and ends with the first shared search. It needs the address of the server, the name of an administrator role, and a file with the password of this role.
+
+   a. Write one password file for each new role, with the mode 600. Then write the profiles. `database` of the profile `admin` is a present database of the server. The profiles `team` and `readers` name the new database and the new roles. The server refuses the name of a role that starts with `pg_`.
+
+   ```json
+   {"version": 1, "profiles": {
+     "admin": {"host": "127.0.0.1", "port": 5432, "sslmode": "disable", "database": "postgres", "user": "postgres", "password": {"file": "admin.password"}},
+     "team": {"host": "127.0.0.1", "port": 5432, "sslmode": "disable", "database": "team_knowledge", "user": "team_writer", "password": {"file": "team.password"}},
+     "readers": {"host": "127.0.0.1", "port": 5432, "sslmode": "disable", "database": "team_knowledge", "user": "team_reader", "password": {"file": "readers.password"}}}}
+   ```
+
+   A relative path starts at the folder of `postgresql.json`. `sslmode` `disable` is for a server on this computer only. For another computer, leave `sslmode` out and name `sslrootcert`.
+
+   b. Read the SQL, then run it. The first command changes nothing. `--save` runs the same statements.
+
+   ```sh
+   uv run --extra postgresql python -B kb/server_admin.py setup --profile admin --kind knowledge --writer team --reader readers
+   uv run --extra postgresql python -B kb/server_admin.py setup --profile admin --kind knowledge --writer team --reader readers --save
+   ```
+
+   `setup` makes the absent roles, the database, the extensions `fuzzystrmatch` and `vector` when the server has them, the schema of the profile and the table `kb_database`. It removes the right `CONNECT` of `PUBLIC` on this database and gives it to the named roles. The role of `--writer` owns the tables and gets `CREATE` on the database. `statements` names each absent part only, so a repeated call continues an interrupted one. `password_of_profile` names the profile whose password the new role gets, and the reply shows no password. A present role keeps its password. On a present database, a role that connected with the right of `PUBLIC` only loses this right: name its profile with `--reader`. The administrator needs the rights to create roles and databases. Both extensions are optional: `extensions_not_available` names an extension that the server does not have, and `extensions_without_right` one that a superuser must install (`CREATE EXTENSION vector` in the new database).
+
+   `--kind work` makes a database for operational data (tasks, messages, queues). Give it its own database and its own roles.
+
+   c. Load a knowledge base, and give the reader its right. `--grant` takes the name of the role.
+
+   ```sh
+   uv run --extra postgresql python -B kb/collection_load.py switch --kb software-engineering --profile team --to postgresql --grant team_reader --save
+   ```
+
+   d. Check the server, select the collection in the project of a reader, and search.
+
+   ```sh
+   uv run --extra postgresql python -B kb/resources.py storage check --profile readers
+   uv run --extra postgresql python -B kb/resources.py storage set --kb software-engineering --route postgresql --profile readers --save
+   uv run --extra postgresql python -B scripts/eng_sk.py recall "limit of open connections" --source knowledge
+   ```
+
+   `storage check` gives `servers`, one entry for each profile of the checked aliases. `--profile NAME` checks one profile without a route.
+
+   - `database`: `kind`, `version`, the version that this program knows, the size and the time of the last backup. A null `version` means that a program without this table made the database.
+   - `collections`: the revision, the size, the version of the layer, and the profiles that can read and write. `others` counts the roles without a profile. `layer_version` is null for a role without the right to read it. The list holds the collections that this role can see.
+   - `extensions`: the installed and the available version. `connections`: the open lines and the lowest limit that holds for this role. `rights` holds the rights of this role. `roles` holds the profiles that can connect, and `public_connect` is true when each role of the server can connect.
+   - No text names a role: a profile stands for its role. A fault gives `cause` and `reason`.
+
+   A changed password needs no new start: each connection reads the password file.
+
+   The tables of a collection:
+
    `kb/collection_load.py` loads the server. Another program can load it with the same tables. The schema of the profile holds `kb_collection(collection_id text PRIMARY KEY, schema_name text NOT NULL, revision text NOT NULL, title text)`. One schema holds one collection, with the tables `source_document`, `document_edition`, `document_section`, `source_statement`, `src_source_passage`, `kb_fact` and `term_alias` of the SQLite form. The table `kb_search_text(kind, id, field, text)` holds the normalized text of each searchable column, with the texts of the word index of a file. Without it exact reads work and a search is `incomplete`. With these four columns only, a search gives the complete result, and each call builds its word index in temporary tables. The next `load` of `kb/collection_load.py` gives such a collection the stored word index below.
 
    - `statement`: the fields `statement_id`, `statement_text`, `statement_kind`, `scope`, `limits`, `alias` (each label of `term_alias`) and `subject` (each name of its subjects).
@@ -270,7 +319,7 @@ A project reads its collections from SQLite files. A project without `.engineeri
    uv run --extra postgresql python -B kb/resources.py storage accept --kb software-engineering --save
    ```
 
-   The state stands in the folder `engineering-skills/storage` of `XDG_STATE_HOME` (default `~/.local/state`), with the mode 600. It holds no address and no role. A runtime of an earlier version refuses a `storage.json` with `permitted_age_hours` and a profile with `test_first_seconds`, `test_most_seconds`, `lock_seconds`, `repeat_seconds` or `rest_seconds`: remove these keys before a return to it.
+   The state stands in the folder `engineering-skills/storage` of `XDG_STATE_HOME` (default `~/.local/state`), with the mode 600. It holds no address and no role. A runtime of an earlier version refuses a `storage.json` with `permitted_age_hours` and a profile with `test_first_seconds`, `test_most_seconds`, `lock_seconds`, `repeat_seconds`, `rest_seconds` or `programs`: remove these keys before a return to it.
 
 
 11. **Publish selected records to a shared collection.**
@@ -369,6 +418,26 @@ A project reads its collections from SQLite files. A project without `.engineeri
    After `switch` and `refresh --to`, a project can hold two files of one collection: the earlier file and the offline copy. The server is the writer. The knowledge server reads `offline_copy` only, and only for the causes of item 3. No program selects the earlier file by itself, and no command changes it.
 
    `--lock-seconds N` of the commands `kb/ontology.py`, `kb/row_write.py`, `kb/media_reference.py`, `kb/catalog.py`, `kb/knowledge.py`, `kb/index_structures.py`, `kb/merge_entities.py` and `kb/ingest_loop.py` limits the wait for the lock of another program on the file. The default is 1200, and 0 sets no limit.
+
+
+15. **Make a backup and restore it.**
+
+   ```sh
+   uv run --extra postgresql python -B kb/server_admin.py backup --profile team --to backups/team_knowledge.dump
+   uv run --extra postgresql python -B kb/server_admin.py restore --profile team_copy --from backups/team_knowledge.dump
+   uv run --extra postgresql python -B kb/server_admin.py restore --profile team_copy --from backups/team_knowledge.dump --save
+   ```
+
+   `backup` runs `pg_dump` with the role that owns the tables. The archive holds the schema of the profile and the schema of each collection, also of a retired one: the records, the history, the rights and the row rules at one moment. The reply names the revision of each collection. The file gets the mode 600, and no backup replaces a file. The archive holds no role, no password and no other database.
+
+   `restore` runs `pg_restore` in one transaction. It takes a new database: write its profile, then run `setup` with the same readers. A role that the rights of the archive name must exist on the server; `absent_roles` of a refused restore names the absent ones. A fault leaves the database empty, with its kind. Run `setup` again then, because the readers lost the right on `kb_database`. The restored database has another identity: a project that used the first one runs `storage accept`.
+
+   A program with an earlier major version than the server refuses the work. The field `programs` of the profile names the two programs, each one as a list of words. The commands give the connection in the variables `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, `PGPASSWORD`, `PGSSLMODE` and `PGSSLROOTCERT`, and the archive goes through standard output and standard input. A program in a container gets the variables that the list forwards. Without `PGHOST` it uses the socket of its own server:
+
+   ```json
+   "programs": {"pg_dump": ["docker", "exec", "-i", "-e", "PGUSER", "-e", "PGDATABASE", "-e", "PGPASSWORD", "CONTAINER", "pg_dump"],
+                "pg_restore": ["docker", "exec", "-i", "-e", "PGUSER", "-e", "PGDATABASE", "-e", "PGPASSWORD", "CONTAINER", "pg_restore"]}
+   ```
 
 ## Query several knowledge bases through one MCP server
 

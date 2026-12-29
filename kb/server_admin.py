@@ -1,0 +1,425 @@
+"""Administer the PostgreSQL server of a profile: set up a database, report its state, and make and restore a backup.
+
+Commands (one JSON object on stdout; each profile stands in the user file engineering-skills/postgresql.json):
+  setup    show the SQL for the roles, the database, its extensions and its rights. With --save run it. The reply names each
+           absent object only, so a repeated call continues an interrupted one
+  backup   write the schemas of the database into one archive file of pg_dump
+  restore  read such an archive into a database without a collection. Without --save show the content of the archive only
+
+A database holds one kind of data: knowledge (collections) or work (operational data). The table kb_database in the schema of the
+profile states the kind and the version, and kb/resources.py storage check reports both. The reply of setup names the roles and the
+database, because it is the SQL to read. No other reply names a host, a user or role, a database or a password.
+kb/RESOURCES.md, item "Prepare the server", gives the procedure.
+"""
+import argparse
+from contextlib import closing, suppress
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+import collection_store as store
+from collection_store import StoreFault
+
+KINDS = ('knowledge', 'work')
+VERSION = 1
+MARK = 'kb_database'
+EXTENSIONS = dict(knowledge=('fuzzystrmatch', 'vector'), work=())        # optional: a server without one of them works too
+TABLE = """CREATE TABLE {0}.kb_database(one boolean PRIMARY KEY DEFAULT true CHECK (one), kind text NOT NULL CHECK (kind IN ('knowledge', 'work')),
+  version integer NOT NULL, backup_at timestamptz)"""
+
+
+def session_for(profile, **changes):
+    """A connection that can write. A refused statement names the right that an administrator needs."""
+    from postgres_writer import WriteSession
+
+    class AdminSession(WriteSession):
+        def fault(self, error):
+            if getattr(error, 'sqlstate', None) == '42501':
+                return StoreFault('permission', f"the identity of profile {self.profile['name']} has no right for a statement of this command. setup needs a role that "
+                                                'can create roles and databases, and backup and restore need the owner of the tables')
+            return super().fault(error)
+
+    return closing(AdminSession({**profile, **changes}, None))
+
+
+# The kind and the version of a database
+
+def database_row(session):
+    """dict(kind, version, backup_at) of the database, or None when it holds no table of this package.
+
+    A database of an earlier program holds collections and states nothing: its version is None. kind is None without the right to read it."""
+    from postgres_writer import form, quoted
+    schema = session.profile['schema']
+    held = {row['name']: row['readable'] for row in session.run(
+        "SELECT c.relname::text AS name, has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT') AS readable FROM pg_class c "
+        'JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relname IN (%s,%s)', [schema, MARK, 'kb_collection'])}
+    if MARK in held:
+        rows = session.run(form('SELECT kind,version,backup_at FROM {}.kb_database', quoted(schema))) if held[MARK] else []
+        return rows[0] if rows else dict(kind=None, version=None, backup_at=None)
+    return dict(kind='knowledge', version=None, backup_at=None) if 'kb_collection' in held else None
+
+
+def require_kind(session, kind):
+    """The row of the database. Another kind, or the version of a later program, gives a StoreFault."""
+    row, name = database_row(session), session.profile['name']
+    if row and row['kind'] is None:
+        raise StoreFault('permission', f'the identity of profile {name} has no right to read the kind of the database')
+    if row and row['kind'] != kind:
+        raise StoreFault('schema', f"the database of profile {name} holds {row['kind']} data, and this command writes {kind} data: use a profile with another database")
+    if row and (row['version'] or 0) > VERSION:
+        raise StoreFault('schema', f"the database of profile {name} has the version {row['version']}, and this program knows {VERSION}: use the later program")
+    return row
+
+
+def mark_statements(schema, kind):
+    from postgres_writer import form, quoted
+    from psycopg import sql
+    return [form(TABLE, quoted(schema)), form('INSERT INTO {}.kb_database(kind, version) VALUES ({}, {})', quoted(schema), sql.Literal(kind), sql.Literal(VERSION))]
+
+
+def mark(session, kind):
+    """State the kind in a database that does not state it. The caller holds a transaction or a lock."""
+    row = require_kind(session, kind)
+    if row is None or row['version'] is None:
+        for statement in mark_statements(session.profile['schema'], kind):
+            session.run(statement)
+
+
+# Setup
+
+def shared_place(profiles):
+    """The names of the server, the database and the schema that all profiles of one setup give."""
+    place = {tuple(profile[name] for name in ('host', 'port', 'database', 'schema')) for profile in profiles}
+    if len(place) != 1:
+        raise StoreFault('profile', 'the profiles of --writer and --reader must name one host, port, database and schema')
+    return place.pop()
+
+
+def setup(args):
+    """The statements that the server needs, in their order. With --save each one runs."""
+    from postgres_writer import form, quoted
+    from psycopg import sql
+    profiles = store.read_profiles()
+    admin, writer = (store.server_profile(name, profiles) for name in (args.profile, args.writer))
+    readers = [store.server_profile(name, profiles) for name in args.reader]
+    host, port, database, schema = shared_place([writer, *readers])
+    if (admin['host'], admin['port']) != (host, port):
+        raise StoreFault('profile', 'the profile of --profile must name the host and the port of the other profiles')
+    if admin['user'] in {profile['user'] for profile in (writer, *readers)}:
+        raise StoreFault('profile', 'the administrator is another role than the writer and the readers')
+    steps, there, row = [], {**admin, 'database': database}, None
+
+    def step(profile, session, statement, further=None, **more):
+        """Show a statement, and run it with --save. further: the end of the statement that holds a secret, so the reply leaves it out."""
+        steps.append(dict(profile=profile['name'], database=profile['database'], sql=statement.as_string(None), **more))
+        if args.save:
+            session.run(statement if further is None else statement + further)
+
+    with session_for(admin) as session, session.unlimited():
+        roles = {row['name'] for row in session.run('SELECT rolname::text AS name FROM pg_roles')}
+        for profile in (writer, *readers):
+            if profile['user'] in roles:
+                continue
+            roles.add(profile['user'])
+            text = form('CREATE ROLE {} LOGIN', quoted(profile['user']))
+            secret = store.profile_password(profile)
+            if secret is None:
+                step(admin, session, text)
+                continue
+            coded = session.db.pgconn.encrypt_password(secret.encode(), profile['user'].encode(), b'scram-sha-256').decode()
+            step(admin, session, text, form(' PASSWORD {}', sql.Literal(coded)), password_of_profile=profile['name'])
+        exists = bool(session.one('SELECT 1 FROM pg_database WHERE datname=%s', [database]))
+        if exists:
+            with session_for(there) as other:
+                row = database_row(other)
+                if row is None or row['kind'] is not None:
+                    require_kind(other, args.kind)
+            if row and row['kind'] is None:         # an administrator without the rights of a superuser: the owner of the tables reads the kind
+                with session_for(writer) as other:
+                    row = require_kind(other, args.kind)
+        else:
+            step(admin, session, form('CREATE DATABASE {}', quoted(database)))
+        given = {(row['role'], row['privilege']) for row in session.run(
+            "SELECT CASE a.grantee WHEN 0 THEN '' ELSE r.rolname::text END AS role, a.privilege_type AS privilege FROM pg_database d, "
+            "aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a LEFT JOIN pg_roles r ON r.oid=a.grantee WHERE d.datname=%s", [database])}
+        if ('', 'CONNECT') in given or not exists:
+            step(admin, session, form('REVOKE CONNECT ON DATABASE {} FROM PUBLIC', quoted(database)))
+        for profile, rights in ((writer, ('CONNECT', 'CREATE')), *((profile, ('CONNECT',)) for profile in readers)):
+            absent = [right for right in rights if (profile['user'], right) not in given]
+            if absent:
+                step(admin, session, form('GRANT {} ON DATABASE {} TO {}', sql.SQL(', ').join(map(sql.SQL, absent)), quoted(database), quoted(profile['user'])))
+        # A server lets a superuser alone install an extension without the mark trusted.
+        offered = {row['name']: row['permitted'] for row in session.run(
+            "SELECT e.name::text, v.trusted OR NOT v.superuser OR current_setting('is_superuser')='on' AS permitted FROM pg_available_extensions e "
+            'JOIN pg_available_extension_versions v ON v.name=e.name AND v.version=e.default_version WHERE e.name=ANY(%s)', [list(EXTENSIONS[args.kind])])}
+        available, installed = {name for name, permitted in offered.items() if permitted}, set()
+    if exists or args.save:
+        with session_for(there) as session:
+            installed = {row['name'] for row in session.run('SELECT extname::text AS name FROM pg_extension')}
+            for name in sorted(available - installed):
+                step(there, session, form('CREATE EXTENSION {}', quoted(name)))
+            present = bool(session.one('SELECT 1 FROM pg_namespace WHERE nspname=%s', [schema]))
+            granted = {row['name'] for row in session.run(
+                "SELECT r.rolname::text AS name FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace, pg_roles r WHERE n.nspname=%s AND c.relname=%s "
+                "AND r.rolname=ANY(%s) AND has_schema_privilege(r.oid, n.oid, 'USAGE') AND has_table_privilege(r.oid, c.oid, 'SELECT')",
+                [schema, MARK, [profile['user'] for profile in readers]])}
+    else:
+        for name in sorted(available):
+            step(there, None, form('CREATE EXTENSION {}', quoted(name)))
+        present, granted = False, set()
+    # The owner of the tables makes them, so the administrator needs no right of a superuser here.
+    own = [] if present else [form('CREATE SCHEMA {}', quoted(schema))]
+    own += mark_statements(schema, args.kind) if row is None or row['version'] is None else []
+    for profile in readers:
+        if profile['user'] not in granted:
+            own += [form('GRANT USAGE ON SCHEMA {} TO {}', quoted(schema), quoted(profile['user'])),
+                    form('GRANT SELECT ON {}.kb_database TO {}', quoted(schema), quoted(profile['user']))]
+    if own and args.save:
+        with session_for(writer) as session:
+            session.run('BEGIN')
+            for statement in own:
+                step(writer, session, statement)
+            session.run('COMMIT')
+    else:
+        for statement in own:
+            step(writer, None, statement)
+    return dict(status='complete' if args.save or not steps else 'planned', kind=args.kind, saved=args.save, statements=steps,
+                extensions_not_available=sorted(set(EXTENSIONS[args.kind]) - offered.keys()), extensions_without_right=sorted(offered.keys() - available - installed))
+
+
+# The report of storage check
+
+FACTS = """
+SELECT current_setting('server_version') AS server_version, pg_database_size(current_database()) AS size_bytes,
+  current_setting('max_connections')::integer AS most, d.datconnlimit AS database_most, r.rolconnlimit AS role_most,
+  (SELECT sum(numbackends)::integer FROM pg_stat_database) AS server_open, (SELECT numbackends FROM pg_stat_database WHERE datid=d.oid) AS database_open,
+  r.rolsuper AS superuser, r.rolcreaterole AS create_role, r.rolcreatedb AS create_database,
+  has_database_privilege(d.oid, 'CREATE') AS create_schema, has_database_privilege(d.oid, 'TEMP') AS temporary_tables,
+  EXISTS (SELECT 1 FROM aclexplode(coalesce(d.datacl, acldefault('d', d.datdba))) a WHERE a.grantee=0 AND a.privilege_type='CONNECT') AS public_connect
+FROM pg_database d, pg_roles r WHERE d.datname=current_database() AND r.rolname=current_user"""
+CONNECTED = """SELECT rolname::text AS name FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND has_database_privilege(oid, current_database(), 'CONNECT')"""
+# One row for each login role that can read a collection. A superuser reads each table, so the list leaves it out.
+READERS = """
+SELECT n.nspname::text AS schema_name, r.rolname::text AS name, pg_has_role(r.oid, n.nspowner, 'USAGE') OR
+  coalesce(has_table_privilege(r.oid, s.oid, 'UPDATE') AND has_table_privilege(r.oid, c.oid, 'INSERT'), false) AS writes
+FROM pg_namespace n JOIN pg_class c ON c.relnamespace=n.oid AND c.relname='source_statement'
+LEFT JOIN pg_class s ON s.relnamespace=n.oid AND s.relname='kb_state', pg_roles r
+WHERE n.nspname=ANY(%s) AND r.rolcanlogin AND NOT r.rolsuper AND has_schema_privilege(r.oid, n.oid, 'USAGE') AND has_table_privilege(r.oid, c.oid, 'SELECT')"""
+SIZES = """SELECT n.nspname::text AS schema_name, sum(pg_total_relation_size(c.oid))::bigint AS size_bytes FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE n.nspname=ANY(%s) AND c.relkind IN ('r', 'm') GROUP BY 1"""
+
+
+def server_report(name, profiles):
+    """The state of the database of one profile. A fault gives its cause, and no text names a role: profiles stand for their roles."""
+    try:
+        import postgres_store
+        profile = store.server_profile(name, profiles)
+        with closing(postgres_store.Session(dict(profile))) as session:
+            return dict(profile=name, cause=None, **server_state(session, profiles))
+    except StoreFault as fault:
+        return dict(profile=name, cause=fault.cause, reason=str(fault))
+
+
+def server_state(session, profiles):
+    from postgres_store import collection_rows
+    from postgres_writer import form, quoted
+    facts, row, schema = session.run(FACTS)[0], database_row(session), session.profile['schema']
+    place = lambda profile: [profile[field] for field in ('host', 'port', 'database')]
+    named = {name: profile['user'] for name, profile in profiles.items() if isinstance(profile, dict) and place(profile) == place(session.profile)}
+    profiles_of = lambda roles: dict(profiles=sorted(name for name, role in named.items() if role in roles), others=len(set(roles) - set(named.values())))
+    one = lambda query, values=None: next(iter((session.run(query, values) or [{}])[0].values()), None)
+    readable = lambda place, table: bool(one(
+        "SELECT has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+        'WHERE n.nspname=%s AND c.relname=%s', [place, table]))
+    collections = []
+    if readable(schema, 'kb_collection'):
+        listed = collection_rows(session)
+        schemas = [item['schema_name'] for item in listed]
+        rights, sizes = session.run(READERS, [schemas]), {item['schema_name']: item['size_bytes'] for item in session.run(SIZES, [schemas])}
+        for item in listed:
+            place_of = item['schema_name']
+            layer = one(form("SELECT content FROM {}.kb_origin WHERE kind='pragma' AND name='user_version'", quoted(place_of))) if readable(place_of, 'kb_origin') else None
+            collections.append(dict(collection=item['collection_id'], revision=item['revision'], layer_version=None if layer is None else int(layer), size_bytes=sizes.get(place_of),
+                                    readers=profiles_of([right['name'] for right in rights if right['schema_name'] == place_of]),
+                                    writers=profiles_of([right['name'] for right in rights if right['schema_name'] == place_of and right['writes']])))
+    installed = {item['name']: item for item in session.run('SELECT name::text, default_version AS available, installed_version AS installed FROM pg_available_extensions '
+                                                            'WHERE name=ANY(%s)', [sorted({name for names in EXTENSIONS.values() for name in names})])}
+    limits = [value for value in (facts['most'], facts['database_most'], facts['role_most']) if value >= 0]
+    return dict(server_version=facts['server_version'], database=dict(kind=row and row['kind'], version=row and row['version'], program_version=VERSION, size_bytes=facts['size_bytes'],
+                                                                      last_backup=row and row['backup_at'] and row['backup_at'].isoformat()),
+                extensions={name: dict(installed=installed[name]['installed'], available=installed[name]['available']) if name in installed else dict(installed=None, available=None)
+                            for name in EXTENSIONS['knowledge']},
+                connections=dict(database_open=facts['database_open'], server_open=facts['server_open'], limit=min(limits)),
+                rights={name: facts[name] for name in ('superuser', 'create_role', 'create_database', 'create_schema', 'temporary_tables')},
+                roles=dict(public_connect=facts['public_connect'], **profiles_of([item['name'] for item in session.run(CONNECTED)])), collections=collections)
+
+
+# Backup and restore
+
+def program(profile, name):
+    return list(profile.get('programs', {}).get(name, [name]))
+
+
+def run_program(profile, name, *arguments, **streams):
+    """Run pg_dump or pg_restore. The variables of libpq give the connection, so no argument holds the password."""
+    certificate, password = profile.get('sslrootcert'), store.profile_password(profile)
+    if certificate not in (None, 'system'):
+        certificate = str(store.profiles_file().parent / Path(certificate).expanduser())
+    values = dict(PGHOST=profile['host'], PGPORT=str(profile['port']), PGDATABASE=profile['database'], PGUSER=profile['user'], PGPASSWORD=password, PGSSLMODE=profile['sslmode'],
+                  PGSSLROOTCERT=certificate, PGGSSENCMODE='disable', PGAPPNAME='engineering-skills')
+    environment = {key: value for key, value in os.environ.items() if not key.startswith('PG')}
+    environment.update({key: value for key, value in values.items() if value is not None})
+    try:
+        done = subprocess.run([*program(profile, name), *arguments], env=environment, stderr=subprocess.PIPE, **{'stdin': subprocess.DEVNULL, 'stdout': subprocess.PIPE, **streams})
+    except OSError:
+        raise StoreFault('profile', f"this computer starts no program {name}: name it in the field programs of profile {profile['name']}") from None
+    if done.returncode:
+        error = done.stderr.decode(errors='replace')
+        fault = StoreFault('permission' if 'permission denied' in error else 'server', f'{name} ended with exit code {done.returncode}')
+        fault.more['detail'] = [re.sub(r'"[^"]*"', '"..."', line) for line in error.splitlines() if line.strip()]
+        absent = sorted(set(re.findall(r'role "([^"]+)" does not exist', error)))
+        if absent:
+            fault.more['absent_roles'] = absent         # the owner of the archive needs these names: setup makes the roles
+        raise fault
+    return done.stdout
+
+
+def fitting_program(session, name):
+    """The version of the program. An earlier major version than the one of the server gives a StoreFault."""
+    found = re.search(rb'\) (\d+)(\S*)', run_program(session.profile, name, '--version'))
+    server = session.one('SHOW server_version')
+    if found is None or int(found[1]) < int(re.match(r'\d+', server)[0]):
+        raise StoreFault('profile', f"{name} has the version {(found[1] + found[2]).decode() if found else 'unknown'}, and the server {server}: name a program of the server version "
+                                    f"in the field programs of profile {session.profile['name']}")
+    return (found[1] + found[2]).decode()
+
+
+def archived(profile, archive, table):
+    """The rows of one list of the schema of the profile in an archive, without a connection."""
+    with archive.open('rb') as source:
+        text = run_program(profile, 'pg_restore', '--data-only', '--schema=' + profile['schema'], '--table=' + table, '--file=-', stdin=source).decode()
+    found = re.search(r'^COPY .*?\((.*?)\) FROM stdin;\n(.*?)^\\\.$', text, re.M | re.S)
+    return [dict(zip(found[1].split(', '), line.split('\t'))) for line in found[2].splitlines()] if found else []
+
+
+def backup(args):
+    from postgres_store import collection_rows
+    from postgres_writer import form, quoted
+    profile, target = store.server_profile(args.profile, store.read_profiles()), args.to.absolute()
+    if target.exists() or not target.parent.is_dir():
+        raise StoreFault('absent' if not target.parent.is_dir() else 'writer', f"{target.name}: {'the folder is absent' if not target.parent.is_dir() else 'the file exists, and no backup replaces it'}")
+    part = target.with_name(target.name + '.part')
+    with session_for(profile) as session, session.unlimited():
+        version, row = fitting_program(session, 'pg_dump'), database_row(session)
+        if row is None:
+            raise StoreFault('absent', f'the database of profile {args.profile} holds no table of this package')
+        require_kind(session, row['kind'])
+        if row['version'] is None:
+            session.run('BEGIN')
+            mark(session, row['kind'])
+            session.run('COMMIT')
+        # One snapshot gives the archive and the revisions of this reply.
+        session.run('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        session.run('SET LOCAL idle_in_transaction_session_timeout=0')
+        schema, made = profile['schema'], session.one('SELECT now()')
+        tables = {name['name'] for name in session.run("SELECT relname::text AS name FROM pg_class WHERE relnamespace=(SELECT oid FROM pg_namespace WHERE nspname=%s)", [schema])}
+        collections = collection_rows(session) if 'kb_collection' in tables else []
+        schemas = [schema, *(item['name'] for item in session.run(form('SELECT schema_name AS name FROM {}.kb_copy ORDER BY 1', quoted(schema))))] if 'kb_copy' in tables else [schema]
+        limit = [f"--lock-wait-timeout={int(profile['lock_seconds'] * 1000)}"] if profile['lock_seconds'] else []
+        try:
+            with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as output:
+                run_program(profile, 'pg_dump', '--format=custom', '--no-password', '--snapshot=' + session.one('SELECT pg_export_snapshot()'), *limit,
+                            *('--schema="' + name.replace('"', '""') + '"' for name in schemas), stdout=output)
+                os.fsync(output.fileno())
+            if [item['kind'] for item in archived(profile, part, MARK)] != [row['kind']]:
+                raise StoreFault('server', 'pg_restore does not find the kind of the database in the new archive')
+            os.link(part, target)       # refuses a file that another program made during the backup
+        except FileExistsError:
+            raise StoreFault('writer', f'{target.name}: another backup writes this file, or the file exists') from None
+        except BaseException:
+            part.unlink(missing_ok=True)
+            raise
+        part.unlink()
+        session.run('COMMIT')
+        session.run(form('UPDATE {}.kb_database SET backup_at=%s', quoted(schema)), [made])
+    return dict(status='complete', kind=row['kind'], file=str(target), bytes=target.stat().st_size, made_at=made.isoformat(), program_version=version,
+                collections=[dict(collection=item['collection_id'], revision=item['revision']) for item in collections])
+
+
+def restore(args):
+    from postgres_store import collection_rows
+    from postgres_writer import form, quoted
+    profile, source = store.server_profile(args.profile, store.read_profiles()), args.source.absolute()
+    if not source.is_file():
+        raise StoreFault('absent', f'{source.name}: no regular file')
+    with session_for(profile) as session, session.unlimited():
+        version, schema = fitting_program(session, 'pg_restore'), profile['schema']
+        held = archived(profile, source, MARK)
+        if not held:
+            raise StoreFault('absent', f'{source.name} holds no database of this package in the schema of profile {args.profile}')
+        kind, layout = held[0]['kind'], int(held[0]['version'])
+        if layout > VERSION:
+            raise StoreFault('schema', f'{source.name} has the version {layout}, and this program knows {VERSION}: use the later program')
+        row = require_kind(session, kind)
+        if session.run('SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=%s AND c.relkind=%s AND c.relname<>%s', [schema, 'r', MARK]):
+            raise StoreFault('writer', f'the database of profile {args.profile} holds tables already: restore takes a new database of the command setup')
+        wanted = {item['collection_id']: item['revision'] for item in archived(profile, source, 'kb_collection')}
+        reply = dict(status='planned', kind=kind, version=layout, saved=args.save, program_version=version, collections=[
+            dict(collection=name, revision=revision) for name, revision in sorted(wanted.items())])
+        if not args.save:
+            return reply
+        # The archive holds this schema with its kind. DROP SCHEMA refuses a schema with another object.
+        session.run('BEGIN')
+        session.run(form('DROP TABLE IF EXISTS {}.kb_database', quoted(schema)))
+        session.run(form('DROP SCHEMA IF EXISTS {}', quoted(schema)))
+        session.run('COMMIT')
+        try:
+            with source.open('rb') as archive:
+                run_program(profile, 'pg_restore', '--single-transaction', '--exit-on-error', '--no-owner', '--no-password',
+                            "--dbname=dbname='" + re.sub(r"(['\\])", r'\\\1', profile['database']) + "'", stdin=archive)
+        except BaseException:
+            if row is not None:
+                with suppress(StoreFault):
+                    session.run('BEGIN')
+                    session.run(form('CREATE SCHEMA {}', quoted(schema)))
+                    for statement in mark_statements(schema, kind):
+                        session.run(statement)
+                    session.run('COMMIT')
+            raise
+        session.run('ANALYZE')
+        found = {item['collection_id']: item['revision'] for item in collection_rows(session)} if wanted else {}
+        if found != wanted or require_kind(session, kind)['version'] != layout:
+            raise StoreFault('server', 'the restored database differs from the lists of the archive')
+    return dict(reply, status='complete')
+
+
+def command_parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest='action', required=True)
+    save = dict(action='store_true', help='write; without it the command shows the plan only')
+    one = commands.add_parser('setup', help='make the roles, the database, its extensions and its rights')
+    one.add_argument('--profile', required=True, metavar='NAME', help='profile of the administrator, with a present database of the server')
+    one.add_argument('--kind', required=True, choices=KINDS, help='the one kind of data of the database')
+    one.add_argument('--writer', required=True, metavar='NAME', help='profile of the role that owns the tables; it names the database and the schema')
+    one.add_argument('--reader', action='append', default=[], metavar='NAME', help='profile of a role that can connect; repeatable')
+    one.add_argument('--save', **save)
+    one = commands.add_parser('backup', help='write the database into an archive of pg_dump')
+    one.add_argument('--profile', required=True, metavar='NAME', help='profile of the owner of the tables')
+    one.add_argument('--to', required=True, type=Path, metavar='FILE', help='new file')
+    one = commands.add_parser('restore', help='read an archive into a database without a collection')
+    one.add_argument('--profile', required=True, metavar='NAME', help='profile of the owner of the tables in the new database')
+    one.add_argument('--from', dest='source', required=True, type=Path, metavar='FILE')
+    one.add_argument('--save', **save)
+    return parser
+
+
+def main(argv=None):
+    from collection_load import answer
+    return answer(lambda args: (dict(setup=setup, backup=backup, restore=restore)[args.action](args), 0), command_parser().parse_args(argv))
+
+
+if __name__ == '__main__':
+    sys.exit(main())

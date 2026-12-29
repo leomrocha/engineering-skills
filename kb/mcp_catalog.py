@@ -1400,12 +1400,16 @@ def published_copy(info, databases):
         return {'copy': copy.public(), **named}     # another file replaced the open one
 
 
-def storage_report(config, data_root, project, *, kb=None, check=False):
+def storage_report(config, data_root, project, *, kb=None, check=False, profile=None):
     """The storage settings of a project and the copy of each alias. Without check the call opens no connection.
 
-    check opens each selected collection as a call of the server does."""
+    check opens each selected collection as a call of the server does, and servers gives the state of the database of each profile
+    (kb/server_admin.py). profile: only the database of this profile, also without a route."""
     storage = Storage(project, report=True)
     storage.test_now = check
+    if profile is not None:
+        from server_admin import server_report
+        return dict(settings=str(storage_file(project)) if storage.text is not None else None, collections=[], servers=[server_report(profile, storage.profiles)])
     configured, official = launch_paths(config, data_root)
     metadata = catalog_metadata(configured, official, project=project, compact=True, storage=storage)
     paths = metadata[1]
@@ -1435,8 +1439,11 @@ def storage_report(config, data_root, project, *, kb=None, check=False):
             rows.append(dict(kb=alias, collection=route.collection, route=route.route, profile=route.profile, source=route.source,
                              copy=public, passed_over=passed_over, **({'state': storage.report_state(alias)} if route.profile else {})))
     text = storage.settings.get('all_from')
+    named = sorted({row['profile'] for row in rows if row['profile']}) if check else []
+    if named:
+        from server_admin import server_report
     return dict(settings=str(storage_file(project)) if storage.text is not None else None, collections=rows,
-                **({'all_from': text, 'listed': check} if text else {}))
+                **({'servers': [server_report(name, storage.profiles) for name in named]} if named else {}), **({'all_from': text, 'listed': check} if text else {}))
 
 
 def accept_server(config, data_root, project, kb, *, save=False):
