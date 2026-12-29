@@ -444,6 +444,35 @@ class TaskTests(PiTests):
         self.assertEqual({row["toolName"] for row in receipts}, {"eng_sk_execute", "eng_sk_status", "eng_sk_recall", "eng_sk_stage"})
         self.assertTrue(all(row["isError"] for row in receipts))
 
+    def test_the_command_hook_warns_stops_and_asks(self):
+        # The package stands in the disposable project, so the rules of the command hook apply there.
+        for name in (pi_host.EXTENSION, *(f"harness/{name}" for name in ("command_hook.py", "command_check.py", "command_rules.json"))):
+            (self.host.project / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / name, self.host.project / name)
+        self.host.source = self.host.project
+
+        def push(ident):
+            return say("", ("bash", dict(command=f"git push; echo ran-{ident}")))
+
+        self.model.answers = [say("", ("bash", dict(command="git stash; echo ran-0"))), push(1), say("ok")]
+        warned, stopped = self.host.pi("go")["calls"]
+        self.assertIn("ran-0", warned["text"])
+        self.assertIn("WARNING of the command hook, rule `discard`", warned["text"])
+        self.assertTrue(stopped["error"])
+        self.assertIn("Name this command in your report", stopped["text"])
+        for confirm in (True, False):
+            with self.subTest(confirm):
+                self.model.answers = [push(1), push(2), say("ok")]
+                session = self.host.rpc(confirm=confirm)
+                session.send(type="prompt", message="go")
+                session.wait("agent_end")
+                session.close()
+                first, second = pi_host.results(session.events)
+                self.assertIn("run it once more", first["text"])
+                self.assertEqual((first["error"], len(session.asked)), (True, 1))
+                self.assertIn("ran-2" if confirm else "The owner refused this command", second["text"])
+                self.assertEqual("ran-2" in second["text"], confirm)
+
     def test_the_context_depends_on_the_prompt(self):
         done = self.host.pi("hello")
         self.assertEqual([row for row in pi_host.texts(self.model.seen[0]) if row[0] == "user"], [("user", "hello")])
