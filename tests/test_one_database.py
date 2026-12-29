@@ -494,7 +494,7 @@ class Program(unittest.TestCase):
         'harness/benchmark/suites/construction.py': 'an empty invented database', 'harness/benchmark/suites/_knowledge.py': 'a cache file',
         'harness/benchmark/suites/evidence.py': 'a PDF', 'harness/benchmark/suites/scale.py': 'an invented database of the run',
         'harness/benchmark/suites/existing.py': 'an invented database in memory', 'tools/improvement-loop/iteration_file.py': 'a JSON setting',
-        'scripts/package.py': 'the package archive'}
+        'scripts/package.py': 'the package archive', 'kb/server_admin.py': 'an archive of pg_dump'}
 
     def test_each_call_that_copies_a_file_has_a_reason(self):
         found = {str(path.relative_to(ROOT)) for folder in ('kb', 'harness', 'tools', 'scripts') for path in (ROOT / folder).rglob('*.py')
