@@ -195,10 +195,12 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue((ROOT / header["provenance_document"]).is_file())
         self.assertFalse((FOLDER / "OOPS-PROVENANCE.md").exists())
 
-    def test_class_without_superclass_is_open_work(self):
-        entry = next(c for c in self.checks["checks"] if c["id"] == "source.structure.class_without_superclass")
-        self.assertEqual(entry["kind"], "open_work")
-        self.assertNotIn("class_without_superclass", ontology.SOURCE_STRUCTURE)
+    def test_a_gap_of_the_class_tree_is_open_work(self):
+        for name in ("class_without_superclass", "class_outside_upper"):
+            entry = next(c for c in self.checks["checks"] if c["id"] == f"source.structure.{name}")
+            self.assertEqual(entry["kind"], "open_work")
+            self.assertNotIn(name, ontology.SOURCE_STRUCTURE)
+            self.assertIn(name, ontology.OPEN_WORK)
 
     def test_oops_ids_in_catalogue(self):
         oops = [c for c in self.checks["checks"] if c["kind"] == "oops"]

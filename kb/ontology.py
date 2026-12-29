@@ -86,7 +86,8 @@ Commands (JSON output). load and reason end with a full check of the file and ke
                              run the fixed check list of kb/checks.json and the checks.json of the KB folder and
                              write DIR/gate.json with the sections
                              source, open_work and derived. Each option value comes from checks.json; the input
-                             paths come from the parameters. class_without_superclass is open work: it fails no check.
+                             paths come from the parameters. class_without_superclass and class_outside_upper are
+                             open work: they fail no check.
                              Section source also holds one check per group of the checks of kind sql (gate_sql)
 
 Every command needs --db FILE. open_db opens the file. A write command inserts new rows and keeps the values of the
@@ -3116,7 +3117,7 @@ def schema_views(db):
 
 
 # Structure sets that list open work. They never change a status and never fail the gate.
-OPEN_WORK = ('class_without_superclass', 'open_list', 'unread_list', 'unchecked_restriction', 'invalid_date', 'pinned_rule_without_record')
+OPEN_WORK = ('class_without_superclass', 'class_outside_upper', 'open_list', 'unread_list', 'unchecked_restriction', 'invalid_date', 'pinned_rule_without_record')
 
 
 def _report(db, checks, done, open_):
@@ -3911,7 +3912,7 @@ def table_digests(db):
 # or rule records.
 SOURCE_STRUCTURE = ('entity_without_relation', 'property_without_domain',
                     'property_without_range', 'shared_canonical_label', 'declaration_property_with_domain',
-                    'property_axiom_on_non_property', 'entity_with_two_names', 'class_outside_upper',
+                    'property_axiom_on_non_property', 'entity_with_two_names',
                     'declaration_without_isdefinedby')
 DERIVED_STRUCTURE = ('type_from_domain_only', 'violation', 'superseded_rule_open', 'rule_filter_warning',
                      'owl2rl_stale', 'ungrounded_proof')
@@ -4300,8 +4301,11 @@ def gate(db_path, folder, inputs=None):
                 continue
             out['source'][group] = run('source', group, lambda group=group: gate_sql(source, checks, group))
         out['oops'] = run('oops', 'pitfalls', lambda: gate_oops(source, checks))
-        out['open_work'] = run('open_work', 'structure', lambda: {
-            name: value for name, value in structure(source, values['declaration'], values['upper']).items() if name in OPEN_WORK})
+        def open_work_record():
+            result = structure(source, values['declaration'], values['upper'])
+            sets = structure_sets(result, [name for name in OPEN_WORK if name in result or name == 'class_outside_upper'])
+            return {name: value for name, value in sets.items() if name in OPEN_WORK}
+        out['open_work'] = run('open_work', 'structure', open_work_record)
         if as_of is None:
             out['dated'] = run('gate', 'dated', lambda: undated_fields(db))
 

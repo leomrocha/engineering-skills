@@ -1662,13 +1662,14 @@ class GateTests(GateFixture, unittest.TestCase):
             self.assertIn(name, derived)
             self.assertNotIn(name, source)
         self.assertEqual(source['declaration_without_isdefinedby']['count'], 1)
-        self.assertIsNone(source['class_outside_upper']['count'])
         self.assertEqual(source['status'], 'INCOMPLETE')
         self.assertNotIn('class_without_superclass', source)
+        self.assertNotIn('class_outside_upper', source)
+        self.assertIsNone(out['open_work']['class_outside_upper']['count'])
         self.assertIn('class_without_superclass', out['open_work'])
         self.write_checks(declaration=[], upper=['ex:Node'])
         out = ontology.gate(self.db, self.out, self.inputs)
-        self.assertEqual(out['source']['structure']['class_outside_upper']['count'], 0)
+        self.assertEqual(out['open_work']['class_outside_upper']['count'], 0)
         self.assertIsNone(out['source']['structure']['declaration_without_isdefinedby']['count'])
 
     def test_quote_check_and_support_report_the_denominators_of_each_document(self):

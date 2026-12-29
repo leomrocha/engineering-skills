@@ -79,8 +79,8 @@
   },
   {
    "id": "source.structure.class_outside_upper",
-   "section": "source",
-   "kind": "gate",
+   "section": "open_work",
+   "kind": "open_work",
    "function": "structure",
    "set": "class_outside_upper"
   },
