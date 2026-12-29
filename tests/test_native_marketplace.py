@@ -700,3 +700,56 @@ class NativeMarketplace(unittest.TestCase):
                 json.dumps({'data_root':str(ROOT),'catalog':'extra.json'}))
             for cwd in (project, project_subdir):
                 self.assertEqual(verify(cwd, canonical | {'fixture'}), default_citation)
+
+
+class PostgresqlDriver(unittest.TestCase):
+    """The reply names the driver of the registered interpreter. No test starts an installation."""
+
+    def run_main(self, *options, fault=None):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from harness import local_models
+        from installers.native import build
+        self.asked = []
+        out, err, installed = io.StringIO(), io.StringIO(), []
+
+        def install(**options):
+            installed.append(options)
+            if fault:
+                raise ValueError(fault)
+
+        state = dict(driver=None if fault else '3.3.0', interpreter='/env/python', install='uv sync --extra postgresql')
+        with patch.object(build, 'build', return_value=dict(version='1')), patch.object(local_models, 'install_driver', install), \
+                patch.object(local_models, 'driver_state', lambda **options: self.asked.append(options) or state), patch.object(sys, 'argv', ['build.py', 'claude', '/new', *options]), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                build.main()
+                code = 0
+            except SystemExit as stop:
+                code = stop.code
+        self.assertEqual(json.loads(out.getvalue()), dict(version='1', postgresql=state))
+        return code, installed, err.getvalue()
+
+    def test_the_reply_names_the_driver_and_installs_it_on_request_only(self):
+        self.assertEqual(self.run_main(), (0, [], ''))
+        self.assertEqual(self.asked, [dict(root=ROOT)])
+        self.assertEqual(self.run_main('--postgresql'), (0, [dict(root=ROOT)], ''))
+        checkout = dict(root=Path('/checkout'), seconds=0)
+        self.assertEqual(self.run_main('--checkout', '/checkout', '--postgresql', '--postgresql-seconds', '0'), (0, [checkout], ''))
+        self.assertEqual(self.asked, [checkout])
+
+    def test_an_installed_plugin_names_its_checkout(self):
+        from installers.native import build
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            self.assertEqual(build.registered_checkout(source), ROOT)
+            file = source / 'plugins' / build.PACKAGE / '.mcp.json'
+            file.parent.mkdir(parents=True)
+            file.write_text(json.dumps(dict(mcpServers={'engineering-knowledge': dict(args=['run', '--project', '/checkout', 'python'])})))
+            self.assertEqual(build.registered_checkout(source), Path('/checkout'))
+
+    def test_a_failed_installation_of_the_driver_keeps_the_result_of_the_plugin(self):
+        code, installed, text = self.run_main('--postgresql', fault='no network')
+        self.assertEqual((code, installed), (2, [dict(root=ROOT)]))
+        self.assertIn('claude is complete, and the PostgreSQL driver is not installed: no network', text)

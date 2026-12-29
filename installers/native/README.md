@@ -64,6 +64,8 @@ For a dedicated session, pass `--session ID` to `installers/native/launch.py mcp
 
 The MCP registration launches the existing Python environment through `uv run --no-sync --offline --no-cache`. The launch uses no persistent uv cache or network package resolution. The MCP registration runs the current Engineering Skills checkout in place. Its launcher looks for a project runtime binding in the client’s current directory and its ancestors. A project binding selects the same common runtime for either client. Without a project binding, the launcher uses the official databases from the source checkout. Keep the source checkout accessible. Keep database and private edition permissions at their existing paths.
 
+Each reply of `build.py` holds `postgresql`: `driver` is the version of `psycopg` in the environment of the MCP registration, and `install` is the command that adds it. An empty `driver` has a `reason`. A project that reads a [collection on a PostgreSQL server](../../kb/RESOURCES.md#choose-the-storage-of-a-project) needs this driver. SQLite files need none. The option `--postgresql` runs the command `install` after the build or the installation. A failure of this command gives exit code 2 and keeps the plugin. Correct the named cause, and run the command `install`. `--postgresql-seconds` sets the time limit, and 0 sets no limit.
+
 ## Install or replace the local Claude Code plugin
 
 Register the marketplace once with `claude plugin marketplace add REGISTERED_SOURCE`. Build the candidate outside the checkout with the same `--marketplace-name`. For a package outside the checkout, `--checkout CHECKOUT` names the checkout whose launcher the plugin starts. Then run:

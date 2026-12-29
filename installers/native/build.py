@@ -616,6 +616,33 @@ def stop(signum, frame):
     raise Stopped(signal.Signals(signum))
 
 
+def registered_checkout(source, checkout=None):
+    """The checkout whose environment the MCP registration starts: `checkout`, or the one that the plugin of the marketplace names."""
+    if checkout is not None:
+        return checkout
+    try:
+        words = json.loads((source / 'plugins' / PACKAGE / '.mcp.json').read_text())['mcpServers']['engineering-knowledge']['args']
+        return Path(words[words.index('--project') + 1])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return ROOT
+
+
+def reply(result, root, install=False, seconds=None):
+    """Print the result with the state of the PostgreSQL driver. Return the reason when its requested installation failed.
+
+    A collection in a file needs no driver, so an absent driver changes no other result. seconds: a time limit, and 0 sets none."""
+    from harness.local_models import driver_state, install_driver
+
+    fault, options = None, dict(root=root, **({} if seconds is None else dict(seconds=seconds)))
+    if install:
+        try:
+            install_driver(**options)
+        except ValueError as exc:
+            fault = exc
+    print(json.dumps(dict(result, postgresql=driver_state(**options))))
+    return fault
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('host', choices=('codex', 'claude', 'install-codex', 'install-claude'))
@@ -630,6 +657,10 @@ def main():
     parser.add_argument("--prompt-hook", action=argparse.BooleanOptionalAction, default=None,
                         help="include prompt routing and the host callbacks (default: claude on, codex off)")
     parser.add_argument("--command-skills", action="store_true", help="bundle the separate Codex plugin command layout")
+    parser.add_argument("--postgresql", action="store_true",
+                        help="also install the driver of PostgreSQL into the environment that the MCP registration starts")
+    parser.add_argument("--postgresql-seconds", type=float, metavar="SECONDS",
+                        help="time limit for the test and for the installation of the driver; 0 sets no limit")
     startup = parser.add_mutually_exclusive_group()
     startup.add_argument("--session-hook", dest="session_hook", action="store_true",
                          help="include the Codex SessionStart layout for a qualified host")
@@ -654,22 +685,22 @@ def main():
             result = (replace_claude(args.destination, args.staged_marketplace, args.claude_home)
                       if args.staged_marketplace or args.restore
                       else install_claude(args.destination, args.claude_home))
-            print(json.dumps(result))
-            return
-        if args.host == "install-codex":
+        elif args.host == "install-codex":
             profile = args.codex_home or Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
             result = (replace_codex(args.destination, args.staged_marketplace, profile)
                       if args.staged_marketplace else install_codex(args.destination, profile))
-            print(json.dumps(result))
-            return
-        if args.checkout is not None and (args.host != 'claude'):
-            raise ValueError("--checkout applies to a Claude Code build")
-        if args.codex_home is not None or args.staged_marketplace is not None:
-            raise ValueError("--codex-home applies to install-codex; --staged-marketplace applies to an installation")
-        print(json.dumps(build(args.destination, args.host, actions=args.actions,
-                               prompt_hook=args.prompt_hook, command_skills=args.command_skills,
-                               session_hook=args.session_hook, marketplace_name=args.marketplace_name,
-                               checkout=args.checkout)))
+        else:
+            if args.checkout is not None and (args.host != 'claude'):
+                raise ValueError("--checkout applies to a Claude Code build")
+            if args.codex_home is not None or args.staged_marketplace is not None:
+                raise ValueError("--codex-home applies to install-codex; --staged-marketplace applies to an installation")
+            result = build(args.destination, args.host, actions=args.actions,
+                           prompt_hook=args.prompt_hook, command_skills=args.command_skills,
+                           session_hook=args.session_hook, marketplace_name=args.marketplace_name,
+                           checkout=args.checkout)
+        fault = reply(result, registered_checkout(args.destination, args.checkout), args.postgresql, args.postgresql_seconds)
+        if fault:
+            parser.exit(2, f'native plugin: {args.host} is complete, and the PostgreSQL driver is not installed: {fault}\n')
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         parser.exit(2, f'native plugin: {exc}\n')
     except Stopped as exc:
