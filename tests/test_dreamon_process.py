@@ -77,6 +77,19 @@ class OwnProcess(ProcessTest):
         self.assertEqual((done["id"], done["ended_by"]), (ident, "user_stop"))
         self.assertGreater(done["examined"], 3)
 
+    def test_a_run_for_one_finding_takes_the_answer_of_its_helper(self):
+        self.supply("a", "b")
+        self.limit(helper_seconds=5)
+        self.call("run", "--helpers", "0")
+        chosen = next(iter(self.rows().values()))["id"]
+        ident, _ = self.started(self.hook(f"/eng_sk_dreamon run --finding {chosen}"))
+        live = Store(self.root, session="live")
+        name, = self.wait(lambda: self.call("status", store=live)["helper_assignments"])
+        self.answer(self.call("review", "--assignment", name, store=live)["packet"], store=live)
+        done = self.wait(lambda: (row := self.last()) and row["id"] == ident and row["finished_at"] and row)
+        # The answer leaves items open. The run asks the next question and ends without a second answer.
+        self.assertEqual((done["examined"], done["ended_by"]), (2, "helpers_silent"))
+
     def test_a_second_run_names_the_present_one_and_the_user_can_stop_it(self):
         self.supply(*(f"finding {n}" for n in range(400)))
         ident, _ = self.started(self.hook("/eng_sk_dreamon run"))

@@ -326,6 +326,32 @@ def own_assignments(store, db, state):
         ORDER BY r.rowid DESC""", (receiver,)) if ident in waiting and not stops.get(run)))
 
 
+def answer_arrived(store, db, summary, result, seconds):
+    """Wait for an answer to the assignments of a run for one finding. Return False after a stop or `seconds`."""
+    wanted = {packet["assignment"] for part in (result, *result.get("iterations", ()))
+              for packet in part.get("pending_assignments", ())}
+    if not wanted or not seconds:
+        return False
+    summary.update(finished_at=None, ended_by=None, waits_for=len(wanted))
+    with db:
+        save_pass(db, summary)
+    end, ended = time.monotonic() + seconds, "helpers_silent"
+    while time.monotonic() < end:
+        state = store.snapshot()
+        if state.get("dreamon_stops", {}).get(summary["id"]):
+            ended = "user_stop"
+            break
+        if wanted & set(state.get("dreamon_advice", {})):
+            summary.pop("waits_for")
+            return True
+        time.sleep(0.5)
+    summary.pop("waits_for")
+    summary.update(finished_at=time.time(), ended_by=ended)
+    with db:
+        save_pass(db, summary)
+    return False
+
+
 def _request_of(row, *outcomes):
     return next((req for req in row.get("assistance") or () if req.get("outcome") in outcomes), None)
 
@@ -2769,11 +2795,15 @@ def command(root, args, *, manual=False, deliver=None, stop=None, automatic=Fals
                     summary = new_pass(ident, automatic, action, areas)
                     summary["started_by"] = dict(way="event" if automatic else "prompt" if own_process else "command",
                                                  session=store.session)
+                    wait_seconds = config.get("helper_seconds", HELPER_SECONDS) if own_process else 0
                     try:
-                        result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
-                                         ticket=ticket, selected=selected, host_available=host is not None, helpers=helpers,
-                                         summary=summary, fixes=numbers.get("--fixes", config.get("fixes", FIXES)),
-                                         wait_seconds=config.get("helper_seconds", HELPER_SECONDS) if own_process else 0)
+                        while True:
+                            result = execute(store, db, held, action, areas, automatic, config, deliver, limit, stop, captured,
+                                             ticket=ticket, selected=selected, host_available=host is not None, helpers=helpers,
+                                             summary=summary, fixes=numbers.get("--fixes", config.get("fixes", FIXES)),
+                                             wait_seconds=wait_seconds)
+                            if not selected or not answer_arrived(store, db, summary, result, wait_seconds):
+                                break
                     except Exception as error:
                         if action == "run":
                             fail_pass(db, summary, error)
