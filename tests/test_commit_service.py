@@ -147,6 +147,19 @@ class CommitServiceTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), review.base)
         self.assertEqual(service.validate_message(body, public_ids=[proof]), body)
 
+    def test_the_documented_storage_path_is_public_and_each_other_path_stays_private(self):
+        folder = ".engineering-skills"
+        path = folder + "/storage.json"
+        self.assertFalse(service.private(f"Read `{path}`."))
+        self.stage("owned.txt", f"Read `{path}`.\nThe file is {path}.\n")
+        service.review_index(self.root, allowed=["owned.txt"])
+        service.validate_message(f"docs(storage): describe {path}", root=self.root)
+        for text in (folder + "/private/a.json", folder + "/binding.json", path + ".bak", path + "/a", path + "-old", path + "../a",
+                     "_local" + "/storage.json", f"{path} and {folder}/data.json", "/Users/sample/" + path,
+                     f"{path} {self.root}/a", f"{path} AKIA" + "A" * 16):
+            with self.subTest(text=text), self.assertRaisesRegex(service.Refused, "private reference"):
+                service.validate_message("docs(storage): describe " + text, root=self.root)
+
     def test_private_candidate_preserves_index(self):
         self.stage("owned.txt", "++ see " + "_local" + "/private.md\n")
         before = self.git("ls-files", "--stage")

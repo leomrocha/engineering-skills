@@ -17,7 +17,8 @@ from urllib.parse import unquote
 
 SUBJECT = re.compile(r"(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([-\w.,/ ]+\))?!?: \S.*", re.ASCII)
 HASH = re.compile(r"(?<![a-fA-F0-9])[a-fA-F0-9]{40}(?:[a-fA-F0-9]{24})?(?![a-fA-F0-9])")
-PRIVATE = re.compile(r"(?<![\w/])(?:_local|\.engineering-skills|\.codex|\.aws)/[\w./-]+")
+# The documents name the settings file storage.json of a project, so its generic path is public.
+PRIVATE = re.compile(r"(?<![\w/])(?:_local|\.engineering-skills(?!/storage\.json(?!\.*[\w/-]))|\.codex|\.aws)/[\w./-]+")
 LOCAL = re.compile(r"(?<![\w/])(?:~|/(?:home|Users|root|tmp|private)|[A-Za-z]:)/[\w./-]+")
 TMP = re.compile(r"(?<![\w/])tmp/[\w./-]+")
 SECRET = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|\bgh[pousr]_[A-Za-z0-9]{30,}|\bAKIA[0-9A-Z]{16}\b")
