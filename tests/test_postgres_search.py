@@ -74,6 +74,36 @@ class WithoutServer(unittest.TestCase):
             self.assertNotIn('sqlite3', names, name)
             self.assertFalse([node.lineno for node in ast.walk(tree) if isinstance(node, ast.Name) and node.id == 'sqlite3'], name)
 
+    def test_a_list_of_any_size_runs_side_by_side_in_groups_and_leaves_no_thread(self):
+        """One thread for each record stopped a reply with all records at the thread limit of the computer, and each later call of the process too."""
+        import postgres_store
+        reader, most, start = postgres_store.ServerReader.__new__(postgres_store.ServerReader), [], threading.Thread.start
+        before = threading.active_count()
+
+        def answer(asked, answers):
+            most.append(threading.active_count() - before)
+            answers.update({number: (query, None) for number, (query, _, _) in asked.items()})
+        reader.answer = answer
+        tasks = [lambda number=number: reader.fetch(f'{number}a') + reader.fetch(f'{number}b') for number in range(2 * postgres_store.SIDE_BY_SIDE + 5)]
+        wanted = [(f'{number}a{number}b', None) for number in range(len(tasks))]
+        self.assertEqual(reader.together(tasks), wanted)
+        self.assertLessEqual(max(most), postgres_store.SIDE_BY_SIDE)
+
+        def limited(thread):
+            if threading.active_count() - before >= 3:
+                raise RuntimeError("can't start new thread")
+            start(thread)
+        with mock.patch.object(threading.Thread, 'start', limited):
+            self.assertEqual(reader.together(tasks[:10]), wanted[:10])
+
+        def stopped(asked, answers):
+            raise postgres_store.Stopped()
+        reader.answer = stopped
+        with self.assertRaises(postgres_store.Stopped):
+            reader.together(tasks[:10])
+        self.assertIsNone(reader.turns)
+        self.assertEqual(threading.active_count(), before)
+
     def test_a_match_has_the_structure_of_the_word_index_of_a_file(self):
         found, phrases = postgres_search.parse_match('{title body} : ^"a b" AND ("c"* OR "d ""e""") NOT ("f")')
         self.assertEqual(found, ('AND', 0, ('NOT', ('OR', 1, 2), 3)))

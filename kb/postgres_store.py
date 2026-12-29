@@ -668,17 +668,26 @@ KIND_OF = {bool: 'bigint', int: 'bigint', float: 'float8', str: 'text', bytes: '
 CASE_TABLES = ('active_fact', 'list_gap', 'list_node')
 
 
+# The count of functions that ServerReader.together runs side by side. A longer list runs in several groups.
+SIDE_BY_SIDE = 1000
+
+
 class Turns:
     """The functions of ServerReader.together: which one waits with which statement, and the answer of each one."""
 
     def __init__(self, waiting, back, go):
         self.waiting, self.back, self.go, self.answers, self.own = waiting, back, go, {}, threading.local()
+        self.ended = None       # the error that ended the group
 
     def ask(self, query, values, handler):
+        if self.ended is not None:
+            raise self.ended
         number = self.own.number
         self.waiting[number] = query, values, handler
         self.back.release()
         self.go[number].acquire()
+        if self.ended is not None:
+            raise self.ended
         rows, error = self.answers.pop(number)
         if error is not None:
             raise error
@@ -914,35 +923,54 @@ class ServerReader:
         statements of all of them go to the server as one. One function runs at a time, so they share this reader as one after the other does."""
         if self.turns is not None or len(tasks) < 2:
             return [outcome_of(task) for task in tasks]
+        found = []
+        while len(found) < len(tasks):      # a computer starts a limited count of threads, and a request can ask for any count of records
+            found += self.side_by_side(tasks[len(found):len(found) + SIDE_BY_SIDE])
+        return found
+
+    def side_by_side(self, tasks):
+        """The outcomes of the first tasks, one thread for each. The list is shorter than tasks when the computer starts fewer threads."""
         found, waiting = [None] * len(tasks), {}
         back = threading.Semaphore(0)
+        self.turns = turns = Turns(waiting, back, [threading.Semaphore(0) for _ in tasks])
 
         def run(number):
-            self.turns.go[number].acquire()
-            self.turns.own.number = number
-            found[number] = outcome_of(tasks[number])
-            back.release()
-        self.turns = Turns(waiting, back, [threading.Semaphore(0) for _ in tasks])
-        threads = [threading.Thread(target=run, args=(number,), daemon=True) for number in range(len(tasks))]
+            turns.go[number].acquire()
+            if turns.ended is None:
+                turns.own.number = number
+                found[number] = outcome_of(tasks[number])
+                back.release()
+        threads = []
         try:
-            for thread in threads:
-                thread.start()
-            ready = range(len(tasks))
+            for number in range(len(tasks)):
+                thread = threading.Thread(target=run, args=(number,), daemon=True)
+                try:
+                    thread.start()
+                except RuntimeError:        # no further thread
+                    break
+                threads.append(thread)
+            ready = range(len(threads))
             while ready:
                 for number in ready:
-                    self.turns.go[number].release()
+                    turns.go[number].release()
                     back.acquire()
                 asked = dict(waiting)
                 waiting.clear()
-                turns, self.turns = self.turns, None
+                self.turns = None
                 try:
                     self.answer(asked, turns.answers)
                 finally:
                     self.turns = turns
                 ready = list(asked)
+        except BaseException as error:
+            turns.ended = error if isinstance(error, Exception) else Stopped()
+            for number, thread in enumerate(threads):
+                turns.go[number].release()
+                thread.join()
+            raise
         finally:
             self.turns = None
-        return found
+        return found[:len(threads)] or [outcome_of(tasks[0])]
 
     def answer(self, asked, answers):
         """Read the statements of {number: (statement, values, handler)}, each group of equal texts with one statement."""
