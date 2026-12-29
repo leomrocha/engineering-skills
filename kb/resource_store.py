@@ -138,11 +138,13 @@ def validate_discovery_layout(db, names):
     present={name for name in DISCOVERY_TABLES if name in names}
     if not present:
         return
-    require(present==set(DISCOVERY_TABLES),'incomplete discovery search schema')
-    sql=db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='discovery_fts'").fetchone()
-    server=sql[0] is None        # a server collection gives no text of a table, and kb/postgres_pages.py gives it the index and the triggers
+    # A server collection gives no text of a table, and kb/postgres_pages.py gives it the index and the triggers. A role without the right on one
+    # of its tables keeps the others.
+    server=db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='source_statement'").fetchone()[0] is None
+    require(server or present==set(DISCOVERY_TABLES),'incomplete discovery search schema')
+    sql=None if server else db.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='discovery_fts'").fetchone()
     for table,expected in DISCOVERY_COLUMNS.items():
-        if server and table=='discovery_fts': continue
+        if server and (table=='discovery_fts' or table not in present): continue
         actual=tuple(row[1] for row in db.execute(f'PRAGMA table_info({table})'))
         require(actual==expected,'unexpected discovery table columns: '+table)
     if server: return

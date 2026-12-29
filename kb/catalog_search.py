@@ -2371,6 +2371,15 @@ def search_bounded(databases,catalog,args,dispatch,records,providers,observe):
             state.update(kinds_not_supported=unread,reason='; '.join(filter(None,(state.get('reason'),
                 'the copy postgresql gives no records of the kinds '+', '.join(unread)+(', so '+', '.join(pages)+' selects no record' if pages else '')+
                 '. The route sqlite and an offline copy search them'))))
+        denied=sorted(kind for kind in info['_server'].denied_kinds if wants(kind)) if '_server' in info and not unsupported else []
+        if denied:
+            # A role gets the other kinds. The reply tells which kinds stay unread, and no count of them.
+            pages='discovery' in denied and sorted(filters.keys()-{'language'})
+            if pages or not len(ranking): complete=False
+            state.update(kinds_not_supported=sorted({*state.get('kinds_not_supported',()),*denied}),reason='; '.join(filter(None,(state.get('reason'),
+                'the role of the profile has no right to read the kinds '+', '.join(denied)+(', so '+', '.join(pages)+' selects no record' if pages else '')))))
+        if '_server' in info and wants('resource') and 'resource_detail' in info['_server'].hidden and not unsupported:
+            state['reason']='; '.join(filter(None,(state.get('reason'),'the role of the profile has no right to read resource_detail, so the search reads no words of a resource detail')))
         rules=count_rules(db)
         if rules!=0:
             state['rules']=rules

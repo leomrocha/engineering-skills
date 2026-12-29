@@ -7,7 +7,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -221,6 +223,28 @@ class Changes(PageCase):
         replies = self.place.ask([('get', dict(kb=EL, id=resource)), ('discovery_record', dict(kb=EL, source_id='manual', record_id='p2'))])[0]
         self.assertTrue(all(isinstance(reply, str) or 'ÉLÉVATION' not in json.dumps(reply, ensure_ascii=False) for reply in replies), replies)
 
+    def test_a_search_names_the_kinds_that_the_role_has_no_right_to_read(self):
+        """The other kinds answer. Without this statement the reply reads as a search of every kind."""
+        db, schema, reader = self.place.server.db, self.place.schema(EL), self.place.reader
+        ask = lambda *kinds: self.place.ask([('search_kbs', dict(sources=[EL], term='coupling', page_size=0, **(dict(kinds=list(kinds)) if kinds else {})))])[0][0]
+        found = {row['kind'] for row in ask()['matches']}
+        self.assertLessEqual({'discovery', 'media'}, found)
+        for table, kind in (('media_segment', 'media'), ('discovery_record', 'discovery'), ('resource_detail', None)):
+            with self.subTest(table=table):
+                db.execute(f'REVOKE SELECT ON {schema}.{table} FROM {reader}')
+                try:
+                    every, own, other = ask(), ask(kind or 'resource'), ask('statement')
+                finally:
+                    db.execute(f'GRANT SELECT ON {schema}.{table} TO {reader}')
+                state = every['sources'][0]
+                self.assertEqual({row['kind'] for row in every['matches']}, found - {kind})
+                self.assertIn(f'no right to read {"the kinds " + kind if kind else table}', state['reason'])
+                self.assertEqual(state.get('kinds_not_supported'), [kind] if kind else None)
+                if kind:
+                    self.assertEqual((own['matches'], own['sources'][0]['outcome'], own['sources'][0]['kinds_not_supported']), ([], 'incomplete', [kind]))
+                self.assertIsNone(other['sources'][0].get('reason'))
+        self.assertIsNone(ask()['sources'][0].get('reason'))
+
     def test_a_row_rule_on_the_details_hides_their_words_and_no_resource(self):
         db, schema, reader = self.place.server.db, self.place.schema(EL), self.place.reader
         rows = db.execute(f'SELECT resource_id, revision, property_name, property_value FROM {schema}.resource_detail ORDER BY 1, 2, 3').fetchall()
@@ -255,14 +279,18 @@ class Changes(PageCase):
 
     def test_no_question_opens_a_sqlite_database(self):
         """The words of a question come from the server, also for a letter with a diacritic."""
-        import mcp_catalog
-        import resources
-        project, opened = self.place.project, []
-        with patch.dict(os.environ, project.environment(**DRIVER), clear=True), mcp_catalog.coordinator(project.catalog, resources.query, project.data, project=project.root, warm_models=False) as (dispatch, *_):
-            with patch.object(sqlite3, 'connect', side_effect=lambda *args, **more: opened.append(args) or self.fail(args)):
-                for name, args in (('discover', dict(kb=EL, term='façade')), ('search_kbs', dict(sources=[EL], term='élévation', page_size=0)), ('discovery_record', dict(kb=EL, source_id='manual'))):
-                    self.assertTrue(dispatch('', name, args))
-        self.assertEqual(opened, [])
+        import test_postgres_search as search
+        project = self.place.project
+        calls = [('discover', dict(kb=EL, term='façade')), ('search_kbs', dict(sources=[EL], term='élévation', page_size=0)), ('discovery_record', dict(kb=EL, source_id='manual'))]
+        lines = [dict(jsonrpc='2.0', id=0, method='initialize', params=dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='test', version='1'))),
+                 dict(jsonrpc='2.0', method='notifications/initialized'),
+                 *(dict(jsonrpc='2.0', id=number, method='tools/call', params=dict(name=name, arguments=args)) for number, (name, args) in enumerate(calls, 1))]
+        done = subprocess.run([sys.executable, '-B', '-c', search.WATCHED, str(ROOT), 'mcp', *project.places()], cwd=project.root, env=project.environment(**DRIVER), text=True,
+                              input=''.join(json.dumps(line) + '\n' for line in lines), capture_output=True, timeout=fixture.LIMIT)
+        replies = [json.loads(line)['result'] for line in done.stdout.splitlines()][1:]
+        self.assertEqual([reply.get('isError', False) for reply in replies], [False] * len(calls), done.stdout[-3000:])
+        self.assertIn('p2', done.stdout)
+        self.assertEqual(re.findall(r'^opened (.*)$', done.stderr, re.M), [], done.stderr[-2000:])
 
     def test_a_writer_gives_the_tables_to_a_collection_of_an_earlier_program(self):
         db, schema = self.place.server.db, self.place.schema(EL)

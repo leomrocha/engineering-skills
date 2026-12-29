@@ -456,7 +456,8 @@ class Collection:
 
     def survey(self):
         """Set tools and layers, in the order of capabilities of kb/mcp_catalog.py, and unread_kinds, the kinds of records that the collection
-        of an earlier program holds and that no tool reads before its next load."""
+        of an earlier program holds and that no tool reads before its next load. denied_kinds holds the kinds with a table that the role has no
+        right to read."""
         import mcp_catalog
         held, self.tools = self.fields.keys(), ['statements', 'statement_source']
         cases = self.ontology and mcp_catalog.case_tables(held)
@@ -465,6 +466,7 @@ class Collection:
         asked = {kind: f'SELECT 1 FROM {FURTHER_KINDS[kind][0][0]}' for kind, read in further.items() if not read}
         if cases:
             asked['rule'] = "SELECT 1 FROM kb_inference_rule WHERE kind='case'"
+        self.denied_kinds = [kind for kind, (tables, *_) in FURTHER_KINDS.items() if set(tables) & self.hidden and set(tables) <= held | self.hidden]
         row = self.session.run('SELECT ' + ', '.join(f'EXISTS ({query}) AS {name}' for name, query in asked.items()))[0] if asked else {}
         self.unread_kinds = [kind for kind in asked if kind != 'rule' and row[kind]]
         if self.ontology:
