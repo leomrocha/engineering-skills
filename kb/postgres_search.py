@@ -405,6 +405,9 @@ def present_form(session, run, tables):
                                               [session.schema, table, column]) == 0
     words, rules, pages = lacks('kb_word_record', 'revision'), lacks('kb_rule_text', 'kind'), lacks('kb_page', 'letters')
     present_conditions(session, tables)
+    if not pages and postgres_pages.earlier_triggers(session):
+        postgres_pages.renew_resources(session, tables)
+        apply_rules(session, tables)
     if not (words or rules or pages):
         return False
     roles = session.run("SELECT DISTINCT CASE a.grantee WHEN 0 THEN 'PUBLIC' ELSE a.grantee::regrole::text END AS name FROM pg_class c JOIN pg_namespace n "

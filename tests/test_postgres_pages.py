@@ -22,6 +22,7 @@ import server_search  # noqa: E402
 import test_postgres_reasoning as reasoning  # noqa: E402
 import vector_index  # noqa: E402
 from server_search import EL, compared  # noqa: E402
+from word_rules import index_words  # noqa: E402
 
 DRIVER, REASON = reasoning.DRIVER, fixture.server_reason()
 TIME = '2026-01-01T00:00:00Z'
@@ -192,6 +193,8 @@ class Changes(PageCase):
         db, schema = self.place.server.db, self.place.schema(EL)
         for name, change in (('load', 'SELECT 1'), ('update', "UPDATE {0}.discovery_record SET content='A turnbuckle holds the wire.', title='Wires' WHERE discovery_id='p6'"),
                              ('delete', "DELETE FROM {0}.discovery_record WHERE discovery_id='p7'"), ('detail', "DELETE FROM {0}.resource_detail WHERE resource_id=(SELECT min(resource_id) FROM {0}.resource_detail)"),
+                             ('moved detail', "UPDATE {0}.resource_detail SET resource_id=(SELECT max(resource_id) FROM {0}.resource_revision), property_name='moved' "
+                              "WHERE (resource_id,revision,property_name)=(SELECT resource_id,revision,property_name FROM {0}.resource_detail ORDER BY 1,2,3 LIMIT 1)"),
                              ('statement', "UPDATE {0}.source_statement SET statement_text='The turnbuckle needs a check.' WHERE statement_id=(SELECT min(statement_id) FROM {0}.resource_revision)"),
                              ('truncate', 'TRUNCATE {0}.discovery_record'), ('no resource', 'TRUNCATE {0}.resource_revision CASCADE')):
             with self.subTest(name), db.transaction(force_rollback=True):
@@ -217,6 +220,49 @@ class Changes(PageCase):
             self.assertEqual(db.execute(f'SELECT count(*) FROM {schema}.kb_page WHERE record > 0').fetchone()[0], len(PAGES) - 1)
         replies = self.place.ask([('get', dict(kb=EL, id=resource)), ('discovery_record', dict(kb=EL, source_id='manual', record_id='p2'))])[0]
         self.assertTrue(all(isinstance(reply, str) or 'ÉLÉVATION' not in json.dumps(reply, ensure_ascii=False) for reply in replies), replies)
+
+    def test_a_row_rule_on_the_details_hides_their_words_and_no_resource(self):
+        db, schema, reader = self.place.server.db, self.place.schema(EL), self.place.reader
+        rows = db.execute(f'SELECT resource_id, revision, property_name, property_value FROM {schema}.resource_detail ORDER BY 1, 2, 3').fetchall()
+        others = db.execute(f"""SELECT string_agg(concat_ws(' ', r.resource_id, r.title, r.goal, r.scope, s.statement_text), ' ') FROM {schema}.resource_revision r
+            JOIN {schema}.source_statement s USING(statement_id)""").fetchone()[0]
+        words = lambda text: set(index_words(text.lower()))
+        (ident, revision, name, value), word = next((row, word) for row in rows for word in sorted(words(row[3])) if len(word) > 6 and word.isalpha()
+                                                    and word not in words(others) and not any(word in words(other[3]) for other in rows if other != row))
+        discover = lambda term: [row['id'] for row in self.place.ask([('discover', dict(kb=EL, term=term))])[0][0]['result']]
+        title, = db.execute(f'SELECT title FROM {schema}.resource_revision WHERE resource_id=%s AND revision=%s', [ident, revision]).fetchone()
+        self.assertEqual(discover(word), [ident])
+        db.execute(f"""ALTER TABLE {schema}.resource_detail ENABLE ROW LEVEL SECURITY; CREATE POLICY seen ON {schema}.resource_detail FOR SELECT TO {reader}
+            USING (NOT (resource_id='{ident}' AND revision={revision} AND property_name='{name}'))""")
+        self.addCleanup(db.execute, f'DROP POLICY seen ON {schema}.resource_detail; ALTER TABLE {schema}.resource_detail DISABLE ROW LEVEL SECURITY')
+        self.assertEqual(discover(word), [])
+        self.assertIn(ident, discover(title))       # the visible words still find it
+        with db.transaction():
+            db.execute(f'SET LOCAL ROLE {reader}')
+            self.assertEqual(db.execute(f'SELECT count(*) FROM {schema}.kb_page_word WHERE record < 0 OR word=%s', [word]).fetchone()[0], 0)
+            self.assertEqual(db.execute(f'SELECT count(*) FROM {schema}.kb_page WHERE record < 0').fetchone()[0], 0)
+
+    def test_a_writer_corrects_the_trigger_and_the_row_rule_of_an_earlier_program(self):
+        db, schema = self.place.server.db, self.place.schema(EL)
+        source = lambda: db.execute("SELECT prosrc FROM pg_proc WHERE proname='kb_resource_change' AND pronamespace=%s::regnamespace", [schema]).fetchone()[0]
+        present = source()
+        db.execute(f"CREATE OR REPLACE FUNCTION {schema}.kb_resource_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$; "
+                   f"DROP POLICY kb_visible ON {schema}.kb_page_word; CREATE POLICY kb_visible ON {schema}.kb_page_word FOR SELECT USING (true); DELETE FROM {schema}.kb_page_word WHERE record < 0")
+        self.place.load('load', EL, self.place.files[EL].with_suffix('.json'))
+        self.assertEqual(source(), present)
+        self.assertNotEqual(db.execute("SELECT qual FROM pg_policies WHERE schemaname=%s AND tablename='kb_page_word' AND policyname='kb_visible'", [schema]).fetchone()[0], 'true')
+        self.assertEqual(*self.refill())
+
+    def test_no_question_opens_a_sqlite_database(self):
+        """The words of a question come from the server, also for a letter with a diacritic."""
+        import mcp_catalog
+        import resources
+        project, opened = self.place.project, []
+        with patch.dict(os.environ, project.environment(**DRIVER), clear=True), mcp_catalog.coordinator(project.catalog, resources.query, project.data, project=project.root, warm_models=False) as (dispatch, *_):
+            with patch.object(sqlite3, 'connect', side_effect=lambda *args, **more: opened.append(args) or self.fail(args)):
+                for name, args in (('discover', dict(kb=EL, term='façade')), ('search_kbs', dict(sources=[EL], term='élévation', page_size=0)), ('discovery_record', dict(kb=EL, source_id='manual'))):
+                    self.assertTrue(dispatch('', name, args))
+        self.assertEqual(opened, [])
 
     def test_a_writer_gives_the_tables_to_a_collection_of_an_earlier_program(self):
         db, schema = self.place.server.db, self.place.schema(EL)
@@ -288,8 +334,12 @@ class WithoutServer(unittest.TestCase):
             found = [[] for _ in texts]
             for number, term in db.execute('SELECT doc, term FROM word ORDER BY doc, "offset"'):
                 found[number].append(term)
+        single, marks = postgres_pages.folds()       # kb_page_words folds the letters with these two lists
+        table = {**{ord(char): small for char, small in single.items()}, **dict.fromkeys(map(ord, marks))}
         for number, (text, words) in enumerate(zip(texts, found)):
-            self.assertEqual(postgres_pages.page_words(text), words, number)
+            self.assertEqual(index_words(text.translate(table)), words, number)
+            if text.isascii():
+                self.assertEqual(index_words(text.lower()), words, number)
 
     def test_the_character_pairs_stand_as_one_run_of_letters(self):
         self.assertEqual(postgres_pages.letters('ab bc cd xy'.split()), ' abcd xy')

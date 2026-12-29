@@ -6,14 +6,16 @@ the same words and the same BM25 values.
 
 kb_page_word holds each word of a page with its places, so a phrase needs no text. kb_page holds the count of the words of a page and the
 character pairs of ngram_text as one run of letters. Both tables also hold the words of a resource, with the negative number of its row. Triggers
-of the record tables write them, as the triggers of kb/discovery.sql write discovery_fts. A tsvector holds 256 places for a word and 16,383 for a text, so it does not fit here. kb/RESOURCES.md, section "Prepare the
-server", describes the tables.
+of the record tables write them, as the triggers of kb/discovery.sql write discovery_fts. The words of a resource come from three tables, so a
+role that a row rule or an absent right limits reads no stored words of a resource: ResourceIndex computes them from its visible rows. A tsvector
+holds 256 places for a word and 16,383 for a text, so it does not fit here. kb/RESOURCES.md, section "Prepare the server", describes the tables.
 """
 from functools import cache
+import re
 import sqlite3
 import unicodedata
 
-from postgres_search import END, WORD_LENGTH, ServerIndex, readable
+from postgres_search import END, WORD_LENGTH, ServerIndex, parse_match, readable
 from word_rules import index_words
 
 COLUMNS = ('title', 'metadata_text', 'content', 'ngram_text')
@@ -25,7 +27,8 @@ SOURCES = ('discovery_record', *RESOURCES)
 
 @cache
 def folds():
-    """({character: small form without its diacritic}, marks that stand in no word) of the tokenizer unicode61 with remove_diacritics 2.
+    """({character: small form without its diacritic}, marks that stand in no word) of the tokenizer unicode61 with remove_diacritics 2, for the
+    function kb_page_words that a writer gives to a collection. A reader asks the server for the words of a text.
 
     FTS5 itself gives the forms, because its tables come from another Unicode version than the ones of Python and of PostgreSQL."""
     db = sqlite3.connect(':memory:')
@@ -46,12 +49,6 @@ def folds():
         db.close()
 
 
-@cache
-def _table():
-    single, marks = folds()
-    return {**{ord(char): small for char, small in single.items()}, **dict.fromkeys(map(ord, marks))}
-
-
 def ranges(chars):
     """The characters as the inside of a bracket expression of a regular expression."""
     parts = []
@@ -64,11 +61,6 @@ def ranges(chars):
     return ''.join(text(first) + ('' if first == last else '-' + text(last)) for first, last in parts)
 
 
-def page_words(text):
-    """The words of a text, as the page index holds them."""
-    return index_words(text.translate(_table()))
-
-
 def letters(words):
     """The character pairs of ngram_text as one text: 'ab bc cd xy' gives 'abcd xy'. A word that is no pair stands between marks."""
     text, before = [], ''
@@ -79,6 +71,21 @@ def letters(words):
             text.append(word[1] if len(before) == 2 and before[1] == word[0] else ' ' + word)
         before = word
     return ''.join(text)
+
+
+# The five texts of each resource with their words, as rebuild_resource_index of kb/resource_store.py joins them.
+RESOURCE_WORDS = """SELECT -r.rowid AS record, c.number, WORDS(c.text) AS words FROM REVISION r JOIN STATEMENT s ON s.statement_id = r.statement_id
+      CROSS JOIN LATERAL (VALUES (0, r.title), (1, r.goal), (2, r.scope), (3, s.statement_text), (4, (SELECT string_agg(d.property_value, ' ' ORDER BY d.property_name)
+        FROM DETAIL d WHERE d.resource_id = r.resource_id AND d.revision = r.revision))) AS c(number, text)"""
+RESOURCE_SIZES = "SELECT record, sum(coalesce(cardinality(words), 0)) AS size, '' AS letters FROM part GROUP BY record"
+RESOURCE_PLACES = """SELECT left(w.word, WORD_LENGTH) AS word, p.record, count(*) AS weight, array_agg(((p.number << SHIFT) + w.place)::integer ORDER BY p.number, w.place) AS places
+    FROM part p CROSS JOIN LATERAL unnest(p.words) WITH ORDINALITY AS w(word, place) GROUP BY 1, 2"""
+
+
+def resource_words(words, revision, statement, detail):
+    """RESOURCE_WORDS with the names of the function and of the three tables, or with queries that give their rows."""
+    names = dict(WORDS=words, REVISION=revision, STATEMENT=statement, DETAIL=detail)
+    return re.sub('|'.join(names), lambda found: names[found[0]], RESOURCE_WORDS)
 
 
 TABLES = """
@@ -107,19 +114,17 @@ BEGIN
 END $$;
 CREATE FUNCTION {0}.kb_resource_add(resources text[]) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
-  WITH part AS MATERIALIZED (SELECT -r.rowid AS record, c.number, {0}.kb_page_words(c.text) AS words FROM {0}.resource_revision r
-      JOIN {0}.source_statement s ON s.statement_id = r.statement_id CROSS JOIN LATERAL (VALUES (0, r.title), (1, r.goal), (2, r.scope), (3, s.statement_text),
-        (4, (SELECT string_agg(d.property_value, ' ' ORDER BY d.property_name) FROM {0}.resource_detail d WHERE d.resource_id = r.resource_id AND d.revision = r.revision)))
-        AS c(number, text) WHERE resources IS NULL OR r.resource_id = ANY(resources)),
-    page AS (INSERT INTO {0}.kb_page(record, size, letters) SELECT record, sum(coalesce(cardinality(words), 0)), '' FROM part GROUP BY record)
-  INSERT INTO {0}.kb_page_word(word, record, weight, places) SELECT left(w.word, WORD_LENGTH), p.record, count(*), array_agg(((p.number << SHIFT) + w.place)::integer ORDER BY p.number, w.place)
-    FROM part p CROSS JOIN LATERAL unnest(p.words) WITH ORDINALITY AS w(word, place) GROUP BY 1, 2;
+  WITH part AS MATERIALIZED (""" + resource_words('{0}.kb_page_words', '{0}.resource_revision', '{0}.source_statement', '{0}.resource_detail') + """ WHERE resources IS NULL OR r.resource_id = ANY(resources)),
+    page AS (INSERT INTO {0}.kb_page(record, size, letters) """ + RESOURCE_SIZES + """)
+  INSERT INTO {0}.kb_page_word(word, record, weight, places) """ + RESOURCE_PLACES + """;
 END $$;
 CREATE FUNCTION {0}.kb_resource_change() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE resources text[]; gone bigint[];
 BEGIN
+  -- new_rows holds the removed rows of a DELETE. An UPDATE can move a row to another resource, so the resource of its earlier form changes too.
   IF TG_TABLE_NAME = 'source_statement' THEN
-    SELECT array_agg(DISTINCT r.resource_id) INTO resources FROM {0}.resource_revision r JOIN new_rows n ON n.statement_id = r.statement_id;
+    SELECT array_agg(DISTINCT r.resource_id) INTO resources FROM {0}.resource_revision r WHERE r.statement_id IN (SELECT statement_id FROM new_rows UNION SELECT statement_id FROM old_rows);
+  ELSIF TG_OP = 'UPDATE' THEN SELECT array_agg(resource_id) INTO resources FROM (SELECT resource_id FROM new_rows UNION SELECT resource_id FROM old_rows) AS n;
   ELSE SELECT array_agg(DISTINCT n.resource_id) INTO resources FROM new_rows n; END IF;
   IF resources IS NULL THEN RETURN NULL; END IF;
   SELECT array_agg(p.record) INTO gone FROM {0}.kb_page p WHERE p.record < 0 AND (p.record IN (SELECT -r.rowid FROM {0}.resource_revision r WHERE r.resource_id = ANY(resources))
@@ -152,7 +157,7 @@ CREATE FUNCTION {0}.kb_pages_open() RETURNS boolean STABLE PARALLEL SAFE LANGUAG
   WHERE c.relnamespace = (SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = {1}) AND c.relname = ANY(ARRAY[SOURCES])
     AND (c.relkind NOT IN ('r', 'p') OR row_security_active(c.oid) OR NOT has_table_privilege(c.oid, 'SELECT'))) $$;"""
 RESOURCE_TRIGGERS = ''.join(f"""
-CREATE OR REPLACE TRIGGER kb_page_{event.lower()} AFTER {event} ON {{0}}.{table} REFERENCING {'OLD' if event == 'DELETE' else 'NEW'} TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION {{0}}.kb_resource_change();"""
+CREATE OR REPLACE TRIGGER kb_page_{event.lower()} AFTER {event} ON {{0}}.{table} REFERENCING {dict(INSERT='NEW TABLE AS new_rows', UPDATE='OLD TABLE AS old_rows NEW TABLE AS new_rows', DELETE='OLD TABLE AS new_rows')[event]} FOR EACH STATEMENT EXECUTE FUNCTION {{0}}.kb_resource_change();"""
                             for table in RESOURCES for event in ('INSERT', 'UPDATE', 'DELETE') if (table, event) not in (('source_statement', 'INSERT'), ('source_statement', 'DELETE'))) + '''
 CREATE OR REPLACE TRIGGER kb_page_truncate AFTER TRUNCATE ON {0}.resource_revision FOR EACH STATEMENT EXECUTE FUNCTION {0}.kb_page_none();'''
 TRIGGERS = """
@@ -164,9 +169,13 @@ CREATE OR REPLACE TRIGGER kb_page_truncate AFTER TRUNCATE ON {0}.discovery_recor
 
 def schema_text():
     """The tables and the functions of a new collection schema. {0} is the schema, and {1} its name as a text."""
+    return TABLES + functions_text()
+
+
+def functions_text():
     single, marks = folds()
     single = {char: small for char, small in single.items() if char > '\x7f'}         # lower() of the collation C gives the letters of ASCII
-    text = TABLES + FUNCTIONS
+    text = FUNCTIONS
     for name, value in (('FOLDED', ranges(''.join(single) + marks)), ('SINGLE', ''.join(single) + marks), ('SMALL', ''.join(single.values())), ('WORD_LENGTH', str(WORD_LENGTH)), ('SHIFT', str(SHIFT)),
                         ('SOURCES', ','.join(f"'{name}'" for name in SOURCES))):
         text = text.replace(name, value)
@@ -174,11 +183,10 @@ def schema_text():
 
 
 def visible(tables):
-    """{table: the condition of a row for a role that a row rule or an absent right limits}."""
-    page, resource = ('discovery_record', 'v.rowid = {0}.record'), ('resource_revision', 'v.rowid = -{0}.record AND EXISTS (SELECT 1 FROM {{0}}.source_statement s WHERE s.statement_id = v.statement_id)')
-    one = lambda name, condition, table: (f"(SELECT {readable(name)}) AND EXISTS (SELECT 1 FROM {{0}}.{name} v WHERE {condition.format(table)})" if name in tables else 'false')
-    seen = lambda table: f'CASE WHEN {table}.record < 0 THEN {one(*resource, table)} ELSE {one(*page, table)} END'
-    return {table: seen(table) for table in ('kb_page', 'kb_page_word')}
+    """{table: the condition of a row for a role that a row rule or an absent right limits}. Such a role reads the words of the visible pages and no words of
+    a resource, because one row can hold words of several rows of the record tables."""
+    seen = (f"(SELECT {readable('discovery_record')}) AND EXISTS (SELECT 1 FROM {{0}}.discovery_record v WHERE v.rowid = TABLE.record)" if 'discovery_record' in tables else 'false')
+    return {table: f'TABLE.record > 0 AND {seen}'.replace('TABLE', table) for table in ('kb_page', 'kb_page_word')}
 
 
 def fill_pages(session, tables):
@@ -198,6 +206,25 @@ def fill_pages(session, tables):
     session.run('ANALYZE kb_page, kb_page_word')
 
 
+def earlier_triggers(session):
+    """True for a collection whose trigger leaves the words of a moved row at its earlier resource, and whose row rule shows words of hidden rows."""
+    source = session.one("SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=%s AND p.proname='kb_resource_change'", [session.schema])
+    return source is not None and 'old_rows' not in source
+
+
+def renew_resources(session, tables):
+    """Give such a collection the present functions and triggers, and write the words of its resources again."""
+    from postgres_writer import form, quoted
+    from psycopg import sql
+    schema = quoted(session.schema)
+    session.run(form(functions_text().replace('CREATE FUNCTION', 'CREATE OR REPLACE FUNCTION'), schema, sql.Literal(session.schema)))
+    if set(RESOURCES) <= set(tables):
+        session.run(form(RESOURCE_TRIGGERS, schema))
+        session.run('DELETE FROM kb_page WHERE record < 0')
+        session.run('DELETE FROM kb_page_word WHERE record < 0')
+        session.run('SELECT kb_resource_add(NULL)')
+
+
 class PageIndex(ServerIndex):
     """discovery_fts of a server collection. held_records: the condition of its rows in the page tables."""
 
@@ -205,29 +232,46 @@ class PageIndex(ServerIndex):
 
     def __init__(self, reader, stored):
         """stored: no row rule limits this role."""
-        self.reader, self.place, self.stored, self.numbers, self.handler, self.word = reader, '', stored, None, None, 'kb_page_word'
-        self.totals, self.held, self.translated, self.relations = {}, {}, {}, {}
+        self.reader, self.place, self.stored, self.numbers, self.handler = reader, '', stored, None, None
+        self.word, self.page = self.read_tables()
+        self.totals, self.held, self.translated, self.relations, self.words = {}, {}, {}, {}, {}
         self.vocabulary, self.scored = None, True
-        self.size_of = {False: f'(SELECT record, size FROM kb_page WHERE {self.held_records})'}
+        self.size_of = {False: f'(SELECT record, size FROM {self.page} WHERE {self.held_records})'}
+
+    def read_tables(self):
+        """(words, sizes): the names of the tables, or queries that give their rows."""
+        return 'kb_page_word', 'kb_page'
+
+    def learn(self, texts):
+        """Keep the words of the texts of a match as the page index holds them. The server folds the letters, and an ASCII text needs no statement."""
+        self.words.update((text, index_words(text.lower())) for text in texts if text.isascii())
+        asked = [text for text in dict.fromkeys(texts) if text not in self.words]
+        if asked:
+            rows = self.run('SELECT kb_page_words(a.text) FROM unnest(%(texts)s::text[]) WITH ORDINALITY AS a(text, number) ORDER BY a.number', dict(texts=asked)).fetchall()
+            self.words.update(zip(asked, (row[0] for row in rows)))
+
+    def matched(self, text, runs, scored, name):
+        self.learn([phrase.text for phrase in parse_match(text, self.columns_named)[1]])
+        return super().matched(text, runs, scored, name)
 
     def total(self, runs=False):
         if runs not in self.totals:
-            self.totals[runs] = tuple(int(value or 0) for value in self.run(f'SELECT count(*), sum(size) FROM kb_page WHERE {self.held_records}').fetchone())
+            self.totals[runs] = tuple(int(value or 0) for value in self.run(f'SELECT count(*), sum(size) FROM {self.page} WHERE {self.held_records}').fetchone())
         return self.totals[runs]
 
     def held_rows(self, phrase, runs, name):
         return super().held_rows(phrase, runs or not self.scored, name)
 
     def single(self, phrase):
-        words = page_words(phrase.text)
+        words = self.words[phrase.text]
         return words[0][:WORD_LENGTH] if len(words) == 1 and not phrase.first and phrase.columns != (3,) else None
 
     def hold(self, phrases):
         super().hold(phrases, not self.scored)
-        asked = [phrase for phrase in phrases if (phrase, True) not in self.held and self.columns_named is COLUMNS and phrase.columns == (3,) and page_words(phrase.text)]
+        asked = [phrase for phrase in phrases if (phrase, True) not in self.held and self.columns_named is COLUMNS and phrase.columns == (3,) and self.words[phrase.text]]
         if self.scored or len(asked) < 2:
             return
-        rows = self.run(f'SELECT a.number, array_agg(p.record) FROM (SELECT record, letters FROM kb_page WHERE {self.held_records} OFFSET 0) AS p '
+        rows = self.run(f'SELECT a.number, array_agg(p.record) FROM (SELECT record, letters FROM {self.page} WHERE {self.held_records} OFFSET 0) AS p '
                         'JOIN unnest(%(texts)s::text[]) WITH ORDINALITY AS a(text, number) ON strpos(p.letters, a.text) > 0 GROUP BY 1',
                         dict(texts=[self.run_of(phrase) for phrase in asked])).fetchall()
         found = dict(rows)
@@ -235,10 +279,9 @@ class PageIndex(ServerIndex):
             records = found.get(number, [])
             self.held[phrase, True] = records, [float(self.weights[3])] * len(records)
 
-    @staticmethod
-    def run_of(phrase):
+    def run_of(self, phrase):
         """The character pairs of a phrase of ngram_text as a part of kb_page.letters."""
-        words = page_words(phrase.text)
+        words = self.words[phrase.text]
         return letters(words)[len(words[0]) == 2:]
 
     def part(self, phrase, name):       # held_rows asks for an unscored match with this name
@@ -246,7 +289,7 @@ class PageIndex(ServerIndex):
 
     def phrase(self, phrase, name):
         """(query with record and weight, its values) of the pages with a phrase. The places of its words follow each other in one column."""
-        words = [word[:WORD_LENGTH] for word in page_words(phrase.text)]
+        words = [word[:WORD_LENGTH] for word in self.words[phrase.text]]
         if not words:
             return 'SELECT NULL::bigint AS record, 0::float8 AS weight WHERE false', {}
         if self.columns_named is COLUMNS and phrase.columns == (3,):
@@ -255,18 +298,18 @@ class PageIndex(ServerIndex):
             values = {f'{name}_t': text}
             if self.scored:
                 values[f'{name}_c'] = '(?=' + ''.join(char if char.isalnum() or ord(char) > 127 else f'\\x{ord(char):02x}' for char in text) + ')'
-            return f'SELECT record, ({self.weights[3]} * {count})::float8 AS weight FROM kb_page WHERE {self.held_records} AND strpos(letters, %({name}_t)s) > 0', values
+            return f'SELECT record, ({self.weights[3]} * {count})::float8 AS weight FROM {self.page} WHERE {self.held_records} AND strpos(letters, %({name}_t)s) > 0', values
         values, aliases = {}, {}
         for place, word in enumerate(words[:-1] if phrase.begins else words):
             aliases.setdefault(word, (f'w{len(aliases)}', []))[1].append(place)
         if len(words) == 1 and not phrase.first:
             condition, values = self.one(words[0], phrase.begins, name)
-            return f'SELECT record, sum(weight)::float8 AS weight FROM kb_page_word WHERE {self.held_records} AND {condition} GROUP BY record', values
+            return f'SELECT record, sum(weight)::float8 AS weight FROM {self.word} WHERE {self.held_records} AND {condition} GROUP BY record', values
         tables, conditions = [], []
         for number, (word, (alias, places)) in enumerate(aliases.items()):
             values[f'{name}_{alias}'] = word
             own = f'{alias}.word = %({name}_{alias})s'
-            tables.append(f'kb_page_word {alias}' + (f' ON {alias}.record = w0.record AND {own}' if number else ''))
+            tables.append(f'{self.word} {alias}' + (f' ON {alias}.record = w0.record AND {own}' if number else ''))
             if not number:
                 first = f'w0.{self.held_records} AND {own}'
             conditions += [f's.place + {place} = ANY({alias}.places)' for place in places if number or place]
@@ -274,9 +317,9 @@ class PageIndex(ServerIndex):
             condition, more = self.one(words[-1], True, f'{name}_z')
             values.update(more)
             if not tables:
-                tables, first = [f'(SELECT record, unnest(places) AS place FROM kb_page_word WHERE {self.held_records} AND {condition}) w0'], 'true'
+                tables, first = [f'(SELECT record, unnest(places) AS place FROM {self.word} WHERE {self.held_records} AND {condition}) w0'], 'true'
             else:
-                conditions.append(f'EXISTS (SELECT 1 FROM kb_page_word z WHERE z.record = w0.record AND z.{condition.replace(" AND word", " AND z.word")} '
+                conditions.append(f'EXISTS (SELECT 1 FROM {self.word} z WHERE z.record = w0.record AND z.{condition.replace(" AND word", " AND z.word")} '
                                   f'AND s.place + {len(words) - 1} = ANY(z.places))')
         if phrase.first:
             conditions.append(f's.place & {2 ** SHIFT - 1} = 1')
@@ -294,3 +337,10 @@ class ResourceIndex(PageIndex):
     def __init__(self, reader, stored):
         super().__init__(reader, stored)
         self.source = f"(SELECT f.score AS rank, r.resource_id, r.revision FROM ({{}}) AS f JOIN {reader.relation('resource_revision', True)} r ON r.rowid = -f.rowid)"
+
+    def read_tables(self):
+        """A role with a row rule or an absent right gets the words of its visible rows. The stored words of a resource hold the words of its hidden rows too."""
+        if self.stored:
+            return super().read_tables()
+        part = resource_words('kb_page_words', *(self.reader.relation(name, True) for name in ('resource_revision', 'source_statement', 'resource_detail')))
+        return (f"(WITH part AS MATERIALIZED ({part}) {RESOURCE_PLACES.replace('WORD_LENGTH', str(WORD_LENGTH)).replace('SHIFT', str(SHIFT))})", f'(WITH part AS MATERIALIZED ({part}) {RESOURCE_SIZES})')
