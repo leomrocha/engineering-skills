@@ -77,7 +77,7 @@ class HostControls(unittest.TestCase):
         data = ""
         for key, operation in (("engineering-knowledge", "mcp"), ("engineering-actions", "actions")):
             args = ["run", "--offline", "--no-sync", "--no-cache", "--project", str(ROOT),
-                    "python", "-B", str(LAUNCH), operation]
+                    "python", "-B", str(ROOT / LAUNCH), operation]
             data += f'[mcp_servers."{key}"]\ncommand = "uv"\nargs = {json.dumps(args)}\n\n'
         self.project_config.write_text(data)
         return self.project_config.read_bytes()

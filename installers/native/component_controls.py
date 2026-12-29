@@ -667,7 +667,7 @@ def skill_edit(store, command, config_path, common, project_config):
 
 
 def owns_mcp(project, key, entry):
-    from .build import LAUNCH
+    from .build import LAUNCH, ROOT
 
     if not isinstance(entry, dict) or entry.keys() - {
         "command", "args", "enabled", "startup_timeout_sec", "tool_timeout_sec",
@@ -687,7 +687,7 @@ def owns_mcp(project, key, entry):
     return (entry.get("command") in {"uv", shutil.which("uv")} and isinstance(entry.get("command"), str)
             and isinstance(argv, list)
             and len(argv) == 10 and argv[0] == "run" and set(argv[1:4]) == flags
-            and argv[4:] == ["--project", str(LAUNCH.parents[2]), "python", "-B", str(LAUNCH), operation])
+            and argv[4:] == ["--project", str(ROOT), "python", "-B", str(ROOT / LAUNCH), operation])
 
 
 def mcp_edit(store, command, config_path, common, project_config):
