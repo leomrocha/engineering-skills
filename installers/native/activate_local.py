@@ -78,8 +78,8 @@ def skill_hash(files):
     return h.hexdigest()
 
 
-def launcher(root=ROOT):
-    return _native_launcher(root)
+def launcher(root=None):
+    return _native_launcher(ROOT if root is None else root)
 
 
 def _native_launcher(root):
