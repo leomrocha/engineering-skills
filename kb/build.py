@@ -10,6 +10,7 @@ Command: uv run python -B kb/build.py --db FILE --source-list FILE --out DIR --m
          [--cq-expect FILE] [--wait-for-reviewed-maps | --no-wait-for-reviewed-maps] [--language-check MODE]
          [--rerun STEP] [--recovery] [--locations N]
          kb/build.py locations --out DIR --form TEXT [--document ID] [--locations N] [--characters N]
+         kb/build.py meaning-batches --db FILE --out DIR
 The first four options are required. --db is the database file, --source-list the JSON Lines source list of
 kb/acquire.py, --out the output folder, --max-ocr-agents the largest count of PDF agents that run at the same time.
 --short-pdf-pages (default 4) is the page count of a short PDF and the maximum page count of a window (kb/EXTRACT.md).
@@ -1599,6 +1600,73 @@ def review_batches(out, db, attempt, rows, source_list=None, limits=(LOCATION_LI
     return batches
 
 
+def meaning_batches(out, db):
+    """The command meaning-batches: write OUT/work/meanings/batches/batch-N.json for each occurrence of the list
+    closure.ambiguous_occurrence, REVIEW_BATCH_SIZE occurrences in one file, in the order of the passages.
+
+    A file holds passages (passage ID to locator and complete text of the span, text null when no span map of OUT/spans/maps
+    names the passage), forms (form ID to written form, language and candidates: each current meaning of the form with its
+    entity and its definition) and occurrences (occurrence_id, passage_id, form_id, start_offset, end_offset, method). The agent
+    loads each occurrence with the fields of the file and a meaning_id, or with candidate_meaning_ids and review_reason.
+    Result: dict(occurrences, passages_without_text, batches)."""
+    out = Path(out)
+    wanted = [row[0] for row in check_lists(db, 'meanings', out)['lists']['closure.ambiguous_occurrence']]
+    with closing(ontology.open_db(db, 'read')) as connection:
+        ontology.use_as_of(connection, table_import.stated_as_of(db))
+        read = lambda sql, *key: connection.execute(sql, key).fetchall()
+        rows = sorted((read('SELECT passage_id,start_offset,occurrence_id,form_id,end_offset,method FROM src_entity_occurrence '
+                           'WHERE occurrence_id=?', key)[0] for key in wanted), key=lambda row: (row[0], row[1] or 0, row[2]))
+        located = {row[0]: read('SELECT locator,section_id FROM src_source_passage WHERE passage_id=?', row[0])[0] for row in rows}
+        forms = {}
+        for form in sorted({row[3] for row in rows}):
+            [(written, language)] = read('SELECT written_form,language FROM kb_lexical_form WHERE form_id=?', form)
+            forms[form] = dict(written_form=written, language=language, candidates=[
+                dict(zip(('meaning_id', 'entity_id', 'definition'), row)) for row in read(
+                    'SELECT DISTINCT m.meaning_id,m.entity_id,m.definition FROM kb_meaning_form mf JOIN current_meaning m '
+                    'USING(meaning_id) WHERE mf.form_id=? ORDER BY 1', form)])
+    texts, span_text = review_texts(out), {}
+    for source in sorted({section.removeprefix('sec:') for _, section in located.values()}):
+        map_file = out / 'spans' / 'maps' / f'{source}.json'
+        if 'doc:' + source not in texts or not map_file.is_file():
+            continue
+        text, items = passages.spans(*texts['doc:' + source])
+        mapping = json.loads(map_file.read_text(encoding='utf-8'))
+        for item in items:
+            if passage := passages.passage_of(mapping, item):
+                span_text[passage] = text[item['start']:item['end']]
+    folder = out / 'work' / 'meanings' / 'batches'
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob('batch-*.json'):     # an earlier call listed occurrences that have a choice now
+        old.unlink()
+    batches = []
+    for start in range(0, len(rows), REVIEW_BATCH_SIZE):
+        part = rows[start:start + REVIEW_BATCH_SIZE]
+        file = folder / f'batch-{len(batches) + 1}.json'
+        file.write_text(paths.dumps(dict(
+            passages={key: dict(locator=located[key][0], text=span_text.get(key)) for key in dict.fromkeys(row[0] for row in part)},
+            forms={key: forms[key] for key in sorted({row[3] for row in part})},
+            occurrences=[dict(occurrence_id=o, passage_id=p, form_id=f, start_offset=s, end_offset=e, method=m)
+                         for p, s, o, f, e, m in part]), indent=1, ensure_ascii=False) + '\n', encoding='utf-8')
+        batches.append(dict(file=str(file), count=len(part)))
+    return dict(occurrences=len(rows), passages_without_text=sorted(set(located) - set(span_text)), batches=batches)
+
+
+def meaning_batches_main(argv):
+    """The command meaning-batches."""
+    parser = argparse.ArgumentParser(prog='build.py meaning-batches', description='Write each ambiguous occurrence that no agent '
+                                     'read with the text of its passage and the definitions of its meanings.')
+    parser.add_argument('--db', type=Path, required=True, metavar='FILE')
+    parser.add_argument('--out', type=Path, required=True, metavar='DIR')
+    args = parser.parse_args(argv)
+    try:
+        result = meaning_batches(args.out.absolute(), args.db.absolute())
+    except (OSError, ValueError, KeyError) as error:
+        print(json.dumps({'error': str(error)}, ensure_ascii=False), file=sys.stderr)
+        return 2
+    print(paths.dumps(result, indent=1, ensure_ascii=False))
+    return 0
+
+
 def write_unsourced_outputs(batches):
     """Write the output file of each batch of batches without output file whose decisions all have docling null and
     no sources. The file holds no review row and one open_work entry per decision: check decision_without_review, item
@@ -1987,6 +2055,8 @@ def main(argv=None):
         return source_batch_main(arguments)
     if arguments and arguments[0] == 'locations':
         return locations_main(arguments[1:])
+    if arguments and arguments[0] == 'meaning-batches':
+        return meaning_batches_main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--db', type=Path, required=True, help='database file; created when it does not exist')
     parser.add_argument('--source-list', type=Path, required=True, metavar='FILE')

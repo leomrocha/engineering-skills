@@ -1418,6 +1418,43 @@ class GateStepTest(unittest.TestCase):
         self.assertEqual(quote['documents']['b']['documents'], ['doc:b'])
         self.assertEqual(quote['map_index'], str(maps / '_index.json'))
 
+    def test_meaning_batches_give_the_passage_and_the_definitions_of_each_ambiguous_occurrence(self):
+        from docling_core.types.doc import DoclingDocument
+        document = DoclingDocument(name='b')
+        document.add_heading('Pump')
+        document.add_text(label='text', text='A pump is a machine that moves a fluid through a pipe.')
+        for name, content in (('docling/b.json', document.model_dump_json()), ('spans/maps/b.json', '{"#/texts/0": "psg:b:0001"}'),
+                              ('manifest.json', json.dumps(dict(files=[dict(id='b', docling='docling/b.json')])))):
+            (self.out / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.out / name).write_text(content)
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.executescript(''.join((Path(build.__file__).parent / name).read_text() for name in ('schema.sql', 'ontology.sql')))
+            db.execute("INSERT INTO source_document(document_id,issuer,title) VALUES('doc:b','test','Pumps')")
+            db.execute("INSERT INTO document_edition(edition_id,document_id,revision,publication_type,url) "
+                       "VALUES('ed:b','doc:b','1','file','file:b')")
+            db.execute("INSERT INTO document_section(section_id,edition_id,locator) VALUES('sec:b','ed:b','file')")
+            db.execute("INSERT INTO src_source_passage(passage_id,section_id,locator) VALUES('psg:b:0001','sec:b','#/texts/0')")
+            db.execute("INSERT INTO kb_domain(domain_id,label) VALUES('ontology-engineering','Ontology engineering')")
+        with closing(ontology.open_db(self.db, 'load')) as db, db:
+            ontology.load(db, dict(
+                entities=[dict(entity_id=f'ex:{k}', kind='class') for k in ('Pump', 'Shoe')],
+                meanings=[dict(meaning_id=f'm{k}', entity_id=f'ex:{k}', domain_id='ontology-engineering',
+                               authority='domain_passage', definition=text, passage_id='psg:b:0001')
+                          for k, text in (('Pump', 'A machine that moves a fluid.'), ('Shoe', 'A shoe without laces.'))],
+                forms=[dict(meaning_id=f'm{k}', written_form='pump', language='en', form_type='canonical') for k in ('Pump', 'Shoe')],
+                occurrences=[dict(passage_id='psg:b:0001', written_form='pump', language='en', start_offset=n,
+                                  end_offset=n + 4, method='pattern') for n in (0, 7)]))
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(build.main(['meaning-batches', '--db', str(self.db), '--out', str(self.out)]), 0)
+        result = json.loads(printed.getvalue())
+        self.assertEqual((result['occurrences'], result['passages_without_text']), (2, []))
+        [batch] = result['batches']
+        batch = json.loads(Path(batch['file']).read_text())
+        self.assertIn('moves a fluid through a pipe', batch['passages']['psg:b:0001']['text'])
+        [form] = batch['forms'].values()
+        self.assertEqual([c['definition'] for c in form['candidates']], ['A machine that moves a fluid.', 'A shoe without laces.'])
+        self.assertEqual([row['start_offset'] for row in batch['occurrences']], [0, 7])
+
     def finish_agent_steps(self, **gate_options):
         """Write the marker file of each agent step and run the build after each marker. Only the first run after
         the step spans gets gate_options. Returns the last state."""
