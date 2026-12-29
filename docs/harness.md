@@ -898,7 +898,7 @@ The third command gives `"status": "DONE"` and the path of the report. The fourt
 
 **Files.** The iterations stand in `_local/improvement-loop/AREA`, and in `tmp/improvement-loop/loops/AREA` when the project holds `tools/improvement-loop/targets.json`. Git must ignore the folder. `project` writes `targets.json` there one time, and you can edit it. `knowledge` reads `iteration.json` there: write its [input](../kb/IMPROVEMENT-LOOP.md#iteration-input) before the first run. It also reads `run-config.json` when you add this file. An iteration keeps a copy of both files in `inputs/`, so an edit belongs to the next iteration. The [cleanup](../kb/IMPROVEMENT-LOOP.md#cleanup) at the end of an iteration removes files of earlier iterations and the files that the cleanup policy of the project names.
 
-**Automatic mode.** `area auto on` needs an area that is on and the event capture. The prompt hook and the session hook then collect the events and compact the project log in a separate process. They start no iteration and send no model request. A client without one of these hooks starts nothing. All areas share one project log, so one area with `auto` is sufficient.
+**Automatic mode.** `area auto on` needs an area that is on and the event capture. The prompt hook and the session hook then collect the events and compact the project log in a separate process. Without this mode, the hooks only collect the events. They start no iteration and send no model request. A client without one of these hooks starts nothing. All areas share one project log, so one area with `auto` is sufficient.
 
 **Prompt hook.** In a chat, `area status` gives the settings and the running area. Each command that writes gives a preview. The terminal gives the complete replies.
 

@@ -414,7 +414,7 @@ class AutomaticTest(Project):
         self.assertEqual(self.eng("capture", "collect", "--compact")["compaction"], dict(state="compacted", read=1, damaged=[]))
         self.assertIn("--compact belongs to", self.eng("capture", "status", "--compact", code=2)["reason"])
 
-    def test_the_session_hook_starts_the_steps_only_with_the_automatic_mode(self):
+    def test_the_session_hook_collects_always_and_compacts_only_with_the_automatic_mode(self):
         import test_codex_session_start as session
         from harness import capture, session_start
         from harness.state import Store
@@ -427,7 +427,7 @@ class AutomaticTest(Project):
         here = Path.cwd()
         self.addCleanup(os.chdir, here)
         os.chdir(nested)
-        for automatic, starts in ((False, []), (True, [dict(compact=True)])):
+        for automatic, starts in ((False, [dict(compact=False)]), (True, [dict(compact=True)])):
             with self.subTest(automatic=automatic):
                 with Store(project).transaction() as state:
                     state["dreamon"] = dict(memory=dict(on=True, **(dict(auto=True) if automatic else {})))
