@@ -401,7 +401,10 @@ class PlainRecallTests(Recovery):
             self.assertNotIn("no unit", json.dumps(page))
             found = self.cli(*shlex.split(rows[1]["command"])[1:])
             self.assertEqual([row["task"] for row in found["context"]["failures"]["items"]], ["one"])
-        self.assertEqual(self.ask(f"Audit the {SUBJECTS[0]}.")["other_sessions_next"][0]["session"], "two")
+        reply = self.ask(f"Audit the {SUBJECTS[0]}.", host_capabilities={"context_bytes": 8192})
+        self.assertEqual([row["session"] for row in reply["other_sessions_next"]], ["two", "night shift"])
+        # The command has no place beside the texts of `work` in a short reply. The number of the tasks stays.
+        self.assertEqual(self.ask(f"Audit the {SUBJECTS[0]}.")["other_sessions"]["count"], 3)
 
 
 class HookTests(Recovery):
@@ -437,8 +440,11 @@ class HookTests(Recovery):
 
         compact = self.ask(f"Audit the {SUBJECTS[0]}.", host_capabilities={"context_bytes": 4096})
         self.assertEqual(compact["recall_total"], 2)
-        next_command = shlex.split(compact["recall_next"])[1:]
-        actual = self.cli(*next_command)
+        if "recall_next" not in compact:
+            # A host without a volatile store gets each reference in the reply, so no command is necessary.
+            self.assertFalse(compact["more_references"])
+            self.assertEqual({row["cause"] for row in compact["recall"] if "runs" in row}, {"first", "second"})
+        actual = self.cli(*shlex.split(compact.get("recall_next") or compact["work"]["more"])[1:])
         self.assertEqual({row["cause"] for row in actual["context"]["failures"]["groups"]["items"]}, {"first", "second"})
         self.assertEqual({row["task"] for row in actual["context"]["failures"]["items"]}, {"one"})
 
