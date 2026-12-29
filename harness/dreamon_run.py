@@ -446,7 +446,8 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
                      f"The last {name} started at {_moment(last['started_at'])} and stopped before its end. {progress}. "
                      "The next run continues after them.")
         else:
-            reason = {"no_distinct_work": "no eligible finding was left", "iteration_limit": "it reached the limit of the caller",
+            reason = {"no_distinct_work": "no eligible finding was left", "selected_finding_unavailable": "the queue holds no such open finding",
+                      "iteration_limit": "it reached the limit of the caller",
                       "user_stop": "the user stopped it", "fix_limit": "it committed the permitted number of corrections",
                       "helpers_silent": "no helper answered within the wait time", "harness_off": "the harness was off",
                       "failed": f"it failed: {last.get('reason')}",
@@ -1075,7 +1076,10 @@ def retire_findings(db, area, rows):
     """Close each finding whose source is gone, for example a case that the log marks as fixed. A finding that returns
     opens again. `rows` is None after an incomplete read, and an absent finding then proves nothing."""
     present = {row["id"] for row in rows or ()}
-    held = {ident for ident, in db.execute("SELECT id FROM run_work WHERE active=1 AND area=?", (area,))}
+    # A correction holds its finding. An open question to a helper does not.
+    held = {ident for ident, in db.execute(
+        "SELECT w.id FROM run_work w LEFT JOIN runs r ON r.id=w.runner WHERE w.active=1 AND w.area=? "
+        "AND coalesce(json_extract(r.body,'$.stop'),'')<>'assistance_pending'", (area,))}
     for ident, position, retired in db.execute(
             "SELECT id,position,json_extract(body,'$.source_gone') FROM work WHERE area=?", (area,)).fetchall():
         if retired and ident in present:
@@ -1084,6 +1088,7 @@ def retire_findings(db, area, rows):
         elif rows is not None and ident not in present and position not in (4, DOCUMENTED) and ident not in held:
             db.execute("UPDATE work SET position=4, trigger_seen=1, body=json_set(body,'$.source_gone',?) "
                        "WHERE area=? AND id=?", (time.time(), area, ident))
+            db.execute("UPDATE run_work SET active=0 WHERE area=? AND id=?", (area, ident))
 
 
 def occurrences(db, areas=AREAS):
@@ -1893,8 +1898,9 @@ def execute(store, db, held, action, areas, auto, budget, deliver, limit, stop, 
     if selected and not candidates and not resumed:
         if db.in_transaction:
             db.commit()
-        return dict(status="PARTIAL" if errors else "IDLE", stop="selected_finding_unavailable",
-                    iterations=[], missing=errors, stages=stages, remaining=len(queue))
+        reply = dict(status="PARTIAL" if errors else "IDLE", stop="selected_finding_unavailable",
+                     iterations=[], missing=errors, stages=stages, remaining=len(queue))
+        return conclude(reply["stop"], reply) if counted else reply
     if action == "capture" and not reply.get("collected"):
         return dict(status="PARTIAL" if errors else "IDLE", iterations=[], stages=stages,
                     stop="idle", missing=errors, remaining=len(queue), report=None if claim else render(store.project, []))

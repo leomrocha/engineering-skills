@@ -156,6 +156,18 @@ class BugLog(_LoopTest):
         self.assertIn("loses the unit", json.dumps(files[dreamon_levels.BUG_LOG]["passages"]))
         self.assertIn("def load", json.dumps(files["load.py"]["passages"]))
 
+    def test_an_open_question_holds_no_corrected_entry(self):
+        self.write("load.py", "def load():\n    pass\n")
+        text = "# Bugs\n" + self.entry(1, "The unit is lost")
+        self.log(text)
+        self.call("run", "--helpers", "1")
+        self.log(text + self.entry(2, "State", "entry 1 corrected"))
+        self.call("consolidate")
+        self.assertEqual(self.call("status")["remaining"], 0)
+        self.assertEqual(self.call("status")["helper_assignments"], [])
+        self.assertEqual(self.call("run", "--finding", "bug-log-1")["stop"], "selected_finding_unavailable")
+        self.assertIn("because the queue holds no such open finding", self.call("status")["text"])
+
     def test_a_finding_without_its_source_leaves_the_counts(self):
         self.supply("a", "b")
         self.call("run", "--helpers", "0")
