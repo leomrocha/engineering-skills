@@ -4,6 +4,7 @@ The records are those of the knowledge base controlled-language. tests/postgres_
 ENG_SK_TEST_POSTGRES_PROGRAMS gives the field programs of a profile as JSON, when the pg_dump of this computer does not fit the
 server. Each class makes its own databases and roles through the command setup, and removes them.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -106,7 +107,8 @@ class Setup(AdminCase):
 
     def test_the_way_from_an_empty_server_to_two_databases(self):
         planned = self.setup_main()
-        self.assertEqual((planned['status'], self.owner.execute('SELECT count(*) FROM pg_roles WHERE starts_with(rolname, %s)', ['es_' + self.mark]).fetchone()), ('planned', (1,)))
+        self.assertEqual((planned['status'], self.owner.execute('SELECT count(*) FROM pg_roles WHERE rolname=ANY(%s)', [
+            [self.settings[name]['user'] for name in ('team', 'readers', 'agents')]]).fetchone()), ('planned', (0,)))
         trusted = dict(self.owner.execute("SELECT v.name, v.trusted FROM pg_available_extension_versions v JOIN pg_available_extensions e ON e.name=v.name AND e.default_version=v.version "
                                           "WHERE v.name IN ('fuzzystrmatch', 'vector')").fetchall())
         self.assertEqual(planned['extensions_without_right'], sorted(name for name, free in trusted.items() if not free))
@@ -127,9 +129,32 @@ class Setup(AdminCase):
         refused = self.admin('setup', '--profile', 'admin', '--kind', 'knowledge', '--writer', 'work', '--save', code=2)
         self.assertEqual(refused['cause'], 'schema')
         self.assertIn('holds work data', refused['error'])
+        # A refused call makes no role.
+        self.settings['guests'] = self.profile('guest', 'work')
+        self.project.profiles(**self.settings)
+        self.admin('setup', '--profile', 'admin', '--kind', 'knowledge', '--writer', 'work', '--reader', 'guests', '--save', code=2)
+        self.assertEqual(self.owner.execute('SELECT count(*) FROM pg_roles WHERE rolname=%s', [role('guests')]).fetchone(), (0,))
         # A right that somebody removed comes back, and nothing else.
         self.sql(f'REVOKE SELECT ON engineering_skills.kb_database FROM {role("readers")}')
         self.assertEqual({row['profile'] for row in self.setup_main('--save')['statements']}, {'team'})
+
+    def test_calls_at_the_same_time_complete(self):
+        self.settings['many'], self.settings['more'] = self.profile('many', 'many'), self.profile('more', 'many')
+        self.project.profiles(**self.settings)
+        call = lambda *words: self.admin('setup', '--profile', 'admin', '--kind', 'work', '--writer', 'many', '--reader', 'more', *words)
+        with ThreadPoolExecutor(3) as pool:
+            done = list(pool.map(lambda _: call('--save'), range(3)))
+        self.assertEqual(sorted(bool(row['statements']) for row in done), [False, False, True])
+        self.assertEqual(call()['statements'], [])
+
+    def test_a_right_that_the_administrator_cannot_change_is_a_fault(self):
+        self.settings['foreign'] = self.profile('foreign', 'foreign')
+        self.project.profiles(**self.settings)
+        name = self.settings['foreign']['user']
+        self.owner.execute(f"CREATE ROLE {name} LOGIN PASSWORD '{self.word}'")
+        self.owner.execute(f'CREATE DATABASE {self.mark}_foreign OWNER {name}')         # PUBLIC can connect, and the administrator cannot change this
+        refused = self.admin('setup', '--profile', 'admin', '--kind', 'work', '--writer', 'foreign', '--save', code=2)
+        self.assertEqual(refused['cause'], 'permission')
 
     def test_wrong_profiles_stop_before_the_first_statement(self):
         for words, cause in ((('--writer', 'team', '--reader', 'work'), 'one host, port, database'), (('--writer', 'admin'), 'another role'), (('--writer', 'absent'), 'no profile')):

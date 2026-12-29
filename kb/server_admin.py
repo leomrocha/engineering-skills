@@ -12,7 +12,7 @@ database, because it is the SQL to read. No other reply names a host, a user or 
 kb/RESOURCES.md, item "Prepare the server", gives the procedure.
 """
 import argparse
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -40,9 +40,26 @@ def session_for(profile, **changes):
             if getattr(error, 'sqlstate', None) == '42501':
                 return StoreFault('permission', f"the identity of profile {self.profile['name']} has no right for a statement of this command. setup needs a role that "
                                                 'can create roles and databases, and backup and restore need the owner of the tables')
+            if getattr(error, 'sqlstate', None) == '55P03':
+                return StoreFault('server', f"another setup holds the server for more than {self.lock_seconds:g} s; lock_seconds of profile {self.profile['name']} sets this time")
             return super().fault(error)
 
     return closing(AdminSession({**profile, **changes}, None))
+
+
+@contextmanager
+def complete_rights(session):
+    """A GRANT or REVOKE that changes nothing is a fault. The server gives a warning only when the role cannot give or remove the right."""
+    unchanged = []
+    note = lambda notice: unchanged.append(notice.sqlstate) if notice.sqlstate in ('01006', '01007') else None
+    session.run('SET client_min_messages=warning')
+    session.db.add_notice_handler(note)
+    try:
+        yield
+    finally:
+        session.db.remove_notice_handler(note)
+    if unchanged:
+        raise StoreFault('permission', f"the identity of profile {session.profile['name']} cannot give or remove this right: the owner of the database or of the tables can")
 
 
 # The kind and the version of a database
@@ -99,6 +116,17 @@ def shared_place(profiles):
 
 
 def setup(args):
+    from postgres_store import milliseconds
+    if not args.save:
+        return wanted_statements(args)
+    admin = store.server_profile(args.profile, store.read_profiles())
+    with session_for(admin) as session, session.unlimited():        # one setup at a time looks and creates: a role belongs to the complete server
+        session.run(f"SET lock_timeout={milliseconds(admin['lock_seconds'])}")
+        session.run("SELECT pg_advisory_lock(hashtextextended('engineering-skills setup', 0))")
+        return wanted_statements(args)
+
+
+def wanted_statements(args):
     """The statements that the server needs, in their order. With --save each one runs."""
     from postgres_writer import form, quoted
     from psycopg import sql
@@ -116,10 +144,20 @@ def setup(args):
         """Show a statement, and run it with --save. further: the end of the statement that holds a secret, so the reply leaves it out."""
         steps.append(dict(profile=profile['name'], database=profile['database'], sql=statement.as_string(None), **more))
         if args.save:
-            session.run(statement if further is None else statement + further)
+            with complete_rights(session):
+                session.run(statement if further is None else statement + further)
 
     with session_for(admin) as session, session.unlimited():
         roles = {row['name'] for row in session.run('SELECT rolname::text AS name FROM pg_roles')}
+        exists = bool(session.one('SELECT 1 FROM pg_database WHERE datname=%s', [database]))
+        if exists:
+            with session_for(there) as other:
+                row = database_row(other)
+                if row is None or row['kind'] is not None or writer['user'] not in roles:
+                    require_kind(other, args.kind)
+            if row and row['kind'] is None:         # an administrator without the rights of a superuser: the owner of the tables reads the kind
+                with session_for(writer) as other:
+                    row = require_kind(other, args.kind)
         for profile in (writer, *readers):
             if profile['user'] in roles:
                 continue
@@ -131,16 +169,7 @@ def setup(args):
                 continue
             coded = session.db.pgconn.encrypt_password(secret.encode(), profile['user'].encode(), b'scram-sha-256').decode()
             step(admin, session, text, form(' PASSWORD {}', sql.Literal(coded)), password_of_profile=profile['name'])
-        exists = bool(session.one('SELECT 1 FROM pg_database WHERE datname=%s', [database]))
-        if exists:
-            with session_for(there) as other:
-                row = database_row(other)
-                if row is None or row['kind'] is not None:
-                    require_kind(other, args.kind)
-            if row and row['kind'] is None:         # an administrator without the rights of a superuser: the owner of the tables reads the kind
-                with session_for(writer) as other:
-                    row = require_kind(other, args.kind)
-        else:
+        if not exists:
             step(admin, session, form('CREATE DATABASE {}', quoted(database)))
         given = {(row['role'], row['privilege']) for row in session.run(
             "SELECT CASE a.grantee WHEN 0 THEN '' ELSE r.rolname::text END AS role, a.privilege_type AS privilege FROM pg_database d, "
