@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from harness import operations, reported_work, session_start
+from harness import disclosure, operations, reported_work, session_start
 from test_session_recovery import Recovery
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -557,8 +557,8 @@ class SameCauseTests(Reported):
 
 
 class UserCorrectionTests(Reported):
-    def reply(self, prompt):
-        return self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt)) or {}
+    def reply(self, prompt, **event):
+        return self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt, **event)) or {}
 
     def order(self, prompt):
         """Return the object of the hook reply that holds the order, or None."""
@@ -585,7 +585,8 @@ class UserCorrectionTests(Reported):
         for number in range(40):
             self.record(id=f"w{number}", object="Harbor gate winch", result="r" * 200, failures=[dict(cause=f"cause {number}")])
         prompt = "You forgot the unit. Review the drawing of the Harbor gate winch."
-        reply = self.reply(prompt)
+        limit = {"context_bytes": operations.MAX_HOOK_BYTES}
+        reply = self.reply(prompt, host_capabilities=limit)
         self.assertLessEqual(operations.hook_size(reply), operations.MAX_HOOK_BYTES)
         self.assertIn("store_correction", self.order(prompt))
         text = reply["hookSpecificOutput"]["additionalContext"]
@@ -597,8 +598,9 @@ class UserCorrectionTests(Reported):
                     project=self.store.key, domain="engineering", operation=operation, field=f"result.{number}", purpose="unspecified",
                     conditions={}, exclusions=[], source_priority=["original"], continuation_limit="draft", revision=1, expiry=4102444800,
                     rationale="a rule", owner="operator")))
-        with_order = self.reply(prompt)["hookSpecificOutput"]["additionalContext"]
-        plain = operations.prompt_route(self.store, prompt)["hookSpecificOutput"]["additionalContext"]
+        with_order = self.reply(prompt, host_capabilities=limit)["hookSpecificOutput"]["additionalContext"]
+        with disclosure.prompt_delivery(live=True, capabilities=limit):
+            plain = operations.prompt_route(self.store, prompt)["hookSpecificOutput"]["additionalContext"]
         self.assertIn('"recall_rules_omitted":', plain)
         self.assertEqual(with_order, plain)
 

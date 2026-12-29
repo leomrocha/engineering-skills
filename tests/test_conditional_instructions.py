@@ -171,7 +171,8 @@ class RequestWork(unittest.TestCase):
 
 class HookInstructions(test_phase1_recall.RecallProject):
     def hook(self, prompt):
-        reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt))
+        reply = self.cli("hook", event=dict(hook_event_name="UserPromptSubmit", prompt=prompt,
+                                            host_capabilities={"context_bytes": WIRE_CAP}))
         self.assertLessEqual(operations.hook_size(reply), WIRE_CAP)
         return reply
 
