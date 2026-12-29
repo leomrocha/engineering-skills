@@ -5,7 +5,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / 'scripts/run_tests.py'
@@ -180,6 +182,38 @@ class RunnerTests(unittest.TestCase):
         # The files of the user stay after the tests, and the shared process keeps its folder.
         self.assertEqual({path.relative_to(cache).as_posix() for path in cache.rglob('*') if path.is_file()},
                          {'engineering-skills/models/one', 'other/file', 'engineering-skills/worker/vectors.sock'})
+
+    def test_the_run_ends_its_own_model_processes_only(self):
+        # Without ENGINEERING_SKILLS_WORKER_IDLE, a model process waits 8 hours for a request.
+        start = ('subprocess.Popen([sys.executable, "-B", {worker!r}, {socket!r}, "0"], cwd="/", start_new_session=True, '
+                 'stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)')
+        # A Unix socket path has at most 103 bytes on macOS.
+        sockets = Path(tempfile.mkdtemp(dir='/tmp'))
+        self.addCleanup(shutil.rmtree, sockets, ignore_errors=True)
+        command = [sys.executable, '-B', str(ROOT / 'kb/model_worker.py')]
+        env = {name: value for name, value in os.environ.items() if name != 'ENGINEERING_SKILLS_WORKER_IDLE'}
+        other = subprocess.Popen([*command, str(sockets / 'other.sock'), '0'], cwd='/', stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.module('model', '    def test_a(self):\n        import subprocess\n'
+                             '        self.assertEqual(os.environ["ENGINEERING_SKILLS_WORKER_IDLE"], "60")\n'
+                             '        env = {k: v for k, v in os.environ.items() if k != "ENGINEERING_SKILLS_WORKER_IDLE"}\n'
+                             # This cache folder stays, so the model process finds no reason to end.
+                             f'        env["XDG_CACHE_HOME"] = {str(sockets)!r}\n'
+                             f'        process = {start.format(worker=command[2], socket=str(sockets / "own.sock"))}\n'
+                             f'        while not Path({str(sockets / "own.sock")!r}).exists():\n'
+                             '            self.assertIsNone(process.poll())\n            time.sleep(0.05)\n'
+                             f'        Path({str(sockets / "pid")!r}).write_text(str(process.pid))\n')
+        with unittest.mock.patch.dict(os.environ):
+            os.environ.pop('ENGINEERING_SKILLS_WORKER_IDLE', None)
+            self.run_suite(code=0)
+        own, end = int((sockets / 'pid').read_text()), time.monotonic() + 30
+        with self.assertRaises(ProcessLookupError, msg='the model process of the run still works after 30 s'):
+            while time.monotonic() < end:
+                os.kill(own, 0)
+                time.sleep(0.1)
+        self.assertIsNone(other.poll())
 
     def test_a_passed_module_runs_again_only_after_a_change(self):
         project = self.folder.parent / 'project'

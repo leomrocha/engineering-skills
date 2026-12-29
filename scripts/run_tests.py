@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,28 @@ def server_modules(paths, root=ROOT):
         wanted |= {path.stem for path in new}
     found |= {Path(path).resolve() for path in paths if Path(path).is_file()}
     return [path for path in selected if path in found]
+
+
+# Seconds without a request until a model process (kb/model_worker.py) of a test ends. A normal session keeps 8 hours.
+WORKER_IDLE = '60'
+
+
+def end_model_processes(folder):
+    """End each model process (kb/model_worker.py) with a path of folder in its environment.
+
+    folder has a random name of this run, so a process of another run or of a session stays. A test can start a model
+    process without ENGINEERING_SKILLS_WORKER_IDLE, and a model process that trains writes its deleted cache folder again."""
+    try:
+        rows = subprocess.run(['ps', 'axeww', '-o', 'pid=,command='], capture_output=True, text=True, errors='replace').stdout
+    except OSError:
+        return  # Without the program ps, the idle time ends the process.
+    for row in rows.splitlines():
+        found = re.match(r'\s*(\d+) [^=]*/kb/model_worker\.py ', row)  # The first = belongs to the environment.
+        if found and f'{folder}/' in row:
+            try:
+                os.kill(int(found[1]), signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass  # The process ended after the look.
 
 
 class Result(unittest.TextTestResult):
@@ -168,6 +191,7 @@ def execute(path, work, timeout):
         environment[name] = str(folder / name.lower())
         Path(environment[name]).mkdir()
     environment['XDG_CACHE_HOME'] = str(own_cache(folder / 'xdg_cache_home'))
+    environment.setdefault('ENGINEERING_SKILLS_WORKER_IDLE', WORKER_IDLE)
     problem = None
     with (folder / 'output.txt').open('w+', encoding='utf-8', errors='replace') as output:
         try:
@@ -176,6 +200,8 @@ def execute(path, work, timeout):
                                   stdout=output, stderr=subprocess.STDOUT, timeout=timeout).returncode
         except subprocess.TimeoutExpired:
             problem = dict(kind='STOPPED', test=str(path), text=f'The module did not end in {timeout:g} seconds.')
+        finally:
+            end_model_processes(folder)
         output.seek(0)
         text = output.read()
     if report.is_file():
