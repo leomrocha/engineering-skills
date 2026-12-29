@@ -5,6 +5,7 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -54,6 +55,22 @@ class Settings(Folders):
         value = local_models.settings()
         self.assertFalse(value['vectors'] or value['classifier'])
         self.assertIn('error', value)
+
+    def test_a_cache_folder_that_the_training_writes_again_ends_the_process(self):
+        import model_worker
+        cache = local_models.cache_folder()
+        with patch.object(local_models, 'socket_path', return_value=self.root / 'sockets' / 'classifier.sock'), \
+                patch.object(local_models.subprocess, 'Popen') as process:
+            local_models.start('classifier')
+        process.assert_called_once()
+        self.assertTrue(cache.is_dir(), 'the start made no cache folder')
+        worker = model_worker.Worker()
+        self.assertTrue(worker.present())
+        shutil.rmtree(self.root / 'cache')
+        self.assertFalse(worker.present())
+        self.assertFalse(model_worker.Worker().present(), 'a process without its cache folder stays')
+        (cache / 'models').mkdir(parents=True)      # request_model.load makes this folder before the training.
+        self.assertFalse(worker.present(), 'a new folder stands for the deleted one')
 
     def test_the_process_encodes_texts_with_a_model_that_it_loads_one_time(self):
         import numpy as np

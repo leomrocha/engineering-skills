@@ -299,6 +299,7 @@ def start(option, *, expected=None):
     path = socket_path(option)
     if expected is not None and path != expected:
         raise ValueError('project classifier namespace changed')
+    cache_folder().mkdir(parents=True, exist_ok=True)       # The process ends when this folder is absent.
     folder = private_folder(path.parent)
     with open(path.with_suffix('.lock'), 'a') as lock:
         try:
