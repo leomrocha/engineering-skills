@@ -74,11 +74,14 @@ def used_names(path):
 
 
 def server_modules(paths, root=ROOT):
-    """The modules with a server test: they use server_reason or server_search, or import such a module.
+    """The modules with a server test: they use server_reason or server_search, or import such a module or such a helper file.
 
-    A path of a file selects this file, and a folder selects its modules with a server test."""
+    A helper file stands beside the modules, for example tests/work_fixture.py. A path of a file selects this file, and a
+    folder selects its modules with a server test."""
     selected = modules(paths, root)
-    names = {path: used_names(path) for path in dict.fromkeys([*modules([], root), *selected])}
+    known = dict.fromkeys([*modules([], root), *selected])
+    helpers = [path for folder in {path.parent for path in known} for path in folder.glob('*.py')]
+    names = {path: used_names(path) for path in dict.fromkeys([*known, *helpers])}
     wanted, found = {'server_reason', 'server_search'}, set()
     while new := {path for path in names if path not in found and names[path] & wanted}:
         found |= new

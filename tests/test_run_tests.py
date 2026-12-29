@@ -75,6 +75,12 @@ class RunnerTests(unittest.TestCase):
     def test_good(self): pass
 """)
         self.assertEqual(self.run_suite('--server', '--list', code=0).splitlines(), [str(first), str(second), str(third)])
+        helper, fourth = self.folder / 'help_first.py', self.folder / 'test_fourth.py'
+        helper.write_text('from test_first import server_reason\nREASON = server_reason()\n')
+        fourth.write_text('from help_first import REASON\n')
+        self.assertEqual(self.run_suite('--server', '--list', code=0).splitlines(), [str(path) for path in (first, fourth, second, third)])
+        helper.unlink()
+        fourth.unlink()
         report = self.run_suite('--server', code=1)
         lines = report.splitlines()
         place = next(n for n, line in enumerate(lines) if line.startswith('3 modules, 9 tests, '))
