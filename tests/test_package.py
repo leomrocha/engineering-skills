@@ -115,12 +115,40 @@ class PackageDocumentTests(unittest.TestCase):
         self.assertEqual(numeric_version(result['display_version']), numeric_version(result['lock_version']))
         self.assertNotEqual(numeric_version('0.6.023'), numeric_version('0.6.24'))
 
+    def test_route_sections_read_a_root_behind_a_link_and_refuse_a_linked_source(self):
+        package = runpy.run_path(str(ROOT / 'scripts/package.py'))
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary).resolve()
+            real, linked = work / 'real', work / 'linked'
+            real.mkdir()
+            linked.symlink_to(real, target_is_directory=True)
+            (real / 'SKILL.md').write_text('# Fixture\n')
+            for root in (real, linked):
+                self.assertEqual(package['route_path'](root, 'SKILL.md', {'SKILL.md'}).read_text(), '# Fixture\n')
+            (real / 'alias.md').symlink_to(real / 'SKILL.md')
+            (work / 'outside.md').write_text('# Outside\n')
+            (real / 'escape.md').symlink_to(work / 'outside.md')
+            for name in ('alias.md', 'escape.md', '../outside.md'):
+                with self.assertRaises(ValueError):
+                    package['route_path'](linked, name, {name})
+
     def test_release_gate_checks_notes_lock_routes_links_and_optional_binding(self):
+        self.check_release_gate(linked=False)
+
+    def test_release_gate_accepts_a_root_behind_a_link(self):
+        self.check_release_gate(linked=True)
+
+    def check_release_gate(self, *, linked):
         from installers.multiclient.adapter.bind_runtime import HELPER, bind
 
         package = runpy.run_path(str(ROOT / 'scripts/package.py'))
         with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
+            root = Path(temporary).resolve() / 'project'
+            root.mkdir()
+            if linked:
+                link = root.with_name('linked')
+                link.symlink_to(root, target_is_directory=True)
+                root = link
             version = '0.6.023'
             project = root / 'pyproject.toml'
             project.write_text('[project]\nname = "engineering-skills"\nversion = "0.6.023"\n')

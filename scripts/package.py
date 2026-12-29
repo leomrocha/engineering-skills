@@ -29,6 +29,7 @@ def read(path):
 
 
 def inside(root, name):
+    root = root.resolve()
     path = Path(name)
     if path.is_absolute() or '..' in path.parts or not (root / path).resolve().is_relative_to(root):
         raise ValueError(f"expected a relative path inside {root.name}: {name}")

@@ -203,8 +203,10 @@ def binding_version(root, path, version):
     from installers.multiclient.adapter.bind_runtime import code_digests, read_manifest, sha_file
 
     path = path.absolute()
-    _require(path == root / ".engineering-skills" / "binding.json" and path.resolve() == path,
+    place = Path(".engineering-skills", "binding.json")
+    _require(path == root / place and path.resolve() == root.resolve() / place,
              "bound runtime locator is unavailable")
+    root, path = root.resolve(), path.resolve()
     data = json.loads(path.read_text(encoding="utf-8"))
     _require(isinstance(data, dict) and data.get("scope") == "project"
              and type(data.get("code_binding_version")) is int and data["code_binding_version"] == 1,
