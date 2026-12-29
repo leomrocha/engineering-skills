@@ -825,19 +825,22 @@ class DirectWrites(LoadCase):
                     self.assertEqual(text.count(present), 1, (table, present))
                     text = text.replace(present, before)
                 db.execute('UPDATE sqlite_schema SET sql=? WHERE name=?', (text, table))
+        plain = self.folder / 'plain/earlier.sqlite3'
+        plain.parent.mkdir()
+        plain.write_bytes(path.read_bytes())
         self.command('switch', '--to', 'postgresql', '--from', str(path), '--collection', 'earlier', '--save')
-        given = self.give(dict(entities=[dict(entity_id='ex:states', kind='rdf_property'), dict(entity_id='ex:Open', kind=None)],
-                               meanings=[dict(RECORDS['meanings'][0], meaning_id='m-open', entity_id='ex:Open', definition='Not closed.', definition_kind=None)],
-                               candidates=[dict(document_id='doc-software', term='second try', language='en')]))
-        self.assertEqual(self.command('load', given, '--collection', 'earlier')['loaded'], dict(entities=2, meanings=1, candidates=1))
+        data = dict(entities=[dict(entity_id='ex:states', kind='rdf_property'), dict(entity_id='ex:Open', kind=None)],
+                    meanings=[dict(RECORDS['meanings'][0], meaning_id='m-open', entity_id='ex:Open', definition='Not closed.', definition_kind=None)],
+                    candidates=[dict(document_id='doc-software', term='second try', language='en')])
+        self.assertEqual(self.command('load', self.give(data), '--collection', 'earlier')['loaded'], dict(entities=2, meanings=1, candidates=1))
         self.assertEqual(self.command('withdraw', self.give(dict(reason='r', candidates=[dict(term='second try')])), '--collection', 'earlier')['removed'],
                          dict(tmp_build_term_candidate=1))
         out = self.folder / 'out/earlier.sqlite3'
         self.command('export', '--to', str(out), '--collection', 'earlier')
-        with closing(ontology.open_db(path, 'load')) as db:
-            ontology.load(db, json.loads(Path(given).read_text()))
+        with closing(ontology.open_db(plain, 'load')) as db:
+            ontology.load(db, data)
             ontology.withdraw(db, dict(reason='r', candidates=[dict(term='second try')]))
-        self.assertEqual(records(out), records(path))
+        self.assertEqual(records(out), records(plain))
 
     def out_folder(self):
         out = self.folder / 'extracted'
