@@ -769,6 +769,8 @@ Only `/eng_sk_dreamon run` is a DreamOn run. DreamOn capture, DreamOn compact, D
 
 The field `tools` of `status` names each tool that worked outside a run and the DreamOn runs, with the number of uses, the start, the end, the inputs and the results of the last use. `last_run.tools` names the tools inside the last run. An earlier record holds no tool names, so its tools are absent there.
 
+A run waits while another DreamOn tool holds the project lock. `status` then names the waiting run, and `stop` ends it before its start.
+
 #### Permission of a run
 
 A user or a coordinating agent that starts `/eng_sk_dreamon run` permits the tasks of this run in this project: helpers, corrections, tests and local commits. DreamOn records the start one time, with the starter, the time, the scope and the number of corrections. `status` shows it under `last_run.permission`. DreamOn asks for no second permission for one patch.

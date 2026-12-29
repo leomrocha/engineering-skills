@@ -300,7 +300,9 @@ def start(store, args):
 def stop_run(store):
     """Ask the present DreamOn run to end after its present step. The queue keeps each result and each open finding."""
     current = dreamon.running(store)
-    require(current and current.get("run"), "no DreamOn run works in this project")
+    if not (current and current.get("run")):
+        current = dreamon.waiting(store)
+    require(current and current.get("run"), "no DreamOn run works or waits in this project")
     with store.transaction() as state:
         state.setdefault("dreamon_stops", {})[current["run"]] = True
     return dict(status="RECORDED", run=current["run"], text=(
@@ -410,7 +412,7 @@ def _plural(count, noun):
     return f"{count} {noun}" + ("" if count == 1 else "s")
 
 
-def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, active, last, automatic, tools=None):
+def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, active, last, automatic, tools=None, queued=None):
     """Say in words what DreamOn does now, why it waits, how the last run ended and which action continues the work."""
     ready = sum(counts["next"].get(name, 0) for name in ("consolidate", "analyse", "propose"))
     if current:
@@ -419,6 +421,9 @@ def describe(counts, waiting, kept=(), joined=0, *, current, full, permitted, ac
             now += f" The run ID is {current['run']}. Type `{COMMAND} stop` to stop it."
             if last and last["id"] == current["run"] and last.get("waits_for"):
                 now += f" It waits for the answers of {_plural(last['waits_for'], 'helper')}."
+        if queued:
+            now += (f" The DreamOn run {queued['run']} waits since {queued['start']} for the end of this tool. "
+                    f"Type `{COMMAND} stop` to stop it.")
     elif not permitted:
         now = "DreamOn waits, because the harness is off in this project."
     elif not full:
@@ -547,7 +552,8 @@ def _inspect(store, action, area, selector):
             kept, joined = documented(db, areas), sum(map(len, occurrences(db, areas).values()))
             described = describe(counts, waiting, kept, joined, current=current, full=unattended, permitted=permitted,
                                  active=any(flags["enabled"] for flags in effective.values()),
-                                 last=last, automatic=last_pass(db, EVENT_ACTIONS), tools=tools_used(db))
+                                 last=last, automatic=last_pass(db, EVENT_ACTIONS), tools=tools_used(db),
+                                 queued=dreamon.waiting(store) if current and not current.get("run") else None)
             described["text"] += " " + (
                 "Levels of the bugs: " + ", ".join(f"{number} {name}" for name, number in levels.items() if name != "without")
                 + f", {levels['without']} without a level."

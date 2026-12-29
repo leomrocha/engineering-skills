@@ -256,6 +256,33 @@ class Together(ProcessTest):
         envelope = dict(packet["return_fields"], outcome="partial", text="No source names the component.", fields={})
         return assistance.receive(session, envelope)
 
+    def test_the_status_names_a_waiting_run_and_the_stop_ends_it(self):
+        self.supply("a")
+        failures = []
+
+        def work():
+            try:
+                self.call("run")
+            except ValueError as error:
+                failures.append(str(error))
+
+        with dreamon.only_run(self.store, "project"):
+            worker = threading.Thread(target=work)
+            worker.start()
+            for _ in range(100):
+                status = self.call("status")
+                if " waits since " in status["text"]:
+                    break
+                time.sleep(0.1)
+            ident = self.call("stop")["run"]
+            self.assertIn(f"The DreamOn run {ident} waits since", status["text"])
+            worker.join(60)
+            self.assertIn(f"stopped the DreamOn run {ident} before its start", failures[0])
+        self.assertNotIn(" waits since ", self.call("status")["text"])
+        with self.assertRaisesRegex(ValueError, "no DreamOn run works or waits"):
+            self.call("stop")
+        self.assertEqual(self.call("run")["examined"], 1)
+
     def test_a_run_waits_for_another_tool_and_never_for_another_run(self):
         self.supply("a")
         replies = []

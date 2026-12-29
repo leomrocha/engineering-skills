@@ -28,6 +28,7 @@ TARGETS = Path("tools/improvement-loop/targets.json")
 RUN_CONFIG = Path("tools/improvement-loop/run-config.json")
 SOURCE_LOOPS, PROJECT_LOOPS = Path("tmp/improvement-loop/loops"), Path("_local/improvement-loop")
 LOCK, RUNNING = "dreamon.lock", "dreamon-run.json"
+WAITING = "dreamon-waiting.lock"      # It names the DreamOn run that waits for the project lock, and this run holds its lock.
 ISSUES, GROUPS = 500, 50
 COMMAND = "eng_sk /eng_sk_dreamon area"
 ENDED = {"fixed", "obsolete", "closed"}
@@ -97,6 +98,7 @@ def only_run(store, area, run=None):
     """
     private(store.base)
     fd = os.open(store.base / LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    place = None
     try:
         attempt = 0
         while True:                 # `status` holds the lock for a moment
@@ -110,6 +112,9 @@ def only_run(store, area, run=None):
                     require(not found.get("run"), f"the DreamOn run {found.get('run')} works in this project. "
                             "Type `/eng_sk_dreamon status` to read its progress or `/eng_sk_dreamon stop` to stop it")
                     if run:
+                        place = place or _wait(store, run)
+                        require(not store.snapshot().get("dreamon_stops", {}).get(run),
+                                f"the user stopped the DreamOn run {run} before its start")
                         time.sleep(0.2)
                         continue
                     raise ValueError(f"an iteration of the area {found.get('area') or 'UNKNOWN'} runs in this project. Repeat the command "
@@ -117,8 +122,48 @@ def only_run(store, area, run=None):
                 time.sleep(0.05)
         record = store.base / RUNNING
         save(record, json.dumps(dict(area=area, start=clock(), **({"run": run} if run else {}))).encode())
+        if place is not None:
+            os.close(place)
+            place = None
         yield fd
         record.unlink(missing_ok=True)
+    finally:
+        os.close(fd)
+        if place is not None:
+            os.close(place)
+
+
+def _wait(store, run):
+    """Name the run that waits for the project lock. The system frees this lock when the run starts or stops."""
+    fd = os.open(store.base / WAITING, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    for attempt in range(5):        # `waiting` holds the lock for a moment.
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(0.05)
+    else:
+        os.close(fd)
+        raise ValueError(f"the DreamOn run {(waiting(store) or {}).get('run')} waits in this project for the end of another tool")
+    os.ftruncate(fd, 0)
+    os.pwrite(fd, json.dumps(dict(run=run, start=clock())).encode(), 0)
+    return fd
+
+
+def waiting(store):
+    """Return the ID and the start of the DreamOn run that waits for the project lock, or None."""
+    try:
+        fd = os.open(store.base / WAITING, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        try:
+            return json.loads(os.pread(fd, 4096, 0))
+        except ValueError:
+            return None             # The run writes its name now.
     finally:
         os.close(fd)
 
