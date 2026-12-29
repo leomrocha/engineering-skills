@@ -489,7 +489,7 @@ class Program(unittest.TestCase):
         'kb/project_catalog.py': 'a JSON setting', 'kb/loop_sandbox.py': 'program files; has_private_name leaves each database out',
         'kb/ocr.py': 'a page image and its result', 'kb/improve.py': 'program files and source lists; prepare_probe leaves each database out',
         'kb/extract.py': 'a document and its extraction', 'harness/comparison.py': 'a result file', 'harness/library.py': 'a member file of a library',
-        'harness/commit_service.py': 'a Git hook of the checkout', 'harness/wave_events.py': 'an event record',
+        'harness/wave_events.py': 'an event record',
         'harness/project_inventory.py': 'the earlier program graph of the project, in memory or in the staged graph file',
         'harness/benchmark/suites/construction.py': 'an empty invented database', 'harness/benchmark/suites/_knowledge.py': 'a cache file',
         'harness/benchmark/suites/evidence.py': 'a PDF', 'harness/benchmark/suites/scale.py': 'an invented database of the run',

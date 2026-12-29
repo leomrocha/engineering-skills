@@ -3508,13 +3508,13 @@ def replay(root, patch, files, tests, folder):
                 test_result=runs[1] if len(runs) > 1 else None)
 
 
-def commit_change(root, files, message):
-    """Commit the explicit approved paths through the shared Git service."""
+def commit_change(root, files, message, warn=commit_service.show_warnings):
+    """Commit the explicit approved paths through the shared Git service. warn gets the rows of its warnings."""
     errors = path_errors(files)
     if errors:
         raise ValueError('; '.join(errors))
     with COMMIT_LOCK:
-        return commit_service.commit_paths(root, files, message)
+        return commit_service.commit_paths(root, files, message, warn=warn)
 
 def dirty_error(root, files):
     """The refusal text when the working tree or the index of root holds uncommitted changes of the files, else
@@ -3539,7 +3539,7 @@ def revert_patch(root, patch, files):
     return '; '.join(errors) or None
 
 
-def apply_to_repo(root, patch, files, message, *, before_effect=None):
+def apply_to_repo(root, patch, files, message, *, before_effect=None, warn=commit_service.show_warnings):
     """Under COMMIT_LOCK: refuse a file of the patch with uncommitted changes (dirty_error), check the patch with git
     apply --check, apply it to the working tree of root and commit the files (commit_change). Result: the commit.
     ValueError with the cause; a failed check applies nothing; a failed commit reverses the patch (revert_patch)."""
@@ -3556,7 +3556,7 @@ def apply_to_repo(root, patch, files, message, *, before_effect=None):
         if made.returncode != 0:
             raise ValueError(f'git apply: {made.stderr.strip()}')
         try:
-            return commit_change(root, files, message)
+            return commit_change(root, files, message, warn)
         except ValueError as error:
             reverted = revert_patch(root, patch, files)
             if reverted:
@@ -3619,9 +3619,16 @@ def legacy_public_change_message(*, reverting=False, files=None):
         **_public_change_fields(reverting))
 
 
+def files_left_out(root, commit, files):
+    """The new files of a patch that its commit leaves out because a .gitignore names them. None when the files of the
+    commit differ from the files of the patch in another way."""
+    held, out = set(commit_files(root, commit)), sorted(set(files) - set(commit_files(root, commit)))
+    return None if held - set(files) or out and set(commit_service.left_out(root, out, f'{commit}^')) != set(out) else out
+
+
 def commit_of_patch(root, patch, files, subject, tag, excluded=()):
     """The commit of the range TAG..HEAD (HEAD without tag) that holds the change of the file patch, else None: its
-    subject equals subject, its files equal files, no other record names it (excluded), and the patch on the tree of its
+    subject equals subject, its files equal files without the files that it leaves out (files_left_out), no other record names it (excluded), and the patch on the tree of its
     parent gives the tree of the commit. A later commit of another writer and an equal subject change no result."""
     subject = subject.splitlines()[0]
     log = git(root, 'log', '--format=%H %s', f'{tag}..HEAD' if tag else 'HEAD')
@@ -3629,12 +3636,12 @@ def commit_of_patch(root, patch, files, subject, tag, excluded=()):
         raise ValueError(f'git log: {log.stderr.strip()}')
     for line in log.stdout.splitlines():
         commit, _, text = line.partition(' ')
-        if text != subject or commit in excluded or commit_files(root, commit) != sorted(files):
+        if text != subject or commit in excluded or (ignored := files_left_out(root, commit, files)) is None:
             continue
         with tempfile.TemporaryDirectory() as folder:
             env = dict(os.environ, GIT_INDEX_FILE=str(Path(folder) / 'index'))
             for args in (['read-tree', f'{commit}^'], ['apply', '--cached', str(Path(patch).resolve())],
-                         ['write-tree']):
+                         ['update-index', '--force-remove', '--', *ignored], ['write-tree']):
                 done = subprocess.run(['git', '-C', str(root), *args], env=env, capture_output=True, text=True)
                 if done.returncode != 0:
                     break
@@ -3910,7 +3917,9 @@ def process_change(context, number, finding, target_files):
     if not keep:
         write_json(result_file, dict(result, status='applying', message=message))
         try:
-            result.update(status='applied', commit=apply_to_repo(root, patch, files, message), message=message)
+            warnings = []
+            result.update(status='applied', commit=apply_to_repo(root, patch, files, message, warn=warnings.extend), message=message,
+                          **({'warnings': result.get('warnings', []) + warnings} if warnings else {}))
         except ValueError as error:
             keep.append(str(error))
             append_review(review_file(context), f'Step builder-change: apply of change {number}',
@@ -4128,11 +4137,11 @@ def apply_proposal(root, path, findings=(), *, before_effect=None):
             result['message'] = message
             write_json(result_file, dict(result, status='applying'))
             try:
-                if before_effect is None:
-                    commit = apply_to_repo(root, patch, files, message)
-                else:
-                    commit = apply_to_repo(root, patch, files, message, before_effect=lambda: before_effect(result))
-                result.update(status='applied', commit=commit)
+                warnings = []
+                commit = apply_to_repo(root, patch, files, message, warn=warnings.extend,
+                                       before_effect=None if before_effect is None else lambda: before_effect(result))
+                result.update(status='applied', commit=commit,
+                              **({'warnings': result.get('warnings', []) + warnings} if warnings else {}))
             except ValueError as error:
                 result.update(status='refused', cause=str(error))
     write_json(result_file, result)

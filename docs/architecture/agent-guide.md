@@ -220,11 +220,42 @@ The MCP registration can start another interpreter than your shell. `driver_stat
 
 ## Review and write an authorized local commit
 
-Use the [shared local Git service](../../harness/commit_service.py) for new checkpoints, result commits and existing automated writers. Use `review --repo . --path FILE` to validate the exact staged candidate. Repeat `--path` for every approved repository-relative path. For an empty checkpoint, supply `--allow-empty` with no paths. The review refuses a file that an ignore rule of the repository names, also after `git add -f`. It accepts `.env` at the top of the repository only when Git already tracks this file. The review returns the base commit and a digest of the staged entries. Use `commit --repo .` with the same paths, `--expect-head`, `--expect-index` and `--message-file`. Run the service from the source checkout or loaded package with the project Python. Use the service's `compose --type TYPE --scope COMPONENT --what ACTION` to put the concrete work and affected component in the Conventional Commit subject. The optional `--cause`, `--effect` and `--verification` fields carry observed facts that matter to the change. Omit a claim when the evidence is absent. Use `--checkpoint` with a `chore` subject that names the existing component state the checkpoint records. An empty index checkpoint gives no implementation result. Automated writers supply the actual approved public paths and any observed check facts to the same formatter. A public object ID or digest in the message requires an explicit reviewed `--public-id`. Keep private evidence and digests in their owning project records.
+Use the [shared local Git service](../../harness/commit_service.py) for new checkpoints, result commits and existing automated writers. Use `review --repo . --path FILE` to validate the exact staged candidate. Repeat `--path` for every approved repository-relative path. For an empty checkpoint, supply `--allow-empty` with no paths. The review returns the base commit and a digest of the staged entries. Use `commit --repo .` with the same paths, `--expect-head`, `--expect-index` and `--message-file`. Run the service from the source checkout or loaded package with the project Python. Use the service's `compose --type TYPE --scope COMPONENT --what ACTION` to put the concrete work and affected component in the Conventional Commit subject. The optional `--cause`, `--effect` and `--verification` fields carry observed facts that matter to the change. Omit a claim when the evidence is absent. Use `--checkpoint` with a `chore` subject that names the existing component state the checkpoint records. An empty index checkpoint gives no implementation result. Automated writers supply the actual approved public paths and any observed check facts to the same formatter. A public object ID or digest in the message gives a warning without an explicit reviewed `--public-id`. Keep private evidence and digests in their owning project records.
 
-The local commit service calls existing hooks and verifies the final message and staged entries before Git creates the commit. It also checks the commit tree and message afterward. An unexpected written outcome requires inspection of the existing commit. Preserve it and avoid undoing associated work or retrying the commit blindly. The service installs no persistent hooks, and it performs no remote operation. A manually authorized integration in progress needs a separately reviewed final candidate. Follow the repository Git rules in `AGENTS.md` for local commit authority.
+The local commit service calls existing hooks and verifies the final message and staged entries before Git creates the commit. It also checks the commit tree and message afterward. An unexpected written outcome requires inspection of the existing commit. Preserve it and avoid undoing associated work or retrying the commit blindly. A commit through the service installs no hook and performs no remote operation. A manually authorized integration in progress needs a separately reviewed final candidate. Follow the repository Git rules in `AGENTS.md` for local commit authority.
 
-When the owner authorizes a repository-local `commit-msg` hook, use `python -B harness/commit_service.py install-hook --repo .`. The installer verifies the normal Git hook directory and preserves existing hooks and custom directories. A repeated installation of the same hook reports `UNCHANGED`. This check handles the ordinary Git message and actual staged contents. A protected README edit requires current local-terminal confirmation for the exact staged candidate. A refusal preserves the index so the owner can correct the candidate and run the check again. Use the shared commit service for explicitly verified public artifact hashes and for project automation.
+The service and the Git hook warn, and the commit goes on. They follow the same rules:
+
+
+1. **A new file that `.gitignore` names stays out of the commit.**
+
+   The commit goes on with all other files. The file stays on the disk. Example: `WARNING .env.local: left out of the commit. .gitignore names it. The file is still on the disk.` To put such a file into Git, correct the rule in `.gitignore` first. A personal ignore rule of the user does not count.
+
+
+2. **An ignored file that Git already holds stays in the commit.**
+
+   A warning names it. The same holds for a file that a merge, a cherry-pick or a revert brings. The removal of an ignored file passes without a warning.
+
+
+3. **Each other finding is a warning with the file, the lines and the reason.**
+
+   The findings are: a path in a folder for files of this computer, a new settings file, a line with a private path or the form of an access key, the form of the message, a vague subject, an authorship line, and an object ID or a digest that `--public-id` does not name. The warning does not repeat the text of the line. Read each warning, and correct the content when the warning is right.
+
+
+4. **When only ignored files are staged, no commit appears.**
+
+   Git prints `NO COMMIT. .gitignore names each staged file, so no file is left for the commit.` and gives exit code 1.
+
+
+5. **The service stops only to protect work.**
+
+   It stops for a staged edit of the same file by another agent, a file outside the approved paths, an index that changed after the review, an integration in progress, unresolved paths, a Git error and a protected README edit without the owner. `commit_paths(root, paths, message)` and `commit_staged(root, candidate, message)` give their warnings to the function `warn`. Without this argument they print them.
+
+`commit_branch` writes a branch for an export. An export leaves this computer, so this function still refuses each private file, line and message.
+
+When the owner authorizes the Git hooks of a project, run `python -B harness/commit_service.py install-hook --repo .`. It installs `pre-commit` and `commit-msg` in `.git/hooks` of this project, never in the global Git settings. A hook that the project already has gets the name `NAME.project`, and the installed hook runs it first. A failure of the project hook stops the commit, as before. The status is `INSTALLED`, `UNCHANGED` or `NOT_INSTALLED`. `NOT_INSTALLED` changes nothing and gives the reason, for example another hook folder in `core.hooksPath`. `remove-hook` removes both hooks and gives each project hook its name again. The [project setup](../../installers/multiclient/README.md#preview-and-apply-project-setup) asks the user for this hook and installs it with `--commit-hook on`.
+
+The hook works for `git commit`, `git commit -a`, `git commit -- FILE`, `git commit --amend`, a commit inside a longer command and a commit in a linked worktree. After `git commit -- FILE` with an ignored `FILE`, the commit does not hold the file, and the index of the repository still holds it as a new file. The next `git commit` takes it out of the index. `git commit --no-verify` runs no hook. When the hook has a fault, it prints a warning, and the commit goes on without the check. A protected README edit requires the confirmation of the owner at the local terminal for the exact staged content. Use the shared commit service for project automation.
 
 ## Software responsibilities in ordinary work
 

@@ -36,7 +36,17 @@ class CommitServiceTest(unittest.TestCase):
 
     def stage(self, name, content):
         self.write(name, content)
-        self.git("add", name)
+        self.git("add", "-f", name)
+
+    def commit(self, *args, code=0, folder=None):
+        """Run git commit as an agent does, and return its error output."""
+        done = subprocess.run(["git", "-C", str(folder or self.root), "commit", "-q", *args], capture_output=True, text=True,
+                              start_new_session=True)
+        self.assertEqual(done.returncode, code, done.stderr)
+        return done.stderr
+
+    def names(self, revision="HEAD"):
+        return self.git("ls-tree", "-r", "--name-only", revision).splitlines()
 
     def test_empty_checkpoint(self):
         candidate = service.review_index(self.root, allowed=[], allow_empty=True)
@@ -61,20 +71,22 @@ class CommitServiceTest(unittest.TestCase):
         revision = service.commit_staged(self.root, candidate, message)
         self.assertEqual(self.git("log", "-1", "--format=%B", revision), message)
 
-    def test_generator_rejects_vague_results_and_false_checkpoints(self):
+    def test_a_vague_subject_gives_a_warning_and_the_commit_goes_on(self):
         for kind, scope, what, checkpoint in (
                 ("fix", "wave-11", "explain the test behavior", False),
                 ("fix", "knowledge", "apply a verified improvement", False),
                 ("chore", "git", "record the current state", True),
                 ("fix", "git", "record an exact staged candidate", True)):
-            with self.subTest(scope=scope, what=what), self.assertRaises(service.Refused):
-                service.public_message(kind, scope, what, checkpoint=checkpoint)
+            with self.subTest(scope=scope, what=what):
+                message = service.public_message(kind, scope, what)
+                self.assertEqual(len(service.message_warnings(message, checkpoint=checkpoint)), 1)
         self.stage("owned.txt", "scoped work\n")
         candidate = service.review_index(self.root, allowed=["owned.txt"])
-        with self.assertRaisesRegex(service.Refused, "concrete action"):
-            service.commit_staged(self.root, candidate, "fix(git): make changes")
-        self.assertEqual(self.git("rev-parse", "HEAD"), candidate.base)
-        self.assertEqual(self.git("diff", "--cached", "--name-only"), "owned.txt")
+        found = []
+        revision = service.commit_staged(self.root, candidate, "fix(git): make changes", warn=found.extend)
+        self.assertEqual([row["file"] for row in found], ["commit message"])
+        self.assertIn("concrete action", found[0]["reason"])
+        self.assertEqual(self.git("rev-parse", "HEAD"), revision)
 
     def test_a_document_beside_a_program_leaves_the_program_in_the_subject(self):
         files = ["harness/benchmark/README.md", "harness/benchmark/suites/limits.py", "tests/test_benchmark.py"]
@@ -88,14 +100,13 @@ class CommitServiceTest(unittest.TestCase):
         self.assertIn("- tests/test_scope.py", message)
         legacy = service.legacy_file_change_message("fix", ["harness/operations.py", "tests/test_scope.py"], "correct")
         self.assertEqual(legacy.splitlines()[0], "fix(harness): correct harness/operations.py and 1 other file")
-        with self.assertRaisesRegex(service.Refused, "concrete action"):
-            service.public_message("fix", "harness", "correct harness/operations.py and 1 other file")
+        self.assertIn("concrete action", service.message_warnings(legacy)[0]["reason"])
         revert = service.file_change_message("revert", ["harness/dreamon_run.py"], "restore")
         self.assertEqual(revert.splitlines()[0], "revert(harness): restore prior DreamOn iteration and evidence recovery")
         exported = service.file_change_message("fix", ["docs/README.md"], "apply the selected change to")
         self.assertEqual(exported.splitlines()[0], "fix(docs): export corrections for README guidance")
         with self.assertRaises(service.Refused):
-            service.file_change_message("fix", ["_local" + "/private.md"], "correct")
+            service.file_change_message("fix", ["../private.md"], "correct")
 
     def test_export_branch_uses_canonical_actor_and_accepts_exact_legacy_retry(self):
         self.stage("owned.txt", "authorized\n")
@@ -119,6 +130,27 @@ class CommitServiceTest(unittest.TestCase):
             service.commit_branch(self.root, base=base, branch="legacy-export", allowed=file,
                                   message=message, env=env, legacy_message="fix(source): different method")
 
+    def test_an_export_branch_still_refuses_private_content(self):
+        base, message = self.git("rev-parse", "HEAD"), "fix(git): export the corrected text"
+        def export(names, text=message):
+            return service.commit_branch(self.root, base=base, branch="export", allowed=names, message=text, env={})
+        self.stage("owned.txt", "see " + "_local" + "/private.md\n")
+        with self.assertRaisesRegex(service.Refused, "private reference or value: owned.txt:1$"):
+            export(["owned.txt"])
+        self.stage("owned.txt", "changed\n")
+        with self.assertRaisesRegex(service.Refused, "private reference"):
+            export(["owned.txt"], message + "\n\nRead " + "_local" + "/case.md")
+        with self.assertRaisesRegex(service.Refused, "concrete action"):
+            export(["owned.txt"], "fix(git): make changes")
+        self.stage(".env.local", "A=b\n")
+        with self.assertRaisesRegex(service.Refused, "private or invalid path"):
+            export(["owned.txt", ".env.local"])
+        self.git("reset", "-q", "--", ".env.local")
+        self.stage(".gitignore", "*.lock\n")
+        self.stage("data.lock", "")
+        with self.assertRaisesRegex(service.Refused, "ignore rule.*data.lock"):
+            export(["owned.txt", ".gitignore", "data.lock"])
+
     def test_selected_commit_preserves_unrelated_staging(self):
         self.write("owned.txt", "authorized\n")
         self.stage("sibling.txt", "preserve\n")
@@ -136,15 +168,16 @@ class CommitServiceTest(unittest.TestCase):
         self.assertEqual(self.git("for-each-ref", "--format=%(contents)", "refs/tags/fixture-v1"), "Fixture release")
 
     def test_private_message_and_unclassified_digest(self):
-        review = service.review_index(self.root, allowed=[], allow_empty=True)
-        private = "_local" + "/evidence.txt"
-        with self.assertRaisesRegex(service.Refused, "private reference"):
-            service.commit_staged(self.root, review, "fix(git): redact " + private)
         proof = "1" * 64
         body = "docs(git): document fixture\n\nArtifact: " + proof
-        with self.assertRaisesRegex(service.Refused, "unclassified"):
-            service.commit_staged(self.root, review, body)
-        self.assertEqual(self.git("rev-parse", "HEAD"), review.base)
+        for text, reason in (("chore(git): record the redaction of " + "_local" + "/evidence.txt", "private reference"), (body, "unclassified")):
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(service.Refused, reason):
+                    service.validate_message(text, root=self.root)
+                review, found = service.review_index(self.root, allowed=[], allow_empty=True), []
+                revision = service.commit_staged(self.root, review, text, warn=found.extend)
+                self.assertTrue([row for row in found if reason in row["reason"]], found)
+                self.assertEqual(self.git("log", "-1", "--format=%B", revision), text)
         self.assertEqual(service.validate_message(body, public_ids=[proof]), body)
 
     def test_the_documented_settings_paths_are_public_and_each_other_path_stays_private(self):
@@ -165,49 +198,76 @@ class CommitServiceTest(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(service.Refused, "private reference"):
                 service.validate_message("docs(storage): describe " + text, root=self.root)
 
-    def test_a_forced_ignored_file_stops_the_commit_and_its_removal_passes(self):
+    def ignored_files(self):
+        """A repository with rules, one new ignored file on the disk and one ignored file that HEAD holds."""
         self.stage(".gitignore", "coverage/\n*.lock\n!/uv.lock\n")
+        self.stage("old.lock", "1\n")
         self.git("commit", "-qm", "chore: add rules")
         self.write("part/coverage/a b.json", "{}\n")
-        self.git("add", "-f", "part/coverage/a b.json")
-        with self.assertRaisesRegex(service.Refused, "ignore rule.*part/coverage/a b.json"):
-            service.review_index(self.root, allowed=["part/coverage/a b.json"])
-        with self.assertRaisesRegex(service.Refused, "ignore rule"):
-            self.git("reset", "-q")
-            self.write("data.sqlite3.lock", "")
-            self.git("add", "-f", "data.sqlite3.lock")
-            service.review_index(self.root, allowed=["data.sqlite3.lock"])
-        self.git("reset", "-q")
-        self.stage("uv.lock", "version = 1\n")
-        self.assertEqual(service.review_index(self.root, allowed=["uv.lock"]).paths, ("uv.lock",))
-        self.git("add", "-f", "part/coverage/a b.json")
-        self.git("commit", "-qm", "chore: add an ignored file")
-        self.git("rm", "-q", "part/coverage/a b.json")
-        service.review_index(self.root, allowed=["part/coverage/a b.json"])
 
-    def test_only_a_tracked_settings_file_at_the_top_passes(self):
+    def test_the_commit_functions_leave_a_new_ignored_file_out(self):
+        self.ignored_files()
+        name = "part/coverage/a b.json"
+        warning = f"WARNING {name}: left out of the commit. .gitignore names it. The file is still on the disk."
+        self.write("owned.txt", "first\n")
+        self.write("uv.lock", "version = 1\n")
+        self.write("old.lock", "2\n")
+        found = []
+        service.commit_paths(self.root, ["owned.txt", name, "uv.lock", "old.lock"], "fix(git): change the text", warn=found.extend)
+        self.assertEqual([service.warning_text(row) for row in found], [
+            warning, "WARNING old.lock: .gitignore names it, and Git already holds it. The file stays in the commit."])
+        self.assertEqual(self.names(), [".gitignore", "old.lock", "owned.txt", "sibling.txt", "uv.lock"])
+        self.assertEqual(self.git("show", "HEAD:old.lock"), "2")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.stage("owned.txt", "second\n")
+        self.git("add", "-f", name)
+        review, found = service.review_index(self.root, allowed=["owned.txt", name]), []
+        service.commit_staged(self.root, review, "fix(git): change the text again", warn=found.extend)
+        self.assertEqual([service.warning_text(row) for row in found], [warning])
+        self.assertEqual(self.git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"), "owned.txt")
+        self.assertEqual((self.root / name).read_text(), "{}\n")
+
+    def test_only_ignored_files_make_no_commit(self):
+        self.ignored_files()
+        head, name = self.git("rev-parse", "HEAD"), "part/coverage/a b.json"
+        with self.assertRaisesRegex(service.Refused, "no commit: .gitignore names each file.*a b.json"):
+            service.commit_paths(self.root, [name], "fix(git): change the text", warn=list)
+        self.git("add", "-f", name)
+        review = service.review_index(self.root, allowed=[name])
+        with self.assertRaisesRegex(service.Refused, "no commit: .gitignore names each file"):
+            service.commit_staged(self.root, review, "fix(git): change the text", warn=list)
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertTrue((self.root / name).is_file())
+
+    def test_the_removal_of_an_ignored_file_passes(self):
+        self.ignored_files()
+        self.git("rm", "-q", "old.lock")
+        found = []
+        service.commit_staged(self.root, service.review_index(self.root, allowed=["old.lock"]), "fix(git): remove the lock file", warn=found.extend)
+        self.assertEqual((found, "old.lock" in self.names()), ([], False))
+
+    def test_a_private_file_or_line_stays_in_the_commit_with_a_warning(self):
+        private = "_local" + "/private.md"
         self.stage(".env", "BENCH_DIR=benchmarks\n")
-        with self.assertRaisesRegex(service.Refused, "does not track .env"):
-            service.review_index(self.root, allowed=[".env"])
-        self.git("commit", "-qm", "chore: add settings")
-        self.stage(".env", "BENCH_DIR=other\n")
-        self.assertEqual(service.review_index(self.root, allowed=[".env"]).paths, (".env",))
-        self.stage(".env", "BENCH_DIR=" + "_local" + "/other\n")
-        with self.assertRaisesRegex(service.Refused, "private reference"):
-            service.review_index(self.root, allowed=[".env"])
-        self.git("reset", "-q", "--hard")
-        for name in (".env.local", "part/.env"):
-            self.stage(name, "A=b\n")
-            with self.subTest(name=name), self.assertRaisesRegex(service.Refused, "private or invalid path"):
-                service.review_index(self.root, allowed=[name])
-            self.git("reset", "-q", "--hard")
+        self.stage("part/.env", "A=b\n")
+        self.stage("owned.txt", f"++ see {private}\nplain\nsee {private}\n")
+        found = []
+        names = [".env", "owned.txt", "part/.env"]
+        service.commit_staged(self.root, service.review_index(self.root, allowed=names), "fix(git): add the settings", warn=found.extend)
+        self.assertEqual([(row["file"], row.get("lines")) for row in found], [(".env", None), ("part/.env", None), ("owned.txt", [1, 3])])
+        self.assertNotIn(private, str(found))
+        self.assertEqual(self.names(), [".env", "owned.txt", "part/.env", "sibling.txt"])
+        self.write(".env", "BENCH_DIR=other\n")
+        found.clear()
+        service.commit_paths(self.root, [".env"], "fix(git): change the settings", warn=found.extend)
+        self.assertEqual(found, [])
 
-    def test_private_candidate_preserves_index(self):
-        self.stage("owned.txt", "++ see " + "_local" + "/private.md\n")
-        before = self.git("ls-files", "--stage")
-        with self.assertRaisesRegex(service.Refused, "private reference or value: owned.txt:1$"):
-            service.review_index(self.root, allowed=["owned.txt"])
-        self.assertEqual(self.git("ls-files", "--stage"), before)
+    def test_a_staged_edit_of_another_agent_stops_a_commit_of_the_same_file(self):
+        self.stage("owned.txt", "staged by another agent\n")
+        index = self.git("ls-files", "--stage")
+        with self.assertRaisesRegex(service.Refused, "already have staged edits"):
+            service.commit_paths(self.root, ["owned.txt"], "fix(git): change the text")
+        self.assertEqual(self.git("ls-files", "--stage"), index)
 
     def test_stale_review_and_unrelated_paths(self):
         self.stage("owned.txt", "first candidate\n")
@@ -231,23 +291,16 @@ class CommitServiceTest(unittest.TestCase):
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "owned.txt")
         self.assertIn("changed by hook", hook.read_text(encoding="utf-8"))
 
-    def _ship_local_commit_guard(self):
-        for name in ("commit_service.py", "release_checks.py"):
-            original = Path(service.__file__).with_name(name)
-            self.write("harness/" + name, original.read_text(encoding="utf-8"))
-            self.git("add", "harness/" + name)
-        self.git("commit", "-qm", "chore(git): record the local guard baseline")
+    def install(self):
+        self.assertEqual(service.install_commit_hook(self.root), dict(status="INSTALLED", warnings=[]))
 
     def test_protected_readme_in_normal_git_needs_a_local_terminal(self):
         self._readme_owner_baseline("Human introduction\n")
-        self._ship_local_commit_guard()
-        self.assertEqual(service.install_commit_hook(self.root), "INSTALLED")
+        self.install()
         self.stage("README.md", "An owner edit awaiting a terminal confirmation\n")
         base = self.git("rev-parse", "HEAD")
         index = self.git("ls-files", "--stage")
-        result = subprocess.run(["git", "-C", str(self.root), "commit", "-m", "docs(readme): revise the introduction"],
-                                capture_output=True, text=True, start_new_session=True)
-        self.assertIn("needs an interactive local terminal", result.stderr)
+        self.assertIn("needs an interactive local terminal", self.commit("-m", "docs(readme): revise the introduction", code=1))
         self.assertEqual(self.git("rev-parse", "HEAD"), base)
         self.assertEqual(self.git("ls-files", "--stage"), index)
 
@@ -262,59 +315,167 @@ class CommitServiceTest(unittest.TestCase):
         def concurrent_edit(_):
             self.stage("sibling.txt", "Changed after confirmation started\n")
         with patch.object(service, "_confirm_readme_owner", side_effect=concurrent_edit):
-            with self.assertRaisesRegex(service.Refused, "staged paths differ"):
+            with self.assertRaisesRegex(service.HookStop, "changed during the confirmation"):
                 service.check_hook(self.root, message)
         self.assertEqual(self.git("diff", "--cached", "--name-only").splitlines(), ["README.md", "sibling.txt"])
 
-    def test_installed_hook_checks_the_final_message_and_preserves_a_failed_index(self):
-        self._ship_local_commit_guard()
-        self.assertEqual(service.install_commit_hook(self.root), "INSTALLED")
-        self.assertEqual(service.install_commit_hook(self.root), "UNCHANGED")
-        self.stage("owned.txt", "approved\n")
-        before = self.git("rev-parse", "HEAD")
-        before_index = self.git("ls-files", "--stage")
-        for message in ("fix(git): describe scoped hook validation\n\nRead " + "_local" + "/case.md",
-                        "fix(git): describe scoped hook validation\n\nCo-authored-by: ChatGPT <fixture@example.test>",
-                        "Merge branch trial"):
-            with self.subTest(message=message):
-                result = subprocess.run(["git", "-C", str(self.root), "commit", "-m", message],
-                                        capture_output=True, text=True)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(self.git("rev-parse", "HEAD"), before)
-                self.assertEqual(self.git("ls-files", "--stage"), before_index)
-        self.git("commit", "-m", "fix(git): describe scoped hook validation")
-        self.assertEqual(self.git("show", "HEAD:owned.txt"), "approved")
+    def test_the_hook_leaves_an_ignored_file_out_in_each_form_of_a_commit(self):
+        self.ignored_files()
+        self.install()
+        self.assertEqual(service.install_commit_hook(self.root)["status"], "UNCHANGED")
+        name, message = "x.lock", ("-m", "fix(git): change the text")
+        warning = f"WARNING {name}: left out of the commit. .gitignore names it. The file is still on the disk"
+        self.write(name, "x\n")
+        forms = {"staged": (message, ""), "all": (("-a", *message), ""), "files": ((*message, "--", "owned.txt", name), name),
+                 "amend": (("--amend", *message), "")}
+        for number, (form, (options, staged)) in enumerate(forms.items()):
+            with self.subTest(form=form):
+                self.stage("owned.txt", f"{number}\n")
+                self.git("add", "-f", name)
+                self.assertEqual(self.commit(*options), warning + (" and in the index.\n" if staged else ".\n"))
+                self.assertEqual(self.git("show", "HEAD:owned.txt"), str(number))
+                self.assertNotIn(name, self.names())
+                self.assertEqual(self.git("diff", "--cached", "--name-only"), staged)
+                self.git("reset", "-q")
+        tree = self.root / "linked"
+        self.git("worktree", "add", "-q", str(tree))
+        (tree / name).write_text("y\n")
+        (tree / "owned.txt").write_text("linked\n")
+        self.git("-C", str(tree), "add", "-f", name, "owned.txt")
+        self.assertEqual(self.commit(*message, folder=tree), warning + ".\n")
+        self.assertNotIn(name, self.names("linked"))
+        self.assertEqual((tree / name).read_text(), "y\n")
 
-    def test_installed_hook_checks_new_staged_references_and_preserves_a_prior_hook(self):
-        prior = self.write(".git/hooks/commit-msg", "#!/bin/sh\nexit 0\n")
-        prior.chmod(0o700)
-        original = prior.read_bytes()
-        with self.assertRaisesRegex(service.Refused, "an existing commit message hook is preserved"):
-            service.install_commit_hook(self.root)
-        self.assertEqual(prior.read_bytes(), original)
-        prior.unlink()
-        self._ship_local_commit_guard()
-        self.assertEqual(service.install_commit_hook(self.root), "INSTALLED")
-        self.stage("owned.txt", "Read " + "_local" + "/case.md\n")
-        revision = self.git("rev-parse", "HEAD")
-        index = self.git("ls-files", "--stage")
-        result = subprocess.run(["git", "-C", str(self.root), "commit", "-m", "fix(git): keep scoped content"],
-                                capture_output=True, text=True)
-        self.assertIn("staged candidate contains a private reference", result.stderr)
-        self.assertEqual(self.git("rev-parse", "HEAD"), revision)
-        self.assertEqual(self.git("ls-files", "--stage"), index)
+    def test_the_hook_makes_no_empty_commit_for_ignored_files(self):
+        self.ignored_files()
+        self.install()
+        head = self.git("rev-parse", "HEAD")
+        self.stage("x.lock", "x\n")
+        self.assertIn("NO COMMIT. .gitignore names each staged file", self.commit("-m", "fix(git): change the text", code=1))
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain", "--", "x.lock")), (head, ""))
+        self.git("add", "-f", "x.lock")
+        self.commit("--amend", "-m", "chore: add the rules")
+        self.assertEqual(self.git("log", "-1", "--format=%s"), "chore: add the rules")
+        self.stage("old.lock", "2\n")
+        self.assertIn("The file stays in the commit", self.commit("-m", "fix(git): change the lock file"))
+        self.assertEqual(self.git("show", "HEAD:old.lock"), "2")
+
+    def test_the_hook_names_a_staged_content_that_the_disk_does_not_hold(self):
+        self.ignored_files()
+        self.install()
+        self.stage("x.lock", "staged\n")
+        self.write("x.lock", "disk\n")
+        self.stage("owned.txt", "next\n")
+        text = self.commit("-m", "fix(git): change the text")
+        self.assertEqual(self.git("cat-file", "-p", text.partition("cat-file -p ")[2].split()[0]), "staged")
+        self.assertEqual((self.root / "x.lock").read_text(), "disk\n")
+
+    def test_the_hook_works_for_the_first_commit_and_keeps_a_file_of_a_merged_branch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            service.install_commit_hook(root)
+            (root / ".gitignore").write_text("*.lock\n")
+            (root / "a.lock").write_text("a\n")
+            subprocess.run(["git", "-C", folder, "add", "-f", "."], check=True)
+            with patch.dict("os.environ", GIT_AUTHOR_NAME="F", GIT_AUTHOR_EMAIL="f@example.test", GIT_COMMITTER_NAME="F",
+                            GIT_COMMITTER_EMAIL="f@example.test"):
+                self.assertIn("a.lock: left out", self.commit("-m", "feat: add the rules", folder=root))
+        self.ignored_files()
+        main = self.git("branch", "--show-current")
+        self.git("checkout", "-q", "-b", "other")
+        self.stage("owned.txt", "other\n")
+        self.stage("other.lock", "other\n")
+        self.git("commit", "-qm", "fix: change the other branch")
+        self.git("checkout", "-q", main)
+        self.stage("owned.txt", "main\n")
+        self.git("commit", "-qm", "fix: change the main branch")
+        self.install()
+        subprocess.run(["git", "-C", str(self.root), "merge", "-q", "other"], capture_output=True)
+        self.stage("owned.txt", "both\n")
+        self.commit("--no-edit")
+        self.assertIn("other.lock", self.names())
+
+    def test_the_hook_warns_about_a_message_and_a_line_and_the_commit_goes_on(self):
+        self.install()
+        private = "_local" + "/case.md"
+        for number, (message, reason) in enumerate((
+                ("fix(git): describe scoped hook validation\n\nRead " + private, "private reference"),
+                ("fix(git): describe scoped hook validation\n\nCo-authored-by: ChatGPT <fixture@example.test>", "authorship"),
+                ("Merge branch trial", "conventional commit format"))):
+            with self.subTest(message=message):
+                self.stage("owned.txt", f"{number}\nRead {private}\n")
+                text = self.commit("-m", message)
+                self.assertRegex(text, "WARNING commit message: .*" + reason)
+                self.assertEqual("WARNING owned.txt:2: " in text, number == 0)     # A later commit adds only line 1.
+                self.assertNotIn(private, text)
+                self.assertEqual(self.git("log", "-1", "--format=%B"), message)
+
+    def test_a_fault_of_the_hook_stops_no_commit(self):
+        self.install()
+        hook = self.root / ".git/hooks/pre-commit"
+        hook.write_text(hook.read_text().replace("commit_service.py", "absent.py"))
+        self.stage("owned.txt", "next\n")
+        self.assertIn("WARNING pre-commit hook: the check has a fault", self.commit("-m", "fix(git): change the text"))
+        self.assertEqual(self.git("show", "HEAD:owned.txt"), "next")
+        with patch.object(service, "git", side_effect=OSError("no program git")), patch("sys.stderr") as shown:
+            service._run_hook(service.check_staged_hook)
+        self.assertIn("The commit goes on", str(shown.write.call_args_list))
+
+    def test_a_locked_index_keeps_the_file_with_a_warning(self):
+        self.ignored_files()
+        self.stage("x.lock", "x\n")
+        lock = self.write(".git/index.lock", "")
+        with patch.object(service.time, "sleep"):
+            rows, warnings, _ = service.take_out_ignored(self.root, "HEAD")
+        lock.unlink()
+        self.assertEqual(rows, [("A", "x.lock")])
+        self.assertIn("Git could not take it out of the index", warnings[0]["reason"])
+
+    def test_the_installer_keeps_and_runs_a_hook_of_the_project(self):
+        self.ignored_files()
+        for name in ("pre-commit", "commit-msg"):
+            self.write(".git/hooks/" + name, f'#!/bin/sh\necho "project {name} $#" >&2\n[ ! -e stop ]\n').chmod(0o755)
+        original = (self.root / ".git/hooks/pre-commit").read_bytes()
+        self.install()
+        self.assertEqual((self.root / ".git/hooks/pre-commit.project").read_bytes(), original)
+        self.stage("owned.txt", "next\n")
+        self.stage("x.lock", "x\n")
+        text = self.commit("-m", "fix(git): change the text")
+        self.assertEqual([line.partition(":")[0] for line in text.splitlines()], ["project pre-commit 0", "WARNING x.lock", "project commit-msg 1"])
+        self.write("stop", "")
+        self.stage("owned.txt", "stopped by the project\n")
+        self.commit("-m", "fix(git): change the text", code=1)
+        with self.assertRaises(service.Refused):
+            service.commit_staged(self.root, service.review_index(self.root, allowed=["owned.txt"]), "fix(git): change the text")
+        self.assertEqual(service.remove_commit_hook(self.root)["status"], "REMOVED")
+        self.assertEqual((self.root / ".git/hooks/pre-commit").read_bytes(), original)
+        self.assertFalse((self.root / ".git/hooks/pre-commit.project").exists())
+
+    def test_the_installer_changes_nothing_when_it_cannot_combine_the_hooks(self):
+        self.install()
+        hooks = self.root / ".git/hooks"
+        (hooks / "commit-msg").write_text("#!/bin/sh\nexit 0\n")
+        (hooks / "commit-msg.project").write_text("#!/bin/sh\nexit 1\n")
+        (hooks / "pre-commit").unlink()
+        before = {path.name: path.read_bytes() for path in hooks.iterdir()}
+        reply = service.install_commit_hook(self.root)
+        self.assertEqual(reply["status"], "NOT_INSTALLED")
+        self.assertIn("commit-msg.project both exist", reply["warnings"][0])
+        self.assertEqual({path.name: path.read_bytes() for path in hooks.iterdir()}, before)
 
     def test_hook_install_leaves_a_custom_directory_unchanged(self):
         alternate = self.write("fixture-hooks/commit-msg", "#!/bin/sh\nexit 0\n")
         alternate.chmod(0o700)
         self.git("config", "--local", "core.hooksPath", "fixture-hooks")
-        with self.assertRaisesRegex(service.Refused, "custom, linked or unavailable"):
-            service.install_commit_hook(self.root)
+        reply = service.install_commit_hook(self.root)
+        self.assertEqual(reply["status"], "NOT_INSTALLED")
+        self.assertIn("core.hooksPath names another hook folder", reply["warnings"][0])
         self.assertEqual(alternate.read_text(), "#!/bin/sh\nexit 0\n")
         self.assertEqual(self.git("config", "--local", "core.hooksPath"), "fixture-hooks")
 
     def test_shared_service_with_a_managed_hook_retains_explicit_public_artifact_pin(self):
-        self.assertEqual(service.install_commit_hook(self.root), "INSTALLED")
+        self.install()
         self.stage("owned.txt", "published artifact\n")
         candidate = service.review_index(self.root, allowed=["owned.txt"])
         public_sha = "a" * 64

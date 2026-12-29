@@ -227,7 +227,6 @@ class RunPermission(effects.Grants):
             time.sleep(0.1)
             names = runner.command(self.store, ["status"])["helper_assignments"]
         packet = runner.command(self.store, ["review", "--assignment", names[0]])["packet"]
-        private = engine_fixture.CODE.replace("\n", "\n# See " + "_local" + "/notes.md\n", 1)
         self.patch_answer(packet, engine_fixture.diff("harness/torque.py", engine_fixture.CODE, private))
         worker.join()
         self.assertEqual(replies[0]["stops"].get("correction_refused"), 1)
@@ -333,15 +332,24 @@ class RunPermission(effects.Grants):
         again, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
         self.assertIn("does not pass", again["question"])
 
-    def test_a_private_line_of_a_patch_is_refused_before_the_trial(self):
+    def test_a_private_line_of_a_patch_gives_a_warning_beside_the_commit(self):
         _, packet = self.start()
-        private = engine_fixture.CODE.replace("\n", "\n# See " + "_local" + "/notes.md\n", 1)
-        self.patch_answer(packet, text=engine_fixture.diff("harness/torque.py", engine_fixture.CODE, private))
-        with mock.patch.object(dreamon_effect._modules()[1], "replay", side_effect=AssertionError("no trial")):
-            reply = self.run_again()
-        again, = [new for run in reply["iterations"] for new in run.get("pending_assignments", ())]
-        self.assertIn("harness/torque.py:2", again["question"])
-        self.unchanged()
+        fixed = engine_fixture.FIXED.replace("\n", "\n# See " + "_local" + "/notes.md\n", 1)
+        self.patch_answer(packet, text=engine_fixture.diff("harness/torque.py", engine_fixture.CODE, fixed))
+        fix, = self.run_again()["fixes"]
+        warning, = fix["warnings"]
+        self.assertEqual((warning["file"], warning["lines"]), ("harness/torque.py", [2]))
+        self.assertNotIn("notes.md", str(warning))
+        self.assertEqual(self.git("show", fix["commit"] + ":harness/torque.py"), fixed.strip())
+
+    def test_the_commit_of_a_patch_leaves_a_new_ignored_file_out(self):
+        self.update_baseline(".gitignore", (self.root / ".gitignore").read_text() + "*.lock\n")
+        _, packet = self.start()
+        self.patch_answer(packet, text=engine_fixture.CODE_PATCH + engine_fixture.diff("harness/torque.lock", "", "lock\n"))
+        fix, = self.run_again()["fixes"]
+        self.assertIn("left out of the commit", str(fix["warnings"]))
+        self.assertEqual(self.git("diff-tree", "--no-commit-id", "--name-only", "-r", fix["commit"]), "harness/torque.py")
+        self.assertEqual((self.root / "harness/torque.lock").read_text(), "lock\n")
 
     def test_a_refused_commit_gives_its_reason_to_the_next_helper(self):
         _, packet = self.start()

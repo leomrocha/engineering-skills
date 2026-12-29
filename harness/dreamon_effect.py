@@ -205,8 +205,6 @@ def permit_correction(store, db, run, row, permission, ident, answer):
     require(patch.is_file(), f"the correction patch tmp/{ident}.patch is missing")
     text = patch.read_text(encoding="utf-8")
     require((reason := scope_error(store, improve.parse_patch(text)["files"], text)) is None, reason)
-    place = improve.commit_service.private_line(text, store.project)
-    require(place is None, f"the commit check refuses the patch: a private reference or value at {place}")
     draft = _prepare_locked(store, db, run, f"tmp/{ident}.patch", candidate["checks"], candidate=candidate,
                             source=check["locator"], permitted=True)
     grant = dict(_scoped_grant(store, row, run["id"], draft["proposal"]), permission=permission["run"])
@@ -648,8 +646,8 @@ def _commit_matches(store, commit, checkpoint, patch, files, subject, improve):
             and dreamon.git(store, "merge-base", "--is-ancestor", commit, "HEAD").returncode == 0,
             "effect receipt commit differs from the checkpoint or current history")
     message = dreamon.git(store, "show", "-s", "--format=%s", commit)
-    require(message.returncode == 0 and message.stdout.rstrip("\n") == subject
-            and improve.commit_files(store.project, commit) == sorted(files),
+    ignored = improve.files_left_out(store.project, commit, files)
+    require(message.returncode == 0 and message.stdout.rstrip("\n") == subject and ignored is not None,
             "correction commit differs from the expected files or subject")
     objects = dreamon.git(store, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     require(objects.returncode == 0, "Git object store unavailable")
@@ -661,7 +659,8 @@ def _commit_matches(store, commit, checkpoint, patch, files, subject, improve):
         local_objects.mkdir()
         env = dict(os.environ, GIT_INDEX_FILE=str(temporary / "index"), GIT_OBJECT_DIRECTORY=str(local_objects),
                    GIT_ALTERNATE_OBJECT_DIRECTORIES=objects.stdout.rstrip("\n"))
-        for args in (("read-tree", checkpoint), ("apply", "--cached", "--", str(patch)), ("write-tree",)):
+        for args in (("read-tree", checkpoint), ("apply", "--cached", "--", str(patch)),
+                     ("update-index", "--force-remove", "--", *ignored), ("write-tree",)):
             proof = subprocess.run(["git", "-C", str(store.project), *args], env=env, capture_output=True, text=True)
             require(proof.returncode == 0, "correction patch does not apply to the expected checkpoint")
     expected = dreamon.git(store, "rev-parse", commit + "^{tree}")
@@ -883,9 +882,10 @@ def implement(store, row, held, *, automatic=False, resource_check=None, remaini
                 if proof["before"].get(failure) == "error":
                     if error := program_error(improve, (first / "tests.txt").read_text(encoding="utf-8"), first / "tree", failure):
                         verification["replay"]["before_error"] = error[:300]
-                commit = improve.apply_to_repo(store.project, patch, files, subject,
+                warnings = list(proof["warnings"])
+                commit = improve.apply_to_repo(store.project, patch, files, subject, warn=warnings.extend,
                                                before_effect=lambda: verify_before_effect(verification))
-                result = dict(status="applied", commit=commit, **({"warnings": proof["warnings"]} if proof["warnings"] else {}))
+                result = dict(status="applied", commit=commit, **({"warnings": warnings} if warnings else {}))
             elif area in ("engine", "project"):
                 _, result = engine.command_apply(store.project, folder, Namespace(proposal=path),
                                                  before_effect=verify_before_effect)
