@@ -180,8 +180,9 @@ class Replay(unittest.TestCase):
         self.assertEqual((invalid['target_invalid'], invalid['attempted']), (1, 0))
 
     def test_removal_preserves_case_distinct_reference_and_rolls_back_ignored_delete(self):
-        for edition in ("A", "a"):
-            discovery.import_batch(self.db, self.batch("batch-" + edition, {}, edition_id=edition))
+        # A file system can join two folder names that differ in the case only, so the names differ in the number.
+        for number, edition in enumerate(("A", "a")):
+            discovery.import_batch(self.db, self.batch(f"batch-{number}", {}, edition_id=edition))
         args = self.db, "spec", "A"
         with closing(self.connection()) as db, db:
             db.execute("PRAGMA journal_mode=WAL")
