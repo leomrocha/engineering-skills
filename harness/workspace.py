@@ -905,9 +905,9 @@ def news(args, store):
     with closing(member_session(setting["profile"], space)) as session, session.transaction():
         place = [space, store.key]
         last = session.one("SELECT number FROM cursor WHERE workspace=%s AND member=session_user AND origin=%s", place) or 0
-        # An event of a transaction that is still open can get a lower number than a committed one, so the list ends before it.
+        # The transaction waits for each open change of this board, so no event with a lower number commits after this read.
         rows = session.run("SELECT number, at, member AS sender, origin, action, kind, id FROM event WHERE workspace=%s AND board AND number > %s "
-                           "AND transaction_id < pg_snapshot_xmin(pg_current_snapshot()) ORDER BY number LIMIT %s", [space, last, args.limit or None])
+                           "ORDER BY number LIMIT %s", [space, last, args.limit or None])
         if args.save and rows:
             session.run("INSERT INTO cursor(workspace, origin, number) VALUES (%s, %s, %s) ON CONFLICT (workspace, member, origin) "
                         "DO UPDATE SET number=excluded.number, changed_at=now()", [*place, rows[-1]["number"]])

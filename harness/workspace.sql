@@ -34,10 +34,10 @@ CREATE TABLE {0}.attachment(
   workspace text NOT NULL, message text NOT NULL, name text NOT NULL, media_type text, digest text NOT NULL, content bytea NOT NULL,
   PRIMARY KEY (workspace, message, name), FOREIGN KEY (workspace, message) REFERENCES {0}.message);
 
--- transaction_id lets a reader leave out an event whose earlier neighbour is not committed yet.
+-- number has the order of the commits for the board events of one workspace: the function in_order gives this order.
 CREATE TABLE {0}.event(
   number bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, workspace text NOT NULL REFERENCES {0}.workspace,
-  member text NOT NULL DEFAULT session_user, at timestamptz NOT NULL DEFAULT now(), transaction_id xid8 NOT NULL DEFAULT pg_current_xact_id(),
+  member text NOT NULL DEFAULT session_user, at timestamptz NOT NULL DEFAULT now(),
   origin text, action text NOT NULL, kind text NOT NULL, id text NOT NULL, digest text, operation text,
   board boolean NOT NULL GENERATED ALWAYS AS (kind IN ('task', 'decision', 'handoff', 'message', 'member')) STORED);
 CREATE INDEX event_origin ON {0}.event(workspace, member, origin, number);
@@ -61,22 +61,32 @@ BEGIN
 END $$;
 CREATE TRIGGER first_member AFTER INSERT ON {0}.workspace FOR EACH ROW EXECUTE FUNCTION {0}.first_member();
 
+-- One transaction at a time writes the board events of a workspace, so a reader of the last number misses no event that commits later.
+-- WriteSession of kb/postgres_writer.py takes the same lock for each command of the board, and this function covers another program.
+CREATE FUNCTION {0}.in_order(changed_workspace text) RETURNS void LANGUAGE sql SET search_path = pg_catalog, pg_temp AS $$
+  SELECT pg_advisory_xact_lock(hashtextextended((SELECT nspname FROM pg_namespace WHERE oid = '{0}'::regnamespace) || ' workspace ' || changed_workspace, 0)) $$;
+
 -- Each change adds one event in the same transaction. The triggers work with the rights of the role that writes.
 CREATE FUNCTION {0}.note_record() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE line {0}.record := CASE TG_OP WHEN 'DELETE' THEN OLD ELSE NEW END;
 BEGIN
+  IF line.board THEN
+    PERFORM {0}.in_order(line.workspace);
+  END IF;
   INSERT INTO {0}.event(workspace, origin, action, kind, id, digest, operation) VALUES (line.workspace, line.origin,
     CASE TG_OP WHEN 'INSERT' THEN 'added' WHEN 'UPDATE' THEN 'changed' ELSE 'removed' END, line.kind, line.id, line.digest, line.operation);
   RETURN NULL;
 END $$;
 CREATE FUNCTION {0}.note_message() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+  PERFORM {0}.in_order(NEW.workspace);
   INSERT INTO {0}.event(workspace, origin, action, kind, id, digest, operation)
     VALUES (NEW.workspace, NEW.origin, 'added', 'message', NEW.id, NEW.digest, NEW.operation);
   RETURN NULL;
 END $$;
 CREATE FUNCTION {0}.note_member() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+  PERFORM {0}.in_order(NEW.workspace);
   INSERT INTO {0}.event(workspace, action, kind, id)
     VALUES (NEW.workspace, CASE TG_OP WHEN 'INSERT' THEN 'added' ELSE 'changed' END, 'member', NEW.member || ' ' || NEW.permission);
   RETURN NULL;
@@ -128,7 +138,7 @@ CREATE POLICY own ON {0}.cursor USING (member = session_user) WITH CHECK (member
 -- Each role that can connect and use the schema gets these rights, and the row rules decide on each row. No statement names a
 -- column that the server fills: member, sender, granted_by, created_by and the times.
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA {0} FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION {0}.has_right(text, text) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION {0}.has_right(text, text), {0}.in_order(text) TO PUBLIC;
 GRANT SELECT ON {0}.workspace, {0}.member, {0}.record, {0}.message, {0}.attachment, {0}.event, {0}.cursor TO PUBLIC;
 GRANT INSERT (id, title), UPDATE (title) ON {0}.workspace TO PUBLIC;
 GRANT INSERT (workspace, member, permission, starts_at, ends_at), UPDATE (ends_at) ON {0}.member TO PUBLIC;

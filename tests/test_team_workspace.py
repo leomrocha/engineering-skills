@@ -2,6 +2,7 @@
 
 Each task, decision and message of these tests is invented: the work state of a new project holds none.
 """
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -184,6 +185,30 @@ class Board(WorkCase):
         self.assertEqual((found["origin"], found["total"], found["rows"][0]["id"], found["authority"]), ("server", 1, "seal", "NONE"))
         news = lambda: [row["id"] for row in self.command("harness/workspace.py", "news", "--save", project=second)["rows"] if row["kind"] == "task"]
         self.assertEqual((news(), news()), (["seal"], []))
+
+    def news(self, store):
+        done = self.command("harness/workspace.py", "news", "--save", project=self.at(store))
+        return [row["id"] for row in done["rows"] if row["kind"] == "message"], done["complete"]
+
+    def test_the_news_ignore_other_databases_and_miss_no_open_change(self):
+        second, first = self.desk("second"), self.desk("first")
+        with fixture.connect() as other:        # a transaction in another database of the server, as a load of a collection makes it
+            other.autocommit = False
+            other.execute("SELECT pg_current_xact_id()")
+            workspace.send(first, "message", dict(id="one", text="one"), save=True)
+            self.assertEqual(self.news(second), (["one"], True))
+            other.rollback()
+        with workspace.closing(workspace.member_session("first", self.space)) as session:       # a program that does not take the lock itself
+            session.run("BEGIN")
+            session.run("INSERT INTO message(workspace, id, origin, body, digest, operation) VALUES (%s, 'two', 'o', '{}', 'd', 'two')", [self.space])
+            with ThreadPoolExecutor(1) as thread:
+                found = thread.submit(self.news, second)
+                query = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid=l.database WHERE d.datname=%s AND l.locktype='advisory' AND NOT l.granted"
+                while not found.done() and self.owner.execute(query, [f"{self.mark}_work"]).fetchone()[0] == 0:
+                    pass
+                self.assertFalse(found.done(), "the reader does not wait for the open change")
+                session.run("COMMIT")
+                self.assertEqual(found.result(), (["two"], True))
 
     def test_a_text_goes_to_the_readers_of_its_sources_only(self):
         server = Knowledge()

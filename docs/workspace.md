@@ -70,7 +70,7 @@ The board of a workspace holds tasks, decisions, handoffs and messages. A projec
    - `--attach FILE` adds a file to a message. A file with private text in its name or in its content stops the command.
 4. **Read the board.** `eng_sk recall` gives the key `workspace` beside the own records. `harness/workspace.py board WORDS` gives the board only. Each row names its workspace, sender and origin. A shared record gives no permission.
 5. **Continue a task.** Send the task again with the same `id` and the new fields. The board keeps each version and shows the last one with its sender.
-6. **Read the changes.** `harness/workspace.py news --save` gives the changes after the last read place of the project.
+6. **Read the changes.** `harness/workspace.py news --save` gives the changes after the last read place of the project. The command waits for each open change of this board, so no later read gives an earlier change. Work in another database of the server has no effect.
 
 ### Texts that come from a knowledge collection
 
