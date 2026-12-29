@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -141,12 +142,13 @@ def install(project, commit, *, checkout=ROOT, plugin=True, profile=None):
         place_runtime(project, source)
         plan = program(source / UPGRADE, "stage", "--project", project, "--stage-dir", folder / "stage",
                        "--runtime", source, "--keep-runtimes", cwd=project)["plan_id"]
-        program(source / UPGRADE, "apply", "--stage-dir", folder / "stage", "--approval", plan, cwd=project)
         try:
+            program(source / UPGRADE, "apply", "--stage-dir", folder / "stage", "--approval", plan, cwd=project)
             after = check(project, version)
             result = replace_claude(market, candidate, profile) if market else None
         except BaseException:
-            roll_back(project, folder, plan)
+            if active(project)["version"] == version:
+                roll_back(project, folder, plan)
             raise
         # The runtime stands in the project. The stage needs no second copy for a return.
         shutil.rmtree(folder / "stage/after")
@@ -176,6 +178,13 @@ def go_back(project, *, profile=None):
     return dict(status="RETURNED", before=before, after=after, plugin=plugin)
 
 
+def stop(number, frame):
+    """End the program with an exception, so `install` returns to the earlier version. A second signal changes nothing."""
+    for name in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(name, signal.SIG_IGN)
+    raise SystemExit(128 + number)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("commit", nargs="?", help="the commit to install")
@@ -184,6 +193,8 @@ def main():
     parser.add_argument("--no-plugin", action="store_true", help="leave the registered Claude Code plugin as it is")
     parser.add_argument("--claude-home", type=Path, help="Claude Code profile folder")
     args = parser.parse_args()
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, stop)
     try:
         require(bool(args.commit) is not args.back, "give one commit or --return")
         project = args.project.resolve()

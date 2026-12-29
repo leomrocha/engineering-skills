@@ -100,6 +100,21 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(program.active(self.project)["version"], "0.6.026")
         self.assertEqual(program.check(self.project, "0.6.026")["dreamon"], "first")
 
+    def test_a_stopped_installation_leaves_the_earlier_version(self):
+        second = self.release("0.6.027", "second")
+        program.Store(self.project).base.mkdir(mode=0o700, parents=True, exist_ok=True)
+        code = ("import functools, os, pathlib, signal, sys, time; root, checkout, commit = sys.argv[1:]; sys.path.insert(0, root)\n"
+                "from installers.native import install_commit as program\n"
+                "program.check = lambda *_: (os.kill(os.getpid(), signal.SIGTERM), time.sleep(5))\n"
+                "program.install = functools.partial(program.install, checkout=pathlib.Path(checkout))\n"
+                "sys.argv = ['install_commit', commit, '--no-plugin']\n"
+                "program.main()\n")
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(ROOT), str(self.checkout), second], cwd=self.project,
+                              capture_output=True, text=True)
+        self.assertEqual(program.active(self.project)["version"], "0.6.026", done.stderr)
+        self.assertEqual(done.returncode, 128 + 15)
+        self.assertEqual(self.install(second)["after"]["dreamon"], "second")
+
 
 if __name__ == "__main__":
     unittest.main()
