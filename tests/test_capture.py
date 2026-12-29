@@ -1,4 +1,5 @@
 """The event capture through its terminal command, in a separate project with its own home folder."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -442,6 +443,64 @@ class CaptureTests(unittest.TestCase):
         self.assertTrue(all(name.endswith(".gz") for name in parts), parts)
         self.assertEqual(self.launcher("capture", "collect")["collected"], 0)
         self.assertEqual(self.launcher("capture", "status")["waiting"], 0)
+
+    def bound(self):
+        """A bound project with an active capture and one knowledge database."""
+        self.script("scripts/eng_sk.py", "capture", "on")
+        self.config.with_name("binding.json").write_text("{}")
+        self.script("kb/ontology.py", "--db", "kb.sqlite3", "init")
+
+    def writes(self):
+        return [row for row in self.rows() if row["kind"] == "operation"]
+
+    def load_file(self, **records):
+        path = self.root / "records.json"
+        path.write_text(json.dumps(records))
+        return path
+
+    def test_a_knowledge_load_leaves_one_event_before_and_one_after_it(self):
+        self.bound()
+        start, end = self.writes()
+        self.assertEqual((start["status"], end["status"], start["operation"]), ("STARTED", "COMPLETED", "ontology.init"))
+        entity = dict(entity_id="ex:Pump", kind="class")
+        path = self.load_file(namespaces={"ex": "https://example.org/x#"}, entities=[entity, dict(entity_id="ex:Fan", kind="wrong")])
+        self.script("kb/ontology.py", "--db", "kb.sqlite3", "load", path, "--per-record", "--error-log", "errors.jsonl", code=1)
+        start, end = self.writes()[2:]
+        self.assertEqual((start["status"], end["status"], start["attempt_id"]), ("STARTED", "COMPLETED", end["attempt_id"]))
+        self.assertEqual((start["database"], start["input_digest"]), ("kb.sqlite3", hashlib.sha256(path.read_bytes()).hexdigest()))
+        self.assertEqual((end["written"], end["refused"], end["waiting"], end["undecided"]), (2, 1, 0, 0))
+        self.assertNotIn("written", start)
+
+    def test_a_failed_load_leaves_a_failure_event_and_a_killed_one_only_its_start(self):
+        self.bound()
+        path = self.load_file(entities=[dict(entity_id="ex:Fan", kind="wrong")])
+        self.script("kb/ontology.py", "--db", "kb.sqlite3", "load", path, code=2)
+        start, end = self.writes()[2:]
+        self.assertEqual((start["status"], end["status"], bool(end["failure_code"])), ("STARTED", "FAILED", True))
+        program = ("import os, signal, sys; sys.path.insert(0, sys.argv.pop(1)); import ontology; "
+                   "ontology._run = lambda *a: os.kill(os.getpid(), signal.SIGKILL); ontology.main()")
+        done = subprocess.run([sys.executable, "-B", "-c", program, str(PACKAGE / "kb"), "--db", "kb.sqlite3", "load", str(path)],
+                              cwd=self.root, env=self.env, capture_output=True)
+        self.assertEqual(done.returncode, -9)
+        self.assertEqual([row["status"] for row in self.writes()[4:]], ["STARTED"])
+
+    def test_a_source_load_leaves_its_events_and_a_folder_without_a_project_none(self):
+        self.bound()
+        (self.root / "sources.jsonl").write_text("")
+        (self.root / "out").mkdir()
+        (self.root / "out/manifest.json").write_text(json.dumps(dict(files=[])))
+        words = ("--out", "out", "--source-list", "sources.jsonl", "--db", "kb.sqlite3", "--domain", "pumps")
+        self.script("kb/load_sources.py", *words, "seed", "load")
+        start, end = self.writes()[2:]
+        self.assertEqual((start["operation"], start["status"], end["status"]), ("load_sources.seed+load", "STARTED", "COMPLETED"))
+        self.assertEqual((end["written"], end["refused"]), (0, 0))
+        self.script("kb/load_sources.py", *words[:-2], "load", "seed", "--domain", "fans", code=2)       # Another domain stops the seed.
+        self.assertEqual([row["status"] for row in self.writes()[4:]], ["STARTED", "FAILED"])
+        self.config.with_name("binding.json").unlink()
+        before = self.events_file.read_bytes()
+        self.script("kb/load_sources.py", *words, "seed")
+        self.script("kb/ontology.py", "--db", "kb.sqlite3", "load", self.load_file())
+        self.assertEqual(self.events_file.read_bytes(), before)
 
 
 if __name__ == "__main__":

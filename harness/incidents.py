@@ -304,6 +304,58 @@ def _append_event(root, relative, store, kind, fields, *, durable=False):
             os.close(fd)
 
 
+def _bound_store():
+    """Return the store of the bound project of this process when its capture is on, or None."""
+    from .state import Store, project_binding
+
+    try:
+        binding = os.environ.get("ENGINEERING_SKILLS_BINDING") or project_binding(Path.cwd())
+        store = Store(Path(binding).parent.parent) if binding else None
+        return store if store and settings(store, validate_destination=False)["enabled"] else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+@contextmanager
+def logged_write(operation, database, inputs=()):
+    """Write one event before a write of a knowledge database and one after it, into the event file of the bound project.
+
+    Both events hold the operation, its ID (`attempt_id`), the database and the digest of the input files. The block receives
+    a dict and puts the counts of written, refused and undecided rows into it. The second event holds these counts, or the
+    error class of a failed write. A stopped process leaves the first event only. Without a bound project with an active
+    capture, the block receives None and runs without an event. A failure of the capture stops no write."""
+    store = _bound_store()
+    if store is None:
+        yield None
+        return
+    counts = {}
+    database = Path(database).resolve()
+    known = dict(operation=operation, attempt_id=secrets.token_hex(16), channel="activity",
+                 database=str(database.relative_to(store.project)) if database.is_relative_to(store.project) else database.name)
+    try:
+        digests = []
+        for path in inputs:
+            with open(path, "rb") as stream:
+                digests.append(hashlib.file_digest(stream, "sha256").hexdigest())
+        if digests:
+            known["input_digest"] = digests[0] if len(digests) == 1 else hashlib.sha256("\n".join(digests).encode()).hexdigest()
+    except OSError:
+        pass                    # The write itself names an unreadable input.
+    started = time.monotonic()
+
+    def log(status, **fields):
+        emit(store, "operation", durable=True, status=status, **known, **fields)
+
+    log("STARTED")
+    try:
+        yield counts
+    except BaseException as error:
+        log("FAILED" if isinstance(error, Exception) else "INTERRUPTED", failure_code=type(error).__name__,
+            elapsed_s=round(time.monotonic() - started, 3))
+        raise
+    log("COMPLETED", elapsed_s=round(time.monotonic() - started, 3), **counts)
+
+
 def _read_in(folder, name):
     with os.fdopen(_open_in(folder, name, os.O_RDONLY), "rb") as stream:
         _private_info(os.fstat(stream.fileno()))

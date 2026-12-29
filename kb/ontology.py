@@ -122,7 +122,7 @@ of the key 'review' of structure get the names 'review.NAME'. A check without a 
 with a start or an end date, which are no defects.
 """
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import date, datetime, timezone
 import fcntl
 import hashlib
@@ -2372,6 +2372,38 @@ class RecordLoader:
         return changed
 
 
+@contextmanager
+def logged_write(operation, path, inputs=(), replaces=False):
+    """Leave one event before a write of the database file and one after it in the bound project (harness/incidents.py,
+    logged_write). The block receives a dict for its counts, or None without a bound project. The key undecided gets the
+    count of the occurrences that this write added to src_occurrence_review: no record chose their meaning. replaces: the
+    write replaces the complete content, so each row of the table is a row of this write."""
+    if str(ROOT.parent) not in sys.path:
+        sys.path.append(str(ROOT.parent))
+    from harness import incidents
+
+    def undecided():
+        try:
+            with closing(open_db(path, 'read')) as db:
+                return db.execute('SELECT count(*) FROM src_occurrence_review').fetchone()[0]
+        except (OSError, ValueError, sqlite3.Error):
+            return 0            # no file before an init, or no table in a layer of an earlier version
+
+    with incidents.logged_write(operation, path, inputs) as logged:
+        before = undecided() if logged is not None and not replaces else 0
+        yield logged
+        if logged is not None:
+            logged['undecided'] = undecided() - before
+
+
+def result_counts(result):
+    """The counts of written, refused and waiting records of the result of a write command. A command without them gives none."""
+    rows = next((result[key] for key in ('inserted', 'loaded', 'removed', 'added') if key in result), None)
+    found = {} if rows is None else dict(written=sum(rows.values()) if isinstance(rows, dict) else len(rows))
+    return dict(found, **{key: result[key] for key in ('refused', 'waiting') if type(result.get(key)) is int},
+                **({'refused': len(result['refused'])} if isinstance(result.get('refused'), list) else {}))
+
+
 def append_lines(path, lines):
     """Append JSON lines to a log file with one write."""
     path = Path(path)
@@ -4440,6 +4472,7 @@ def keep_file_check(path):
 
 
 def main():
+    """Run one command. A write command leaves its events in the bound project (logged_write)."""
     parser, check_parsers = command_parser()
     a = parser.parse_args()
     passages.use_checks(a.checks or passages.kb_checks(a.db))
@@ -4519,24 +4552,29 @@ def main():
             raise ValueError(f'could not set SQLite journal mode to WAL; SQLite returned {journal_mode!r}')
     if not writes:
         name_unread(a.db)
-    db = open_db(a.db, open_mode, a.archive, a.lock_seconds)
-    try:
-        if a.wal and not a.overwrite:
-            set_wal()
-        result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
-        if a.overwrite:
-            db.end_whole()
-            result.update(replaced_rows=db.replaced_rows, archive=REPLACED_ROWS)
-    except BaseException as error:
-        db.close()
-        if not a.overwrite or not isinstance(error, Exception):
-            raise
-        raise ValueError(f'{error}. {a.action} wrote nothing: {a.db} holds the content of before the command') from error
-    try:
-        if a.wal and a.overwrite:       # SQLite changes the journal mode outside of a transaction only
-            set_wal()
-    finally:
-        db.close()
+    given = {'set-definition-languages': getattr(a, 'input', None), 'retag-definitions': data}.get(a.action, getattr(a, 'file', None))
+    inputs = [given] if isinstance(given, Path) and given.is_file() else []
+    with (logged_write('ontology.' + a.action, a.db, inputs, a.overwrite) if writes else nullcontext()) as logged:
+        db = open_db(a.db, open_mode, a.archive, a.lock_seconds)
+        try:
+            if a.wal and not a.overwrite:
+                set_wal()
+            result = _run(a, db, data, as_of, writes, values if a.action == 'structure' else None)
+            if a.overwrite:
+                db.end_whole()
+                result.update(replaced_rows=db.replaced_rows, archive=REPLACED_ROWS)
+        except BaseException as error:
+            db.close()
+            if not a.overwrite or not isinstance(error, Exception):
+                raise
+            raise ValueError(f'{error}. {a.action} wrote nothing: {a.db} holds the content of before the command') from error
+        try:
+            if a.wal and a.overwrite:       # SQLite changes the journal mode outside of a transaction only
+                set_wal()
+        finally:
+            db.close()
+        if logged is not None:
+            logged.update(result_counts(result))
     if a.action in ('load', 'reason'):
         result['file_checked'] = keep_file_check(a.db)
     if a.action in check_parsers:

@@ -1777,8 +1777,14 @@ def _import_lock(root):
 def import_batch(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
     """Serialize shared manifest progress even when destinations use separate writer locks."""
     root = _batch_root(batch)
-    with _import_lock(root):
-        return _import_target(root, db_path, kb_revision, media_root, restore_missing=restore_missing)
+    with _import_lock(root), ontology.logged_write('load_sources.import_batch', db_path, [root / 'batch.json']) as logged:
+        result = _import_target(root, db_path, kb_revision, media_root, restore_missing=restore_missing)
+        if logged is not None:
+            receipt = _batch_manifest(root).get('import_targets', {}).get(result['import_target'], {})
+            refused = (receipt.get('records_refused') or {}).get('records', [])
+            waiting = sum(bool(row.get('waiting')) for row in refused)
+            logged.update(written=len(receipt.get('loaded_records') or ()), refused=len(refused) - waiting, waiting=waiting)
+        return result
 
 
 def _import_target(batch, db_path, kb_revision, media_root=None, *, restore_missing=False):
@@ -2444,7 +2450,19 @@ def run(out, source_list, db_path, steps, mode='load', domain=None, domain_label
     overwrite the replacement of the content is in the same transaction, so an error leaves the earlier content.
     connect: a function that opens another store in place of the file; db_path then gives the folder of kb.json only.
     Step seed takes the domain and its label from _stated_domain(db_path, domain, domain_label). Step load writes one line
-    of OUT/errors.jsonl for each refused source and each note (load)."""
+    of OUT/errors.jsonl for each refused source and each note (load). A write of a file leaves one event before it and one
+    after it in the bound project (ontology.logged_write). The connection of `connect` keeps its own record of the operation."""
+    if connect or not {'seed', 'load'} & set(steps):
+        return _run_steps(out, source_list, db_path, steps, mode, domain, domain_label, archive, add_domain, connect)
+    inputs = [source_list, *([Path(out) / 'manifest.json'] if 'load' in steps else [])]
+    with ontology.logged_write('load_sources.' + '+'.join(step for step in ('seed', 'load') if step in steps), db_path, inputs) as logged:
+        result = _run_steps(out, source_list, db_path, steps, mode, domain, domain_label, archive, add_domain, connect)
+        if logged is not None and 'load' in steps:
+            logged.update(written=result['passages_inserted'], refused=len(result.get('refused', ())))
+        return result
+
+
+def _run_steps(out, source_list, db_path, steps, mode, domain, domain_label, archive, add_domain, connect):
     result = {}
     if 'seed' in steps:
         domain, domain_label = _stated_domain(db_path, domain, domain_label)
